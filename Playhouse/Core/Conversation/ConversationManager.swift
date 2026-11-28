@@ -535,7 +535,7 @@ package final class ConversationManager {
         guard let threadID = task.codexThreadID else { return nil }
         // Any goal call can load the thread, which then needs the skill bridge.
         let workspace = try launchWorkspace(for: task, roots: Self.historyRoots(task).map { URL(fileURLWithPath: $0, isDirectory: true) })
-        // The turns a goal runs on its own are recorded in the local transcript as they finish.
+        // The recorder saves progress and final items from turns the Goal runs on its own.
         if action == "set" || action == "resume" { recordCodexContextlessTurns(taskID: taskID, threadID: threadID) }
         switch action {
         case "get": return try await client.getGoal(threadID: threadID, workspace: workspace)
