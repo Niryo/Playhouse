@@ -785,7 +785,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("goal-pause-resume-button").exists)
         XCTAssertFalse(element("goal-clear-button").exists)
     }
-    // case-contract: test_codex_window_and_cli_share_one_app_server | A window and the CLI use one Codex app-server per Codex home. Every Codex request against one data folder (sends on two tasks, Goal set/get/pause/clear, history and usage refreshes, from the CLI and, in the UI, from an open window as well) runs on the same recorded server process, which listens on the shared unix socket with features.goals=true and the caller's CODEX_HOME and is the one live Codex manifest; it keeps running after every CLI Goal call, including a rejected blank objective, and a CLI call that spells the same CODEX_HOME differently reuses it. A send on the second task while the first task's Goal is active leaves that Goal active. The work turn Codex runs for the Goal is active and interruptible whether the window or the CLI set it; a history read, during it or after pausing the Goal ends it, and even with another model selected, never resumes the thread, because history is read from Playhouse's store. The Goal's work turn, which no send streamed, is recorded once from its streamed items when it ends and shows in history and the open window, without Playhouse ever reading Codex's thread. A usage read the server never answers times out without stopping the server and keeps the last known Codex account, and the next refresh reads it again. In the UI, the window sets a Goal and follows the turn Codex starts for it, which stays active and interruptible while the CLI sends on the second task and ends when the window pauses the Goal; a Goal the CLI sets appears in the open window without reopening the task, the window's pause and clear reach the CLI's Goal reads, and the Agents info block shows the Codex account read through that server.
+    // case-contract: test_codex_window_and_cli_share_one_app_server | A window and the CLI use one Codex app-server per Codex home. Every Codex request against one data folder (sends on two tasks, Goal set/get/pause/clear, history and usage refreshes, from the CLI and, in the UI, from an open window as well) runs on the same recorded server process, which listens on the shared unix socket with features.goals=true and the caller's CODEX_HOME and is the one live Codex manifest; it keeps running after every CLI Goal call, including a rejected blank objective, and a CLI call that spells the same CODEX_HOME differently reuses it. A send on the second task while the first task's Goal is active leaves that Goal active. The work turn Codex runs for the Goal is active and interruptible whether the window or the CLI set it; a history read, during it or after pausing the Goal ends it, and even with another model selected, never resumes the thread, because history is read from Playhouse's store. Each completed Goal commentary message appears in order in CLI history and the open conversation while the turn remains active, and reopening the task restores both messages during the turn. When pausing ends the turn, its final answer and terminal command activity join the existing commentary on the same provider turn exactly once and without a synthetic user message or a Codex thread read. Stop preserves a second turn's commentary and final item when the provider acknowledges interruption without a terminal event. A usage read the server never answers times out without stopping the server and keeps the last known Codex account, and the next refresh reads it again. In the UI, the window sets a Goal and follows the turn Codex starts for it, which stays active and interruptible while the CLI sends on the second task and ends when the window pauses the Goal; a Goal the CLI sets appears in the open window without reopening the task, the window's pause and clear reach the CLI's Goal reads, and the Agents info block shows the Codex account read through that server.
     func test_codex_window_and_cli_share_one_app_server() throws {
         let fixtureName = "codex-fixture-single-server-goal-success"
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent(fixtureName).path
@@ -844,6 +844,11 @@ extension PlayhouseUITests {
         XCTAssertTrue((server["arguments"] as? [String])?.contains("features.goals=true") == true, "The one app-server always enables Codex Goals.")
         XCTAssertEqual(server["codexHome"] as? String, codexHome, "The app-server runs on the window's and the CLI's Codex home.")
         let threadID = try XCTUnwrap(try taskRecord(id: taskID)?["codexThreadID"] as? String)
+        func historyMessages() throws -> [[String: Any]] {
+            let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+            return try XCTUnwrap(history["messages"] as? [[String: Any]])
+        }
+        let userMessageIDs = try historyMessages().filter { $0["role"] as? String == "user" }.compactMap { $0["id"] as? String }
         attachScreenshot(named: "shared-codex-server-1-window-turn")
 
         // The window sets a Goal and follows the turn Codex starts for it.
@@ -860,6 +865,39 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil(goalWorking, timeout: 30), "The window should follow the Goal's work turn.")
         XCTAssertEqual(try cliGoal([taskID, "get"])?["objective"] as? String, objective)
         try assertOneLiveServer("After the window's Goal set", pid: pid)
+
+        let firstProgress = "Checking the shared server."
+        let secondProgress = "Verified the shared server."
+        let goalReply = "Goal work: \(objective)"
+        XCTAssertTrue(transcriptMessage(firstProgress).waitToExist(timeout: 15), "Completed commentary appears in the open conversation during the Goal turn.")
+        let firstMessage = try XCTUnwrap(try historyMessages().first { $0["text"] as? String == firstProgress })
+        let goalTurnID = try XCTUnwrap(firstMessage["turnID"] as? String)
+        func assertGoalMessages(_ expected: [String], turnID: String, checkGlobalCounts: Bool = true) throws {
+            let messages = try historyMessages()
+            let goalMessages = messages.filter { $0["turnID"] as? String == turnID }
+            XCTAssertEqual(goalMessages.compactMap { $0["text"] as? String }, expected)
+            XCTAssertEqual(goalMessages.compactMap { $0["role"] as? String }, expected.map { _ in "assistant" })
+            XCTAssertEqual(messages.filter { $0["role"] as? String == "user" }.compactMap { $0["id"] as? String }, userMessageIDs)
+            for text in expected where checkGlobalCounts {
+                XCTAssertEqual(messages.filter { $0["text"] as? String == text }.count, 1)
+            }
+        }
+        try assertGoalMessages([firstProgress], turnID: goalTurnID)
+        touch(stateDirectory.appendingPathComponent("release-goal-progress").path)
+        _ = try cliGoal([taskID, "get"])
+        XCTAssertTrue(transcriptMessage(secondProgress).waitToExist(timeout: 15), "The next completed message appears before the Goal turn ends.")
+        try assertGoalMessages([firstProgress, secondProgress], turnID: goalTurnID)
+        XCTAssertLessThan(transcriptMessage(firstProgress).frame.minY, transcriptMessage(secondProgress).frame.minY)
+        XCTAssertTrue(goalWorking())
+        attachAppWindowScreenshot(named: "shared-codex-server-live-goal-commentary")
+        attachElementScreenshot(transcriptMessage(secondProgress), named: "shared-codex-server-live-goal-message")
+
+        element("back-to-board-button").click()
+        openTask(named: "Shared Codex server")
+        XCTAssertTrue(transcriptMessage(firstProgress).waitToExist(timeout: 15))
+        XCTAssertTrue(transcriptMessage(secondProgress).exists)
+        XCTAssertTrue(waitUntil(goalWorking, timeout: 15), "Reopening restores the commentary while the Goal turn is still active.")
+        attachAppWindowScreenshot(named: "shared-codex-server-reopened-live-goal")
 
         // A CLI send on another task, on the same server, leaves the followed Goal turn running.
         let other = try XCTUnwrap(try runCLI([
@@ -904,17 +942,25 @@ extension PlayhouseUITests {
         XCTAssertEqual(threadResumes().count, resumedBefore, "History is read from Playhouse's store, so it never resumes the thread, even once the turn ends.")
         // The Goal's work turn, which no send streamed, is recorded once from its streamed items
         // and shows in the window, without reading Codex's thread.
-        let goalReply = "Goal work: \(objective)"
         XCTAssertTrue(waitUntil({ (try? self.historyTexts(taskID: taskID))?.contains(goalReply) == true }, timeout: 15),
-                      "The Goal's work turn is recorded when it ends.")
-        XCTAssertEqual(try historyTexts(taskID: taskID).filter { $0 == goalReply }.count, 1, "The Goal's work turn is recorded once.")
+                      "The final answer is merged when the Goal turn ends.")
+        try assertGoalMessages([firstProgress, secondProgress, goalReply], turnID: goalTurnID)
         XCTAssertTrue(transcriptMessage(goalReply).waitToExist(timeout: 15), "The window shows the recorded Goal turn.")
+        for text in [firstProgress, secondProgress, goalReply] {
+            XCTAssertEqual(transcriptMessages(text), 1, "The completed Goal shows one row for \(text)")
+        }
+        XCTAssertTrue(expandActivityDetails(), "The finalized Goal shows its command activity.")
+        let activity = element("codex-activity-details").staticTexts.matching(identifier: "codex-activity-title-\(goalTurnID)-check")
+        XCTAssertTrue(activity.firstMatch.waitToExist(timeout: 10))
+        XCTAssertEqual(activity.count, 1)
+        XCTAssertTrue(accessibleLabelOrValue(of: activity.firstMatch).contains("echo goal-check"))
         let requested = ((try? String(contentsOfFile: codexFixtureExecutable! + ".methods", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
         XCTAssertTrue(requested.contains("thread/goal/set"), "The method log saw this case's Goal requests.")
         for method in ["thread/read", "thread/turns/list", "thread/items/list"] {
             XCTAssertFalse(requested.contains(method), "Recording the Goal turn never reads Codex's thread (\(method)).")
         }
-        attachScreenshot(named: "shared-codex-server-4-recorded-goal-turn")
+        XCTAssertTrue(scrollFullyIntoView(transcriptMessage(goalReply), in: element("conversation-scroll-view")))
+        attachAppWindowScreenshot(named: "shared-codex-server-4-recorded-goal-turn")
         XCTAssertEqual(try codexUsage()?["account"] as? String, "codex-fixture@example.com")
         let hang = stateDirectory.appendingPathComponent("\(fixtureName).account-read-hang").path
         touch(hang)
@@ -943,6 +989,19 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ accessibleLabelOrValue(of: self.element("active-goal-title")).contains(cliObjective) }, timeout: 10))
         try assertOneLiveServer("After a CLI Goal set", pid: pid)
         attachScreenshot(named: "shared-codex-server-4-cli-goal-in-window")
+        XCTAssertTrue(waitUntil({ self.transcriptMessages(firstProgress) == 2 }, timeout: 15),
+                      "The second Goal turn's commentary appears before Stop.")
+        let stopMessage = try XCTUnwrap(try historyMessages().last { $0["text"] as? String == firstProgress })
+        let stopTurnID = try XCTUnwrap(stopMessage["turnID"] as? String)
+        try assertGoalMessages([firstProgress], turnID: stopTurnID, checkGlobalCounts: false)
+        element("pause-response-button").click()
+        let stoppedReply = "Goal work: \(cliObjective)"
+        XCTAssertTrue(transcriptMessage(stoppedReply).waitToExist(timeout: 15), "Stop preserves the last item without a terminal event.")
+        try assertGoalMessages([firstProgress, stoppedReply], turnID: stopTurnID, checkGlobalCounts: false)
+        XCTAssertEqual(transcriptMessages(firstProgress), 2)
+        XCTAssertEqual(transcriptMessages(stoppedReply), 1)
+        XCTAssertTrue(scrollFullyIntoView(transcriptMessage(stoppedReply), in: element("conversation-scroll-view")))
+        attachAppWindowScreenshot(named: "shared-codex-server-stopped-goal")
         XCTAssertNil(try cliGoal([taskID, "clear"]))
         XCTAssertTrue(waitUntil({ !row.exists }, timeout: 10), "The CLI's clear should reach the open window.")
 

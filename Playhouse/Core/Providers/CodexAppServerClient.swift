@@ -225,8 +225,7 @@ package final class CodexAppServerClient: ConversationProviderClient {
     /// `activeThreadID`/`activeTurnID`, which sends also use. Only a window follows its Goal
     /// signals (`goalObservationThreadID`), but every caller sees it running.
     package var contextlessTurnIDs: [String: String] = [:]
-    /// Per task thread, records a turn Codex ran without a send of ours once it ends, from the
-    /// items it streamed; no send's callbacks recorded it into Playhouse's transcript.
+    /// Per task thread, records the received items of a turn Codex ran without a Playhouse send.
     package var contextlessTurnRecorders: [String: (_ turnID: String, _ entries: [[String: Any]]) -> Void] = [:]
     /// The completed items (`{turnId, item}`) of each thread's contextless turn so far.
     package var contextlessTurnEntries: [String: [[String: Any]]] = [:]

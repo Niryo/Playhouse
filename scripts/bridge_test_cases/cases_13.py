@@ -478,7 +478,7 @@ class BridgeTestCases13:
         fallback_task, _ = self.call_cli("task", "get", failure_task_id)
         self.assertEqual(self.assert_success(fallback_task)["title"], failure_objective,
                          "A failed first-Goal title generation should use the deterministic objective fallback.")
-    # case-contract: test_codex_window_and_cli_share_one_app_server | A window and the CLI use one Codex app-server per Codex home. Every Codex request against one data folder (sends on two tasks, Goal set/get/pause/clear, history and usage refreshes, from the CLI and, in the UI, from an open window as well) runs on the same recorded server process, which listens on the shared unix socket with features.goals=true and the caller's CODEX_HOME and is the one live Codex manifest; it keeps running after every CLI Goal call, including a rejected blank objective, and a CLI call that spells the same CODEX_HOME differently reuses it. A send on the second task while the first task's Goal is active leaves that Goal active. The work turn Codex runs for the Goal is active and interruptible whether the window or the CLI set it; a history read, during it or after pausing the Goal ends it, and even with another model selected, never resumes the thread, because history is read from Playhouse's store. The Goal's work turn, which no send streamed, is recorded once from its streamed items when it ends and shows in history and the open window, without Playhouse ever reading Codex's thread. A usage read the server never answers times out without stopping the server and keeps the last known Codex account, and the next refresh reads it again. In the UI, the window sets a Goal and follows the turn Codex starts for it, which stays active and interruptible while the CLI sends on the second task and ends when the window pauses the Goal; a Goal the CLI sets appears in the open window without reopening the task, the window's pause and clear reach the CLI's Goal reads, and the Agents info block shows the Codex account read through that server.
+    # case-contract: test_codex_window_and_cli_share_one_app_server | A window and the CLI use one Codex app-server per Codex home. Every Codex request against one data folder (sends on two tasks, Goal set/get/pause/clear, history and usage refreshes, from the CLI and, in the UI, from an open window as well) runs on the same recorded server process, which listens on the shared unix socket with features.goals=true and the caller's CODEX_HOME and is the one live Codex manifest; it keeps running after every CLI Goal call, including a rejected blank objective, and a CLI call that spells the same CODEX_HOME differently reuses it. A send on the second task while the first task's Goal is active leaves that Goal active. The work turn Codex runs for the Goal is active and interruptible whether the window or the CLI set it; a history read, during it or after pausing the Goal ends it, and even with another model selected, never resumes the thread, because history is read from Playhouse's store. Each completed Goal commentary message appears in order in CLI history and the open conversation while the turn remains active, and reopening the task restores both messages during the turn. When pausing ends the turn, its final answer and terminal command activity join the existing commentary on the same provider turn exactly once and without a synthetic user message or a Codex thread read. Stop preserves a second turn's commentary and final item when the provider acknowledges interruption without a terminal event. A usage read the server never answers times out without stopping the server and keeps the last known Codex account, and the next refresh reads it again. In the UI, the window sets a Goal and follows the turn Codex starts for it, which stays active and interruptible while the CLI sends on the second task and ends when the window pauses the Goal; a Goal the CLI sets appears in the open window without reopening the task, the window's pause and clear reach the CLI's Goal reads, and the Agents info block shows the Codex account read through that server.
     def test_codex_window_and_cli_share_one_app_server(self):
         name = "codex-fixture-single-server-goal-success"
         state = self.data_directory / "single-server-fixture-state"
@@ -512,6 +512,8 @@ class BridgeTestCases13:
         self.assertTrue(server["listen"].startswith("unix://"), "The shared app-server listens on its unix socket.")
         self.assertIn("features.goals=true", server["arguments"], "The one app-server always enables Codex Goals.")
         self.assertEqual(server["codexHome"], str(codex_home), "The app-server runs on the caller's Codex home.")
+        _, before_goal = self.history_texts(task_id, env)
+        user_message_ids = [message["id"] for message in before_goal["messages"] if message["role"] == "user"]
 
         objective = "Keep the shared server running."
         goal = self.assert_success(self.call_cli("conversation", "goal", task_id, "set", "--text", objective, extra_environment=env)[0])
@@ -525,8 +527,27 @@ class BridgeTestCases13:
         thread_resumes = lambda: [entry for entry in self.jsonl(resumes) if entry["threadId"] == thread_id]
         self.assert_success(self.call_cli("conversation", "model", task_id, "set", "gpt-6-sol")[0])
         resumed_before = len(thread_resumes())
-        texts, _ = self.history_texts(task_id, env)
+        progress = ["Checking the shared server.", "Verified the shared server."]
+        self.wait_for(lambda: progress[0] in self.history_texts(task_id, env)[0],
+                      "The first completed commentary is recorded while the Goal turn is active.")
+        _, history = self.history_texts(task_id, env)
+        goal_turn_id = next(message["turnID"] for message in history["messages"] if message["text"] == progress[0])
+
+        def assert_goal_messages(expected, history):
+            messages = [message for message in history["messages"] if message.get("turnID") == goal_turn_id]
+            self.assertEqual([(message["role"], message["text"]) for message in messages],
+                             [("assistant", text) for text in expected])
+            self.assertEqual([message["id"] for message in history["messages"] if message["role"] == "user"],
+                             user_message_ids)
+
+        assert_goal_messages(progress[:1], history)
+        (state / "release-goal-progress").touch()
+        self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=env)[0])
+        self.wait_for(lambda: progress[1] in self.history_texts(task_id, env)[0],
+                      "The second completed commentary is recorded before the turn ends.")
+        texts, history = self.history_texts(task_id, env)
         self.assertIn("Hello from the CLI.", texts)
+        assert_goal_messages(progress, history)
         self.assertEqual(thread_resumes()[resumed_before:], [], "A history read never resumes a thread under its running Goal turn.")
         runtime = self.assert_success(self.call_cli("conversation", "runtime", extra_environment=env)[0])
         self.assertIn(thread_id, runtime["activeThreadIDs"], "The Goal's work turn is active even when only the CLI set the Goal.")
@@ -552,9 +573,14 @@ class BridgeTestCases13:
 
         self.wait_for(lambda: f"Goal work: {objective}" in self.history_texts(task_id, env)[0],
                       "The Goal's work turn, which no send streamed, is recorded from its streamed items when it ends.")
-        texts, _ = self.history_texts(task_id, env)
+        texts, history = self.history_texts(task_id, env)
         self.assertIn("Hello from the CLI.", texts)
-        self.assertEqual(texts.count(f"Goal work: {objective}"), 1, texts)
+        assert_goal_messages(progress + [f"Goal work: {objective}"], history)
+        activities = [activity for activity in history["activities"] if activity["id"] == f"{goal_turn_id}-check"]
+        self.assertEqual([(activity["turnID"], activity["status"]) for activity in activities],
+                         [(goal_turn_id, "completed")])
+        for text in progress + [f"Goal work: {objective}"]:
+            self.assertEqual(texts.count(text), 1, texts)
         self.assertEqual(thread_resumes()[resumed_before:], [], "History is read from Playhouse's store, so it never resumes the thread, even once the turn ends.")
         requested = Path(env["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] + ".methods").read_text(encoding="utf-8").split()
         self.assertIn("thread/goal/set", requested, "The method log saw this case's Goal requests.")
@@ -586,6 +612,18 @@ class BridgeTestCases13:
         self.assertIsNone(self.assert_success(self.call_cli("conversation", "goal", task_id, "clear", extra_environment=env)[0]))
         self.assertIsNone(self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=env)[0]))
         assert_one_live_server("After a CLI Goal clear", pid)
+
+        stop_objective = "Set from the command line."
+        self.assert_success(self.call_cli("conversation", "goal", task_id, "set", "--text", stop_objective, extra_environment=env)[0])
+        self.wait_for(lambda: self.history_texts(task_id, env)[0].count(progress[0]) == 2,
+                      "The second Goal turn's commentary appears before Stop.")
+        _, history = self.history_texts(task_id, env)
+        goal_turn_id = next(message["turnID"] for message in reversed(history["messages"]) if message["text"] == progress[0])
+        assert_goal_messages(progress[:1], history)
+        self.assert_success(self.call_cli("conversation", "stop", task_id, extra_environment=env)[0])
+        _, history = self.history_texts(task_id, env)
+        assert_goal_messages([progress[0], f"Goal work: {stop_objective}"], history)
+        self.assertIsNone(self.assert_success(self.call_cli("conversation", "goal", task_id, "clear", extra_environment=env)[0]))
     # case-contract: test_codex_legacy_keyed_server_retires_after_restart | A Codex app-server started under the earlier shared-client key, which also held two goal flags, is retired by the next daemon. When its daemon dies and a fresh daemon starts for the data folder, it reconnects to the legacy server only to retire it: with no turn left to follow, the server is stopped and its manifest removed, and the next Codex send, from the CLI or, in the UI, from the window, runs on one new server under the current key (executable, Codex home, data folder), leaving one live Codex server.
     def test_codex_legacy_keyed_server_retires_after_restart(self):
         name = "codex-fixture-single-server-goal-success"

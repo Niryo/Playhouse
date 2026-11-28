@@ -54,8 +54,25 @@ def mcp_login(runtime, _session_state, message):
         "authorizationUrl": f"https://auth.example.test/codex/authorize?server={name}", "loginId": f"fixture-login-{name}"}})
 
 
+def goal_message(turn_id, suffix, phase, text):
+    return {"id": f"{turn_id}-{suffix}", "type": "agentMessage", "phase": phase, "text": text}
+
+
+def emit_goal_item(runtime, thread_id, turn_id, item):
+    runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+        "threadId": thread_id, "turnId": turn_id, "item": item}})
+
+
 def get_goal(runtime, _session_state, message):
     _session_state.goal = runtime.json.loads(_session_state.goal_path.read_text(encoding="utf-8")) if _session_state.goal_path.is_file() else None
+    if _session_state.goal is not None:
+        thread_id = _session_state.goal["threadId"]
+        turn_id = _session_state.goal_turns.get(thread_id)
+        release_progress = _session_state.fixture_state_directory / "release-goal-progress"
+        if turn_id and release_progress.exists():
+            release_progress.unlink()
+            emit_goal_item(runtime, thread_id, turn_id,
+                           goal_message(turn_id, "verified", "commentary", "Verified the shared server."))
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"goal": _session_state.goal}})
 
 
@@ -78,14 +95,23 @@ def set_goal(runtime, _session_state, message):
             _session_state.goal_turns[goal_thread] = f"turn-goal-{runtime.uuid.uuid4()}"
             runtime.write({"jsonrpc": "2.0", "method": "turn/started", "params": {
                 "threadId": goal_thread, "turn": {"id": _session_state.goal_turns[goal_thread], "status": "inProgress"}}})
-            # The work turn streams its reply; no send of Playhouse's follows it.
-            runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
-                "threadId": goal_thread, "turnId": _session_state.goal_turns[goal_thread],
-                "item": {"id": f"item-goal-{runtime.uuid.uuid4()}", "type": "agentMessage", "phase": "final_answer",
-                         "text": f"Goal work: {_session_state.goal['objective']}"}}})
+            turn_id = _session_state.goal_turns[goal_thread]
+            emit_goal_item(runtime, goal_thread, turn_id,
+                           goal_message(turn_id, "checking", "commentary", "Checking the shared server."))
         elif _session_state.goal["status"] != "active" and goal_thread in _session_state.goal_turns:
+            turn_id = _session_state.goal_turns.pop(goal_thread)
+            final = goal_message(turn_id, "final", "final_answer", f"Goal work: {_session_state.goal['objective']}")
+            emit_goal_item(runtime, goal_thread, turn_id, final)
+            # Repeat streamed messages and include an activity only in the terminal envelope.
+            items = [
+                goal_message(turn_id, "checking", "commentary", "Checking the shared server."),
+                goal_message(turn_id, "verified", "commentary", "Verified the shared server."),
+                final,
+                {"id": f"{turn_id}-check", "type": "commandExecution", "status": "completed",
+                 "command": "echo goal-check", "aggregatedOutput": "goal-check", "durationMs": 12},
+            ]
             runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
-                "threadId": goal_thread, "turn": {"id": _session_state.goal_turns.pop(goal_thread), "status": "completed"}}})
+                "threadId": goal_thread, "turn": {"id": turn_id, "status": "interrupted", "items": items}}})
 
 
 def clear_goal(runtime, _session_state, message):
@@ -316,6 +342,13 @@ def steer_turn(runtime, _session_state, message):
 
 
 def interrupt_turn(runtime, _session_state, message):
+    params = message.get("params", {})
+    thread_id = params.get("threadId")
+    turn_id = _session_state.goal_turns.get(thread_id)
+    if turn_id and params.get("turnId") == turn_id and _session_state.goal:
+        # Acknowledge Stop without a terminal event after sending a final item.
+        emit_goal_item(runtime, thread_id, turn_id,
+                       goal_message(turn_id, "final", "final_answer", f"Goal work: {_session_state.goal['objective']}"))
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {}})
 
 

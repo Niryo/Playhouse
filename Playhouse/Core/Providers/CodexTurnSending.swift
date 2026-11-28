@@ -52,7 +52,8 @@ extension CodexAppServerClient {
         wasLastTurnInterrupted = true
         interruptedThreadIDs.insert(threadID)
         if contextlessTurnIDs.removeValue(forKey: threadID) != nil {
-            contextlessTurnEntries.removeValue(forKey: threadID)
+            let entries = contextlessTurnEntries.removeValue(forKey: threadID) ?? []
+            contextlessTurnRecorders[threadID]?(turnID, entries)
             Self.processActiveThreadIDs.remove(threadID)
             ConversationSteerMailbox.clearActiveTurn(threadID: threadID)
             isTurnActive = !contextlessTurnIDs.isEmpty || turnContexts.values.contains { $0.turnID != nil }
