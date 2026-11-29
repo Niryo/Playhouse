@@ -494,4 +494,220 @@ extension PlayhouseUITests {
         openReturnedParallelPage(packingPageID, title: "Packing list")
         attachScreenshot(named: "parallel-bubbles-restart-3-returned")
     }
+
+    // case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends the objective's /goal command again and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
+    func test_claude_goal_runs_native_goal_command() throws {
+        var environment = try installClaudeFixture(named: "claude-fixture-ui-goal")
+        let claudeConfig = dataDirectory.appendingPathComponent("claude-config").path
+        environment["CLAUDE_CONFIG_DIR"] = claudeConfig
+        environment["PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR"] = claudeConfig
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        // The CLI's requests read Claude Code's sessions from the same configuration folder.
+        func cli(_ arguments: [String], expectedStatus: Int32? = 0) throws -> [String: Any] {
+            try runCLI(arguments, expectedStatus: expectedStatus, extraEnvironment: environment)
+        }
+        let executable = try XCTUnwrap(claudeFixtureExecutable)
+        let historyURL = URL(fileURLWithPath: executable + ".history")
+        let hold = URL(fileURLWithPath: executable + ".goal-hold")
+        let working = URL(fileURLWithPath: executable + ".goal-working")
+        addTeardownBlock { try? FileManager.default.removeItem(at: hold) }
+        func fixtureTurns() -> [[String: Any]] {
+            ((try? JSONSerialization.jsonObject(with: Data(contentsOf: historyURL))) as? [String: Any])?["turns"] as? [[String: Any]] ?? []
+        }
+        func goalCommands() -> [String] { fixtureTurns().compactMap { $0["goalCommand"] as? String } }
+        func goal(_ id: String) throws -> [String: Any]? {
+            try cli(["conversation", "goal", id, "get"])["result"] as? [String: Any]
+        }
+        func holdGoal() {
+            try? FileManager.default.removeItem(at: working)
+            FileManager.default.createFile(atPath: hold.path, contents: Data())
+        }
+        func releaseGoal() { try? FileManager.default.removeItem(at: hold) }
+        func waitForWorkingGoal(_ objective: String) {
+            XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: working.path) }, timeout: 30),
+                          "The goal turn for \(objective) should be working.")
+        }
+        func submitGoal(_ objective: String) {
+            enterGoalMode()
+            let composer = element("message-composer")
+            XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 15), "The composer should accept the goal.")
+            composer.click()
+            composer.typeKey("a", modifierFlags: .command)
+            composer.typeKey(.delete, modifierFlags: [])
+            composer.typeText(objective)
+            element("send-message-button").click()
+        }
+        let row = element("active-goal-progress-row")
+        /// A goal pause or clear stops the goal's turn on purpose: no error, and no stopped
+        /// response to continue (a paused goal resumes from its row).
+        func assertStoppedQuietly(_ action: String) {
+            XCTAssertFalse(waitUntil({ self.element("codex-chat-error").exists || self.element("continue-response-button").exists }, timeout: 2),
+                           "\(action) a goal ends its turn without an error or a Continue response.")
+        }
+        func goalTitle() -> String { accessibleLabelOrValue(of: element("active-goal-title")) }
+        let achievements = app.descendants(matching: .any).matching(identifier: "goal-achieved-banner")
+        func transcriptMessages(_ role: String, _ text: String) -> XCUIElementQuery {
+            app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "\(role)-message-", text))
+        }
+
+        try createTaskFixture(title: "Untitled task", roots: [fixture.primary.path])
+        let goalTaskID = try taskID(named: "Untitled task")
+        _ = try cli(["conversation", "provider", goalTaskID, "set", "claude"])
+        XCTAssertEqual((try cli(["conversation", "provider", goalTaskID])["result"] as? [String: Any])?["supportsGoals"] as? Bool, true)
+        XCTAssertNil(try goal(goalTaskID), "A Claude task with no session has no goal.")
+        XCTAssertEqual((try cli(["conversation", "goal", goalTaskID, "pause"], expectedStatus: 1)["error"] as? [String: Any])?["code"] as? String, "invalid_transition")
+        XCTAssertEqual((try cli(["conversation", "goal", goalTaskID, "resume"], expectedStatus: 1)["error"] as? [String: Any])?["code"] as? String, "invalid_transition")
+        openTask(named: "Untitled task")
+        enterGoalMode()
+        element("send-message-button").click()
+        XCTAssertTrue(element("codex-chat-error").waitToExist(timeout: 5), "A blank goal is rejected.")
+        XCTAssertTrue(element("codex-chat-error").label.contains("4,000 characters"))
+        XCTAssertEqual(goalCommands(), [], "Rejected goal changes reach no Claude turn.")
+
+        // The composer's goal entry sends Claude Code's own /goal command as the turn's prompt.
+        let objective = "Write done.txt containing ok"
+        submitGoal(objective)
+        XCTAssertTrue(waitUntil({ goalCommands().contains(objective) && self.noTurnIsRunning() }, timeout: 30), "The goal turn should run and end.")
+        let goalTurn = try XCTUnwrap(fixtureTurns().first { $0["goalCommand"] as? String == objective })
+        XCTAssertEqual(goalTurn["userText"] as? String, "/goal \(objective)", "The prompt is exactly the /goal command.")
+        let titleTurn = try XCTUnwrap(fixtureTurns().last { ($0["userText"] as? String ?? "").hasPrefix("Write a concise task title") })
+        XCTAssertTrue((titleTurn["userText"] as? String ?? "").contains(objective), "The title is generated from the objective.")
+        XCTAssertFalse((titleTurn["userText"] as? String ?? "").contains("/goal"), "The title request leaves out the command.")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("task-view-title")) == "Generated Claude title" }, timeout: 10))
+        XCTAssertTrue(transcriptMessages("user", "/goal \(objective)").firstMatch.waitToExist(timeout: 10), "The transcript shows the goal command.")
+        XCTAssertTrue(transcriptMessages("assistant", "The goal is met: \(objective)").firstMatch.waitToExist(timeout: 10), "The transcript shows the turn's answer.")
+        XCTAssertTrue(achievements.firstMatch.waitToExist(timeout: 10), "A met Claude goal shows its achievement.")
+        XCTAssertTrue(accessibleLabelOrValue(of: achievements.firstMatch).contains("Goal achieved"))
+        let firstAnswer = transcriptMessages("assistant", "The goal is met: \(objective)").firstMatch
+        XCTAssertTrue(waitUntil({ achievements.firstMatch.frame.minY > firstAnswer.frame.maxY }, timeout: 10),
+                      "The achievement follows the turn that met the goal.")
+        XCTAssertFalse(row.exists, "A met goal is no longer pursued.")
+        let met = try XCTUnwrap(try goal(goalTaskID))
+        XCTAssertEqual(met["status"] as? String, "complete")
+        XCTAssertEqual(met["tokensUsed"] as? Int, 1234)
+        XCTAssertEqual(met["timeUsedSeconds"] as? Double, 4)
+        attachScreenshot(named: "Claude goal met: the /goal turn and its achievement")
+        attachElementScreenshot(achievements.firstMatch, named: "Claude goal achievement close up")
+
+        // A held goal turn is a pursued goal that is working; pausing stops it and clears the goal.
+        let second = "Keep the build green"
+        holdGoal()
+        submitGoal(second)
+        waitForWorkingGoal(second)
+        XCTAssertTrue(row.waitToExist(timeout: 10), "A pursued Claude goal shows its row.")
+        XCTAssertTrue(waitUntil({ goalTitle().contains("Pursuing goal") && goalTitle().contains(second) }, timeout: 10), "Unexpected goal title: \(goalTitle())")
+        XCTAssertTrue(waitUntil({ self.element("pause-response-button").exists }, timeout: 10), "The window follows the goal's working turn with its stop control.")
+        XCTAssertEqual(try goal(goalTaskID)?["status"] as? String, "active")
+        attachScreenshot(named: "Pursuing a Claude goal while its turn works")
+        attachElementScreenshot(row, named: "Pursued Claude goal row close up")
+        element("goal-pause-resume-button").click()
+        XCTAssertTrue(waitUntil({ goalTitle().contains("Paused goal") }, timeout: 20), "Pausing shows the paused goal.")
+        XCTAssertTrue(waitUntil({ goalCommands().suffix(2) == [second, "clear"] && self.noTurnIsRunning() }, timeout: 20),
+                      "Pausing stops the goal turn and sends /goal clear.")
+        releaseGoal()
+        XCTAssertTrue(waitUntil({ !self.element("pause-response-button").exists }, timeout: 10), "A paused goal has no turn working.")
+        assertStoppedQuietly("Pausing")
+        XCTAssertEqual(try goal(goalTaskID)?["status"] as? String, "paused", "The paused goal persists.")
+        attachScreenshot(named: "Paused Claude goal")
+        XCTAssertEqual((try cli(["conversation", "goal", goalTaskID, "pause"], expectedStatus: 1)["error"] as? [String: Any])?["code"] as? String, "invalid_transition")
+        attachElementScreenshot(row, named: "Paused Claude goal row close up")
+        element("back-to-board-button").click()
+        openTask(named: "Generated Claude title")
+        XCTAssertTrue(row.waitToExist(timeout: 10), "Reopening the task restores the paused goal.")
+        XCTAssertTrue(waitUntil({ goalTitle().contains("Paused goal") && goalTitle().contains(second) }, timeout: 10))
+        XCTAssertFalse(element("continue-response-button").exists, "A reopened paused goal resumes from its row, not as a stopped response.")
+
+        // Resuming sends the objective's /goal command again, and the goal completes.
+        element("goal-pause-resume-button").click()
+        XCTAssertTrue(waitUntil({ goalCommands().filter { $0 == second }.count == 2 && self.noTurnIsRunning() }, timeout: 30),
+                      "Resuming sends the goal's command again.")
+        // The first achievement may have scrolled out of the lazy transcript; both stay recorded.
+        let secondAnswers = transcriptMessages("assistant", "The goal is met: \(second)")
+        XCTAssertTrue(waitUntil({
+            guard secondAnswers.count > 0 else { return false }
+            let answerBottom = secondAnswers.element(boundBy: secondAnswers.count - 1).frame.maxY
+            return achievements.allElementsBoundByIndex.contains { $0.frame.minY > answerBottom }
+        }, timeout: 15), "The resumed goal's achievement follows its own answer.")
+        let timeline = try XCTUnwrap(UserDefaults(suiteName: preferencesSuiteName)?
+            .data(forKey: "playhouse.codex.goal-achievement-timeline.\(goalTaskID.uppercased())"))
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: timeline) as? [Any])?.count, 2, "Both met goals keep their achievement.")
+        XCTAssertTrue(waitUntil({ !row.exists }, timeout: 10))
+        XCTAssertEqual(try goal(goalTaskID)?["status"] as? String, "complete")
+        attachScreenshot(named: "Resumed Claude goal met")
+
+        // Clearing an active goal stops its turn and clears it in the session.
+        let third = "Document the release"
+        holdGoal()
+        submitGoal(third)
+        waitForWorkingGoal(third)
+        XCTAssertTrue(waitUntil({ goalTitle().contains(third) }, timeout: 10))
+        element("goal-clear-button").click()
+        XCTAssertTrue(waitUntil({ !row.exists }, timeout: 20), "Clearing hides the goal.")
+        XCTAssertTrue(waitUntil({ goalCommands().suffix(2) == [third, "clear"] && self.noTurnIsRunning() }, timeout: 20))
+        releaseGoal()
+        assertStoppedQuietly("Clearing")
+        XCTAssertNil(try goal(goalTaskID), "A cleared goal reads as none.")
+
+        // Clearing a paused goal sends nothing to Claude Code.
+        let fourth = "Tidy the changelog"
+        holdGoal()
+        submitGoal(fourth)
+        waitForWorkingGoal(fourth)
+        XCTAssertTrue(waitUntil({ goalTitle().contains(fourth) }, timeout: 10))
+        element("goal-pause-resume-button").click()
+        XCTAssertTrue(waitUntil({ goalTitle().contains("Paused goal") && self.noTurnIsRunning() }, timeout: 20))
+        releaseGoal()
+        let sent = goalCommands().count
+        element("goal-clear-button").click()
+        XCTAssertTrue(waitUntil({ !row.exists }, timeout: 10))
+        XCTAssertNil(try goal(goalTaskID))
+        XCTAssertEqual(goalCommands().count, sent, "Clearing a paused goal sends no command.")
+
+        // A goal set in a fresh optimized-context session carries its context in the launch instructions.
+        try createTaskFixture(title: "Seeded goal task", roots: [fixture.primary.path])
+        let seededID = try taskID(named: "Seeded goal task")
+        _ = try cli(["conversation", "provider", seededID, "set", "claude"])
+        _ = try cli(["conversation", "context-mode", seededID, "set", "optimized"])
+        _ = try cli(["conversation", "send", seededID, "--message", "Survey the repository."])
+        let seededGoal = try XCTUnwrap(try cli(["conversation", "goal", seededID, "set", "--text", "Summarize the survey"])["result"] as? [String: Any])
+        XCTAssertEqual(seededGoal["status"] as? String, "complete")
+        let seededTurn = try XCTUnwrap(fixtureTurns().first { $0["goalCommand"] as? String == "Summarize the survey" })
+        XCTAssertEqual(seededTurn["userText"] as? String, "/goal Summarize the survey", "No context goes ahead of the command.")
+        let arguments = try XCTUnwrap(seededTurn["arguments"] as? [String])
+        let instructions = arguments[try XCTUnwrap(arguments.firstIndex(of: "--append-system-prompt")) + 1]
+        XCTAssertTrue(instructions.contains("<playhouse-handoff-context>"))
+        XCTAssertTrue(instructions.contains("Survey the repository."), "The seed reaches Claude in its launch instructions.")
+
+        // Clearing a met goal makes it read as none, and an over-long goal is rejected.
+        _ = try cli(["conversation", "goal", seededID, "clear"])
+        XCTAssertNil(try goal(seededID), "A cleared met goal reads as none.")
+        let tooLong = try cli(["conversation", "goal", seededID, "set", "--text", String(repeating: "x", count: 4001)], expectedStatus: 2)
+        XCTAssertEqual((tooLong["error"] as? [String: Any])?["code"] as? String, "invalid_argument")
+
+        // While a goal is active, an optimized follow-up keeps the goal's session.
+        holdGoal()
+        let heldSet = try startCLIProcess(["conversation", "goal", seededID, "set", "--text", "Hold the survey goal"], extraEnvironment: environment)
+        waitForWorkingGoal("Hold the survey goal")
+        let heldSession = try XCTUnwrap(try taskRecord(id: seededID)?["claudeSessionID"] as? String)
+        _ = try cli(["conversation", "stop", seededID])
+        releaseGoal()
+        let stopped = try XCTUnwrap(try finishCLIProcess(heldSet)["result"] as? [String: Any])
+        XCTAssertEqual(stopped["status"] as? String, "active", "Stop leaves the goal set.")
+        _ = try cli(["conversation", "send", seededID, "--message", "Status update?"])
+        let followUp = try XCTUnwrap(fixtureTurns().last { ($0["userText"] as? String ?? "").hasSuffix("Status update?") })
+        XCTAssertEqual(followUp["sessionID"] as? String, heldSession, "The goal's session is kept.")
+        XCTAssertEqual(followUp["resumed"] as? Bool, true)
+        _ = try cli(["conversation", "goal", seededID, "clear"])
+
+        // A goal whose resumed session is missing gets the recovered conversation in its launch instructions.
+        _ = try cli(["conversation", "context-mode", seededID, "set", "full"])
+        try Data("Playhouse test owns this missing-session trigger.\n".utf8).write(to: URL(fileURLWithPath: executable + ".missing-resume"))
+        let recoveredGoal = try XCTUnwrap(try cli(["conversation", "goal", seededID, "set", "--text", "Recheck the survey"])["result"] as? [String: Any])
+        XCTAssertEqual(recoveredGoal["status"] as? String, "complete")
+        let recovered = try XCTUnwrap(fixtureTurns().first { $0["goalCommand"] as? String == "Recheck the survey" })
+        XCTAssertEqual(recovered["userText"] as? String, "/goal Recheck the survey", "No recovered context goes ahead of the command.")
+        let recoveredArguments = try XCTUnwrap(recovered["arguments"] as? [String])
+        let recoveredInstructions = recoveredArguments[try XCTUnwrap(recoveredArguments.firstIndex(of: "--append-system-prompt")) + 1]
+        XCTAssertTrue(recoveredInstructions.contains("Survey the repository."), "The recovered conversation reaches Claude in its launch instructions.")
+    }
 }

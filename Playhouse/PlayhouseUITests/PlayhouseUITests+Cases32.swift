@@ -1787,7 +1787,7 @@ extension PlayhouseUITests {
 }
 
 extension PlayhouseUITests {
-    // case-contract: test_slash_commands_menu_lists_commands_and_items | The composer's / commands come from the built-in Built-in Commands headless plugin, which reads everything it shows through bridge commands and acts through ui calls. Typing / where a word starts anywhere in the composer opens a command menu listing /mcp, /plan, /goal, /skill, /login and /plugin in that order, narrowed to the commands whose name starts with what follows the /. On a Claude task /goal can't be chosen and says goal mode isn't supported by Claude, while on a Codex task it can. Choosing /plan turns plan mode on and choosing /goal on a Codex task opens the goal entry, each removing the typed command from the draft. The command menu shares the mention menu's look: the same floating panel, as wide as the mention menu, with the same section headers and highlighted-row surface. Typing a command with its own list in full lists its items, narrowed by text after a space: /mcp lists the MCP servers the composer can mention, and asked with sign-in status marks each server with the agents that need a sign-in to it (shown as a Sign in button per agent on its row); /skill lists the mentionable skills, editable ones with a working gear and built-in ones with a disabled gear; choosing either mentions it as @handle in place of the command. /login lists both agents, the task's own first, and choosing one starts that agent's sign-in, opening the link Codex's sign-in returns. /plugin lists Create Plugin first, which turns on Add Plugin mode, then the user's own plugins (never built-in ones), disabled ones marked so, each with edit, which opens the plugin's editor conversation, delete, which asks first, and a settings gear that stays disabled until plugins have settings. In the window an MCP server's gear opens the MCP page with that server's editor, its Sign in button opens the MCP page filtered to it and starts that agent's sign-in, and every choice removes the typed command. slash-commands run runs a command, chooses one of its items or presses an item's button the same way the window does and reports the plugin's host calls. Disabling the Built-in Commands plugin removes its commands from the menu and from slash-commands, and enabling it restores them. Listing without a task is a usage error and for an unknown task is not_found; running without a command, with an item for a command without a list, without an item for a command with a list, or with a button but no item is a usage error, and an unknown command, item or button is not_found.
+    // case-contract: test_slash_commands_menu_lists_commands_and_items | The composer's / commands come from the built-in Built-in Commands headless plugin, which reads everything it shows through bridge commands and acts through ui calls. Typing / where a word starts anywhere in the composer opens a command menu listing /mcp, /plan, /goal, /skill, /login and /plugin in that order, narrowed to the commands whose name starts with what follows the /. On an OpenCode task /goal can't be chosen and says goal mode isn't supported by OpenCode, while on Claude and Codex tasks it can. Choosing /plan turns plan mode on and choosing /goal on a Claude or Codex task opens the goal entry, each removing the typed command from the draft. The command menu shares the mention menu's look: the same floating panel, as wide as the mention menu, with the same section headers and highlighted-row surface. Typing a command with its own list in full lists its items, narrowed by text after a space: /mcp lists the MCP servers the composer can mention, and asked with sign-in status marks each server with the agents that need a sign-in to it (shown as a Sign in button per agent on its row); /skill lists the mentionable skills, editable ones with a working gear and built-in ones with a disabled gear; choosing either mentions it as @handle in place of the command. /login lists both agents, the task's own first, and choosing one starts that agent's sign-in, opening the link Codex's sign-in returns. /plugin lists Create Plugin first, which turns on Add Plugin mode, then the user's own plugins (never built-in ones), disabled ones marked so, each with edit, which opens the plugin's editor conversation, delete, which asks first, and a settings gear that stays disabled until plugins have settings. In the window an MCP server's gear opens the MCP page with that server's editor, its Sign in button opens the MCP page filtered to it and starts that agent's sign-in, and every choice removes the typed command. slash-commands run runs a command, chooses one of its items or presses an item's button the same way the window does and reports the plugin's host calls. Disabling the Built-in Commands plugin removes its commands from the menu and from slash-commands, and enabling it restores them. Listing without a task is a usage error and for an unknown task is not_found; running without a command, with an item for a command without a list, without an item for a command with a list, or with a button but no item is a usage error, and an unknown command, item or button is not_found.
     func test_slash_commands_menu_lists_commands_and_items() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let codexPath = try XCTUnwrap(codexFixtureExecutable)
@@ -1802,6 +1802,8 @@ extension PlayhouseUITests {
         try writeSkill(in: skillsCodexHome.appendingPathComponent("skills/.system"), "slash-system-skill", "Bundled with Codex")
         try writeMcpJSON(mcpClaudeState, ["mcpServers": ["slash-remote": ["type": "http", "url": "https://remote.example.com/mcp"]]])
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-slash")
+        // Installed so the window shows the OpenCode task as OpenCode's rather than falling back.
+        _ = try installOpenCodeFixture(named: "opencode-fixture-slash")
         let claudeAuth = URL(fileURLWithPath: claude.path + ".auth-state")
         try writeMcpJSON(URL(fileURLWithPath: claude.path + ".mcp-status"), [["name": "slash-remote", "status": "needs-auth"]])
         try writeMcpJSON(URL(fileURLWithPath: codexPath + ".mcp-status"), [["name": "slash-remote", "authStatus": "notLoggedIn", "tools": [:]]])
@@ -1813,6 +1815,7 @@ extension PlayhouseUITests {
         let task = try createSkillsTask("Slash task", repositories: [repository], provider: "claude")
         let taskID = try XCTUnwrap(task["id"] as? String)
         _ = try createSkillsTask("Slash Codex task", repositories: [repository], provider: "codex")
+        let openCodeTaskID = try XCTUnwrap(try createSkillsTask("Slash OpenCode task", repositories: [repository], provider: "opencode")["id"] as? String)
 
         let menu = element("slash-menu")
         let composer = element("message-composer")
@@ -1852,15 +1855,22 @@ extension PlayhouseUITests {
         XCTAssertEqual(highlighted.firstMatch.identifier, "slash-command-mcp", "The first row starts highlighted.")
         XCTAssertEqual(slashRows(), ["mcp", "plan", "goal", "skill", "login", "plugin"], "Every command is listed, in order.")
         let goal = element("slash-command-goal")
-        XCTAssertFalse(goal.isEnabled, "Claude can't run goal mode, so /goal can't be chosen.")
-        // The row shows why; the button carries the same text as its accessibility value.
-        let reason = goal.value as? String ?? ""
-        XCTAssertTrue(reason.contains("isn't supported by Claude"), "The row says why: \(reason)")
-        attachScreenshot(named: "Typing / lists the commands; goal mode isn't supported by Claude")
-        attachElementScreenshot(menu, named: "Command menu with /goal disabled on Claude")
+        XCTAssertTrue(goal.isEnabled, "Claude runs goal mode, so /goal can be chosen.")
+        // The button carries the row's text as its accessibility value: the description, not a reason.
+        XCTAssertEqual(goal.value as? String, "Turn on goal mode", "An enabled /goal shows its description.")
+        attachScreenshot(named: "Typing / lists the commands; /goal is available on Claude")
+        attachElementScreenshot(menu, named: "Command menu with /goal enabled on Claude")
         clickRow(goal)
-        XCTAssertFalse(waitUntil({ (composer.value as? String) != "Draft first, then /" }, timeout: 2), "A disabled command does nothing when clicked.")
-        XCTAssertTrue(menu.exists, "and the menu stays open.")
+        XCTAssertTrue(waitUntil({ (composer.value as? String) == "Draft first, then " }, timeout: 5), "Choosing /goal on Claude removes the typed command.")
+        XCTAssertTrue(waitUntil({ self.isModeOn("conversation-goal-button") }, timeout: 5), "Choosing /goal on Claude opens the goal entry.")
+        XCTAssertTrue(waitForDisappearance(menu))
+        attachScreenshot(named: "Choosing /goal on a Claude task opens the goal entry")
+        element("conversation-goal-button").click()
+        XCTAssertTrue(waitUntil({ !self.isModeOn("conversation-goal-button") }, timeout: 5), "The Goal button turns goal entry off again.")
+        composer.click()
+        composer.typeKey(.downArrow, modifierFlags: .command)
+        composer.typeText("/")
+        XCTAssertTrue(menu.waitToExist(timeout: 10), "Typing / again reopens the command menu.")
 
         composer.typeText("pl")
         XCTAssertTrue(waitUntil({ slashRows() == ["plan", "plugin"] }, timeout: 5), "Typing after the / narrows the commands by prefix.")
@@ -2067,15 +2077,45 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ self.isModeOn("conversation-goal-button") }, timeout: 5), "Choosing /goal opens the goal entry.")
         attachScreenshot(named: "Choosing /goal on a Codex task opens the goal entry")
 
+        // OpenCode has no goal mode: its /goal row is disabled, says why and does nothing.
+        element("back-to-board-button").click()
+        openTask(named: "Slash OpenCode task")
+        let openCodeComposer = element("message-composer")
+        XCTAssertTrue(waitUntil({ openCodeComposer.exists && openCodeComposer.isHittable }, timeout: 15))
+        XCTAssertTrue(waitUntil({ self.element("conversation-provider-menu").label.contains("OpenCode") }, timeout: 10), "The window shows the task's OpenCode provider.")
+        openCodeComposer.click()
+        openCodeComposer.typeKey("a", modifierFlags: .command)
+        openCodeComposer.typeKey(.delete, modifierFlags: [])
+        openCodeComposer.typeText("/go")
+        let openCodeGoal = element("slash-command-goal")
+        XCTAssertTrue(openCodeGoal.waitToExist(timeout: 10))
+        XCTAssertFalse(openCodeGoal.isEnabled, "OpenCode can't run goal mode, so /goal can't be chosen.")
+        let openCodeReason = openCodeGoal.value as? String ?? ""
+        XCTAssertTrue(openCodeReason.contains("isn't supported by OpenCode"), "The row says why: \(openCodeReason)")
+        attachElementScreenshot(menu, named: "Command menu with /goal disabled on OpenCode")
+        clickRow(openCodeGoal)
+        XCTAssertFalse(waitUntil({ (openCodeComposer.value as? String) != "/go" }, timeout: 2), "A disabled command does nothing when clicked.")
+        XCTAssertTrue(menu.exists, "and the menu stays open.")
+        openCodeComposer.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(menu))
+        openCodeComposer.typeKey("a", modifierFlags: .command)
+        openCodeComposer.typeKey(.delete, modifierFlags: [])
+
         let listed = try XCTUnwrap(try runCLI(["slash-commands", "list", "--task", taskID])["result"] as? [String: Any])
         let commands = try XCTUnwrap(listed["commands"] as? [[String: Any]])
         XCTAssertEqual(commands.compactMap { $0["name"] as? String }, ["mcp", "plan", "goal", "skill", "login", "plugin"])
         XCTAssertEqual(Set(commands.compactMap { $0["pluginID"] as? String }), ["built-in-commands"], "Every command is the Built-in Commands plugin's.")
-        XCTAssertEqual(commands.first { $0["name"] as? String == "goal" }?["enabled"] as? Bool, false)
+        XCTAssertEqual(commands.first { $0["name"] as? String == "goal" }?["enabled"] as? Bool, true, "Claude runs goal mode.")
+        let openCodeListed = try XCTUnwrap(try runCLI(["slash-commands", "list", "--task", openCodeTaskID])["result"] as? [String: Any])
+        let openCodeListedGoal = try XCTUnwrap((openCodeListed["commands"] as? [[String: Any]])?.first { $0["name"] as? String == "goal" })
+        XCTAssertEqual(openCodeListedGoal["enabled"] as? Bool, false, "OpenCode can't run goal mode.")
+        XCTAssertTrue((openCodeListedGoal["disabledReason"] as? String ?? "").contains("isn't supported by OpenCode"))
         let planRun = try XCTUnwrap(try runCLI(["slash-commands", "run", "--task", taskID, "--command", "plan"])["result"] as? [String: Any])
         let planCalls = try XCTUnwrap(planRun["hostCalls"] as? [[String: Any]])
         XCTAssertEqual(planCalls.compactMap { $0["name"] as? String }, ["composer.setMode"], "/plan is one host call that turns plan mode on.")
-        assertCLIError(try runCLI(["slash-commands", "run", "--task", taskID, "--command", "goal"], expectedStatus: 1), code: "unavailable")
+        let goalRun = try XCTUnwrap(try runCLI(["slash-commands", "run", "--task", taskID, "--command", "goal"])["result"] as? [String: Any])
+        XCTAssertEqual((goalRun["hostCalls"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["composer.setMode"], "/goal on Claude turns goal mode on.")
+        assertCLIError(try runCLI(["slash-commands", "run", "--task", openCodeTaskID, "--command", "goal"], expectedStatus: 1), code: "unavailable")
 
         // Disabling the Built-in Commands plugin takes its commands out of the composer.
         _ = try runCLI(["plugin", "disable", "--id", "built-in-commands"])

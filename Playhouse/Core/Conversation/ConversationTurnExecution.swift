@@ -136,6 +136,14 @@ extension ConversationManager {
         var task = try tasks.conversationSubject(taskID)
         let provider = task.conversationProvider
         let client = clients.client(for: provider)
+        // A Claude goal turn's prompt is Claude Code's `/goal` command; titles and branch names
+        // come from its objective, as a Codex goal's do.
+        let claudeGoalObjective = provider == .claude ? ClaudeGoal.objective(inCommand: normalizedText) : nil
+        let titleText = provider == .claude ? ClaudeGoal.objective(inCommand: typedText) ?? typedText : typedText
+        // The composer's goal entry and `conversation goal set` share the Codex goal's length rule.
+        if let claudeGoalObjective, claudeGoalObjective.count > 4000 {
+            throw BridgeCommandError(code: "invalid_argument", message: "Goal text must contain 1 to 4,000 characters.")
+        }
         let modelID = try requestedModelID ?? self.modelID(taskID: taskID) ?? provider.defaultModelID
         guard Self.isValidModelID(modelID) else {
             throw BridgeCommandError(code: "invalid_argument", message: ConversationManager.invalidModelIDMessage)
@@ -233,7 +241,7 @@ extension ConversationManager {
                     let titleWorkspace = try ConversationWorkspaceContext(roots: titleRoots, rootlessDirectory: settingsManager.defaultParentFolderURL)
                     resolvedWorktreeTitle = try await generateAndApplyTitle(
                         taskID: taskID,
-                        prompt: typedText,
+                        prompt: titleText,
                         workspace: titleWorkspace,
                         clients: clients.helperClients(preferring: provider)
                     )
@@ -252,8 +260,8 @@ extension ConversationManager {
             if !task.isStandaloneChat && task.authoringPluginID == nil {
                 task = try await tasks.prepareRepositoryWorktrees(
                     taskID,
-                    fallbackPrompt: isPlayhouseNudge && !task.hasUnsentDraft ? (task.savedPrompt ?? typedText) : typedText,
-                    resolvedTitle: resolvedWorktreeTitle ?? typedText
+                    fallbackPrompt: isPlayhouseNudge && !task.hasUnsentDraft ? (task.savedPrompt ?? titleText) : titleText,
+                    resolvedTitle: resolvedWorktreeTitle ?? titleText
                 )
             }
             try ConversationTurnLaunch.checkStop(taskID)
@@ -279,7 +287,7 @@ extension ConversationManager {
                         do {
                             _ = try await self.generateAndApplyTitle(
                                 taskID: taskID,
-                                prompt: typedText,
+                                prompt: titleText,
                                 workspace: workspace,
                                 clients: titleClients
                             )
@@ -418,8 +426,8 @@ extension ConversationManager {
                     message: "Playhouse couldn't open this chat page's own conversation. Try again."
                 )
             } else if let existing = task.activeConversationID, startsOptimizedSession,
-                      // A Codex goal belongs to its thread; rotating would strand it, so a task
-                      // pursuing one keeps its thread until the goal is cleared.
+                      // A goal belongs to its thread or session; rotating would strand it, so a
+                      // task pursuing one keeps it until the goal is cleared or met.
                       await !Self.threadHasGoal(existing, provider: provider, clients: clients, workspace: workspace) {
                 // Optimized context: a follow-up starts like a first message, in a fresh session
                 // seeded with the conversation's outline and the user's own messages, and the
@@ -609,14 +617,31 @@ extension ConversationManager {
             phase = "\(provider.rawValue)-turn"
             try tasks.activateConversationTurnOutcome(taskID)
             installStoppingOutcomeProbe(taskID: taskID, client: client, threadID: threadID)
+            if let claudeGoalObjective { beginClaudeGoal(taskID: taskID, objective: claudeGoalObjective) }
+            // The recovered transcript already holds what a provider-switch handoff carries.
+            // An optimized seed already holds every visible turn a provider switch would hand off.
+            let turnContext = [missingThreadRecoveryContext ?? optimizedSeedContext ?? segment?.handoff, standaloneChatSeedContext]
+                .compactMap { $0 }.joined(separator: "\n\n").nilWhenBlank
+            // Claude Code runs a `/goal` command only from the very start of the prompt, so such a
+            // turn carries its context in the instructions it launches with instead.
+            let sendsClaudeGoalCommand = provider == .claude && ClaudeGoal.isCommand(normalizedText)
+            let turnInstructions = TaskThreadDeveloperInstructions.make(
+                taskID: taskID,
+                repositories: task.repositoryWorktrees,
+                contextFolders: task.contextFolderPaths,
+                repositoryRootPath: repositoryRoot?.path,
+                isStandaloneChat: task.isStandaloneChat,
+                isPluginEditor: task.authoringPluginID != nil,
+                isArchived: task.status == .done,
+                pluginPlacement: task.authoringPluginPlacement,
+                pluginID: task.authoringPluginID,
+                pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
+                pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
+                pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
+                isOptimizedContext: task.conversationContextMode == .optimized
+            )
             try await client.sendMessage(
-                ConversationHandoff.prompt(
-                    normalizedText,
-                    // The recovered transcript already holds what a provider-switch handoff carries.
-                    // An optimized seed already holds every visible turn a provider switch would hand off.
-                    context: [missingThreadRecoveryContext ?? optimizedSeedContext ?? segment?.handoff, standaloneChatSeedContext]
-                        .compactMap { $0 }.joined(separator: "\n\n").nilWhenBlank
-                ),
+                sendsClaudeGoalCommand ? normalizedText : ConversationHandoff.prompt(normalizedText, context: turnContext),
                 imageDataURLs: imageDataURLs,
                 mode: mode,
                 modelID: modelID,
@@ -624,21 +649,7 @@ extension ConversationManager {
                 threadID: threadID,
                 workspace: workspace,
                 sessionRecoveryContext: sessionRecoveryContext,
-                developerInstructions: TaskThreadDeveloperInstructions.make(
-                    taskID: taskID,
-                    repositories: task.repositoryWorktrees,
-                    contextFolders: task.contextFolderPaths,
-                    repositoryRootPath: repositoryRoot?.path,
-                    isStandaloneChat: task.isStandaloneChat,
-                    isPluginEditor: task.authoringPluginID != nil,
-                    isArchived: task.status == .done,
-                    pluginPlacement: task.authoringPluginPlacement,
-                    pluginID: task.authoringPluginID,
-                    pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
-                    pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
-                    pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
-                    isOptimizedContext: task.conversationContextMode == .optimized
-                ),
+                developerInstructions: sendsClaudeGoalCommand ? RuleBridgeLaunch.combined(turnInstructions, turnContext) : turnInstructions,
                 onDelta: callbacks.onDelta,
                 onFinalMessage: callbacks.onFinalMessage,
                 onActivity: callbacks.onActivity,
@@ -749,11 +760,15 @@ extension ConversationManager {
         return finalHistory
     }
 
-    /// Whether the provider's thread is pursuing a goal (active or paused). Only Codex has goals.
+    /// Whether the provider's thread is pursuing a goal (active, or paused on Codex's thread; a
+    /// paused Claude goal is cleared in its session and sent again on resume, so it holds none).
     package static func threadHasGoal(
         _ threadID: String, provider: ConversationProvider, clients: ConversationClients, workspace: ConversationWorkspaceContext
     ) async -> Bool {
-        guard provider.supportsGoals else { return false }
-        return ((try? await clients.codex.getGoal(threadID: threadID, workspace: workspace)) ?? nil) != nil
+        switch provider {
+        case .codex: return ((try? await clients.codex.getGoal(threadID: threadID, workspace: workspace)) ?? nil) != nil
+        case .claude: return ClaudeGoal.read(sessionID: threadID, configDirectory: clients.claude.configDirectory)?.status == "active"
+        case .opencode: return false
+        }
     }
 }

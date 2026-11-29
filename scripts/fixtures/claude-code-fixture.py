@@ -404,6 +404,74 @@ def write_session_context(session_id, tokens, minutes_ago=0):
         handle.write(json.dumps(entry) + "\n")
 
 
+def write_session_entry(session_id, entry):
+    """Appends one entry, stamped now, to the session's own transcript, as Claude Code does."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not config or not session_id:
+        return
+    project = Path(config) / "projects" / "-fixture-project"
+    project.mkdir(parents=True, exist_ok=True)
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z"
+    with open(project / f"{session_id}.jsonl", "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"timestamp": timestamp, "sessionId": session_id, **entry}) + "\n")
+
+
+def run_goal_command(session_id, arguments):
+    """Claude Code's own `/goal`, as v2.1.311 runs it in stream-json mode: the command's output is
+    a synthetic assistant message carrying `local_command_run`, the session transcript records
+    the command (`commandRun`) and each check of the goal (`goal_status`), and a goal set this way
+    is worked on in the rest of the turn until a check finds it met, which clears it. Returns
+    whether the turn ended because Playhouse interrupted it. `<executable>.goal-hold` keeps the
+    goal's work going, after touching `<executable>.goal-working`, until the turn is interrupted."""
+    def command_output(value):
+        write({"type": "assistant", "parent_tool_use_id": None, "uuid": f"fixture-goal-{time.time_ns()}",
+               "local_command_run": {"command": "goal", "args": arguments},
+               "message": {"id": f"fixture-goal-{time.time_ns()}", "model": "<synthetic>", "role": "assistant",
+                           "content": [{"type": "text", "text": value}], "usage": call_usage(0, 0, 0, 0)}})
+
+    def record_command(output):
+        write_session_entry(session_id, {"type": "system", "subtype": "local_command",
+                                         "content": f"<local-command-stdout>{output}</local-command-stdout>",
+                                         "commandRun": {"command": "goal", "args": arguments}})
+
+    if arguments in ("", "clear"):
+        output = "Goal cleared" if arguments == "clear" else "No goal set. Usage: `/goal <condition>`"
+        record_command(output)
+        command_output(output)
+        write({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "result": output})
+        return False
+    record_command(f"Goal set: {arguments}")
+    write_session_entry(session_id, {"type": "attachment", "attachment": {
+        "type": "goal_status", "met": False, "sentinel": True, "condition": arguments}})
+    command_output(f"Goal set: {arguments}")
+    text("msg_fixture_goal_working", f"Working toward the goal: {arguments}")
+    write_session_entry(session_id, {"type": "assistant", "message": {
+        "id": "msg_fixture_goal_working", "role": "assistant", "usage": call_usage(100, 400, 50, 20)}})
+    if Path(str(sys.argv[0]) + ".goal-hold").exists():
+        Path(str(sys.argv[0]) + ".goal-working").touch()
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            line = STDIN.readline(0.05)
+            if line is None:
+                continue
+            control = json.loads(line)
+            if control.get("type") == "control_request" and control.get("request", {}).get("subtype") == "interrupt":
+                write({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": control.get("request_id"), "response": {},
+                }})
+                write({"type": "result", "subtype": "error", "is_error": True, "result": "Interrupted"})
+                return True
+        raise TimeoutError("The held goal turn was not interrupted.")
+    write_session_entry(session_id, {"type": "attachment", "attachment": {
+        "type": "goal_status", "met": True, "condition": arguments,
+        "reason": "The fixture checked the condition and found it met.",
+        "iterations": 1, "durationMs": 4000, "tokens": 1234}})
+    text("msg_fixture_goal_met", f"The goal is met: {arguments}")
+    write({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
+           "result": f"The goal is met: {arguments}"})
+    return False
+
+
 def write_compaction_boundary(session_id, trigger, pre_tokens, post_tokens=6000):
     config = os.environ.get("CLAUDE_CONFIG_DIR")
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
@@ -736,6 +804,7 @@ def fixture_commands():
     commands = [
         {"name": "simplify", "description": "Review the changed code for reuse.", "builtin": True},
         {"name": "compact", "description": "Free up context by summarizing the conversation so far", "builtin": True},
+        {"name": "goal", "description": "Set a goal \u2014 keep working until the condition is met", "builtin": True},
     ]
     arguments = sys.argv[1:]
     folders = [os.getcwd()] + [arguments[index + 1] for index, value in enumerate(arguments[:-1]) if value == "--add-dir"]
@@ -1013,6 +1082,14 @@ def main():
                     "input_tokens": 20, "output_tokens": 40, "cache_read_input_tokens": 180000,
                     "cache_creation_input_tokens": 0
                 }})
+                continue
+            goal_command = user_text.strip()
+            if goal_command.startswith("/goal") and (len(goal_command) == 5 or goal_command[5].isspace()):
+                turn["goalCommand"] = goal_command[5:].strip()
+                turn["interrupted"] = run_goal_command(session_id, turn["goalCommand"])
+                history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
+                history.setdefault("turns", []).append(dict(turn))
+                history_path.write_text(json.dumps(history), encoding="utf-8")
                 continue
             if match := re.search(r"fill context to (\d+) tokens(?: (\d+) minutes ago)?", user_text.lower()):
                 filled = int(match.group(1))

@@ -682,7 +682,8 @@ def scenario_claude_capabilities(ws):
     claude = capabilities["claude"]
     require(claude["isAvailable"] and not claude.get("error"), f"Claude Code should report its capabilities: {claude}")
     require(version_tuple(claude["version"]) >= version_tuple(MINIMUM_CLAUDE_VERSION), f"Claude Code {claude['version']} is older than {MINIMUM_CLAUDE_VERSION}.")
-    require(claude["supportsGoals"] is False and capabilities["codex"]["supportsGoals"] is True, "Goal support should be Codex-only.")
+    require(claude["supportsGoals"] is True and capabilities["codex"]["supportsGoals"] is True,
+            f"Claude Code should list its /goal command, and Codex supports goals: {claude}")
     models = ws.run_cli("conversation", "models", task_id)["models"]
     # The picker drops the `default` placeholder and every superseded version, so a live
     # list is the newest concrete release of each family, one of them flagged default.
@@ -694,6 +695,21 @@ def scenario_claude_capabilities(ws):
     require(not any(model["id"] in bare_aliases for model in models),
             f"Live Claude models should be the resolved concrete IDs, not bare aliases: {models}")
     return "native capability report"
+
+
+def scenario_claude_native_goal(ws):
+    # The real Claude Code runs /goal from the turn's whole prompt, keeps working until its
+    # own check finds the condition met, and records that in the session Playhouse reads.
+    task_id = ws.create_task("Claude goal integration")["id"]
+    goal = ws.run_cli("conversation", "goal", task_id, "set", "--text",
+                      "the file goal-note.txt exists in the working directory and contains the word ready")
+    require(goal and goal["status"] == "complete", f"Claude should meet the goal and report it complete: {goal}")
+    require(goal["timeUsedSeconds"] and goal["timeUsedSeconds"] > 0, f"A met goal reports the check's duration: {goal}")
+    require("ready" in (ws.first / "goal-note.txt").read_text(encoding="utf-8"), "Claude should have worked toward the goal.")
+    require(ws.run_cli("conversation", "goal", task_id, "get") == goal, "The met goal should read back unchanged.")
+    messages = ws.run_cli("conversation", "history", task_id)["messages"]
+    require(any(m["role"] == "user" and m["text"].startswith("/goal ") for m in messages), f"The goal turn's prompt is the command: {messages}")
+    return "native /goal met and read back"
 
 
 def scenario_claude_answer_survives_outcome_report(ws):
@@ -755,7 +771,8 @@ SHARED_SCENARIOS = [
     scenario_bridged_skill_reaches_provider,
 ]
 UNIQUE_SCENARIOS = {
-    "claude": [scenario_claude_question_round_trip, scenario_claude_capabilities, scenario_claude_answer_survives_outcome_report],
+    "claude": [scenario_claude_question_round_trip, scenario_claude_capabilities, scenario_claude_answer_survives_outcome_report,
+               scenario_claude_native_goal],
     "codex": [scenario_codex_pinned_model],
     "opencode": [],
 }

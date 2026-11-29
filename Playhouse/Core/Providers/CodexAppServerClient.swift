@@ -1,27 +1,5 @@
 import Foundation
 
-package struct CodexThreadGoal: Codable, Equatable {
-    package let threadID: String
-    package let objective: String
-    package let status: String
-    package let tokenBudget: Int?
-    package let tokensUsed: Int?
-    package let timeUsedSeconds: Double?
-
-    package enum CodingKeys: String, CodingKey {
-        case threadID = "threadId", objective, status, tokenBudget, tokensUsed, timeUsedSeconds
-    }
-
-    package init(threadID: String, objective: String, status: String, tokenBudget: Int?, tokensUsed: Int?, timeUsedSeconds: Double?) {
-        self.threadID = threadID
-        self.objective = objective
-        self.status = status
-        self.tokenBudget = tokenBudget
-        self.tokensUsed = tokensUsed
-        self.timeUsedSeconds = timeUsedSeconds
-    }
-}
-
 @MainActor
 package final class CodexAppServerClient: ConversationProviderClient {
     package let provider = ConversationProvider.codex
