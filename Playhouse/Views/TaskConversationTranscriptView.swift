@@ -519,10 +519,14 @@ extension TaskConversationView {
 
     /// The active goal above the composer box, composed only of plugin atoms
     /// (Plugins/Atoms); a native timeline ticks its elapsed time.
-    package func activeGoalRow(_ activeGoal: CodexThreadGoal) -> some PHView {
+    package func activeGoalRow(_ activeGoal: ThreadGoal) -> some PHView {
         let isPaused = activeGoal.status == "paused"
-        let progress = conversationRuntime.snapshot.goal.turnStartedThreadID == task.codexThreadID
-            ? "Work started" : (conversationRuntime.isTurnActive(threadID: task.codexThreadID ?? "") ? "Working" : "Waiting")
+        // A Claude goal works only inside its session's turns (this window's own, or one it
+        // follows); Codex reports the turn it starts.
+        let progress = provider == .claude
+            ? (isResponding || providerTurnIsActive ? "Working" : "Waiting")
+            : conversationRuntime.snapshot.goal.turnStartedThreadID == task.codexThreadID
+                ? "Work started" : (conversationRuntime.isTurnActive(threadID: task.codexThreadID ?? "") ? "Working" : "Waiting")
         return AtomPanel(
             props: PanelProps(fill: "primary", fillOpacity: 0.10, cornerRadius: 18, stroke: "primary", strokeOpacity: 0.08),
             common: AtomCommon(testID: "active-goal-progress-row", value: progress, padding: 0, paddingX: 14, paddingY: 10)
@@ -545,7 +549,7 @@ extension TaskConversationView {
                 }
                 AtomButton(
                     common: AtomCommon(testID: "goal-pause-resume-button", label: isPaused ? "Resume goal" : "Pause goal", help: isPaused ? "Resume goal" : "Pause goal"),
-                    action: { Task { await mutateGoal(isPaused ? "resume" : "pause") } }
+                    action: { Task { if isPaused { await resumeGoal(activeGoal) } else { _ = await mutateGoal("pause") } } }
                 ) {
                     AtomIcon(props: IconProps(name: isPaused ? PHIcon.playFill.name : "pause"))
                 }

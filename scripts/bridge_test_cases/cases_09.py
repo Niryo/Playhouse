@@ -263,7 +263,7 @@ class BridgeTestCases09:
         self.assertIn("restarted", recovered_record["statusMessage"].lower())
         self.assertEqual(recovered_record["savedPrompt"], stale_prompt)
         self.assertIsNone(recovered_record.get("pendingSubmittedPrompt"))
-    # case-contract: test_conversation_provider_selection_persists_and_validates | New tasks use the default provider from settings, which starts as Codex and rejects unknown providers, and task create can choose a provider explicitly and saves a --prompt description without starting the task, rejecting a blank or missing prompt; the UI shows that task in Backlog with the description unsent in its composer. A task without a conversation switches providers immediately; provider choice persists across fresh CLI/XPC reads and an app relaunch. Each provider's selected model becomes the default for conversations without an override; conversation-specific selections persist across provider switches and fresh CLI/XPC reads without reusing the other provider's model. Unknown providers and Done-task switches are rejected, and history has no provider boundary. A Claude task names Claude in the empty conversation, hides Goal mode, and rejects Goal changes through CLI/XPC. Switching a task's provider also updates the sticky default provider for new tasks and chats.
+    # case-contract: test_conversation_provider_selection_persists_and_validates | New tasks use the default provider from settings, which starts as Codex and rejects unknown providers, and task create can choose a provider explicitly and saves a --prompt description without starting the task, rejecting a blank or missing prompt; the UI shows that task in Backlog with the description unsent in its composer. A task without a conversation switches providers immediately; provider choice persists across fresh CLI/XPC reads and an app relaunch. Each provider's selected model becomes the default for conversations without an override; conversation-specific selections persist across provider switches and fresh CLI/XPC reads without reusing the other provider's model. Unknown providers and Done-task switches are rejected, and history has no provider boundary. A Claude task names Claude in the empty conversation and offers Goal mode, while an OpenCode task hides Goal mode and rejects Goal changes through CLI/XPC. Switching a task's provider also updates the sticky default provider for new tasks and chats.
     def test_conversation_provider_selection_persists_and_validates(self):
         settings = self.assert_success(self.call_cli("settings", "get")[0])
         self.assertEqual(settings["defaultProvider"], "codex", "Existing installs keep Codex as the default provider.")
@@ -320,7 +320,7 @@ class BridgeTestCases09:
         self.assertEqual(fresh["conversationProvider"], "claude", "The provider choice persists across fresh CLI/XPC reads.")
         self.assertEqual(
             self.assert_success(self.call_cli("conversation", "provider", codex_task["id"])[0]),
-            {"provider": "claude", "supportsGoals": False},
+            {"provider": "claude", "supportsGoals": True},
         )
         history = self.assert_success(self.call_cli("conversation", "history", codex_task["id"])[0])
         self.assertEqual(history["messages"], [])
@@ -329,11 +329,18 @@ class BridgeTestCases09:
         self.assertEqual(self.conversation_row_counts(codex_task["id"]), {"turns": 0, "messages": 0, "activities": 0},
                          "No transcript rows are written before the first turn.")
 
-        goal_set, _ = self.call_cli("conversation", "goal", claude_task["id"], "set", "--text", "Ship it", expected_status=1)
-        self.assert_failure(goal_set, "invalid_transition")
-        self.assertIn("Goals are available only in Codex conversations", goal_set["error"]["message"])
         goal_get = self.assert_success(self.call_cli("conversation", "goal", claude_task["id"], "get")[0])
-        self.assertIsNone(goal_get, "A Claude task reports no Goal.")
+        self.assertIsNone(goal_get, "A Claude task without a session reports no Goal.")
+        opencode_task = self.create_task("OpenCode goal task", provider="opencode")
+        self.assertEqual(
+            self.assert_success(self.call_cli("conversation", "provider", opencode_task["id"])[0]),
+            {"provider": "opencode", "supportsGoals": False},
+        )
+        goal_set, _ = self.call_cli("conversation", "goal", opencode_task["id"], "set", "--text", "Ship it", expected_status=1)
+        self.assert_failure(goal_set, "invalid_transition")
+        self.assertIn("Goals are available only in Codex and Claude conversations", goal_set["error"]["message"])
+        goal_get = self.assert_success(self.call_cli("conversation", "goal", opencode_task["id"], "get")[0])
+        self.assertIsNone(goal_get, "An OpenCode task reports no Goal.")
 
         done_task = self.create_task("Provider done task", roots=[self.secondary])
         self.assert_success(self.call_cli("conversation", "provider", done_task["id"], "set", "codex")[0])

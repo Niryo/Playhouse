@@ -619,6 +619,15 @@ extension TaskConversationView {
         }
         // A page the user started from the composer goes with the message they typed for it.
         let startsNewPage = usesComposerDraft && task.isStandaloneChat && startsNewChatPage
+        if usesComposerDraft && isEnteringGoal && pendingAnnotations.isEmpty && provider == .claude && !text.isEmpty {
+            // A Claude goal is Claude Code's own `/goal` command, sent as the turn's prompt like
+            // any message, so the goal's work streams here as that turn.
+            isEnteringGoal = false
+            draft = ClaudeGoal.command(objective: text)
+            showStartedClaudeGoal(text)
+            sendMessage()
+            return
+        }
         if usesComposerDraft && isEnteringGoal && pendingAnnotations.isEmpty {
             isPreparingSubmittedMessage = true
             draft = ""
@@ -772,6 +781,7 @@ extension TaskConversationView {
                 }
                 // A turn that finished despite a late stop has nothing left to continue.
                 if sendGeneration == generation { hasPausedResponse = false }
+                isStoppingTurnForGoal = false
                 isComposerFocused = true
             } catch {
                 // Text that streamed before the failure is part of what the window showed.
@@ -780,6 +790,9 @@ extension TaskConversationView {
                     pluginBridgeRecoveryError = error.localizedDescription
                 }
                 let stoppedBeforeStart = ConversationTurnLaunch.isStoppedBeforeStart(error)
+                // Only this send's end consumes a goal pause or clear, however it ended.
+                let stoppedForGoal = isStoppingTurnForGoal
+                isStoppingTurnForGoal = false
                 guard sendGeneration == generation else {
                     // A newer send owns the composer. A message stopped before the agent
                     // started on it never joined the conversation.
@@ -790,7 +803,9 @@ extension TaskConversationView {
                 }
                 responseStartedAt = nil
                 WorkspaceSettings.preferencesStore.removeObject(forKey: responseStartedAtDefaultsKey)
-                if !stoppedBeforeStart,
+                if !stoppedBeforeStart, stoppedForGoal {
+                    // A goal pause or clear ended the goal's turn; the goal row shows what is left.
+                } else if !stoppedBeforeStart,
                    isPausingResponse || conversationRuntime.wasLastTurnInterrupted(threadID: task.activeConversationID ?? "") {
                     hasPausedResponse = true
                 } else if !stoppedBeforeStart, let deliveredHistory = await historyIfSendReachedConversation(text, after: sendAnchorID) {

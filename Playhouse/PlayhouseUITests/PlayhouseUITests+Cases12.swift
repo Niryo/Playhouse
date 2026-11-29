@@ -748,10 +748,12 @@ extension PlayhouseUITests {
     func test_claude_stop_rejection_restores_active_task() throws {
         try exerciseRejectedStop(provider: "claude", title: "Claude rejected stop")
     }
-    // case-contract: test_conversation_provider_selection_persists_and_validates | New tasks use the default provider from settings, which starts as Codex and rejects unknown providers, and task create can choose a provider explicitly and saves a --prompt description without starting the task, rejecting a blank or missing prompt; the UI shows that task in Backlog with the description unsent in its composer. A task without a conversation switches providers immediately; provider choice persists across fresh CLI/XPC reads and an app relaunch. Each provider's selected model becomes the default for conversations without an override; conversation-specific selections persist across provider switches and fresh CLI/XPC reads without reusing the other provider's model. Unknown providers and Done-task switches are rejected, and history has no provider boundary. A Claude task names Claude in the empty conversation, hides Goal mode, and rejects Goal changes through CLI/XPC. Switching a task's provider also updates the sticky default provider for new tasks and chats.
+    // case-contract: test_conversation_provider_selection_persists_and_validates | New tasks use the default provider from settings, which starts as Codex and rejects unknown providers, and task create can choose a provider explicitly and saves a --prompt description without starting the task, rejecting a blank or missing prompt; the UI shows that task in Backlog with the description unsent in its composer. A task without a conversation switches providers immediately; provider choice persists across fresh CLI/XPC reads and an app relaunch. Each provider's selected model becomes the default for conversations without an override; conversation-specific selections persist across provider switches and fresh CLI/XPC reads without reusing the other provider's model. Unknown providers and Done-task switches are rejected, and history has no provider boundary. A Claude task names Claude in the empty conversation and offers Goal mode, while an OpenCode task hides Goal mode and rejects Goal changes through CLI/XPC. Switching a task's provider also updates the sticky default provider for new tasks and chats.
     func test_conversation_provider_selection_persists_and_validates() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         try installClaudeFixtureExecutable(named: "claude-fixture-provider-selection")
+        // Installed so the window shows the OpenCode task as OpenCode's rather than falling back.
+        _ = try installOpenCodeFixture(named: "opencode-fixture-provider-selection")
         launchApp(defaultParent: fixture.parent.path)
         let settings = try XCTUnwrap(try runCLI(["settings", "get"])["result"] as? [String: Any])
         XCTAssertEqual(settings["defaultProvider"] as? String, "codex", "Existing installs keep Codex as the default provider.")
@@ -810,10 +812,18 @@ extension PlayhouseUITests {
         XCTAssertEqual((history["providerBoundaries"] as? [Any])?.count, 0)
 
         XCTAssertTrue(element("conversation-plan-button").waitToExist(timeout: 5), "Claude tasks show the Plan button.")
-        XCTAssertFalse(element("conversation-goal-button").exists, "Claude tasks hide the Goal button.")
-        let goal = try runCLI(["conversation", "goal", taskID, "set", "--text", "Ship it"], expectedStatus: 1)
+        XCTAssertTrue(element("conversation-goal-button").waitToExist(timeout: 5), "Claude tasks offer Goal mode.")
+        let openCode = try XCTUnwrap(try runCLI(["task", "create", "--title", "OpenCode goal UI", "--prompt", "Fixture task description.", "--provider", "opencode"])["result"] as? [String: Any])
+        let openCodeID = try XCTUnwrap(openCode["id"] as? String)
+        XCTAssertEqual((try runCLI(["conversation", "provider", openCodeID])["result"] as? [String: Any])?["supportsGoals"] as? Bool, false)
+        let goal = try runCLI(["conversation", "goal", openCodeID, "set", "--text", "Ship it"], expectedStatus: 1)
         XCTAssertEqual((goal["error"] as? [String: Any])?["code"] as? String, "invalid_transition")
-        XCTAssertTrue(((goal["error"] as? [String: Any])?["message"] as? String ?? "").contains("Goals are available only in Codex conversations"))
+        XCTAssertTrue(((goal["error"] as? [String: Any])?["message"] as? String ?? "").contains("Goals are available only in Codex and Claude conversations"))
+        element("back-to-board-button").click()
+        openTask(named: "OpenCode goal UI")
+        XCTAssertTrue(element("message-composer").waitToExist(timeout: 10), "The OpenCode task's composer loads.")
+        XCTAssertTrue(waitUntil({ self.element("conversation-provider-menu").label.contains("OpenCode") }, timeout: 10), "The window shows the task's OpenCode provider.")
+        XCTAssertFalse(element("conversation-goal-button").exists, "OpenCode tasks hide the Goal button.")
 
         element("back-to-board-button").click()
         relaunchApp()

@@ -307,12 +307,15 @@ package final class ClaudeCodeClient: ConversationProviderClient {
             capabilities.isAvailable = true
             capabilities.version = response.initialize["claude_code_version"] as? String
             capabilities.skills = (response.initialize["commands"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            // Claude Code lists `/goal` only where it can run it (a trusted workspace with hooks).
+            capabilities.supportsGoals = capabilities.skills.contains("goal")
             capabilities.subagents = (response.initialize["agents"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
             capabilities.mcpServers = (response.extra["mcpServers"] as? [[String: Any]] ?? []).compactMap { server in
                 guard let name = server["name"] as? String else { return nil }
                 return .init(name: name, status: server["status"] as? String ?? "unknown")
             }
             capabilities.notes = ["Uses your Claude Code settings, skills, hooks, and MCP servers."]
+                + [capabilities.supportsGoals ? "Goals are available." : "This Claude Code has no /goal command, so goals are unavailable."]
         } catch {
             capabilities.error = error.localizedDescription
         }
@@ -497,9 +500,12 @@ package final class ClaudeCodeClient: ConversationProviderClient {
         runner.compactionTrigger = requestedCompactionTriggers.removeValue(forKey: sessionID)
         runners[sessionID] = runner
         Self.activeRunnersBySessionID[sessionID] = runner
-        // A new turn supersedes a stop another client recorded for this session.
-        for client in Self.allSharedPrimaryClients { client.interruptedThreadIDs.remove(sessionID) }
-        interruptedThreadIDs.remove(sessionID)
+        // A new turn supersedes a stop another client recorded for this session; a `/goal`
+        // command Playhouse runs after stopping a goal's turn is not one (see `runGoalCommand`).
+        if !Self.goalCommandSessionIDs.contains(sessionID) {
+            for client in Self.allSharedPrimaryClients { client.interruptedThreadIDs.remove(sessionID) }
+            interruptedThreadIDs.remove(sessionID)
+        }
         activityDurationsByThread[sessionID] = [:]
         lastFinishedThreadID = sessionID
         defer {
@@ -579,6 +585,50 @@ package final class ClaudeCodeClient: ConversationProviderClient {
             onProgressMessage: { _ in },
             onTurnStarted: { _ in },
             onTokenUsage: callbacks.onTokenUsage
+        )
+    }
+
+    /// Sessions running a `runGoalCommand` turn, which leaves their interrupted marker alone.
+    private static var goalCommandSessionIDs = Set<String>()
+
+    /// Runs one of Claude Code's own `/goal` commands (see `ClaudeGoal`) in an existing
+    /// session, as a turn of its own that Playhouse doesn't record: `/goal clear` needs no model
+    /// call. A turn of the session that is still ending, such as a goal turn just stopped, is
+    /// given a moment to let go of the session first.
+    package func runGoalCommand(
+        _ command: String,
+        threadID: String,
+        modelID: String,
+        effort: ConversationEffort,
+        workspace: ConversationWorkspaceContext
+    ) async throws {
+        let deadline = Date.now.addingTimeInterval(10)
+        while Self.activeRunnersBySessionID[threadID] != nil, Date.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        // The stopped goal turn stays the session's last turn for whoever waits on its outcome.
+        Self.goalCommandSessionIDs.insert(threadID)
+        defer { Self.goalCommandSessionIDs.remove(threadID) }
+        try await sendMessage(
+            command,
+            mode: .code,
+            modelID: modelID,
+            effort: effort,
+            threadID: threadID,
+            workspace: workspace,
+            developerInstructions: nil,
+            onDelta: { _ in },
+            onFinalMessage: { _ in },
+            onActivity: { _ in },
+            onDiff: { _ in },
+            onHistory: { _ in },
+            onActionRequest: {},
+            onUserInput: { request in
+                self.rejectUserInput(requestID: request.id, threadID: request.threadID, message: "This is Playhouse clearing a goal; there is nobody to answer.")
+            },
+            onProgressMessage: { _ in },
+            onTurnStarted: { _ in },
+            onTokenUsage: { _ in }
         )
     }
 

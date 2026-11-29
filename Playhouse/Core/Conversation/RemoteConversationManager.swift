@@ -535,12 +535,12 @@ package struct RemoteConversationManager {
             .decoded([ConversationProviderCapabilities].self)
     }
 
-    package func goal(taskID: UUID, objective: String? = nil, action: String = "get", observeRuntime: Bool = false) async throws -> CodexThreadGoal? {
+    package func goal(taskID: UUID, objective: String? = nil, action: String = "get", observeRuntime: Bool = false) async throws -> ThreadGoal? {
         var arguments: [String: BridgeValue] = ["taskID": id(taskID), "action": .string(action), "observe": .boolean(observeRuntime)]
         if let objective { arguments["objective"] = .string(objective) }
         let result = try await daemon.call("conversation.goal", arguments)
         if case .null = result { return nil }
-        return try result.decoded(CodexThreadGoal.self)
+        return try result.decoded(ThreadGoal.self)
     }
 
     package func subagentHistory(taskID: UUID, activity: ConversationActivity) async throws -> ConversationHistory {

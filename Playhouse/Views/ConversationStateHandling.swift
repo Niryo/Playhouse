@@ -348,13 +348,18 @@ extension TaskConversationView {
         Task { try? await conversationManager.setEffort(taskID: task.id, effort: pickerEffort) }
     }
     package func mutateGoal(_ action: String, objective: String? = nil, observeRuntime: Bool = false) async -> Bool {
+        if provider == .claude, action == "pause" || action == "clear", isResponding { isStoppingTurnForGoal = true }
         do {
             activeGoal = try await conversationManager.goal(taskID: task.id, objective: objective, action: action, observeRuntime: observeRuntime)
             if action == "set", let activeGoal { reconcileGoalGeneration(with: activeGoal) }
             goalStatusUpdatedAt = .now
             if action == "clear" { isGoalExpanded = false }
+            // The goal's turn was stopped on purpose: a paused goal resumes from its row and a
+            // cleared one is gone, so there is no stopped response to continue.
+            if provider == .claude, action == "pause" || action == "clear" { hasPausedResponse = false }
             return true
         } catch {
+            isStoppingTurnForGoal = false
             errorMessage = error.localizedDescription
             if action == "set" {
                 draft = objective ?? ""
@@ -365,7 +370,53 @@ extension TaskConversationView {
         }
     }
 
-    package func reconcileGoalGeneration(with goal: CodexThreadGoal) {
+    /// Resumes a paused goal. A Claude goal resumes by sending its `/goal` command again, as a
+    /// turn this window streams; Codex's app-server resumes a Codex goal on its own.
+    package func resumeGoal(_ goal: ThreadGoal) async {
+        guard provider == .claude else {
+            _ = await mutateGoal("resume")
+            return
+        }
+        showStartedClaudeGoal(goal.objective)
+        sendMessage(overrideText: ClaudeGoal.command(objective: goal.objective))
+    }
+
+    /// Shows a Claude goal this window is sending as active while its turn runs. The goal itself
+    /// is read back from Claude Code's session when the turn ends.
+    package func showStartedClaudeGoal(_ objective: String) {
+        activeGoal = ThreadGoal(
+            threadID: task.claudeSessionID ?? "", objective: objective, status: "active", tokenBudget: nil, tokensUsed: nil,
+            timeUsedSeconds: activeGoal?.objective == objective ? activeGoal?.timeUsedSeconds : 0
+        )
+        goalStatusUpdatedAt = .now
+    }
+
+    /// Rereads the goal once a turn pursuing it ends, and when that turn met it, records the
+    /// achievement after the turn's last message. `skipsWithoutGoal` leaves the conversation
+    /// alone after an ordinary turn of a task that has no goal (every Claude turn calls this).
+    package func refreshGoalAfterTurn(completedTurnID: String?, skipsWithoutGoal: Bool = false) async {
+        let hadGoal = activeGoal != nil
+        activeGoal = try? await conversationManager.goal(taskID: task.id)
+        goalStatusUpdatedAt = .now
+        if skipsWithoutGoal, !hadGoal, activeGoal == nil { return }
+        await refreshGoalConversation()
+        guard let activeGoal, activeGoal.status == "complete" else { return }
+        reconcileGoalGeneration(with: activeGoal)
+        guard let generationID = currentGoalGenerationID,
+              !goalAchievementTimelineEntries.contains(where: { $0.id == generationID }) else { return }
+        let completionMessage = completedTurnID.flatMap { turnID in
+            conversationMessages.last(where: { $0.turnID == turnID })
+        } ?? conversationMessages.last
+        let anchorID = completionMessage?.id ?? GoalAchievementTimelineEntry.beforeFirstMessageID
+        goalAchievementTimelineEntries.append(GoalAchievementTimelineEntry(
+            id: generationID,
+            summary: goalAchievementSummary(activeGoal),
+            afterMessageID: anchorID
+        ))
+        persistGoalAchievementTimeline()
+    }
+
+    package func reconcileGoalGeneration(with goal: ThreadGoal) {
         let defaults = WorkspaceSettings.preferencesStore
         let savedID = defaults.string(forKey: goalGenerationDefaultsKey) ?? currentGoalGenerationID
         let savedObjective = defaults.string(forKey: goalGenerationObjectiveDefaultsKey) ?? currentGoalObjective
@@ -393,7 +444,7 @@ extension TaskConversationView {
         }
     }
 
-    package func goalElapsedTime(for goal: CodexThreadGoal, reportedSeconds: Double? = nil) -> Double {
+    package func goalElapsedTime(for goal: ThreadGoal, reportedSeconds: Double? = nil) -> Double {
         let seconds = reportedSeconds ?? Double(goal.timeUsedSeconds ?? 0)
         return max(0, seconds - (currentGoalTimeBaselineSeconds ?? 0))
     }
@@ -497,7 +548,7 @@ extension TaskConversationView {
         return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
     }
 
-    package func goalAchievementSummary(_ goal: CodexThreadGoal) -> String {
+    package func goalAchievementSummary(_ goal: ThreadGoal) -> String {
         guard goal.timeUsedSeconds != nil else { return "Goal achieved" }
         return "Goal achieved in \(Self.goalDuration(goalElapsedTime(for: goal)))"
     }
@@ -1004,7 +1055,7 @@ extension TaskConversationView {
             }
             Task { await loadModels() }
             Task { await loadProviderNotice() }
-            // Goals are Codex's, so the goal follows the provider too.
+            // A goal belongs to the provider's own thread or session, so it follows the provider too.
             Task { @MainActor in
                 let goal = try? await conversationManager.goal(taskID: task.id)
                 guard provider == newProvider else { return }
@@ -1053,7 +1104,7 @@ extension TaskConversationView {
         case .opencode:
             parts.append("OpenCode uses the model providers you connected to it and finds its own skills, rules and MCP servers; the switches in Skills, Rules & MCP don't apply to it.")
         }
-        parts.append(provider.supportsGoals ? "Goals are available." : "Goals are available only with Codex.")
+        parts.append(provider.supportsGoals ? "Goals are available." : "Goals are available only with Codex and Claude.")
         parts.append("Earlier turns are shared as text context on the next message.")
         providerNotice = parts.joined(separator: " ")
     }
