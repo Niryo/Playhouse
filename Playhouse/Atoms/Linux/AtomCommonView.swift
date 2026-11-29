@@ -1,4 +1,5 @@
 #if os(Linux)
+import Foundation
 import PlayhouseCore
 import PlayhouseUI
 

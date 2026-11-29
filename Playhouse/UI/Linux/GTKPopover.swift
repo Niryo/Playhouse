@@ -1,5 +1,6 @@
 #if os(Linux)
 import CGtkPlayhouse
+import Foundation
 import Gtk
 import GtkBackend
 @_spi(Backends) import SwiftCrossUI

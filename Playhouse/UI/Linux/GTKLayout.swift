@@ -1,5 +1,7 @@
 #if os(Linux)
+import CGtkPlayhouse
 import Foundation
+import Gtk
 @_spi(Backends) import SwiftCrossUI
 
 // SwiftUI's custom `Layout` over SwiftCrossUI's layout system. A layout used as a
@@ -197,11 +199,11 @@ struct PHOffsetView<Content: View>: View {
     }
 
     func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
-        let container = backend.createContainer()
-        for (index, child) in children.widgets(for: backend).enumerated() {
-            backend.insert(child, into: container, at: index)
+        let box = Gtk.Widget(playhouse_offset_box_new())
+        if let child = children.widgets(for: backend).first as? Gtk.Widget {
+            playhouse_offset_box_set(box.widgetPointer, child.widgetPointer, 0, 0)
         }
-        return container
+        return box as! Backend.Widget
     }
 
     func computeLayout<Backend: BaseAppBackend>(
@@ -219,7 +221,9 @@ struct PHOffsetView<Content: View>: View {
         guard let child = layoutableChildren(backend: backend, children: children).first else { return }
         _ = child.commit()
         backend.setSize(of: widget, to: layout.size.vector)
-        backend.setPosition(ofChildAt: 0, in: widget, to: SIMD2(Int(x.rounded()), Int(y.rounded())))
+        if let box = widget as? Gtk.Widget, let content = children.widgets(for: backend).first as? Gtk.Widget {
+            playhouse_offset_box_set(box.widgetPointer, content.widgetPointer, x.rounded(), y.rounded())
+        }
     }
 }
 #endif

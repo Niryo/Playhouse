@@ -497,11 +497,11 @@ static void playhouse_dump_widget(GtkWidget *widget, int depth, FILE *out) {
     gboolean located = root && gtk_widget_compute_bounds(widget, root, &bounds);
     const char *identifier = gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget));
     const char *name = gtk_widget_get_name(widget);
-    int requestWidth = 0, requestHeight = 0, naturalWidth = 0, naturalHeight = 0;
+    int requestWidth = 0, requestHeight = 0, naturalWidth = 0, naturalHeight = 0, minimumWidth = 0, minimumHeight = 0;
     gtk_widget_get_size_request(widget, &requestWidth, &requestHeight);
-    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &naturalWidth, NULL, NULL);
-    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, -1, NULL, &naturalHeight, NULL, NULL);
-    fprintf(out, "%*s%s(%.60s)@%p req=%dx%d nat=%dx%d%s%s [%d,%d %dx%d]%s\n", depth * 2, "", G_OBJECT_TYPE_NAME(widget), name ? name : "", (void *)widget, requestWidth, requestHeight, naturalWidth, naturalHeight,
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &minimumWidth, &naturalWidth, NULL, NULL);
+    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, -1, &minimumHeight, &naturalHeight, NULL, NULL);
+    fprintf(out, "%*s%s(%.60s)@%p req=%dx%d min=%dx%d nat=%dx%d%s%s [%d,%d %dx%d]%s\n", depth * 2, "", G_OBJECT_TYPE_NAME(widget), name ? name : "", (void *)widget, requestWidth, requestHeight, minimumWidth, minimumHeight, naturalWidth, naturalHeight,
             identifier ? " #" : "", identifier ? identifier : "",
             located ? (int)bounds.origin.x : -1, located ? (int)bounds.origin.y : -1,
             gtk_widget_get_width(widget), gtk_widget_get_height(widget),
@@ -517,8 +517,75 @@ static inline void playhouse_dump_windows(const char *path) {
     GListModel *windows = gtk_window_get_toplevels();
     for (guint index = 0; index < g_list_model_get_n_items(windows); index++) {
         GtkWidget *window = g_list_model_get_item(windows, index);
+        GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
+        fprintf(out, "FRAMECLOCK %p frame=%lld\n", (void *)clock, clock ? (long long)gdk_frame_clock_get_frame_counter(clock) : -1LL);
         playhouse_dump_widget(window, 0, out);
         g_object_unref(window);
     }
     fclose(out);
+}
+
+// MARK: Offset box
+
+/// A container drawing its one child moved by an offset, sized only by its own size request: the
+/// offset never grows it, as SwiftUI's `offset` never changes layout.
+typedef struct { double x, y; } PlayhouseOffset;
+
+static void playhouse_offset_box_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
+                                         int *minimum, int *natural, int *minimum_baseline, int *natural_baseline) {
+    *minimum = 0;
+    *natural = 0;
+}
+
+static void playhouse_offset_box_allocate(GtkWidget *widget, int width, int height, int baseline) {
+    GtkWidget *child = gtk_widget_get_first_child(widget);
+    if (!child || !gtk_widget_should_layout(child)) return;
+    PlayhouseOffset *offset = g_object_get_data(G_OBJECT(widget), "playhouse-offset");
+    GtkRequisition minimum;
+    gtk_widget_get_preferred_size(child, &minimum, NULL);
+    graphene_point_t point = GRAPHENE_POINT_INIT(offset ? (float)offset->x : 0, offset ? (float)offset->y : 0);
+    gtk_widget_allocate(child, minimum.width, minimum.height, -1, gsk_transform_translate(NULL, &point));
+}
+
+static void playhouse_offset_box_dispose(GObject *object) {
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(GTK_WIDGET(object)))) gtk_widget_unparent(child);
+    G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)))->dispose(object);
+}
+
+static void playhouse_offset_box_class_init(gpointer klass, gpointer data) {
+    GTK_WIDGET_CLASS(klass)->measure = playhouse_offset_box_measure;
+    GTK_WIDGET_CLASS(klass)->size_allocate = playhouse_offset_box_allocate;
+    G_OBJECT_CLASS(klass)->dispose = playhouse_offset_box_dispose;
+}
+
+static inline GType playhouse_offset_box_get_type(void) {
+    static GType type = 0;
+    if (type == 0) {
+        GTypeInfo info = { sizeof(GtkWidgetClass), NULL, NULL, playhouse_offset_box_class_init, NULL, NULL,
+                           sizeof(GtkWidget), 0, NULL, NULL };
+        type = g_type_register_static(GTK_TYPE_WIDGET, "PlayhouseOffsetBox", &info, 0);
+    }
+    return type;
+}
+
+static inline GtkWidget *playhouse_offset_box_new(void) {
+    GtkWidget *box = g_object_new(playhouse_offset_box_get_type(), NULL);
+    g_object_set_data_full(G_OBJECT(box), "playhouse-offset", g_new0(PlayhouseOffset, 1), g_free);
+    return box;
+}
+
+/// Puts `child` in the box (replacing any other) and moves it by the offset.
+static inline void playhouse_offset_box_set(GtkWidget *box, GtkWidget *child, double x, double y) {
+    GtkWidget *current = gtk_widget_get_first_child(box);
+    if (current != child) {
+        if (current) gtk_widget_unparent(current);
+        if (child) gtk_widget_set_parent(child, box);
+    }
+    PlayhouseOffset *offset = g_object_get_data(G_OBJECT(box), "playhouse-offset");
+    if (offset->x != x || offset->y != y) {
+        offset->x = x;
+        offset->y = y;
+        gtk_widget_queue_allocate(box);
+    }
 }

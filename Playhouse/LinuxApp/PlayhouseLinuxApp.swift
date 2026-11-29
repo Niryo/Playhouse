@@ -21,9 +21,6 @@ struct PlayhouseLinuxApp: App {
     init() {
         Self.ensureMainThreadStack()
         Self.scheduleWidgetDumps()
-        // SwiftCrossUI's animated geometry changes can stall part way under GTK, leaving a view
-        // at its starting size; until that is fixed, changes land at once.
-        Animator.isEnabled = false
         Platform.services = LinuxDesktopServices()
         NativeViews.factory = LinuxNativeViews()
         updates = LinuxUpdateController(client: DaemonClient(configuration: .fromEnvironment()))
