@@ -167,44 +167,72 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("provider-boundary-claude").exists)
         XCTAssertFalse(transcriptContains("playhouse-handoff-context"))
     }
-    // case-contract: test_conversation_provider_switch_rejected_by_daemon_rolls_back | With a Codex fixture turn ended on an unanswered non-blocking question and the task Waiting Response, the daemon rejects a switch to Claude with its pending-question reason, leaves the task on Codex, and fresh history shows no provider divider. The window, whose provider menu stays enabled in that state, shows the daemon's reason after the click and returns to Codex: the menu reads Codex, no divider remains, and the model picker shows the Codex model it showed before the click.
-    func test_conversation_provider_switch_rejected_by_daemon_rolls_back() throws {
-        let created = try runCLI(["task", "create", "--title", "Rejected provider switch", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
+    // case-contract: test_conversation_provider_switch_hands_pending_async_answer_to_new_provider | With a Codex fixture turn ended on an unanswered non-blocking question and the task Waiting Response, switching to Claude succeeds, records a Claude divider and leaves the question unanswered and its card answerable. Answering it afterwards sends exactly one Claude turn whose prompt carries the Codex handoff with the question Codex asked and ends with a reply that names each question beside its answer; fresh history lists the question as answered, keeps the reply as a Claude user message without the handoff block, followed by Claude's response, and a second answer is rejected. The window shows the divider, then the card marked Answered with the reply and Claude's response.
+    func test_conversation_provider_switch_hands_pending_async_answer_to_new_provider() throws {
+        let created = try runCLI(["task", "create", "--title", "Switch with a pending question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         let taskID = try XCTUnwrap((created["result"] as? [String: Any])?["id"] as? String)
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-async-question-queued").path
         // Claude is installed, so the menu offers it as a provider rather than as Add Claude.
-        try installClaudeFixtureExecutable(named: "claude-fixture-rejected-switch")
+        let claude = try installClaudeFixtureExecutable(named: "claude-fixture-async-answer")
         launchApp(defaultParent: fixture.parent.path)
-        openTask(named: "Rejected provider switch")
+        openTask(named: "Switch with a pending question")
         element("message-composer").click()
         element("message-composer").typeText("Ask a queued async question.")
         element("send-message-button").click()
-        XCTAssertTrue(element("async-question-item_playhouse_async_question").waitToExist(timeout: 10))
+        let card = element("async-question-item_playhouse_async_question")
+        XCTAssertTrue(card.waitToExist(timeout: 10))
         XCTAssertTrue(waitUntil({
             ((try? self.taskRecord(id: taskID))?["status"] as? String) == "Waiting Response"
         }, timeout: 10), "The turn ends with its question unanswered.")
         let providerMenu = element("conversation-provider-menu")
-        let modelPicker = element("model-picker-menu")
         XCTAssertTrue(waitUntil({ providerMenu.isEnabled && providerMenu.label.contains("Codex") }, timeout: 10),
                       "The window offers the switch while the question waits: \(providerMenu.label)")
-        let codexModelLabel = modelPicker.label
         providerMenu.click()
         let claudeChoice = app.menuItems["conversation-provider-claude"]
         XCTAssertTrue(claudeChoice.waitToExist(timeout: 5))
         claudeChoice.click()
-        let switchError = element("codex-chat-error")
-        XCTAssertTrue(switchError.waitToExist(timeout: 10), "A rejected switch shows the daemon's reason.")
-        XCTAssertTrue(switchError.label.contains("pending question"), switchError.label)
-        XCTAssertTrue(waitUntil({ providerMenu.label.contains("Codex") && providerMenu.isEnabled }, timeout: 5),
-                      "A rejected switch returns to Codex: \(providerMenu.label)")
-        XCTAssertTrue(waitForDisappearance(element("provider-boundary-claude"), timeout: 5), "A rejected switch leaves no divider.")
-        XCTAssertTrue(waitUntil({ modelPicker.label == codexModelLabel }, timeout: 5),
-                      "A rejected switch restores the Codex model: \(modelPicker.label) vs \(codexModelLabel)")
-        XCTAssertEqual(try taskRecord(id: taskID)?["conversationProvider"] as? String, "codex", "A rejected switch leaves the task on Codex.")
+        XCTAssertTrue(element("provider-boundary-claude").waitToExist(timeout: 10), "The switch goes through and shows its divider.")
+        XCTAssertTrue(waitUntil({ providerMenu.label.contains("Claude") }, timeout: 10), providerMenu.label)
+        XCTAssertFalse(element("codex-chat-error").exists, "The switch is not refused.")
+        XCTAssertEqual(try taskRecord(id: taskID)?["conversationProvider"] as? String, "claude")
+        let noOption = element("async-question-option-item_playhouse_async_question-0-1")
+        let detail = element("async-question-answer-item_playhouse_async_question-1")
+        let submit = element("submit-async-questions-item_playhouse_async_question")
+        XCTAssertTrue(revealInConversation(submit), "The question card stays answerable after the switch.")
+        XCTAssertTrue(noOption.exists && detail.exists, "The card keeps its choices and answer field.")
+        attachScreenshot(named: "Switched to Claude with the Codex question still open")
+        attachScreenshot(named: "The open question card after the switch", around: [card])
+
+        selectQuestionOption(noOption, named: "async No option", file: #filePath, line: #line)
+        detail.click()
+        detail.typeText("Hand it to Claude.")
+        submit.click()
+        let reply = "Test and verify: No, leave tests and verification for later\nAdditional detail: Hand it to Claude."
+        XCTAssertTrue(waitUntil({ self.transcriptContains("Additional detail: Hand it to Claude.") }, timeout: 15), "The reply is sent.")
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 20), "Claude's turn finishes.")
+        XCTAssertTrue(transcriptScan { card.exists && card.staticTexts["Answered"].exists }, "The card is marked Answered.")
+        XCTAssertFalse(submit.exists, "An answered card takes no second answer.")
+        let historyURL = URL(fileURLWithPath: claude.path + ".history")
+        let turns = (try JSONSerialization.jsonObject(with: Data(contentsOf: historyURL)) as? [String: Any])?["turns"] as? [[String: Any]] ?? []
+        let answerTurns = turns.compactMap { $0["userText"] as? String }.filter { $0.hasSuffix(reply) }
+        XCTAssertEqual(answerTurns.count, 1, "The answer is sent to Claude exactly once.")
+        let handoff = answerTurns.first?.components(separatedBy: "</playhouse-handoff-context>").first ?? ""
+        XCTAssertTrue(handoff.contains("<playhouse-handoff-context>") && handoff.contains("Test and verify"),
+                      "Claude receives the question Codex asked with the answer.")
         let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
-        XCTAssertEqual((history["providerBoundaries"] as? [Any])?.count, 0, "A rejected switch records no divider.")
-        attachScreenshot(named: "A rejected switch returns to Codex with the reason")
-        attachScreenshot(named: "Composer controls after the rejected switch", around: [switchError, providerMenu, modelPicker])
+        XCTAssertEqual(history["answeredAsyncQuestionIDs"] as? [String], ["item_playhouse_async_question"])
+        let messages = history["messages"] as? [[String: Any]] ?? []
+        let sentIndex = try XCTUnwrap(messages.firstIndex { ($0["role"] as? String) == "user" && ($0["text"] as? String) == reply })
+        XCTAssertEqual(messages[sentIndex]["provider"] as? String, "claude")
+        let claudeReply = try XCTUnwrap(messages[(sentIndex + 1)...].first {
+            ($0["role"] as? String) == "assistant" && ($0["provider"] as? String) == "claude"
+        }, "Claude answers after the reply.")
+        let replyID = try XCTUnwrap(claudeReply["id"] as? String)
+        let replyBubble = element("assistant-message-\(replyID)")
+        XCTAssertTrue(replyBubble.waitToExist(timeout: 10) || transcriptScan { replyBubble.exists }, "Claude's response is shown.")
+        XCTAssertFalse(transcriptContains("playhouse-handoff-context"))
+        attachScreenshot(named: "The answered question and Claude's response")
+        attachScreenshot(named: "The answered card beside Claude's response", around: [card, replyBubble])
     }
     // case-contract: test_conversation_transcript_reopens_from_local_store | Playhouse stores every conversation turn in its own transcript store, for Codex and Claude alike. After a Codex turn and, following a provider switch, a Claude turn, a fresh daemon serves the same messages, roles, texts, providers and order without asking Codex for its thread history: Codex replies stay labeled Codex with the model that wrote them, Claude replies stay labeled Claude, and a limited read returns only the latest page with the count of earlier messages and keeps the Codex-to-Claude boundary after the last Codex message.
     func test_conversation_transcript_reopens_from_local_store() throws {

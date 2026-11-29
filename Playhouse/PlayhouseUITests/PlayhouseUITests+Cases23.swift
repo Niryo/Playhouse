@@ -231,6 +231,87 @@ extension PlayhouseUITests {
         XCTAssertEqual(deliveredMessages.filter { $0["role"] as? String == "user" && $0["text"] as? String == queuedReply }.count, 1,
                        "The retried answer is sent once.")
     }
+    // case-contract: test_codex_async_question_skipped_after_later_message | When Codex leaves two separate async questions open, answering one through CLI/XPC leaves the other open: it is not marked skipped and still takes an answer (a blank answer is refused only as blank). Once the user sends a later message of their own, the remaining question is skipped: the transcript keeps its question text, answering it is rejected as an invalid transition naming it skipped, it is not recorded as answered, and the refused answer adds no message and never reaches Codex. The window keeps the remaining card answerable after the first answer, then shows it marked Skipped with no answer choices, answer fields or Send answers button, also after reopening the task, while the answered card stays Answered.
+    func test_codex_async_question_skipped_after_later_message() throws {
+        let created = try runCLI(["task", "create", "--title", "Skipped async question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
+        let taskID = try XCTUnwrap((created["result"] as? [String: Any])?["id"] as? String)
+        codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-async-question-pair").path
+        launchApp(defaultParent: fixture.parent.path)
+        openTask(named: "Skipped async question")
+        let composer = element("message-composer")
+        composer.click()
+        composer.typeText("Ask two async questions.")
+        element("send-message-button").click()
+        let card = element("async-question-item_playhouse_async_question")
+        let submit = element("submit-async-questions-item_playhouse_async_question")
+        let laterCard = element("async-question-item_playhouse_async_later_question")
+        XCTAssertTrue(card.waitToExist(timeout: 10))
+        XCTAssertTrue(laterCard.waitToExist(timeout: 10) || transcriptScan { laterCard.exists })
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 10), "The questions' turn ends.")
+
+        let laterAnswer = element("async-question-answer-item_playhouse_async_later_question-0")
+        XCTAssertTrue(revealInConversation(laterAnswer))
+        laterAnswer.click()
+        laterAnswer.typeText("Finish later.")
+        element("submit-async-questions-item_playhouse_async_later_question").click()
+        let laterResponse = app.groups.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "assistant-message-", "Answers received: One more check: Finish later."
+        )).firstMatch
+        XCTAssertTrue(laterResponse.waitToExist(timeout: 15) || transcriptScan { laterResponse.exists }, "The first answer gets its reply.")
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 10))
+        XCTAssertTrue(transcriptScan { laterCard.exists && laterCard.staticTexts["Answered"].exists }, "The answered card is marked Answered.")
+        XCTAssertTrue(revealInConversation(submit), "Answering one question leaves the other answerable.")
+        XCTAssertFalse(card.staticTexts["Skipped"].exists, "Answering one question doesn't skip the other.")
+        let blank = try runCLI([
+            "conversation", "answer-async", taskID, "item_playhouse_async_question", "--answer", " ", "--answer", " ",
+        ], expectedStatus: 2)
+        let blankError = try XCTUnwrap(blank["error"] as? [String: Any])
+        XCTAssertEqual(blankError["code"] as? String, "invalid_argument")
+        XCTAssertTrue((blankError["message"] as? String ?? "").contains("blank"), "\(blankError)")
+        attachScreenshot(named: "The other question stays open after one is answered", around: [card])
+
+        XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 10))
+        composer.click()
+        composer.typeText("Move on without that answer.")
+        element("send-message-button").click()
+        let response = app.groups.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "assistant-message-", "Answers received: Move on without that answer."
+        )).firstMatch
+        XCTAssertTrue(response.waitToExist(timeout: 15) || transcriptScan { response.exists }, "The later message gets its reply.")
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 10))
+
+        func assertSkipped(_ context: String) {
+            XCTAssertTrue(transcriptScan { card.exists && card.staticTexts["Skipped"].exists }, "The card is marked Skipped \(context).")
+            XCTAssertTrue(card.staticTexts["Test and verify"].exists, "A skipped card keeps its question \(context).")
+            XCTAssertFalse(submit.exists, "A skipped card offers no Send answers button \(context).")
+            XCTAssertFalse(element("async-question-option-item_playhouse_async_question-0-0").exists, "A skipped card offers no choices \(context).")
+            XCTAssertFalse(element("async-question-other-item_playhouse_async_question-0").exists, "A skipped card offers no Other field \(context).")
+            XCTAssertFalse(element("async-question-answer-item_playhouse_async_question-1").exists, "A skipped card offers no answer field \(context).")
+            XCTAssertTrue(transcriptScan { laterCard.exists && laterCard.staticTexts["Answered"].exists }, "The answered card stays Answered \(context).")
+        }
+        assertSkipped("after the later message")
+        attachScreenshot(named: "A question skipped by a later message")
+        attachScreenshot(named: "The skipped question card", around: [card])
+
+        let refused = try runCLI([
+            "conversation", "answer-async", taskID, "item_playhouse_async_question",
+            "--answer", "Yes, update paired tests and run required verification", "--answer", "Too late.",
+        ], expectedStatus: 1)
+        let error = try XCTUnwrap(refused["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? String, "invalid_transition")
+        XCTAssertTrue((error["message"] as? String ?? "").contains("skipped"), "\(error)")
+        let answered = try XCTUnwrap(try runCLI(["conversation", "answered-async", taskID])["result"] as? [String: Any])
+        XCTAssertEqual(answered["itemIDs"] as? [String], ["item_playhouse_async_later_question"], "A skipped question is not recorded as answered.")
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".history"))) as? [String: Any]
+        let codexTurns = saved?["messages"] as? [[String: Any]] ?? []
+        XCTAssertFalse(codexTurns.contains { ($0["userMessage"] as? String ?? "").contains("Too late.") }, "A refused answer never reaches Codex.")
+        XCTAssertFalse(transcriptContains("Too late."), "A refused answer adds no message.")
+
+        element("back-to-board-button").click()
+        openTask(named: "Skipped async question")
+        XCTAssertTrue(revealWholeTranscript())
+        assertSkipped("after reopening")
+    }
     // case-contract: test_codex_interrupted_turn_blocks_with_reason_and_can_retry | Turn start persists In Progress; a genuine interrupted outcome remains Blocked with its reason, while restart recovery returns stale In Progress work to Waiting Response with its prompt and conversation available. A saved prompt whose turn never started returns to Waiting Response with its draft intact and can be continued; a turn running when the window quits cleanly or is killed keeps running in the bridge daemon, stays In Progress with its prompt visible after relaunch, finishes, and allows a follow-up. Interrupted outcomes and diagnostics persist across connections; a new prompt can finish in Review. The live turn's activity section renders open and folds away when the interrupted turn settles without an answer, on the conversation that stayed open; the interrupted turn adds no final answer and keeps the activity it reported. A queued follow-up remains visible as needing action after interruption, survives reopening, and is dispatched only after an explicit retry; the completed retry becomes the task's latest saved prompt. Recovering a never-started turn into Waiting Response starts Ping once.
     func test_codex_interrupted_turn_blocks_with_reason_and_can_retry() throws {
         _ = try runCLI(["task", "create", "--title", "Interrupted turn", "--prompt", "Fixture task description.", "--root", fixture.primary.path])

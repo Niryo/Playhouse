@@ -76,6 +76,11 @@ extension TaskConversationView {
     package func asyncQuestionBubble(_ message: ConversationMessage) -> some PHView {
         let questions = message.asyncQuestions ?? []
         let answered = asyncQuestionWasAnswered(message)
+        // A question the user has since moved past keeps its text but takes no answer.
+        let skipped = !answered && messages.supersededAsyncQuestionIDs(
+            answeredIDs: answeredAsyncQuestionIDs.union(queuedMessages.compactMap(\.asyncQuestionItemID))
+        ).contains(message.id)
+        let closed = answered || skipped
         let hasEmptyAnswer = questions.enumerated().contains { index, _ in
             let key = asyncQuestionKey(messageID: message.id, index: index)
             return (asyncQuestionAnswers[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -90,7 +95,7 @@ extension TaskConversationView {
                 AtomStack(props: StackProps(spacing: 8, align: "leading")) {
                     AtomText(props: TextProps(text: question.title, size: 15, weight: "semibold"))
                     if let options = question.options, !options.isEmpty {
-                        if !answered && !isReadOnly {
+                        if !closed && !isReadOnly {
                             PHForEach(Array(options.enumerated()), id: \.offset) { optionIndex, option in
                                 let isChosen = asyncQuestionAnswers[answerKey] == option
                                 AtomButton(
@@ -116,7 +121,7 @@ extension TaskConversationView {
                                 AtomText(props: TextProps(text: option, size: 13, color: "secondary"))
                             }
                         }
-                    } else if !answered && !isReadOnly {
+                    } else if !closed && !isReadOnly {
                         AtomTextField(
                             props: TextFieldProps(text: asyncQuestionAnswers[answerKey] ?? "", placeholder: "Your answer"),
                             common: AtomCommon(testID: "async-question-answer-\(message.id)-\(index)"),
@@ -127,6 +132,11 @@ extension TaskConversationView {
             }
             if answered {
                 AtomText(props: TextProps(text: answeredAsyncQuestionIDs.contains(message.id) ? "Answered" : "Pending", size: 12, color: "secondary"))
+            } else if skipped {
+                AtomText(
+                    props: TextProps(text: "Skipped", size: 12, color: "secondary"),
+                    common: AtomCommon(help: "A later message moved the conversation on, so this question no longer takes an answer.")
+                )
             } else if !isReadOnly {
                 AtomButton(
                     props: ButtonProps(style: "prominent", disabled: isSubmittingLiveMessage || isLoadingHistory || hasEmptyAnswer),

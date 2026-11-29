@@ -348,13 +348,19 @@ extension ConversationManager {
         client(for: try tasks.conversationSubject(taskID)).answerUserInput(requestID: requestID, threadID: threadID, answers: answers)
     }
 
+    /// Sends the answers to an async question to the task's current provider, which may not be
+    /// the one that asked: the reply names each question beside its answer.
     package func answerAsyncQuestion(
         taskID: UUID,
-        question: ConversationMessage,
+        itemID: String,
         answers: [String],
         historyMessageLimit: Int? = nil
     ) async throws -> (text: String, queued: Bool, history: ConversationHistory?) {
         let providerName = try tasks.conversationSubject(taskID).conversationProvider.displayName
+        let messages = try await history(taskID: taskID).messages
+        guard let question = messages.first(where: { $0.id == itemID && $0.asyncQuestions != nil }) else {
+            throw BridgeCommandError(code: "not_found", message: "That question is not in this conversation.")
+        }
         guard let questions = question.asyncQuestions, !questions.isEmpty, questions.count == answers.count else {
             throw BridgeCommandError(code: "invalid_argument", message: "Supply one answer for every question in the \(providerName) item.")
         }
@@ -363,6 +369,11 @@ extension ConversationManager {
         }
         guard try !queuedMessages(taskID: taskID).contains(where: { $0.asyncQuestionItemID == question.id }) else {
             throw BridgeCommandError(code: "invalid_transition", message: "An answer to this \(providerName) question is already pending.")
+        }
+        let answeredOrQueued = Set(try tasks.answeredAsyncQuestionIDs(taskID: taskID))
+            .union(try queuedMessages(taskID: taskID).compactMap(\.asyncQuestionItemID))
+        guard !messages.supersededAsyncQuestionIDs(answeredIDs: answeredOrQueued).contains(question.id) else {
+            throw BridgeCommandError(code: "invalid_transition", message: "This \(providerName) question was skipped: a later message moved the conversation on.")
         }
         let normalized = answers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard normalized.allSatisfy({ !$0.isEmpty }) else {
