@@ -45,9 +45,11 @@ package struct AtomMarkdown: PHView {
         }
         .atomForeground(props.color)
         // Table cells' links follow the prose's link rule.
+        #if !os(Linux)
         .modifier(Applied(when: host?.opensAnyLink != true) {
             $0.environment(\.openURL, PHOpenURLAction { url in MarkdownDocument.opensLink(url) ? .systemAction : .discarded })
         })
+        #endif
         .atomCommon(common, atom: .markdown, group: true)
     }
 

@@ -29,7 +29,7 @@ CORE_ALLOWED = {"Foundation", "FoundationNetworking", "Observation", "Dispatch",
 CORE_GUARDED = {"CryptoKit", "CPlayhouseCrypto", "CPlayhouseSound", "JavaScriptCore", "CJavaScriptCoreGTK", "Security", "CoreServices", "OSLog", "notify"}
 LIBC = {"Darwin", "Glibc", "Musl"}
 NEVER = {"AppKit", "SwiftUI", "SwiftData", "Combine", "UIKit", "WebKit", "SwiftTerm", "ServiceManagement", "Cocoa"}
-VIEW_ALLOWED = {"Foundation", "Observation", "PlayhouseCore", "PlayhouseUI", "PlayhouseAtoms"}
+VIEW_ALLOWED = {"Foundation", "FoundationNetworking", "Observation", "PlayhouseCore", "PlayhouseUI", "PlayhouseAtoms"}
 TEST_ALLOWED = {"XCTest", "GRDB", "PlayhouseCore"}
 
 # SwiftUI forms SwiftCrossUI lacks; atoms and composites use PlayhouseUI's shim instead.

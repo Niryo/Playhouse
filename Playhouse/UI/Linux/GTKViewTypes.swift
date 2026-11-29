@@ -8,7 +8,6 @@ public typealias PHSpacer = SwiftCrossUI.Spacer
 public typealias PHState<Value> = SwiftCrossUI.State<Value>
 public typealias PHBinding<Value> = SwiftCrossUI.Binding<Value>
 public typealias PHFocusState<Value: Hashable> = SwiftCrossUI.FocusState<Value>
-public typealias PHEnvironment<Value> = SwiftCrossUI.Environment<Value>
 public typealias PHForEach<Data: Collection, ID: Hashable, Content: PHView> = SwiftCrossUI.ForEach<Data, ID, Content>
 public typealias PHTextField = SwiftCrossUI.TextField
 public typealias PHSecureField = SwiftCrossUI.SecureField

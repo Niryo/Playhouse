@@ -294,7 +294,12 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
 extension RepositoryChipsView where PickerContent == PHEmptyView, Settings == PHEmptyView {
     /// Chips that present nothing (the catalog's native copy).
     package init(model: RepositoryChipsModel, actions: RepositoryChipsActions) {
-        self.init(model: model, actions: actions, picker: { PHEmptyView() }, settings: { _ in PHEmptyView() })
+        self.init(model: model, actions: actions, picker: PHEmptyView.init, settings: Self.noSettings)
+    }
+
+    /// Passed by name rather than as a closure, so no view builder wraps the empty view.
+    private static func noSettings(_ chip: RepositoryChipsModel.Chip) -> PHEmptyView {
+        PHEmptyView()
     }
 }
 

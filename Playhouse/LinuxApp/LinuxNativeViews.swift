@@ -1,0 +1,461 @@
+import CGtkPlayhouse
+import Foundation
+import Gtk
+import GtkBackend
+import PlayhouseAtoms
+import PlayhouseCore
+import PlayhouseUI
+@_spi(Backends) import SwiftCrossUI
+
+/// The GTK views behind the `PHNative…` stand-ins: a GtkTextView for the composer and the
+/// skill/rule editors, and selectable GtkLabels drawing rich text as Pango markup for the
+/// transcript and code blocks. The macOS app installs `MacNativeViews` instead.
+@MainActor
+struct LinuxNativeViews: NativeViewFactory {
+    func chatEditor(_ editor: PHNativeChatEditor) -> PHAnyView { PHAnyView(LinuxChatEditor(editor: editor)) }
+
+    func effortSlider(_ slider: PHNativeEffortSlider) -> PHAnyView {
+        PHAnyView(PHGtkStepSlider(count: slider.choices.count, index: slider.choices.firstIndex(of: slider.selection) ?? 0,
+                                  common: AtomCommon(), onChange: { index in
+            if slider.choices.indices.contains(index) { slider.selection = slider.choices[index] }
+        }))
+    }
+
+    func selectableText(_ text: PHNativeSelectableText) -> PHAnyView { PHAnyView(LinuxRichLabel(text: text)) }
+
+    func codeBlockText(_ text: PHNativeCodeBlockText) -> PHAnyView {
+        PHAnyView(LinuxRichLabel(text: PHNativeSelectableText(
+            text: text.attributedText.string, highlightedRanges: [], onSelection: { _, _, _ in },
+            formattedText: text.attributedText, font: .monospacedSystemFont(ofSize: 12)
+        )))
+    }
+
+    func textEditor(_ editor: PHNativeTextEditor) -> PHAnyView { PHAnyView(LinuxPlainTextEditor(editor: editor)) }
+
+    func makeTerminalSession() -> any NativeTerminalSession { LinuxTerminalSession() }
+
+    func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView {
+        PHAnyView(AtomText(props: TextProps(text: "The terminal isn't available on Linux yet.", color: "secondary"),
+                           common: AtomCommon(testID: "terminal-panel-unavailable", padding: 12)))
+    }
+
+    func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(LinuxDiffText(editor: editor)) }
+
+    func resetDiffEditor() {}
+
+    func settingsSection() -> PHAnyView { PHAnyView(PHEmptyView()) }
+}
+
+private final class LinuxTerminalSession: NativeTerminalSession {
+    func startIfNeeded(taskID: UUID, workspaceManager: WorkspaceManager) {}
+    func terminate() {}
+}
+
+// MARK: - Text conversion
+
+/// UTF-16 offsets (NSString's) to and from character offsets (GTK's).
+enum LinuxTextOffsets {
+    static func characterOffset(_ utf16Offset: Int, in text: String) -> Int {
+        let utf16 = text.utf16
+        guard let index = utf16.index(utf16.startIndex, offsetBy: max(0, min(utf16Offset, utf16.count)), limitedBy: utf16.endIndex),
+              let scalar = index.samePosition(in: text.unicodeScalars) else { return text.unicodeScalars.count }
+        return text.unicodeScalars.distance(from: text.unicodeScalars.startIndex, to: scalar)
+    }
+
+    static func utf16Offset(_ characterOffset: Int, in text: String) -> Int {
+        let scalars = text.unicodeScalars
+        let index = scalars.index(scalars.startIndex, offsetBy: max(0, min(characterOffset, scalars.count)))
+        return text.utf16.distance(from: text.utf16.startIndex, to: index.samePosition(in: text.utf16) ?? text.utf16.endIndex)
+    }
+}
+
+/// Pango markup for an attributed string, with its colors resolved for `environment`.
+@MainActor
+enum LinuxPangoMarkup {
+    static func markup(_ text: NSAttributedString, baseFont: PHPlatformFont, baseColor: PHPlatformColor,
+                       highlights: [(NSRange, String)], environment: EnvironmentValues) -> String {
+        let string = text.string as NSString
+        var boundaries = Set([0, string.length])
+        text.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, range, _ in
+            boundaries.insert(range.location)
+            boundaries.insert(NSMaxRange(range))
+        }
+        for (range, _) in highlights {
+            boundaries.insert(max(0, min(range.location, string.length)))
+            boundaries.insert(max(0, min(NSMaxRange(range), string.length)))
+        }
+        let points = boundaries.sorted()
+        var result = "<span font_size=\"\(Int(baseFont.pointSize * 1024))\" foreground=\"\(baseColor.hex(in: environment))\">"
+        for (start, end) in zip(points, points.dropFirst()) where end > start {
+            let range = NSRange(location: start, length: end - start)
+            let attributes = text.attributes(at: start, effectiveRange: nil)
+            var span: [String] = []
+            if let font = attributes[.font] as? PHPlatformFont {
+                span.append("font_size=\"\(Int(font.pointSize * 1024))\"")
+                span.append("weight=\"\(font.pangoWeight)\"")
+                if font.isItalic { span.append("style=\"italic\"") }
+                if font.isMonospaced { span.append("font_family=\"monospace\"") }
+            }
+            if let color = attributes[.foregroundColor] as? PHPlatformColor {
+                span.append("foreground=\"\(color.hex(in: environment))\"")
+            }
+            if let background = (attributes[InlineCodeStyle.attribute] ?? attributes[.backgroundColor]) as? PHPlatformColor {
+                span.append("background=\"\(background.hex(in: environment))\"")
+            }
+            if let highlight = highlights.last(where: { NSIntersectionRange($0.0, range).length > 0 }) {
+                span.append("background=\"\(highlight.1)\"")
+            }
+            if attributes[.strikethroughStyle] != nil { span.append("strikethrough=\"true\"") }
+            if attributes[.underlineStyle] != nil { span.append("underline=\"single\"") }
+            var piece = escape(string.substring(with: range))
+            if !span.isEmpty { piece = "<span \(span.joined(separator: " "))>\(piece)</span>" }
+            if let link = attributes[.link] {
+                let target = (link as? URL)?.absoluteString ?? "\(link)"
+                piece = "<a href=\"\(escape(target))\">\(piece)</a>"
+            }
+            result += piece
+        }
+        return result + "</span>"
+    }
+
+    static func escape(_ text: String) -> String {
+        var escaped = ""
+        escaped.reserveCapacity(text.utf8.count)
+        for character in text {
+            switch character {
+            case "&": escaped += "&amp;"
+            case "<": escaped += "&lt;"
+            case ">": escaped += "&gt;"
+            case "\"": escaped += "&quot;"
+            case "'": escaped += "&apos;"
+            default: escaped.append(character)
+            }
+        }
+        return escaped
+    }
+}
+
+// MARK: - Selectable rich text
+
+/// Selectable rich text: a wrapping GtkLabel. A selection made with the pointer is reported to
+/// `onSelection`, as the transcript's comments and side chats need.
+private struct LinuxRichLabel: GtkWidgetRepresentable {
+    let text: PHNativeSelectableText
+
+    func makeCoordinator() -> RichLabelCoordinator { RichLabelCoordinator() }
+
+    func makeGtkWidget(context: Context) -> Gtk.Widget {
+        let widget = Gtk.Widget(gtk_label_new(nil))
+        let label = OpaquePointer(widget.widgetPointer)
+        gtk_label_set_wrap(label, 1)
+        gtk_label_set_wrap_mode(label, PANGO_WRAP_WORD_CHAR)
+        gtk_label_set_xalign(label, 0)
+        gtk_label_set_yalign(label, 0)
+        gtk_widget_set_halign(widget.widgetPointer, GTK_ALIGN_FILL)
+        context.coordinator.attach(widget)
+        return widget
+    }
+
+    func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
+        context.coordinator.text = text
+        let label = OpaquePointer(widget.widgetPointer)
+        let highlightColor = "#FF950055"
+        let chatColor = "#AF52DE44"
+        let highlights = text.chatRanges.map { ($0, chatColor) } + text.highlightedRanges.map { ($0, highlightColor) }
+        let formatted = text.formattedText ?? NSAttributedString(string: text.text)
+        let markup = LinuxPangoMarkup.markup(formatted, baseFont: text.font, baseColor: text.textColor,
+                                             highlights: highlights, environment: context.environment)
+        if context.coordinator.markup != markup {
+            context.coordinator.markup = markup
+            gtk_label_set_markup(label, markup)
+        }
+        gtk_label_set_selectable(label, text.allowsSelection ? 1 : 0)
+        if let identifier = text.accessibilityIdentifier {
+            playhouse_gtk_set_accessible_id(widget.widgetPointer, identifier)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
+        let natural = Double(playhouse_widget_natural_width(gtkWidget.widgetPointer))
+        let width = proposal.width.map { $0.isFinite ? min($0, natural) : natural } ?? natural
+        let height = Double(playhouse_widget_height_for_width(gtkWidget.widgetPointer, Int32(max(1, width.rounded(.up)))))
+        return ViewSize(width, height)
+    }
+}
+
+@MainActor
+private final class RichLabelCoordinator {
+    var text: PHNativeSelectableText?
+    var markup = ""
+
+    func attach(_ widget: Gtk.Widget) {
+        let click = Gtk.GestureClick()
+        gtk_event_controller_set_propagation_phase(click.opaquePointer, GTK_PHASE_BUBBLE)
+        click.released = { [weak self, weak widget] _, _, _, _ in
+            guard let self, let widget else { return }
+            self.reportSelection(widget)
+        }
+        widget.addEventController(click)
+    }
+
+    private func reportSelection(_ widget: Gtk.Widget) {
+        guard let text else { return }
+        var start: Int32 = 0
+        var end: Int32 = 0
+        guard gtk_label_get_selection_bounds(OpaquePointer(widget.widgetPointer), &start, &end) != 0, end > start else { return }
+        let shown = text.formattedText?.string ?? text.text
+        let location = LinuxTextOffsets.utf16Offset(Int(start), in: shown)
+        let range = NSRange(location: location, length: LinuxTextOffsets.utf16Offset(Int(end), in: shown) - location)
+        let selected = (shown as NSString).substring(with: range)
+        text.onSelection(range, selected, .zero)
+    }
+}
+
+// MARK: - Chat editor
+
+/// The composer's editor: a wrapping GtkTextView in a scrolled window. Return sends, Shift-Return
+/// adds a line and Ctrl-Return steers, as on macOS (with Ctrl in place of Command).
+private struct LinuxChatEditor: GtkWidgetRepresentable {
+    let editor: PHNativeChatEditor
+
+    func makeCoordinator() -> ChatEditorCoordinator { ChatEditorCoordinator() }
+
+    func makeGtkWidget(context: Context) -> Gtk.Widget {
+        let scroll = Gtk.Widget(gtk_scrolled_window_new())
+        let textView = gtk_text_view_new()!
+        gtk_text_view_set_wrap_mode(asTextView(textView), GTK_WRAP_WORD_CHAR)
+        gtk_text_view_set_top_margin(asTextView(textView), 4)
+        gtk_text_view_set_left_margin(asTextView(textView), 4)
+        gtk_text_view_set_right_margin(asTextView(textView), 4)
+        gtk_scrolled_window_set_child(OpaquePointer(scroll.widgetPointer), textView)
+        gtk_scrolled_window_set_policy(OpaquePointer(scroll.widgetPointer), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC)
+        gtk_widget_add_css_class(textView, "playhouse-chat-editor")
+        context.coordinator.attach(textView: textView, editor: editor)
+        return scroll
+    }
+
+    func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
+        context.coordinator.update(editor, width: Int(gtk_widget_get_width(widget.widgetPointer)))
+    }
+}
+
+@MainActor
+private final class ChatEditorCoordinator {
+    private var editor: PHNativeChatEditor?
+    private var textView: UnsafeMutablePointer<GtkWidget>?
+    private var buffer: UnsafeMutablePointer<GtkTextBuffer>?
+    private var applying = false
+    private var lastFocusRequest = 0
+    private var didAutofocus = false
+    private var lastHeight: CGFloat = 0
+
+    func attach(textView: UnsafeMutablePointer<GtkWidget>, editor: PHNativeChatEditor) {
+        self.textView = textView
+        self.editor = editor
+        lastFocusRequest = editor.focusRequest
+        let buffer = gtk_text_view_get_buffer(asTextView(textView))
+        self.buffer = buffer
+        let context = Unmanaged.passRetained(self).toOpaque()
+        _ = playhouse_connect_simple(UnsafeMutableRawPointer(buffer), "changed", Unmanaged.passUnretained(self).toOpaque()) { context in
+            MainActor.assumeIsolated { Unmanaged<ChatEditorCoordinator>.fromOpaque(context!).takeUnretainedValue().textChanged() }
+        }
+        _ = playhouse_connect_selection(buffer, Unmanaged.passUnretained(self).toOpaque()) { context in
+            MainActor.assumeIsolated { Unmanaged<ChatEditorCoordinator>.fromOpaque(context!).takeUnretainedValue().selectionChanged() }
+        }
+        playhouse_gtk_add_key_handler(textView, context, { context, keyval, state in
+            MainActor.assumeIsolated {
+                Unmanaged<ChatEditorCoordinator>.fromOpaque(context!).takeUnretainedValue().keyPressed(keyval, state: state)
+            } ? 1 : 0
+        }, { context in
+            Unmanaged<ChatEditorCoordinator>.fromOpaque(context!).release()
+        })
+        playhouse_gtk_add_focus_handler(textView, Unmanaged.passUnretained(self).toOpaque(), { context in
+            MainActor.assumeIsolated { Unmanaged<ChatEditorCoordinator>.fromOpaque(context!).takeUnretainedValue().focusChanged(true) }
+        }, { context in
+            MainActor.assumeIsolated { Unmanaged<ChatEditorCoordinator>.fromOpaque(context!).takeUnretainedValue().focusChanged(false) }
+        })
+    }
+
+    func update(_ editor: PHNativeChatEditor, width: Int) {
+        self.editor = editor
+        guard let textView, let buffer else { return }
+        if currentText() != editor.text {
+            applying = true
+            gtk_text_buffer_set_text(buffer, editor.text, -1)
+            applying = false
+            updateHeight()
+        }
+        gtk_text_view_set_editable(asTextView(textView), editor.isEnabled ? 1 : 0)
+        gtk_widget_set_sensitive(textView, editor.isEnabled ? 1 : 0)
+        playhouse_gtk_set_accessible_id(textView, editor.inputTestID ?? "conversation-composer-input")
+        if let label = editor.inputLabel { playhouse_gtk_set_accessible_label(textView, label) }
+        if !editor.accessibilityHelp.isEmpty { playhouse_gtk_set_accessible_description(textView, editor.accessibilityHelp) }
+        if editor.focusRequest != lastFocusRequest {
+            lastFocusRequest = editor.focusRequest
+            focusAtEnd()
+        } else if editor.autofocusOnAppear, !didAutofocus {
+            didAutofocus = true
+            DispatchQueue.main.async { [weak self] in self?.focusAtEnd() }
+        }
+        if width > 0 { updateHeight() }
+    }
+
+    private func focusAtEnd() {
+        guard let textView, let buffer else { return }
+        playhouse_text_buffer_place_cursor_at_end(buffer)
+        gtk_widget_grab_focus(textView)
+    }
+
+    private func currentText() -> String {
+        guard let buffer, let text = playhouse_text_buffer_text(buffer) else { return "" }
+        defer { g_free(text) }
+        return String(cString: text)
+    }
+
+    private func textChanged() {
+        guard !applying, let editor else { return }
+        let text = currentText()
+        if editor.text != text { editor.text = text }
+        updateHeight()
+    }
+
+    private func updateHeight() {
+        guard let textView, let editor else { return }
+        let width = max(Int(gtk_widget_get_width(textView)), 200)
+        let natural = CGFloat(playhouse_widget_height_for_width(textView, Int32(width)))
+        let height = min(max(natural + 4, 28), 220)
+        guard abs(height - lastHeight) > 0.5 else { return }
+        lastHeight = height
+        DispatchQueue.main.async { if editor.height != height { editor.height = height } }
+    }
+
+    private func selectionChanged() {
+        guard let buffer, let editor else { return }
+        var start: Int32 = 0
+        var end: Int32 = 0
+        _ = playhouse_text_buffer_selection(buffer, &start, &end)
+        let text = currentText()
+        let location = LinuxTextOffsets.utf16Offset(Int(start), in: text)
+        editor.onSelectionChange(NSRange(location: location, length: LinuxTextOffsets.utf16Offset(Int(end), in: text) - location))
+    }
+
+    private func focusChanged(_ focused: Bool) {
+        guard let editor, editor.isFocused != focused else { return }
+        DispatchQueue.main.async { editor.isFocused = focused }
+    }
+
+    private func keyPressed(_ keyval: guint, state: GdkModifierType) -> Bool {
+        guard let editor else { return false }
+        let shift = state.rawValue & GDK_SHIFT_MASK.rawValue != 0
+        let control = state.rawValue & (GDK_CONTROL_MASK.rawValue | GDK_SUPER_MASK.rawValue) != 0
+        switch Int32(keyval) {
+        case GDK_KEY_Return, GDK_KEY_KP_Enter:
+            guard editor.isEnabled, !shift else { return false }
+            if control { editor.onSteerSubmit() } else { editor.onSubmit() }
+            return true
+        case GDK_KEY_Escape:
+            guard let onCancel = editor.onCancel else { return false }
+            onCancel()
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+// MARK: - Plain text editor
+
+/// The skill and rule editor: an editable GtkTextView bound to the text.
+private struct LinuxPlainTextEditor: GtkWidgetRepresentable {
+    let editor: PHNativeTextEditor
+
+    func makeCoordinator() -> PlainTextCoordinator { PlainTextCoordinator() }
+
+    func makeGtkWidget(context: Context) -> Gtk.Widget {
+        let scroll = Gtk.Widget(gtk_scrolled_window_new())
+        let textView = gtk_text_view_new()!
+        gtk_text_view_set_monospace(asTextView(textView), 1)
+        gtk_text_view_set_wrap_mode(asTextView(textView), GTK_WRAP_WORD_CHAR)
+        gtk_scrolled_window_set_child(OpaquePointer(scroll.widgetPointer), textView)
+        gtk_widget_set_vexpand(scroll.widgetPointer, 1)
+        context.coordinator.attach(textView)
+        return scroll
+    }
+
+    func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
+        context.coordinator.update(editor)
+    }
+}
+
+@MainActor
+private final class PlainTextCoordinator {
+    private var editor: PHNativeTextEditor?
+    private var textView: UnsafeMutablePointer<GtkWidget>?
+    private var buffer: UnsafeMutablePointer<GtkTextBuffer>?
+    private var applying = false
+
+    func attach(_ textView: UnsafeMutablePointer<GtkWidget>) {
+        self.textView = textView
+        let buffer = gtk_text_view_get_buffer(asTextView(textView))
+        self.buffer = buffer
+        _ = playhouse_connect_simple(UnsafeMutableRawPointer(buffer), "changed", Unmanaged.passRetained(self).toOpaque()) { context in
+            MainActor.assumeIsolated { Unmanaged<PlainTextCoordinator>.fromOpaque(context!).takeUnretainedValue().changed() }
+        }
+    }
+
+    func update(_ editor: PHNativeTextEditor) {
+        self.editor = editor
+        guard let textView, let buffer else { return }
+        if current() != editor.text {
+            applying = true
+            gtk_text_buffer_set_text(buffer, editor.text, -1)
+            applying = false
+        }
+        gtk_text_view_set_editable(asTextView(textView), editor.isEditable ? 1 : 0)
+        playhouse_gtk_set_accessible_id(textView, editor.identifier)
+    }
+
+    private func current() -> String {
+        guard let buffer, let text = playhouse_text_buffer_text(buffer) else { return "" }
+        defer { g_free(text) }
+        return String(cString: text)
+    }
+
+    private func changed() {
+        guard !applying, let editor else { return }
+        let text = current()
+        if editor.text != text { editor.text = text }
+    }
+}
+
+// MARK: - Diff
+
+/// A file's changes as the original and modified text side by side, until a WebKitGTK Monaco
+/// editor replaces it.
+private struct LinuxDiffText: PHView {
+    let editor: PHNativeDiffEditor
+
+    var body: some PHView {
+        AtomStack(props: StackProps(axis: "h", spacing: 12, align: "top"), common: AtomCommon(testID: "diff-editor", fillWidth: true, fillHeight: true)) {
+            column(editor.diff.original ?? "", testID: "diff-editor-original")
+            column(editor.diff.modified ?? editor.diff.message ?? "", testID: "diff-editor-modified")
+        }
+        .onAppear {
+            editor.isReady = true
+            let original = (editor.diff.original ?? "").components(separatedBy: "\n")
+            let modified = (editor.diff.modified ?? "").components(separatedBy: "\n")
+            editor.diffChangeCount = modified.difference(from: original).count
+        }
+    }
+
+    private func column(_ text: String, testID: String) -> some PHView {
+        AtomScroll(props: ScrollProps(axis: "both"), common: AtomCommon(testID: testID, fillWidth: true, fillHeight: true)) {
+            AtomText(props: TextProps(text: text, size: 12, design: "monospaced", selectable: true))
+        }
+    }
+}
+
+/// A GtkTextView widget pointer as the text view functions take it.
+private func asTextView(_ widget: UnsafeMutablePointer<GtkWidget>) -> UnsafeMutablePointer<GtkTextView> {
+    UnsafeMutableRawPointer(widget).assumingMemoryBound(to: GtkTextView.self)
+}

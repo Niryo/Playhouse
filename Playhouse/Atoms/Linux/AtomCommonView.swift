@@ -3,7 +3,10 @@ import PlayhouseCore
 import PlayhouseUI
 
 extension PHView {
-    package func atomCommon(_ common: AtomCommon, atom: AtomType, accessibility: Bool = true, stretchAlignment: PHAlignment? = nil) -> some PHView {
+    /// `group`, `combine` and `summary` shape the macOS accessibility tree; GTK keeps each atom's
+    /// own element, so they only exist so shared code reads the same on both platforms.
+    package func atomCommon(_ common: AtomCommon, atom: AtomType, accessibility: Bool = true, stretchAlignment: PHAlignment? = nil,
+                            group: Bool = false, combine: Bool = false, summary: Bool = false, frame: Bool = true) -> some PHView {
         var view = accessibility ? PHAnyView(phAccessibility(common)) : PHAnyView(self)
         let alignment = PHAlignment(atomName: common.frameAlign)
         if let paddingX = common.paddingX { view = PHAnyView(view.padding(.horizontal, atomInset(paddingX))) }

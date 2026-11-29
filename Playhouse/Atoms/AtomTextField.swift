@@ -90,7 +90,16 @@ package struct AtomTextField: PHView {
         #endif
     }
 
-    #if !os(Linux)
+    #if os(Linux)
+    /// A field editing a number: its text is the value, and each edit that parses sets the value.
+    package init<Value: LosslessStringConvertible>(
+        value: PHBinding<Value>, format: AtomNumberFormat, placeholder: String, common: AtomCommon = AtomCommon()
+    ) {
+        self.init(props: TextFieldProps(text: String(describing: value.wrappedValue), placeholder: placeholder), common: common, onChange: { text in
+            if let parsed = Value(text.trimmingCharacters(in: .whitespaces)) { value.wrappedValue = parsed }
+        })
+    }
+    #else
     package init<Format: ParseableFormatStyle>(
         value: PHBinding<Format.FormatInput>, format: Format, placeholder: String, common: AtomCommon = AtomCommon()
     ) where Format.FormatOutput == String {
@@ -167,3 +176,8 @@ package struct AtomTextField: PHView {
         #endif
     }
 }
+
+#if os(Linux)
+/// How a number field formats its value; Linux shows the plain number.
+package enum AtomNumberFormat { case number }
+#endif

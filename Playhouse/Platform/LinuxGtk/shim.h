@@ -25,3 +25,500 @@ static inline void playhouse_gtk_accessibility_selection(GtkWidget *widget, int 
     else
         gtk_accessible_update_state(accessible, GTK_ACCESSIBLE_STATE_SELECTED, selected, -1);
 }
+
+typedef void (*playhouse_drag_update_fn)(void *context, double x, double y);
+typedef void (*playhouse_drag_end_fn)(void *context);
+typedef void (*playhouse_release_fn)(void *context);
+
+typedef struct {
+    void *context;
+    playhouse_drag_update_fn update;
+    playhouse_drag_end_fn end;
+    playhouse_release_fn release;
+} PlayhouseDragHandlers;
+
+static void playhouse_drag_handlers_free(gpointer data) {
+    PlayhouseDragHandlers *handlers = data;
+    handlers->release(handlers->context);
+    g_free(handlers);
+}
+
+static void playhouse_drag_updated(GtkGestureDrag *gesture, double x, double y, gpointer data) {
+    PlayhouseDragHandlers *handlers = data;
+    handlers->update(handlers->context, x, y);
+}
+
+static void playhouse_drag_ended(GtkGestureDrag *gesture, double x, double y, gpointer data) {
+    PlayhouseDragHandlers *handlers = data;
+    handlers->end(handlers->context);
+}
+
+/// Adds a drag gesture to `widget` that reports the offset since the drag began
+/// and its end. The context is released with the gesture.
+static inline void playhouse_gtk_add_drag(GtkWidget *widget, void *context, playhouse_drag_update_fn update,
+                                          playhouse_drag_end_fn end, playhouse_release_fn release) {
+    GtkGesture *gesture = gtk_gesture_drag_new();
+    PlayhouseDragHandlers *handlers = g_new0(PlayhouseDragHandlers, 1);
+    handlers->context = context;
+    handlers->update = update;
+    handlers->end = end;
+    handlers->release = release;
+    g_object_set_data_full(G_OBJECT(gesture), "playhouse-drag", handlers, playhouse_drag_handlers_free);
+    g_signal_connect(gesture, "drag-update", G_CALLBACK(playhouse_drag_updated), handlers);
+    g_signal_connect(gesture, "drag-end", G_CALLBACK(playhouse_drag_ended), handlers);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
+}
+
+static inline void gtk_accessible_update_property_value_text(GtkAccessible *accessible, const char *text) {
+    gtk_accessible_update_property(accessible, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, text, -1);
+}
+
+static inline void playhouse_gtk_set_accessible_id(GtkWidget *widget, const char *identifier) {
+    GtkBuildable *buildable = GTK_BUILDABLE(widget);
+    GtkBuildableIface *builder = GTK_BUILDABLE_GET_IFACE(buildable);
+    if (builder->set_id && g_strcmp0(gtk_buildable_get_buildable_id(buildable), identifier) != 0)
+        builder->set_id(buildable, identifier);
+}
+
+static inline void playhouse_gtk_set_accessible_label(GtkWidget *widget, const char *label) {
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+}
+
+static inline void playhouse_gtk_set_accessible_description(GtkWidget *widget, const char *description) {
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, description, -1);
+}
+
+static inline void playhouse_gtk_set_accessible_value(GtkWidget *widget, const char *value) {
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, value, -1);
+}
+
+typedef void (*playhouse_signal_fn)(void *context);
+
+typedef struct {
+    void *context;
+    playhouse_signal_fn callback;
+} PlayhouseSignalHandler;
+
+static void playhouse_signal_trampoline(GtkAdjustment *adjustment, gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+/// Connects `callback` to a GtkAdjustment signal ("value-changed" or "changed").
+static inline gulong playhouse_connect_adjustment(GtkAdjustment *adjustment, const char *signal, void *context,
+                                                  playhouse_signal_fn callback) {
+    PlayhouseSignalHandler *handler = g_new0(PlayhouseSignalHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    return g_signal_connect_data(adjustment, signal, G_CALLBACK(playhouse_signal_trampoline), handler,
+                                 (GClosureNotify)g_free, 0);
+}
+
+typedef char *(*playhouse_drag_prepare_fn)(void *context);
+typedef void (*playhouse_drop_motion_fn)(void *context);
+typedef gboolean (*playhouse_drop_fn)(void *context, const char *value);
+
+typedef struct {
+    void *context;
+    playhouse_drag_prepare_fn prepare;
+    playhouse_release_fn release;
+} PlayhouseDragSource;
+
+static void playhouse_drag_source_free(gpointer data) {
+    PlayhouseDragSource *source = data;
+    source->release(source->context);
+    g_free(source);
+}
+
+static GdkContentProvider *playhouse_drag_prepare(GtkDragSource *gesture, double x, double y, gpointer data) {
+    PlayhouseDragSource *source = data;
+    char *value = source->prepare(source->context);
+    if (!value) return NULL;
+    GdkContentProvider *provider = gdk_content_provider_new_typed(G_TYPE_STRING, value);
+    free(value);
+    return provider;
+}
+
+/// Makes `widget` a drag source whose content is the string `prepare` returns (malloc'd), or no drag for NULL.
+static inline void playhouse_gtk_add_drag_source(GtkWidget *widget, void *context, playhouse_drag_prepare_fn prepare,
+                                                 playhouse_release_fn release) {
+    GtkDragSource *gesture = gtk_drag_source_new();
+    gtk_drag_source_set_actions(gesture, GDK_ACTION_MOVE | GDK_ACTION_COPY);
+    PlayhouseDragSource *source = g_new0(PlayhouseDragSource, 1);
+    source->context = context;
+    source->prepare = prepare;
+    source->release = release;
+    g_object_set_data_full(G_OBJECT(gesture), "playhouse-drag-source", source, playhouse_drag_source_free);
+    g_signal_connect(gesture, "prepare", G_CALLBACK(playhouse_drag_prepare), source);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
+}
+
+typedef struct {
+    void *context;
+    playhouse_drop_motion_fn enter;
+    playhouse_drop_motion_fn leave;
+    playhouse_drop_fn drop;
+    playhouse_release_fn release;
+} PlayhouseDropTarget;
+
+static void playhouse_drop_target_free(gpointer data) {
+    PlayhouseDropTarget *target = data;
+    target->release(target->context);
+    g_free(target);
+}
+
+static GdkDragAction playhouse_drop_enter(GtkDropTarget *gesture, double x, double y, gpointer data) {
+    PlayhouseDropTarget *target = data;
+    target->enter(target->context);
+    return GDK_ACTION_MOVE;
+}
+
+static void playhouse_drop_leave(GtkDropTarget *gesture, gpointer data) {
+    PlayhouseDropTarget *target = data;
+    target->leave(target->context);
+}
+
+static gboolean playhouse_drop_value(GtkDropTarget *gesture, const GValue *value, double x, double y, gpointer data) {
+    PlayhouseDropTarget *target = data;
+    if (!G_VALUE_HOLDS_STRING(value)) return FALSE;
+    return target->drop(target->context, g_value_get_string(value));
+}
+
+/// Makes `widget` accept dropped strings.
+static inline void playhouse_gtk_add_drop_target(GtkWidget *widget, void *context, playhouse_drop_motion_fn enter,
+                                                 playhouse_drop_motion_fn leave, playhouse_drop_fn drop,
+                                                 playhouse_release_fn release) {
+    GtkDropTarget *gesture = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_MOVE | GDK_ACTION_COPY);
+    PlayhouseDropTarget *target = g_new0(PlayhouseDropTarget, 1);
+    target->context = context;
+    target->enter = enter;
+    target->leave = leave;
+    target->drop = drop;
+    target->release = release;
+    g_object_set_data_full(G_OBJECT(gesture), "playhouse-drop-target", target, playhouse_drop_target_free);
+    g_signal_connect(gesture, "enter", G_CALLBACK(playhouse_drop_enter), target);
+    g_signal_connect(gesture, "leave", G_CALLBACK(playhouse_drop_leave), target);
+    g_signal_connect(gesture, "drop", G_CALLBACK(playhouse_drop_value), target);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
+}
+
+// MARK: Desktop services
+
+static GtkWindow *playhouse_active_window(void) {
+    GApplication *application = g_application_get_default();
+    if (application && GTK_IS_APPLICATION(application)) {
+        GtkWindow *window = gtk_application_get_active_window(GTK_APPLICATION(application));
+        if (window) return window;
+    }
+    GListModel *windows = gtk_window_get_toplevels();
+    guint count = g_list_model_get_n_items(windows);
+    for (guint index = 0; index < count; index++) {
+        GtkWindow *window = g_list_model_get_item(windows, index);
+        g_object_unref(window);
+        if (gtk_widget_get_visible(GTK_WIDGET(window))) return window;
+    }
+    return NULL;
+}
+
+static inline void playhouse_clipboard_set_text(const char *text) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (display) gdk_clipboard_set_text(gdk_display_get_clipboard(display), text);
+}
+
+static inline void playhouse_clipboard_set_png(const void *bytes, gsize length) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return;
+    GBytes *data = g_bytes_new(bytes, length);
+    GdkTexture *texture = gdk_texture_new_from_bytes(data, NULL);
+    g_bytes_unref(data);
+    if (!texture) return;
+    gdk_clipboard_set_texture(gdk_display_get_clipboard(display), texture);
+    g_object_unref(texture);
+}
+
+typedef struct {
+    GMainLoop *loop;
+    char *text;
+    int choice;
+} PlayhouseWait;
+
+static void playhouse_clipboard_text_ready(GObject *source, GAsyncResult *result, gpointer data) {
+    PlayhouseWait *wait = data;
+    wait->text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
+    g_main_loop_quit(wait->loop);
+}
+
+/// The clipboard's text, read by waiting in a nested main loop; the caller frees it.
+static inline char *playhouse_clipboard_text(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return NULL;
+    PlayhouseWait wait = { g_main_loop_new(NULL, FALSE), NULL, -1 };
+    gdk_clipboard_read_text_async(gdk_display_get_clipboard(display), NULL, playhouse_clipboard_text_ready, &wait);
+    g_main_loop_run(wait.loop);
+    g_main_loop_unref(wait.loop);
+    return wait.text;
+}
+
+static void playhouse_alert_chosen(GObject *source, GAsyncResult *result, gpointer data) {
+    PlayhouseWait *wait = data;
+    wait->choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL);
+    g_main_loop_quit(wait->loop);
+}
+
+/// Shows a modal alert over the active window and waits for a button; returns its index, or -1.
+static inline int playhouse_alert(const char *title, const char *message, const char *cancel, const char *confirm) {
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", title);
+    if (message && *message) gtk_alert_dialog_set_detail(dialog, message);
+    const char *buttons[3] = { cancel, confirm, NULL };
+    if (!confirm) { buttons[0] = cancel; buttons[1] = NULL; }
+    gtk_alert_dialog_set_buttons(dialog, buttons);
+    gtk_alert_dialog_set_cancel_button(dialog, 0);
+    gtk_alert_dialog_set_default_button(dialog, confirm ? 1 : 0);
+    gtk_alert_dialog_set_modal(dialog, TRUE);
+    PlayhouseWait wait = { g_main_loop_new(NULL, FALSE), NULL, -1 };
+    gtk_alert_dialog_choose(dialog, playhouse_active_window(), NULL, playhouse_alert_chosen, &wait);
+    g_main_loop_run(wait.loop);
+    g_main_loop_unref(wait.loop);
+    g_object_unref(dialog);
+    return wait.choice;
+}
+
+typedef void (*playhouse_files_fn)(void *context, const char *const *paths, int count, gboolean cancelled);
+
+typedef struct {
+    void *context;
+    playhouse_files_fn done;
+    int mode;
+} PlayhouseFileRequest;
+
+static void playhouse_files_finish(GObject *source, GAsyncResult *result, gpointer data) {
+    PlayhouseFileRequest *request = data;
+    GtkFileDialog *dialog = GTK_FILE_DIALOG(source);
+    GError *error = NULL;
+    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    if (request->mode == 2) {
+        GListModel *files = gtk_file_dialog_open_multiple_finish(dialog, result, &error);
+        if (files) {
+            for (guint index = 0; index < g_list_model_get_n_items(files); index++) {
+                GFile *file = g_list_model_get_item(files, index);
+                g_ptr_array_add(paths, g_file_get_path(file));
+                g_object_unref(file);
+            }
+            g_object_unref(files);
+        }
+    } else {
+        GFile *file = request->mode == 1 ? gtk_file_dialog_select_folder_finish(dialog, result, &error)
+                                         : gtk_file_dialog_open_finish(dialog, result, &error);
+        if (file) {
+            g_ptr_array_add(paths, g_file_get_path(file));
+            g_object_unref(file);
+        }
+    }
+    request->done(request->context, (const char *const *)paths->pdata, (int)paths->len, error != NULL && paths->len == 0);
+    if (error) g_error_free(error);
+    g_ptr_array_unref(paths);
+    g_free(request);
+}
+
+/// Opens GTK's file chooser: mode 0 one file, 1 a folder, 2 several files. `done` gets the paths.
+static inline void playhouse_choose_files(const char *title, const char *accept, int mode, gboolean imagesOnly,
+                                          const char *startingDirectory, void *context, playhouse_files_fn done) {
+    GtkFileDialog *dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(dialog, title);
+    gtk_file_dialog_set_accept_label(dialog, accept);
+    gtk_file_dialog_set_modal(dialog, TRUE);
+    if (startingDirectory) {
+        GFile *folder = g_file_new_for_path(startingDirectory);
+        gtk_file_dialog_set_initial_folder(dialog, folder);
+        g_object_unref(folder);
+    }
+    if (imagesOnly) {
+        GtkFileFilter *filter = gtk_file_filter_new();
+        gtk_file_filter_set_name(filter, "Images");
+        gtk_file_filter_add_mime_type(filter, "image/*");
+        GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+        g_list_store_append(filters, filter);
+        gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+        g_object_unref(filters);
+        g_object_unref(filter);
+    }
+    PlayhouseFileRequest *request = g_new0(PlayhouseFileRequest, 1);
+    request->context = context;
+    request->done = done;
+    request->mode = mode;
+    GtkWindow *parent = playhouse_active_window();
+    if (mode == 1) gtk_file_dialog_select_folder(dialog, parent, NULL, playhouse_files_finish, request);
+    else if (mode == 2) gtk_file_dialog_open_multiple(dialog, parent, NULL, playhouse_files_finish, request);
+    else gtk_file_dialog_open(dialog, parent, NULL, playhouse_files_finish, request);
+    g_object_unref(dialog);
+}
+
+static inline gboolean playhouse_open_uri(const char *uri) {
+    return g_app_info_launch_default_for_uri(uri, NULL, NULL);
+}
+
+static inline void playhouse_present_active_window(void) {
+    GtkWindow *window = playhouse_active_window();
+    if (window) gtk_window_present(window);
+}
+
+static inline void playhouse_quit_application(void) {
+    GApplication *application = g_application_get_default();
+    if (application) g_application_quit(application);
+}
+
+// MARK: Native text views
+
+typedef gboolean (*playhouse_key_fn)(void *context, guint keyval, GdkModifierType state);
+
+typedef struct {
+    void *context;
+    playhouse_key_fn pressed;
+    playhouse_release_fn release;
+} PlayhouseKeyHandler;
+
+static void playhouse_key_handler_free(gpointer data) {
+    PlayhouseKeyHandler *handler = data;
+    handler->release(handler->context);
+    g_free(handler);
+}
+
+static gboolean playhouse_key_pressed(GtkEventControllerKey *controller, guint keyval, guint keycode,
+                                      GdkModifierType state, gpointer data) {
+    PlayhouseKeyHandler *handler = data;
+    return handler->pressed(handler->context, keyval, state);
+}
+
+/// Hands `widget`'s key presses to `pressed` before the widget sees them; TRUE consumes the key.
+static inline void playhouse_gtk_add_key_handler(GtkWidget *widget, void *context, playhouse_key_fn pressed,
+                                                 playhouse_release_fn release) {
+    GtkEventController *controller = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    PlayhouseKeyHandler *handler = g_new0(PlayhouseKeyHandler, 1);
+    handler->context = context;
+    handler->pressed = pressed;
+    handler->release = release;
+    g_object_set_data_full(G_OBJECT(controller), "playhouse-key-handler", handler, playhouse_key_handler_free);
+    g_signal_connect(controller, "key-pressed", G_CALLBACK(playhouse_key_pressed), handler);
+    gtk_widget_add_controller(widget, controller);
+}
+
+static void playhouse_object_signal_trampoline(GObject *object, gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+static void playhouse_mark_set_trampoline(GtkTextBuffer *buffer, const GtkTextIter *location, GtkTextMark *mark,
+                                          gpointer data) {
+    if (mark != gtk_text_buffer_get_insert(buffer) && mark != gtk_text_buffer_get_selection_bound(buffer)) return;
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+static void playhouse_focus_trampoline(GtkEventControllerFocus *controller, gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+/// Connects `callback` to a signal whose handler takes only the instance ("changed", "notify::…").
+static inline gulong playhouse_connect_simple(gpointer object, const char *signal, void *context, playhouse_signal_fn callback) {
+    PlayhouseSignalHandler *handler = g_new0(PlayhouseSignalHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    return g_signal_connect_data(object, signal, G_CALLBACK(playhouse_object_signal_trampoline), handler,
+                                 (GClosureNotify)g_free, 0);
+}
+
+/// Connects `callback` to a text buffer's cursor and selection moves.
+static inline gulong playhouse_connect_selection(GtkTextBuffer *buffer, void *context, playhouse_signal_fn callback) {
+    PlayhouseSignalHandler *handler = g_new0(PlayhouseSignalHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    return g_signal_connect_data(buffer, "mark-set", G_CALLBACK(playhouse_mark_set_trampoline), handler,
+                                 (GClosureNotify)g_free, 0);
+}
+
+/// Calls `entered` and `left` as keyboard focus enters and leaves `widget`.
+static inline void playhouse_gtk_add_focus_handler(GtkWidget *widget, void *context, playhouse_signal_fn entered,
+                                                   playhouse_signal_fn left) {
+    GtkEventController *controller = gtk_event_controller_focus_new();
+    PlayhouseSignalHandler *enter = g_new0(PlayhouseSignalHandler, 1);
+    enter->context = context;
+    enter->callback = entered;
+    PlayhouseSignalHandler *leave = g_new0(PlayhouseSignalHandler, 1);
+    leave->context = context;
+    leave->callback = left;
+    g_signal_connect_data(controller, "enter", G_CALLBACK(playhouse_focus_trampoline), enter, (GClosureNotify)g_free, 0);
+    g_signal_connect_data(controller, "leave", G_CALLBACK(playhouse_focus_trampoline), leave, (GClosureNotify)g_free, 0);
+    gtk_widget_add_controller(widget, controller);
+}
+
+/// The buffer's whole text; the caller frees it.
+static inline char *playhouse_text_buffer_text(GtkTextBuffer *buffer) {
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    return gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+}
+
+/// The selection's character offsets; FALSE without a selection.
+static inline gboolean playhouse_text_buffer_selection(GtkTextBuffer *buffer, int *start, int *end) {
+    GtkTextIter first, last;
+    gboolean selected = gtk_text_buffer_get_selection_bounds(buffer, &first, &last);
+    *start = gtk_text_iter_get_offset(&first);
+    *end = gtk_text_iter_get_offset(&last);
+    return selected;
+}
+
+/// Moves the cursor to the end of the buffer.
+static inline void playhouse_text_buffer_place_cursor_at_end(GtkTextBuffer *buffer) {
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(buffer, &end);
+    gtk_text_buffer_place_cursor(buffer, &end);
+}
+
+/// The height `widget` needs at `width`.
+static inline int playhouse_widget_height_for_width(GtkWidget *widget, int width) {
+    int minimum = 0, natural = 0;
+    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, width, &minimum, &natural, NULL, NULL);
+    return natural;
+}
+
+static inline int playhouse_widget_natural_width(GtkWidget *widget) {
+    int minimum = 0, natural = 0;
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, &natural, NULL, NULL);
+    return natural;
+}
+
+static inline void playhouse_accessible_role_text(GtkWidget *widget) {}
+
+static void playhouse_dump_widget(GtkWidget *widget, int depth, FILE *out) {
+    graphene_rect_t bounds;
+    GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(widget));
+    gboolean located = root && gtk_widget_compute_bounds(widget, root, &bounds);
+    const char *identifier = gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget));
+    const char *name = gtk_widget_get_name(widget);
+    int requestWidth = 0, requestHeight = 0, naturalWidth = 0, naturalHeight = 0;
+    gtk_widget_get_size_request(widget, &requestWidth, &requestHeight);
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &naturalWidth, NULL, NULL);
+    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, -1, NULL, &naturalHeight, NULL, NULL);
+    fprintf(out, "%*s%s(%.60s)@%p req=%dx%d nat=%dx%d%s%s [%d,%d %dx%d]%s\n", depth * 2, "", G_OBJECT_TYPE_NAME(widget), name ? name : "", (void *)widget, requestWidth, requestHeight, naturalWidth, naturalHeight,
+            identifier ? " #" : "", identifier ? identifier : "",
+            located ? (int)bounds.origin.x : -1, located ? (int)bounds.origin.y : -1,
+            gtk_widget_get_width(widget), gtk_widget_get_height(widget),
+            gtk_widget_get_visible(widget) ? (gtk_widget_get_mapped(widget) ? (gtk_widget_get_child_visible(widget) ? "" : " child-invisible") : " unmapped") : " hidden");
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        playhouse_dump_widget(child, depth + 1, out);
+}
+
+/// Writes every window's widget tree, with identifiers and window-relative bounds, to `path`.
+static inline void playhouse_dump_windows(const char *path) {
+    FILE *out = fopen(path, "w");
+    if (!out) return;
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint index = 0; index < g_list_model_get_n_items(windows); index++) {
+        GtkWidget *window = g_list_model_get_item(windows, index);
+        playhouse_dump_widget(window, 0, out);
+        g_object_unref(window);
+    }
+    fclose(out);
+}

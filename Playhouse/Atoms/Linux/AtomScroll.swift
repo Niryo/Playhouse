@@ -5,17 +5,19 @@ import PlayhouseUI
 package struct AtomScroll<Content: PHView>: PHView {
     package let props: ScrollProps
     package let common: AtomCommon
+    package var onEndReached: (() -> Void)?
     @PHViewBuilder package var content: () -> Content
 
-    package init(props: ScrollProps = ScrollProps(), common: AtomCommon = AtomCommon(),
+    package init(props: ScrollProps = ScrollProps(), common: AtomCommon = AtomCommon(), onEndReached: (() -> Void)? = nil,
                  @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
+        self.onEndReached = onEndReached
         self.content = content
     }
 
     package var body: some PHView {
-        PHGtkScroll(axis: props.axis) {
+        PHGtkScroll(axis: props.axis, onEndReached: onEndReached) {
             if props.directContent == true {
                 content()
             } else {

@@ -203,7 +203,7 @@ package struct MarkdownProseLayout {
         identifierPrefix: String? = nil, responseAnnotations: [ResponseAnnotationReference] = []
     ) {
         self.identifierPrefix = identifierPrefix
-        let text = NSMutableAttributedString()
+        let text = NSMutableAttributedString(string: "")
         var placed: [PlacedBlock] = []
         for (index, block) in blocks.enumerated() {
             let lineStart = text.length
@@ -394,7 +394,7 @@ package struct MarkdownProseText: PHView {
             accessibilityIdentifier: identifierPrefix.map { "\($0)-prose-\(layout.id)" }
         )
             .fixedSize(horizontal: false, vertical: true)
-            .overlay(alignment: .topLeading) { host?.overlay(layout) }
+            .overlay(alignment: .topLeading) { if let overlay = host?.overlay(layout) { overlay } }
             .padding(.bottom, layout.endsWithParagraph ? style.trailingParagraphPadding : 0)
     }
 

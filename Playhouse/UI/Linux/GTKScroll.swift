@@ -5,18 +5,24 @@ import SwiftCrossUI
 
 package struct PHGtkScroll<Content: PHView>: PHView {
     let axis: String?
+    let onEndReached: (() -> Void)?
     @PHViewBuilder var content: () -> Content
+    @State private var endWatch = PHScrollEndWatch()
 
-    package init(axis: String? = nil, @PHViewBuilder content: @escaping () -> Content) {
+    package init(axis: String? = nil, onEndReached: (() -> Void)? = nil, @PHViewBuilder content: @escaping () -> Content) {
         self.axis = axis
+        self.onEndReached = onEndReached
         self.content = content
     }
 
     package var body: some PHView {
-        SwiftCrossUI.ScrollView(axes, content)
+        endWatch.onEndReached = onEndReached
+        let endWatch = endWatch
+        return SwiftCrossUI.ScrollView(axes, content)
             .inspect(.afterUpdate) { scroll in
                 guard let native = scroll as? Gtk.ScrolledWindow else { return }
                 gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
+                endWatch.attach(to: native.opaquePointer)
             }
     }
 
@@ -26,6 +32,36 @@ package struct PHGtkScroll<Content: PHView>: PHView {
         case "both": [.horizontal, .vertical]
         default: .vertical
         }
+    }
+}
+
+/// Reports reaching the end of a vertical scroll view: when its last pixels scroll into view,
+/// or when its content fits without scrolling.
+@MainActor
+final class PHScrollEndWatch {
+    var onEndReached: (() -> Void)?
+    private var adjustment: UnsafeMutablePointer<GtkAdjustment>?
+    private var wasAtEnd = false
+
+    func attach(to scrolledWindow: OpaquePointer?) {
+        guard onEndReached != nil, adjustment == nil, let scrolledWindow else { return }
+        let adjustment = gtk_scrolled_window_get_vadjustment(scrolledWindow)
+        self.adjustment = adjustment
+        // Retained for the adjustment's lifetime: its signals can outlive this view's state.
+        let box = Unmanaged.passRetained(self).toOpaque()
+        for signal in ["value-changed", "changed"] {
+            _ = playhouse_connect_adjustment(adjustment, signal, box) { context in
+                MainActor.assumeIsolated { Unmanaged<PHScrollEndWatch>.fromOpaque(context!).takeUnretainedValue().check() }
+            }
+        }
+        check()
+    }
+
+    private func check() {
+        guard let adjustment else { return }
+        let atEnd = gtk_adjustment_get_value(adjustment) + gtk_adjustment_get_page_size(adjustment) >= gtk_adjustment_get_upper(adjustment) - 40
+        if atEnd && !wasAtEnd { onEndReached?() }
+        wasAtEnd = atEnd
     }
 }
 #endif

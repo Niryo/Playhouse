@@ -1,0 +1,264 @@
+#if os(Linux)
+import CGtkPlayhouse
+import Foundation
+import Gtk
+import GtkBackend
+import PlayhouseCore
+import SwiftCrossUI
+
+// The Linux counterparts of MacInteractionShims.swift and MacViewShims.swift.
+
+package enum HoverCursorKind {
+    case pointingHand, resizeLeftRight, resizeUpDown
+
+    var gtkName: String {
+        switch self {
+        case .pointingHand: "pointer"
+        case .resizeLeftRight: "col-resize"
+        case .resizeUpDown: "row-resize"
+        }
+    }
+}
+
+extension SwiftCrossUI.View {
+    /// Shows `kind`'s cursor while the pointer is over the view.
+    package func hoverCursor(_ kind: HoverCursorKind?, overAppKitControl: Bool = false) -> some SwiftCrossUI.View {
+        inspect(.afterUpdate) { widget in gtk_widget_set_cursor_from_name(widget.widgetPointer, kind?.gtkName) }
+    }
+
+    /// A native button's keyboard shortcut, named at the end of its hover hint.
+    package func shortcutHelp(_ text: String, shortcut spec: String) -> some SwiftCrossUI.View {
+        nativeHelp(AtomShortcut(spec)?.help(text) ?? text)
+    }
+
+    package func actionButtonHoverEmphasis(padding: CGFloat = 4) -> some SwiftCrossUI.View { self }
+
+    /// SwiftUI's `ignoresSafeArea`: GTK windows have no safe area.
+    public func ignoresSafeArea() -> some SwiftCrossUI.View { self }
+
+    /// SwiftUI's `equatable`: SwiftCrossUI already skips unchanged views.
+    public func equatable() -> some SwiftCrossUI.View { self }
+
+    public func navigationSplitViewColumnWidth(min: Double? = nil, ideal: Double, max: Double? = nil) -> some SwiftCrossUI.View {
+        frame(width: ideal)
+    }
+}
+
+/// Tells `onChange` when the pointer enters (true) and leaves (false) the space it fills.
+package struct PHHoverTracker: SwiftCrossUI.View {
+    private let onChange: (Bool) -> Void
+
+    package init(onChange: @escaping (Bool) -> Void) {
+        self.onChange = onChange
+    }
+
+    package var body: some SwiftCrossUI.View {
+        SwiftCrossUI.Color.clear.onHover(perform: onChange)
+    }
+}
+
+/// An anchor for macOS's accessibility hit testing; GTK needs none.
+package struct PHAccessibilityHitTestAnchor: SwiftCrossUI.View {
+    package init() {}
+    package var body: some SwiftCrossUI.View { SwiftCrossUI.EmptyView() }
+}
+
+/// Closes a sheet on a click outside it; GTK dialogs close on Escape instead.
+package struct PHSheetOutsideClickDismissal: SwiftCrossUI.View {
+    package init(onDismiss: @escaping () -> Void) {}
+    package var body: some SwiftCrossUI.View { SwiftCrossUI.EmptyView() }
+}
+
+/// Calls `onEscape` when Escape is pressed in the view's window.
+package struct PHEscapeKeyMonitor: SwiftCrossUI.View {
+    private let onEscape: () -> Void
+
+    package init(windowScoped: Bool = false, onEscape: @escaping () -> Void) {
+        self.onEscape = onEscape
+    }
+
+    package var body: some SwiftCrossUI.View {
+        SwiftCrossUI.Color.clear
+            .inspect(.onCreate) { widget in
+                let controller = Gtk.EventControllerKey()
+                gtk_event_controller_set_propagation_phase(controller.opaquePointer, GTK_PHASE_CAPTURE)
+                let onEscape = onEscape
+                controller.keyPressed = { _, keyval, _, _ in
+                    if keyval == UInt32(GDK_KEY_Escape) { onEscape() }
+                }
+                widget.addEventController(controller)
+            }
+    }
+}
+
+/// SwiftUI's split view: the sidebar beside the detail.
+public struct PHNavigationSplitView<Sidebar: SwiftCrossUI.View, Detail: SwiftCrossUI.View>: SwiftCrossUI.View {
+    private let sidebar: Sidebar
+    private let detail: Detail
+
+    public init(@SwiftCrossUI.ViewBuilder sidebar: () -> Sidebar, @SwiftCrossUI.ViewBuilder detail: () -> Detail) {
+        self.sidebar = sidebar()
+        self.detail = detail()
+    }
+
+    public var body: some SwiftCrossUI.View {
+        SwiftCrossUI.HStack(spacing: 0) {
+            sidebar.frame(maxHeight: .infinity, alignment: .top)
+            SwiftCrossUI.Divider()
+            detail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+extension SwiftCrossUI.Color {
+    /// A color from hue, saturation and brightness, each from 0 to 1.
+    public init(hue: Double, saturation: Double, brightness: Double, opacity: Double = 1) {
+        let h = (hue.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1) * 6
+        let c = brightness * saturation
+        let x = c * (1 - abs(h.truncatingRemainder(dividingBy: 2) - 1))
+        let m = brightness - c
+        let (r, g, b): (Double, Double, Double) = switch Int(h) {
+        case 0: (c, x, 0)
+        case 1: (x, c, 0)
+        case 2: (0, c, x)
+        case 3: (0, x, c)
+        case 4: (x, 0, c)
+        default: (c, 0, x)
+        }
+        self.init(red: r + m, green: g + m, blue: b + m, opacity: opacity)
+    }
+}
+
+/// The GtkScrolledWindow behind a scroll view, for a controller that positions it itself (the
+/// conversation transcript's); the macOS version wraps the `NSScrollView`.
+@MainActor
+public final class PHScrollSurface {
+    public struct Metrics: Equatable {
+        public var offsetY: CGFloat
+        public var documentHeight: CGFloat
+        public var viewportSize: CGSize
+        public var topInset: CGFloat
+        public var bottomInset: CGFloat
+    }
+
+    public var onBoundsChange: (() -> Void)?
+    public var onLayoutChange: (() -> Void)?
+    public var onScrollWheel: ((CGFloat) -> Void)?
+
+    fileprivate let scrolledWindow: UnsafeMutablePointer<GtkWidget>
+    private var frameLoop: Task<Void, Never>?
+    private var frameTick: (() -> Void)?
+    private var signalHandlers: [gulong] = []
+    private var adjustment: UnsafeMutablePointer<GtkAdjustment>?
+
+    fileprivate init(scrolledWindow: UnsafeMutablePointer<GtkWidget>) {
+        self.scrolledWindow = scrolledWindow
+        g_object_ref(scrolledWindow)
+        let adjustment = gtk_scrolled_window_get_vadjustment(OpaquePointer(scrolledWindow))
+        self.adjustment = adjustment
+        let box = Unmanaged.passUnretained(self).toOpaque()
+        signalHandlers = [
+            playhouse_connect_adjustment(adjustment, "value-changed", box) { context in
+                MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().onBoundsChange?() }
+            },
+            playhouse_connect_adjustment(adjustment, "changed", box) { context in
+                MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().onLayoutChange?() }
+            },
+        ]
+    }
+
+    public func invalidate() {
+        stopFrameUpdates()
+        if let adjustment {
+            for handler in signalHandlers { g_signal_handler_disconnect(UnsafeMutableRawPointer(adjustment), handler) }
+        }
+        signalHandlers = []
+        adjustment = nil
+    }
+
+    deinit {
+        g_object_unref(scrolledWindow)
+    }
+
+    public var metrics: Metrics? {
+        guard let adjustment else { return nil }
+        return Metrics(
+            offsetY: gtk_adjustment_get_value(adjustment),
+            documentHeight: gtk_adjustment_get_upper(adjustment),
+            viewportSize: CGSize(width: Double(gtk_widget_get_width(scrolledWindow)), height: gtk_adjustment_get_page_size(adjustment)),
+            topInset: 0,
+            bottomInset: 0
+        )
+    }
+
+    public func setOffsetY(_ offsetY: CGFloat) {
+        guard let adjustment else { return }
+        let target = Double(offsetY).rounded()
+        guard abs(gtk_adjustment_get_value(adjustment) - target) > 0.01 else { return }
+        gtk_adjustment_set_value(adjustment, target)
+    }
+
+    public func startFrameUpdates(_ tick: @escaping () -> Void) {
+        frameTick = tick
+        guard frameLoop == nil else { return }
+        // GTK owns the main loop, so Foundation timers never fire there; a main-actor task does.
+        frameLoop = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                self?.frameTick?()
+            }
+        }
+    }
+
+    public func stopFrameUpdates() {
+        frameLoop?.cancel()
+        frameLoop = nil
+        frameTick = nil
+    }
+
+    public var isRunningFrameUpdates: Bool { frameLoop != nil }
+
+    public static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+}
+
+extension SwiftCrossUI.View {
+    /// Finds the scroll view enclosing this view and hands it to `attach`; `update` runs on every pass.
+    public func phScrollSurface(
+        owner: AnyObject?,
+        update: @escaping () -> Void,
+        attach: @escaping (PHScrollViewHandle) -> Void,
+        detach: @escaping () -> Void
+    ) -> some SwiftCrossUI.View {
+        inspect(.afterUpdate) { widget in
+            update()
+            var ancestor = gtk_widget_get_parent(widget.widgetPointer)
+            while let current = ancestor {
+                if g_type_check_instance_is_a(UnsafeMutablePointer<GTypeInstance>(OpaquePointer(current)), gtk_scrolled_window_get_type()) != 0 {
+                    attach(PHScrollViewHandle(scrolledWindow: current))
+                    return
+                }
+                ancestor = gtk_widget_get_parent(current)
+            }
+        }
+        .onDisappear { detach() }
+    }
+}
+
+/// A found scroll view, which a controller turns into its `PHScrollSurface` once.
+@MainActor
+public struct PHScrollViewHandle {
+    fileprivate let scrolledWindow: UnsafeMutablePointer<GtkWidget>
+
+    public func surface(reusing current: PHScrollSurface?) -> PHScrollSurface? {
+        if let current, current.scrolledWindow == scrolledWindow { return current }
+        return PHScrollSurface(scrolledWindow: scrolledWindow)
+    }
+}
+#endif
+
+#if os(Linux)
+package enum HoverRevealScrollers {
+    /// GTK's overlay scrollbars take no space beside the content.
+    package static let scrollerWidth: CGFloat = 0
+}
+#endif

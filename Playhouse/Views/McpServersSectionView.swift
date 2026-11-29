@@ -821,6 +821,7 @@ private struct McpServerEditorPanel: PHView {
 
 /// The atom compositions the MCP page and its editor are built from. The Rules
 /// page (RulesPageView.swift) builds the same rows, forms and headers.
+@MainActor
 enum CatalogRows {
     /// The page's error line, under its header.
     static func pageError(_ text: String, testID: String) -> some PHView {

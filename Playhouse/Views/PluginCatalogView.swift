@@ -96,6 +96,7 @@ package struct PluginCatalogView: PHView {
 
 
 /// One side of a composite's comparison page, one accessibility container named `testID`.
+@MainActor
 private func comparisonColumn<Content: PHView>(_ title: String, width: CGFloat, testID: String, @PHViewBuilder content: @escaping () -> Content) -> some PHView {
     AtomStack(props: StackProps(spacing: 10, align: "leading", group: true), common: AtomCommon(testID: testID, width: Double(width), frameAlign: "leading")) {
         AtomText(props: TextProps(text: title, size: 13, weight: "bold"))
@@ -104,6 +105,7 @@ private func comparisonColumn<Content: PHView>(_ title: String, width: CGFloat, 
 }
 
 /// Two comparison columns side by side.
+@MainActor
 private func comparisonRow<Content: PHView>(@PHViewBuilder content: @escaping () -> Content) -> some PHView {
     AtomStack(props: StackProps(axis: "h", spacing: 28, align: "top"), content: content)
 }

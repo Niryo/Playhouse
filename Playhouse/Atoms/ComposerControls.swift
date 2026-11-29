@@ -38,6 +38,8 @@ package enum ChatEditorKey {
     case up, down, accept, dismiss
 }
 
+#if !os(Linux)
+/// The effort track macOS draws under its native slider; Linux uses a GTK scale (`AtomStepSlider`).
 package struct EffortStepSlider: PHView {
     @PHBinding package var selection: String
     package let choices: [String]
@@ -97,3 +99,4 @@ package struct EffortStepSlider: PHView {
         self.choices = choices
     }
 }
+#endif

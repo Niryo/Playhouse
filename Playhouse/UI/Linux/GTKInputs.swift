@@ -1,0 +1,96 @@
+#if os(Linux)
+import CGtkPlayhouse
+import Foundation
+import Gtk
+import GtkBackend
+import PlayhouseCore
+import SwiftCrossUI
+
+/// A horizontal GTK scale with one step per option, reporting the chosen step.
+package struct PHGtkStepSlider: GtkWidgetRepresentable {
+    private let count: Int
+    private let index: Int
+    private let common: AtomCommon
+    private let onChange: (Int) -> Void
+
+    package init(count: Int, index: Int, common: AtomCommon, onChange: @escaping (Int) -> Void) {
+        self.count = count
+        self.index = index
+        self.common = common
+        self.onChange = onChange
+    }
+
+    package func makeGtkWidget(context: Context) -> Gtk.Scale {
+        let scale = Gtk.Scale(range: GTK_ORIENTATION_HORIZONTAL, min: 0, max: 1, step: 1)
+        scale.drawValue = false
+        scale.roundDigits = 0
+        return scale
+    }
+
+    package func updateGtkWidget(_ scale: Gtk.Scale, context: Context) {
+        scale.valueChanged = nil
+        scale.maximum = Double(max(count - 1, 1))
+        if Int(scale.value.rounded()) != index { scale.value = Double(index) }
+        gtk_widget_set_sensitive(scale.widgetPointer, count > 1 ? 1 : 0)
+        applyGTKAccessibility(common, to: scale)
+        if let value = common.value {
+            gtk_accessible_update_property_value_text(OpaquePointer(scale.widgetPointer), value)
+        }
+        gtk_widget_set_tooltip_text(scale.widgetPointer, common.help)
+        let report = onChange
+        scale.valueChanged = { range in
+            let step = Int(range.value.rounded())
+            if abs(range.value - Double(step)) > 0.001 { range.value = Double(step) }
+            report(step)
+        }
+    }
+}
+
+/// An empty strip whose drags report their offset along one axis, with the resize cursor over it.
+package struct PHGtkDragStrip: GtkWidgetRepresentable {
+    private let vertical: Bool
+    private let onDrag: (Double) -> Void
+    private let onDragEnd: () -> Void
+
+    package init(vertical: Bool, onDrag: @escaping (Double) -> Void, onDragEnd: @escaping () -> Void) {
+        self.vertical = vertical
+        self.onDrag = onDrag
+        self.onDragEnd = onDragEnd
+    }
+
+    package func makeGtkWidget(context: Context) -> DragStripWidget {
+        let widget = DragStripWidget()
+        let box = Unmanaged.passRetained(widget.handlers).toOpaque()
+        playhouse_gtk_add_drag(widget.widgetPointer, box, { context, x, y in
+            let handlers = Unmanaged<DragStripHandlers>.fromOpaque(context!).takeUnretainedValue()
+            handlers.onDrag(handlers.vertical ? y : x)
+        }, { context in
+            Unmanaged<DragStripHandlers>.fromOpaque(context!).takeUnretainedValue().onDragEnd()
+        }, { context in
+            Unmanaged<DragStripHandlers>.fromOpaque(context!).release()
+        })
+        return widget
+    }
+
+    package func updateGtkWidget(_ widget: DragStripWidget, context: Context) {
+        widget.handlers.vertical = vertical
+        widget.handlers.onDrag = onDrag
+        widget.handlers.onDragEnd = onDragEnd
+        gtk_widget_set_cursor_from_name(widget.widgetPointer, vertical ? "row-resize" : "col-resize")
+    }
+}
+
+package final class DragStripHandlers {
+    var vertical = false
+    var onDrag: (Double) -> Void = { _ in }
+    var onDragEnd: () -> Void = {}
+}
+
+package final class DragStripWidget: Gtk.Widget {
+    let handlers = DragStripHandlers()
+
+    convenience init() {
+        self.init(gtk_drawing_area_new())
+    }
+}
+#endif

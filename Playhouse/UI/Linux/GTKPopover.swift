@@ -4,15 +4,16 @@ import Gtk
 import GtkBackend
 @_spi(Backends) import SwiftCrossUI
 
-package enum PHGtkPopoverEdge { case top, trailing }
+package enum PHGtkPopoverEdge { case top, bottom, leading, trailing }
 
 extension PHView {
     package func phGtkPopover<Content: PHView>(
         isPresented: PHBinding<Bool>,
         edge: PHGtkPopoverEdge,
+        autohide: Bool = true,
         @PHViewBuilder content: @escaping () -> Content
     ) -> some PHView {
-        GtkPopoverModifier(body: self, isPresented: isPresented, edge: edge, popoverContent: content)
+        GtkPopoverModifier(body: self, isPresented: isPresented, edge: edge, autohide: autohide, popoverContent: content)
     }
 }
 
@@ -20,6 +21,7 @@ private struct GtkPopoverModifier<Anchor: PHView, Content: PHView>: PHView {
     let body: Anchor
     let isPresented: PHBinding<Bool>
     let edge: PHGtkPopoverEdge
+    let autohide: Bool
     let popoverContent: () -> Content
 
     func children<Backend: BaseAppBackend>(
@@ -63,10 +65,17 @@ private struct GtkPopoverModifier<Anchor: PHView, Content: PHView>: PHView {
             let child: Backend.Widget = graph.widget.into()
             guard let nativeContent = child as? Gtk.Widget else { return }
             let popover = Gtk.Popover()
-            popover.autohide = true
+            popover.autohide = autohide
             popover.hasArrow = true
             let pointer = UnsafeMutableRawPointer(popover.widgetPointer).assumingMemoryBound(to: GtkPopover.self)
-            gtk_popover_set_position(pointer, edge == .top ? GTK_POS_TOP : GTK_POS_RIGHT)
+            gtk_popover_set_position(pointer, {
+                switch edge {
+                case .top: GTK_POS_TOP
+                case .bottom: GTK_POS_BOTTOM
+                case .leading: GTK_POS_LEFT
+                case .trailing: GTK_POS_RIGHT
+                }
+            }())
             gtk_popover_set_child(pointer, nativeContent.widgetPointer)
             gtk_widget_set_parent(popover.widgetPointer, anchor.widgetPointer)
             popover.parentWidget = anchor

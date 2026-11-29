@@ -109,7 +109,7 @@ products += [
 
 #if os(Linux)
 packageDependencies += [
-    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "3a5e724d6a5ea22e5151efca41f4e83fc97d5bbb"),
+    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "6523c2424ae63b8691d3091b133fe3a76f88ea09"),
 ]
 targets += [
     .target(
@@ -130,21 +130,13 @@ targets += [
             "AtomButton.swift", "AtomDivider.swift", "AtomIcon.swift", "AtomLabel.swift", "AtomPanel.swift",
             "AtomRegistry.swift", "AtomSpacer.swift", "AtomSpinner.swift", "AtomStack.swift", "AtomText.swift", "AtomTextField.swift",
             "AtomModalHeader.swift", "Linux/AtomDatePicker.swift", "Linux/AtomPressArea.swift", "Linux/AtomCard.swift", "Linux/AtomChoiceBar.swift", "Linux/AtomCommonView.swift", "Linux/AtomMenu.swift",
-            "Linux/AtomScroll.swift", "Linux/AtomToggle.swift",
+            "Linux/AtomScroll.swift", "Linux/AtomToggle.swift", "Linux/AtomPresentation.swift", "Linux/AtomContent.swift", "Linux/AtomInputs.swift", "Linux/AtomStyle.swift", "NativeViews.swift", "ComposerControls.swift", "DiffEditorPresentation.swift", "MarkdownBlocks.swift", "MarkdownText.swift", "AtomMarkdown.swift", "AtomImageLoader.swift",
         ]
     ),
     .target(
         name: "PlayhouseViews",
         dependencies: ["PlayhouseAtoms"],
-        path: "Views",
-        sources: [
-            "AtomCatalogPage.swift", "BoardBranding.swift", "KanbanColumnSection.swift", "KanbanColumns.swift", "LinuxBoardView.swift",
-            "LinuxConversationView.swift", "LinuxPluginCatalogView.swift", "LinuxWorkspaceSettingsView.swift", "PluginSurface.swift",
-            "NewBoardTaskCreation.swift", "RenameTaskSheet.swift", "TaskConversationTitle.swift",
-            "ComposerSchedule.swift", "LinuxComposerSchedulePicker.swift", "SkillsPageFocus.swift",
-            "PluginHost/PluginHost.swift", "PluginHost/PluginRegistry.swift", "PluginHost/PluginSurfaceView.swift",
-            "BuiltInPlugins/ScheduledTasksPlugin.swift",
-        ]
+        path: "Views"
     ),
     .executableTarget(
         name: "LinuxPackageInstaller",
@@ -154,7 +146,8 @@ targets += [
     .executableTarget(
         name: "PlayhouseLinux",
         dependencies: [
-            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI",
+            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse",
+            .product(name: "Gtk", package: "swift-cross-ui"),
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
         ],

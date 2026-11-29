@@ -1,0 +1,289 @@
+#if os(Linux)
+import Foundation
+@_spi(Backends) import SwiftCrossUI
+
+// SwiftUI's custom `Layout` over SwiftCrossUI's layout system. A layout used as a
+// view lays out its children: SwiftCrossUI measures each child at the proposals
+// the layout asks for, then places them where `placeSubviews` puts them.
+
+/// A size proposal: nil leaves a dimension unspecified.
+public struct PHProposedViewSize: Hashable, Sendable {
+    public var width: CGFloat?
+    public var height: CGFloat?
+
+    public init(width: CGFloat?, height: CGFloat?) {
+        self.width = width
+        self.height = height
+    }
+
+    public init(_ size: CGSize) {
+        self.init(width: size.width, height: size.height)
+    }
+
+    public static let unspecified = PHProposedViewSize(width: nil, height: nil)
+    public static let zero = PHProposedViewSize(width: 0, height: 0)
+    public static let infinity = PHProposedViewSize(width: .infinity, height: .infinity)
+
+    public func replacingUnspecifiedDimensions(by size: CGSize = CGSize(width: 10, height: 10)) -> CGSize {
+        CGSize(width: width ?? size.width, height: height ?? size.height)
+    }
+
+    var scui: ProposedViewSize {
+        ProposedViewSize(width.map { Double($0) }, height.map { Double($0) })
+    }
+}
+
+/// A value a layout's child carries for the layout to read.
+public protocol PHLayoutValueKey {
+    associatedtype Value
+    static var defaultValue: Value { get }
+}
+
+public protocol PHLayout {
+    associatedtype Cache = Void
+    typealias Subviews = PHLayoutSubviews
+
+    @MainActor func makeCache(subviews: Subviews) -> Cache
+    @MainActor func sizeThatFits(proposal: PHProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize
+    @MainActor func placeSubviews(in bounds: CGRect, proposal: PHProposedViewSize, subviews: Subviews, cache: inout Cache)
+}
+
+extension PHLayout where Cache == Void {
+    @MainActor public func makeCache(subviews: Subviews) {}
+}
+
+extension PHLayout {
+    /// This layout as a view laying out `content`'s children.
+    public func callAsFunction<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        PHLayoutContainer(layout: self, body: content())
+    }
+}
+
+/// One child of a layout. Layouts only run on the main actor, while SwiftCrossUI lays out.
+public struct PHLayoutSubview {
+    fileprivate let index: Int
+    fileprivate let child: LayoutSystem.LayoutableChild
+    fileprivate let environment: EnvironmentValues
+    fileprivate let values: [ObjectIdentifier: Any]
+    fileprivate let placements: PHPlacements
+
+    public func sizeThatFits(_ proposal: PHProposedViewSize) -> CGSize {
+        let size = MainActor.assumeIsolated { child.computeLayout(proposedSize: proposal.scui, environment: environment).size }
+        return CGSize(width: size.width, height: size.height)
+    }
+
+    public func place(at position: CGPoint, anchor: PHUnitPoint = .topLeading, proposal: PHProposedViewSize) {
+        placements.items[index] = PHPlacement(position: position, anchor: anchor, proposal: proposal)
+    }
+
+    public subscript<Key: PHLayoutValueKey>(key: Key.Type) -> Key.Value {
+        values[ObjectIdentifier(key)] as? Key.Value ?? Key.defaultValue
+    }
+
+    public var priority: Double { 0 }
+}
+
+public typealias PHLayoutSubviews = [PHLayoutSubview]
+
+private struct PHPlacement {
+    let position: CGPoint
+    let anchor: PHUnitPoint
+    let proposal: PHProposedViewSize
+}
+
+private final class PHPlacements {
+    var items: [Int: PHPlacement] = [:]
+}
+
+/// Layout values the child being measured reports, gathered by the layout measuring it.
+@MainActor
+private enum PHLayoutValueCapture {
+    static var stack: [[ObjectIdentifier: Any]] = []
+}
+
+private struct PHLayoutContainer<Layout: PHLayout, Content: View>: View {
+    let layout: Layout
+    var body: Content
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        let container = backend.createContainer()
+        for (index, child) in children.widgets(for: backend).enumerated() {
+            backend.insert(child, into: container, at: index)
+        }
+        return container
+    }
+
+    @MainActor
+    private func subviews<Backend: BaseAppBackend>(
+        _ children: any ViewGraphNodeChildren, backend: Backend, environment: EnvironmentValues, placements: PHPlacements
+    ) -> PHLayoutSubviews {
+        layoutableChildren(backend: backend, children: children).enumerated().map { index, child in
+            // Measuring once at the unspecified proposal reports the child's layout values.
+            PHLayoutValueCapture.stack.append([:])
+            _ = child.computeLayout(proposedSize: .unspecified, environment: environment)
+            let values = PHLayoutValueCapture.stack.removeLast()
+            return PHLayoutSubview(index: index, child: child, environment: environment, values: values, placements: placements)
+        }
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        let subviews = subviews(children, backend: backend, environment: environment, placements: PHPlacements())
+        var cache = layout.makeCache(subviews: subviews)
+        let proposal = PHProposedViewSize(width: proposedSize.width.map { CGFloat($0) }, height: proposedSize.height.map { CGFloat($0) })
+        let size = layout.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
+        return ViewLayoutResult.leafView(size: ViewSize(Double(size.width), Double(size.height)))
+    }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout result: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        let placements = PHPlacements()
+        let subviews = subviews(children, backend: backend, environment: environment, placements: placements)
+        var cache = layout.makeCache(subviews: subviews)
+        let bounds = CGRect(x: 0, y: 0, width: result.size.width, height: result.size.height)
+        layout.placeSubviews(in: bounds, proposal: PHProposedViewSize(bounds.size), subviews: subviews, cache: &cache)
+        backend.setSize(of: widget, to: result.size.vector)
+        for subview in subviews {
+            let placement = placements.items[subview.index]
+                ?? PHPlacement(position: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: .unspecified)
+            let measured = subview.child.computeLayout(proposedSize: placement.proposal.scui, environment: environment).size
+            _ = subview.child.commit()
+            let x = Double(placement.position.x) - placement.anchor.x * measured.width
+            let y = Double(placement.position.y) - placement.anchor.y * measured.height
+            backend.setPosition(ofChildAt: subview.index, in: widget, to: SIMD2(Int(x.rounded()), Int(y.rounded())))
+        }
+    }
+}
+
+extension View {
+    /// Gives the layout laying this view out `value` for `key`.
+    public func layoutValue<Key: PHLayoutValueKey>(key: Key.Type, value: Key.Value) -> some View {
+        PHLayoutValueCarrier<Key, Self>(body: self, value: value)
+    }
+}
+
+private struct PHLayoutValueCarrier<Key: PHLayoutValueKey, Content: View>: View {
+    var body: Content
+    let value: Key.Value
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        if !PHLayoutValueCapture.stack.isEmpty {
+            PHLayoutValueCapture.stack[PHLayoutValueCapture.stack.count - 1][ObjectIdentifier(Key.self)] = value
+        }
+        return defaultComputeLayout(widget, children: children, proposedSize: proposedSize, environment: environment, backend: backend)
+    }
+}
+#endif
+
+#if os(Linux)
+/// Its content at its own size, drawn moved by the offsets.
+struct PHOffsetView<Content: View>: View {
+    /// One child, the whole content: a bare body would hand over its own children instead.
+    var body: TupleView1<Content>
+    let x: Double
+    let y: Double
+
+    init(body: Content, x: Double, y: Double) {
+        self.body = TupleView1(body)
+        self.x = x
+        self.y = y
+    }
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        let container = backend.createContainer()
+        for (index, child) in children.widgets(for: backend).enumerated() {
+            backend.insert(child, into: container, at: index)
+        }
+        return container
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        let child = layoutableChildren(backend: backend, children: children).first
+        return child?.computeLayout(proposedSize: proposedSize, environment: environment) ?? .leafView(size: .zero)
+    }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        guard let child = layoutableChildren(backend: backend, children: children).first else { return }
+        _ = child.commit()
+        backend.setSize(of: widget, to: layout.size.vector)
+        backend.setPosition(ofChildAt: 0, in: widget, to: SIMD2(Int(x.rounded()), Int(y.rounded())))
+    }
+}
+#endif
+
+#if os(Linux)
+/// Its content, rebuilt from scratch (new state, new widgets) whenever `identity` changes, as
+/// SwiftUI's `id` gives a view a new identity.
+struct PHIdentityView<Content: View>: View {
+    let identity: AnyHashable
+    var body: TupleView1<Content>
+
+    func children<Backend: BaseAppBackend>(
+        backend: Backend, snapshots: [ViewGraphSnapshotter.NodeSnapshot]?, environment: EnvironmentValues
+    ) -> any ViewGraphNodeChildren {
+        PHIdentityChildren(
+            identity: identity,
+            node: AnyViewGraphNode(ViewGraphNode(for: body.view0, backend: backend, environment: environment))
+        )
+    }
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        let container = backend.createContainer()
+        if let children = children as? PHIdentityChildren<Content> {
+            backend.insert(children.node.widget.into(), into: container, at: 0)
+        }
+        return container
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        guard let children = children as? PHIdentityChildren<Content> else { return .leafView(size: .zero) }
+        if children.identity != identity {
+            children.identity = identity
+            backend.remove(childAt: 0, from: widget)
+            children.node = AnyViewGraphNode(ViewGraphNode(for: body.view0, backend: backend, environment: environment))
+            backend.insert(children.node.widget.into(), into: widget, at: 0)
+        }
+        return children.node.computeLayout(with: body.view0, proposedSize: proposedSize, environment: environment)
+    }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        guard let children = children as? PHIdentityChildren<Content> else { return }
+        _ = children.node.commit()
+        backend.setPosition(ofChildAt: 0, in: widget, to: .zero)
+        backend.setSize(of: widget, to: layout.size.vector)
+    }
+}
+
+@MainActor
+final class PHIdentityChildren<Content: View>: ViewGraphNodeChildren {
+    var identity: AnyHashable
+    var node: AnyViewGraphNode<Content>
+
+    init(identity: AnyHashable, node: AnyViewGraphNode<Content>) {
+        self.identity = identity
+        self.node = node
+    }
+
+    var widgets: [AnyWidget] { [node.widget] }
+    var erasedNodes: [ErasedViewGraphNode] { [ErasedViewGraphNode(wrapping: node)] }
+}
+#endif

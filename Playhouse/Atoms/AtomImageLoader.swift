@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import PlayhouseCore
 import PlayhouseUI
 
@@ -33,7 +36,11 @@ package final class AtomImageLoader {
         let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Playhouse", isDirectory: true)
             .appendingPathComponent("PluginImages", isDirectory: true)
+        #if canImport(FoundationNetworking)
+        configuration.urlCache = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024, diskPath: directory?.path)
+        #else
         configuration.urlCache = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024, directory: directory)
+        #endif
         configuration.requestCachePolicy = .useProtocolCachePolicy
         session = URLSession(configuration: configuration)
     }

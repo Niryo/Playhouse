@@ -557,7 +557,11 @@ package struct TaskConversationView: PHView {
     /// Reached generically, as SwiftUI reaches it: that path resolves the body's
     /// conformances, which naming the concrete `Body` type directly leaves for later.
     private nonisolated static func prepareBodyTypeMetadata<V: PHView>(of _: V.Type) -> any PHView.Type {
+        #if os(Linux)
+        V.Content.self
+        #else
         V.Body.self
+        #endif
     }
 
     /// First message of the newest user turn. Opening a conversation renders

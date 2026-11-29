@@ -1,8 +1,8 @@
 #if os(Linux)
 import SwiftCrossUI
 
-enum GTKAtomAppearance {
-    static func color(_ name: String?) -> Color {
+package enum GTKAtomAppearance {
+    package static func color(_ name: String?) -> Color {
         switch name {
         case "window": .adaptive(light: Color(white: 0.93), dark: Color(white: 30.0 / 255))
         case "panel", "control": .adaptive(light: .white, dark: Color(red: 37.0 / 255, green: 37.0 / 255, blue: 38.0 / 255))
