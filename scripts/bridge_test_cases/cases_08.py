@@ -417,7 +417,7 @@ class BridgeTestCases08:
             [str(self.primary), str(self.empty_git_repository)],
             "A failed restore must preserve the ordered repository defaults.",
         )
-    # case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation.
+    # case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
     def test_new_task_has_empty_conversation_history(self):
         response, _ = self.call_cli("task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.")
         task_id = self.assert_success(response)["id"]
@@ -435,7 +435,15 @@ class BridgeTestCases08:
         self.assertEqual(history["activities"], [])
         self.assertEqual(history["messages"], [])
         self.assertIsNone(history.get("diff"))
-        response, _ = self.call_cli("task", "delete", task_id)
+        self.assert_success(self.call_cli("task", "draft", task_id, "--text", "Draft written in another window.")[0])
+        invalid, _ = self.call_cli("task", "delete", task_id, "--if-empt", expected_status=2)
+        self.assert_failure(invalid, "invalid_argument")
+        protected, _ = self.call_cli("task", "delete", task_id, "--if-empty")
+        self.assertFalse(self.assert_success(protected)["deleted"])
+        remaining = self.assert_success(self.call_cli("task", "get", task_id)[0])
+        self.assertEqual(remaining["savedPrompt"], "Draft written in another window.")
+        self.assert_success(self.call_cli("task", "draft", task_id, "--text", "")[0])
+        response, _ = self.call_cli("task", "delete", task_id, "--if-empty")
         self.assertTrue(self.assert_success(response)["deleted"])
         response, _ = self.call_cli("task", "get", task_id, expected_status=3)
         self.assert_failure(response, "not_found")

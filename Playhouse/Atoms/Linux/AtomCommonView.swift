@@ -1,0 +1,40 @@
+#if os(Linux)
+import PlayhouseCore
+import PlayhouseUI
+
+extension PHView {
+    package func atomCommon(_ common: AtomCommon, atom: AtomType, accessibility: Bool = true, stretchAlignment: PHAlignment? = nil) -> some PHView {
+        var view = accessibility ? PHAnyView(phAccessibility(common)) : PHAnyView(self)
+        let alignment = PHAlignment(atomName: common.frameAlign)
+        if let paddingX = common.paddingX { view = PHAnyView(view.padding(.horizontal, atomInset(paddingX))) }
+        if let paddingY = common.paddingY { view = PHAnyView(view.padding(.vertical, atomInset(paddingY))) }
+        if common.hasEdgePadding {
+            view = PHAnyView(view.padding(PHEdgeInsets(
+                top: atomInset(common.paddingTop), bottom: atomInset(common.paddingBottom),
+                leading: atomInset(common.paddingLeading), trailing: atomInset(common.paddingTrailing)
+            )))
+        }
+        if common.width != nil || common.height != nil {
+            view = PHAnyView(view.frame(width: common.width, height: common.height, alignment: alignment ?? .center))
+        }
+        if common.fillWidth == true || common.fillHeight == true || common.minWidth != nil ||
+            common.minHeight != nil || common.maxWidth != nil || common.maxHeight != nil {
+            view = PHAnyView(view.frame(
+                minWidth: common.minWidth, maxWidth: common.maxWidth ?? (common.fillWidth == true ? .infinity : nil),
+                minHeight: common.minHeight, maxHeight: common.maxHeight ?? (common.fillHeight == true ? .infinity : nil),
+                alignment: alignment ?? stretchAlignment ?? (common.fillWidth == true ? .leading : .center)
+            ))
+        }
+        if let padding = common.padding { view = PHAnyView(view.padding(atomInset(padding))) }
+        if let opacity = common.opacity { view = PHAnyView(view.opacity(opacity)) }
+        if common.fixedHeight == true { view = PHAnyView(view.fixedSize(horizontal: false, vertical: true)) }
+        if common.fixedSize == true { view = PHAnyView(view.fixedSize()) }
+        if let priority = common.layoutPriority { view = PHAnyView(view.layoutPriority(priority)) }
+        return view
+    }
+}
+
+func atomInset(_ amount: Double?) -> Int {
+    Int(exactly: (amount ?? 0).rounded()) ?? 0
+}
+#endif

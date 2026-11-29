@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Playhouse
+Comment=Manage tasks and coding-agent conversations
+Exec=playhouse
+Icon=com.playhouse.app
+Type=Application
+Categories=Development;
+StartupNotify=true
+Terminal=false

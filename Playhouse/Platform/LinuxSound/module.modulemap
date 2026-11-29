@@ -1,0 +1,5 @@
+module CPlayhouseSound [system] {
+    header "shim.h"
+    link "canberra"
+    export *
+}

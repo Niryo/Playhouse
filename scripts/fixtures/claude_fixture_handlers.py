@@ -1209,6 +1209,10 @@ def run_reattach_turn(runtime):
             return 0
         if turn_uuid is None:
             continue
+        if runtime.Path(f"{base}.reattach-live").exists():
+            runtime.Path(f"{base}.reattach-live").unlink()
+            runtime.write({"type": "stream_event", "parent_tool_use_id": None, "event": {
+                "type": "content_block_delta", "delta": {"type": "text_delta", "text": "Live before release."}}})
         if runtime.Path(f"{base}.reattach-ask").exists():
             runtime.Path(f"{base}.reattach-ask").unlink()
             pending["reattach-approval-1"] = "approval"

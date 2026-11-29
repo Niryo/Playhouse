@@ -80,8 +80,23 @@ package final class PlayhouseBridgeRuntime {
                 ?? "com.playhouse.app"
             preferences = UserDefaults(suiteName: applicationIdentifier) ?? .standard
             #endif
+            #if os(Linux)
+            // Linux Foundation caches preference suites in this process. Refresh
+            // values written by other Playhouse processes before using the suite.
+            _ = preferences.synchronize()
+            defer { _ = preferences.synchronize() }
+            #endif
             let taskManager = BoardTaskManager(modelContext: context, worktreeRoot: worktreeRoot, preferences: preferences)
             let settings = WorkspaceSettingsManager(defaults: preferences)
+            #if os(Linux)
+            let pluginsRevision = request.command.hasPrefix("plugin.") ? settings.pluginsRevision : nil
+            defer {
+                if let pluginsRevision, pluginsRevision != settings.pluginsRevision {
+                    _ = preferences.synchronize()
+                    WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
+                }
+            }
+            #endif
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)
             try await workspaces.reconcileDeferredRepositoryRemovals()
             try taskManager.importLegacyPullRequestModes(into: settings)
@@ -255,6 +270,14 @@ package final class PlayhouseBridgeRuntime {
                 case "update.cancel":
                     result = try Self.value(updates.cancelDownload())
                 case "update.install":
+                    #if os(Linux)
+                    if let version = request.arguments["__authorizeWhenIdleVersion"]?.string {
+                        result = .object(["idle": .boolean(try updates.authorizeWhenIdle(
+                            version: version, admissionBusy: request.arguments["__admissionBusy"]?.bool != false
+                        ))])
+                        break
+                    }
+                    #endif
                     result = .object(try updates.install(whenIdle: request.arguments["whenIdle"]?.bool == true))
                 case "update.launched":
                     result = try Self.value(updates.markLaunched())
@@ -479,10 +502,15 @@ package final class PlayhouseBridgeRuntime {
                  "task.changes.mark-unviewed", "task.changes.diff", "workspace.suggest", "workspace.repositories.list":
                 result = try await taskWorkspaceOperation(request, taskManager: taskManager, workspaces: workspaces, settings: settings)
             case "task.delete":
-                let clients = conversationClients()
-                let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
-                try await conversations.deleteTask(request.requiredUUID("taskID"), diagnostics: clients.codex.diagnosticFields())
-                result = .object(["deleted": .boolean(true)])
+                let taskID = try request.requiredUUID("taskID")
+                if request.arguments["ifEmpty"]?.bool == true {
+                    result = .object(["deleted": .boolean(try await taskManager.discardEmptyTask(taskID))])
+                } else {
+                    let clients = conversationClients()
+                    let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
+                    try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
+                    result = .object(["deleted": .boolean(true)])
+                }
             case "task.delete.requires-confirmation":
                 let requiresConfirmation = try await taskManager.deleteRequiresConfirmation(request.requiredUUID("taskID"))
                 result = .object(["requiresConfirmation": .boolean(requiresConfirmation)])
@@ -491,6 +519,11 @@ package final class PlayhouseBridgeRuntime {
                  "settings.set-parent", "settings.clear-parent", "settings.set-last-repositories",
                  "settings.prompts", "settings.set-prompt", "settings.reset-prompt":
                 result = try settingsOperation(request, manager: settings)
+                #if os(Linux)
+                if request.command == "settings.set-status-sounds" {
+                    WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
+                }
+                #endif
             case "usage.get":
                 result = try Self.value(await AgentUsageService.report(
                     clients: conversationClients(), refresh: request.arguments["refresh"]?.bool == true
@@ -1256,6 +1289,13 @@ package final class PlayhouseBridgeRuntime {
             default:
                 throw BridgeCommandError(code: "unknown_command", message: "Unknown command '\(request.command)'. Run 'playhouse help' to list commands.")
             }
+            #if os(Linux)
+            // The user-session timer runs only while an active schedule exists, so recheck it after
+            // anything that can add, pause or remove one, including deleting or archiving its task.
+            if request.command.hasPrefix("schedule.") || request.command == "task.delete" || request.command == "task.move" {
+                SchedulerAgent.syncInstalledStore(container.storeURL, tasks: taskManager)
+            }
+            #endif
             let response = BridgeResponse.success(request, result: result)
             PlayhouseDiagnostics.record("bridge.request.succeeded", fields: requestFields.merging(
                 Self.diagnosticResultFields(result).merging([

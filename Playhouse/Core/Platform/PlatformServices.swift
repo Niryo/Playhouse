@@ -142,13 +142,16 @@ package enum SchedulerAgentStatus: Equatable, Sendable {
 }
 
 package enum Platform {
-    /// The running process's services. Until the app or daemon installs its implementation,
-    /// every service is unavailable and does nothing.
+    /// The running process's services. A desktop can replace this implementation at launch.
+    #if canImport(CPlayhouseSound)
+    package nonisolated(unsafe) static var services: any PlatformServices = LinuxPlatformServices()
+    #else
     package nonisolated(unsafe) static var services: any PlatformServices = UnavailablePlatformServices()
+    #endif
 }
 
 /// The services of a process that installed none: nothing opens, plays or registers.
-package final class UnavailablePlatformServices: PlatformServices {
+package class UnavailablePlatformServices: PlatformServices {
     package init() {}
 
     package func copyToClipboard(_ text: String) {}

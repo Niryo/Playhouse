@@ -1,0 +1,4 @@
+module CGtkPlayhouse [system] {
+    header "shim.h"
+    export *
+}

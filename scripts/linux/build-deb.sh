@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Build an installable arm64 package from a writable Playhouse source snapshot.
+set -euo pipefail
+
+version="$1"
+scratch="$2"
+output="$3"
+channel="${4:-development}"
+build="${5:-$version}"
+commit="${6:-}"
+if [[ "$channel" != development && "$channel" != stable ]]; then
+  printf 'Invalid Playhouse release channel: %s\n' "$channel" >&2
+  exit 2
+fi
+if [[ "$channel" == stable && ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'A stable Linux release requires a major.minor.patch version.\n' >&2
+  exit 2
+fi
+if [[ ! "$version" =~ ^[0-9][0-9A-Za-z.+~-]*$ ]]; then
+  printf 'Invalid Debian package version: %s\n' "$version" >&2
+  exit 2
+fi
+if [[ "$(dpkg --print-architecture)" != arm64 ]]; then
+  printf 'Build the Linux package in an arm64 Ubuntu container.\n' >&2
+  exit 2
+fi
+command -v dpkg-shlibdeps >/dev/null || {
+  printf 'Install dpkg-dev in the package build environment.\n' >&2
+  exit 2
+}
+
+options=(--configuration release --scratch-path "$scratch" --force-resolved-versions --static-swift-stdlib)
+for product in playhouse playhouse-cli playhouse-daemon playhouse-package-installer; do
+  swift build "${options[@]}" --product "$product"
+done
+binaries="$(swift build "${options[@]}" --show-bin-path)"
+
+work="$(mktemp -d /tmp/playhouse-deb.XXXXXX)"
+trap 'rm -rf -- "$work"' EXIT
+root="$work/root"
+target="$root/usr/lib/playhouse"
+install -d "$target" "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications"
+install -d "$root/usr/share/icons/hicolor/512x512/apps" "$root/usr/share/doc/playhouse"
+for product in playhouse playhouse-cli playhouse-daemon; do
+  install -m 755 "$binaries/$product" "$target/$product"
+  ln -s "../lib/playhouse/$product" "$root/usr/bin/$product"
+done
+install -m 755 "$binaries/playhouse-package-installer" "$target/playhouse-package-installer"
+install -D -m 644 /src/scripts/linux/com.playhouse.app.update.policy \
+  "$root/usr/share/polkit-1/actions/com.playhouse.app.update.policy"
+python3 - "$target/release.json" "$version" "$build" "$commit" "$channel" <<'MAPPING'
+import json
+import sys
+from pathlib import Path
+
+destination, version, build, commit, channel = sys.argv[1:]
+Path(destination).write_text(json.dumps({"version": version, "build": build, "commit": commit, "channel": channel}) + "\n")
+MAPPING
+cp -R Resources/PluginRuntime "$target/PluginRuntime"
+bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$target/Assets/PlayhouseLogo.png" \
+  "$root/usr/share/icons/hicolor/512x512/apps/com.playhouse.app.png"
+install -m 644 /src/LICENSE "$root/usr/share/doc/playhouse/copyright"
+install -m 644 /src/scripts/linux/playhouse.desktop "$root/usr/share/applications/com.playhouse.app.desktop"
+for unit in playhouse-scheduler.service playhouse-scheduler.timer; do
+  install -D -m 644 "/src/scripts/linux/$unit" "$root/usr/lib/systemd/user/$unit"
+done
+
+# Read the actual linked system libraries, so the package cannot silently
+# depend on development libraries that only exist in the Swift build image.
+mkdir "$work/debian"
+cat >"$work/debian/control" <<'CONTROL'
+Source: playhouse
+Section: devel
+Priority: optional
+Maintainer: Playhouse <Niryo@users.noreply.github.com>
+
+Package: playhouse
+Architecture: arm64
+Description: Desktop workspace for coding agents
+CONTROL
+depends="$(cd "$work" && dpkg-shlibdeps -O \
+  -e"$target/playhouse" -e"$target/playhouse-cli" -e"$target/playhouse-daemon" \
+  -e"$target/playhouse-package-installer")"
+depends="${depends#shlibs:Depends=}"
+if [[ -z "$depends" || "$depends" == *$'\n'* ]]; then
+  printf 'Could not determine Playhouse shared-library dependencies.\n' >&2
+  exit 1
+fi
+install_size="$(du -sk "$root/usr" | cut -f1)"
+cat >"$root/DEBIAN/control" <<CONTROL
+Package: playhouse
+Version: $version
+Architecture: arm64
+Section: devel
+Priority: optional
+Maintainer: Playhouse <Niryo@users.noreply.github.com>
+Homepage: https://github.com/Niryo/Playhouse
+Installed-Size: $install_size
+Depends: git, pkexec, libcanberra-pulse, sound-theme-freedesktop, $depends
+Description: Desktop workspace for coding agents
+ Playhouse manages tasks, repositories, and coding-agent conversations.
+CONTROL
+install -d "$output"
+deb="$output/playhouse_${version}_arm64.deb"
+dpkg-deb --build --root-owner-group "$root" "$deb"
+dpkg-deb --fsys-tarfile "$deb" | tar -tf - >"$work/archive-files"
+for unit in playhouse-scheduler.service playhouse-scheduler.timer; do
+  grep -Fxq "./usr/lib/systemd/user/$unit" "$work/archive-files"
+done
+dpkg-deb --info "$deb"

@@ -293,6 +293,13 @@ class BridgeTestHelpers01:
         self.fail(f"No matching {event_type} snapshot arrived within {timeout}s; saw {seen}")
     @staticmethod
     def process_is_running(pid):
+        if sys.platform.startswith("linux"):
+            try:
+                fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(") ")[2]
+            except FileNotFoundError:
+                return False
+            if fields.split(" ", 1)[0] in ("Z", "X"):
+                return False
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -303,6 +310,11 @@ class BridgeTestHelpers01:
     @staticmethod
     def bridge_socket(service):
         digest = hashlib.sha256(service.encode("utf-8")).hexdigest()[:32]
+        directory = os.environ.get("XDG_RUNTIME_DIR")
+        if sys.platform.startswith("linux") and directory and os.path.isabs(directory):
+            socket = Path(directory) / "playhouse" / f"{digest}.sock"
+            if len(os.fsencode(socket)) < 108:
+                return socket
         return Path("/tmp/playhouse-bridge") / str(os.getuid()) / f"{digest}.sock"
 
     @staticmethod
@@ -644,24 +656,26 @@ class BridgeTestHelpers01:
             release.unlink(missing_ok=True)
             hold_marker.unlink(missing_ok=True)
         return self.assert_success(response)
+    def build_task_store_seeder(self, source, executable):
+        repository_root = Path(__file__).resolve().parent.parent
+        command = ["swiftc", "-parse-as-library", "-swift-version", "5", "-O"]
+        if sys.platform.startswith("linux"):
+            command.extend(["-I", str(repository_root / "Vendor/GRDB.swift/Sources/GRDBSQLite")])
+        else:
+            command.insert(0, "xcrun")
+        command.extend([
+            str(repository_root / "scripts" / "task-store-seeding.swift"),
+            str(repository_root / "scripts" / source), "-o", str(executable),
+        ])
+        subprocess.run(command, check=True, capture_output=True, text=True)
+
     def seed_legacy_standalone_chat_task(self, session_id="legacy-chat-session"):
         """Recreate a standalone chat stored as a hidden board task, as before the split."""
-        repository_root = Path(__file__).resolve().parent.parent
         # The seeder writes into the store a Playhouse process has opened. Listing tasks with
         # none stored yet migrates nothing.
         self.assert_success(self.call_cli("task", "list")[0])
         executable = self.data_directory / "seed-legacy-standalone-chat-task"
-        subprocess.run(
-            [
-                "xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-O",
-                str(repository_root / "scripts" / "task-store-seeding.swift"),
-                str(repository_root / "scripts" / "seed-legacy-standalone-chat-task.swift"),
-                "-o", str(executable),
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        self.build_task_store_seeder("seed-legacy-standalone-chat-task.swift", executable)
         result = subprocess.run(
             [str(executable), str(self.data_directory), session_id],
             check=True,
@@ -670,19 +684,8 @@ class BridgeTestHelpers01:
         )
         return result.stdout.strip().splitlines()[-1]
     def seed_done_task_pull_request(self, task_id, number=123, repository_index=0):
-        repository_root = Path(__file__).resolve().parent.parent
         executable = self.data_directory / "seed-task-pr-link"
-        subprocess.run(
-            [
-                "xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-O",
-                str(repository_root / "scripts" / "task-store-seeding.swift"),
-                str(repository_root / "scripts" / "seed-task-pr-link.swift"),
-                "-o", str(executable),
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        self.build_task_store_seeder("seed-task-pr-link.swift", executable)
         seeded_url = f"https://github.com/playhouse-test/fixture/pull/{number}"
         command = [str(executable), str(self.data_directory), task_id, str(number), seeded_url]
         if repository_index:
@@ -698,18 +701,7 @@ class BridgeTestHelpers01:
     def clear_task_provider_session(self, task_id):
         executable = self.data_directory / "seed-task-pr-link"
         if not executable.exists():
-            repository_root = Path(__file__).resolve().parent.parent
-            subprocess.run(
-                [
-                    "xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-O",
-                    str(repository_root / "scripts" / "task-store-seeding.swift"),
-                    str(repository_root / "scripts" / "seed-task-pr-link.swift"),
-                    "-o", str(executable),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
+            self.build_task_store_seeder("seed-task-pr-link.swift", executable)
         result = subprocess.run(
             [str(executable), str(self.data_directory), task_id, "--clear-provider-session"],
             check=True,
@@ -805,6 +797,9 @@ class BridgeTestHelpers01:
         task = self.create_repo_task(f"Side chat {provider}", [self.primary])
         self.assert_success(self.call_cli("conversation", "provider", task["id"], "set", provider)[0])
         executable = self.install_provider_fixture(provider, executable_name)
+        if provider == "codex" and sys.platform.startswith("linux"):
+            sandbox = self.data_directory / "playhouse-read-only"
+            shutil.copy2(self.cli.with_name(sandbox.name), sandbox)
         environment = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE" if provider == "codex" else "PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(executable)}
         self.assert_failure(self.call_cli(
             "conversation", "side-chat", task["id"], "--selection", "parser", "--message", "Too early?",

@@ -5,6 +5,7 @@ A SwiftUI ScrollView, List, or Form must carry `.hoverRevealScrollers()` inside 
 unless `.scrollIndicators(.never)` directly follows it and it has no scrollers to reveal,
 and a file that builds an AppKit scroll view must call `HoverRevealScrollers.install(on:)`.
 SwiftUI's TextEditor hides its scroll view, so the app uses PHNativeTextEditor instead.
+GTK ScrollView must enable native overlay scrolling on its ScrolledWindow.
 """
 
 from pathlib import Path
@@ -18,6 +19,7 @@ SOURCES = ROOT / "Playhouse"
 FILES = tuple(sorted(path for folder in ("App", "Views", "Atoms", "UI") for path in (SOURCES / folder).rglob("*.swift")))
 # Atoms and composites write them with PlayhouseUI names (PHScrollView, PHList, PHForm).
 CONTAINER = re.compile(r"(?<![A-Za-z.])(?:PH)?(ScrollView|List|Form)\s*(?:\(|\{)")
+GTK_CONTAINER = re.compile(r"\bSwiftCrossUI\.(?:ScrollView|List)\s*(?:\(|\{)")
 APPKIT_SCROLL_VIEW = re.compile(r"\bscrollableTextView\(\)|\b\w*ScrollView\(\)|\bNSScrollView\(frame")
 TEXT_EDITOR = re.compile(r"(?<![A-Za-z])(?:PH)?TextEditor\s*\(")
 # Comment lines may sit between the container's closing brace and the modifier.
@@ -50,6 +52,22 @@ def main() -> int:
     for path in FILES:
         name = path.relative_to(SOURCES).as_posix()
         source = path.read_text(encoding="utf-8")
+        gtk_scroll_contents = []
+        if name.startswith("UI/Linux/"):
+            for match in GTK_CONTAINER.finditer(source):
+                span = content_range(source, match)
+                if span is None:
+                    continue
+                containers += 1
+                line_start = source.rfind("\n", 0, match.start()) + 1
+                prefix = source[line_start : match.start()]
+                indent = len(prefix) - len(prefix.lstrip(" \t"))
+                modifiers = _button_feedback.modifier_chain(source, span[1], indent)
+                if re.search(r"gtk_scrolled_window_set_overlay_scrolling\([^\n]+,\s*1\)", modifiers):
+                    gtk_scroll_contents.append(span)
+                else:
+                    line = source.count("\n", 0, match.start()) + 1
+                    errors.append(f"{name}:{line}: GTK scroll container must enable native overlay scrolling")
         for match in CONTAINER.finditer(source):
             span = content_range(source, match)
             if span is None:
@@ -61,6 +79,8 @@ def main() -> int:
                 line = source.count("\n", 0, match.start()) + 1
                 errors.append(f"{name}:{line}: {match.group(1)} content lacks .hoverRevealScrollers()")
         for match in TEXT_EDITOR.finditer(source):
+            if any(start < match.start() < end for start, end in gtk_scroll_contents):
+                continue
             line = source.count("\n", 0, match.start()) + 1
             errors.append(f"{name}:{line}: TextEditor's scroll view can't reveal on hover; use PHNativeTextEditor")
         if APPKIT_SCROLL_VIEW.search(source) and "HoverRevealScrollers.install(on:" not in source:
@@ -70,7 +90,7 @@ def main() -> int:
         for error in errors:
             print(f"  {error}", file=sys.stderr)
         return 1
-    print(f"Hover-revealed scrollers: {containers} SwiftUI scroll containers reveal their scrollers on hover.")
+    print(f"Hover-revealed scrollers: {containers} scroll containers checked.")
     return 0
 
 

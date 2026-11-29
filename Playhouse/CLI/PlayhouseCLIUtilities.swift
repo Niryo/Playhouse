@@ -1,4 +1,7 @@
 import Foundation
+#if os(Linux)
+import PlayhouseCore
+#endif
 
 extension PlayhouseCLI {
     /// Conversation image flags as data URLs; the bridge validates the image bytes.

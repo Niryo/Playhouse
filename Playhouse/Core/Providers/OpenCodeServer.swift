@@ -329,9 +329,18 @@ package final class OpenCodeServerConnection {
         eventTask = Task { @MainActor [weak self] in
             do {
                 #if canImport(FoundationNetworking)
-                // swift-corelibs-foundation can't stream a response body; a Linux port reads the
-                // server-sent events through its own HTTP client here.
-                throw ClientError.protocolFailure("This platform can't stream OpenCode's events yet.")
+                var pending = Data()
+                for try await chunk in OpenCodeEventStream.chunks(for: request, configuration: session.configuration) {
+                    guard let self else { return }
+                    pending.append(chunk)
+                    while let newline = pending.firstIndex(of: 10) {
+                        self.receiveEventLine(String(decoding: pending[..<newline], as: UTF8.self))
+                        pending.removeSubrange(...newline)
+                    }
+                }
+                if !pending.isEmpty {
+                    self?.receiveEventLine(String(decoding: pending, as: UTF8.self))
+                }
                 #else
                 let (bytes, response) = try await session.bytes(for: request)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else {
@@ -339,17 +348,21 @@ package final class OpenCodeServerConnection {
                 }
                 for try await line in bytes.lines {
                     guard let self else { return }
-                    guard line.hasPrefix("data:") else { continue }
-                    let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                    guard let event = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
-                    self.dispatch(event)
+                    self.receiveEventLine(line)
                 }
-                self?.streamEnded(nil)
                 #endif
+                self?.streamEnded(nil)
             } catch {
                 self?.streamEnded(error)
             }
         }
+    }
+
+    private func receiveEventLine(_ line: String) {
+        guard line.hasPrefix("data:") else { return }
+        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let event = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { return }
+        dispatch(event)
     }
 
     private func dispatch(_ event: [String: Any]) {

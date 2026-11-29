@@ -12,9 +12,16 @@ package enum BridgeContract {
     /// in a caller's environment (shell setup, IDE or agent session variables,
     /// per-test overrides) stays out of the daemon and its provider children;
     /// per-invocation Playhouse settings travel as `BridgeRequest` fields.
-    package static let sessionEnvironmentNames: Set<String> = [
-        "HOME", "LANG", "LOGNAME", "PATH", "SHELL", "SSH_AUTH_SOCK", "TMPDIR", "USER", "__CF_USER_TEXT_ENCODING",
-    ]
+    package static let sessionEnvironmentNames: Set<String> = {
+        let names: Set<String> = [
+            "HOME", "LANG", "LOGNAME", "PATH", "SHELL", "SSH_AUTH_SOCK", "TMPDIR", "USER", "__CF_USER_TEXT_ENCODING",
+        ]
+        #if os(Linux)
+        return names.union(["XDG_DATA_HOME", "XDG_RUNTIME_DIR"])
+        #else
+        return names
+        #endif
+    }()
 
     /// The daemon's launchd label is named after its app (see scripts/build-bridge.sh).
     package static func serviceName(forApplication applicationIdentifier: String) -> String {
@@ -65,10 +72,19 @@ package enum BridgeContract {
     package static func socketURL(forServiceName serviceName: String) -> URL {
         let digest = Hashing.sha256(Data(serviceName.utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let socketName = "\(hex.prefix(32)).sock"
+        #if os(Linux)
+        if let runtime = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"], runtime.hasPrefix("/") {
+            let socket = URL(fileURLWithPath: runtime, isDirectory: true)
+                .appendingPathComponent("playhouse", isDirectory: true)
+                .appendingPathComponent(socketName)
+            if socket.path.utf8.count < 108 { return socket }
+        }
+        #endif
         return URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("playhouse-bridge", isDirectory: true)
             .appendingPathComponent(String(getuid()), isDirectory: true)
-            .appendingPathComponent("\(hex.prefix(32)).sock")
+            .appendingPathComponent(socketName)
     }
 }
 

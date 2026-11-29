@@ -1,5 +1,8 @@
 import Foundation
 import PlayhouseCore
+#if os(Linux)
+import Dispatch
+#endif
 
 /// One stderr line with time and pid; the spawner routes stderr to the socket's `.log`.
 func daemonLog(_ message: String) {
@@ -21,6 +24,10 @@ final class DaemonLifecycle: @unchecked Sendable {
     private var lateConnections = 0
     private var lastLateConnection = Date.distantPast
     private var inFlightRequests = 0
+    #if os(Linux)
+    private var inFlightWorkRequests = 0
+    private var idleInstallOwner: (pid: Int32, start: Int64, deadline: Date)?
+    #endif
     private var idleWorkItem: DispatchWorkItem?
     private let gracePeriod: TimeInterval
     /// Runs before an idle exit, off the main thread, and returns once it finished.
@@ -67,6 +74,73 @@ final class DaemonLifecycle: @unchecked Sendable {
         lock.unlock()
     }
 
+    #if os(Linux)
+    func beginWork() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopping, idleInstallOwnerLocked() == nil else { return false }
+        inFlightWorkRequests += 1
+        return true
+    }
+
+    func finishWork() {
+        lock.lock()
+        inFlightWorkRequests -= 1
+        lock.unlock()
+    }
+
+    func beginBackgroundWork() {
+        lock.lock()
+        inFlightWorkRequests += 1
+        lock.unlock()
+    }
+
+    func reserveIdleInstall(for pid: Int32) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopping, inFlightWorkRequests == 0, idleInstallOwnerLocked() == nil,
+              let start = POSIX.processStartMicroseconds(pid: pid) else { return false }
+        idleInstallOwner = (pid, start, Date().addingTimeInterval(35))
+        cancelIdleTimerLocked()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 35) { [weak self] in
+            self?.resumeIdleExitAfterInstallReservation()
+        }
+        return true
+    }
+
+    func releaseIdleInstall(for pid: Int32) {
+        lock.lock()
+        if idleInstallOwner?.pid == pid {
+            idleInstallOwner = nil
+            scheduleIdleExitIfNeededLocked()
+        }
+        lock.unlock()
+    }
+
+    func mayShutDown(for pid: Int32?, requiresReservation: Bool = false) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let owner = idleInstallOwnerLocked() else { return !requiresReservation }
+        return owner == pid && inFlightWorkRequests == 0
+    }
+
+    private func idleInstallOwnerLocked() -> Int32? {
+        guard let owner = idleInstallOwner else { return nil }
+        guard owner.deadline > Date(), POSIX.processStartMicroseconds(pid: owner.pid) == owner.start,
+              !POSIX.isZombie(pid: owner.pid) else {
+            idleInstallOwner = nil
+            return nil
+        }
+        return owner.pid
+    }
+
+    private func resumeIdleExitAfterInstallReservation() {
+        lock.lock()
+        scheduleIdleExitIfNeededLocked()
+        lock.unlock()
+    }
+    #endif
+
     /// Caller already holds `lock`.
     private func cancelIdleTimerLocked() {
         idleWorkItem?.cancel()
@@ -76,6 +150,9 @@ final class DaemonLifecycle: @unchecked Sendable {
     /// Caller already holds `lock`.
     private func scheduleIdleExitIfNeededLocked() {
         guard openConnections == 0, inFlightRequests == 0 else { return }
+        #if os(Linux)
+        guard idleInstallOwnerLocked() == nil else { return }
+        #endif
         idleWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in self?.exitIfStillIdle() }
         idleWorkItem = workItem
@@ -84,12 +161,18 @@ final class DaemonLifecycle: @unchecked Sendable {
 
     private func exitIfStillIdle() {
         lock.lock()
+        #if os(Linux)
+        if idleInstallOwnerLocked() != nil { lock.unlock(); return }
+        #endif
         let stillIdle = openConnections == 0 && inFlightRequests == 0
         lock.unlock()
         guard stillIdle else { return }
         // Agents outlive the daemon only while they have work: idle ones are stopped first.
         beforeIdleExit?()
         lock.lock()
+        #if os(Linux)
+        if idleInstallOwnerLocked() != nil { lock.unlock(); return }
+        #endif
         let idleAfterCleanup = openConnections == 0 && inFlightRequests == 0
         lock.unlock()
         guard idleAfterCleanup else { return }
@@ -187,10 +270,16 @@ enum PlayhouseBridgeDaemonMain {
     }
 
     static func main() {
+        #if os(macOS)
         Platform.services = MacPlatformServices()
+        #endif
         // The updater's health check: the daemon starts and knows its version.
         if CommandLine.arguments.dropFirst().first == "--version" {
+            #if os(Linux)
+            let info = ["CFBundleShortVersionString": launchedVersion.version, "CFBundleVersion": launchedVersion.build]
+            #else
             let info = Bundle.main.infoDictionary ?? [:]
+            #endif
             let version = BridgeValue.object([
                 "version": .string(info["CFBundleShortVersionString"] as? String ?? ""),
                 "build": .string(info["CFBundleVersion"] as? String ?? ""),
@@ -248,6 +337,10 @@ enum PlayhouseBridgeDaemonMain {
         // A scheduled turn a tick starts runs on after the tick's request ends.
         BridgeBackgroundWork.onBegin = { lifecycle.requestStarted() }
         BridgeBackgroundWork.onEnd = { lifecycle.requestFinished() }
+        #if os(Linux)
+        BridgeBackgroundWork.onBeginInstallWork = { lifecycle.beginBackgroundWork() }
+        BridgeBackgroundWork.onEndInstallWork = { lifecycle.finishWork() }
+        #endif
         lifecycle.beforeIdleExit = {
             let finished = DispatchSemaphore(value: 0)
             Task { @MainActor in
@@ -265,9 +358,13 @@ enum PlayhouseBridgeDaemonMain {
             // Script plugins' background halves, found per event from the request's store.
             PluginServiceHost.scriptServices = { await JavaScriptPluginService.services($0) }
         }
-        startScheduleTicker(environment: environment)
+        startScheduleTicker(environment: environment, lifecycle: lifecycle)
         exitOnceBuildIsRemoved(lifecycle: lifecycle)
+        #if os(Linux)
+        dispatchMain()
+        #else
         RunLoop.current.run()
+        #endif
     }
 
     /// A test build's daemon leaves once its app bundle is deleted (an E2E build cache
@@ -321,16 +418,23 @@ enum PlayhouseBridgeDaemonMain {
     /// the scheduler LaunchAgent starts a `schedule tick` each minute instead. Test
     /// bundles keep isolated stores per case and drive ticks explicitly, so they
     /// don't tick here.
-    private static func startScheduleTicker(environment: [String: String]) {
+    private static func startScheduleTicker(environment: [String: String], lifecycle: DaemonLifecycle) {
         let interval: TimeInterval = 30
         guard !BridgeContract.isTestBundle(PlayhouseAppIdentity.applicationIdentifier) else { return }
+        let tick: @MainActor () async -> Void = {
+            #if os(Linux)
+            guard lifecycle.beginWork() else { return }
+            defer { lifecycle.finishWork() }
+            #endif
+            let request = BridgeRequest(command: "schedule.tick", environment: environment)
+            let context = PlayhouseRequestContext(environment: environment, scope: PlayhouseDiagnosticsScope())
+            _ = await context.run {
+                await PlayhouseBridgeRuntime().perform(request) { _ in }
+            }
+        }
         Task { @MainActor in
             while true {
-                let request = BridgeRequest(command: "schedule.tick", environment: environment)
-                let context = PlayhouseRequestContext(environment: environment, scope: PlayhouseDiagnosticsScope())
-                _ = await context.run {
-                    await PlayhouseBridgeRuntime().perform(request) { _ in }
-                }
+                await tick()
                 try? await Task.sleep(for: .seconds(interval))
             }
         }
@@ -364,22 +468,44 @@ enum PlayhouseBridgeDaemonMain {
             return
         }
 
+        // A caller in a read-only sandbox, such as a Codex side chat's CLI call, gets only board
+        // requests: the daemon runs outside that sandbox and must not do what the sandbox forbids.
+        if !allowsRestrictedCaller(request),
+           callerIsReadOnlySandboxed(connection.peerProcessID) {
+            let denied = BridgeResponse.failure(request, code: "forbidden", message: SideChatReadOnlyPolicy.sandboxedCallerMessage)
+            if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(denied)) { try? connection.write(framed) }
+            return
+        }
+
         if request.command.hasPrefix("daemon.") {
             handleDaemonCommand(request, over: connection, lifecycle: lifecycle)
             return
         }
 
-        lifecycle.requestStarted()
-        defer { lifecycle.requestFinished() }
-
-        // A caller in a read-only sandbox, such as a Codex side chat's CLI call, gets only board
-        // requests: the daemon runs outside that sandbox and must not do what the sandbox forbids.
-        if !SideChatReadOnlyPolicy.allowsSandboxedRequest(request), let peer = connection.peerProcessID,
-           callerIsReadOnlySandboxed(peer) {
-            let denied = BridgeResponse.failure(request, code: "forbidden", message: SideChatReadOnlyPolicy.sandboxedCallerMessage)
-            if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(denied)) { try? connection.write(framed) }
+        #if os(Linux)
+        let tracksWork = !request.command.hasPrefix("update.") && !request.command.hasSuffix(".subscribe")
+        guard !tracksWork || lifecycle.beginWork() else {
+            let response = BridgeResponse.failure(request, code: "update_busy", message: "Playhouse is preparing to restart into an update.")
+            if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(response)) { try? connection.write(framed) }
             return
         }
+        defer { if tracksWork { lifecycle.finishWork() } }
+
+        var admittedRequest = request
+        var reservationOwner: Int32?
+        if request.command == "update.install", request.arguments["__authorizeWhenIdleVersion"] != nil {
+            if let pid = connection.peerProcessID, lifecycle.reserveIdleInstall(for: pid) {
+                reservationOwner = pid
+            }
+            admittedRequest.arguments["__admissionBusy"] = .boolean(reservationOwner == nil)
+        }
+        let dispatchedRequest = admittedRequest
+        #else
+        let dispatchedRequest = request
+        #endif
+
+        lifecycle.requestStarted()
+        defer { lifecycle.requestFinished() }
 
         let semaphore = DispatchSemaphore(value: 0)
         let responseBox = ResponseBox()
@@ -388,7 +514,7 @@ enum PlayhouseBridgeDaemonMain {
             // so concurrent or later requests can't redirect either.
             let context = PlayhouseRequestContext(environment: environment(for: request), scope: PlayhouseDiagnosticsScope())
             let response = await context.run {
-                await PlayhouseBridgeRuntime().perform(request) { event in
+                await PlayhouseBridgeRuntime().perform(dispatchedRequest) { event in
                     guard let framed = try? BridgeFraming.frame(BridgeWireMessage.event(event)) else { return }
                     try? connection.write(framed)
                 }
@@ -407,6 +533,12 @@ enum PlayhouseBridgeDaemonMain {
         }
         semaphore.wait()
 
+        #if os(Linux)
+        if let owner = reservationOwner, responseBox.response?.result?.object?["idle"]?.bool != true {
+            lifecycle.releaseIdleInstall(for: owner)
+        }
+        #endif
+
         // Requests still running when the daemon exits fail only because it is
         // going away; the peer reconnects instead of reading that failure.
         guard let response = responseBox.response,
@@ -421,8 +553,13 @@ enum PlayhouseBridgeDaemonMain {
     /// Read at startup: an update swaps the bundle under a running daemon, and
     /// it must keep reporting the version it runs.
     static let launchedVersion: (version: String, build: String) = {
+        #if os(Linux)
+        let installed = LinuxPackageRelease.InstalledBuild.current
+        return (installed?.version ?? "", installed?.build ?? "")
+        #else
         let info = Bundle.main.infoDictionary ?? [:]
         return (info["CFBundleShortVersionString"] as? String ?? "", info["CFBundleVersion"] as? String ?? "")
+        #endif
     }()
 
     /// The daemon's own lifecycle commands, answered without opening any store.
@@ -436,11 +573,25 @@ enum PlayhouseBridgeDaemonMain {
         case "daemon.hello":
             let expected = try? request.arguments["expected"]?.decoded(BridgeDaemonIdentity.self)
             if let expected, let launchedIdentity, expected.isReplacement(of: launchedIdentity) {
+                #if os(Linux)
+                if lifecycle.mayShutDown(for: connection.peerProcessID) {
+                    leaving = true
+                    daemonLog("the daemon executable at \(expected.path) was replaced; exiting for the new one")
+                }
+                #else
                 leaving = true
                 daemonLog("the daemon executable at \(expected.path) was replaced; exiting for the new one")
+                #endif
             }
             response = .success(request, result: .object(["stale": .boolean(leaving), "processID": processID]))
         case "daemon.info":
+            #if os(Linux)
+            if request.arguments["__requiresIdleInstallReservation"]?.bool == true,
+               !lifecycle.mayShutDown(for: connection.peerProcessID, requiresReservation: true) {
+                response = .failure(request, code: "update_busy", message: "The idle install reservation expired.")
+                break
+            }
+            #endif
             response = .success(request, result: .object([
                 "processID": processID,
                 "executablePath": launchedIdentity.map { .string($0.path) } ?? .null,
@@ -452,6 +603,14 @@ enum PlayhouseBridgeDaemonMain {
                 } ?? false)
             ]))
         case "daemon.shutdown":
+            #if os(Linux)
+            guard lifecycle.mayShutDown(for: connection.peerProcessID,
+                                        requiresReservation: request.arguments["__requiresIdleInstallReservation"]?.bool == true) else {
+                let denied = BridgeResponse.failure(request, code: "update_busy", message: "Playhouse is preparing to restart into an update.")
+                if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(denied)) { try? connection.write(framed) }
+                return
+            }
+            #endif
             leaving = true
             daemonLog("shutdown requested")
             response = .success(request, result: .object(["processID": processID]))
@@ -467,16 +626,30 @@ enum PlayhouseBridgeDaemonMain {
         Thread.detachNewThread { lifecycle.shutDown() }
     }
 
+    private static func allowsRestrictedCaller(_ request: BridgeRequest) -> Bool {
+        #if os(Linux)
+        return request.command == "daemon.info" || SideChatReadOnlyPolicy.allowsSandboxedRequest(request)
+        #else
+        return request.command.hasPrefix("daemon.") || SideChatReadOnlyPolicy.allowsSandboxedRequest(request)
+        #endif
+    }
+
     /// Whether `pid` runs in a sandbox that forbids it to write even beside the bridge sockets, as
     /// Codex's read-only sandbox does. A sandbox that lets its process write there, such as the
     /// UI test runner's, and a process with no sandbox are not read-only. The sandbox carries
     /// over to every child a process starts, so a sandboxed caller can't shed it.
-    private static func callerIsReadOnlySandboxed(_ pid: pid_t) -> Bool {
+    private static func callerIsReadOnlySandboxed(_ pid: pid_t?) -> Bool {
+        #if os(Linux)
+        guard let pid else { return true }
+        return !POSIX.peerMatchesDaemonDesktopContext(pid)
+        #else
+        guard let pid else { return false }
         guard playhouse_is_sandboxed(pid) == 1 else { return false }
         // The sockets' own directory, which exists while this daemon listens in it.
         let directory = BridgeContract.socketURL(forServiceName: BridgeContract.serviceName)
             .deletingLastPathComponent().resolvingSymlinksInPath()
         return playhouse_sandbox_denies_file_create(pid, directory.path) == 1
+        #endif
     }
 
     /// A plain reference box to hand a value out of the `@MainActor` task above

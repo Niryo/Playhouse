@@ -86,6 +86,8 @@ def folder_skills(folder):
 
 LOCK = threading.RLock()
 CLIENTS = []
+LATE_PROMPT_COMPLETIONS = {}
+LATE_STEER_DELIVERIES = {}
 COUNTER = [0]
 RUNNING = {}       # session ID -> {"interrupt": bool, "inbox": [...]}
 FORMS = {}         # form ID -> {"sessionID", "form", "reply": None | answer | "cancelled"}
@@ -676,13 +678,37 @@ class Handler(BaseHTTPRequestHandler):
             message_id = new_id("msg")
             accepted = {"id": message_id, "sessionID": session_id, "time": {"created": int(time.time() * 1000)}, "type": "user",
                         "payload": {"text": body.get("text", "")}, "delivery": body.get("delivery") or "steer"}
+            delivered = None
             with LOCK:
                 running = session_id in RUNNING
                 if running:
+                    if RUNNING[session_id]["delay_steer_reply"]:
+                        delivered = threading.Event()
+                        LATE_STEER_DELIVERIES[message_id] = delivered
                     RUNNING[session_id]["inbox"].append({"id": message_id, "text": body.get("text", "")})
                 else:
-                    RUNNING[session_id] = {"interrupt": False, "inbox": []}
+                    RUNNING[session_id] = {"interrupt": False, "inbox": [],
+                                           "delay_steer_reply": "[[late-steer-reply]]" in body.get("text", "")}
             emit("session.inbox.enqueued", {"inboxID": message_id, "sessionID": session_id, "item": {"type": "user", "payload": {"text": body.get("text", "")}}})
+            if not running and "[[late-prompt-reply]]" in body.get("text", ""):
+                completion = threading.Event()
+                with LOCK:
+                    LATE_PROMPT_COMPLETIONS[session_id] = completion
+                threading.Thread(target=Turn(session_id, message_id, body).run, daemon=True).start()
+                try:
+                    if not completion.wait(timeout=15):
+                        return self.reply(500, {"error": "Timed out flushing the finished fixture turn"})
+                finally:
+                    with LOCK:
+                        LATE_PROMPT_COMPLETIONS.pop(session_id, None)
+                return self.reply(200, {"data": accepted})
+            if delivered:
+                try:
+                    if not delivered.wait(timeout=15):
+                        return self.reply(500, {"error": "Timed out flushing the delivered steer"})
+                finally:
+                    with LOCK:
+                        LATE_STEER_DELIVERIES.pop(message_id, None)
             self.reply(200, {"data": accepted})
             if not running:
                 threading.Thread(target=Turn(session_id, message_id, body).run, daemon=True).start()
@@ -731,6 +757,16 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
                 self.wfile.flush()
+                if event["type"] in ("session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"):
+                    with LOCK:
+                        completion = LATE_PROMPT_COMPLETIONS.get(event["data"]["sessionID"])
+                    if completion:
+                        completion.set()
+                if event["type"] == "session.inbox.delivered":
+                    with LOCK:
+                        delivered = LATE_STEER_DELIVERIES.get(event["data"]["inboxID"])
+                    if delivered:
+                        delivered.set()
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:

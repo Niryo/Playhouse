@@ -50,7 +50,11 @@ package final class PluginRuntime {
     /// The app bundle's runtime folder (prelude.js and vendor/), found from the
     /// app and from the daemon, which runs inside the same bundle.
     package static var bundledResources: URL? {
+        #if os(Linux)
+        PlayhouseAppIdentity.siblingExecutable("PluginRuntime")
+        #else
         Bundle.main.resourceURL?.appendingPathComponent("PluginRuntime", isDirectory: true)
+        #endif
     }
 
     package let tree = PluginNodeTree()

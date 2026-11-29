@@ -104,6 +104,7 @@ cli_sources=(
   "${repository_root}/Playhouse/Core/Bridge/UpdateCore.swift"
   "${repository_root}/Playhouse/Core/Bridge/ReleaseSigningKey.swift"
   "${repository_root}/Playhouse/Core/Platform/Hashing.swift"
+  "${repository_root}/Playhouse/Core/Platform/ReleaseSignature.swift"
   "${repository_root}/Playhouse/Core/Platform/POSIX.swift"
   "${repository_root}/Playhouse/CLI/BridgeClient.swift"
   "${repository_root}/Playhouse/CLI/PlayhouseCLI.swift"

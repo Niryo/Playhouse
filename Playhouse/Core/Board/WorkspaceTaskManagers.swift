@@ -267,7 +267,7 @@ package final class WorkspaceSettingsManager {
             )
         }
         if trimmed == kind.defaultText {
-            defaults.removeObject(forKey: SystemPrompts.key(kind))
+            removeSystemPromptOverride(kind)
         } else {
             defaults.set(trimmed, forKey: SystemPrompts.key(kind))
         }
@@ -275,8 +275,17 @@ package final class WorkspaceSettingsManager {
     }
 
     package func resetSystemPrompt(_ kind: SystemPromptKind) {
-        defaults.removeObject(forKey: SystemPrompts.key(kind))
+        removeSystemPromptOverride(kind)
         PlayhouseDiagnostics.record("settings.write.succeeded", fields: ["setting": "systemPrompt", "prompt": kind.rawValue, "reset": "true"])
+    }
+
+    private func removeSystemPromptOverride(_ kind: SystemPromptKind) {
+        defaults.removeObject(forKey: SystemPrompts.key(kind))
+        #if os(Linux)
+        // Linux Foundation reads a removed value from its persisted domain
+        // until the change is synchronized.
+        _ = defaults.synchronize()
+        #endif
     }
 
     /// The provider new tasks start with. Codex until the user chooses otherwise.

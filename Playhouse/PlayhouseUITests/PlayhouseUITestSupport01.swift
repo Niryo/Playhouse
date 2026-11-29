@@ -1306,11 +1306,12 @@ extension PlayhouseUITests {
         var inherits = Object.create({ inherited: "x" });
         inherits.value = "b";
         inherits.label = "B";
+        inherits.extraData = Playhouse.props.nested;
         Playhouse.render(h(App));
         """
         let file = dataDirectory.appendingPathComponent("plugin-values.js")
         try source.write(to: file, atomically: true, encoding: .utf8)
-        let props = #"{"nested":{"list":[1,2.5,"two",true,null],"flag":false},"title":"Hi"}"#
+        let props = #"{"nested":{"list":[1,2.5,"two",true,null],"flag":false,"a\u0000b":"c\u0000d"},"title":"Hi"}"#
         let values = try XCTUnwrap(try runCLI(["plugin", "render", "--file", file.path, "--props", props, "--event", "pill:onChange:b"])["result"] as? [String: Any])
         XCTAssertEqual(values["errors"] as? [String], [])
         let tree = values["tree"]
@@ -1321,7 +1322,12 @@ extension PlayhouseUITests {
         XCTAssertTrue(nan["size"] is NSNull, "NaN crosses as null, as JSON.stringify sends it.")
         XCTAssertEqual(nan["label"] as? String, "1970-01-01T00:00:00.000Z", "A Date crosses as its toJSON() string.")
         let pill = try XCTUnwrap(node("pill", in: tree)?["props"] as? [String: Any])
-        XCTAssertEqual(pill["options"] as? NSArray, [["value": "a", "label": "A", "selfish": [String: String]()], ["value": "b", "label": "B"]] as NSArray,
+        let nested = try XCTUnwrap(expected?["nested"] as? NSDictionary)
+        let expectedOptions: [[String: Any]] = [
+            ["value": "a", "label": "A", "selfish": [String: String]()],
+            ["value": "b", "label": "B", "extraData": nested],
+        ]
+        XCTAssertEqual(pill["options"] as? NSArray, expectedOptions as NSArray,
                        "Undefined, function, undefined-toJSON and inherited fields are left out of nested values, and toJSON runs once (a self-returning one gives {}).")
         XCTAssertEqual(pill["selected"] as? String, "a")
         XCTAssertEqual(text(node("picked", in: tree)), "string b", "An event value arrives as a JavaScript string.")

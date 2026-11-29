@@ -35,8 +35,8 @@ respond = _bind_fixture_handler(_fixture_handlers.respond)
 run_reattach_turn = _bind_fixture_handler(_fixture_handlers.run_reattach_turn)
 
 class AgentInput:
-    """Reads stdin the way Claude Code's runtime (Bun) does: it waits for kqueue to report the
-    input readable, then reads. On macOS kqueue does not report a FIFO readable while a blocking
+    """Reads stdin the way Claude Code's runtime (Bun) does: it waits for the platform's selector
+    to report the input readable, then reads. On macOS kqueue does not report a FIFO readable while a blocking
     write() of more than the FIFO holds is pending, so a Playhouse that wrote a large message
     (one with an image, say) in one blocking write would stall this fixture just as it stalls
     Claude Code, instead of the fixture reading it with a blocking read Claude Code never does."""
@@ -51,7 +51,7 @@ class AgentInput:
         """The next line with its newline, "" once input has ended, or None when `timeout`
         seconds pass first."""
         if self.selector is None:
-            self.selector = selectors.KqueueSelector()
+            self.selector = selectors.DefaultSelector()
             self.selector.register(self.fd, selectors.EVENT_READ)
         deadline = None if timeout is None else time.monotonic() + timeout
         while b"\n" not in self.buffer:
@@ -764,23 +764,42 @@ def run_plugin_agent():
     record = {"prompt": prompt, "model": argument("--model"), "allowedTools": argument("--allowedTools"),
               "jsonSchema": json.loads(schema) if schema else None, "cwd": os.getcwd(), "pid": os.getpid(),
               "persisted": "--no-session-persistence" not in sys.argv}
-    with open(str(sys.argv[0]) + ".agent-runs", "a", encoding="utf-8") as runs:
-        runs.write(json.dumps(record) + "\n")
-    hold = Path(str(sys.argv[0]) + ".agent-hold")
-    deadline = time.monotonic() + 120
-    while hold.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    if Path(str(sys.argv[0]) + ".agent-fail").exists():
-        print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True,
-                          "result": "The fixture agent failed on purpose."}))
-        return 1
-    output = Path(str(sys.argv[0]) + ".agent-output")
-    answer = {"type": "result", "subtype": "success", "is_error": False,
-              "result": f"Fixture agent answered: {prompt.strip()[:60]}"}
-    if schema:
-        answer["structured_output"] = json.loads(output.read_text(encoding="utf-8")) if output.exists() else {}
-    print(json.dumps(answer))
-    return 0
+    child = None
+    child_marker = Path(str(sys.argv[0]) + ".agent-child")
+    if child_marker.is_file():
+        child_code = (
+            "import sys, time; from pathlib import Path\n"
+            "deadline = time.monotonic() + 120\n"
+            "while Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(0.05)\n"
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", child_code, str(child_marker)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        record["childPID"] = child.pid
+    try:
+        with open(str(sys.argv[0]) + ".agent-runs", "a", encoding="utf-8") as runs:
+            runs.write(json.dumps(record) + "\n")
+        hold = Path(str(sys.argv[0]) + ".agent-hold")
+        deadline = time.monotonic() + 120
+        while hold.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if Path(str(sys.argv[0]) + ".agent-fail").exists():
+            print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                              "result": "The fixture agent failed on purpose."}))
+            return 1
+        output = Path(str(sys.argv[0]) + ".agent-output")
+        answer = {"type": "result", "subtype": "success", "is_error": False,
+                  "result": f"Fixture agent answered: {prompt.strip()[:60]}"}
+        if schema:
+            answer["structured_output"] = json.loads(output.read_text(encoding="utf-8")) if output.exists() else {}
+        print(json.dumps(answer))
+        return 0
+    finally:
+        if child is not None:
+            child.terminate()
+            child.wait(timeout=5)
+
 
 
 def main():

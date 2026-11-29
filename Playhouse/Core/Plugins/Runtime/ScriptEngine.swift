@@ -40,6 +40,8 @@ package enum ScriptEngines {
     package static func make(name: String) throws -> any ScriptEngine {
         #if canImport(JavaScriptCore)
         return try JavaScriptCoreScriptEngine(name: name)
+        #elseif canImport(CJavaScriptCoreGTK)
+        return try JavaScriptCoreGTKScriptEngine()
         #else
         throw PluginTreeError(message: "This platform has no JavaScript engine for plugins yet.")
         #endif

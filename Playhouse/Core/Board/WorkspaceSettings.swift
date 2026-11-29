@@ -24,6 +24,12 @@ package enum WorkspaceSettings {
     package static let cpuUsageColorMaxKey = "cpuUsageColorMax"
     package static let defaultCPUUsageColorMax = CPUUsageHeatmap.defaultColorMax
     /// Whether a task moving to Review or Waiting Response plays its sound; on unless turned off.
+    #if os(Linux)
+    package static func changeSignal(storeURL: URL) -> StoreChangeSignal {
+        StoreChangeSignal(storeURL: storeURL.deletingLastPathComponent().appendingPathComponent("WorkspaceSettings"))
+    }
+    #endif
+
     package static let statusSoundsEnabledKey = "statusSoundsEnabled"
 
     package static func statusSoundsEnabled(in defaults: UserDefaults) -> Bool {
@@ -239,9 +245,25 @@ package struct PlayhouseRequestContext: Sendable {
 }
 
 package enum PlayhouseAppIdentity {
+    #if os(Linux)
+    package static func siblingExecutable(_ name: String) -> URL? {
+        POSIX.currentExecutablePath().map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent(name)
+        }
+    }
+    #endif
+
     package static var applicationIdentifier: String {
+        #if os(Linux)
+        #if DEBUG && PLAYHOUSE_LINUX_BRIDGE_TESTS
+        "com.playhouse.app.e2e.linux"
+        #else
+        "com.playhouse.app"
+        #endif
+        #else
         Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
             ?? Bundle.main.bundleIdentifier ?? ""
+        #endif
     }
 
     package static var isTestBundle: Bool {
@@ -261,6 +283,9 @@ package enum PlayhouseAppIdentity {
     }
 
     package static func defaultDataDirectory() throws -> URL {
+        #if os(Linux)
+        return linuxDataDirectory(dataHome: ProcessInfo.processInfo.environment["XDG_DATA_HOME"])
+        #else
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -270,5 +295,15 @@ package enum PlayhouseAppIdentity {
         guard let worktreeKey else { return support }
         return support.appendingPathComponent("Worktrees", isDirectory: true)
             .appendingPathComponent(worktreeKey, isDirectory: true)
+        #endif
     }
+
+    #if os(Linux)
+    package static func linuxDataDirectory(dataHome: String?) -> URL {
+        let base = dataHome.flatMap { path in
+            path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true) : nil
+        } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share", isDirectory: true)
+        return base.appendingPathComponent("playhouse", isDirectory: true)
+    }
+    #endif
 }

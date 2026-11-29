@@ -1,6 +1,4 @@
-# Keeps Playhouse's shared modules ready for a Linux port (docs/linux-port-readiness.md):
-# PlayhouseCore and PlayhouseUI build on Linux and the core tests pass there, and no
-# macOS-only code leaks out of the places a port replaces.
+# Builds the Linux desktop and bridge and checks the registered parity contracts.
 name: Linux core
 
 on:
@@ -14,24 +12,76 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Check module boundaries
         run: python3 scripts/check-module-boundaries.py
       - name: Check composites are built from atoms
         run: python3 scripts/check-atom-composites.py
+      - name: Check native button feedback
+        run: python3 scripts/check-button-feedback.py
+      - name: Check hover-revealed scrollers
+        run: python3 scripts/check-hover-scrollers.py
+      - name: Check shared platform contracts
+        env:
+          PLAYHOUSE_BASE_SHA: "${{ github.event.pull_request.base.sha || github.event.before }}"
+        run: |
+          if [[ -n "$PLAYHOUSE_BASE_SHA" && "$PLAYHOUSE_BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            python3 scripts/check-test-parity.py --linux-base "$PLAYHOUSE_BASE_SHA"
+          else
+            python3 scripts/check-test-parity.py
+          fi
 
   linux-core:
     name: Build and test on Linux
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
+    env:
+      PLAYHOUSE_LINUX_CACHE: playhouse-linux-ci-swift-build
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build the Linux UI spike's image (Ubuntu 25.10, Swift 6.3.2)
+      - name: Build the Linux port image
         uses: docker/build-push-action@v6
         with:
-          context: spikes/linux-ui
-          tags: playhouse-linux-ui
+          context: scripts/linux
+          tags: playhouse-linux-dev
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Build PlayhouseCore and PlayhouseUI, run the core tests
-        run: scripts/test-linux-core.sh
+      - name: Build Linux executables and run registered CLI contracts
+        env:
+          PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
+        run: scripts/test-linux-core.sh --bridge --ported
+      - name: Compare GTK atoms with macOS references
+        if: ${{ !cancelled() }}
+        env:
+          PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
+        run: scripts/test-linux-core.sh --atoms "${RUNNER_TEMP}/playhouse-linux-atoms"
+      - name: Upload atom captures and comparisons
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playhouse-linux-atoms
+          path: ${{ runner.temp }}/playhouse-linux-atoms
+      - name: Run registered GTK UI contracts
+        if: ${{ !cancelled() }}
+        env:
+          PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
+        run: scripts/test-linux-core.sh --ui "${RUNNER_TEMP}/playhouse-linux-ui"
+      - name: Upload GTK UI artifacts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playhouse-linux-ui
+          path: ${{ runner.temp }}/playhouse-linux-ui
+      - name: Run registered installed package contracts
+        if: ${{ !cancelled() }}
+        env:
+          PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
+        run: scripts/test-linux-installed.sh "${RUNNER_TEMP}/playhouse-linux-installed"
+      - name: Upload installed package artifacts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playhouse-linux-installed
+          path: ${{ runner.temp }}/playhouse-linux-installed

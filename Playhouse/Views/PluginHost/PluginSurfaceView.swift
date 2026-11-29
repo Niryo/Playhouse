@@ -21,6 +21,9 @@ package struct PluginSurfaceView: PHView {
     package var keepAliveKey: String?
     @PHState private var runtime: PluginRuntime?
     @PHState private var loadError: String?
+    #if os(Linux)
+    @PHState private var appliedProps: [String: PluginValue]?
+    #endif
 
     package var body: some PHView {
         let inset = Double(plugin.surfaceInset)
@@ -41,23 +44,35 @@ package struct PluginSurfaceView: PHView {
                 }
             }
         }
-        // A section with nothing to show hides, header included.
-        .preference(key: PluginSectionContentKey.self, value: hasContent)
         .task(id: plugin.entryPath) { load() }
         .onDisappear {
             if let keepAliveKey { PluginRuntimeKeepAlive.release(keepAliveKey) }
         }
+        #if os(Linux)
+        .task(id: props) {
+            guard let old = appliedProps, old != props else { return }
+            applyProps(from: old, to: props)
+        }
+        #else
+        .preference(key: PluginSectionContentKey.self, value: hasContent)
         .onChange(of: props) { old, props in
-            if let keepAliveKey {
-                // A kept runtime may be shared: it takes each change once.
-                PluginRuntimeKeepAlive.update(keepAliveKey, props: props)
-            } else {
-                runtime?.updateProps(props)
-                for event in Self.events(from: old, to: props) { runtime?.emit(event) }
-            }
+            applyProps(from: old, to: props)
         }
         .phOnAppActivation {
             runtime?.emit(PluginEvent(name: PluginEvent.appFocus))
+        }
+        #endif
+    }
+
+    private func applyProps(from old: [String: PluginValue], to props: [String: PluginValue]) {
+        #if os(Linux)
+        appliedProps = props
+        #endif
+        if let keepAliveKey {
+            PluginRuntimeKeepAlive.update(keepAliveKey, props: props)
+        } else {
+            runtime?.updateProps(props)
+            for event in Self.events(from: old, to: props) { runtime?.emit(event) }
         }
     }
 
@@ -105,6 +120,9 @@ package struct PluginSurfaceView: PHView {
     }
 
     private func load() {
+        #if os(Linux)
+        appliedProps = props
+        #endif
         if let keepAliveKey, let kept = PluginRuntimeKeepAlive.acquire(keepAliveKey, script: plugin.keepAliveScript) {
             // The same plugin rebuilt: it answers through this view's host from
             // now on and hears what changed while it moved.

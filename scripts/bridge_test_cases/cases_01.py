@@ -443,14 +443,14 @@ class BridgeTestCases01:
         environment = self.restart_service_environment("claude", executable)
         task = self.create_task("Claude finished while down", provider="claude")
         ready = Path(str(executable) + ".reattach-ready")
-        sender = threading.Thread(target=lambda: self.call_cli(
+        sender = self.start_cli(
             "conversation", "send", task["id"], "--message", "Finish while Playhouse is down.",
-            expected_status=69, timeout=60, extra_environment=environment), daemon=True)
-        sender.start()
+            extra_environment=environment)
         self.wait_for(ready.is_file, "The turn should be running.")
         run_directory, manifest = self.claude_runs(environment)[0]
         self.kill_daemon(environment)
-        sender.join(timeout=20)
+        response, _ = self.finish_cli(sender, "Claude send on killed daemon", expected_status=69, timeout=15)
+        self.assert_failure(response, "service_unavailable")
         # The turn ends with no daemon reading it: its result waits in the run's log.
         Path(str(executable) + ".reattach-release-quiet").touch()
         self.wait_for(lambda: '"type": "result"' in (run_directory / "agent.out").read_text(), "The result is logged.")
@@ -470,15 +470,15 @@ class BridgeTestCases01:
                 environment = self.restart_service_environment(provider, executable)
                 task = self.create_task(f"{provider} agent died", provider=provider)
                 ready = Path(str(executable) + ".reattach-ready")
-                sender = threading.Thread(target=lambda: self.call_cli(
+                sender = self.start_cli(
                     "conversation", "send", task["id"], "--message", "Die while Playhouse is down.",
-                    expected_status=69, timeout=60, extra_environment=environment), daemon=True)
-                sender.start()
+                    extra_environment=environment)
                 self.wait_for(ready.is_file, f"The {provider} turn should be running.")
                 agent = next(m["process"] for kind, _, m in self.agent_manifests()
                              if kind == provider and m["serviceName"] == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"])
                 self.kill_daemon(environment)
-                sender.join(timeout=20)
+                response, _ = self.finish_cli(sender, f"{provider} send on killed daemon", expected_status=69, timeout=15)
+                self.assert_failure(response, "service_unavailable")
                 Path(str(executable) + die_marker).touch()
                 self.wait_for(lambda: not self.agent_process_alive(agent), f"The {provider} agent exits without a result.")
                 settled = self.wait_for(
@@ -736,11 +736,13 @@ class BridgeTestCases01:
                                     "The reattached runner numbers its requests past the old daemon's.")
                     self.wait_for(lambda: not self.agent_process_alive(agent), "The stopped Claude run is killed by its verified pid.")
                     self.wait_for(lambda: not manifest_path.parent.exists(), "The stopped run's folder is removed.")
-    # case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way.
+    # case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
     def test_turn_events_stream_to_a_watcher_that_did_not_send(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-reattach-watch")
         environment = {"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(executable)}
-        task = self.create_task("Watched turn", provider="claude")
+        task_folder = self.fixture / "watched-task-folder"
+        task_folder.mkdir()
+        task = self.create_task("Watched turn", provider="claude", roots=[task_folder])
         idle, idle_events = self.call_cli("conversation", "watch", task["id"], extra_environment=environment)
         self.assertEqual(self.assert_success(idle), {"watched": False}, "A watch on a task with no turn ends at once.")
         self.assertEqual(idle_events, [])
@@ -753,6 +755,9 @@ class BridgeTestCases01:
         self.wait_for(lambda: self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])["activeThreadIDs"],
                       "The turn is active.")
         time.sleep(0.5)
+        live = Path(str(executable) + ".reattach-live")
+        live.touch()
+        self.wait_for(lambda: not live.exists(), "The held provider emitted a live delta.")
         Path(str(executable) + ".reattach-release").touch()
         sent, sent_events = self.finish_cli(sender, "conversation send", timeout=60)
         self.assert_success(sent)
@@ -760,11 +765,26 @@ class BridgeTestCases01:
         self.assertEqual(self.assert_success(watched), {"watched": True})
         self.assertEqual(events[0]["type"], "watching")
         streamed = "".join(event["payload"].get("text") or "" for event in events if event["type"] == "text_delta")
+        self.assertIn("Live before release.", streamed, "The watcher receives the delta from the held turn.")
         self.assertIn("After restart.", streamed, "The watcher streams the text of a turn it didn't send.")
         self.assertEqual(events[-1]["type"], "completed")
         self.assertIn("After restart.", [m["text"] for m in events[-1]["payload"]["history"]["messages"]])
         sender_text = "".join(event["payload"].get("text") or "" for event in sent_events if event["type"] == "text_delta")
         self.assertIn("After restart.", sender_text, "The sender still gets its own stream.")
+        before_rejection = self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=environment)[0])
+        # Replace the original composer contents before repeating the prompt, as the window does.
+        self.assert_success(self.call_cli("task", "draft", task["id"], "--text", "", extra_environment=environment)[0])
+        shutil.rmtree(task_folder)
+        rejected, _ = self.call_cli(
+            "conversation", "send", task["id"], "--message", "Stream to a watcher.",
+            expected_status=1, extra_environment=environment,
+        )
+        self.assertFalse(rejected["ok"])
+        restored = self.assert_success(self.call_cli("task", "get", task["id"], extra_environment=environment)[0])
+        self.assertTrue(restored["hasUnsentDraft"])
+        self.assertEqual(restored["savedPrompt"], "Stream to a watcher.")
+        history = self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=environment)[0])
+        self.assertEqual(history["messages"], before_rejection["messages"])
     # case-contract: test_untracked_agent_process_is_stopped_on_startup | On a daemon's first request for a data folder, a process whose standard streams point into the folder's Claude or Codex run directories but that no run or server manifest accounts for is stopped, while a process writing into a run or server whose spawn is still being recorded is left alone.
     def test_untracked_agent_process_is_stopped_on_startup(self):
         runs = self.data_directory / "provider-runs"

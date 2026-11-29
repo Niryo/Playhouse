@@ -1,6 +1,12 @@
 import Foundation
+#if os(Linux)
+import GRDBSQLite
+#else
 import SQLite3
+#endif
+#if canImport(notify)
 import notify
+#endif
 
 // Shared by the test seeders that change a running Playhouse's task store from outside it.
 // A write stamps the changed row with the next store revision and posts the store's change
@@ -48,7 +54,11 @@ final class TaskStoreSeeding {
             try? execute("ROLLBACK")
             throw error
         }
+        #if canImport(notify)
         notify_post("com.playhouse.model-store:" + storeURL.resolvingSymlinksInPath().path)
+        #elseif os(Linux)
+        try Data().write(to: storeURL.appendingPathExtension("revision-signal"), options: .atomic)
+        #endif
     }
 
     func execute(_ sql: String, _ arguments: [Any?] = []) throws {

@@ -93,12 +93,22 @@ package struct ScheduleTickResult: Codable, Equatable {
 package enum BridgeBackgroundWork {
     package nonisolated(unsafe) static var onBegin: (() -> Void)?
     package nonisolated(unsafe) static var onEnd: (() -> Void)?
+    #if os(Linux)
+    package nonisolated(unsafe) static var onBeginInstallWork: (() -> Void)?
+    package nonisolated(unsafe) static var onEndInstallWork: (() -> Void)?
+    #endif
 
     @MainActor
-    package static func start(_ operation: @escaping @MainActor () async -> Void) {
+    package static func start(countsAsWorkForUpdate: Bool = true, _ operation: @escaping @MainActor () async -> Void) {
         onBegin?()
+        #if os(Linux)
+        if countsAsWorkForUpdate { onBeginInstallWork?() }
+        #endif
         Task { @MainActor in
             await operation()
+            #if os(Linux)
+            if countsAsWorkForUpdate { onEndInstallWork?() }
+            #endif
             onEnd?()
         }
     }

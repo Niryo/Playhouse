@@ -93,7 +93,11 @@ package final class DaemonClient: @unchecked Sendable {
 
     /// The daemon ships next to this app's own executable in `Contents/MacOS`.
     private static var daemonExecutablePath: String? {
+        #if os(Linux)
+        PlayhouseAppIdentity.siblingExecutable("playhouse-daemon")?.path
+        #else
         Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("playhouse-daemon").path
+        #endif
     }
 
     private func configuredRequest(_ command: String, _ arguments: [String: BridgeValue]) -> BridgeRequest {
@@ -120,6 +124,13 @@ package final class DaemonClient: @unchecked Sendable {
         )
         request.environment = ProcessInfo.processInfo.environment
             .filter { forwardableNames.contains($0.key) }
+        #if os(Linux)
+        if command == "update.install" {
+            for name in ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS"] {
+                request.environment?[name] = ProcessInfo.processInfo.environment[name]
+            }
+        }
+        #endif
         return request
     }
 

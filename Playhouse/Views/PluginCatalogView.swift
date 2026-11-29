@@ -3,66 +3,6 @@ import PlayhouseCore
 import PlayhouseAtoms
 import PlayhouseUI
 
-/// Renders one plugin script: its runtime's node tree through the atom
-/// registry, any errors, and what its last commit changed.
-package struct PluginSurface: PHView {
-    package let source: String
-    package let name: String
-    package var props: [String: PluginValue] = [:]
-    @PHState private var runtime: PluginRuntime?
-    @PHState private var loadError: String?
-
-    package var body: some PHView {
-        AtomStack(props: StackProps(spacing: 10, align: "leading")) {
-            if let runtime {
-                PHForEach(runtime.tree.root.children) { node in
-                    PluginNodeView(node: node, events: runtime)
-                }
-                PluginErrors(errors: runtime.errors)
-                PluginCommitReadout(tree: runtime.tree)
-            } else if let loadError {
-                PluginErrors(errors: [loadError])
-            }
-        }
-        .task(id: name) {
-            do {
-                runtime = try PluginRuntime(source: source, sourceName: name, props: props)
-            } catch {
-                loadError = error.localizedDescription
-            }
-        }
-    }
-
-    package init(source: String, name: String, props: [String: PluginValue] = [:]) {
-        self.source = source
-        self.name = name
-        self.props = props
-    }
-}
-
-private struct PluginErrors: PHView {
-    let errors: [String]
-
-    var body: some PHView {
-        PHForEach(Array(errors.enumerated()), id: \.offset) { _, error in
-            AtomText(props: TextProps(text: error, size: 11, design: "monospaced", color: "red", selectable: true), common: AtomCommon(testID: "plugin-error"))
-        }
-    }
-}
-
-/// "Commit 3: text → node 36". It reads only `lastCommit`, so it updates once per commit.
-private struct PluginCommitReadout: PHView {
-    let tree: PluginNodeTree
-
-    var body: some PHView {
-        if let commit = tree.lastCommit {
-            let summary = commit.number == 1
-                ? "Commit 1: initial render, \(commit.ops.count) ops"
-                : "Commit \(commit.number): \(commit.ops.joined(separator: ", ")) → \(commit.touchedNodes.count == 1 ? "node" : "nodes") \(commit.touchedNodes.map(String.init).joined(separator: ", "))"
-            AtomText(props: TextProps(text: summary, size: 10, design: "monospaced", color: "tertiary"), common: AtomCommon(testID: "plugin-last-commit"))
-        }
-    }
-}
 
 /// The Plugins menu's catalog: every atom rendered by its JavaScript page, and
 /// the native composites (the task item, the Agents info section, the Token
@@ -154,33 +94,6 @@ package struct PluginCatalogView: PHView {
     package init() {}
 }
 
-@MainActor
-private func catalogPage(_ page: String) -> (source: String, props: [String: PluginValue])? {
-    catalogValue(page) { try PluginRenderCommand.catalogPage(page, resources: PluginRuntime.bundledResources) }
-}
-
-/// A page's bundled script or decoded sample. A page that cannot load renders
-/// only its title, so the reason goes to diagnostics.
-@MainActor
-private func catalogValue<Value>(_ page: String, _ load: () throws -> Value) -> Value? {
-    do {
-        return try load()
-    } catch {
-        var fields = PlayhouseDiagnostics.errorFields(error)
-        fields["page"] = page
-        fields["error"] = String(describing: error)
-        PlayhouseDiagnostics.record("plugin.catalog.page_failed", fields: fields)
-        return nil
-    }
-}
-
-/// A catalog page: its title, then its content, inset 24 and as wide as the detail.
-private func catalogPageColumn<Content: PHView>(_ title: String, @PHViewBuilder content: @escaping () -> Content) -> some PHView {
-    AtomStack(props: StackProps(spacing: 18, align: "leading"), common: AtomCommon(fillWidth: true, paddingX: 24, paddingY: 24)) {
-        AtomText(props: TextProps(text: title, size: 17, weight: "semibold"), common: AtomCommon(testID: "plugin-catalog-title"))
-        content()
-    }
-}
 
 /// One side of a composite's comparison page, one accessibility container named `testID`.
 private func comparisonColumn<Content: PHView>(_ title: String, width: CGFloat, testID: String, @PHViewBuilder content: @escaping () -> Content) -> some PHView {
@@ -195,33 +108,6 @@ private func comparisonRow<Content: PHView>(@PHViewBuilder content: @escaping ()
     AtomStack(props: StackProps(axis: "h", spacing: 28, align: "top"), content: content)
 }
 
-private struct AtomCatalogPage: PHView {
-    let atom: AtomType
-
-    var body: some PHView {
-        catalogPageColumn(atom.rawValue) {
-            if let page = catalogPage(atom.rawValue) {
-                AtomStack(
-                    props: StackProps(align: "leading", group: true, fill: "primary", fillOpacity: 0.04, cornerRadius: 10),
-                    common: AtomCommon(testID: "plugin-catalog-surface", fillWidth: true, paddingX: 16, paddingY: 16)
-                ) {
-                    PluginSurface(source: page.source, name: "\(atom.rawValue).js", props: page.props)
-                }
-            }
-            AtomStack(props: StackProps(spacing: 4, align: "leading")) {
-                AtomText(props: TextProps(text: "Props", size: 13, weight: "bold"))
-                AtomText(
-                    props: TextProps(text: atom.propKeys.isEmpty ? "none of its own" : atom.propKeys.sorted().joined(separator: ", "), size: 11, design: "monospaced"),
-                    common: AtomCommon(testID: "plugin-catalog-props")
-                )
-                if !atom.events.isEmpty {
-                    AtomText(props: TextProps(text: "Events: \(atom.events.sorted().joined(separator: ", "))", size: 11, design: "monospaced"))
-                }
-                AtomText(props: TextProps(text: "Every atom also takes: \(AtomCommon.keys.sorted().joined(separator: ", "))", size: 11, color: "secondary"))
-            }
-        }
-    }
-}
 
 /// The JavaScript task item beside the native one, from the same sample model.
 /// Each side keeps its own state; the native card uses a "native-" id so the

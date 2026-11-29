@@ -767,39 +767,8 @@ package struct KanbanBoardView: PHView {
     }
 
     private var boardColumnRow: some PHView {
-        AtomStack(props: StackProps(axis: "h", spacing: 0, align: "top"), common: AtomCommon(paddingTop: 22, paddingBottom: 28)) {
-            AtomSpacer(props: SpacerProps(minLength: 30))
-            AtomStack(props: StackProps(axis: "h", spacing: 16, align: "top"), common: AtomCommon(fixedSize: true)) {
-                PHForEach(TaskStatus.allCases.filter { $0 != .blocked && $0 != .waitingResponse && $0 != .done }) { status in
-                    if status == .backlog {
-                        let hasBlockedTasks = tasks.contains(where: { $0.status == .blocked })
-                        AtomStack(props: StackProps(spacing: 12), common: AtomCommon(width: 264)) {
-                            if hasBlockedTasks {
-                                kanbanColumn(.blocked, minHeight: 220)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-                            kanbanColumn(.backlog, minHeight: hasBlockedTasks ? 220 : 480)
-                        }
-                        .animation(.easeInOut(duration: 0.2), value: hasBlockedTasks)
-                    } else if status == .inProgress {
-                        let hasWaitingResponseTasks = tasks.contains(where: { $0.status == .waitingResponse })
-                        AtomStack(props: StackProps(spacing: 12), common: AtomCommon(width: 264)) {
-                            if hasWaitingResponseTasks {
-                                kanbanColumn(.waitingResponse, minHeight: 220)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-                            kanbanColumn(.inProgress, minHeight: hasWaitingResponseTasks ? 220 : 480)
-                        }
-                        .animation(.easeInOut(duration: 0.2), value: hasWaitingResponseTasks)
-                    } else {
-                        kanbanColumn(status)
-                    }
-                }
-            }
-            // The trailing spacer also leaves room for the Done drawer, so the last
-            // column scrolls clear of it. The spacers split spare width evenly, so the
-            // columns center in the whole board once it is wide enough for both minimums.
-            AtomSpacer(props: SpacerProps(minLength: 30 + Double(DoneDropDrawer.gutterWidth)))
+        KanbanColumns(statuses: Set(tasks.map(\.status)), gutterWidth: Double(DoneDropDrawer.gutterWidth)) { status, minHeight in
+            kanbanColumn(status, minHeight: minHeight)
         }
     }
 
@@ -990,13 +959,7 @@ package struct KanbanBoardView: PHView {
     /// New Task button takes the window's tint (`WorkspaceTheme.accent`).
     package var boardHeader: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 24, group: true), common: AtomCommon(label: "Kanban header", paddingX: 30, paddingTop: 24, paddingBottom: 21)) {
-            AtomStack(props: StackProps(axis: "h", spacing: 14)) {
-                AtomIcon(props: IconProps(asset: "PlayhouseLogo", original: true), common: AtomCommon(label: "Playhouse logo", width: 50, height: 50))
-                AtomStack(props: StackProps(spacing: 3, align: "leading")) {
-                    AtomText(props: TextProps(text: "Playhouse", size: 21, weight: "semibold", design: "rounded"), common: AtomCommon(testID: "board-title"))
-                    AtomText(props: TextProps(text: "Let the show begin.", size: 12.5, color: "secondary"))
-                }
-            }
+            BoardBranding()
 
             AtomSpacer(props: SpacerProps(minLength: 20))
 
@@ -1121,50 +1084,6 @@ package struct KanbanBoardView: PHView {
 
 /// Where the session files the token map reads live, as this window's bridge
 /// requests would name them.
-
-package struct RenameTaskSheet: PHView {
-    @PHEnvironment(\.dismiss) package var dismiss
-    @PHState package var title: String
-
-    package let onSave: (String) -> Void
-
-    package init(title: String, onSave: @escaping (String) -> Void) {
-        _title = PHState(initialValue: title)
-        self.onSave = onSave
-    }
-
-    package var normalizedTitle: String {
-        title.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Composed only of plugin atoms (Plugins/Atoms).
-    package var body: some PHView {
-        AtomStack(props: StackProps(spacing: 16, align: "leading"), common: AtomCommon(width: 420, paddingX: 24, paddingY: 24)) {
-            AtomText(props: TextProps(text: "Rename task", size: 19, weight: "semibold", design: "rounded"))
-            AtomTextField(
-                props: TextFieldProps(text: title, placeholder: "Task title"),
-                common: AtomCommon(testID: "rename-task-title-field", fillWidth: true),
-                onChange: { title = $0 }
-            )
-            AtomStack(props: StackProps(axis: "h")) {
-                AtomSpacer()
-                AtomButton(props: ButtonProps(style: "automatic", shortcut: "cancel"), common: AtomCommon(help: "Cancel"), action: { dismiss() }) {
-                    AtomText(props: TextProps(text: "Cancel"))
-                }
-                AtomButton(
-                    props: ButtonProps(style: "prominent", disabled: normalizedTitle.isEmpty),
-                    common: AtomCommon(testID: "save-task-rename-button", help: "Save"),
-                    action: {
-                        onSave(normalizedTitle)
-                        dismiss()
-                    }
-                ) {
-                    AtomText(props: TextProps(text: "Save"))
-                }
-            }
-        }
-    }
-}
 
 
 extension Notification.Name {

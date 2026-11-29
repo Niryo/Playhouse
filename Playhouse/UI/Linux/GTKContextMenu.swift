@@ -1,0 +1,86 @@
+#if os(Linux)
+import CGtkPlayhouse
+import Gtk
+import GtkBackend
+import PlayhouseCore
+import SwiftCrossUI
+
+extension PHView {
+    package func phGtkContextMenu(_ items: [CardProps.MenuItem], onSelect: @escaping (String) -> Void) -> some PHView {
+        inspect(.afterUpdate) { widget in
+            let existing = widget.eventControllers.compactMap { $0 as? GTKContextClick }.first
+            guard !items.isEmpty else {
+                existing?.pressed = nil
+                return
+            }
+            let gesture = existing ?? GTKContextClick()
+            gtk_gesture_single_set_button(gesture.opaquePointer, 3)
+            gesture.pressed = { [weak widget, weak gesture] _, _, x, y in
+                guard let widget, let gesture else { return }
+                gesture.open(on: widget, items: items, x: x, y: y, onSelect: onSelect)
+            }
+            if existing == nil { widget.addEventController(gesture) }
+        }
+    }
+}
+
+private final class GTKContextClick: Gtk.GestureClick {
+    private var openMenu: Gtk.Popover?
+    private var menuItems: [Gtk.Button] = []
+
+    private func popoverPointer(_ menu: Gtk.Popover) -> UnsafeMutablePointer<GtkPopover> {
+        UnsafeMutableRawPointer(menu.widgetPointer).assumingMemoryBound(to: GtkPopover.self)
+    }
+
+    func open(on widget: Gtk.Widget, items: [CardProps.MenuItem], x: Double, y: Double, onSelect: @escaping (String) -> Void) {
+        if let openMenu { gtk_popover_popdown(popoverPointer(openMenu)) }
+
+        guard let model = g_menu_new() else { return }
+        defer { g_object_unref(UnsafeMutableRawPointer(model)) }
+        for index in items.indices {
+            guard let entry = g_menu_item_new(nil, nil) else { continue }
+            g_menu_item_set_attribute_value(entry, "custom", g_variant_new_string("item\(index)"))
+            g_menu_append_item(model, entry)
+            g_object_unref(UnsafeMutableRawPointer(entry))
+        }
+        let menu = Gtk.Popover(gtk_popover_menu_new_from_model(UnsafeMutablePointer<GMenuModel>(model)))
+        menu.hasArrow = false
+        menu.autohide = true
+        // Explicit control labels and identifiers are needed because GTK's
+        // model-generated buttons expose an empty name to AT-SPI.
+        menuItems = items.enumerated().map { index, item in
+            let button = Gtk.Button(label: item.title)
+                // no-pointer: GTK menus use the desktop's standard arrow cursor.
+                // no-tooltip: The visible menu item already names the action.
+            button.hasFrame = false
+            applyGTKAccessibility(AtomCommon(testID: item.testID, label: item.title), to: button)
+            gtk_widget_add_css_class(button.widgetPointer, "model")
+            if item.destructive == true { gtk_widget_add_css_class(button.widgetPointer, "destructive-action") }
+            button.clicked = { [weak self, weak menu] _ in
+                if let self, let menu { gtk_popover_popdown(self.popoverPointer(menu)) }
+                onSelect(item.id)
+            }
+            gtk_popover_menu_add_child(OpaquePointer(menu.widgetPointer), button.widgetPointer, "item\(index)")
+            button.parentWidget = menu
+            return button
+        }
+        menu.closed = { [weak self] closed in
+            gtk_widget_unparent(closed.widgetPointer)
+            closed.parentWidget = nil
+            if self?.openMenu === closed {
+                self?.openMenu = nil
+                self?.menuItems = []
+            }
+        }
+        openMenu = menu
+        gtk_widget_set_parent(menu.widgetPointer, widget.widgetPointer)
+        menu.parentWidget = widget
+        var anchor = GdkRectangle(x: Int32(x.rounded()), y: Int32(y.rounded()), width: 1, height: 1)
+        gtk_popover_set_pointing_to(popoverPointer(menu), &anchor)
+        gtk_popover_popup(popoverPointer(menu))
+        if let first = menuItems.first {
+            gtk_widget_grab_focus(first.widgetPointer)
+        }
+    }
+}
+#endif

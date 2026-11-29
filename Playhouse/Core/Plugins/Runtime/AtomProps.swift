@@ -290,7 +290,7 @@ package enum AtomCounters {
 #endif
 
 /// Props every atom takes: accessibility, tooltip and frame.
-package struct AtomCommon: AtomPropsCodable, Equatable {
+package struct AtomCommon: AtomPropsCodable, Equatable, Sendable {
     /// The accessibility identifier.
     package var testID: String?
     /// The accessibility label, value and hint.

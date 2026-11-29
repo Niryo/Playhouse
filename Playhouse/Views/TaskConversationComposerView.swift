@@ -280,10 +280,7 @@ extension TaskConversationView {
                     selection: PHBinding(
                         get: { scheduleDraft.kind },
                         set: { kind in
-                            scheduleDraft.kind = kind
-                            if kind == .recurring, scheduleDraft.title.isEmpty, !Self.placeholderTitles.contains(task.title) {
-                                scheduleDraft.title = task.title
-                            }
+                            scheduleDraft.select(kind, taskTitle: task.title)
                         }
                     ),
                     options: [.once, .recurring], label: { $0 == .once ? "Once" : "Recurring" },
@@ -361,7 +358,6 @@ extension TaskConversationView {
         }
     }
 
-    package static let placeholderTitles: Set<String> = ["Untitled task", "Generating title…"]
     package func useSkill(_ skill: SkillRecord) {
         let token = skill.invocationToken
         let rest = draft.trimmingCharacters(in: .whitespacesAndNewlines)

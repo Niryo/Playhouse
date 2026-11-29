@@ -412,8 +412,7 @@ package struct TaskConversationView: PHView {
 
     package var isExistingConversation: Bool {
         guard let boardTask = task as? BoardTask else { return false }
-        return boardTask.activeConversationID != nil || boardTask.pendingSubmittedPrompt != nil
-            || !(boardTask.status == .backlog || boardTask.status == .blocked)
+        return ComposerSchedule.isExistingConversation(boardTask)
     }
 
     package var isScheduleSendDisabled: Bool {
@@ -1050,14 +1049,7 @@ package struct TaskConversationView: PHView {
     /// than risk dropping text that never reached the conversation.
     package func historyIfSendReachedConversation(_ text: String, after anchorID: String?) async -> ConversationHistory? {
         guard let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) else { return nil }
-        let later: ArraySlice<ConversationMessage>
-        if let anchorID {
-            guard let anchorIndex = history.messages.firstIndex(where: { $0.id == anchorID }) else { return nil }
-            later = history.messages[history.messages.index(after: anchorIndex)...]
-        } else {
-            later = history.messages[...]
-        }
-        return later.contains { $0.role == .user && MentionText.sameUserText($0.text, text) } ? history : nil
+        return history.containsSubmittedPrompt(text, after: anchorID) ? history : nil
     }
 
 

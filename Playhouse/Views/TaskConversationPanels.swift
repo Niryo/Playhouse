@@ -328,10 +328,7 @@ extension TaskConversationView {
                             AtomText(props: TextProps(text: "Generating title…"))
                         }
                     } else {
-                        AtomText(
-                            props: TextProps(text: task.title, size: 14, weight: "semibold", lineLimit: 1, selectable: true),
-                            common: AtomCommon(testID: "task-view-title")
-                        )
+                        TaskConversationTitle(title: task.title)
                     }
                 }
 

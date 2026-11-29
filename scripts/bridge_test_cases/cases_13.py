@@ -707,19 +707,23 @@ class BridgeTestCases13:
         # then read the durable result through the real bundled CLI/XPC.
         root = Path(__file__).resolve().parent.parent
         probe = self.data_directory / "codex-question-ownership-probe"
-        # The probe is compiled with all of PlayhouseCore, as one module, the way the daemon links it.
-        command = ["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "5", "-D", "DEBUG", "-Onone",
-                   "-package-name", "playhouse"]
-        for framework in ("Foundation", "JavaScriptCore"):
-            command.extend(["-framework", framework])
-        grdb = subprocess.run([str(root / "scripts/build-grdb.sh")], capture_output=True, text=True, timeout=600)
-        self.assertEqual(grdb.returncode, 0, grdb.stderr)
-        grdb_module = grdb.stdout.strip().splitlines()[-1]
-        command.extend(["-I", grdb_module, "-I", str(root / "Vendor/GRDB.swift/Sources/GRDBSQLite"), "-L", grdb_module, "-lGRDB"])
-        command.extend(sorted(str(path) for path in (root / "Playhouse/Core").rglob("*.swift")))
-        command.extend([str(root / "scripts/test-codex-question-ownership.swift"), "-o", str(probe)])
-        compiled = subprocess.run(command, capture_output=True, text=True, timeout=180)
-        self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+        if sys.platform.startswith("linux"):
+            probe = self.cli.with_name("playhouse-codex-question-probe")
+            self.assertTrue(probe.is_file(), f"Missing Linux Playhouse probe: {probe}")
+        else:
+            # The probe is compiled with all of PlayhouseCore, as one module, the way the daemon links it.
+            command = ["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "5", "-D", "DEBUG", "-Onone",
+                       "-package-name", "playhouse"]
+            for framework in ("Foundation", "JavaScriptCore"):
+                command.extend(["-framework", framework])
+            grdb = subprocess.run([str(root / "scripts/build-grdb.sh")], capture_output=True, text=True, timeout=600)
+            self.assertEqual(grdb.returncode, 0, grdb.stderr)
+            grdb_module = grdb.stdout.strip().splitlines()[-1]
+            command.extend(["-I", grdb_module, "-I", str(root / "Vendor/GRDB.swift/Sources/GRDBSQLite"), "-L", grdb_module, "-lGRDB"])
+            command.extend(sorted(str(path) for path in (root / "Playhouse/Core").rglob("*.swift")))
+            command.extend([str(root / "Playhouse/Tools/BridgeTestProbes/CodexQuestionOwnership.swift"), "-o", str(probe)])
+            compiled = subprocess.run(command, capture_output=True, text=True, timeout=180)
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
         environment = os.environ.copy()
         environment.update({"PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory),
                             "PLAYHOUSE_E2E_WORKTREE_DIRECTORY": str(self.worktree_directory),

@@ -27,8 +27,13 @@ def display_name(path: Path) -> str:
 # menu's AtomHighlightMenuItem, says so with a `// no-pointer:` opt-out).
 MENU_BAR_FILES = {"PlayhouseApp.swift", "DebugConversationImport/DebugConversationImport.swift"}
 CONTROL = re.compile(r"\b(?:PH)?(Button(?=\s*(?:\(|\{))|Link(?=\s*\()|Menu(?=\s*[{(]))")
-# Selection controls AppKit draws: they need the pointing hand too, and keep their label as the hint.
+# Selection controls also need the platform's pointing hand and keep their label as the hint.
 SELECTION = re.compile(r"\b(?:PH)?(Picker|Toggle)(?=\s*\()")
+
+
+def has_gtk_pointer(name: str, chain: str) -> bool:
+    return (name.startswith("Linux/") and ".inspect(.afterUpdate)" in chain and
+            re.search(r'gtk_widget_set_cursor_from_name\([^\n]*"pointer"\)', chain) is not None)
 
 
 def matching(source: str, opening: str, closing: str, start: int) -> int | None:
@@ -165,9 +170,11 @@ def main() -> int:
                 continue
             controls_seen += 1
             line_start = source.rfind("\n", 0, start) + 1
-            indent = len(source[line_start:start])
+            line_prefix = source[line_start:start]
+            indent = len(line_prefix) - len(line_prefix.lstrip(" \t"))
             chain = modifier_chain(source, end, indent)
             in_menu = name in MENU_BAR_FILES or any(a < start < b for a, b in menus)
+            native_gtk = name.startswith("Linux/") and ".inspect(.afterUpdate)" in chain
             if in_menu:
                 # A menu item is an NSMenuItem whose cursor AppKit owns. A hover pointer there does
                 # nothing, and the AppKit cursor view becomes an extra empty, disabled menu row.
@@ -179,7 +186,7 @@ def main() -> int:
                 # cursor view; every other control may be drawn by AppKit and needs that view.
                 pointer = "plainButtonHoverPointer" if kind == "Button" and ".buttonStyle(.plain)" in chain else "buttonHoverPointer"
                 other = "buttonHoverPointer" if pointer == "plainButtonHoverPointer" else "plainButtonHoverPointer"
-                if f".{pointer}()" not in chain and not re.search(r"//\s*no-pointer:\s*\S", chain):
+                if not has_gtk_pointer(name, chain) and f".{pointer}()" not in chain and not re.search(r"//\s*no-pointer:\s*\S", chain):
                     errors.append(f"{location}: {kind} is missing {pointer}()"
                                   + (f" (it has {other}(), which is for " + ("controls AppKit draws)" if pointer == "plainButtonHoverPointer" else "plain buttons SwiftUI draws)") if f".{other}()" in chain else ""))
             # Window controls use `.nativeHelp`: SwiftUI's `.help` alone does not present its
@@ -189,6 +196,8 @@ def main() -> int:
             help_modifier = r"\.help" if in_menu else r"\.nativeHelp"
             help_match = (re.search(help_modifier + r"\(\s*(\"(?:\\.|[^\"\\])*\"|[^)\n]+)\s*\)", chain)
                           or (None if in_menu else re.search(r"\.shortcutHelp\(\s*(\"(?:\\.|[^\"\\])*\"|[^\n]+?)\s*,\s*shortcut:", chain)))
+            if not help_match and native_gtk and not in_menu:
+                help_match = re.search(r"gtk_widget_set_tooltip_text\([^,\n]+,\s*([^\n)]+)\)", chain)
             if not help_match and re.search(r"//\s*no-tooltip:\s*\S", chain):
                 # Deliberate opt-out for controls whose tooltip would only restate the obvious.
                 pass
@@ -210,12 +219,14 @@ def main() -> int:
                 continue
             controls_seen += 1
             line_start = source.rfind("\n", 0, start) + 1
-            chain = modifier_chain(source, end, len(source[line_start:start]))
+            line_prefix = source[line_start:start]
+            indent = len(line_prefix) - len(line_prefix.lstrip(" \t"))
+            chain = modifier_chain(source, end, indent)
             if in_menu:
                 if re.search(r"\.(plainButtonHoverPointer|buttonHoverPointer)\(\)|\.hoverCursor\(", chain):
                     errors.append(f"{location}: {kind} is a menu item and must not carry a hover pointer"
                                   " (the cursor view becomes an extra empty menu row)")
-            elif ".buttonHoverPointer()" not in chain and not re.search(r"//\s*no-pointer:\s*\S", chain):
+            elif not has_gtk_pointer(name, chain) and ".buttonHoverPointer()" not in chain and not re.search(r"//\s*no-pointer:\s*\S", chain):
                 errors.append(f"{location}: {kind} is missing buttonHoverPointer()")
 
         # A view made clickable with a tap gesture is a control too, unless it says why it is not.

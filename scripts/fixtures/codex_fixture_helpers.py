@@ -143,15 +143,19 @@ def side_chat_selection(runtime, text):
 
 def run_side_chat_cli(runtime, instructions, marker, extra):
     """Runs the Playhouse CLI the side chat instructions name (on the line holding `marker`) with `extra`
-    arguments inside a read-only macOS sandbox, as Codex runs a side chat's commands, and
+    arguments inside the platform's read-only sandbox, as Codex runs a side chat's commands, and
     returns its parsed JSON output."""
     line = next((line.strip() for line in (instructions or "").splitlines()
                  if line.strip().startswith("'") and marker in line), None)
     if line is None:
         return {"ok": False, "error": "The side chat instructions name no such command."}
     executable = runtime.shlex.split(line)[0]
-    completed = runtime.subprocess.run(["/usr/bin/sandbox-exec", "-p", runtime.READ_ONLY_SANDBOX_PROFILE, executable] + extra,
-                               capture_output=True, text=True, timeout=60)
+    if runtime.sys.platform.startswith("linux"):
+        sandbox = [runtime.os.path.join(runtime.os.path.dirname(runtime.sys.argv[0]), "playhouse-read-only")]
+    else:
+        sandbox = ["/usr/bin/sandbox-exec", "-p", runtime.READ_ONLY_SANDBOX_PROFILE]
+    completed = runtime.subprocess.run(sandbox + [executable] + extra,
+                                       capture_output=True, text=True, timeout=60)
     try:
         return runtime.json.loads(completed.stdout)
     except runtime.json.JSONDecodeError:

@@ -158,6 +158,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -Onone \
   "${repository_root}/Playhouse/Core/Bridge/UpdateCore.swift" \
   "${repository_root}/Playhouse/Core/Bridge/ReleaseSigningKey.swift" \
   "${repository_root}/Playhouse/Core/Platform/Hashing.swift" \
+  "${repository_root}/Playhouse/Core/Platform/ReleaseSignature.swift" \
   "${repository_root}/Playhouse/CLI/BridgeClient.swift" \
   "${repository_root}/Playhouse/CLI/PlayhouseCLIParsing.swift" \
   "${repository_root}/Playhouse/CLI/PlayhouseCLIUtilities.swift" \

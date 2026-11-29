@@ -277,6 +277,7 @@ package final class PluginConfirmations {
     }
 }
 
+#if !os(Linux)
 /// The confirmation dialog a plugin's `ui.confirm` shows over the board, or
 /// inside a popover plugin's popover.
 package struct PluginConfirmationModifier: PHViewModifier {
@@ -307,3 +308,4 @@ package struct PluginConfirmationModifier: PHViewModifier {
         self.confirmations = confirmations
     }
 }
+#endif

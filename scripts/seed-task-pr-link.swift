@@ -1,5 +1,9 @@
 import Foundation
+#if os(Linux)
+import GRDBSQLite
+#else
 import SQLite3
+#endif
 
 // Compiled with scripts/task-store-seeding.swift.
 @main
