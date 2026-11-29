@@ -433,7 +433,7 @@ extension TaskConversationView {
     }
 
     package func confirmScheduleHint() {
-        guard scheduleDraft.validationMessage() == nil else { return }
+        guard scheduleValidationMessage == nil else { return }
         isSchedulePopoverPresented = false
         composerDraft.focusRequest += 1
         let schedule = scheduleDraft

@@ -42,6 +42,41 @@ def descendant_text(root):
     return " ".join(parts) if parts else None
 
 
+CONTROL_ROLES = (
+    Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON, Atspi.Role.CHECK_BOX, Atspi.Role.RADIO_BUTTON,
+    Atspi.Role.SWITCH, Atspi.Role.ENTRY, Atspi.Role.TEXT, Atspi.Role.SLIDER, Atspi.Role.COMBO_BOX,
+    Atspi.Role.MENU_ITEM, Atspi.Role.LINK,
+)
+
+
+def control(node):
+    """The control an element stands for. An identifier set on a SwiftUI-style view can land on
+    the container wrapping its control, so a container stands for the first control inside it."""
+    if node.get_role() in (Atspi.Role.GROUPING, Atspi.Role.PANEL, Atspi.Role.FILLER):
+        for child in descendants(node):
+            if child is not node and child.get_role() in CONTROL_ROLES:
+                return child
+    return node
+
+
+def is_enabled(node):
+    if not node.get_state_set().contains(Atspi.StateType.SENSITIVE):
+        return False
+    return control(node).get_state_set().contains(Atspi.StateType.SENSITIVE)
+
+
+def print_tree(node, depth=0):
+    if depth > 8:
+        return
+    states = [state.value_nick for state in node.get_state_set().get_states()
+              if state in (Atspi.StateType.SENSITIVE, Atspi.StateType.CHECKED, Atspi.StateType.SELECTED,
+                           Atspi.StateType.FOCUSED, Atspi.StateType.SHOWING)]
+    print(f"{'  ' * depth}{node.get_role_name()} id={node.get_accessible_id()!r} name={node.get_name()!r} "
+          f"action={node.get_action_iface() is not None} {' '.join(states)}")
+    for index in range(node.get_child_count()):
+        print_tree(node.get_child_at_index(index), depth + 1)
+
+
 def application(pid):
     desktop = Atspi.get_desktop(0)
     for index in range(desktop.get_child_count()):
@@ -89,11 +124,35 @@ def bounds(node, pid):
     return [x + rect.x, y + rect.y, rect.width, rect.height]
 
 
-def find_element(app, identifier):
-    return next(
-        (node for node in descendants(app) if node.get_accessible_id() == identifier and visible(node)),
-        None,
-    )
+def node_text(node):
+    text = node.get_text_iface()
+    text_value = Atspi.Text.get_text(text, 0, -1) if text else None
+    if text_value is None and not node.get_name():
+        # GTK drops the accessible label of a generic container (macOS reads a
+        # group's label), so read the text its descendants show instead.
+        text_value = descendant_text(node)
+    return text_value
+
+
+def matches_id(node, identifier):
+    """An identifier ending in * matches every identifier with that prefix."""
+    actual = node.get_accessible_id() or ""
+    if identifier.endswith("*"):
+        return actual.startswith(identifier[:-1])
+    return actual == identifier
+
+
+def find_element(app, identifier, contains=None):
+    for node in descendants(app):
+        # A node can go away while the tree is read (a transcript still updating); skip it
+        # rather than abandon the whole search.
+        try:
+            if matches_id(node, identifier) and visible(node) and (
+                    contains is None or contains in (node_text(node) or node.get_name() or "")):
+                return node
+        except GLib.Error:
+            continue
+    return None
 
 
 def capture(pid, output):
@@ -120,11 +179,13 @@ def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("pid", type=int)
     args.add_argument("--id")
+    args.add_argument("--contains", help="Match only an element whose text contains this.")
     operation = args.add_mutually_exclusive_group()
     operation.add_argument("--capture")
     operation.add_argument("--read-visible", action="store_true")
     operation.add_argument("--activate", action="store_true")
     operation.add_argument("--wait-absent", action="store_true")
+    operation.add_argument("--tree", action="store_true", help="Print the element's subtree: roles, ids and states.")
     options = args.parse_args()
     if not options.id and (options.read_visible or options.activate or options.wait_absent):
         args.error("Reading or activating a visible control requires --id.")
@@ -138,8 +199,11 @@ def main():
             if app and options.capture and not options.id and capture(options.pid, options.capture):
                 return
             if app and options.id:
-                node = find_element(app, options.id)
+                node = find_element(app, options.id, options.contains)
                 if options.wait_absent and node is None:
+                    return
+                if node and options.tree:
+                    print_tree(node)
                     return
                 if node and options.capture and capture_element(node, options.pid, options.capture):
                     return
@@ -149,22 +213,22 @@ def main():
                         return
                     raise SystemExit(f"Visible control {options.id} cannot be activated.")
                 if node and not options.capture and not options.activate and not options.wait_absent:
-                    text = node.get_text_iface()
-                    text_value = Atspi.Text.get_text(text, 0, -1) if text else None
-                    if text_value is None and not node.get_name():
-                        # GTK drops the accessible label of a generic container (macOS reads a
-                        # group's label), so read the text its descendants show instead.
-                        text_value = descendant_text(node)
+                    text_value = node_text(node)
                     if options.read_visible:
                         print(text_value if text_value is not None else node.get_name())
                         return
                     print(json.dumps({
+                        "id": node.get_accessible_id(),
                         "name": node.get_name(),
+                        # GTK carries an atom's value in its description (AT-SPI has no value for
+                        # non-range widgets), and its help in the help text.
+                        "value": node.get_description() or None,
+                        "help": node.get_help_text() or None,
                         "text": text_value,
                         "bounds": bounds(node, options.pid),
-                        "enabled": node.get_state_set().contains(Atspi.StateType.SENSITIVE),
+                        "enabled": is_enabled(node),
                         "selected": node.get_state_set().contains(Atspi.StateType.SELECTED),
-                        "checked": node.get_state_set().contains(Atspi.StateType.CHECKED),
+                        "checked": control(node).get_state_set().contains(Atspi.StateType.CHECKED),
                     }))
                     return
         except GLib.Error:

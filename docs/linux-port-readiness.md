@@ -1,6 +1,6 @@
 # Linux port readiness
 
-The Linux port uses the same Swift core as the macOS app and draws its atoms with Playhouse's SwiftCrossUI fork and GTK4. Ubuntu arm64 Docker builds the CLI, daemon, initial desktop board, and atom capture tool. The full desktop and its remaining parity gates are in progress.
+The Linux port uses the same Swift core as the macOS app and draws its atoms with Playhouse's SwiftCrossUI fork and GTK4. Ubuntu arm64 Docker builds the CLI, daemon, desktop app, and atom capture tool. The desktop app runs the same composites as the macOS app (the board, task conversation and chat, settings, Plugin Catalog); there are no Linux-only composites. The remaining parity gates are in progress.
 
 ## Modules
 
@@ -14,7 +14,7 @@ Playhouse (platform app entry point)
                  └─ PlayhouseCore (Playhouse/Core)   Foundation only: models, store, bridge, providers, plugin runtime
 ```
 
-`Playhouse/Package.swift` declares the modules. The macOS Xcode app links all four layers and builds with `SWIFT_PACKAGE_NAME = playhouse`. Linux compiles PlayhouseCore, the SwiftCrossUI-backed PlayhouseUI, and the atoms that have a Linux implementation. Both platforms build the CLI and daemon from the same PlayhouseCore.
+`Playhouse/Package.swift` declares the modules. The macOS Xcode app links all four layers and builds with `SWIFT_PACKAGE_NAME = playhouse`. Linux compiles all four layers: PlayhouseCore, the SwiftCrossUI-backed PlayhouseUI (`UI/Linux`), the atoms that have a Linux implementation, and every composite in PlayhouseViews. Both platforms build the CLI and daemon from the same PlayhouseCore.
 
 | Module | May import | Holds |
 | --- | --- | --- |
@@ -131,6 +131,17 @@ The app installs `MacNativeViews` (`App/NativeViews/MacNativeViews.swift`), whic
 
 `Core/Plugins/Runtime/ScriptEngine.swift` is the protocol `PluginRuntime` uses to run plugin scripts. It can evaluate a script, set globals, call a global function, and define native objects that call back into Swift. macOS uses Apple's JavaScriptCore framework. Linux uses JavaScriptCoreGTK through its C API.
 
+### PlayhouseUI on SwiftCrossUI
+
+`Playhouse/UI/Linux` gives the composites the SwiftUI surface they use, on top of SwiftCrossUI and GTK4, so the same composite source compiles on both platforms:
+
+- `PH…` names for SwiftCrossUI's views and modifiers, and the SwiftUI members SwiftCrossUI lacks (`GTKCompat.swift`, `GTKSwiftUICompat.swift`): view modifiers that read their own state and environment, `@Observable` objects in the environment, `@AppStorage`, accessibility identifiers, labels and values set on the GTK widget, and `.id()`.
+- Layout (`GTKLayout.swift`): `PHLayout` over SwiftCrossUI's layout, geometry readers, preferences, and offsets drawn by a C widget that neither takes space nor takes clicks.
+- Presentation (`GTKPresentation.swift`, `GTKPopover.swift`): alerts and confirmation dialogs as sheets, popovers on a GTK popover, timeline views, and scroll views whose wheel scrolls and adjustments reach `PHScrollSurface`.
+- Drag and drop (`GTKDragDrop.swift`) through GTK drag sources and drop targets.
+
+GTK owns the main loop, so a Foundation `Timer` never fires in the app; repeating work runs as a main-actor task. Linux Foundation also keeps each process's copy of the preferences in memory and never reloads another process's writes, which cfprefsd shares on macOS. The daemon posts `WorkspaceSettings.changeSignal` after any request that changes a preference, the app reloads its copy on that signal (`WorkspaceSettings.followPreferenceWrites`), and `@AppStorage` writes go to disk at once.
+
 ### Icons
 
 `UI/Neutral/PHIcon.swift` names every icon the atoms and composites use as an enum case. `named(_:)` covers plugin-supplied names. Each case has `sfSymbolName` for macOS and `iconThemeName`, a freedesktop icon-theme name a GTK backend can use. Plugins keep passing icon names as strings, and the names are still SF Symbol names.
@@ -145,12 +156,12 @@ The app installs `MacNativeViews` (`App/NativeViews/MacNativeViews.swift`), whic
 
 ## What a Linux port still has to do
 
-- Extend the SwiftCrossUI-backed PlayhouseUI surface from the current board and editor subset. Port the remaining presentation shims and atoms as their shared composites need them. The Linux SwiftPM build lists the atoms and composites it can compile today.
+- Fill the gaps left in the SwiftCrossUI-backed PlayhouseUI surface: `PHScrollViewProxy.scrollTo` does nothing yet, shadows, transitions and z-ordering are ignored, and the GTK app's chrome (the window's app bar) still differs from the macOS toolbar.
+- Make SwiftCrossUI's layout invalidation finer. Views can't be compared, so the fork re-lays out every view below one whose body re-ran. A streamed reply re-runs the task conversation's body for each change and re-lays out the whole transcript, and the window can stall for seconds during a long turn. SwiftUI skips unchanged subtrees by comparing views.
 - Finish the Linux platform services for clipboard, file and URL opening, file choosers, alerts, cursors, and window frames.
-- A Linux `NativeViewFactory`: GTK text views for the composer, transcript and editors, a VTE terminal, and the diff view in WebKitGTK.
+- Finish the Linux `NativeViewFactory` (`LinuxApp/LinuxNativeViews.swift`): the composer, transcript text and editors use GTK text views today; the terminal is a placeholder until a VTE terminal replaces it, and the diff shows plain side-by-side text until a WebKitGTK diff view replaces it.
 - Logging through something other than OSLog (it falls back to standard error).
 - Extend the atom snapshot catalog beyond Divider, Text, and the Stack surfaces. Use the shared manifest for fixtures available from both renderers.
 - Port the remaining named CLI and UI cases. The shared checker reports the registration count and refuses release while cases are missing. Add each installed update workflow to the same registry once its CLI and visible assertions pass.
-- Port scheduled task editing, the Scheduled Tasks page, and recurring templates in the GTK app. The composer's one-time schedule hint, missed runs, and the board's schedule plugin context already run on Linux. The CLI exercises the shared scheduler, and the Linux package supplies its user-session timer, which the daemon rechecks after every schedule change and after deleting or archiving a task.
-- Share the composer's schedule decisions between the Mac and GTK composers, and make the schedule hint one composite once `AtomSegmented` and `AtomPopover` exist on Linux. Today `LinuxComposerSchedulePicker` mirrors the Mac hint's controls and test IDs, and both use `ComposerSchedule` for defaults, validation, and the saved request. Until the GTK composer has mode and model pickers, it schedules in code mode with the default model, and it does not yet run the Mac's repository-root check before scheduling. Linux views reach the GTK popover through `phGtkPopover` until a Linux `AtomPopover` replaces it.
+- Verify scheduled task editing, the Scheduled Tasks page, and recurring templates through visible Linux cases. They are the shared composites, as is the composer's schedule hint. The CLI exercises the shared scheduler, and the Linux package supplies its user-session timer, which the daemon rechecks after every schedule change and after deleting or archiving a task.
 - Send plugin surfaces the app-activation event and section-content preference on Linux; `PluginSurfaceView` does not yet emit them there.

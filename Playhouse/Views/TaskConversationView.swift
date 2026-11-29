@@ -175,6 +175,9 @@ package struct TaskConversationView: PHView {
     @PHState package var composerSchedule: ComposerSchedule?
     /// What the open hint is editing.
     @PHState package var scheduleDraft = ComposerSchedule()
+    /// Whether the schedule hint's date field holds a date it accepts. A field that takes typed
+    /// text (GTK) can hold one it doesn't, such as a time already past; macOS's picker can't.
+    @PHState package var isScheduleDateEntryValid = true
     @PHState package var isSchedulePopoverPresented = false
     @PHState package var isSavingSchedule = false
     @PHFocusState package var isScheduleTitleFocused: Bool
@@ -754,6 +757,7 @@ package struct TaskConversationView: PHView {
             }
             if let kind = presentScheduleOnAppear, !isReadOnly {
                 scheduleDraft = composerSchedule ?? defaultScheduleDraft(kind: kind)
+                isScheduleDateEntryValid = true
                 Task { @MainActor in
                     // Let the composer lay out first, so the hint opens anchored to its button.
                     try? await Task.sleep(for: .milliseconds(300))

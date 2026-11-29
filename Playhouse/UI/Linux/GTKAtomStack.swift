@@ -1,5 +1,6 @@
 #if os(Linux)
 import CGtkPlayhouse
+import Gtk
 import GtkBackend
 import PlayhouseCore
 import SwiftCrossUI
@@ -15,7 +16,29 @@ package struct PHGtkStack<Content: PHView>: PHView {
 
     package var body: some PHView {
         let spacing = props.spacing.flatMap { Int(exactly: $0.rounded()) }
-        switch props.axis {
+        switch props.layout == "form" ? "form" : props.layout == "section" ? "section" : props.axis {
+        case "form":
+            // macOS's grouped Form: its sections scroll inside whatever frame the form is given.
+            SwiftCrossUI.ScrollView {
+                VStack(alignment: .leading, spacing: 18) { content() }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .inspect(.afterUpdate) { scroll in
+                guard let native = scroll as? Gtk.ScrolledWindow else { return }
+                gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
+            }
+        case "section":
+            // A grouped Form section: its title above a rounded, lightly filled group of rows.
+            VStack(alignment: .leading, spacing: 6) {
+                if let title = props.sectionTitle {
+                    Text(title).font(.system(size: 13, weight: .semibold)).padding(.leading, 4)
+                }
+                VStack(alignment: .leading, spacing: 10) { content() }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(GTKAtomAppearance.color("primary").opacity(0.05)))
+            }
         case "h":
             HStack(alignment: alignment.vertical, spacing: spacing) { content() }
         case "z":

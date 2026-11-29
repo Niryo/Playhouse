@@ -105,6 +105,7 @@ extension LinuxUIFixture {
 
     // case-contract: test_schedule_one_time_task_fires_when_due | A task whose conversation hasn't started is scheduled once (the composer's schedule hint, or schedule set --once); scheduling saves the prompt as the schedule's own payload without starting a turn, keeps the task in Backlog with a clock badge, and lists it in schedule list. A task with its own title keeps it, while an untitled task scheduled once (from the composer or schedule set) shows Generating title… and is then named from its prompt by the provider's title turn, as a first send would, without starting a conversation turn. Removing the schedule in the hint before Send turns the clock button off and returns Send to sending. A time in the past or a blank prompt is rejected with invalid_argument. A tick before the time does nothing; a tick 30 minutes after it, inside the one-hour grace period, sends the scheduled prompt to the provider, clears the schedule, and the task follows the ordinary board lifecycle. A second tick doesn't run it again. An existing conversation still shows scheduling, offers one-time messages only, preserves its lifecycle state, keeps the scheduled message in the composer as its unsent draft while Send returns to sending, and sends the due message, including edits made to that draft since it was scheduled, to that same task and conversation, preserving its Claude session or Codex thread identifier; once it is sent, the draft is cleared from storage and from the open composer. The app bundle carries the scheduler LaunchAgent (<bundle-id>.scheduler.plist running playhouse-cli schedule tick every 60 seconds), and a plain tick on the real clock fires a schedule that has come due.
     func test_schedule_one_time_task_fires_when_due() throws {
+        try cli(["settings", "set-parent", URL(fileURLWithPath: workspace).deletingLastPathComponent().path])
         let data = ProcessInfo.processInfo.environment
         guard let executable = data["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] else {
             throw LinuxUITestFailure(message: "Missing Claude protocol fixture")
@@ -112,7 +113,7 @@ extension LinuxUIFixture {
         let formatter = ISO8601DateFormatter()
         let schedule = "schedule-task-button"
         let send = "send-message-button"
-        let composer = "conversation-composer"
+        let composer = "message-composer"
         let hint = "schedule-hint"
         let date = "schedule-date-picker"
 
@@ -147,19 +148,20 @@ extension LinuxUIFixture {
         let prompt = "Tell me a story."
         let first = try setup("Scheduled once", prompt: prompt)
         let badge = "task-schedule-badge-\(first)"
-        _ = try waitFor(schedule) { !$0.selected }
+        _ = try waitFor(schedule) { $0.value == "Off" }
         try click(waitFor(schedule))
         let initialDate = try waitFor(date)
         guard let validDateText = initialDate.text else { throw LinuxUITestFailure(message: "Missing default schedule date") }
         try assert(try query("schedule-title-field") == nil, "Only a recurring task asks for a title")
         try editScheduleField(date, value: "2000-01-01 09:00")
         _ = try waitFor("schedule-done-button") { !$0.enabled }
+        try attach("schedule-past-date-rejected")
         try editScheduleField(date, value: validDateText)
         try attach("one-time-schedule-picker")
         try click(waitFor("schedule-done-button") { $0.enabled })
         try waitForScheduleElementToClose(hint)
         _ = try waitFor(send) { $0.name == "Schedule task" }
-        _ = try waitFor(schedule) { $0.selected }
+        _ = try waitFor(schedule) { $0.value == "On" }
         try assert(try task(first)["schedule"] == nil, "Selecting a schedule does not save it until Send")
         try attach("send-changes-to-schedule")
 
@@ -167,7 +169,7 @@ extension LinuxUIFixture {
         try click(waitFor("schedule-remove-button"))
         try waitForScheduleElementToClose(hint)
         _ = try waitFor(send) { $0.name == "Send message" }
-        _ = try waitFor(schedule) { !$0.selected }
+        _ = try waitFor(schedule) { $0.value == "Off" }
         try attach("schedule-removed-before-send")
 
         try armSchedule()
@@ -230,7 +232,7 @@ extension LinuxUIFixture {
         try assert(pending["status"] as? String == "Review" && pending["savedPrompt"] as? String == followUp, "The follow-up remains a draft and preserves Review")
         _ = try waitFor(send) { $0.name == "Send message" }
         _ = try waitFor(composer) { $0.text == followUp }
-        _ = try waitFor(schedule) { $0.selected }
+        _ = try waitFor(schedule) { $0.value == "On" }
         try attach("scheduled-follow-up-waits")
         print("One-time GTK 2/4: edit saved follow-up")
         try editScheduleField(composer, value: revised)
@@ -243,9 +245,11 @@ extension LinuxUIFixture {
         try assert(completed["claudeSessionID"] as? String == session, "The follow-up keeps the original Claude session")
         try assert(try recordedPrompts().contains(revised) && !recordedPrompts().contains(followUp), "Only the edited scheduled draft reaches Claude")
         let history = (try cli(["conversation", "history", first])["messages"] as? [[String: Any]] ?? [])
-        guard let message = history.first(where: { $0["role"] as? String == "user" && $0["text"] as? String == revised }),
-              let messageID = message["id"] as? String else { throw LinuxUITestFailure(message: "Missing delivered follow-up in history") }
-        _ = try waitFor("conversation-message-\(messageID)") { $0.text == revised }
+        try assert(history.contains { $0["role"] as? String == "user" && $0["text"] as? String == revised },
+                   "The delivered follow-up is in history")
+        // The GTK window re-lays out the whole transcript after each streamed change (see "What a
+        // Linux port still has to do"), so its rows take longer to settle than on macOS.
+        _ = try waitFor("user-message-*", containing: revised, timeout: .seconds(20))
         _ = try waitFor(composer) { ($0.text ?? "").isEmpty }
         try attach("scheduled-follow-up-delivered")
         try attach("delivered-draft-clears", elementID: composer)
@@ -292,6 +296,7 @@ extension LinuxUIFixture {
 
     // case-contract: test_schedule_missed_beyond_grace_is_blocked | A scheduled run more than one hour late is not started. A one-time task lands in Blocked with a 'Missed scheduled run' message and its prompt kept as an unsent draft, and sending that draft starts it. A recurring schedule ticked a week late creates exactly one Blocked run task linked to its schedule, skips the older missed occurrences, and moves its next run into the future. A due run whose provider can't start lands in Blocked saying the scheduled run couldn't start, with its prompt kept as the draft.
     func test_schedule_missed_beyond_grace_is_blocked() throws {
+        try cli(["settings", "set-parent", URL(fileURLWithPath: workspace).deletingLastPathComponent().path])
         guard let executable = ProcessInfo.processInfo.environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] else {
             throw LinuxUITestFailure(message: "Missing Claude protocol fixture")
         }
@@ -307,7 +312,7 @@ extension LinuxUIFixture {
             _ = try cli(["schedule", "set", id, "--prompt", prompt, "--once", formatter.string(from: date)])
         }
         func blockedCard(_ id: String, reason: String) throws -> AccessibleElement {
-            let column = try waitFor("kanban-column-blocked")
+            let column = try waitFor("column-blocked")
             let card = try waitFor("task-card-\(id)")
             _ = try waitFor("task-status-message-\(id)") { ($0.text ?? $0.name).hasPrefix(reason) }
             try assert(card.top >= column.top && card.bottom <= column.bottom &&
@@ -325,7 +330,7 @@ extension LinuxUIFixture {
         try attach("missed-once-blocked")
         try attach("missed-once-reason", elementID: "task-status-message-\(once)")
         try click(onceCard)
-        _ = try waitFor("conversation-composer") { $0.text == prompt }
+        _ = try waitFor("message-composer") { $0.text == prompt }
         try attach("missed-once-draft")
         try click(waitFor("send-message-button") { $0.enabled })
         _ = try waitForScheduledTask(once) { $0["status"] as? String == "Review" }

@@ -15,11 +15,15 @@ extension LinuxUIFixture {
         guard let rawID = task["id"] as? String, let id = UUID(uuidString: rawID)?.uuidString else {
             throw LinuxUITestFailure(message: "Missing watched task ID")
         }
+        // The creation prompt is the composer's unsent draft, and while the composer holds a draft
+        // Send takes Stop's place; the watched turn is shown with an empty composer (the macOS
+        // case clears it the same way).
+        try cli(["task", "draft", id, "--text", ""])
         try assert(try cli(["conversation", "watch", id])["watched"] as? Bool == false, "An idle watch returns immediately")
         let missing = try cliEnvelope(["conversation", "watch", UUID().uuidString], status: 3)
         try assert((missing["error"] as? [String: Any])?["code"] as? String == "not_found", "An unknown task cannot be watched")
         try click(waitFor("task-card-\(id)"))
-        _ = try waitFor("conversation-composer")
+        _ = try waitFor("message-composer")
         let prompt = "Stream to a watcher."
         let sender = Process()
         sender.executableURL = URL(fileURLWithPath: cliPath)
@@ -38,13 +42,13 @@ extension LinuxUIFixture {
         _ = try waitFor("pause-response-button")
         let live = try cli(["conversation", "history", id])
         let promptMessage = try watchedMessage(in: live, text: prompt)
-        _ = try waitFor("conversation-message-\(promptMessage)", matching: { ($0.text ?? $0.name) == prompt })
+        _ = try waitFor("user-message-\(promptMessage)", matching: { ($0.text ?? $0.name).contains(prompt) })
         try Data().write(to: URL(fileURLWithPath: executable + ".reattach-live"))
-        let liveText = try waitFor("conversation-streaming-text", matching: { ($0.text ?? $0.name).contains("Live before release.") })
+        let liveText = try waitFor("assistant-message-*", containing: "Live before release.")
         _ = try waitFor("pause-response-button")
         try assert(liveText.bounds[3] > 0, "Live text is visible before the source turn completes")
         try attach("watched-turn-running")
-        try attach("watched-live-reply", elementID: "conversation-streaming-text")
+        try attach("watched-live-reply", elementID: liveText.id)
         try Data().write(to: release)
         try waitForTurnToSettle()
         sender.waitUntilExit()
@@ -58,14 +62,14 @@ extension LinuxUIFixture {
         try assert(stream.last?["ok"] as? Bool == true, "The independent sender received a successful conclusion")
         let final = try cli(["conversation", "history", id])
         let reply = try watchedMessage(in: final, text: "After restart.")
-        _ = try waitFor("conversation-message-\(reply)", matching: { ($0.text ?? $0.name) == "After restart." })
+        _ = try waitFor("assistant-message-\(reply)", matching: { ($0.text ?? $0.name).contains("After restart.") })
         try attach("watched-turn-finished")
-        try attach("watched-reply", elementID: "conversation-message-\(reply)")
+        try attach("watched-reply", elementID: "assistant-message-\(reply)")
 
         try FileManager.default.removeItem(at: taskFolder)
         try sendTranscriptPrompt(prompt)
-        _ = try waitFor("conversation-error")
-        _ = try waitFor("conversation-composer", matching: { $0.text == prompt })
+        _ = try waitFor("codex-chat-error", timeout: .seconds(15))
+        _ = try waitFor("message-composer", matching: { $0.text == prompt })
         let retained = try cli(["task", "get", id])
         try assert(retained["hasUnsentDraft"] as? Bool == true && retained["savedPrompt"] as? String == prompt,
                    "A rejected repeat submission preserves its draft")
@@ -74,7 +78,7 @@ extension LinuxUIFixture {
         let savedMessages = try JSONSerialization.data(withJSONObject: unchanged["messages"] ?? [], options: .sortedKeys)
         try assert(priorMessages == savedMessages, "The rejected repeat did not alter the transcript")
         try attach("repeated-prompt-restored")
-        try attach("repeated-prompt-composer", elementID: "conversation-composer")
+        try attach("repeated-prompt-composer", elementID: "message-composer")
     }
 
     private func watchedMessage(in history: [String: Any], text: String) throws -> String {

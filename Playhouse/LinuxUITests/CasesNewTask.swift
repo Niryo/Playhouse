@@ -7,7 +7,7 @@ extension LinuxUIFixture {
         try cli(["settings", "set-parent", parent.path])
         try click(waitFor("new-task-button"))
         _ = try waitFor("empty-conversation")
-        _ = try waitFor("conversation-composer")
+        _ = try waitFor("message-composer")
         let windows = try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)])
         try assert(String(decoding: windows, as: UTF8.self).split(separator: "\n").count == 1, "New Task opens one window")
         let title = try waitFor("empty-conversation-repository-title")
@@ -16,7 +16,7 @@ extension LinuxUIFixture {
                    query("workspace-repository-search") == nil, "New Task opens directly with the repository picker closed")
         let prompt = "Standalone draft"
         try command("/usr/bin/xdotool", ["type", "--clearmodifiers", prompt])
-        _ = try waitFor("conversation-composer", matching: { $0.text == prompt })
+        _ = try waitFor("message-composer", matching: { $0.text == prompt })
         _ = try waitFor("send-message-button", matching: { $0.enabled })
 
         let plus = try waitFor("empty-conversation-add-repository-button")
@@ -34,7 +34,7 @@ extension LinuxUIFixture {
         _ = try waitFor("conversation-repository-search")
         try attach("new-task-repository-picker")
         try keys("Escape")
-        let composer = try waitFor("conversation-composer", matching: { $0.text == prompt })
+        let composer = try waitFor("message-composer", matching: { $0.text == prompt })
         try assert(try query("conversation-repository-search") == nil, "Escape closes the repository picker")
 
         let tasks = try cli(["board", "list"])
@@ -107,7 +107,8 @@ extension LinuxUIFixture {
         defer { try? FileManager.default.removeItem(at: lock) }
 
         try click(waitFor("new-task-button"))
-        _ = try waitFor("board-error", matching: { ($0.text ?? $0.name).contains("Couldn't open the task-store-write lock") })
+        _ = try waitFor("alert-title", matching: { ($0.text ?? $0.name) == "Couldn't save changes" })
+        _ = try waitFor("alert-message", matching: { ($0.text ?? $0.name).hasPrefix("Couldn't open the") })
         let tasks = try cli(["board", "list"])
         try assert((tasks["tasks"] as? [Any])?.isEmpty == true, "A failed New Task did not persist a task")
         let diagnostics = try newTaskDiagnostics()
@@ -116,7 +117,7 @@ extension LinuxUIFixture {
         try assert(started?["attemptID"] != nil && started?["attemptID"] as? String == failed?["attemptID"] as? String &&
                    failed?["errorDomain"] != nil && failed?["errorCode"] != nil, "The error reports a correlated attempt, domain, and code")
         try attach("new-task-write-lock-error")
-        try attach("new-task-write-lock-error-detail", elementID: "board-error")
+        try attach("new-task-write-lock-error-detail", elementID: "alert")
     }
 
     private func newTaskDiagnostics() throws -> [[String: Any]] {

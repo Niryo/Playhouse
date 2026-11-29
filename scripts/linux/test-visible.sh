@@ -77,7 +77,7 @@ for case in "${selected[@]}"; do
   for variable in PLAYHOUSE_DATA_DIRECTORY PLAYHOUSE_E2E_DEFAULTS_SUITE \
       PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE \
       PLAYHOUSE_BRIDGE_SERVICE_NAME XDG_RUNTIME_DIR XDG_CONFIG_HOME \
-      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE; do
+      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE PLAYHOUSE_GTK_DUMP; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
   "${as_user[@]}" xvfb-run -a -s '-screen 0 1920x1200x24' dbus-run-session -- bash -euo pipefail -c '

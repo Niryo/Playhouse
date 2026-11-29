@@ -44,7 +44,7 @@ package struct PluginCatalogView: PHView {
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
-            AtomScroll {
+            AtomScroll(common: AtomCommon(testID: "plugin-catalog-scroll")) {
                 PHGroup {
                     switch selection {
                     case .atom(let atom)?:

@@ -86,10 +86,10 @@ package final class PlayhouseBridgeRuntime {
             _ = preferences.synchronize()
             // Nor do the app's copies reload on their own, so a request that changes a preference
             // signals the app to reload them (cfprefsd shares every write on macOS).
-            let preferencesBefore = NSDictionary(dictionary: preferences.dictionaryRepresentation())
+            let preferencesBefore = preferences.dictionaryRepresentation()
             defer {
                 _ = preferences.synchronize()
-                if !preferencesBefore.isEqual(to: preferences.dictionaryRepresentation()) {
+                if !WorkspaceSettings.samePreferences(preferencesBefore, preferences.dictionaryRepresentation()) {
                     WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
                 }
             }

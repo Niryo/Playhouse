@@ -23,7 +23,8 @@ package struct PHGtkSwitch: PHView {
         ))
         .inspect(.afterUpdate) { widget in
             guard let control = switchDescendant(in: widget.widgetPointer) else { return }
-            playhouse_gtk_accessibility(control, common.testID, common.label, common.hint ?? common.help)
+            let fields = gtkAccessibleTexts(common)
+            playhouse_gtk_accessibility(control, common.testID, common.label, fields.description, fields.help)
             gtk_widget_set_cursor_from_name(control, props.disabled == true ? nil : "pointer")
             gtk_widget_set_tooltip_text(control, common.help)
         }

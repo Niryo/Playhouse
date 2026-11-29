@@ -729,7 +729,13 @@ package final class LinuxWorkspaceFileWatch {
         retry.schedule(deadline: .now() + .seconds(3), repeating: .seconds(3), leeway: .milliseconds(300))
         retry.setEventHandler {
             guard tree.coverageIncomplete else { return }
+            let watched = tree.watchedPaths
             tree.rebuild()
+            // A folder that came back (the watched set changed) may hold changes, and a folder
+            // that exists but can't be watched (the inotify limit, no permission) is polled here.
+            // A folder that is still missing changed nothing: reporting it would rescan every
+            // 3 seconds for as long as it stays missing.
+            guard tree.watchedPaths != watched || tree.hasUnwatchableFolder else { return }
             DispatchQueue.main.async(execute: handler)
         }
         queue.async {
@@ -753,6 +759,9 @@ package final class LinuxWorkspaceFileWatch {
         let roots: [URL]
         private var paths: [Int32: URL] = [:]
         private(set) var coverageIncomplete = false
+        /// A folder that exists could not be watched, so only polling sees its changes.
+        private(set) var hasUnwatchableFolder = false
+        var watchedPaths: Set<URL> { Set(paths.values) }
 
         init(fd: Int32, roots: [URL]) {
             self.fd = fd
@@ -763,6 +772,7 @@ package final class LinuxWorkspaceFileWatch {
             for descriptor in paths.keys { inotify_rm_watch(fd, descriptor) }
             paths.removeAll()
             coverageIncomplete = false
+            hasUnwatchableFolder = false
             for root in roots { addTree(root) }
         }
 
@@ -813,6 +823,7 @@ package final class LinuxWorkspaceFileWatch {
             let descriptor = inotify_add_watch(fd, path.path, flags)
             guard descriptor >= 0 else {
                 coverageIncomplete = true
+                if errno != ENOENT && errno != ENOTDIR { hasUnwatchableFolder = true }
                 return false
             }
             paths[descriptor] = path

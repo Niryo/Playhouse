@@ -152,8 +152,13 @@ extension SwiftCrossUI.View {
         self
     }
 
+    /// The value text, and the description too: AT-SPI shows a value only on a range widget
+    /// (see `gtkAccessibleTexts`).
     public func accessibilityValue(_ value: String) -> some SwiftCrossUI.View {
-        inspect(.afterUpdate) { widget in playhouse_gtk_set_accessible_value(widget.widgetPointer, value) }
+        inspect(.afterUpdate) { widget in
+            playhouse_gtk_set_accessible_value(widget.widgetPointer, value)
+            playhouse_gtk_set_accessible_description(widget.widgetPointer, value)
+        }
     }
 
     public func accessibilityHint(_ hint: String) -> some SwiftCrossUI.View {

@@ -641,6 +641,9 @@ extension PlayhouseUITests {
             "task", "create", "--title", "Watched turn", "--prompt", "Fixture task description.", "--root", taskFolder.path, "--provider", "claude",
         ])["result"] as? [String: Any])
         let taskID = try XCTUnwrap(task["id"] as? String)
+        // The creation prompt is the composer's unsent draft, and while the composer holds a draft
+        // Send takes Stop's place; the watched turn is shown with an empty composer.
+        _ = try runCLI(["task", "draft", taskID, "--text", ""])
         let idle = try runCLI(["conversation", "watch", taskID])
         XCTAssertEqual((idle["result"] as? [String: Any])?["watched"] as? Bool, false, "A watch on a task with no turn ends at once.")
         let missing = try runCLI(["conversation", "watch", UUID().uuidString], expectedStatus: 3)

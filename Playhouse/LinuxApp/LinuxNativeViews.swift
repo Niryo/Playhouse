@@ -237,6 +237,13 @@ private struct LinuxChatEditor: GtkWidgetRepresentable {
     func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
         context.coordinator.update(editor, width: Int(gtk_widget_get_width(widget.widgetPointer)))
     }
+
+    /// As wide as offered, so the text wraps at the composer's width rather than the scrolled
+    /// window's tiny natural width, and as tall as the text the coordinator measured.
+    func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 200
+        return ViewSize(width, Double(max(editor.height, 28)))
+    }
 }
 
 @MainActor
@@ -384,6 +391,13 @@ private struct LinuxPlainTextEditor: GtkWidgetRepresentable {
 
     func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
         context.coordinator.update(editor)
+    }
+
+    /// Fills the space offered, as macOS's text editor does; the scrolled window's own natural
+    /// size is a few characters wide.
+    func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
+        func finite(_ value: Double?, _ fallback: Double) -> Double { value.flatMap { $0.isFinite ? $0 : nil } ?? fallback }
+        return ViewSize(finite(proposal.width, 400), finite(proposal.height, 160))
     }
 }
 

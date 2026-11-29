@@ -590,7 +590,10 @@ package struct AtomDatePicker: PHView {
         }
     }
 
-    package init(props: DatePickerProps, common: AtomCommon = AtomCommon(), onChange: @escaping (Double) -> Void) {
+    /// `onValidityChange` is for a field that takes typed text (GTK's); this picker only ever
+    /// holds a date it accepts, so it never calls it.
+    package init(props: DatePickerProps, common: AtomCommon = AtomCommon(),
+                 onValidityChange: @escaping (Bool) -> Void = { _ in }, onChange: @escaping (Double) -> Void) {
         self.props = props
         self.common = common
         self.onChange = onChange

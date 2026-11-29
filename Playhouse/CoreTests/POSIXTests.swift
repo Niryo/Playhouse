@@ -136,5 +136,41 @@ final class POSIXTests: XCTestCase {
         try Data("updated".utf8).write(to: file, options: .atomic)
         await fulfillment(of: [updated], timeout: 3)
     }
+
+    /// A root that stays missing is reported once, when it goes, and not again on every retry:
+    /// each report makes the window rescan the task's folders.
+    @MainActor
+    func testWorkspaceWatcherStaysQuietWhileARootIsMissing() async throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = parent.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let registered = expectation(description: "Initial root registered")
+        let removed = expectation(description: "Root removed")
+        let recreated = expectation(description: "Root came back")
+        for signal in [registered, removed, recreated] { signal.assertForOverFulfill = false }
+        var reportsWhileMissing = 0
+        var hasSettled = false
+        let watcher = WorkspaceChangeWatcher(paths: [root.path]) {
+            if FileManager.default.fileExists(atPath: root.path) {
+                if hasSettled { recreated.fulfill() } else { registered.fulfill() }
+            } else {
+                removed.fulfill()
+                if hasSettled { reportsWhileMissing += 1 }
+            }
+        }
+        watcher.start()
+        defer { watcher.stop() }
+        await fulfillment(of: [registered], timeout: 3)
+        try FileManager.default.removeItem(at: root)
+        await fulfillment(of: [removed], timeout: 3)
+        try await Task.sleep(for: .seconds(1))
+        hasSettled = true
+        // Two retry periods with the root still missing.
+        try await Task.sleep(for: .seconds(7))
+        XCTAssertEqual(reportsWhileMissing, 0, "A root that stays missing is not reported on every retry")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        await fulfillment(of: [recreated], timeout: 5)
+    }
     #endif
 }

@@ -6,7 +6,11 @@ struct LinuxUITestFailure: LocalizedError {
 }
 
 struct AccessibleElement: Decodable, Equatable {
+    let id: String?
     let name: String
+    /// The atom's accessibility value (macOS's AXValue).
+    let value: String?
+    let help: String?
     let text: String?
     let bounds: [Int]
     let enabled: Bool
@@ -115,20 +119,23 @@ final class LinuxUIFixture {
         return uuid.uuidString
     }
 
-    func query(_ id: String) throws -> AccessibleElement? {
+    /// The visible element with accessibility identifier `id` (a trailing `*` matches a prefix),
+    /// optionally only one whose text contains `containing`.
+    func query(_ id: String, containing: String? = nil) throws -> AccessibleElement? {
         let data = try command("/usr/bin/python3", [
             "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id,
-        ])
+        ] + (containing.map { ["--contains", $0] } ?? []))
         return try JSONDecoder().decode(AccessibleElement?.self, from: data)
     }
 
-    func waitFor(_ id: String, matching predicate: (AccessibleElement) -> Bool = { _ in true }) throws -> AccessibleElement {
-        let deadline = ContinuousClock.now + .seconds(10)
+    func waitFor(_ id: String, containing: String? = nil, timeout: Duration = .seconds(10),
+                 matching predicate: (AccessibleElement) -> Bool = { _ in true }) throws -> AccessibleElement {
+        let deadline = ContinuousClock.now + timeout
         var previous: AccessibleElement?
         var confirming = false
         while true {
             guard app.isRunning else { throw LinuxUITestFailure(message: "Playhouse closed while waiting for \(id)") }
-            let current = try query(id)
+            let current = try query(id, containing: containing)
             if let current, current == previous, current.bounds.count == 4,
                current.bounds[2] > 0, current.bounds[3] > 0, predicate(current) {
                 return current
@@ -144,6 +151,11 @@ final class LinuxUIFixture {
             Thread.sleep(forTimeInterval: 0.05)
         }
         try? attach("failure-window")
+        if previous != nil, let tree = try? command("/usr/bin/python3", [
+            "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id, "--tree",
+        ]) {
+            print("Accessibility tree of \(id):\n" + String(decoding: tree, as: UTF8.self))
+        }
         throw LinuxUITestFailure(message: "No visible accessible element matches \(id); last observed: \(String(describing: previous))")
     }
 

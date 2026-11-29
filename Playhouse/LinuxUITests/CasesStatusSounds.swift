@@ -32,15 +32,18 @@ extension LinuxUIFixture {
 
     private func waitForSounds(_ value: Bool) throws -> AccessibleElement {
         let deadline = ContinuousClock.now + .seconds(8)
+        var toggle: AccessibleElement?
+        var persisted: Bool?
         repeat {
-            if let toggle = try query("status-sounds-toggle"),
-               toggle.enabled, toggle.checked == value,
-               try cli(["settings", "get"])["statusSounds"] as? Bool == value {
+            toggle = try query("status-sounds-toggle")
+            persisted = try cli(["settings", "get"])["statusSounds"] as? Bool
+            if let toggle, toggle.enabled, toggle.checked == value, persisted == value {
                 return toggle
             }
             Thread.sleep(forTimeInterval: 0.1)
         } while ContinuousClock.now < deadline
-        throw LinuxUITestFailure(message: "The GTK switch and persisted settings did not both become \(value)")
+        try? attach("failure-window")
+        throw LinuxUITestFailure(message: "The GTK switch and persisted settings did not both become \(value): switch \(String(describing: toggle)), persisted \(String(describing: persisted))")
     }
 
     private func toggleSounds(_ value: Bool) throws {

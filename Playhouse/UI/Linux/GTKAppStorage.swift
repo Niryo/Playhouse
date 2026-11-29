@@ -1,6 +1,7 @@
 #if os(Linux)
 import Foundation
 import Observation
+import PlayhouseCore
 import SwiftCrossUI
 
 /// SwiftUI's `@AppStorage` over a `UserDefaults` store, the one the daemon and CLI read too
@@ -21,8 +22,6 @@ public struct PHAppStorage<Value> {
         }
         nonmutating set {
             write(store, key, newValue)
-            // Written through at once: the daemon reloads the file, not this process's copy.
-            _ = store.synchronize()
             PHDefaultsVersions.shared.bump(key, in: store)
         }
     }
@@ -35,7 +34,7 @@ public struct PHAppStorage<Value> {
                  read: @escaping (UserDefaults, String) -> Value?, write: @escaping (UserDefaults, String, Value) -> Void) {
         self.key = key
         self.defaultValue = defaultValue
-        self.store = store ?? .standard
+        self.store = store ?? WorkspaceSettings.applicationPreferences
         self.read = read
         self.write = write
         PHDefaultsVersions.shared.startObservingStores()

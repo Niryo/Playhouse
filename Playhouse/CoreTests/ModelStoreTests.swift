@@ -66,6 +66,25 @@ final class ModelStoreTests: XCTestCase {
         XCTAssertThrowsError(try window.taskModel(pending.id))
     }
 
+    func testAPromptGivenAtCreationIsTheComposersDraft() async throws {
+        try await checkAPromptGivenAtCreationIsTheComposersDraft()
+    }
+
+    /// `task create --prompt` saves the prompt unsent, and another context (the window, the
+    /// daemon) reads it back from the store as the composer's draft.
+    @MainActor
+    private func checkAPromptGivenAtCreationIsTheComposersDraft() async throws {
+        let creator = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let reader = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let created = try await creator.create(title: "Described", repositories: [], contextFolders: [], provider: .claude,
+                                               prompt: "Fixture task description.")
+        XCTAssertEqual(created.savedPrompt, "Fixture task description.")
+        XCTAssertTrue(created.hasUnsentDraft)
+        let stored = try reader.taskModel(created.id)
+        XCTAssertEqual(stored.savedPrompt, "Fixture task description.")
+        XCTAssertTrue(stored.hasUnsentDraft)
+    }
+
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: directory)
     }

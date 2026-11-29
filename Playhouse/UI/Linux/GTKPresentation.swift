@@ -20,7 +20,7 @@ extension SwiftCrossUI.Button where Label == TupleView1<SwiftCrossUI.Text> {
     }
 }
 
-extension SwiftCrossUI.Button {
+extension SwiftCrossUI.Button where Label: SwiftCrossUI.View {
     @MainActor
     public init(role: PHButtonRole?, action: @escaping @MainActor @Sendable () -> Void, @SwiftCrossUI.ViewBuilder label: @escaping @MainActor @Sendable () -> Label) {
         self.init(action: action, label: label)
@@ -128,7 +128,9 @@ private struct PHAlertDialog<Actions: SwiftCrossUI.View, Message: SwiftCrossUI.V
     var body: some SwiftCrossUI.View {
         SwiftCrossUI.VStack(alignment: .leading, spacing: 12) {
             SwiftCrossUI.Text(title).font(.system(size: 15, weight: .bold))
-            message()
+                .accessibilityIdentifier("alert-title")
+            SwiftCrossUI.VStack(alignment: .leading, spacing: 4) { message() }
+                .accessibilityIdentifier("alert-message")
             SwiftCrossUI.HStack(spacing: 8) {
                 SwiftCrossUI.Spacer()
                 actions()
@@ -147,6 +149,8 @@ private struct PHAlertDialog<Actions: SwiftCrossUI.View, Message: SwiftCrossUI.V
         }
         .padding(20)
         .frame(minWidth: 320)
+        // macOS reports an alert as a sheet labeled "alert".
+        .accessibilityIdentifier("alert")
     }
 }
 
@@ -337,6 +341,10 @@ public struct PHTabView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
         SwiftCrossUI.ScrollView {
             SwiftCrossUI.VStack(alignment: .leading, spacing: 24) { content }
                 .padding(20)
+        }
+        .inspect(.afterUpdate) { scroll in
+            guard let native = scroll as? Gtk.ScrolledWindow else { return }
+            gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
         }
     }
 }

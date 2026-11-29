@@ -31,7 +31,9 @@ package enum WorkspaceSettings {
 
     /// Linux Foundation keeps this process's copy of the preferences in memory and, unlike
     /// cfprefsd on macOS, never reloads what another Playhouse process wrote. On the daemon's
-    /// signal this reloads them and tells defaults observers. Keep the returned signal alive.
+    /// signal this reloads its changes and tells defaults observers (the preferences store
+    /// writes this process's own changes through, see `WriteThroughDefaults`). Keep the
+    /// returned signal alive.
     package static func followPreferenceWrites(storeURL: URL) -> StoreChangeSignal {
         let signal = changeSignal(storeURL: storeURL)
         signal.observe {
@@ -40,6 +42,37 @@ package enum WorkspaceSettings {
             NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: preferences)
         }
         return signal
+    }
+
+    /// Preferences that go to disk as each is set. Linux Foundation otherwise keeps a write in
+    /// this process until something synchronizes, and the daemon, which reads the file, would
+    /// not see a setting the window just changed. `synchronize` merges by key, so it keeps
+    /// what another process wrote to other keys.
+    private final class WriteThroughDefaults: UserDefaults {
+        override func set(_ value: Any?, forKey defaultName: String) {
+            super.set(value, forKey: defaultName)
+            _ = synchronize()
+        }
+
+        override func removeObject(forKey defaultName: String) {
+            super.removeObject(forKey: defaultName)
+            _ = synchronize()
+        }
+    }
+
+    /// Whether two preference snapshots hold the same values. Linux Foundation's `NSDictionary`
+    /// compares the Swift values it boxes by identity, so it never finds two snapshots equal.
+    package static func samePreferences(_ lhs: Any, _ rhs: Any) -> Bool {
+        switch (lhs, rhs) {
+        case let (lhs as [String: Any], rhs as [String: Any]):
+            return lhs.count == rhs.count && lhs.allSatisfy { key, value in rhs[key].map { samePreferences(value, $0) } ?? false }
+        case let (lhs as [Any], rhs as [Any]):
+            return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { samePreferences($0, $1) }
+        case let (lhs as AnyHashable, rhs as AnyHashable):
+            return lhs == rhs
+        default:
+            return false
+        }
     }
     #endif
 
@@ -75,13 +108,28 @@ package enum WorkspaceSettings {
 
     package static var preferencesStore: UserDefaults {
         #if DEBUG
-        if let suiteName = PlayhouseProcessEnvironment.current["PLAYHOUSE_E2E_DEFAULTS_SUITE"],
-           let suite = UserDefaults(suiteName: suiteName) {
-            return suite
+        if let suiteName = PlayhouseProcessEnvironment.current["PLAYHOUSE_E2E_DEFAULTS_SUITE"] {
+            #if os(Linux)
+            if let suite = WriteThroughDefaults(suiteName: suiteName) { return suite }
+            #else
+            if let suite = UserDefaults(suiteName: suiteName) { return suite }
+            #endif
         }
         #endif
-        return .standard
+        return applicationPreferences
     }
+
+    /// The app's own preferences domain, which `@AppStorage` uses when it names no store.
+    #if os(Linux)
+    /// Linux Foundation names `.standard` after the process, which would give the app and the
+    /// daemon separate files. Both use the suite the daemon opens, the app's identifier, which
+    /// is what `.standard` is in the macOS app.
+    package static let applicationPreferences: UserDefaults = WriteThroughDefaults(
+        suiteName: Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String ?? "com.playhouse.app"
+    ) ?? .standard
+    #else
+    package static var applicationPreferences: UserDefaults { .standard }
+    #endif
 
     /// Where a provider runs for a task with no repository or folder: the repository root
     /// that repository suggestions come from, so an agent's searches stay among the user's

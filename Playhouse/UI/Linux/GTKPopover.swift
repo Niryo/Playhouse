@@ -87,8 +87,13 @@ private struct GtkPopoverModifier<Anchor: PHView, Content: PHView>: PHView {
             children.popover = popover
             children.content = graph
         }
+        // The content was just built from the anchor's new inputs, so it is a new view: give it a
+        // new version, or the content node would keep its cached layout and never show it.
+        let parentVersion = LayoutContext.parentVersion
+        LayoutContext.parentVersion = LayoutContext.newVersion()
         _ = children.content?.computeLayout(with: content, proposedSize: .unspecified, environment: environment)
         _ = children.content?.commit()
+        LayoutContext.parentVersion = parentVersion
         if opens, let native = children.popover {
             gtk_popover_popup(UnsafeMutableRawPointer(native.widgetPointer).assumingMemoryBound(to: GtkPopover.self))
         }

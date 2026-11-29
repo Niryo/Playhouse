@@ -1,7 +1,9 @@
 #include <gtk/gtk.h>
 
+/// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
+/// only on range widgets, so a caller passes another control's value as its description.
 static inline void playhouse_gtk_accessibility(void *widget, const char *identifier,
-                                              const char *label, const char *description) {
+                                              const char *label, const char *description, const char *help) {
     GtkBuildable *buildable = GTK_BUILDABLE(widget);
     GtkBuildableIface *builder = GTK_BUILDABLE_GET_IFACE(buildable);
     // GtkWidget exposes its buildable ID as its AT-SPI accessible identifier.
@@ -16,6 +18,10 @@ static inline void playhouse_gtk_accessibility(void *widget, const char *identif
         gtk_accessible_update_property(accessible, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, description, -1);
     else
         gtk_accessible_reset_property(accessible, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION);
+    if (help)
+        gtk_accessible_update_property(accessible, GTK_ACCESSIBLE_PROPERTY_HELP_TEXT, help, -1);
+    else
+        gtk_accessible_reset_property(accessible, GTK_ACCESSIBLE_PROPERTY_HELP_TEXT);
 }
 
 static inline void playhouse_gtk_accessibility_selection(GtkWidget *widget, int selected) {
