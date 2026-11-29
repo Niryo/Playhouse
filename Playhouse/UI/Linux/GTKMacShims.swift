@@ -150,6 +150,7 @@ public final class PHScrollSurface {
     private var frameTick: (() -> Void)?
     private var signalHandlers: [gulong] = []
     private var adjustment: UnsafeMutablePointer<GtkAdjustment>?
+    private var scrollWatch: OpaquePointer?
 
     fileprivate init(scrolledWindow: UnsafeMutablePointer<GtkWidget>) {
         self.scrolledWindow = scrolledWindow
@@ -165,6 +166,10 @@ public final class PHScrollSurface {
                 MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().onLayoutChange?() }
             },
         ]
+        // AppKit's convention: a positive delta scrolls up.
+        scrollWatch = playhouse_add_scroll_watch(scrolledWindow, box) { context, dy in
+            MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().onScrollWheel?(-dy) }
+        }
     }
 
     public func invalidate() {
@@ -174,6 +179,10 @@ public final class PHScrollSurface {
         }
         signalHandlers = []
         adjustment = nil
+        if let scrollWatch {
+            gtk_widget_remove_controller(scrolledWindow, scrollWatch)
+            self.scrollWatch = nil
+        }
     }
 
     deinit {

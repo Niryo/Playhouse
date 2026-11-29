@@ -114,6 +114,33 @@ static inline gulong playhouse_connect_adjustment(GtkAdjustment *adjustment, con
                                  (GClosureNotify)g_free, 0);
 }
 
+typedef void (*playhouse_scroll_fn)(void *context, double dy);
+
+typedef struct {
+    void *context;
+    playhouse_scroll_fn callback;
+} PlayhouseScrollHandler;
+
+static gboolean playhouse_scroll_trampoline(GtkEventControllerScroll *controller, double dx, double dy, gpointer data) {
+    PlayhouseScrollHandler *handler = data;
+    handler->callback(handler->context, dy);
+    return FALSE;
+}
+
+/// Reports each vertical wheel scroll over `widget` (negative `dy` scrolls up), including one
+/// that can't move it because its content already fits. It watches in the capture phase and
+/// lets the event through, so the widget still scrolls. Remove it with gtk_widget_remove_controller.
+static inline GtkEventController *playhouse_add_scroll_watch(GtkWidget *widget, void *context, playhouse_scroll_fn callback) {
+    GtkEventController *controller = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    PlayhouseScrollHandler *handler = g_new0(PlayhouseScrollHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    g_signal_connect_data(controller, "scroll", G_CALLBACK(playhouse_scroll_trampoline), handler, (GClosureNotify)g_free, 0);
+    gtk_widget_add_controller(widget, controller);
+    return controller;
+}
+
 typedef char *(*playhouse_drag_prepare_fn)(void *context);
 typedef void (*playhouse_drop_motion_fn)(void *context);
 typedef gboolean (*playhouse_drop_fn)(void *context, const char *value);
@@ -520,6 +547,17 @@ static inline void playhouse_dump_windows(const char *path) {
         GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
         fprintf(out, "FRAMECLOCK %p frame=%lld\n", (void *)clock, clock ? (long long)gdk_frame_clock_get_frame_counter(clock) : -1LL);
         playhouse_dump_widget(window, 0, out);
+        const char *pick = getenv("PLAYHOUSE_GTK_PICK");
+        double pickX = 0, pickY = 0;
+        if (pick && sscanf(pick, "%lf,%lf", &pickX, &pickY) == 2) {
+            GtkWidget *picked = gtk_widget_pick(window, pickX, pickY, GTK_PICK_DEFAULT);
+            fprintf(out, "PICK %.0f,%.0f:", pickX, pickY);
+            for (GtkWidget *w = picked; w; w = gtk_widget_get_parent(w)) {
+                const char *id = gtk_buildable_get_buildable_id(GTK_BUILDABLE(w));
+                fprintf(out, " %s(%s)%s%s", G_OBJECT_TYPE_NAME(w), gtk_widget_get_name(w), id ? "#" : "", id ? id : "");
+            }
+            fprintf(out, "\n");
+        }
         g_object_unref(window);
     }
     fclose(out);
@@ -553,7 +591,13 @@ static void playhouse_offset_box_dispose(GObject *object) {
     G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)))->dispose(object);
 }
 
+static gboolean playhouse_offset_box_contains(GtkWidget *widget, double x, double y) {
+    return FALSE;
+}
+
 static void playhouse_offset_box_class_init(gpointer klass, gpointer data) {
+    // Only its child takes clicks, as with SwiftCrossUI's containers.
+    GTK_WIDGET_CLASS(klass)->contains = playhouse_offset_box_contains;
     GTK_WIDGET_CLASS(klass)->measure = playhouse_offset_box_measure;
     GTK_WIDGET_CLASS(klass)->size_allocate = playhouse_offset_box_allocate;
     G_OBJECT_CLASS(klass)->dispose = playhouse_offset_box_dispose;

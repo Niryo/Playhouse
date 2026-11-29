@@ -21,6 +21,8 @@ public struct PHAppStorage<Value> {
         }
         nonmutating set {
             write(store, key, newValue)
+            // Written through at once: the daemon reloads the file, not this process's copy.
+            _ = store.synchronize()
             PHDefaultsVersions.shared.bump(key, in: store)
         }
     }

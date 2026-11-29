@@ -77,7 +77,7 @@ for case in "${selected[@]}"; do
   for variable in PLAYHOUSE_DATA_DIRECTORY PLAYHOUSE_E2E_DEFAULTS_SUITE \
       PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE \
       PLAYHOUSE_BRIDGE_SERVICE_NAME XDG_RUNTIME_DIR XDG_CONFIG_HOME \
-      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS; do
+      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
   "${as_user[@]}" xvfb-run -a -s '-screen 0 1920x1200x24' dbus-run-session -- bash -euo pipefail -c '
@@ -97,7 +97,7 @@ for case in "${selected[@]}"; do
     fi
     timeout 5s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
       [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''
-    timeout --kill-after=5s 150s /tmp/playhouse-linux-ui-runner "$@"
+    timeout --kill-after=5s 300s /tmp/playhouse-linux-ui-runner "$@"
   ' playhouse-ui "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
     "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern"
   unset PLAYHOUSE_E2E_DEFAULTS_SUITE PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE

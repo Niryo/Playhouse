@@ -157,6 +157,24 @@ final class LinuxUIFixture {
                         (firstWord ? ["click", "--repeat", "2", "--delay", "80", "1"] : ["click", String(button)]))
     }
 
+    /// Scrolls the wheel up over `anchor` until an element `id` shows, as a reader scrolling a
+    /// transcript up to its earlier turns renders them.
+    func scrollUp(over anchor: AccessibleElement, until id: String) throws -> AccessibleElement {
+        let bounds = anchor.bounds
+        guard bounds.count == 4, bounds[2] > 0, bounds[3] > 0 else {
+            throw LinuxUITestFailure(message: "Invalid screen bounds for \(anchor.name): \(anchor.bounds)")
+        }
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(bounds[0] + bounds[2] / 2), String(bounds[1] + bounds[3] / 2)])
+        for _ in 0..<20 {
+            if let found = try query(id), found.bounds.count == 4, found.bounds[2] > 0, found.bounds[3] > 0 {
+                return try waitFor(id)
+            }
+            _ = try command("/usr/bin/xdotool", ["click", "4"])
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return try waitFor(id)
+    }
+
     func keys(_ keys: String...) throws {
         _ = try command("/usr/bin/xdotool", ["key", "--clearmodifiers"] + keys)
     }

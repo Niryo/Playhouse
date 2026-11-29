@@ -84,19 +84,18 @@ package final class PlayhouseBridgeRuntime {
             // Linux Foundation caches preference suites in this process. Refresh
             // values written by other Playhouse processes before using the suite.
             _ = preferences.synchronize()
-            defer { _ = preferences.synchronize() }
-            #endif
-            let taskManager = BoardTaskManager(modelContext: context, worktreeRoot: worktreeRoot, preferences: preferences)
-            let settings = WorkspaceSettingsManager(defaults: preferences)
-            #if os(Linux)
-            let pluginsRevision = request.command.hasPrefix("plugin.") ? settings.pluginsRevision : nil
+            // Nor do the app's copies reload on their own, so a request that changes a preference
+            // signals the app to reload them (cfprefsd shares every write on macOS).
+            let preferencesBefore = NSDictionary(dictionary: preferences.dictionaryRepresentation())
             defer {
-                if let pluginsRevision, pluginsRevision != settings.pluginsRevision {
-                    _ = preferences.synchronize()
+                _ = preferences.synchronize()
+                if !preferencesBefore.isEqual(to: preferences.dictionaryRepresentation()) {
                     WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
                 }
             }
             #endif
+            let taskManager = BoardTaskManager(modelContext: context, worktreeRoot: worktreeRoot, preferences: preferences)
+            let settings = WorkspaceSettingsManager(defaults: preferences)
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)
             try await workspaces.reconcileDeferredRepositoryRemovals()
             try taskManager.importLegacyPullRequestModes(into: settings)
@@ -519,11 +518,6 @@ package final class PlayhouseBridgeRuntime {
                  "settings.set-parent", "settings.clear-parent", "settings.set-last-repositories",
                  "settings.prompts", "settings.set-prompt", "settings.reset-prompt":
                 result = try settingsOperation(request, manager: settings)
-                #if os(Linux)
-                if request.command == "settings.set-status-sounds" {
-                    WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
-                }
-                #endif
             case "usage.get":
                 result = try Self.value(await AgentUsageService.report(
                     clients: conversationClients(), refresh: request.arguments["refresh"]?.bool == true

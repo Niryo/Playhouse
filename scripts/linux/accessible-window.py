@@ -27,6 +27,21 @@ def descendants(root):
             continue
 
 
+def descendant_text(root):
+    parts = []
+    for node in descendants(root):
+        if node is root:
+            continue
+        try:
+            text = node.get_text_iface()
+            value = Atspi.Text.get_text(text, 0, -1) if text else None
+        except GLib.Error:
+            value = None
+        if value:
+            parts.append(value)
+    return " ".join(parts) if parts else None
+
+
 def application(pid):
     desktop = Atspi.get_desktop(0)
     for index in range(desktop.get_child_count()):
@@ -136,6 +151,10 @@ def main():
                 if node and not options.capture and not options.activate and not options.wait_absent:
                     text = node.get_text_iface()
                     text_value = Atspi.Text.get_text(text, 0, -1) if text else None
+                    if text_value is None and not node.get_name():
+                        # GTK drops the accessible label of a generic container (macOS reads a
+                        # group's label), so read the text its descendants show instead.
+                        text_value = descendant_text(node)
                     if options.read_visible:
                         print(text_value if text_value is not None else node.get_name())
                         return

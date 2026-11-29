@@ -43,7 +43,13 @@ struct PlayhouseLinuxApp: App {
         } catch {
             fatalError("Couldn't open the Playhouse task store: \(error.localizedDescription)")
         }
+        // Settings and the provider model lists the daemon saves reach this window's views.
+        if Self.preferenceWrites == nil {
+            Self.preferenceWrites = WorkspaceSettings.followPreferenceWrites(storeURL: container.storeURL)
+        }
     }
+
+    nonisolated(unsafe) private static var preferenceWrites: StoreChangeSignal?
 
     var body: some Scene {
         WindowGroup(windowTitle) {
@@ -110,12 +116,17 @@ private struct LinuxMainWindow: PHView {
     @PHEnvironment(TaskCPUUsageModel.self) private var cpuUsageModel
     @PHState private var lifecycleError: String?
     @PHState private var isLifecycleReady = false
+    @PHState private var page: LinuxAppPage?
 
     var body: some PHView {
         AtomStack(props: StackProps(spacing: 0, align: "leading"), common: AtomCommon(fillWidth: true, fillHeight: true)) {
             LinuxUpdateStatusBar(updates: updates)
             if isLifecycleReady {
+                LinuxAppBar(page: page, open: { page = $0 })
                 KanbanBoardView()
+                    .atomPage(PageProps(isPresented: page != nil), common: AtomCommon(testID: "linux-app-page")) {
+                        if let page { LinuxAppPageView(page: page, close: { self.page = nil }) }
+                    }
             } else if let lifecycleError {
                 AtomText(props: TextProps(text: "Couldn't prepare Playhouse: \(lifecycleError)", color: "red", wrap: true),
                          common: AtomCommon(padding: 24))
@@ -138,6 +149,64 @@ private struct LinuxMainWindow: PHView {
                 isLifecycleReady = true
             } catch {
                 lifecycleError = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// What the app bar opens over the board: macOS shows these in their own windows from the menu bar.
+private enum LinuxAppPage: Equatable {
+    case settings
+    case pluginCatalog
+}
+
+/// The GNOME window's app bar: Settings and the Plugins menu, which macOS keeps in its menu bar.
+private struct LinuxAppBar: PHView {
+    let page: LinuxAppPage?
+    let open: (LinuxAppPage) -> Void
+
+    var body: some PHView {
+        AtomStack(props: StackProps(axis: "h", spacing: 8, fill: "window"), common: AtomCommon(fillWidth: true, paddingX: 16, paddingY: 4)) {
+            AtomSpacer()
+            AtomMenu(
+                props: MenuProps(text: "Plugins", items: [[
+                    .init(id: "catalog", title: "Plugin Catalog", testID: "open-plugin-catalog"),
+                ]]),
+                common: AtomCommon(testID: "plugins-menu", label: "Plugins"),
+                onMenu: { if $0 == "catalog" { open(.pluginCatalog) } }
+            )
+            AtomButton(
+                props: ButtonProps(style: "borderless", shortcut: "cmd+,"),
+                common: AtomCommon(testID: "open-workspace-settings", label: "Settings", help: "Open Settings"),
+                action: { open(.settings) }
+            ) {
+                AtomLabel(props: LabelProps(text: "Settings", icon: PHIcon.gearshape.name, size: 12))
+            }
+        }
+    }
+}
+
+/// Settings or the Plugin Catalog, with a button back to the board.
+private struct LinuxAppPageView: PHView {
+    let page: LinuxAppPage
+    let close: () -> Void
+
+    var body: some PHView {
+        AtomStack(props: StackProps(spacing: 0, align: "leading", fill: "window"), common: AtomCommon(fillWidth: true, fillHeight: true, frameAlign: "topLeading")) {
+            AtomStack(props: StackProps(axis: "h", spacing: 8), common: AtomCommon(fillWidth: true, paddingX: 16, paddingY: 8)) {
+                AtomButton(
+                    props: ButtonProps(style: "borderless", shortcut: "cancel"),
+                    common: AtomCommon(testID: page == .settings ? "close-workspace-settings" : "close-plugin-catalog", label: "Back", help: "Back to the board"),
+                    action: close
+                ) {
+                    AtomIcon(props: IconProps(name: PHIcon.chevronBackward.name, size: 13, weight: "semibold"))
+                }
+                AtomText(props: TextProps(text: page == .settings ? "Settings" : "Plugin Catalog", size: 13, weight: "bold"))
+                AtomSpacer()
+            }
+            switch page {
+            case .settings: WorkspaceSettingsView()
+            case .pluginCatalog: PluginCatalogView()
             }
         }
     }

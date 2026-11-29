@@ -28,6 +28,19 @@ package enum WorkspaceSettings {
     package static func changeSignal(storeURL: URL) -> StoreChangeSignal {
         StoreChangeSignal(storeURL: storeURL.deletingLastPathComponent().appendingPathComponent("WorkspaceSettings"))
     }
+
+    /// Linux Foundation keeps this process's copy of the preferences in memory and, unlike
+    /// cfprefsd on macOS, never reloads what another Playhouse process wrote. On the daemon's
+    /// signal this reloads them and tells defaults observers. Keep the returned signal alive.
+    package static func followPreferenceWrites(storeURL: URL) -> StoreChangeSignal {
+        let signal = changeSignal(storeURL: storeURL)
+        signal.observe {
+            let preferences = preferencesStore
+            _ = preferences.synchronize()
+            NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: preferences)
+        }
+        return signal
+    }
     #endif
 
     package static let statusSoundsEnabledKey = "statusSoundsEnabled"
