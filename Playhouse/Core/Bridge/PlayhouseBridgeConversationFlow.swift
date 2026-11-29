@@ -55,14 +55,9 @@ extension PlayhouseBridgeRuntime {
             )
             return .object(["accepted": .boolean(true), "queued": .boolean(true)])
         case "conversation.answer_async":
-            let taskID = try request.requiredUUID("taskID")
-            let itemID = try request.requiredString("itemID")
-            let history = try await conversations.history(taskID: taskID)
-            guard let question = history.messages.first(where: { $0.id == itemID && $0.asyncQuestions != nil }) else {
-                throw BridgeCommandError(code: "not_found", message: "That question is not in this conversation.")
-            }
             let answer = try await conversations.answerAsyncQuestion(
-                taskID: taskID, question: question, answers: request.arguments["answers"]?.strings ?? [],
+                taskID: request.requiredUUID("taskID"), itemID: request.requiredString("itemID"),
+                answers: request.arguments["answers"]?.strings ?? [],
                 historyMessageLimit: try request.optionalHistoryLimit()
             )
             var answered: [String: BridgeValue] = ["text": .string(answer.text), "queued": .boolean(answer.queued)]
