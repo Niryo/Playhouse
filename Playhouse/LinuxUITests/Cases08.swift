@@ -844,7 +844,8 @@ extension LinuxUIFixture {
         let visibleBottom = anchor.top - 60 + 420
         var target = try waitFor(id, timeout: .seconds(10))
         _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(anchor.midX), String(anchor.midY)])
-        for _ in 0..<30 where target.bottom > visibleBottom - 4 {
+        for _ in 0..<30 {
+            guard target.bottom > visibleBottom - 4 else { break }
             _ = try command("/usr/bin/xdotool", ["click", "5"])
             Thread.sleep(forTimeInterval: 0.15)
             target = try waitFor(id)

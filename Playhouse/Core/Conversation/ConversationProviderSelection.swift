@@ -357,11 +357,8 @@ extension ConversationManager {
         if history.pendingUserInputRequest != nil {
             throw Self.switchBlocked("Answer the pending structured question before switching providers.")
         }
-        let answered = Set(history.answeredAsyncQuestionIDs)
-        if history.messages.contains(where: { $0.asyncQuestions != nil && !answered.contains($0.id) }),
-           task.status == .waitingResponse {
-            throw Self.switchBlocked("Answer the pending question before switching providers.")
-        }
+        // An unanswered async question doesn't hold the switch: its turn has ended, and an
+        // answer given later goes to the new provider (see `answerAsyncQuestion`).
         return history
     }
 

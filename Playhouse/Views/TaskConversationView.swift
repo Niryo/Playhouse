@@ -157,7 +157,7 @@ package struct TaskConversationView: PHView {
     /// The task's saved context mode, read on appear and set by the composer's toggle.
     @PHState package var conversationContextMode: ConversationContextMode = .full
     @PHState package var isEnteringGoal = false
-    @PHState package var activeGoal: CodexThreadGoal?
+    @PHState package var activeGoal: ThreadGoal?
     @PHState package var goalAchievementTimelineEntries: [GoalAchievementTimelineEntry] = []
     @PHState package var currentGoalGenerationID: String?
     @PHState package var currentGoalObjective: String?
@@ -323,6 +323,9 @@ package struct TaskConversationView: PHView {
     /// while the provider winds the turn down (or finishes launching it, only to stop it), so
     /// until that turn is really over its activity doesn't bring the Stop button back.
     @PHState package var isPausingResponse = false
+    /// This window paused or cleared a Claude goal while its own send ran the goal's turn, so
+    /// that send ends stopped on purpose: no error and nothing to continue.
+    @PHState package var isStoppingTurnForGoal = false
     @PHState package var confirmsStoppingBackgroundWork = false
     @PHState package var backgroundStopConfirmationID: String?
     @PHState package var interruptsInFlight = 0
@@ -670,15 +673,15 @@ package struct TaskConversationView: PHView {
     }
 
     package var goalGenerationDefaultsKey: String {
-        CodexGoalGenerationStore.generationIDKey(taskID: task.id)
+        GoalGenerationStore.generationIDKey(taskID: task.id)
     }
 
     package var goalGenerationObjectiveDefaultsKey: String {
-        CodexGoalGenerationStore.objectiveKey(taskID: task.id)
+        GoalGenerationStore.objectiveKey(taskID: task.id)
     }
 
     package var goalGenerationTimeBaselineDefaultsKey: String {
-        CodexGoalGenerationStore.timeBaselineKey(taskID: task.id)
+        GoalGenerationStore.timeBaselineKey(taskID: task.id)
     }
 
     /// The first part of `body`'s modifier chain, split off so the type checker handles each part in time.
@@ -996,25 +999,27 @@ package struct TaskConversationView: PHView {
         .onChange(of: conversationRuntime.snapshot.goal.turnCompletedRevision) { _, _ in
             guard let threadID = task.codexThreadID, conversationRuntime.isObservingGoal(threadID: threadID) else { return }
             let completedTurnID = conversationRuntime.snapshot.goal.turnCompletedTurnID
-            Task { @MainActor in
-                activeGoal = try? await conversationManager.goal(taskID: task.id)
-                goalStatusUpdatedAt = .now
-                await refreshGoalConversation()
-                guard let activeGoal, activeGoal.status == "complete" else { return }
-                reconcileGoalGeneration(with: activeGoal)
-                guard let generationID = currentGoalGenerationID,
-                      !goalAchievementTimelineEntries.contains(where: { $0.id == generationID }) else { return }
-                let completionMessage = completedTurnID.flatMap { turnID in
-                    conversationMessages.last(where: { $0.turnID == turnID })
-                } ?? conversationMessages.last
-                let anchorID = completionMessage?.id ?? GoalAchievementTimelineEntry.beforeFirstMessageID
-                goalAchievementTimelineEntries.append(GoalAchievementTimelineEntry(
-                    id: generationID,
-                    summary: goalAchievementSummary(activeGoal),
-                    afterMessageID: anchorID
-                ))
-                persistGoalAchievementTimeline()
+            Task { @MainActor in await refreshGoalAfterTurn(completedTurnID: completedTurnID) }
+        }
+        .onChange(of: [providerTurnIsActive, isResponding]) { _, states in
+            // A Claude goal works only inside a turn, whoever sent it (this window, the CLI or a
+            // schedule), so its state and any achievement are read when a turn starts and ends.
+            // The runtime state is read untracked, so this window's own send ending counts too;
+            // recording an achievement twice is a no-op.
+            guard provider == .claude, !isReadOnly else { return }
+            if states.contains(true) {
+                Task { @MainActor in
+                    // A goal turn another caller sent shows as soon as the session records its command.
+                    // Until then the session still reads as before (none, or the last goal met), so
+                    // only an active goal replaces what the window shows.
+                    if let goal = try? await conversationManager.goal(taskID: task.id), goal.status == "active" { activeGoal = goal }
+                    goalStatusUpdatedAt = .now
+                }
+                return
             }
+            // The turn's messages carry their turn only once history is reread, so the achievement
+            // follows the newest message then.
+            Task { @MainActor in await refreshGoalAfterTurn(completedTurnID: nil, skipsWithoutGoal: true) }
         }
         .task(id: WorkspaceWatchKey(roots: task.workspaceRootPaths, isWatched: !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty)) {
             // Only a sidebar plugin reads the folders, so with none (Changes disabled) nothing watches them.

@@ -98,6 +98,35 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
     }
 }
 
+extension Array where Element == ConversationMessage {
+    /// Async questions the user has moved past: a message of their own follows them. The agent
+    /// asked without waiting and made its own call, so an answer now would arrive out of
+    /// context. Messages Playhouse sent on its own, such as its outcome nudges, don't count, and
+    /// neither does the reply to another question in `answeredIDs` (answered, or with its answer
+    /// queued): answering one of several open questions leaves the others open.
+    package func supersededAsyncQuestionIDs(answeredIDs: Set<String>) -> Set<String> {
+        let answerReplies = filter { answeredIDs.contains($0.id) }.compactMap(\.asyncQuestions)
+        var superseded: Set<String> = []
+        var userSpokeLater = false
+        for message in reversed() {
+            if message.role == .user {
+                if !message.isPlayhouseSent, !answerReplies.contains(where: { Self.isReply(message.text, to: $0) }) {
+                    userSpokeLater = true
+                }
+            } else if userSpokeLater, message.asyncQuestions != nil {
+                superseded.insert(message.id)
+            }
+        }
+        return superseded
+    }
+
+    /// Whether `text` is the reply `answerAsyncQuestion` sends: each question's title, then its answer.
+    private static func isReply(_ text: String, to questions: [ConversationAsyncQuestion]) -> Bool {
+        guard let first = questions.first, text.hasPrefix("\(first.title): ") else { return false }
+        return questions.allSatisfy { text.contains("\($0.title): ") }
+    }
+}
+
 package struct ConversationAsyncQuestion: Codable, Equatable {
     package let title: String
     package let options: [String]?

@@ -45,8 +45,9 @@ extension ConversationProvider {
         }
     }
 
-    /// Goals are a Codex app-server feature with no Claude Code equivalent.
-    package var supportsGoals: Bool { self == .codex }
+    /// Codex goals run on its app-server (`thread/goal/*`) and Claude goals through Claude
+    /// Code's own `/goal` command (see `ClaudeGoal`); OpenCode has no goals.
+    package var supportsGoals: Bool { self != .opencode }
 
     /// Whether the provider's turns run in a long-lived server it shares between conversations
     /// (Codex's app-server, OpenCode's `opencode serve`) rather than a process of their own

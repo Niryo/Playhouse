@@ -52,7 +52,8 @@ extension CodexAppServerClient {
         wasLastTurnInterrupted = true
         interruptedThreadIDs.insert(threadID)
         if contextlessTurnIDs.removeValue(forKey: threadID) != nil {
-            contextlessTurnEntries.removeValue(forKey: threadID)
+            let entries = contextlessTurnEntries.removeValue(forKey: threadID) ?? []
+            contextlessTurnRecorders[threadID]?(turnID, entries)
             Self.processActiveThreadIDs.remove(threadID)
             ConversationSteerMailbox.clearActiveTurn(threadID: threadID)
             isTurnActive = !contextlessTurnIDs.isEmpty || turnContexts.values.contains { $0.turnID != nil }
@@ -69,14 +70,14 @@ extension CodexAppServerClient {
         return true
     }
 
-    package func getGoal(threadID: String, workspace: ConversationWorkspaceContext) async throws -> CodexThreadGoal? {
+    package func getGoal(threadID: String, workspace: ConversationWorkspaceContext) async throws -> ThreadGoal? {
         try await resumeThreadIfNeeded(id: threadID, workspace: workspace, reusingLoadedThread: true)
         let response = try await request(method: "thread/goal/get", params: ["threadId": threadID])
         guard let value = response["goal"] as? [String: Any] else { return nil }
         return Self.decodeGoal(value)
     }
 
-    package func setGoal(threadID: String, objective: String? = nil, status: String? = nil, workspace: ConversationWorkspaceContext, observeRuntime: Bool = false) async throws -> CodexThreadGoal? {
+    package func setGoal(threadID: String, objective: String? = nil, status: String? = nil, workspace: ConversationWorkspaceContext, observeRuntime: Bool = false) async throws -> ThreadGoal? {
         let startRevision = goalTurnStartRevision
         // Only a window's own Goal set follows the turns Codex starts for it; a CLI set on the
         // same app-server just sets the Goal.
@@ -196,11 +197,11 @@ extension CodexAppServerClient {
         conversationOperationsInFlight = max(0, conversationOperationsInFlight - 1)
     }
 
-    package static func decodeGoal(_ value: [String: Any]) -> CodexThreadGoal? {
+    package static func decodeGoal(_ value: [String: Any]) -> ThreadGoal? {
         guard let threadID = value["threadId"] as? String,
               let objective = value["objective"] as? String,
               let status = value["status"] as? String else { return nil }
-        return CodexThreadGoal(threadID: threadID, objective: objective, status: status,
+        return ThreadGoal(threadID: threadID, objective: objective, status: status,
             tokenBudget: value["tokenBudget"] as? Int, tokensUsed: value["tokensUsed"] as? Int,
             timeUsedSeconds: value["timeUsedSeconds"] as? Double)
     }

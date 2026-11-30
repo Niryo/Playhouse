@@ -28,8 +28,9 @@ package final class BoardTaskManager {
         let task = try conversationSubject(taskID)
         // A task In Progress without a conversation is starting its first message: the follow-up
         // is saved without a conversation ID and belongs to whichever conversation the task gets.
-        // The saved status is what both the app and the daemon can see.
-        guard let threadID = task.activeConversationID ?? (task.status == .inProgress ? "" : nil) else {
+        // The saved status is what both the app and the daemon can see. An answer to an async
+        // question asked before a provider switch likewise starts the new provider's conversation.
+        guard let threadID = task.activeConversationID ?? (task.status == .inProgress || asyncQuestionItemID != nil ? "" : nil) else {
             throw BridgeCommandError(code: "invalid_transition", message: "A follow-up can only be queued after this conversation has a \(task.conversationProvider.displayName) conversation.")
         }
         let item = QueuedConversationMessage(

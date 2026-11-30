@@ -239,3 +239,158 @@ class BridgeTestCases30:
             *main_texts,
         ])
         self.assertEqual(self.parallel_bubbles(environment), [])
+
+    # case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends the objective's /goal command again and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
+    def test_claude_goal_runs_native_goal_command(self):
+        environment = self.install_claude_fixture("claude-fixture-goal")
+        environment["CLAUDE_CONFIG_DIR"] = str(self.data_directory / "claude-config")
+        executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
+        fixture_history = Path(executable + ".history")
+        hold = Path(executable + ".goal-hold")
+        working = Path(executable + ".goal-working")
+
+        def fixture_turns():
+            return json.loads(fixture_history.read_text(encoding="utf-8"))["turns"] if fixture_history.exists() else []
+
+        def goal_commands():
+            return [turn["goalCommand"] for turn in fixture_turns() if "goalCommand" in turn]
+
+        def goal(task_id, *arguments, expected_status=0):
+            response = self.call_cli("conversation", "goal", task_id, *arguments,
+                                     extra_environment=environment, expected_status=expected_status)[0]
+            return self.assert_success(response) if expected_status == 0 else response
+
+        def start_held_goal(task_id, objective):
+            working.unlink(missing_ok=True)
+            hold.touch()
+            command = ("conversation", "goal", task_id, "set", "--text", objective)
+            process = self.start_cli(*command, extra_environment=environment)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not working.exists():
+                time.sleep(0.02)
+            self.assertTrue(working.exists(), f"The goal turn for {objective!r} should be working.")
+            return process, command
+
+        task = self.create_task("Untitled task", provider="claude")
+        task_id = task["id"]
+        self.assertEqual(
+            self.assert_success(self.call_cli("conversation", "provider", task_id, extra_environment=environment)[0]),
+            {"provider": "claude", "supportsGoals": True}, "Claude tasks support goals.",
+        )
+        self.assertIsNone(goal(task_id, "get"), "A Claude task with no session has no goal.")
+        self.assert_failure(goal(task_id, "set", "--text", "   ", expected_status=2), "invalid_argument")
+        self.assertIn("no paused goal", goal(task_id, "resume", expected_status=1)["error"]["message"])
+        self.assertIn("no active goal", goal(task_id, "pause", expected_status=1)["error"]["message"])
+        self.assertEqual(goal_commands(), [], "Rejected goal changes reach no Claude turn.")
+
+        # Setting a goal runs Claude Code's own /goal command as the turn and returns when it ends.
+        objective = "Write done.txt containing ok"
+        met = goal(task_id, "set", "--text", objective)
+        session_id = self.assert_success(self.call_cli("task", "get", task_id)[0])["claudeSessionID"]
+        self.assertEqual(
+            {key: met.get(key) for key in ("threadId", "objective", "status", "tokensUsed", "timeUsedSeconds")},
+            {"threadId": session_id, "objective": objective, "status": "complete", "tokensUsed": 1234, "timeUsedSeconds": 4},
+            "The met goal carries the check's duration and tokens.",
+        )
+        goal_turn = next(turn for turn in fixture_turns() if turn.get("goalCommand") == objective)
+        self.assertEqual(goal_turn["userText"], f"/goal {objective}", "The prompt is exactly the /goal command.")
+        title_turns = [turn for turn in fixture_turns() if turn.get("userText", "").startswith("Write a concise task title")]
+        self.assertTrue(title_turns and objective in title_turns[-1]["userText"], "The title is generated from the objective.")
+        self.assertNotIn("/goal", title_turns[-1]["userText"], "The title request leaves out the command.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["title"], "Generated Claude title")
+        messages = self.assert_success(self.call_cli("conversation", "history", task_id)[0])["messages"]
+        self.assertIn(f"/goal {objective}", [message["text"] for message in messages if message["role"] == "user"])
+        self.assertIn(f"The goal is met: {objective}", [message["text"] for message in messages if message["role"] == "assistant"])
+        self.assertEqual(goal(task_id, "get"), met, "The met goal reads as complete across fresh reads.")
+
+        # Pausing stops the running goal turn and clears the goal in the session.
+        second = "Keep the build green"
+        process, command = start_held_goal(task_id, second)
+        try:
+            active = goal(task_id, "get")
+            self.assertEqual((active["objective"], active["status"]), (second, "active"))
+            paused = goal(task_id, "pause")
+            self.assertEqual((paused["objective"], paused["status"]), (second, "paused"))
+        finally:
+            hold.unlink(missing_ok=True)
+        self.assert_success(self.finish_cli(process, command)[0])
+        self.assertEqual(goal_commands()[-2:], [second, "clear"], "Pausing sends /goal clear after the stopped goal turn.")
+        self.assertTrue(next(turn for turn in fixture_turns() if turn.get("goalCommand") == second)["interrupted"])
+        self.assertEqual(goal(task_id, "get")["status"], "paused", "The paused goal persists across fresh reads.")
+        self.assertIn("no active goal", goal(task_id, "pause", expected_status=1)["error"]["message"])
+
+        # Resuming sends the objective's /goal command again.
+        resumed = goal(task_id, "resume")
+        self.assertEqual((resumed["objective"], resumed["status"]), (second, "complete"))
+        self.assertEqual(goal_commands()[-1], second)
+        self.assertEqual(goal(task_id, "get")["status"], "complete")
+
+        # Clearing an active goal stops its turn and clears it in the session.
+        third = "Document the release"
+        process, command = start_held_goal(task_id, third)
+        try:
+            self.assertIsNone(goal(task_id, "clear"))
+        finally:
+            hold.unlink(missing_ok=True)
+        self.assert_success(self.finish_cli(process, command)[0])
+        self.assertEqual(goal_commands()[-2:], [third, "clear"])
+        self.assertIsNone(goal(task_id, "get"), "A cleared goal reads as none.")
+
+        # Clearing a paused goal needs nothing from Claude Code.
+        fourth = "Tidy the changelog"
+        process, command = start_held_goal(task_id, fourth)
+        try:
+            self.assertEqual(goal(task_id, "pause")["status"], "paused")
+        finally:
+            hold.unlink(missing_ok=True)
+        self.assert_success(self.finish_cli(process, command)[0])
+        sent = len(goal_commands())
+        self.assertIsNone(goal(task_id, "clear"))
+        self.assertEqual(len(goal_commands()), sent, "Clearing a paused goal sends no command.")
+        self.assertIsNone(goal(task_id, "get"))
+
+        # A goal set in a fresh session carries the turn's context in its launch instructions,
+        # since Claude Code runs /goal only from the very start of the prompt.
+        seeded = self.create_task("Seeded goal task", provider="claude")
+        self.assert_success(self.call_cli("conversation", "context-mode", seeded["id"], "set", "optimized")[0])
+        self.assert_success(self.call_cli("conversation", "send", seeded["id"], "--message", "Survey the repository.",
+                                          extra_environment=environment)[0])
+        survey_session = self.assert_success(self.call_cli("task", "get", seeded["id"])[0])["claudeSessionID"]
+        seeded_goal = goal(seeded["id"], "set", "--text", "Summarize the survey")
+        self.assertEqual(seeded_goal["status"], "complete")
+        self.assertNotEqual(seeded_goal["threadId"], survey_session, "The optimized follow-up starts a fresh session.")
+        seeded_turn = next(turn for turn in fixture_turns() if turn.get("goalCommand") == "Summarize the survey")
+        self.assertEqual(seeded_turn["userText"], "/goal Summarize the survey", "No context goes ahead of the command.")
+        instructions = seeded_turn["arguments"][seeded_turn["arguments"].index("--append-system-prompt") + 1]
+        self.assertIn("<playhouse-handoff-context>", instructions)
+        self.assertIn("Survey the repository.", instructions, "The seed reaches Claude in its launch instructions.")
+
+        # Clearing a met goal makes it read as none, and an over-long goal is rejected.
+        self.assertIsNone(goal(seeded["id"], "clear"))
+        self.assertIsNone(goal(seeded["id"], "get"), "A cleared met goal reads as none.")
+        self.assert_failure(goal(seeded["id"], "set", "--text", "x" * 4001, expected_status=2), "invalid_argument")
+
+        # While a goal is active, an optimized follow-up keeps the goal's session.
+        process, command = start_held_goal(seeded["id"], "Hold the survey goal")
+        try:
+            held_session = self.assert_success(self.call_cli("task", "get", seeded["id"])[0])["claudeSessionID"]
+            self.assert_success(self.call_cli("conversation", "stop", seeded["id"], extra_environment=environment)[0])
+        finally:
+            hold.unlink(missing_ok=True)
+        stopped = self.assert_success(self.finish_cli(process, command)[0])
+        self.assertEqual((stopped["objective"], stopped["status"]), ("Hold the survey goal", "active"), "Stop leaves the goal set.")
+        self.assert_success(self.call_cli("conversation", "send", seeded["id"], "--message", "Status update?",
+                                          extra_environment=environment)[0])
+        follow_up = [turn for turn in fixture_turns() if turn.get("userText", "").endswith("Status update?")][-1]
+        self.assertEqual((follow_up["sessionID"], follow_up["resumed"]), (held_session, True), "The goal's session is kept.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", seeded["id"])[0])["claudeSessionID"], held_session)
+        self.assertIsNone(goal(seeded["id"], "clear"))
+
+        # A goal whose resumed session is missing gets the recovered conversation in its launch instructions.
+        self.assert_success(self.call_cli("conversation", "context-mode", seeded["id"], "set", "full")[0])
+        Path(executable + ".missing-resume").write_text("Playhouse test owns this missing-session trigger.\n", encoding="utf-8")
+        self.assertEqual(goal(seeded["id"], "set", "--text", "Recheck the survey")["status"], "complete")
+        recovered = next(turn for turn in fixture_turns() if turn.get("goalCommand") == "Recheck the survey")
+        self.assertEqual(recovered["userText"], "/goal Recheck the survey", "No recovered context goes ahead of the command.")
+        recovered_instructions = recovered["arguments"][recovered["arguments"].index("--append-system-prompt") + 1]
+        self.assertIn("Survey the repository.", recovered_instructions, "The recovered conversation reaches Claude in its launch instructions.")

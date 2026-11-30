@@ -483,20 +483,19 @@ package final class ConversationManager {
 
 
 
-    // MARK: - Goals (Codex only)
+    // MARK: - Goals
 
-    package func goal(taskID: UUID, objective: String? = nil, action: String = "get", observeRuntime: Bool = false) async throws -> CodexThreadGoal? {
+    package func goal(taskID: UUID, objective: String? = nil, action: String = "get", observeRuntime: Bool = false) async throws -> ThreadGoal? {
         var task = try tasks.conversationSubject(taskID)
         guard ["get", "set", "pause", "resume", "clear"].contains(action) else {
             throw BridgeCommandError(code: "invalid_argument", message: "Goal action must be get, set, pause, resume, or clear.")
         }
         guard task.conversationProvider.supportsGoals else {
             guard action == "get" else {
-                throw BridgeCommandError(code: "invalid_transition", message: "Goals are available only in Codex conversations. Switch this task to Codex to use a Goal.")
+                throw BridgeCommandError(code: "invalid_transition", message: "Goals are available only in Codex and Claude conversations. Switch this task to Codex or Claude to use a Goal.")
             }
             return nil
         }
-        let client = clients.codex
         guard action == "get" || task.status != .done else {
             throw PlayhouseManagerError.invalidTransition("Done tasks are closed. Create a new task to change its goal.")
         }
@@ -507,6 +506,10 @@ package final class ConversationManager {
                 throw BridgeCommandError(code: "invalid_argument", message: "Goal text must contain 1 to 4,000 characters.")
             }
         }
+        if task.conversationProvider == .claude {
+            return try await claudeGoal(taskID: taskID, objective: objective, action: action)
+        }
+        let client = clients.codex
         if task.codexThreadID == nil {
             guard action == "set" else { return nil }
             let roots = task.workspaceRootPaths.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -535,7 +538,7 @@ package final class ConversationManager {
         guard let threadID = task.codexThreadID else { return nil }
         // Any goal call can load the thread, which then needs the skill bridge.
         let workspace = try launchWorkspace(for: task, roots: Self.historyRoots(task).map { URL(fileURLWithPath: $0, isDirectory: true) })
-        // The turns a goal runs on its own are recorded in the local transcript as they finish.
+        // The recorder saves progress and final items from turns the Goal runs on its own.
         if action == "set" || action == "resume" { recordCodexContextlessTurns(taskID: taskID, threadID: threadID) }
         switch action {
         case "get": return try await client.getGoal(threadID: threadID, workspace: workspace)
@@ -566,7 +569,7 @@ package final class ConversationManager {
             }
             let goal = try await client.setGoal(threadID: threadID, objective: normalizedObjective, status: "active", workspace: workspace, observeRuntime: observeRuntime)
             if let goal, let normalizedObjective {
-                CodexGoalGenerationStore.recordSet(taskID: taskID, objective: normalizedObjective, previousGoal: previousGoal, goal: goal, defaults: preferences)
+                GoalGenerationStore.recordSet(taskID: taskID, objective: normalizedObjective, previousGoal: previousGoal, goal: goal, defaults: preferences)
             }
             _ = try await tasks.setLifecycleStatus(taskID, to: .inProgress)
             return goal
@@ -575,10 +578,122 @@ package final class ConversationManager {
         case "clear":
             let previousGoal = try await client.getGoal(threadID: threadID, workspace: workspace)
             try await client.clearGoal(threadID: threadID, workspace: workspace)
-            CodexGoalGenerationStore.recordClear(taskID: taskID, goal: previousGoal, defaults: preferences)
+            GoalGenerationStore.recordClear(taskID: taskID, goal: previousGoal, defaults: preferences)
             return nil
         default: throw BridgeCommandError(code: "invalid_argument", message: "Goal action must be get, set, pause, resume, or clear.")
         }
+    }
+
+    /// A Claude task's goal, which Claude Code's own `/goal` command keeps in the session (see
+    /// `ClaudeGoal`). Setting or resuming one sends the goal's command as a turn, exactly as the
+    /// composer does, and returns once that turn ends: with the goal met, or still active
+    /// when the turn was stopped. Pausing and clearing stop a goal turn that is running and clear
+    /// the goal in the session, so a follow-up doesn't pursue it.
+    private func claudeGoal(taskID: UUID, objective: String?, action: String) async throws -> ThreadGoal? {
+        let paused = pausedClaudeGoal(taskID: taskID)
+        let current = sessionClaudeGoal(taskID: taskID)
+        switch action {
+        case "get":
+            return paused ?? current
+        case "set", "resume":
+            let value = action == "set" ? objective?.trimmingCharacters(in: .whitespacesAndNewlines) : paused?.objective
+            guard let value else {
+                throw BridgeCommandError(code: "invalid_transition", message: "This task has no paused goal to resume.")
+            }
+            var turnStarted = false
+            do {
+                _ = try await send(taskID: taskID, text: ClaudeGoal.command(objective: value), onTurnStarting: { turnStarted = true })
+            } catch {
+                // This goal's own turn, stopped by a pause, a clear or Stop, has done what was asked
+                // of it: the goal reads as that left it. Any other failure is the caller's to see.
+                guard turnStarted, let sessionID = try? tasks.conversationSubject(taskID).claudeSessionID,
+                      clients.claude.wasLastTurnInterrupted(threadID: sessionID) else { throw error }
+                return pausedClaudeGoal(taskID: taskID) ?? sessionClaudeGoal(taskID: taskID)
+            }
+            return sessionClaudeGoal(taskID: taskID)
+        case "pause":
+            guard paused == nil, let current, current.status == "active" else {
+                throw BridgeCommandError(code: "invalid_transition", message: "This task has no active goal to pause.")
+            }
+            try await stopClaudeGoalTurn(taskID: taskID)
+            // Saved before the session's goal is cleared, so a read in between still finds it,
+            // with the time worked on it up to the stopped turn's last entry.
+            let stopped = sessionClaudeGoal(taskID: taskID) ?? current
+            let pausedGoal = ThreadGoal(
+                threadID: current.threadID, objective: current.objective, status: "paused", tokenBudget: nil,
+                tokensUsed: nil, timeUsedSeconds: stopped.timeUsedSeconds
+            )
+            ClaudeGoalPauseStore.save(taskID: taskID, goal: pausedGoal, defaults: tasks.preferences)
+            do {
+                try await clearClaudeGoalInSession(taskID: taskID)
+            } catch {
+                ClaudeGoalPauseStore.remove(taskID: taskID, defaults: tasks.preferences)
+                throw error
+            }
+            return pausedGoal
+        default:
+            if let paused {
+                ClaudeGoalPauseStore.remove(taskID: taskID, defaults: tasks.preferences)
+                GoalGenerationStore.recordClear(taskID: taskID, goal: paused, defaults: tasks.preferences)
+            } else if let current, current.status == "active" {
+                try await stopClaudeGoalTurn(taskID: taskID)
+                try await clearClaudeGoalInSession(taskID: taskID)
+                GoalGenerationStore.recordClear(taskID: taskID, goal: current, defaults: tasks.preferences)
+            } else if let current {
+                ClaudeGoalPauseStore.saveCleared(current, taskID: taskID, defaults: tasks.preferences)
+                GoalGenerationStore.recordClear(taskID: taskID, goal: current, defaults: tasks.preferences)
+            }
+            return nil
+        }
+    }
+
+    private func pausedClaudeGoal(taskID: UUID) -> ThreadGoal? {
+        guard let sessionID = try? tasks.conversationSubject(taskID).claudeSessionID else { return nil }
+        return ClaudeGoalPauseStore.paused(taskID: taskID, sessionID: sessionID, defaults: tasks.preferences)
+    }
+
+    private func sessionClaudeGoal(taskID: UUID) -> ThreadGoal? {
+        guard let sessionID = try? tasks.conversationSubject(taskID).claudeSessionID,
+              let goal = ClaudeGoal.read(sessionID: sessionID, configDirectory: clients.claude.configDirectory),
+              !ClaudeGoalPauseStore.isCleared(goal, taskID: taskID, defaults: tasks.preferences) else { return nil }
+        return goal
+    }
+
+    /// Stops the goal's turn, if one is running, as the Stop button does.
+    private func stopClaudeGoalTurn(taskID: UUID) async throws {
+        guard let sessionID = try tasks.conversationSubject(taskID).claudeSessionID else { return }
+        if clients.claude.isTurnActive(threadID: sessionID) || ConversationTurnLaunch.isLaunching(taskID) {
+            _ = try await interrupt(taskID: taskID)
+        }
+    }
+
+    /// Clears the goal in the session with Claude Code's `/goal clear`, which needs no model
+    /// call, once a stopped goal turn has let go of the session.
+    private func clearClaudeGoalInSession(taskID: UUID) async throws {
+        let task = try tasks.conversationSubject(taskID)
+        guard let sessionID = task.claudeSessionID else { return }
+        let roots = Self.historyRoots(task).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        try await clients.claude.runGoalCommand(
+            ClaudeGoal.clearCommand,
+            threadID: sessionID,
+            modelID: try modelID(taskID: taskID) ?? ConversationProvider.claude.defaultModelID,
+            effort: ConversationEffort(rawValue: task.conversationEffort) ?? .medium,
+            workspace: try launchWorkspace(for: task, roots: roots)
+        )
+    }
+
+    /// Before a turn that sets a Claude goal: a paused goal it replaces or resumes is no longer
+    /// paused, and a goal other than the session's current one starts a new timer generation,
+    /// as a Codex goal set does.
+    package func beginClaudeGoal(taskID: UUID, objective: String) {
+        let previous = pausedClaudeGoal(taskID: taskID) ?? sessionClaudeGoal(taskID: taskID)
+        ClaudeGoalPauseStore.remove(taskID: taskID, defaults: tasks.preferences)
+        tasks.preferences.removeObject(forKey: ClaudeGoalPauseStore.clearedKey(taskID: taskID))
+        let started = ThreadGoal(
+            threadID: previous?.threadID ?? "", objective: objective, status: "active", tokenBudget: nil,
+            tokensUsed: nil, timeUsedSeconds: previous?.objective == objective ? previous?.timeUsedSeconds : 0
+        )
+        GoalGenerationStore.recordSet(taskID: taskID, objective: objective, previousGoal: previous, goal: started, defaults: tasks.preferences)
     }
 
 

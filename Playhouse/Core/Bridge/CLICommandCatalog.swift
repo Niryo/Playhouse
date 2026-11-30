@@ -218,7 +218,7 @@ package enum CLICommandCatalog {
         command("conversation context-mode", "<task-id> [set <full|optimized>]",
                 "Show or set whether follow-ups resume the whole conversation (full) or start fresh, seeded sessions (optimized); one setting shared by every board task.", chat),
         command("conversation provider", "<task-id> [set <codex|claude|opencode> [--keep-default]|capabilities]", "Show or set the task's provider (which also becomes the default unless --keep-default), or show what it supports.", chat),
-        command("conversation goal", "<task-id> <get|set|pause|resume|clear> [--text <objective>]", "Manage a Codex task's goal.", chat),
+        command("conversation goal", "<task-id> <get|set|pause|resume|clear> [--text <objective>]", "Manage a Codex or Claude task's goal; on Claude, set and resume run the goal's turn and return when it ends.", chat),
         command("conversation present-image", "<task-id> --image <path> [--caption <text>]", "Show an image in the task's conversation.", task),
         command("conversation images", "<task-id> --message <message-id> [--message <message-id>]...", "Load images deferred from history.", internalUse),
         command("conversation runtime|cpu-usage", "[--watch]", "Show which turns are running, or their CPU use.", internalUse),

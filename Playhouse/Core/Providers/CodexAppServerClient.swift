@@ -1,27 +1,5 @@
 import Foundation
 
-package struct CodexThreadGoal: Codable, Equatable {
-    package let threadID: String
-    package let objective: String
-    package let status: String
-    package let tokenBudget: Int?
-    package let tokensUsed: Int?
-    package let timeUsedSeconds: Double?
-
-    package enum CodingKeys: String, CodingKey {
-        case threadID = "threadId", objective, status, tokenBudget, tokensUsed, timeUsedSeconds
-    }
-
-    package init(threadID: String, objective: String, status: String, tokenBudget: Int?, tokensUsed: Int?, timeUsedSeconds: Double?) {
-        self.threadID = threadID
-        self.objective = objective
-        self.status = status
-        self.tokenBudget = tokenBudget
-        self.tokensUsed = tokensUsed
-        self.timeUsedSeconds = timeUsedSeconds
-    }
-}
-
 @MainActor
 package final class CodexAppServerClient: ConversationProviderClient {
     package let provider = ConversationProvider.codex
@@ -225,8 +203,7 @@ package final class CodexAppServerClient: ConversationProviderClient {
     /// `activeThreadID`/`activeTurnID`, which sends also use. Only a window follows its Goal
     /// signals (`goalObservationThreadID`), but every caller sees it running.
     package var contextlessTurnIDs: [String: String] = [:]
-    /// Per task thread, records a turn Codex ran without a send of ours once it ends, from the
-    /// items it streamed; no send's callbacks recorded it into Playhouse's transcript.
+    /// Per task thread, records the received items of a turn Codex ran without a Playhouse send.
     package var contextlessTurnRecorders: [String: (_ turnID: String, _ entries: [[String: Any]]) -> Void] = [:]
     /// The completed items (`{turnId, item}`) of each thread's contextless turn so far.
     package var contextlessTurnEntries: [String: [[String: Any]]] = [:]

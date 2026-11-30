@@ -303,17 +303,14 @@ extension ConversationManager {
         }
     }
 
-    /// Records a turn Codex ran on its own, such as a Goal's work turn, into its own local
-    /// turn when it ends, from the items it streamed; no Playhouse send's callbacks saw them.
-    package func recordCodexGoalTurn(taskID: UUID, threadID: String, turnID: String, entries: [[String: Any]]) async {
+    /// Merges received items into the local transcript for a turn Codex started on its own.
+    package func recordCodexGoalTurn(taskID: UUID, threadID: String, turnID: String, entries: [[String: Any]]) {
         do {
             let task = try tasks.conversationSubject(taskID)
-            // `.turn` also loads the latest turn, so the check names this turn.
-            guard task.codexThreadID == threadID,
-                  try !transcripts.read(taskID, turns: .turn(turnID), includeImages: false).turns.contains(where: { $0.id == turnID }) else {
+            guard task.codexThreadID == threadID else {
                 PlayhouseDiagnostics.record("conversation.codex_goal_turn.skipped", fields: [
                     "taskID": taskID.uuidString, "threadID": threadID, "turnID": turnID,
-                    "reason": task.codexThreadID == threadID ? "already_recorded" : "thread_changed",
+                    "reason": "thread_changed",
                 ])
                 return
             }
@@ -334,34 +331,44 @@ extension ConversationManager {
             let modelID = task.conversationProvider == .codex
                 ? currentModelID ?? nil
                 : latestTranscriptModelID(taskID: taskID, provider: .codex)
-            try transcripts.mutate(taskID, turns: .turn(turnID)) { transcript in
-                guard !transcript.turns.contains(where: { $0.id == turnID }) else { return }
-                // Codex ran this turn, whichever provider the task uses now: it joins the
-                // current Codex segment, or opens one that needs no handoff.
-                if transcript.segments.last?.provider != .codex {
-                    transcript.segments.append(.init(id: UUID().uuidString, provider: .codex, startedAt: .now, handoffDelivered: true))
-                }
-                guard let segmentID = transcript.segments.last?.id else { return }
-                transcript.turns.append(.init(
-                    id: turnID, segmentID: segmentID,
-                    messages: messages.map { message in
-                        var message = message
-                        message.provider = .codex
-                        message.modelID = message.modelID ?? modelID
-                        message.timelineOrder = nil
-                        message.createdAt = message.createdAt ?? .now
-                        return message
-                    },
-                    activities: activities.filter { !$0.isContextCompaction }
-                ))
-                if let index = transcript.segments.firstIndex(where: { $0.id == segmentID }) {
-                    if !transcript.segments[index].codexTurnIDs.contains(turnID) {
-                        transcript.segments[index].codexTurnIDs.append(turnID)
+            let changed = try transcripts.mutate(taskID, turns: .turn(turnID)) { transcript in
+                let index: Int
+                if let existing = transcript.turns.firstIndex(where: { $0.id == turnID }) {
+                    index = existing
+                } else {
+                    // Codex ran this turn even if the task's selected provider changed.
+                    if transcript.segments.last?.provider != .codex {
+                        transcript.segments.append(.init(id: UUID().uuidString, provider: .codex, startedAt: .now, handoffDelivered: true))
                     }
-                    if let modelID { transcript.segments[index].codexTurnModelIDs[turnID] = modelID }
+                    let segmentIndex = transcript.segments.count - 1
+                    let segmentID = transcript.segments[segmentIndex].id
+                    index = transcript.turns.count
+                    transcript.turns.append(.init(id: turnID, segmentID: segmentID))
+                    if !transcript.segments[segmentIndex].codexTurnIDs.contains(turnID) {
+                        transcript.segments[segmentIndex].codexTurnIDs.append(turnID)
+                    }
+                    if let modelID { transcript.segments[segmentIndex].codexTurnModelIDs[turnID] = modelID }
                 }
+                let original = transcript.turns[index]
+                let recordedModel = transcript.segments.first { $0.id == original.segmentID }?.codexTurnModelIDs[turnID]
+                var messageIDs = Set(original.messages.map(\.id))
+                for var message in messages where messageIDs.insert(message.id).inserted {
+                    message.modelID = message.modelID ?? recordedModel ?? modelID
+                    message.createdAt = message.createdAt ?? .now
+                    transcript.turns[index].messages.append(message)
+                }
+                var activityPositions = Dictionary(uniqueKeysWithValues: original.activities.enumerated().map { ($1.id, $0) })
+                for activity in activities where !activity.isContextCompaction {
+                    if let position = activityPositions[activity.id] {
+                        transcript.turns[index].activities[position] = activity
+                    } else {
+                        activityPositions[activity.id] = transcript.turns[index].activities.count
+                        transcript.turns[index].activities.append(activity)
+                    }
+                }
+                return transcript.turns[index] != original
             }
-            Self.bumpVisibleRevision(taskID)
+            if changed { Self.bumpVisibleRevision(taskID) }
         } catch {
             var fields = PlayhouseDiagnostics.errorFields(error)
             fields["taskID"] = taskID.uuidString
@@ -374,9 +381,13 @@ extension ConversationManager {
     /// The recorder holds this manager strongly: the bridge builds a manager per request, so a
     /// weak one would be gone before the turn ends. Each install replaces the thread's last one.
     package func recordCodexContextlessTurns(taskID: UUID, threadID: String) {
-        clients.codex.contextlessTurnRecorders[threadID] = { [self] turnID, entries in
-            nonisolated(unsafe) let entries = entries
-            Task { @MainActor in await self.recordCodexGoalTurn(taskID: taskID, threadID: threadID, turnID: turnID, entries: entries) }
+        let codex = clients.codex
+        let record: (String, [[String: Any]]) -> Void = { [self] turnID, entries in
+            recordCodexGoalTurn(taskID: taskID, threadID: threadID, turnID: turnID, entries: entries)
+        }
+        codex.contextlessTurnRecorders[threadID] = record
+        if let turnID = codex.contextlessTurnIDs[threadID], let entries = codex.contextlessTurnEntries[threadID], !entries.isEmpty {
+            record(turnID, entries)
         }
     }
 

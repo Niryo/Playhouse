@@ -211,7 +211,10 @@ def title_failure(runtime, _session_state, message):
 def async_question(runtime, _session_state, message):
     _session_state.first_turn = len(_session_state.serial_history().get("messages", [])) == 1
     if _session_state.first_turn:
-        _session_state.items = [runtime.async_question_item(), {
+        # The pair mode asks a second, separate question in the same turn and doesn't wait.
+        _session_state.items = [runtime.async_question_item()] + (
+            [runtime.later_async_question_item()] if _session_state.mode.endswith("-async-question-pair") else []
+        ) + [{
             "id": "item_playhouse_async_followup",
             "type": "agentMessage", "phase": "final_answer",
             "text": "I can continue while you decide.",
@@ -226,7 +229,7 @@ def async_question(runtime, _session_state, message):
         runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
             "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID, "item": _session_state.item,
         }})
-    if _session_state.first_turn and not _session_state.mode.endswith("-async-question-queued"):
+    if _session_state.first_turn and not _session_state.mode.endswith(("-async-question-queued", "-async-question-pair")):
         _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + ".question-ready")
         _session_state.ready.write_text("The async question is waiting during an active turn.\n", encoding="utf-8")
         _session_state.deadline = runtime.time.monotonic() + 120

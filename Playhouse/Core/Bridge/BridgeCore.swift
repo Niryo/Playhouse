@@ -62,7 +62,7 @@ package enum TurnOutcome: String, CaseIterable {
     }
 }
 
-package enum CodexGoalGenerationStore {
+package enum GoalGenerationStore {
     package static func generationIDKey(taskID: UUID) -> String {
         "playhouse.codex.goal-generation.\(taskID.uuidString)"
     }
@@ -79,12 +79,12 @@ package enum CodexGoalGenerationStore {
         "playhouse.codex.goal-cleared-time-carryover.\(taskID.uuidString)"
     }
 
-    package static func recordClear(taskID: UUID, goal: CodexThreadGoal?, defaults: UserDefaults = WorkspaceSettings.preferencesStore) {
+    package static func recordClear(taskID: UUID, goal: ThreadGoal?, defaults: UserDefaults = WorkspaceSettings.preferencesStore) {
         guard let goal else { return }
         defaults.set(Double(goal.timeUsedSeconds ?? 0), forKey: clearedTimeCarryoverKey(taskID: taskID))
     }
 
-    package static func recordSet(taskID: UUID, objective: String, previousGoal: CodexThreadGoal?, goal: CodexThreadGoal, defaults: UserDefaults = WorkspaceSettings.preferencesStore) {
+    package static func recordSet(taskID: UUID, objective: String, previousGoal: ThreadGoal?, goal: ThreadGoal, defaults: UserDefaults = WorkspaceSettings.preferencesStore) {
         let startsNewGeneration = previousGoal == nil
             || previousGoal?.status == "complete"
             || previousGoal?.objective != objective
@@ -126,8 +126,9 @@ package enum TaskPreferenceKeys {
 
     private static let all: [(UUID) -> String] = [
         responseStartedAt, completedResponseDuration, goalAchievementTimeline, conversationMode,
-        CodexGoalGenerationStore.generationIDKey, CodexGoalGenerationStore.objectiveKey,
-        CodexGoalGenerationStore.timeBaselineKey, CodexGoalGenerationStore.clearedTimeCarryoverKey,
+        GoalGenerationStore.generationIDKey, GoalGenerationStore.objectiveKey,
+        GoalGenerationStore.timeBaselineKey, GoalGenerationStore.clearedTimeCarryoverKey,
+        ClaudeGoalPauseStore.objectiveKey, ClaudeGoalPauseStore.timeKey, ClaudeGoalPauseStore.clearedKey,
     ]
 
     /// Removes every per-conversation key whose task or chat isn't in `liveIDs`,

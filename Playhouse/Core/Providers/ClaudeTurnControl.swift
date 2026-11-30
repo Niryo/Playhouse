@@ -23,6 +23,7 @@ extension ClaudeSessionRunner {
             "PLAYHOUSE_E2E_CLAUDE_WOKEN_SILENCE_GRACE_SECONDS", default: ClaudeSessionRunner.wokenTurnSilenceGracePeriod
         )
         var providerPrompt = text
+        var launchInstructions = developerInstructions
         var initialize: [String: Any]
         do {
             initialize = try await launch(
@@ -33,16 +34,22 @@ extension ClaudeSessionRunner {
             // A new session ID may have been persisted before its first turn
             // reached Claude Code. A missing resumed session needs the visible
             // Playhouse transcript so Claude does not silently lose its context.
+            // A `/goal` command runs only from the very start of the prompt, so its context
+            // goes to the instructions the new session launches with instead.
             if !isNewSession {
-                providerPrompt = ConversationHandoff.prompt(
-                    ConversationHandoff.stripContext(from: text),
-                    context: sessionRecoveryContext
-                )
+                if ClaudeGoal.isCommand(text) {
+                    launchInstructions = RuleBridgeLaunch.combined(developerInstructions, sessionRecoveryContext)
+                } else {
+                    providerPrompt = ConversationHandoff.prompt(
+                        ConversationHandoff.stripContext(from: text),
+                        context: sessionRecoveryContext
+                    )
+                }
             }
             stopProcess()
             initialize = try await launch(
                 resume: false, mode: mode, modelID: modelID, effort: effort,
-                workspace: workspace, developerInstructions: developerInstructions
+                workspace: workspace, developerInstructions: launchInstructions
             )
         }
         // Claude Code has the session now. A turn that fails after this point

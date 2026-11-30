@@ -333,7 +333,7 @@ def main():
     if "-goal" in _session_state.mode or _session_state.mode.endswith("-native-compaction"):
         (_session_state.fixture_state_directory / f"{Path(sys.argv[0]).name}.launch-args").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
     _session_state.goal_path = _session_state.fixture_state_directory / f"{Path(sys.argv[0]).name}.goal"
-    _session_state.async_mode = _session_state.mode.endswith("-async-question") or _session_state.mode.endswith("-async-question-queued")
+    _session_state.async_mode = _session_state.mode.endswith(("-async-question", "-async-question-queued", "-async-question-pair"))
     _session_state.serial_mode = _session_state.mode.endswith("-serial-success-wait") or _session_state.mode.endswith("-serial-success") or _session_state.async_mode
     if _session_state.serial_mode:
         _session_state.saved_history = json.loads(_session_state.history_path.read_text(encoding="utf-8")) if _session_state.history_path.is_file() else {}

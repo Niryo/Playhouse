@@ -167,56 +167,10 @@ extension LinuxUIFixture {
         try assert(try query("provider-boundary-claude") == nil, "No Claude boundary remains.")
         try assert(!transcriptContains("playhouse-handoff-context"), "No handoff context shows in the transcript.")
     }
-
-    // case-contract: test_conversation_provider_switch_rejected_by_daemon_rolls_back | With a Codex fixture turn ended on an unanswered non-blocking question and the task Waiting Response, the daemon rejects a switch to Claude with its pending-question reason, leaves the task on Codex, and fresh history shows no provider divider. The window, whose provider menu stays enabled in that state, shows the daemon's reason after the click and returns to Codex: the menu reads Codex, no divider remains, and the model picker shows the Codex model it showed before the click.
-    func test_conversation_provider_switch_rejected_by_daemon_rolls_back() throws {
-        let created = try runCLI(["task", "create", "--title", "Rejected provider switch", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
-        let taskID = try unwrap((created["result"] as? [String: Any])?["id"] as? String, "the task ID")
-        codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-async-question-queued").path
-        // Claude is installed, so the menu offers it as a provider rather than as Add Claude.
-        try installClaudeFixtureExecutable(named: "claude-fixture-rejected-switch")
-        try launchApp(defaultParent: fixture.parent.path)
-        try openTask(named: "Rejected provider switch")
-        try click(waitFor("message-composer"))
-        try type("Ask a queued async question.")
-        try click(waitFor("send-message-button") { $0.enabled })
-        _ = try waitFor("async-question-item_playhouse_async_question", timeout: .seconds(40))
-        try waitForStatus(taskID, "Waiting Response", timeout: .seconds(10))
-        var menuLabel = ""
-        try waitUntil(timeout: .seconds(10), "The window offers the switch while the question waits: \(menuLabel)") {
-            guard let menu = try query("conversation-provider-menu") else { return false }
-            menuLabel = menu.label
-            return menu.enabled && menu.label.contains("Codex")
-        }
-        let codexModelLabel = try waitFor("model-picker-menu").label
-        try click(waitFor("conversation-provider-menu"))
-        try click(waitFor("conversation-provider-claude", timeout: .seconds(5)))
-        let switchError = try waitFor("codex-chat-error", timeout: .seconds(10))
-        let errorText = accessibleLabelOrValue(of: switchError) + " " + (switchError.value ?? "")
-        try assert(errorText.contains("pending question"), errorText)
-        try waitUntil(timeout: .seconds(5), "A rejected switch returns to Codex: \(menuLabel)") {
-            guard let menu = try query("conversation-provider-menu") else { return false }
-            menuLabel = menu.label
-            return menu.label.contains("Codex") && menu.enabled
-        }
-        try waitForAbsence("provider-boundary-claude", timeout: .seconds(5))
-        var pickerLabel = ""
-        try waitUntil(timeout: .seconds(5), "A rejected switch restores the Codex model: \(pickerLabel) vs \(codexModelLabel)") {
-            pickerLabel = try query("model-picker-menu")?.label ?? ""
-            return pickerLabel == codexModelLabel
-        }
-        try assert(try taskRecord(id: taskID)?["conversationProvider"] as? String == "codex", "A rejected switch leaves the task on Codex.")
-        let history = try unwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any], "the history")
-        try assert((history["providerBoundaries"] as? [Any])?.count == 0, "A rejected switch records no divider.")
-        try attach("A rejected switch returns to Codex with the reason")
-        try attachRegionScreenshot([switchError, try waitFor("conversation-provider-menu"), try waitFor("model-picker-menu")],
-                                   named: "Composer controls after the rejected switch")
-    }
 }
 
 extension LinuxUIFixture {
     static let cases13: [String: LinuxUICase] = [
         "test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary": { try $0.test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary() },
-        "test_conversation_provider_switch_rejected_by_daemon_rolls_back": { try $0.test_conversation_provider_switch_rejected_by_daemon_rolls_back() },
     ]
 }

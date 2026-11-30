@@ -73,13 +73,18 @@ extension CodexAppServerClient {
                 goalTurnRevision += 1
                 noteGoalEvent()
             }
-            // Buffered whether or not a recorder is registered yet, so one registered mid-turn
-            // still records the whole turn when it ends.
+            // Keep the completed items for finalization and for a recorder installed mid-turn.
             if context == nil, method == "item/completed",
                let threadID = params["threadId"] as? String, let turnID = params["turnId"] as? String,
                contextlessTurnIDs[threadID] == turnID,
                let item = params["item"] as? [String: Any] {
-                contextlessTurnEntries[threadID, default: []].append(["turnId": turnID, "item": item])
+                let entry: [String: Any] = ["turnId": turnID, "item": item]
+                var observedEntry = entry
+                observedEntry["createdAt"] = Self.messageTimestamp(entry: entry, item: item) ?? .now
+                contextlessTurnEntries[threadID, default: []].append(observedEntry)
+                if item["type"] as? String == "agentMessage", item["phase"] as? String == "commentary" {
+                    contextlessTurnRecorders[threadID]?(turnID, contextlessTurnEntries[threadID] ?? [])
+                }
             }
             guard let context, var item = params["item"] as? [String: Any] else { return }
             if let id = item["id"] as? String,
@@ -244,7 +249,8 @@ extension CodexAppServerClient {
                     "hasRecorder": contextlessTurnRecorders[threadID] == nil ? "false" : "true",
                     "itemCount": String(contextlessTurnEntries[threadID]?.count ?? 0),
                 ]))
-                contextlessTurnRecorders[threadID]?(turnID, contextlessTurnEntries[threadID] ?? [])
+                let terminalEntries: [[String: Any]] = (turn["items"] as? [[String: Any]] ?? []).map { ["turnId": turnID, "item": $0] }
+                contextlessTurnRecorders[threadID]?(turnID, (contextlessTurnEntries[threadID] ?? []) + terminalEntries)
                 contextlessTurnEntries.removeValue(forKey: threadID)
                 contextlessTurnIDs.removeValue(forKey: threadID)
                 isTurnActive = turnContexts.values.contains { $0.turnID != nil } || !contextlessTurnIDs.isEmpty

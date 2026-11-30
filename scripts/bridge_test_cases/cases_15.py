@@ -360,6 +360,48 @@ class BridgeTestCases15:
         self.assertEqual(sum(message["role"] == "user" and message["text"] == expected_reply
                              for message in delivered_history["messages"]), 1,
                          "The retried answer is sent once.")
+    # case-contract: test_codex_async_question_skipped_after_later_message | When Codex leaves two separate async questions open, answering one through CLI/XPC leaves the other open: it is not marked skipped and still takes an answer (a blank answer is refused only as blank). Once the user sends a later message of their own, the remaining question is skipped: the transcript keeps its question text, answering it is rejected as an invalid transition naming it skipped, it is not recorded as answered, and the refused answer adds no message and never reaches Codex. The window keeps the remaining card answerable after the first answer, then shows it marked Skipped with no answer choices, answer fields or Send answers button, also after reopening the task, while the answered card stays Answered.
+    def test_codex_async_question_skipped_after_later_message(self):
+        task_id = self.create_task("Skipped async question", roots=[self.primary])["id"]
+        executable = self.install_provider_fixture("codex", "codex-fixture-async-question-pair")
+        env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
+        first = self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Ask two async questions.", extra_environment=env)[0])
+        asked = [message["id"] for message in first["messages"] if message.get("asyncQuestions")]
+        self.assertEqual(asked, ["item_playhouse_async_question", "item_playhouse_async_later_question"])
+
+        later = self.assert_success(self.call_cli("conversation", "answer-async", task_id, "item_playhouse_async_later_question",
+                                                  "--answer", "Finish later.", extra_environment=env)[0])
+        self.assertEqual(later["text"], "One more check: Finish later.")
+        self.wait_for(
+            lambda: self.assert_success(self.call_cli("conversation", "answered-async", task_id)[0])["itemIDs"] == ["item_playhouse_async_later_question"],
+            "The first answer is delivered.", timeout=15,
+        )
+        self.wait_for(lambda: self.assert_success(self.call_cli("task", "get", task_id)[0])["status"] == "Waiting Response",
+                      "The answer's turn ends.", timeout=15)
+        blank, _ = self.call_cli("conversation", "answer-async", task_id, "item_playhouse_async_question",
+                                 "--answer", " ", "--answer", " ", expected_status=2, extra_environment=env)
+        self.assert_failure(blank, "invalid_argument")
+        self.assertIn("blank", blank["error"]["message"], "Answering one question leaves the other open.")
+
+        self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Move on without that answer.", extra_environment=env)[0])
+        history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=env)[0])
+        question = next(message for message in history["messages"] if message["id"] == "item_playhouse_async_question")
+        self.assertEqual([item["title"] for item in question["asyncQuestions"]], ["Test and verify", "Additional detail"],
+                         "A skipped question keeps its text in the transcript.")
+        self.assertTrue(any("Answers received: Move on without that answer." in message["text"] for message in history["messages"]))
+        skipped, _ = self.call_cli("conversation", "answer-async", task_id, question["id"],
+                                   "--answer", "Yes, update paired tests and run required verification",
+                                   "--answer", "Too late.", expected_status=1, extra_environment=env)
+        self.assert_failure(skipped, "invalid_transition")
+        self.assertIn("skipped", skipped["error"]["message"])
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "answered-async", task_id)[0])["itemIDs"],
+                         ["item_playhouse_async_later_question"], "A skipped question is not recorded as answered.")
+        saved = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))
+        self.assertFalse(any("Too late." in turn.get("userMessage", "") for turn in saved["messages"]),
+                         "A refused answer never reaches Codex.")
+        after = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=env)[0])
+        self.assertFalse(any(message["role"] == "user" and "Too late." in message["text"] for message in after["messages"]),
+                         "A refused answer adds no message.")
     # case-contract: test_codex_interrupted_turn_blocks_with_reason_and_can_retry | Turn start persists In Progress; a genuine interrupted outcome remains Blocked with its reason, while restart recovery returns stale In Progress work to Waiting Response with its prompt and conversation available. A saved prompt whose turn never started returns to Waiting Response with its draft intact and can be continued; a turn running when the window quits cleanly or is killed keeps running in the bridge daemon, stays In Progress with its prompt visible after relaunch, finishes, and allows a follow-up. Interrupted outcomes and diagnostics persist across connections; a new prompt can finish in Review. The live turn's activity section renders open and folds away when the interrupted turn settles without an answer, on the conversation that stayed open; the interrupted turn adds no final answer and keeps the activity it reported. A queued follow-up remains visible as needing action after interruption, survives reopening, and is dispatched only after an explicit retry; the completed retry becomes the task's latest saved prompt. Recovering a never-started turn into Waiting Response starts Ping once.
     def test_codex_interrupted_turn_blocks_with_reason_and_can_retry(self):
         task_id = self.create_task("Interrupted turn", roots=[self.primary])["id"]

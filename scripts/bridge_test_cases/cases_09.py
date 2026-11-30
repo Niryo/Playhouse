@@ -263,7 +263,7 @@ class BridgeTestCases09:
         self.assertIn("restarted", recovered_record["statusMessage"].lower())
         self.assertEqual(recovered_record["savedPrompt"], stale_prompt)
         self.assertIsNone(recovered_record.get("pendingSubmittedPrompt"))
-    # case-contract: test_conversation_provider_selection_persists_and_validates | New tasks use the default provider from settings, which starts as Codex and rejects unknown providers, and task create can choose a provider explicitly and saves a --prompt description without starting the task, rejecting a blank or missing prompt; the UI shows that task in Backlog with the description unsent in its composer. A task without a conversation switches providers immediately; provider choice persists across fresh CLI/XPC reads and an app relaunch. Each provider's selected model becomes the default for conversations without an override; conversation-specific selections persist across provider switches and fresh CLI/XPC reads without reusing the other provider's model. Unknown providers and Done-task switches are rejected, and history has no provider boundary. A Claude task names Claude in the empty conversation, hides Goal mode, and rejects Goal changes through CLI/XPC. Switching a task's provider also updates the sticky default provider for new tasks and chats.
+    # case-contract: test_conversation_provider_selection_persists_and_validates | New tasks use the default provider from settings, which starts as Codex and rejects unknown providers, and task create can choose a provider explicitly and saves a --prompt description without starting the task, rejecting a blank or missing prompt; the UI shows that task in Backlog with the description unsent in its composer. A task without a conversation switches providers immediately; provider choice persists across fresh CLI/XPC reads and an app relaunch. Each provider's selected model becomes the default for conversations without an override; conversation-specific selections persist across provider switches and fresh CLI/XPC reads without reusing the other provider's model. Unknown providers and Done-task switches are rejected, and history has no provider boundary. A Claude task names Claude in the empty conversation and offers Goal mode, while an OpenCode task hides Goal mode and rejects Goal changes through CLI/XPC. Switching a task's provider also updates the sticky default provider for new tasks and chats.
     def test_conversation_provider_selection_persists_and_validates(self):
         settings = self.assert_success(self.call_cli("settings", "get")[0])
         self.assertEqual(settings["defaultProvider"], "codex", "Existing installs keep Codex as the default provider.")
@@ -320,7 +320,7 @@ class BridgeTestCases09:
         self.assertEqual(fresh["conversationProvider"], "claude", "The provider choice persists across fresh CLI/XPC reads.")
         self.assertEqual(
             self.assert_success(self.call_cli("conversation", "provider", codex_task["id"])[0]),
-            {"provider": "claude", "supportsGoals": False},
+            {"provider": "claude", "supportsGoals": True},
         )
         history = self.assert_success(self.call_cli("conversation", "history", codex_task["id"])[0])
         self.assertEqual(history["messages"], [])
@@ -329,11 +329,18 @@ class BridgeTestCases09:
         self.assertEqual(self.conversation_row_counts(codex_task["id"]), {"turns": 0, "messages": 0, "activities": 0},
                          "No transcript rows are written before the first turn.")
 
-        goal_set, _ = self.call_cli("conversation", "goal", claude_task["id"], "set", "--text", "Ship it", expected_status=1)
-        self.assert_failure(goal_set, "invalid_transition")
-        self.assertIn("Goals are available only in Codex conversations", goal_set["error"]["message"])
         goal_get = self.assert_success(self.call_cli("conversation", "goal", claude_task["id"], "get")[0])
-        self.assertIsNone(goal_get, "A Claude task reports no Goal.")
+        self.assertIsNone(goal_get, "A Claude task without a session reports no Goal.")
+        opencode_task = self.create_task("OpenCode goal task", provider="opencode")
+        self.assertEqual(
+            self.assert_success(self.call_cli("conversation", "provider", opencode_task["id"])[0]),
+            {"provider": "opencode", "supportsGoals": False},
+        )
+        goal_set, _ = self.call_cli("conversation", "goal", opencode_task["id"], "set", "--text", "Ship it", expected_status=1)
+        self.assert_failure(goal_set, "invalid_transition")
+        self.assertIn("Goals are available only in Codex and Claude conversations", goal_set["error"]["message"])
+        goal_get = self.assert_success(self.call_cli("conversation", "goal", opencode_task["id"], "get")[0])
+        self.assertIsNone(goal_get, "An OpenCode task reports no Goal.")
 
         done_task = self.create_task("Provider done task", roots=[self.secondary])
         self.assert_success(self.call_cli("conversation", "provider", done_task["id"], "set", "codex")[0])
@@ -738,29 +745,56 @@ class BridgeTestCases09:
             any("<playhouse-handoff-context>" in message["text"] for message in final_history["messages"]),
             "Handoff context never appears in the visible transcript.",
         )
-    # case-contract: test_conversation_provider_switch_rejected_by_daemon_rolls_back | With a Codex fixture turn ended on an unanswered non-blocking question and the task Waiting Response, the daemon rejects a switch to Claude with its pending-question reason, leaves the task on Codex, and fresh history shows no provider divider. The window, whose provider menu stays enabled in that state, shows the daemon's reason after the click and returns to Codex: the menu reads Codex, no divider remains, and the model picker shows the Codex model it showed before the click.
-    def test_conversation_provider_switch_rejected_by_daemon_rolls_back(self):
-        task_id = self.create_task("Rejected provider switch", roots=[self.primary])["id"]
-        fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
-        executable = self.data_directory / "codex-fixture-async-question-queued"
-        copy_file(fixture, executable)
-        executable.chmod(0o755)
-        (self.data_directory / ".playhouse-codex-fixture-owner").write_text(
-            "Playhouse test owns this Codex protocol fixture (v1).\n", encoding="utf-8"
-        )
-        env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
+    # case-contract: test_conversation_provider_switch_hands_pending_async_answer_to_new_provider | With a Codex fixture turn ended on an unanswered non-blocking question and the task Waiting Response, switching to Claude succeeds, records a Claude divider and leaves the question unanswered and its card answerable. Answering it afterwards sends exactly one Claude turn whose prompt carries the Codex handoff with the question Codex asked and ends with a reply that names each question beside its answer; fresh history lists the question as answered, keeps the reply as a Claude user message without the handoff block, followed by Claude's response, and a second answer is rejected. The window shows the divider, then the card marked Answered with the reply and Claude's response.
+    def test_conversation_provider_switch_hands_pending_async_answer_to_new_provider(self):
+        task_id = self.create_task("Switch with a pending question", roots=[self.primary])["id"]
+        codex = self.install_provider_fixture("codex", "codex-fixture-async-question-queued")
+        claude = self.install_provider_fixture("claude", "claude-fixture-async-answer")
+        env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(codex), "PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(claude)}
         first = self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Ask a queued async question.", extra_environment=env)[0])
         self.assertTrue(any(message["id"] == "item_playhouse_async_question" for message in first["messages"]))
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and self.assert_success(self.call_cli("task", "get", task_id)[0])["status"] != "Waiting Response":
-            time.sleep(0.05)
-        self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["status"], "Waiting Response")
-        rejected, _ = self.call_cli("conversation", "provider", task_id, "set", "claude", expected_status=1, extra_environment=env)
-        self.assert_failure(rejected, "invalid_transition")
-        self.assertIn("pending question", rejected["error"]["message"])
-        self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["conversationProvider"], "codex", "A rejected switch leaves the task on Codex.")
+        self.wait_for(lambda: self.assert_success(self.call_cli("task", "get", task_id)[0])["status"] == "Waiting Response",
+                      "The Codex turn ends with its question unanswered.", timeout=10)
+        self.assert_success(self.call_cli("conversation", "provider", task_id, "set", "claude", extra_environment=env)[0])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["conversationProvider"], "claude",
+                         "An unanswered async question doesn't hold the switch.")
+        switched = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=env)[0])
+        self.assertEqual([boundary["provider"] for boundary in switched["providerBoundaries"]], ["claude"])
+        self.assertEqual(switched["answeredAsyncQuestionIDs"], [], "Switching leaves the question unanswered.")
+
+        reply = "Test and verify: No, leave tests and verification for later\nAdditional detail: Hand it to Claude."
+        answer = self.assert_success(self.call_cli(
+            "conversation", "answer-async", task_id, "item_playhouse_async_question",
+            "--answer", "No, leave tests and verification for later", "--answer", "Hand it to Claude.", extra_environment=env,
+        )[0])
+        self.assertEqual(answer["text"], reply)
+        self.wait_for(
+            lambda: "item_playhouse_async_question" in self.assert_success(
+                self.call_cli("conversation", "history", task_id, extra_environment=env)[0])["answeredAsyncQuestionIDs"],
+            "Claude takes the answer as a new turn.", timeout=15,
+        )
+        turns = json.loads(Path(str(claude) + ".history").read_text(encoding="utf-8"))["turns"]
+        answer_turns = [turn for turn in turns if (turn.get("userText") or "").endswith(reply)]
+        self.assertEqual(len(answer_turns), 1, "The answer is sent to Claude exactly once.")
+        prompt = answer_turns[0]["userText"]
+        self.assertIn("<playhouse-handoff-context>", prompt, "The answer turn carries the Codex handoff.")
+        handoff = prompt.split("</playhouse-handoff-context>", 1)[0]
+        self.assertIn("Test and verify", handoff, "The handoff carries the question Codex asked.")
+        self.assertIn("Ask a queued async question.", handoff)
+
         history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=env)[0])
-        self.assertEqual(history["providerBoundaries"], [], "A rejected switch records no divider.")
+        self.assertEqual(history["answeredAsyncQuestionIDs"], ["item_playhouse_async_question"])
+        messages = history["messages"]
+        sent = [index for index, message in enumerate(messages) if message["role"] == "user" and message["text"] == reply]
+        self.assertEqual(len(sent), 1, history)
+        self.assertEqual(messages[sent[0]].get("provider"), "claude", "The answer is a Claude user message.")
+        self.assertTrue(any(message["role"] == "assistant" and message.get("provider") == "claude" for message in messages[sent[0] + 1:]),
+                        "Claude answers after the reply.")
+        self.assertNotIn("<playhouse-handoff-context>", messages[sent[0]]["text"])
+        duplicate, _ = self.call_cli("conversation", "answer-async", task_id, "item_playhouse_async_question",
+                                     "--answer", "Yes, update paired tests and run required verification",
+                                     "--answer", "Again.", expected_status=1, extra_environment=env)
+        self.assert_failure(duplicate, "invalid_transition")
     # case-contract: test_conversation_transcript_reopens_from_local_store | Playhouse stores every conversation turn in its own transcript store, for Codex and Claude alike. After a Codex turn and, following a provider switch, a Claude turn, a fresh daemon serves the same messages, roles, texts, providers and order without asking Codex for its thread history: Codex replies stay labeled Codex with the model that wrote them, Claude replies stay labeled Claude, and a limited read returns only the latest page with the count of earlier messages and keeps the Codex-to-Claude boundary after the last Codex message.
     def test_conversation_transcript_reopens_from_local_store(self):
         codex = self.data_directory / "codex-fixture-local-store"
