@@ -327,7 +327,7 @@ final class LinuxUIFixture {
                  matching predicate: (AccessibleElement) -> Bool = { _ in true }) throws -> AccessibleElement {
         let deadline = ContinuousClock.now + timeout
         var previous: AccessibleElement?
-        var confirming = false
+        var confirmations = 0
         var slowestRead = Duration.zero
         while true {
             guard app.isRunning else { throw LinuxUITestFailure(message: "Playhouse closed while waiting for \(id)") }
@@ -342,11 +342,11 @@ final class LinuxUIFixture {
             if ContinuousClock.now >= deadline {
                 // A read of a large accessibility tree can take seconds on a busy host (CI), so a read
                 // that began before the deadline may miss an element that appeared during it. The
-                // element gets one read that begins after the deadline, and a match gets one more
-                // read to confirm it has settled.
+                // element gets one read that begins after the deadline, and a match gets up to three
+                // more reads to confirm it has settled while the layout around it still moves.
                 if started < deadline { continue }
-                guard !confirming, let current, predicate(current) else { break }
-                confirming = true
+                guard confirmations < 3, let current, predicate(current) else { break }
+                confirmations += 1
                 continue
             }
             Thread.sleep(forTimeInterval: 0.05)
@@ -546,9 +546,12 @@ final class LinuxUIFixture {
     // MARK: - Evidence
 
     func attach(_ name: String, elementID: String? = nil) throws {
+        // CI's artifact upload rejects a file name containing any of these, which the macOS
+        // screenshot names (written as sentences) may hold.
+        let fileName = String(name.map { "\":<>|*?\r\n/\\".contains($0) ? "-" : $0 })
         var arguments = [
             "\(scripts)/accessible-window.py", String(app.processIdentifier),
-            "--capture", artifacts.appendingPathComponent(name + ".png").path,
+            "--capture", artifacts.appendingPathComponent(fileName + ".png").path,
         ]
         if let elementID { arguments += ["--id", elementID] }
         _ = try command("/usr/bin/python3", arguments)

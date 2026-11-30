@@ -122,7 +122,7 @@ for case in "${selected[@]}"; do
     fi
     timeout 5s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
       [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''
-    timeout --kill-after=5s 420s "$0" "$@"
+    timeout --kill-after=5s 900s "$0" "$@"
   ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
     "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern" && status=0 || status=$?
   unset PLAYHOUSE_E2E_DEFAULTS_SUITE PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE

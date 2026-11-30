@@ -13,13 +13,19 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
 
 
-def descendants(root):
+def descendants(root, showing_only=False):
+    """Every node under `root`, depth first. With `showing_only`, a node that isn't showing is
+    skipped with its whole subtree: GTK shows a widget only while its parent is showing, so none
+    of them can match a visible element, and each node costs D-Bus round trips. Hidden pages,
+    closed panels and offscreen views made a full read take over 15 seconds on CI."""
     pending = [root]
     while pending:
         node = pending.pop()
         if node is None:
             continue
         try:
+            if showing_only and node is not root and not node.get_state_set().contains(Atspi.StateType.SHOWING):
+                continue
             children = [node.get_child_at_index(index) for index in range(node.get_child_count())]
             pending.extend(reversed(children))
             yield node
@@ -182,7 +188,7 @@ def matches_id(node, identifier):
 
 
 def find_element(app, identifier, contains=None):
-    for node in descendants(app):
+    for node in descendants(app, showing_only=True):
         # A node can go away while the tree is read (a transcript still updating); skip it
         # rather than abandon the whole search.
         try:
@@ -196,7 +202,7 @@ def find_element(app, identifier, contains=None):
 
 def find_elements(app, identifier, contains=None):
     found = []
-    for node in descendants(app):
+    for node in descendants(app, showing_only=True):
         try:
             if matches_id(node, identifier) and visible(node) and (
                     contains is None or contains in (node_text(node) or node.get_name() or "")):
