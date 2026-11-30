@@ -101,7 +101,11 @@ extension BoardTaskManager {
     /// the submitted prompt and status alone, so the composer can save while a turn runs
     /// without ending that turn's pending prompt. Steering, queueing, and sending clear the
     /// draft by saving the emptied composer; a blank draft therefore means the user cleared it.
-    package func saveDraft(_ id: UUID, prompt: String, imageDataURLs: [String]) async throws -> BoardTaskRecord {
+    /// A pending window can supply the revision of a draft it cleared. A newer write then wins.
+    package func saveDraft(
+        _ id: UUID, prompt: String, imageDataURLs: [String], editedAt: Date? = nil,
+        ifCurrentDraftEditedAt: Date? = nil
+    ) async throws -> BoardTaskRecord {
         PlayhouseDiagnostics.record("task.draft.write.started", fields: [
             "taskID": id.uuidString,
             "promptByteCount": String(prompt.utf8.count),
@@ -112,10 +116,13 @@ extension BoardTaskManager {
         }
         return try await withTaskOperationLock(id) {
             let task = try requireSubject(id)
+            if let ifCurrentDraftEditedAt, task.draftEditedAt != ifCurrentDraftEditedAt {
+                return BoardTaskRecord(task: task)
+            }
             task.savedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : prompt
             task.draftImageDataURLs = imageDataURLs
             task.hasUnsentDraft = task.savedPrompt != nil || !imageDataURLs.isEmpty
-            task.draftEditedAt = task.hasUnsentDraft ? Date() : nil
+            task.draftEditedAt = task.hasUnsentDraft ? (editedAt ?? Date()) : nil
             try await saveTaskContext(taskID: id)
             PlayhouseDiagnostics.record("task.draft.write.succeeded", fields: [
                 "taskID": id.uuidString,

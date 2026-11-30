@@ -185,40 +185,14 @@ extension KanbanBoardView {
     package func openNewTask(presentingSchedule: TaskScheduleKind?) {
         guard !isCreatingNewTask else { return }
         isCreatingNewTask = true
-        let attemptID = UUID().uuidString
-        let startedAt = DispatchTime.now().uptimeNanoseconds
-        PlayhouseDiagnostics.record("ui.new_task.started", fields: [
-            "attemptID": attemptID
-        ])
         Task { @MainActor in
             defer { isCreatingNewTask = false }
             do {
-                let manager = BoardTaskManager(modelContext: modelContext)
                 let settings = WorkspaceSettingsManager()
-                let created = try await manager.create(
-                    title: "Untitled task",
-                    repositories: [],
-                    contextFolders: [],
-                    provider: settings.defaultConversationProvider
-                )
-                let newTask = try manager.taskModel(created.id)
+                selectedTask = try await NewBoardTaskCreation.create(in: modelContext, provider: settings.defaultConversationProvider)
                 presentScheduleOnOpen = presentingSchedule
-                selectedTask = newTask
                 isSelectedTaskNew = true
-                PlayhouseDiagnostics.record("ui.new_task.succeeded", fields: [
-                    "attemptID": attemptID,
-                    "taskID": created.id.uuidString,
-                    "durationMilliseconds": String((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
-                ])
             } catch {
-                let nsError = error as NSError
-                PlayhouseDiagnostics.record("ui.new_task.failed", fields: [
-                    "attemptID": attemptID,
-                    "durationMilliseconds": String((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000),
-                    "errorDomain": nsError.domain,
-                    "errorCode": String(nsError.code),
-                    "errorDescription": error.localizedDescription
-                ])
                 presentSaveError(error.localizedDescription)
             }
         }

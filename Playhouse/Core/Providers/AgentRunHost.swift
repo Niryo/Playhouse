@@ -84,16 +84,13 @@ package enum AgentRunHost {
             }
         }
         posix_spawn_file_actions_addchdir_np(&actions, workingDirectory)
+        let closeError = POSIX.closeInheritedAgentDescriptors(&actions)
+        guard closeError == 0 else { throw AgentRunHostError.spawnFailed(executable, closeError) }
 
         var attributes = POSIX.spawnAttributes()
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, POSIX.detachedSpawnFlags)
-        // The daemon ignores SIGPIPE; the agent gets the default dispositions back.
-        var defaults = sigset_t()
-        sigemptyset(&defaults)
-        sigaddset(&defaults, SIGPIPE)
-        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        POSIX.configureDetachedAgentSignals(&attributes)
 
         let argv = ([executable] + arguments).map { strdup($0) } + [nil]
         let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -147,6 +144,15 @@ package enum AgentRunHost {
         var status: Int32 = 0
         guard waitpid(pid, &status, WNOHANG) == pid else { return nil }
         return status
+    }
+
+    /// Waits on a dispatch thread and returns the child’s exit code.
+    package static func waitForChildExitCode(_ pid: Int32) async -> Int32? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: POSIX.waitForChildExitCode(pid))
+            }
+        }
     }
 
     /// Calls `handler` once when the process exits, also for a process this daemon didn't start.

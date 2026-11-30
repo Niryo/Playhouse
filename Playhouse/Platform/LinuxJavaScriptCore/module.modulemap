@@ -1,0 +1,4 @@
+module CJavaScriptCoreGTK [system] {
+    header "shim.h"
+    export *
+}

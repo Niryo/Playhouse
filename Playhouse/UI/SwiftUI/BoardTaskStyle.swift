@@ -1,5 +1,10 @@
+#if canImport(SwiftUI) || os(Linux)
 #if canImport(SwiftUI)
 import SwiftUI
+#endif
+#if os(Linux)
+import SwiftCrossUI
+#endif
 import PlayhouseCore
 
 extension TaskProgressType {
@@ -30,7 +35,7 @@ extension TokenUsageHeatmap {
 }
 
 extension CPUUsageHeatmap {
-    package static let gradient = LinearGradient(
+    @MainActor package static let gradient = LinearGradient(
         colors: gradientStops.map { Color(hue: $0.hue, saturation: $0.saturation, brightness: $0.brightness) },
         startPoint: .bottom,
         endPoint: .top

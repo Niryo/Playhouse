@@ -196,7 +196,7 @@ package final class PlayhouseModelContainer: @unchecked Sendable {
         pool = try DatabasePool(path: storeURL.path, configuration: configuration)
         _ = chmod(storeURL.path, 0o600)
         try pool.write { db in try ModelStoreSchema.migrate(db) }
-        changeSignal = StoreChangeSignal(name: "com.playhouse.model-store:" + storeURL.resolvingSymlinksInPath().path)
+        changeSignal = StoreChangeSignal(storeURL: storeURL.resolvingSymlinksInPath())
         changeSignal.observe { [weak self] in
             Task { @MainActor in self?.storeDidChange() }
         }
@@ -606,15 +606,25 @@ package enum ModelStoreSchema {
     }
 }
 
-/// The cross-process "the store changed" signal: a Darwin notification named for the store
-/// file, delivered to every process with the store open, including the one that posted it.
+/// Cross-process notification delivered to every process with the store open.
 package final class StoreChangeSignal: @unchecked Sendable {
-    private let name: String
     #if canImport(notify)
+    private let name: String
     private var token: Int32?
+    #elseif os(Linux)
+    private let storeURL: URL
+    private var watch: LinuxFileWatch?
+    private var reconciliation: DispatchSourceTimer?
+    private var signalURL: URL { storeURL.appendingPathExtension("revision-signal") }
     #endif
 
-    package init(name: String) { self.name = name }
+    package init(storeURL: URL) {
+        #if canImport(notify)
+        name = "com.playhouse.model-store:" + storeURL.path
+        #elseif os(Linux)
+        self.storeURL = storeURL
+        #endif
+    }
 
     package func observe(_ handler: @escaping @Sendable () -> Void) {
         #if canImport(notify)
@@ -622,18 +632,34 @@ package final class StoreChangeSignal: @unchecked Sendable {
         if notify_register_dispatch(name, &registered, DispatchQueue.main, { _ in handler() }) == NOTIFY_STATUS_OK {
             token = registered
         }
+        #elseif os(Linux)
+        // Watch names in the parent directory so a checkpoint may replace the WAL.
+        watch = LinuxFileWatch(directory: storeURL.deletingLastPathComponent(),
+                              names: [storeURL.lastPathComponent, storeURL.lastPathComponent + "-wal", signalURL.lastPathComponent],
+                              queue: .main, handler: handler)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .seconds(3), repeating: .seconds(3), leeway: .milliseconds(300))
+        timer.setEventHandler(handler: handler)
+        reconciliation = timer
+        timer.resume()
         #endif
     }
 
     package func post() {
         #if canImport(notify)
         notify_post(name)
+        #elseif os(Linux)
+        // WAL writes can arrive before COMMIT. Post a second event after
+        // the committed revision is readable by another process.
+        try? Data().write(to: signalURL, options: .atomic)
         #endif
     }
 
     deinit {
         #if canImport(notify)
         if let token { notify_cancel(token) }
+        #elseif os(Linux)
+        reconciliation?.cancel()
         #endif
     }
 }

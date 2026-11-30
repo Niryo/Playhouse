@@ -129,8 +129,10 @@ package struct ScheduledTasksPlugin: PHView {
                         AtomText(props: TextProps(text: repositories.joined(separator: " · "), size: 10, color: "tertiary", lineLimit: 1))
                     }
                 }
+                #if !os(Linux)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { open(task.id) }
+                #endif
 
                 if task.schedule?.kind == TaskScheduleKind.recurring.rawValue {
                     AtomToggle(

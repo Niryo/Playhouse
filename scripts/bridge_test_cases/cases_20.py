@@ -382,9 +382,10 @@ function App() {
 var inherits = Object.create({ inherited: "x" });
 inherits.value = "b";
 inherits.label = "B";
+inherits.extraData = Playhouse.props.nested;
 Playhouse.render(h(App));
 """
-        props = {"nested": {"list": [1, 2.5, "two", True, None], "flag": False}, "title": "Hi"}
+        props = {"nested": {"list": [1, 2.5, "two", True, None], "flag": False, "a\0b": "c\0d"}, "title": "Hi"}
         values = self.assert_success(self.render_plugin(values_plugin, "--props", json.dumps(props), "--event", "pill:onChange:b"))
         self.assertEqual(values["errors"], [])
         self.assertEqual(json.loads(self.plugin_text(self.plugin_node(values["tree"], "props-echo"))), props,
@@ -394,7 +395,7 @@ Playhouse.render(h(App));
         self.assertIsNone(nan["size"], "NaN crosses as null, as JSON.stringify sends it.")
         self.assertEqual(nan["label"], "1970-01-01T00:00:00.000Z", "A Date crosses as its toJSON() string.")
         options = self.plugin_node(values["tree"], "pill")["props"]["options"]
-        self.assertEqual(options, [{"value": "a", "label": "A", "selfish": {}}, {"value": "b", "label": "B"}],
+        self.assertEqual(options, [{"value": "a", "label": "A", "selfish": {}}, {"value": "b", "label": "B", "extraData": props["nested"]}],
                          "Undefined, function, undefined-toJSON and inherited fields are left out of nested values, and toJSON runs once (a self-returning one gives {}).")
         self.assertEqual(self.plugin_node(values["tree"], "pill")["props"]["selected"], "a")
         self.assertEqual(self.plugin_text(self.plugin_node(values["tree"], "picked")), "string b", "An event value arrives as a JavaScript string.")

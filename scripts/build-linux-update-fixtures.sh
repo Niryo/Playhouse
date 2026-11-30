@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Build signed update fixtures without changing the checkout or its trust key.
+set -euo pipefail
+
+if (( $# != 1 )); then
+  printf 'Usage: %s <empty-output-directory>\n' "$0" >&2
+  exit 2
+fi
+repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mkdir -p -- "$1"
+output="$(cd "$1" && pwd)"
+if [[ -n "$(find "$output" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  printf 'Use an empty fixture output directory.\n' >&2
+  exit 2
+fi
+
+image="${PLAYHOUSE_LINUX_IMAGE:-playhouse-linux-dev}"
+if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
+  source "$repository/scripts/linux/docker-cleanup.sh"
+  playhouse_docker_build "$image" "$repository/scripts/linux" --platform linux/arm64
+fi
+scratch=/tmp/playhouse-swift-build
+cache=()
+if [[ -n "${PLAYHOUSE_LINUX_PACKAGE_CACHE:-}" ]]; then
+  cache=(-v "$PLAYHOUSE_LINUX_PACKAGE_CACHE:/build")
+  scratch=/build
+fi
+container="$(docker create --init --label com.playhouse=1 --platform linux/arm64 \
+  -v "$repository/Playhouse:/src/Playhouse:ro" -v "$repository/Vendor:/src/Vendor:ro" \
+  -v "$repository/scripts:/src/scripts:ro" -v "$repository/LICENSE:/src/LICENSE:ro" \
+  ${cache[@]+"${cache[@]}"} "$image" bash /src/scripts/linux/build-update-fixtures-in-container.sh "$scratch")"
+trap 'docker rm -f -v "$container" >/dev/null' EXIT
+docker start --attach "$container"
+docker cp "$container:/fixtures/." "$output/"

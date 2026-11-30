@@ -26,20 +26,47 @@ let coreForbiddenImports: [SwiftSetting] = [
 var targets: [Target] = [
     .target(
         name: "PlayhouseCore",
-        dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+        dependencies: [
+            .product(name: "GRDB", package: "GRDB.swift"),
+            .target(name: "CJavaScriptCoreGTK", condition: .when(platforms: [.linux])),
+            .target(name: "CPlayhouseCrypto", condition: .when(platforms: [.linux])),
+            .target(name: "CPlayhouseSound", condition: .when(platforms: [.linux])),
+        ],
         path: "Core",
         swiftSettings: coreForbiddenImports
-    ),
-    .target(
-        name: "PlayhouseUI",
-        dependencies: ["PlayhouseCore"],
-        path: "UI"
     ),
     .testTarget(
         name: "PlayhouseCoreTests",
         dependencies: ["PlayhouseCore"],
         path: "CoreTests"
     ),
+    .target(
+        name: "AtomSnapshotInputs",
+        dependencies: ["PlayhouseCore"],
+        path: "Tools/AtomSnapshots/Inputs"
+    ),
+    .systemLibrary(
+        name: "CJavaScriptCoreGTK",
+        path: "Platform/LinuxJavaScriptCore",
+        pkgConfig: "javascriptcoregtk-6.0",
+        providers: [.apt(["libjavascriptcoregtk-6.0-dev"])]
+    ),
+    .systemLibrary(
+        name: "CPlayhouseCrypto",
+        path: "Platform/LinuxCrypto",
+        pkgConfig: "libcrypto",
+        providers: [.apt(["libssl-dev"])]
+    ),
+    .systemLibrary(
+        name: "CPlayhouseSound",
+        path: "Platform/LinuxSound",
+        pkgConfig: "libcanberra",
+        providers: [.apt(["libcanberra-dev"])]
+    ),
+]
+
+var packageDependencies: [Package.Dependency] = [
+    .package(path: "../Vendor/GRDB.swift"),
 ]
 
 var products: [Product] = [
@@ -52,6 +79,11 @@ var products: [Product] = [
 // implementation they build on macOS only.
 targets += [
     .target(
+        name: "PlayhouseUI",
+        dependencies: ["PlayhouseCore"],
+        path: "UI"
+    ),
+    .target(
         name: "PlayhouseAtoms",
         dependencies: ["PlayhouseUI"],
         path: "Atoms"
@@ -61,10 +93,110 @@ targets += [
         dependencies: ["PlayhouseAtoms"],
         path: "Views"
     ),
+    .executableTarget(
+        name: "MacAtomSnapshots",
+        dependencies: ["PlayhouseAtoms", "PlayhouseCore", "AtomSnapshotInputs"],
+        path: "Tools/AtomSnapshots",
+        sources: ["MacAtomSnapshots.swift"]
+    ),
 ]
 products += [
     .library(name: "PlayhouseAtoms", targets: ["PlayhouseAtoms"]),
     .library(name: "PlayhouseViews", targets: ["PlayhouseViews"]),
+    .executable(name: "playhouse-atom-snapshots", targets: ["MacAtomSnapshots"]),
+]
+#endif
+
+#if os(Linux)
+packageDependencies += [
+    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "c1bb4690a23118425239d8067637c91bd5b48cf3"),
+]
+targets += [
+    .target(
+        name: "PlayhouseUI",
+        dependencies: [
+            "PlayhouseCore", "CGtkPlayhouse",
+            .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
+            .product(name: "GtkBackend", package: "swift-cross-ui"),
+            .product(name: "Gtk", package: "swift-cross-ui"),
+        ],
+        path: "UI"
+    ),
+    .target(
+        name: "PlayhouseAtoms",
+        dependencies: ["PlayhouseUI"],
+        path: "Atoms",
+        sources: [
+            "AtomButton.swift", "AtomDivider.swift", "AtomIcon.swift", "AtomLabel.swift", "AtomPanel.swift",
+            "AtomRegistry.swift", "AtomSpacer.swift", "AtomSpinner.swift", "AtomStack.swift", "AtomText.swift", "AtomTextField.swift",
+            "AtomModalHeader.swift", "Linux/AtomDatePicker.swift", "Linux/AtomPressArea.swift", "Linux/AtomCard.swift", "Linux/AtomChoiceBar.swift", "Linux/AtomCommonView.swift", "Linux/AtomMenu.swift",
+            "Linux/AtomScroll.swift", "Linux/AtomToggle.swift", "Linux/AtomPresentation.swift", "Linux/AtomContent.swift", "Linux/AtomInputs.swift", "Linux/AtomStyle.swift", "NativeViews.swift", "ComposerControls.swift", "DiffEditorPresentation.swift", "MarkdownBlocks.swift", "MarkdownText.swift", "AtomMarkdown.swift", "AtomImageLoader.swift",
+        ]
+    ),
+    .target(
+        name: "PlayhouseViews",
+        dependencies: ["PlayhouseAtoms"],
+        path: "Views"
+    ),
+    .executableTarget(
+        name: "LinuxPackageInstaller",
+        dependencies: ["PlayhouseCore"],
+        path: "Tools/LinuxPackageInstaller"
+    ),
+    .executableTarget(
+        name: "PlayhouseLinux",
+        dependencies: [
+            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse",
+            .product(name: "Gtk", package: "swift-cross-ui"),
+            .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
+            .product(name: "GtkBackend", package: "swift-cross-ui"),
+        ],
+        path: "LinuxApp"
+    ),
+    .systemLibrary(
+        name: "CGtkPlayhouse",
+        path: "Platform/LinuxGtk",
+        pkgConfig: "gtk4",
+        providers: [.apt(["libgtk-4-dev"])]
+    ),
+    .target(
+        name: "PlayhouseGtkCapture",
+        dependencies: ["CGtkPlayhouse"],
+        path: "Tools/AtomSnapshots/GtkCapture"
+    ),
+    .executableTarget(
+        name: "LinuxAtomSnapshots",
+        dependencies: [
+            "AtomSnapshotInputs", "PlayhouseAtoms", "PlayhouseCore", "PlayhouseUI", "PlayhouseGtkCapture",
+            .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
+            .product(name: "GtkBackend", package: "swift-cross-ui"),
+        ],
+        path: "Tools/AtomSnapshots/Linux"
+    ),
+    .executableTarget(
+        name: "CodexQuestionOwnershipProbe",
+        dependencies: ["PlayhouseCore"],
+        path: "Tools/BridgeTestProbes"
+    ),
+    .executableTarget(
+        name: "PlayhouseCLI",
+        dependencies: ["PlayhouseCore"],
+        path: "CLI"
+    ),
+    .executableTarget(
+        name: "PlayhouseDaemon",
+        dependencies: ["PlayhouseCore"],
+        path: "Bridge",
+        exclude: ["SandboxCheck.h"]
+    ),
+]
+products += [
+    .executable(name: "playhouse-linux-atom-snapshots", targets: ["LinuxAtomSnapshots"]),
+    .executable(name: "playhouse-cli", targets: ["PlayhouseCLI"]),
+    .executable(name: "playhouse-codex-question-probe", targets: ["CodexQuestionOwnershipProbe"]),
+    .executable(name: "playhouse-daemon", targets: ["PlayhouseDaemon"]),
+    .executable(name: "playhouse", targets: ["PlayhouseLinux"]),
+    .executable(name: "playhouse-package-installer", targets: ["LinuxPackageInstaller"]),
 ]
 #endif
 
@@ -72,9 +204,7 @@ let package = Package(
     name: "Playhouse",
     platforms: [.macOS(.v14)],
     products: products,
-    dependencies: [
-        .package(path: "../Vendor/GRDB.swift"),
-    ],
+    dependencies: packageDependencies,
     targets: targets,
     swiftLanguageModes: [.v5]
 )

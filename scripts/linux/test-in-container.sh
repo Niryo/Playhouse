@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+scratch=(--scratch-path "$1" --force-resolved-versions)
+mode="$2"
+shift 2
+
+# SwiftPM resolves remote dependencies into a lockfile beside Package.swift.
+# Build from an isolated writable copy while keeping the host source read-only.
+mkdir -p /work
+tar -C /src --exclude='Playhouse/.build' --exclude='Playhouse/.swiftpm' -cf - Playhouse Vendor |
+  tar -C /work -xf -
+cd /work/Playhouse
+cp /src/scripts/linux/Package.resolved Package.resolved
+
+if [[ "$mode" == ui ]]; then
+  mkdir -p /ui-results
+  exec bash /src/scripts/linux/test-visible.sh "${scratch[1]}" "$@"
+fi
+
+if [[ "$mode" == atoms ]]; then
+  swift build "${scratch[@]}" --product playhouse-linux-atom-snapshots
+  snapshot="$(swift build "${scratch[@]}" --show-bin-path)/playhouse-linux-atom-snapshots"
+  manifest=/src/scripts/atom-snapshots/catalog-fixtures.json
+  mkdir -p /atom-results/linux
+  fixtures="$(python3 /src/scripts/atom-snapshots/compare.py --manifest "$manifest" --list-linux)"
+  while IFS= read -r fixture; do
+    xvfb-run -a dbus-run-session -- env GSK_RENDERER=cairo \
+      timeout 15s "$snapshot" "$manifest" "$fixture" /work/Playhouse/Resources/PluginRuntime "/atom-results/linux/$fixture.png"
+  done <<< "$fixtures"
+  exec python3 /src/scripts/atom-snapshots/compare.py \
+    --manifest "$manifest" --reference /src/scripts/atom-snapshots/macos \
+    --candidate /atom-results/linux --output /atom-results/comparison
+fi
+
+if [[ "$mode" == bridge ]]; then
+  if [[ "${1:-}" == --ported ]]; then
+    if (( $# != 1 )); then
+      printf 'Use --ported by itself to run the registered Linux CLI cases.\n' >&2
+      exit 2
+    fi
+    shift
+    ported="$(python3 /src/scripts/check-test-parity.py --list-linux-cli)"
+    if [[ -z "$ported" ]]; then
+      printf 'The Linux CLI registry is empty.\n' >&2
+      exit 2
+    fi
+    while IFS= read -r case_id; do
+      set -- "$@" --case "$case_id"
+    done <<< "$ported"
+  fi
+  scratch+=(-Xswiftc -DPLAYHOUSE_LINUX_BRIDGE_TESTS)
+fi
+
+swift --version
+swift build "${scratch[@]}" --target PlayhouseUI
+swift build "${scratch[@]}" --product playhouse-cli
+swift build "${scratch[@]}" --product playhouse-daemon
+binary_directory="$(swift build "${scratch[@]}" --show-bin-path)"
+ln -sfn /work/Playhouse/Resources/PluginRuntime "${binary_directory}/PluginRuntime"
+cli="${binary_directory}/playhouse-cli"
+"$cli" help --for task >/dev/null
+swift test "${scratch[@]}"
+python3 /src/scripts/atom-snapshots/test_compare.py
+
+if [[ "$mode" == bridge ]]; then
+  output="$(mktemp -d /tmp/playhouse-linux-bridge.XXXXXX)"
+  test_cases="$output/cases"
+  install -d -m 700 -o ubuntu -g ubuntu "$test_cases"
+  chmod 755 "$output"
+
+  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" \
+    "$binary_directory/Assets/PlayhouseLogo.png" "$binary_directory/Assets/AppIcon.png"
+  clang /src/scripts/linux/test-read-only.c -o "$binary_directory/playhouse-read-only"
+  swift build "${scratch[@]}" --product playhouse-codex-question-probe
+  setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash /src/scripts/linux/test-bridge-as-user.sh "$binary_directory" "$test_cases" "$@"
+
+  # This separate check needs different UIDs and manages its daemon itself.
+  export XDG_RUNTIME_DIR="$output/peer-runtime"
+  mkdir -m 700 "$XDG_RUNTIME_DIR"
+  python3 /src/scripts/linux/check-bridge-peer.py "$cli" "$output/peer-data"
+fi

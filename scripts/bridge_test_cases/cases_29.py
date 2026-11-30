@@ -449,16 +449,24 @@ Playhouse.render(h(DMs));
         self.assertNotIn("finished", self.plugin_state("listener-plugin", environment), "Another plugin listening for agent.finished never hears slack-dms's runs.")
 
         # Cut off with its daemon, a run is reported interrupted by the next one.
+        child_marker = Path(f"{executable}.agent-child")
+        child_marker.touch()
+        self.addCleanup(lambda: child_marker.unlink(missing_ok=True))
         interrupted_id = self.assert_success(run(user="U10"))["runID"]
-        orphan = self.wait_for(lambda: next((entry["pid"] for entry in self.jsonl(f"{executable}.agent-runs") if "U10" in entry["prompt"]), None),
-                               "The U10 agent started.")
+        orphan = self.wait_for(lambda: next((entry for entry in self.jsonl(f"{executable}.agent-runs") if "U10" in entry["prompt"]), None),
+                               "The U10 agent started a child process.")
         self.kill_daemon(environment)
-        self.assertTrue(self.process_is_running(orphan), "The agent outlived its daemon.")
+        self.assertTrue(self.process_is_running(orphan["pid"]), "The agent outlived its daemon.")
+        self.assertTrue(self.process_is_running(orphan["childPID"]), "The agent's child outlived the daemon.")
         self.assertEqual(self.assert_success(self.call_cli("agent", "runs", extra_environment=environment)[0])["runs"], [])
         # The service reports it on the board (a test store's settings can't be read back across daemons).
         self.wait_for(lambda: "Slack task failed for U10: interrupted" in board_titles(), "The next daemon reports the cut-off run, with its context.", timeout=30)
         self.assertNotIn(interrupted_id, [entry["runID"] for entry in self.assert_success(self.call_cli("agent", "runs", extra_environment=environment)[0])["runs"]])
-        self.wait_for(lambda: not self.process_is_running(orphan), "The orphaned agent is stopped.", timeout=10)
+        self.wait_for(
+            lambda: not any(self.process_is_running(orphan[key]) for key in ("pid", "childPID")),
+            "Recovery stops the orphaned agent and its child.", timeout=10,
+        )
+        child_marker.unlink()
 
         # Deleting the plugin stops its runs, with no event.
         self.assert_success(run(user="U11"))

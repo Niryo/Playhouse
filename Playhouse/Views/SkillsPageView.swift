@@ -3,14 +3,6 @@ import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
 
-/// What a Skills page opened from the composer's `/` menu shows first: a skill's
-/// editor, an MCP server's editor, or an MCP server's sign-in with one agent.
-package enum SkillsPageFocus: Equatable {
-    case skill(id: String)
-    case mcpServer(id: String)
-    case mcpSignIn(name: String, provider: ConversationProvider)
-}
-
 /// The task's skill gallery, agent rules and MCP servers: its repositories'
 /// skills, instruction files and servers, the user's global ones, and the ones
 /// that came with each provider. Every skill, rule or server a user adds works with both Claude and Codex,

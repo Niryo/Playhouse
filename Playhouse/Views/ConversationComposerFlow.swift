@@ -429,14 +429,11 @@ extension TaskConversationView {
         }
     }
     package func defaultScheduleDraft(kind: TaskScheduleKind) -> ComposerSchedule {
-        var draft = ComposerSchedule()
-        draft.kind = kind
-        if kind == .recurring, !Self.placeholderTitles.contains(task.title) { draft.title = task.title }
-        return draft
+        ComposerSchedule(kind: kind, taskTitle: task.title)
     }
 
     package func confirmScheduleHint() {
-        guard scheduleDraft.validationMessage() == nil else { return }
+        guard scheduleValidationMessage == nil else { return }
         isSchedulePopoverPresented = false
         composerDraft.focusRequest += 1
         let schedule = scheduleDraft

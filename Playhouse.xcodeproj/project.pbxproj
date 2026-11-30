@@ -508,6 +508,7 @@
 				"$(SRCROOT)/Playhouse/Core/Bridge/CLICommandCatalog.swift",
 				"$(SRCROOT)/Playhouse/Core/Bridge/BridgeSocket.swift",
 				"$(SRCROOT)/Playhouse/Core/Bridge/UpdateCore.swift",
+				"$(SRCROOT)/Playhouse/Core/Platform/ReleaseSignature.swift",
 				"$(SRCROOT)/Playhouse/Core/Bridge/ReleaseSigningKey.swift",
 				"$(SRCROOT)/Playhouse/Core/Bridge/UpdateManager.swift",
 				"$(SRCROOT)/Playhouse/Bridge/DaemonMain.swift",

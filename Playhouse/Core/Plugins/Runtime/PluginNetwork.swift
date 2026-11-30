@@ -13,8 +13,10 @@ package enum PluginNetwork {
     package static let maxResponseBytes = 10 * 1024 * 1024
     package static let defaultTimeout: TimeInterval = 30
 
+    #if !canImport(FoundationNetworking)
     /// No cookies, credentials or cache shared with anything else.
-    package static let session = URLSession(configuration: .ephemeral)
+    private static let session = URLSession(configuration: .ephemeral)
+    #endif
 
     package static func fetch(_ arguments: PluginValue) async -> Result<PluginValue, PluginHostError> {
         let request: URLRequest
@@ -28,9 +30,11 @@ package enum PluginNetwork {
         do {
             let redirects = RedirectCounter()
             #if canImport(FoundationNetworking)
-            // swift-corelibs-foundation has no byte stream: the whole body arrives, then is
-            // measured against the limit.
-            let (data, response) = try await session.data(for: request, delegate: redirects)
+            // FoundationNetworking follows the redirect through the session
+            // delegate. Its asynchronous data API does not notify task delegates.
+            let session = URLSession(configuration: .ephemeral, delegate: redirects, delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 return .failure(PluginHostError(code: "network_error", message: "\(request.url?.absoluteString ?? "The URL") didn't answer over HTTP."))
             }
@@ -114,8 +118,11 @@ private final class RedirectCounter: NSObject, URLSessionTaskDelegate, @unchecke
 
     var followed: Bool { lock.withLock { count > 0 } }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
         lock.withLock { count += 1 }
-        return request
+        completionHandler(request)
     }
 }

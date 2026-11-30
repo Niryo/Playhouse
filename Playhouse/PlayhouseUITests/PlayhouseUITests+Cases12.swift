@@ -630,15 +630,20 @@ extension PlayhouseUITests {
             XCTAssertTrue(terminateAppAndWait(app))
         }
     }
-    // case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way.
+    // case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
     func test_turn_events_stream_to_a_watcher_that_did_not_send() throws {
         let executable = WorkspaceFixture.root.appendingPathComponent("claude-fixture-reattach").path
         claudeFixtureExecutable = executable
         clearReattachMarkers(executable)
+        let taskFolder = fixture.parent.appendingPathComponent("watched-task-folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: taskFolder, withIntermediateDirectories: false)
         let task = try XCTUnwrap(try runCLI([
-            "task", "create", "--title", "Watched turn", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
+            "task", "create", "--title", "Watched turn", "--prompt", "Fixture task description.", "--root", taskFolder.path, "--provider", "claude",
         ])["result"] as? [String: Any])
         let taskID = try XCTUnwrap(task["id"] as? String)
+        // The creation prompt is the composer's unsent draft, and while the composer holds a draft
+        // Send takes Stop's place; the watched turn is shown with an empty composer.
+        _ = try runCLI(["task", "draft", taskID, "--text", ""])
         let idle = try runCLI(["conversation", "watch", taskID])
         XCTAssertEqual((idle["result"] as? [String: Any])?["watched"] as? Bool, false, "A watch on a task with no turn ends at once.")
         let missing = try runCLI(["conversation", "watch", UUID().uuidString], expectedStatus: 3)
@@ -651,7 +656,12 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".reattach-ready") }, timeout: 20))
         XCTAssertTrue(transcriptMessage("Stream to a watcher.").waitToExist(timeout: 15), "The window shows the prompt of a turn it didn't send.")
         XCTAssertTrue(waitUntil({ self.element("pause-response-button").exists }, timeout: 15), "The window shows the turn as running.")
+        touch(executable + ".reattach-live")
+        let liveReply = app.groups.matching(NSPredicate(format: "label CONTAINS %@", "Live before release.")).firstMatch
+        XCTAssertTrue(liveReply.waitToExist(timeout: 15), "The watcher shows a live delta while the sender is held.")
+        XCTAssertTrue(element("pause-response-button").exists)
         attachScreenshot(named: "watched-turn-running")
+        attachElementScreenshot(liveReply, named: "watched-live-reply")
         touch(executable + ".reattach-release")
         XCTAssertTrue(transcriptMessage("After restart.").waitToExist(timeout: 20), "The window streams the watched turn's text.")
         let (sent, senderEvents) = try finishCLIProcessCapturingEvents(sender)
@@ -663,6 +673,30 @@ extension PlayhouseUITests {
         XCTAssertTrue(transcriptMessage("After restart.").exists, "The finished turn's answer is shown.")
         XCTAssertEqual(try historyTexts(taskID: taskID).filter { $0 == "After restart." }.count, 1)
         attachScreenshot(named: "watched-turn-finished")
+        let prior = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        try FileManager.default.removeItem(at: taskFolder)
+        let composer = element("message-composer")
+        composer.click()
+        composer.typeKey("a", modifierFlags: .command)
+        composer.typeKey(.delete, modifierFlags: [])
+        composer.typeText("Stream to a watcher.")
+        element("send-message-button").click()
+        XCTAssertTrue(element("codex-chat-error").waitToExist(timeout: 15), "The repeated send was rejected.")
+        XCTAssertTrue(waitUntil({
+            guard let task = try? self.taskRecord(id: taskID) else { return false }
+            return task["hasUnsentDraft"] as? Bool == true && task["savedPrompt"] as? String == "Stream to a watcher."
+        }, timeout: 15), "The repeated submission returns to the durable draft.")
+        XCTAssertTrue(waitUntil({
+            composer.value as? String == "Stream to a watcher." && self.element("send-message-button").exists
+        }, timeout: 15), "The repeated prompt returns to the open composer.")
+        let saved = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        XCTAssertEqual(
+            try JSONSerialization.data(withJSONObject: XCTUnwrap(prior["messages"]), options: .sortedKeys),
+            try JSONSerialization.data(withJSONObject: XCTUnwrap(saved["messages"]), options: .sortedKeys),
+            "The rejected repeat did not alter the transcript."
+        )
+        attachScreenshot(named: "repeated-prompt-restored")
+        attachElementScreenshot(composer, named: "repeated-prompt-composer")
     }
     // case-contract: test_untracked_agent_process_is_stopped_on_startup | On a daemon's first request for a data folder, a process whose standard streams point into the folder's Claude or Codex run directories but that no run or server manifest accounts for is stopped, while a process writing into a run or server whose spawn is still being recorded is left alone.
     func test_untracked_agent_process_is_stopped_on_startup() throws {

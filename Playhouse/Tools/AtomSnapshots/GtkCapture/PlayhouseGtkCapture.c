@@ -1,0 +1,58 @@
+#include "PlayhouseGtkCapture.h"
+#include <gtk/gtk.h>
+#include <stdlib.h>
+
+typedef struct {
+    GtkWidget *widget;
+    char *filename;
+    int width;
+    int height;
+    int scale;
+    unsigned int attempts;
+} Capture;
+
+static gboolean capture_frame(gpointer data) {
+    Capture *capture = data;
+    GtkWidget *widget = capture->widget;
+    if (!gtk_widget_get_mapped(widget) || gtk_widget_get_width(widget) != capture->width ||
+        gtk_widget_get_height(widget) != capture->height) {
+        if (++capture->attempts < 250) return G_SOURCE_CONTINUE;
+        g_printerr("Timed out waiting for GTK capture %s: requested %dx%d, allocated %dx%d, mapped=%d\n",
+                   capture->filename, capture->width, capture->height,
+                   gtk_widget_get_width(widget), gtk_widget_get_height(widget), gtk_widget_get_mapped(widget));
+        exit(EXIT_FAILURE);
+    }
+
+    GdkPaintable *paintable = gtk_widget_paintable_new(widget);
+    GtkSnapshot *snapshot = gtk_snapshot_new();
+    gtk_snapshot_scale(snapshot, capture->scale, capture->scale);
+    gdk_paintable_snapshot(paintable, GDK_SNAPSHOT(snapshot), capture->width, capture->height);
+    GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
+    gboolean saved = FALSE;
+    if (node) {
+        GtkNative *native = gtk_widget_get_native(widget);
+        GskRenderer *renderer = gtk_native_get_renderer(native);
+        graphene_rect_t viewport = GRAPHENE_RECT_INIT(
+            0, 0, capture->width * capture->scale, capture->height * capture->scale
+        );
+        GdkTexture *texture = gsk_renderer_render_texture(renderer, node, &viewport);
+        saved = gdk_texture_save_to_png(texture, capture->filename);
+        g_object_unref(texture);
+        gsk_render_node_unref(node);
+    }
+    g_object_unref(paintable);
+    if (!saved) g_printerr("Could not save widget capture to %s\n", capture->filename);
+    exit(saved ? EXIT_SUCCESS : EXIT_FAILURE);
+}
+
+int playhouse_capture_widget(void *widget, const char *filename, int width, int height, int scale) {
+    if (!widget || !filename || width <= 0 || height <= 0 || scale <= 0) return 0;
+    Capture *capture = g_new0(Capture, 1);
+    capture->widget = g_object_ref(GTK_WIDGET(widget));
+    capture->filename = g_strdup(filename);
+    capture->width = width;
+    capture->height = height;
+    capture->scale = scale;
+    g_timeout_add(30, capture_frame, capture);
+    return 1;
+}

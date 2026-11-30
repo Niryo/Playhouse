@@ -653,7 +653,7 @@ package struct ComposerModelPicker: PHView {
 
 extension ComposerView where Header == PHEmptyView, ScheduleContent == PHEmptyView {
     package init(model: ComposerModel, actions: ComposerActions = ComposerActions()) {
-        self.init(model: model, actions: actions, header: { PHEmptyView() }, scheduleContent: { PHEmptyView() })
+        self.init(model: model, actions: actions, header: PHEmptyView.init, scheduleContent: PHEmptyView.init)
     }
 }
 

@@ -753,3 +753,11 @@ private struct DiagnosticValueTransfer<Value>: @unchecked Sendable {
     let value: Value
     init(_ value: Value) { self.value = value }
 }
+
+extension PlayhouseDiagnostics {
+    /// A debugging line on standard error while PLAYHOUSE_TRACE is set; nothing otherwise.
+    package nonisolated static func trace(_ message: @autoclosure () -> String) {
+        guard ProcessInfo.processInfo.environment["PLAYHOUSE_TRACE"] != nil else { return }
+        FileHandle.standardError.write(Data("trace: \(message())\n".utf8))
+    }
+}

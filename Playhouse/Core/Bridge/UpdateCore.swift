@@ -1,6 +1,3 @@
-#if canImport(CryptoKit)
-import CryptoKit
-#endif
 import Foundation
 #if canImport(Security)
 import Security
@@ -11,9 +8,8 @@ import Security
 /// installer that replaces the app. Compiled into the app, the CLI and the daemon
 /// (see scripts/build-bridge.sh); the daemon's `UpdateManager` drives the rest.
 ///
-/// Updates replace a signed macOS app bundle. On a platform without CryptoKit or the
-/// Security framework, manifest and bundle verification always reject, so nothing installs;
-/// a Linux build updates through its package manager instead.
+/// macOS updates replace a signed app bundle. Release manifests use Ed25519
+/// signatures on both macOS and Linux.
 package enum PlayhouseRelease {
     /// Info.plist key `scripts/release.sh` sets to "stable". A build without it is
     /// a development build: it never checks for, offers or installs an update.
@@ -194,24 +190,18 @@ package struct ReleaseVerificationError: LocalizedError {
 package enum ReleaseManifestVerifier {
     /// The release info, only if `publicKey` signed it.
     package static func verify(_ data: Data, publicKey: String) throws -> ReleaseInfo {
-        #if canImport(CryptoKit)
         guard !publicKey.isEmpty, let keyData = Data(base64Encoded: publicKey),
-              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData) else {
+              keyData.count == 32 else {
             throw ReleaseVerificationError(code: "update_unavailable", message: "This build has no release signing key, so it can't verify updates.")
         }
-        #endif
         guard let manifest = try? JSONDecoder().decode(SignedReleaseManifest.self, from: data),
               let payload = Data(base64Encoded: manifest.payload),
               let signature = Data(base64Encoded: manifest.signature) else {
             throw ReleaseVerificationError.rejected("The release manifest isn't readable.")
         }
-        #if canImport(CryptoKit)
-        guard key.isValidSignature(signature, for: payload) else {
+        guard ReleaseSignature.isValid(signature, for: payload, publicKey: keyData) else {
             throw ReleaseVerificationError.rejected("The release manifest's signature doesn't match Playhouse's release key.")
         }
-        #else
-        throw ReleaseVerificationError(code: "update_unavailable", message: "This platform installs Playhouse updates through its package manager.")
-        #endif
         guard let info = try? JSONDecoder().decode(ReleaseInfo.self, from: payload) else {
             throw ReleaseVerificationError.rejected("The signed release manifest isn't readable.")
         }

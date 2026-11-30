@@ -276,8 +276,9 @@ class BridgeTestCases22:
         self.assertEqual(len(wrappers), 1, f"One wrapper carries the plugin skill: {directories}")
         self.assertSamePath(wrappers[0].parent, self.data_directory / "skill-bridge" / "claude")
         skill = wrappers[0] / ".claude" / "skills" / "playhouse-plugin" / "SKILL.md"
-        self.assertTrue(os.path.realpath(skill).endswith("Contents/Resources/PluginRuntime/skills/playhouse-plugin/SKILL.md"),
-                        "The wrapper links to the skill in the app bundle.")
+        runtime = self.cli.parent / "PluginRuntime" if sys.platform.startswith("linux") else self.cli.parent.parent / "Resources" / "PluginRuntime"
+        self.assertSamePath(skill, runtime / "skills" / "playhouse-plugin" / "SKILL.md",
+                            "The wrapper links to the skill shipped with Playhouse.")
         self.assertIn("name: playhouse-plugin", skill.read_text(encoding="utf-8"))
         self.assertIn("playhouse-plugin", turn["skills"], "Claude Code loads the bundled skill.")
         self.assertFalse((self.skills_home / ".claude" / "skills" / "playhouse-plugin").exists(), "Nothing is installed in the user's skills.")
@@ -1022,13 +1023,25 @@ class BridgeTestCases22:
             return task if not task["hasUnsentDraft"] else None
         self.wait_for(draft_cleared, "Once the scheduled message is sent, it is no longer the composer's draft.")
 
-        contents = Path(self.cli).resolve().parent.parent
-        bundle_identifier = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleIdentifier"]
-        agent = plistlib.loads((contents / "Library" / "LaunchAgents" / f"{bundle_identifier}.scheduler.plist").read_bytes())
-        self.assertEqual(agent["Label"], f"{bundle_identifier}.scheduler")
-        self.assertEqual(agent["BundleProgram"], "Contents/MacOS/playhouse-cli")
-        self.assertEqual(agent["ProgramArguments"], ["playhouse-cli", "schedule", "tick"])
-        self.assertEqual(agent["StartInterval"], 60, "The agent ticks every minute while the app is closed.")
+        if sys.platform.startswith("linux"):
+            import configparser
+
+            source = Path(__file__).resolve().parent / "linux"
+            units = configparser.ConfigParser()
+            read = units.read([source / "playhouse-scheduler.service", source / "playhouse-scheduler.timer"])
+            self.assertEqual(len(read), 2, "The Linux package has a scheduler service and timer.")
+            self.assertEqual(units["Service"]["ExecStart"], "/usr/bin/playhouse-cli schedule tick")
+            self.assertEqual(units["Timer"]["OnActiveSec"], "60s")
+            self.assertEqual(units["Timer"]["OnUnitActiveSec"], "60s")
+            self.assertEqual(units["Install"]["WantedBy"], "timers.target")
+        else:
+            contents = Path(self.cli).resolve().parent.parent
+            bundle_identifier = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleIdentifier"]
+            agent = plistlib.loads((contents / "Library" / "LaunchAgents" / f"{bundle_identifier}.scheduler.plist").read_bytes())
+            self.assertEqual(agent["Label"], f"{bundle_identifier}.scheduler")
+            self.assertEqual(agent["BundleProgram"], "Contents/MacOS/playhouse-cli")
+            self.assertEqual(agent["ProgramArguments"], ["playhouse-cli", "schedule", "tick"])
+            self.assertEqual(agent["StartInterval"], 60, "The agent ticks every minute while the app is closed.")
 
         soon_id = self.create_task("Due on the real clock", provider="claude")["id"]
         soon = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0) + datetime.timedelta(seconds=3)
@@ -1140,7 +1153,7 @@ class BridgeTestCases22:
         self.wait_for(lambda: review_modes(run_id) == ["manual"], "The run reached Review in its schedule's Manual mode.")
         # Saving PR for the tasks saved while PR was the default leaves a run whose schedule exists
         # inheriting its schedule's mode.
-        subprocess.run(["/usr/bin/defaults", "delete", self.defaults_suite, "existingTaskPullRequestModesPinned"], check=False, capture_output=True)
+        self.delete_default("existingTaskPullRequestModesPinned")
         self.assertFalse(self.default_exists("existingTaskPullRequestModesPinned"))
         self.assertIsNone(self.pull_request_mode(run_id), "A run whose schedule exists keeps no mode of its own.")
         self.assertEqual(self.pull_request_mode(template_id), "manual", "A schedule's chosen mode is kept.")
@@ -1175,7 +1188,7 @@ class BridgeTestCases22:
         self.assertEqual(self.assert_success(self.call_cli("schedule", "list")[0])["tasks"], [])
         # A run whose schedule is gone was in PR mode while PR was the default, so it gets PR saved as its own.
         self.assertTrue(self.assert_success(self.call_cli("task", "delete", template_id)[0])["deleted"])
-        subprocess.run(["/usr/bin/defaults", "delete", self.defaults_suite, "existingTaskPullRequestModesPinned"], check=False, capture_output=True)
+        self.delete_default("existingTaskPullRequestModesPinned")
         self.assertFalse(self.default_exists("existingTaskPullRequestModesPinned"))
         self.assertEqual(self.pull_request_mode(run_id), "pr", "A run whose schedule was deleted gets PR saved as its own.")
         self.assertTrue(self.default_exists("existingTaskPullRequestModesPinned"))
@@ -1277,7 +1290,7 @@ class BridgeTestCases22:
         first_image = self.data_directory / "first-turn.png"
         first_image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"))
         second_image = self.data_directory / "second-turn.jpg"
-        subprocess.run(["sips", "-s", "format", "jpeg", str(first_image), "--out", str(second_image)], check=True, capture_output=True)
+        self.convert_fixture_image(first_image, second_image)
 
         task_id = self.create_task("Claude deferred images", roots=[self.primary])["id"]
         self.assert_success(self.call_cli("conversation", "provider", task_id, "set", "claude")[0])

@@ -350,6 +350,30 @@ package final class BoardTaskManager {
     /// stopped before this (`ConversationManager.deleteTask`), so a wait this long means some
     /// other operation is stuck, and the delete fails instead of hanging.
     package static let deleteLockTimeout: Duration = .seconds(10)
+    package static let pendingTaskTitle = "Untitled task"
+
+    /// A pending new conversation may be discarded only before anyone adds work to it.
+    /// The window may acknowledge the draft it just cleared, by the exact edit timestamp
+    /// of its own last completed save. Any other persisted draft keeps the task.
+    package func discardEmptyTask(_ id: UUID, clearingDraftEditedAt: Date? = nil) async throws -> Bool {
+        try await withConversationTurnReservationIfFree(id) {
+            try await self.withTaskOperationLock(id, timeout: Self.deleteLockTimeout) {
+                let task = try self.requireTask(id)
+                let emptyDraft = task.savedPrompt == nil && task.draftImageDataURLs.isEmpty
+                let clearedDraft = clearingDraftEditedAt.map { task.draftEditedAt == $0 } == true
+                guard task.status == .backlog, task.title == Self.pendingTaskTitle,
+                      emptyDraft || clearedDraft, task.pendingSubmittedPrompt == nil,
+                      task.codexThreadID == nil, task.claudeSessionID == nil, task.openCodeSessionID == nil,
+                      task.scheduleKind == nil, task.pendingAnnotationsData == nil,
+                      task.repositoryWorktrees.allSatisfy(\.isPending), task.pastRepositoryWorktrees.isEmpty,
+                      try self.readQueuedMessages()[id.uuidString, default: []].isEmpty else { return false }
+                let transcript = try self.conversationTranscriptStore().read(id, turns: .latest, includeImages: false)
+                guard transcript.turns.isEmpty, transcript.pendingUserInputRequest == nil else { return false }
+                try await self.deleteTaskWhileLocked(task, diagnostics: [:])
+                return true
+            }
+        } ?? false
+    }
 
     package func delete(_ id: UUID, diagnostics: [String: String] = [:]) async throws {
         do {

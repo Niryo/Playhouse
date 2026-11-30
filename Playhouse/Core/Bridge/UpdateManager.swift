@@ -18,6 +18,8 @@ package struct UpdateStatus: Codable, Equatable {
     package var progress: Double?
     /// While waiting: how many agents are still running a turn.
     package var activeTurns: Int?
+    /// While waiting on Linux: how many plugin agents are running in this store.
+    package var activePluginRuns: Int?
     /// While waiting: how many tasks and chats hold a message that wasn't sent.
     package var unsentDrafts: Int?
     package var error: String?
@@ -58,6 +60,10 @@ package final class UpdateManager {
     private struct State: Codable {
         var lastCheckedAt: Date?
         var available: ReleaseInfo?
+        #if os(Linux)
+        var availableManifest: Data?
+        var installingWhenIdle: Bool?
+        #endif
         var stagedVersion: String?
         var error: String?
         var installingSince: Date?
@@ -106,12 +112,20 @@ package final class UpdateManager {
         let ownBundle = Bundle.main.bundleURL.standardizedFileURL
         target = overrides["__updateTargetApp"].map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL } ?? ownBundle
         targetIsThisApp = target.resolvingSymlinksInPath().path == ownBundle.resolvingSymlinksInPath().path
+        #if os(Linux)
+        let targetInfo = Self.linuxPackageInfo
+        channel = PlayhouseRelease.channel(of: targetInfo)
+        feedURL = LinuxPackageRelease.feedURL
+        releaseAPIURL = LinuxPackageRelease.releaseAPIURL
+        publicKey = ReleaseSigningKey.publicKey
+        #else
         let targetInfo = PlayhouseRelease.infoDictionary(ofBundle: target) ?? Bundle.main.infoDictionary ?? [:]
         channel = PlayhouseRelease.channel(of: targetInfo)
         feedURL = overrides["__updateFeedURL"].flatMap(URL.init(string:)) ?? PlayhouseRelease.feedURL
         releaseAPIURL = overrides["__updateReleaseAPIURL"].flatMap(URL.init(string:))
             ?? (overrides["__updateFeedURL"] == nil ? PlayhouseRelease.latestReleaseAPIURL : nil)
         publicKey = overrides["__updatePublicKey"] ?? ReleaseSigningKey.publicKey
+        #endif
         relaunchEnvironment = Self.relaunchEnvironment(for: request, target: targetInfo)
         let root = storeDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -122,18 +136,43 @@ package final class UpdateManager {
 
     private var isDevelopment: Bool { channel != PlayhouseRelease.stableChannel }
     private var stateURL: URL { stateDirectory.appendingPathComponent("state.json") }
+    #if os(Linux)
+    private static var linuxPackageInfo: [String: Any] {
+        guard let build = LinuxPackageRelease.InstalledBuild.current else { return [:] }
+        return [
+            "CFBundleIdentifier": PlayhouseAppIdentity.applicationIdentifier,
+            "CFBundleShortVersionString": build.version,
+            "CFBundleVersion": build.build,
+            PlayhouseRelease.channelKey: build.channel,
+        ]
+    }
+    private var targetInfo: [String: Any] { Self.linuxPackageInfo }
+    #else
     private var targetInfo: [String: Any] { PlayhouseRelease.infoDictionary(ofBundle: target) ?? [:] }
+    #endif
     private var currentVersion: String { targetInfo["CFBundleShortVersionString"] as? String ?? "" }
 
     /// A copy macOS runs from a translocated or read-only folder can't be
     /// replaced, so it doesn't update until it is moved to Applications.
     private var isMisplaced: Bool {
+        #if os(Linux)
+        return false
+        #else
         let folder = target.deletingLastPathComponent().path
         return target.path.contains("/AppTranslocation/") || access(folder, W_OK) != 0
+        #endif
     }
 
     private var activeTurnCount: Int {
         ConversationRuntimeSnapshot.current(dataDirectory: runtimeScope).activeThreadIDs.count
+    }
+
+    private var activePluginRunCount: Int {
+        #if os(Linux)
+        PluginAgentRuns.activeCount(in: PluginAgentRunStore(storeDirectory: stateDirectory.deletingLastPathComponent().path))
+        #else
+        0
+        #endif
     }
 
     package func status() -> UpdateStatus {
@@ -158,6 +197,13 @@ package final class UpdateManager {
             status.error = PlayhouseRelease.moveToApplicationsMessage
         } else if let since = state.installingSince, Date().timeIntervalSince(since) < 10 * 60 {
             status.phase = "installing"
+            #if os(Linux)
+            if state.installingWhenIdle == true {
+                status.activeTurns = activeTurnCount
+                status.activePluginRuns = activePluginRunCount
+                status.unsentDrafts = unsentDrafts()
+            }
+            #endif
         } else if let progress {
             status.phase = "downloading"
             status.progress = progress
@@ -167,6 +213,9 @@ package final class UpdateManager {
             status.phase = state.installWhenIdle == true ? "waiting" : "ready"
             if state.installWhenIdle == true {
                 status.activeTurns = activeTurnCount
+                #if os(Linux)
+                status.activePluginRuns = activePluginRunCount
+                #endif
                 status.unsentDrafts = unsentDrafts()
             }
         } else if state.available != nil {
@@ -185,12 +234,25 @@ package final class UpdateManager {
             return status()
         }
         do {
-            let release = try ReleaseManifestVerifier.verify(try await fetchManifest(), publicKey: publicKey)
+            let manifest = try await fetchManifest()
+            #if os(Linux)
+            let release = try LinuxPackageRelease.signedRelease(manifest, publicKey: publicKey)
+            let supported = LinuxPackageRelease.supports(release)
+            #else
+            let release = try ReleaseManifestVerifier.verify(manifest, publicKey: publicKey)
+            let supported = release.runsOnThisMac
+            #endif
+            #if os(Linux)
+            state = loadState()
+            #endif
             state.lastCheckedAt = Date()
             guard let offered = PlayhouseVersion(release.version),
                   let installed = PlayhouseVersion(currentVersion), offered > installed,
-                  release.runsOnThisMac else {
+                  supported else {
                 state.available = nil
+                #if os(Linux)
+                state.availableManifest = nil
+                #endif
                 state.stagedVersion = nil
                 state.error = nil
                 try saveState(state)
@@ -201,10 +263,16 @@ package final class UpdateManager {
                 state.installWhenIdle = nil
             }
             state.available = release
+            #if os(Linux)
+            state.availableManifest = manifest
+            #endif
             state.error = nil
             try saveState(state)
             return status()
         } catch {
+            #if os(Linux)
+            state = loadState()
+            #endif
             state.lastCheckedAt = Date()
             // A scheduled check fails quietly; the next one tries again.
             if kind == .manual { state.error = error.localizedDescription }
@@ -223,7 +291,12 @@ package final class UpdateManager {
         }
         if isStaged(release) { return status() }
         let key = stateDirectory.path
-        guard Self.downloadProgress[key] == nil else {
+        #if os(Linux)
+        let isBusy = Self.downloadTasks[key] != nil || Self.downloadProgress[key] != nil
+        #else
+        let isBusy = Self.downloadProgress[key] != nil
+        #endif
+        guard !isBusy else {
             throw BridgeCommandError(code: "update_busy", message: "Playhouse \(release.version) is already downloading.")
         }
         Self.downloadProgress[key] = 0
@@ -233,8 +306,22 @@ package final class UpdateManager {
         state.installWhenIdle = nil
         try saveState(state)
 
-        let work = stateDirectory.appendingPathComponent("download", isDirectory: true)
         do {
+            #if os(Linux)
+            guard let manifest = state.availableManifest else {
+                throw ReleaseVerificationError.rejected("Check for signed updates before downloading.")
+            }
+            let fetch = Task {
+                try await LinuxPackageRelease.stage(
+                    manifest, for: release, currentVersion: currentVersion, directory: stateDirectory, publicKey: publicKey
+                ) { fraction in
+                    guard Self.downloadProgress[key] != nil else { return }
+                    Self.downloadProgress[key] = fraction
+                    onProgress(fraction)
+                }
+            }
+            #else
+            let work = stateDirectory.appendingPathComponent("download", isDirectory: true)
             try? FileManager.default.removeItem(at: work)
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: work) }
@@ -249,20 +336,35 @@ package final class UpdateManager {
                     onProgress(fraction)
                 }
             }
+            #endif
             Self.downloadTasks[key] = fetch
             do {
                 try await fetch.value
+                #if os(Linux)
+                if fetch.isCancelled {
+                    LinuxPackageRelease.discard(version: release.version, stateDirectory: stateDirectory)
+                    throw CancellationError()
+                }
+                #endif
                 Self.downloadTasks[key] = nil
             } catch {
                 Self.downloadTasks[key] = nil
                 guard fetch.isCancelled else { throw error }
                 throw BridgeCommandError(code: "update_cancelled", message: "The download of Playhouse \(release.version) was canceled.")
             }
+            #if os(macOS)
             let target = target
             let staged = PlayhouseRelease.stagedBundle(for: target)
             try await Task.detached {
                 try Self.unpackAndVerify(archive: archive, release: release, work: work, target: target, staged: staged)
             }.value
+            #else
+            state = loadState()
+            guard state.available == release else {
+                LinuxPackageRelease.discard(version: release.version, stateDirectory: stateDirectory)
+                throw BridgeCommandError(code: "no_update", message: "The release changed while downloading. Check for updates again.")
+            }
+            #endif
             state.stagedVersion = release.version
             try saveState(state)
             // The result reports the staged release, not the finished download.
@@ -270,6 +372,10 @@ package final class UpdateManager {
             return status()
         } catch {
             Self.downloadProgress[key] = nil
+            #if os(Linux)
+            state = loadState()
+            guard state.available == release else { throw error }
+            #endif
             // A canceled download leaves the release offered, not failed.
             state.error = (error as? BridgeCommandError)?.code == "update_cancelled" ? nil : error.localizedDescription
             try? saveState(state)
@@ -281,11 +387,13 @@ package final class UpdateManager {
     package func cancelDownload() throws -> UpdateStatus {
         try requireReleaseBuild()
         let key = stateDirectory.path
-        guard let download = Self.downloadTasks[key] else {
+        guard let download = Self.downloadTasks[key], !download.isCancelled else {
             throw BridgeCommandError(code: "no_download", message: "No update is downloading.")
         }
         download.cancel()
+        #if os(macOS)
         Self.downloadTasks[key] = nil
+        #endif
         Self.downloadProgress[key] = nil
         return status()
     }
@@ -306,7 +414,7 @@ package final class UpdateManager {
         }
         let activeTurns = activeTurnCount
         let drafts = unsentDrafts()
-        if whenIdle, activeTurns > 0 || drafts > 0 {
+        if whenIdle, activeTurns > 0 || activePluginRunCount > 0 || drafts > 0 {
             state.installWhenIdle = true
             state.waitingRelaunchEnvironment = relaunchEnvironment
             try saveState(state)
@@ -321,6 +429,31 @@ package final class UpdateManager {
         let reopenEnvironment = state.installWhenIdle == true ? state.waitingRelaunchEnvironment ?? relaunchEnvironment : relaunchEnvironment
         state.installWhenIdle = nil
         state.waitingRelaunchEnvironment = nil
+        #if os(Linux)
+        let config = LinuxPackageInstallCoordinator(
+            stateDirectory: stateDirectory, currentVersion: currentVersion, targetVersion: release.version,
+            environment: reopenEnvironment, whenIdle: whenIdle
+        )
+        guard LinuxPackageInstallCoordinator.hasRunningDesktop(in: stateDirectory) else {
+            throw BridgeCommandError(code: "desktop_required", message: "Open Playhouse to authorize the package installation.")
+        }
+        try? FileManager.default.removeItem(at: PlayhouseRelease.installRecordURL(stateDirectory: stateDirectory))
+        state.installingSince = Date()
+        state.installing = release
+        state.installingWhenIdle = whenIdle
+        try saveState(state)
+        do {
+            try config.schedule()
+            return ["started": .boolean(true), "status": try BridgeValue.encoding(status())]
+        } catch {
+            state.installingSince = nil
+            state.installing = nil
+            state.installingWhenIdle = nil
+            state.error = error.localizedDescription
+            try? saveState(state)
+            throw error
+        }
+        #else
         let staged = PlayhouseRelease.stagedBundle(for: target)
         // The staged copy sat beside the app since the download; check it again.
         do {
@@ -356,7 +489,26 @@ package final class UpdateManager {
         state.installing = release
         try saveState(state)
         return ["started": .boolean(true), "installerPID": .integer(Int(processID)), "status": try BridgeValue.encoding(status())]
+        #endif
     }
+
+    #if os(Linux)
+    package func authorizeWhenIdle(version: String, admissionBusy: Bool) throws -> Bool {
+        var state = loadState()
+        guard state.installingWhenIdle == true, state.installing?.version == version,
+              state.installingSince != nil else {
+            throw BridgeCommandError(code: "no_update", message: "This package is no longer queued for an idle install.")
+        }
+        guard admissionBusy || activeTurnCount > 0 || activePluginRunCount > 0 || unsentDrafts() > 0 else { return true }
+        state.installingSince = nil
+        state.installing = nil
+        state.installingWhenIdle = nil
+        state.installWhenIdle = true
+        state.waitingRelaunchEnvironment = relaunchEnvironment
+        try saveState(state)
+        return false
+    }
+    #endif
 
     /// Watches a waiting install while this daemon runs and starts it once no
     /// agent is running a turn and no message is being written. Every update request calls this, so a daemon
@@ -365,15 +517,19 @@ package final class UpdateManager {
         let key = stateDirectory.path
         guard !Self.idleWatches.contains(key), loadState().installWhenIdle == true else { return }
         Self.idleWatches.insert(key)
-        BridgeBackgroundWork.start { [self] in
+        BridgeBackgroundWork.start(countsAsWorkForUpdate: false) { [self] in
             defer { Self.idleWatches.remove(key) }
             while true {
                 try? await Task.sleep(for: Self.idleCheckInterval)
                 guard loadState().installWhenIdle == true else { return }
-                guard activeTurnCount == 0, unsentDrafts() == 0 else { continue }
+                guard activeTurnCount == 0, activePluginRunCount == 0, unsentDrafts() == 0 else { continue }
                 PlayhouseDiagnostics.record("update.install_when_idle", fields: ["state": key])
                 do {
+                    #if os(Linux)
+                    _ = try install(whenIdle: true)
+                    #else
                     _ = try install(whenIdle: false)
+                    #endif
                 } catch {
                     PlayhouseDiagnostics.record("update.install_when_idle_failed", fields: PlayhouseDiagnostics.errorFields(error))
                     var state = loadState()
@@ -391,6 +547,14 @@ package final class UpdateManager {
     /// A normal install sets none of these, so it opens like any app.
     private static func relaunchEnvironment(for request: BridgeRequest, target info: [String: Any]) -> [String: String] {
         var environment: [String: String] = [:]
+        #if os(Linux)
+        let sessionKeys = [
+            "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP",
+            "DBUS_SESSION_BUS_ADDRESS", "LANG", "HOME", "PATH",
+        ]
+        let inherited = ProcessInfo.processInfo.environment
+        for key in sessionKeys { environment[key] = request.environment?[key] ?? inherited[key] }
+        #endif
         if let dataDirectory = request.dataDirectory { environment["PLAYHOUSE_DATA_DIRECTORY"] = dataDirectory }
         let application = info["PlayhouseApplicationBundleIdentifier"] as? String ?? info["CFBundleIdentifier"] as? String ?? ""
         if AgentRunService.name != BridgeContract.serviceName(forApplication: application) {
@@ -411,8 +575,10 @@ package final class UpdateManager {
     /// is shown (for a day, until it is opened), so the app can say what changed.
     package func markLaunched() throws -> UpdateStatus {
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        #if os(macOS)
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         FileManager.default.createFile(atPath: PlayhouseRelease.launchedMarker(stateDirectory: stateDirectory, build: build).path, contents: nil)
+        #endif
         var state = loadState()
         var result = status()
         // The installer writes its record only after this launch, and the
@@ -433,10 +599,22 @@ package final class UpdateManager {
                 state.installingSince = nil
                 state.installing = nil
                 state.installWhenIdle = nil
+                #if os(Linux)
+                state.installingWhenIdle = nil
+                #endif
                 if record.status == "installed" {
                     state.available = nil
                     state.stagedVersion = nil
+                    #if os(Linux)
+                    LinuxPackageRelease.discard(version: record.fromVersion, stateDirectory: stateDirectory)
+                    #endif
                 }
+                #if os(Linux)
+                if record.status == "rolledBack" {
+                    LinuxPackageRelease.discard(version: record.toVersion, stateDirectory: stateDirectory)
+                    state.stagedVersion = nil
+                }
+                #endif
                 try saveState(state)
                 result = status()
             }
@@ -464,8 +642,14 @@ package final class UpdateManager {
     }
 
     private func isStaged(_ release: ReleaseInfo) -> Bool {
+        #if os(Linux)
+        return loadState().stagedVersion == release.version &&
+            LinuxPackageRelease.staged(version: release.version, stateDirectory: stateDirectory) &&
+            LinuxPackageRelease.staged(version: currentVersion, stateDirectory: stateDirectory)
+        #else
         loadState().stagedVersion == release.version
             && PlayhouseRelease.infoDictionary(ofBundle: PlayhouseRelease.stagedBundle(for: target))?["CFBundleShortVersionString"] as? String == release.version
+        #endif
     }
 
     private func fetchManifest() async throws -> Data {
@@ -485,11 +669,16 @@ package final class UpdateManager {
             struct Asset: Decodable { let name: String; let browser_download_url: String }
             let assets: [Asset]
         }
+        #if os(Linux)
+        let assetName = LinuxPackageRelease.manifestAssetName
+        #else
+        let assetName = PlayhouseRelease.manifestAssetName
+        #endif
         let listing = try await ReleaseDownload.data(from: listingURL)
         guard let asset = try JSONDecoder().decode(Release.self, from: listing).assets
-            .first(where: { $0.name == PlayhouseRelease.manifestAssetName }),
+            .first(where: { $0.name == assetName }),
               let url = URL(string: asset.browser_download_url) else {
-            throw BridgeCommandError(code: "update_unreachable", message: "The latest release has no \(PlayhouseRelease.manifestAssetName).")
+            throw BridgeCommandError(code: "update_unreachable", message: "The latest release has no \(assetName).")
         }
         return try await ReleaseDownload.data(from: url)
     }

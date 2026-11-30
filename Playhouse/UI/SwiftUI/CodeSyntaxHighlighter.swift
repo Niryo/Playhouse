@@ -1,5 +1,8 @@
+#if os(macOS) || os(Linux)
 #if os(macOS)
 import AppKit
+#endif
+import Foundation
 import PlayhouseCore
 
 package enum CodeSyntaxHighlighter {
@@ -7,7 +10,14 @@ package enum CodeSyntaxHighlighter {
     /// palette based on the code block's current effective appearance, mirroring the
     /// `WorkspaceTheme.adaptive` pattern used elsewhere for theme-aware colors.
     private enum Palette {
-        private static func adaptive(dark: (UInt8, UInt8, UInt8), light: (UInt8, UInt8, UInt8)) -> NSColor {
+        private static func adaptive(dark: (UInt8, UInt8, UInt8), light: (UInt8, UInt8, UInt8)) -> PHPlatformColor {
+            #if os(Linux)
+            let channel = { (value: UInt8) in Double(value) / 255 }
+            return PHPlatformColor(.adaptive(
+                light: PHColor(red: channel(light.0), green: channel(light.1), blue: channel(light.2)),
+                dark: PHColor(red: channel(dark.0), green: channel(dark.1), blue: channel(dark.2))
+            ))
+            #else
             NSColor(name: nil) { appearance in
                 let components = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
                 return NSColor(
@@ -17,6 +27,7 @@ package enum CodeSyntaxHighlighter {
                     alpha: 1
                 )
             }
+            #endif
         }
 
         static let keyword = adaptive(dark: (0xC5, 0x86, 0xE8), light: (0x9B, 0x23, 0x93))
@@ -82,7 +93,7 @@ package enum CodeSyntaxHighlighter {
     /// results are memoized by their exact inputs.
     private static let cache = NSCache<NSString, NSAttributedString>()
 
-    package static func highlight(_ code: String, language: String?, font: NSFont) -> NSAttributedString {
+    package static func highlight(_ code: String, language: String?, font: PHPlatformFont) -> NSAttributedString {
         let cacheKey = "\(language ?? "")|\(font.pointSize)|\(code)" as NSString
         if let cached = cache.object(forKey: cacheKey) {
             return cached
@@ -94,7 +105,7 @@ package enum CodeSyntaxHighlighter {
         let fullRange = NSRange(location: 0, length: (code as NSString).length)
         guard fullRange.length > 0 else { return result }
 
-        func applyColor(_ color: NSColor, pattern: String, options: NSRegularExpression.Options = []) {
+        func applyColor(_ color: PHPlatformColor, pattern: String, options: NSRegularExpression.Options = []) {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return }
             regex.enumerateMatches(in: code, range: fullRange) { match, _, _ in
                 guard let range = match?.range else { return }

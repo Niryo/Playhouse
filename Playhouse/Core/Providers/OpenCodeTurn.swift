@@ -54,6 +54,11 @@ package final class OpenCodeTurn {
     /// Subagent sessions this turn started, with the activity that stands for each.
     package var children: [String: String] = [:]
     package var steers: [String: (text: String, images: [String])] = [:]
+    private var pendingPromptRequests = 0
+    private var steersDeliveredBeforeReply: Set<String> = []
+    private var successAwaitingPromptReply = false
+    private var executionGeneration = 0
+    private var deferredResync = false
     package var usage = ConversationTokenUsage()
     package var stepError: (type: String, message: String)?
     package var pendingQuestion: PendingQuestion?
@@ -95,13 +100,22 @@ package final class OpenCodeTurn {
     /// Sends the prompt and waits for OpenCode to finish the execution it starts.
     package func run(text: String, imageDataURLs: [String], cwd: String) async throws {
         try await listen()
-        let sent = try await connection.data("POST", "api/session/\(sessionID)/prompt", body: OpenCodeLaunch.promptBody(text: text, imageDataURLs: imageDataURLs))
-        guard let messageID = sent["id"] as? String else { throw ClientError.protocolFailure("OpenCode accepted the prompt without an ID.") }
-        promptMessageID = messageID
-        callbacks.onTurnStarted(turnID)
-        connection.recordTurn(sessionID, .init(
-            promptMessageID: messageID, mode: mode.rawValue, readOnly: readOnly, cwd: cwd, startedAt: Date()
-        ))
+        // Events can arrive before the POST replies. Keep this execution open
+        // until its prompt identity is available and persisted.
+        pendingPromptRequests += 1
+        do {
+            defer { finishPendingPromptRequest() }
+            let sent = try await connection.data("POST", "api/session/\(sessionID)/prompt", body: OpenCodeLaunch.promptBody(text: text, imageDataURLs: imageDataURLs))
+            guard let messageID = sent["id"] as? String else { throw ClientError.protocolFailure("OpenCode accepted the prompt without an ID.") }
+            promptMessageID = messageID
+            callbacks.onTurnStarted(turnID)
+            if !finished {
+                connection.recordTurn(sessionID, .init(
+                    promptMessageID: messageID, mode: mode.rawValue, readOnly: readOnly, cwd: cwd,
+                    recordedTextIDs: recordedTextIDs.sorted(), startedAt: Date()
+                ))
+            }
+        }
         try await waitForCompletion()
     }
 
@@ -117,6 +131,8 @@ package final class OpenCodeTurn {
         guard self.result == nil else { return }
         finished = true
         self.result = result
+        successAwaitingPromptReply = false
+        deferredResync = false
         if let subscription { connection.unsubscribe(subscription) }
         subscription = nil
         connection.recordTurn(sessionID, nil)
@@ -154,10 +170,28 @@ package final class OpenCodeTurn {
         var body = OpenCodeLaunch.promptBody(text: text, imageDataURLs: imageDataURLs)
         body["delivery"] = "steer"
         body["resume"] = false
+        pendingPromptRequests += 1
+        defer { finishPendingPromptRequest() }
         let sent = try await connection.data("POST", "api/session/\(sessionID)/prompt", body: body)
-        if let id = sent["id"] as? String { steers[id] = (text, imageDataURLs) }
+        if !finished, let id = sent["id"] as? String, steersDeliveredBeforeReply.remove(id) == nil {
+            steers[id] = (text, imageDataURLs)
+        }
         PlayhouseDiagnostics.record("opencode.turn.steered", fields: diagnosticFields(["imageCount": String(imageDataURLs.count)]))
         return true
+    }
+
+    private func finishPendingPromptRequest() {
+        pendingPromptRequests -= 1
+        guard pendingPromptRequests == 0 else { return }
+        steersDeliveredBeforeReply.removeAll()
+        if successAwaitingPromptReply {
+            Task {
+                if self.successAwaitingPromptReply {
+                    await self.executionEnded(.succeeded)
+                }
+            }
+        }
+        resumeDeferredResync()
     }
 
     /// A steer OpenCode had not delivered when its execution ended is sent again to start the
@@ -166,19 +200,25 @@ package final class OpenCodeTurn {
         guard !steers.isEmpty else { return false }
         let pending = steers
         steers.removeAll()
+        pendingPromptRequests += 1
+        defer { finishPendingPromptRequest() }
         var resent = false
         for (inboxID, steer) in pending {
+            guard !finished else { break }
             _ = try? await connection.request("DELETE", "api/session/\(sessionID)/inbox/\(inboxID)")
+            guard !finished else { break }
             guard let sent = try? await connection.data(
                 "POST", "api/session/\(sessionID)/prompt", body: OpenCodeLaunch.promptBody(text: steer.text, imageDataURLs: steer.images)
             ), let id = sent["id"] as? String else { continue }
+            guard !finished else { break }
             if !resent {
                 promptMessageID = id
-                started = false
                 if var turn = connection.manifest.turns[sessionID] {
                     turn.promptMessageID = id
                     connection.recordTurn(sessionID, turn)
                 }
+            } else if steersDeliveredBeforeReply.remove(id) == nil {
+                steers[id] = steer
             }
             resent = true
         }
@@ -267,7 +307,9 @@ package final class OpenCodeTurn {
                 started = true
             } else {
                 // A delivered steer was shown when Playhouse sent it.
-                steers.removeValue(forKey: inboxID)
+                if steers.removeValue(forKey: inboxID) == nil, pendingPromptRequests > 0 {
+                    steersDeliveredBeforeReply.insert(inboxID)
+                }
             }
             return
         }
@@ -325,6 +367,16 @@ package final class OpenCodeTurn {
         guard !finished else { return }
         switch end {
         case .succeeded:
+            if pendingPromptRequests > 0 {
+                successAwaitingPromptReply = true
+                return
+            }
+            successAwaitingPromptReply = false
+            // This execution has ended. Close its steer admission before retrying
+            // undelivered inputs, and accept the new execution's early start event.
+            executionGeneration += 1
+            started = false
+            promptMessageID = nil
             if await resendUndeliveredSteers() { return }
             if let stepError, stepError.type != "aborted" {
                 fail(stepError)
@@ -589,11 +641,14 @@ package final class OpenCodeTurn {
     @discardableResult
     package func rebuild(recorded: [String]) async throws -> Bool {
         recordedTextIDs.formUnion(recorded)
+        let generation = executionGeneration
+        let prompt = promptMessageID
         let list = try await connection.messages(sessionID)
-        var afterPrompt = promptMessageID == nil
+        guard generation == executionGeneration, !finished else { return !finished }
+        var afterPrompt = prompt == nil
         var ended: String?
         for message in list {
-            if message["id"] as? String == promptMessageID { afterPrompt = true; started = true; continue }
+            if message["id"] as? String == prompt { afterPrompt = true; started = true; continue }
             guard afterPrompt else { continue }
             switch message["type"] as? String {
             case "assistant":
@@ -636,15 +691,18 @@ package final class OpenCodeTurn {
             return false
         }
         let active = (try? await connection.request("GET", "api/session/active") as? [String: Any])?["data"] as? [String: Any] ?? [:]
+        guard generation == executionGeneration, !finished else { return !finished }
         guard active[sessionID] != nil else {
             await executionEnded(.succeeded)
             return false
         }
         started = true
         for form in (try? await connection.request("GET", "api/session/\(sessionID)/form") as? [String: Any])?["data"] as? [[String: Any]] ?? [] {
+            guard generation == executionGeneration, !finished else { return !finished }
             presentQuestions(form)
         }
         for permission in (try? await connection.request("GET", "api/session/\(sessionID)/permission") as? [String: Any])?["data"] as? [[String: Any]] ?? [] {
+            guard generation == executionGeneration, !finished else { return !finished }
             answerPermission(permission)
         }
         return true
@@ -653,9 +711,19 @@ package final class OpenCodeTurn {
     /// The event stream reopened: whatever this turn missed meanwhile comes from its messages.
     package func resync() async {
         guard !finished else { return }
+        guard pendingPromptRequests == 0, promptMessageID != nil else {
+            deferredResync = true
+            return
+        }
         let recorded = Array(recordedTextIDs)
         pendingAssistantText = pendingAssistantText.map { ($0.id, $0.text, recordedTextIDs.contains($0.id)) }
         _ = try? await rebuild(recorded: recorded)
+    }
+
+    private func resumeDeferredResync() {
+        guard deferredResync, !finished, pendingPromptRequests == 0, promptMessageID != nil else { return }
+        deferredResync = false
+        Task { await resync() }
     }
 
     // MARK: - Mapping

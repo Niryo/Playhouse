@@ -21,6 +21,70 @@ final class ModelStoreTests: XCTestCase {
     func testFetchFiltersSortsAndPages() async throws { try await checkFetchFiltersSortsAndPages() }
     func testAStoreMissingAColumnFailsToRead() async throws { try await checkAStoreMissingAColumnFailsToRead() }
 
+    #if os(Linux)
+    @MainActor
+    func testAnotherStoreWriterTriggersAnAutomaticRefresh() async throws {
+        let writer = PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL))
+        let task = BoardTask(title: "Before")
+        writer.insert(task)
+        try writer.save()
+        let reader = PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL))
+        let copy = try XCTUnwrap(reader.fetch(ModelFetch<BoardTask>(.equals("id", task.id))).first)
+        copy.savedPrompt = "Unsaved draft"
+
+        task.title = "After"
+        try writer.save()
+        for _ in 0..<100 {
+            if copy.title == "After" { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        XCTAssertEqual(copy.title, "After")
+        XCTAssertEqual(copy.savedPrompt, "Unsaved draft")
+    }
+    #endif
+
+    func testPendingDiscardHonorsTheDraftEditItAcknowledges() async throws {
+        try await checkPendingDiscardHonorsTheDraftEditItAcknowledges()
+    }
+
+    @MainActor
+    private func checkPendingDiscardHonorsTheDraftEditItAcknowledges() async throws {
+        let window = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let external = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let pending = try await window.create(title: BoardTaskManager.pendingTaskTitle, repositories: [], contextFolders: [], provider: .claude)
+        let windowEdit = Date()
+        let externalEdit = windowEdit.addingTimeInterval(1)
+        _ = try await window.saveDraft(pending.id, prompt: "Same draft text.", imageDataURLs: [], editedAt: windowEdit)
+        _ = try await external.saveDraft(pending.id, prompt: "Same draft text.", imageDataURLs: [], editedAt: externalEdit)
+        _ = try await window.saveDraft(pending.id, prompt: "", imageDataURLs: [], ifCurrentDraftEditedAt: windowEdit)
+        let refused = try await window.discardEmptyTask(pending.id, clearingDraftEditedAt: windowEdit)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(try external.taskModel(pending.id).savedPrompt, "Same draft text.")
+        let discarded = try await external.discardEmptyTask(pending.id, clearingDraftEditedAt: externalEdit)
+        XCTAssertTrue(discarded)
+        XCTAssertThrowsError(try window.taskModel(pending.id))
+    }
+
+    func testAPromptGivenAtCreationIsTheComposersDraft() async throws {
+        try await checkAPromptGivenAtCreationIsTheComposersDraft()
+    }
+
+    /// `task create --prompt` saves the prompt unsent, and another context (the window, the
+    /// daemon) reads it back from the store as the composer's draft.
+    @MainActor
+    private func checkAPromptGivenAtCreationIsTheComposersDraft() async throws {
+        let creator = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let reader = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let created = try await creator.create(title: "Described", repositories: [], contextFolders: [], provider: .claude,
+                                               prompt: "Fixture task description.")
+        XCTAssertEqual(created.savedPrompt, "Fixture task description.")
+        XCTAssertTrue(created.hasUnsentDraft)
+        let stored = try reader.taskModel(created.id)
+        XCTAssertEqual(stored.savedPrompt, "Fixture task description.")
+        XCTAssertTrue(stored.hasUnsentDraft)
+    }
+
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: directory)
     }

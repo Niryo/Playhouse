@@ -1,0 +1,35 @@
+#if os(Linux)
+import PlayhouseCore
+import PlayhouseUI
+
+package struct AtomToggle: PHView {
+    package let props: ToggleProps
+    package let common: AtomCommon
+    package let onToggle: () -> Void
+
+    package init(props: ToggleProps, common: AtomCommon = AtomCommon(), onToggle: @escaping () -> Void) {
+        self.props = props
+        self.common = common
+        self.onToggle = onToggle
+    }
+
+    package var body: some PHView {
+        AtomStack(props: StackProps(axis: "h", spacing: 8), common: layout) {
+            if props.showsLabel == true, let label = common.label {
+                AtomText(props: TextProps(text: label))
+                AtomSpacer()
+            }
+            PHGtkSwitch(props: props, common: common, onToggle: onToggle)
+        }
+    }
+
+    private var layout: AtomCommon {
+        var layout = common
+        layout.testID = nil
+        layout.label = nil
+        layout.hint = nil
+        layout.help = nil
+        return layout
+    }
+}
+#endif

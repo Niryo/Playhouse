@@ -307,3 +307,4 @@ package struct PluginConfirmationModifier: PHViewModifier {
         self.confirmations = confirmations
     }
 }
+

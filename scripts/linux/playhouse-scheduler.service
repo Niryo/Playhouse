@@ -1,0 +1,6 @@
+[Unit]
+Description=Run due Playhouse tasks
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/playhouse-cli schedule tick

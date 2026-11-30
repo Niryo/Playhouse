@@ -1,4 +1,7 @@
 import Foundation
+#if os(Linux)
+import PlayhouseCore
+#endif
 
 final class BridgeClient {
     /// Sends one request over the daemon's Unix socket and blocks (streaming
@@ -72,10 +75,14 @@ final class BridgeClient {
     /// The daemon ships as a sibling of this CLI executable
     /// (`Contents/MacOS/playhouse-daemon`, next to `Contents/MacOS/playhouse-cli`).
     private static func daemonExecutablePath() -> String? {
+        #if os(Linux)
+        guard let daemonURL = PlayhouseAppIdentity.siblingExecutable("playhouse-daemon") else { return nil }
+        #else
         guard let executablePath = CommandLine.arguments.first, !executablePath.isEmpty else { return nil }
         let daemonURL = URL(fileURLWithPath: executablePath).standardizedFileURL
             .deletingLastPathComponent()
             .appendingPathComponent("playhouse-daemon")
+        #endif
         return FileManager.default.isExecutableFile(atPath: daemonURL.path) ? daemonURL.path : nil
     }
 
@@ -84,7 +91,11 @@ final class BridgeClient {
     /// `Info.plist`) the GUI process itself has — no separate identity lookup
     /// or sibling-bundle walk needed.
     static func applicationIdentifier() -> String? {
+        #if os(Linux)
+        PlayhouseAppIdentity.applicationIdentifier
+        #else
         Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String ?? Bundle.main.bundleIdentifier
+        #endif
     }
 }
 
@@ -117,8 +128,7 @@ extension BridgeRequest {
         // Same identity lookup as BridgeClient.applicationIdentifier(): these tools
         // live in `<App>.app/Contents/MacOS/`, so `Bundle.main` already resolves
         // to the app's own Info.plist.
-        let applicationIdentifier = Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
-            ?? Bundle.main.bundleIdentifier ?? ""
+        let applicationIdentifier = BridgeClient.applicationIdentifier() ?? ""
         let forwardableNames = BridgeContract.environmentNamesToForward(
             applicationIdentifier: applicationIdentifier,
             from: environment

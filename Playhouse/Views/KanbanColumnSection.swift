@@ -48,7 +48,12 @@ package struct KanbanColumnModel: Codable, Equatable {
         self.idPrefix = idPrefix
         key = status.accessibilityKey
         title = status.rawValue.uppercased()
+        #if os(Linux)
+        let color = status.accentRGB
+        accent = String(format: "#%02X%02X%02X", Int((color.red * 255).rounded()), Int((color.green * 255).rounded()), Int((color.blue * 255).rounded()))
+        #else
         accent = AtomColor.hex(status.accent)
+        #endif
         count = "\(taskCount)"
         addHelp = status == .backlog ? "Add task to Backlog" : nil
         notice = status == .blocked ? "Waiting for user intervention" : nil

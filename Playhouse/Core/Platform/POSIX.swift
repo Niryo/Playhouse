@@ -5,11 +5,79 @@ import Glibc
 #endif
 import Foundation
 
+#if os(Linux)
+// accept4 is a GNU extension the Swift Glibc overlay does not expose.
+@_silgen_name("accept4")
+private func linuxAccept(
+    _ descriptor: Int32, _ address: UnsafeMutablePointer<sockaddr>?,
+    _ length: UnsafeMutablePointer<socklen_t>?, _ flags: Int32
+) -> Int32
+#endif
+
 /// The process, signal, socket and file calls Playhouse makes below Foundation, in one place for
 /// both C libraries: Darwin on macOS and Glibc on Linux. Code outside this file doesn't import
 /// either or qualify a call with `Darwin.`; it calls `POSIX`. The calls whose answer only one
 /// kernel gives (libproc's process table, `LOCAL_PEERPID`) are written here once per platform.
 package enum POSIX {
+    #if os(Linux)
+    // Linux branch of POSIX, for the privileged package helper.
+    package static var isEffectiveRoot: Bool { Glibc.geteuid() == 0 }
+
+    package static func openOwnedRegularFile(_ url: URL, owner: UInt32) throws -> FileHandle {
+        let descriptor = Glibc.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { throw posixError() }
+        var information = stat()
+        guard Glibc.fstat(descriptor, &information) == 0 else {
+            let error = posixError()
+            _ = Glibc.close(descriptor)
+            throw error
+        }
+        guard (information.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), information.st_uid == owner else {
+            _ = Glibc.close(descriptor)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+        }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    package static func readLaunchAcknowledgement(timeout: Duration) throws -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            let remaining = ContinuousClock.now.duration(to: deadline).components
+            let milliseconds = max(1, remaining.seconds * 1_000 + remaining.attoseconds / 1_000_000_000_000_000)
+            var source = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+            let ready = Glibc.poll(&source, 1, Int32(clamping: milliseconds))
+            if ready == 0 { return false }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                throw posixError()
+            }
+            var ack: UInt8 = 0
+            let size = Glibc.read(STDIN_FILENO, &ack, 1)
+            if size < 0 && errno == EINTR { continue }
+            return size == 1 && ack == 1
+        }
+        return false
+    }
+
+
+    package static func ignoreBrokenInstallerPipes() {
+        _ = Glibc.signal(SIGPIPE, SIG_IGN)
+    }
+
+    package static func terminateMatchingProcess(_ pid: Int32, started: Int64, force: Bool = false) -> Bool {
+        typealias OpenPID = @convention(c) (pid_t, UInt32) -> Int32
+        typealias SendPIDSignal = @convention(c) (Int32, Int32, UnsafeRawPointer?, UInt32) -> Int32
+        guard let open = dlsym(nil, "pidfd_open"), let send = dlsym(nil, "pidfd_send_signal") else { return false }
+        let openPID = unsafeBitCast(open, to: OpenPID.self)
+        let sendPIDSignal = unsafeBitCast(send, to: SendPIDSignal.self)
+        let descriptor = openPID(pid, 0)
+        guard descriptor >= 0 else { return errno == ESRCH }
+        defer { _ = Glibc.close(descriptor) }
+        guard processStartMicroseconds(pid: pid) == started else { return false }
+        return sendPIDSignal(descriptor, force ? SIGKILL : SIGTERM, nil, 0) == 0 || errno == ESRCH
+    }
+    #endif
+
     /// The calling thread's last C library error.
     package static var errorNumber: Int32 { errno }
 
@@ -52,7 +120,9 @@ package enum POSIX {
     @discardableResult package static func connect(_ descriptor: Int32, _ address: UnsafePointer<sockaddr>?, _ length: socklen_t) -> Int32 { Glibc.connect(descriptor, address, length) }
     @discardableResult package static func bind(_ descriptor: Int32, _ address: UnsafePointer<sockaddr>?, _ length: socklen_t) -> Int32 { Glibc.bind(descriptor, address, length) }
     @discardableResult package static func listen(_ descriptor: Int32, _ backlog: Int32) -> Int32 { Glibc.listen(descriptor, backlog) }
-    @discardableResult package static func accept(_ descriptor: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ length: UnsafeMutablePointer<socklen_t>?) -> Int32 { Glibc.accept(descriptor, address, length) }
+    @discardableResult package static func accept(_ descriptor: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ length: UnsafeMutablePointer<socklen_t>?) -> Int32 {
+        linuxAccept(descriptor, address, length, Int32(SOCK_CLOEXEC.rawValue))
+    }
 #endif
 
     // MARK: Files
@@ -65,14 +135,39 @@ package enum POSIX {
     /// Runs `body` while holding an exclusive `fcntl` lock on the file at `path`, waiting for it.
     /// The kernel releases the lock if the process dies, so a leftover file never blocks anyone.
     package static func withExclusiveFileLock<T>(at path: String, _ body: () throws -> T) throws -> T {
+        let held = try acquireExclusiveFileLock(at: path)
+        defer { try? held.close() }
+        return try body()
+    }
+
+    package static func acquireExclusiveFileLock(at path: String, timeout: Duration? = nil) throws -> FileHandle {
         let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
         guard descriptor >= 0 else { throw posixError() }
-        defer { _ = close(descriptor) }
         var lock = flock()
         lock.l_type = Int16(F_WRLCK)
         lock.l_whence = Int16(SEEK_SET)
-        guard fcntl(descriptor, F_SETLKW, &lock) == 0 else { throw posixError() }
-        return try body()
+        if let timeout {
+            let deadline = ContinuousClock.now + timeout
+            while ContinuousClock.now < deadline {
+                if fcntl(descriptor, F_SETLK, &lock) == 0 {
+                    return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+                }
+                let failure = errno
+                guard failure == EACCES || failure == EAGAIN || failure == EINTR else {
+                    _ = close(descriptor)
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure))
+                }
+                Thread.sleep(forTimeInterval: 0.04)
+            }
+            _ = close(descriptor)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT))
+        }
+        guard fcntl(descriptor, F_SETLKW, &lock) == 0 else {
+            let error = posixError()
+            _ = close(descriptor)
+            throw error
+        }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     }
 
     /// Exchanges two paths atomically. False when this platform can't, or either is missing.
@@ -111,7 +206,7 @@ package enum POSIX {
         #if canImport(Darwin)
         return socket(AF_UNIX, SOCK_STREAM, 0)
         #else
-        return socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        return socket(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0)
         #endif
     }
 
@@ -139,6 +234,41 @@ package enum POSIX {
         return credentials.pid
         #endif
     }
+
+    #if os(Linux)
+    /// A normal client shares the daemon's desktop sandbox context. A separately
+    /// confined client can still reach the socket, but only for board requests.
+    package static func peerMatchesDaemonDesktopContext(_ pid: pid_t) -> Bool {
+        let files = FileManager.default
+        let peer = "/proc/\(pid)"
+        for suffix in ["ns/mnt", "ns/user"] {
+            guard let local = try? files.destinationOfSymbolicLink(atPath: "/proc/self/\(suffix)"),
+                  let other = try? files.destinationOfSymbolicLink(atPath: "\(peer)/\(suffix)"),
+                  local == other else { return false }
+        }
+        guard let localLabel = try? Data(contentsOf: URL(fileURLWithPath: "/proc/self/attr/current")),
+              let peerLabel = try? Data(contentsOf: URL(fileURLWithPath: "\(peer)/attr/current")),
+              localLabel == peerLabel,
+              let localStatus = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8),
+              let peerStatus = try? String(contentsOfFile: "\(peer)/status", encoding: .utf8) else {
+            return false
+        }
+        let restrictionKeys: Set<Substring> = ["NoNewPrivs", "Seccomp", "Seccomp_filters"]
+        func restrictions(_ status: String) -> [Substring: Substring] {
+            var result: [Substring: Substring] = [:]
+            for line in status.split(separator: "\n") {
+                let fields = line.split(separator: ":", maxSplits: 1)
+                guard fields.count == 2, restrictionKeys.contains(fields[0]) else { continue }
+                result[fields[0]] = fields[1].drop(while: \.isWhitespace)
+            }
+            return result
+        }
+        let localRestrictions = restrictions(localStatus)
+        let peerRestrictions = restrictions(peerStatus)
+        return peerRestrictions.count == restrictionKeys.count &&
+            peerRestrictions["NoNewPrivs"] == "0" && peerRestrictions == localRestrictions
+    }
+    #endif
 
     // MARK: Processes
 
@@ -179,6 +309,40 @@ package enum POSIX {
         Int16(0x80)
         #endif
     }
+
+    /// Runs after the standard streams have been duplicated or opened. Darwin
+    /// already closes inherited descriptors through its detached spawn flags.
+    package static func closeInheritedAgentDescriptors(_ actions: inout SpawnFileActions) -> Int32 {
+        #if os(Linux)
+        posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1)
+        #else
+        0
+        #endif
+    }
+
+    /// Converts a POSIX wait status to a conventional exit code.
+    package static func waitForChildExitCode(_ pid: Int32) -> Int32? {
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0 {
+            if errno != EINTR { return nil }
+        }
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : 128 + signal
+    }
+
+    /// Gives a detached provider a clean mask instead of its launching dispatch thread's
+    /// blocked signals. Keep SIGPIPE at the normal program default, unlike the daemon.
+    package static func configureDetachedAgentSignals(_ attributes: inout SpawnAttributes) {
+        var mask = sigset_t()
+        sigemptyset(&mask)
+        posix_spawnattr_setsigmask(&attributes, &mask)
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        sigaddset(&defaults, SIGPIPE)
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        posix_spawnattr_setflags(&attributes, detachedSpawnFlags | Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+    }
+
 
     /// This process's executable.
     package static func currentExecutablePath() -> String? {
@@ -427,12 +591,12 @@ package enum POSIX {
     }
 }
 
-/// Calls a handler once when a process exits. On macOS a dispatch process source reports the
-/// exit; a platform without one reports only a process already gone when watching starts (a
-/// Linux port watches a pidfd here).
+/// Calls a handler once when a process exits.
 package final class ProcessExitWatch: @unchecked Sendable {
     #if canImport(Darwin)
     private let source: DispatchSourceProcess
+    #elseif os(Linux)
+    private let source: DispatchSourceRead?
     #endif
 
     package init(pid: pid_t, queue: DispatchQueue, handler: @escaping @Sendable () -> Void) {
@@ -440,21 +604,241 @@ package final class ProcessExitWatch: @unchecked Sendable {
         source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
         source.setEventHandler(handler: handler)
         source.resume()
+        #elseif os(Linux)
+        typealias OpenPID = @convention(c) (pid_t, UInt32) -> Int32
+        guard let symbol = dlsym(nil, "pidfd_open") else {
+            source = nil
+            return
+        }
+        let openPID = unsafeBitCast(symbol, to: OpenPID.self)
+        let descriptor = openPID(pid, 0)
+        guard descriptor >= 0 else {
+            source = nil
+            if errno == ESRCH { queue.async(execute: handler) }
+            return
+        }
+        let reader = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        reader.setEventHandler {
+            reader.cancel()
+            handler()
+        }
+        reader.setCancelHandler { POSIX.close(descriptor) }
+        source = reader
+        reader.resume()
         #endif
     }
 
     package func cancel() {
         #if canImport(Darwin)
         source.cancel()
+        #elseif os(Linux)
+        source?.cancel()
         #endif
+    }
+
+    deinit { cancel() }
+}
+
+#if os(Linux)
+private struct InotifyEvent {
+    let descriptor: Int32
+    let mask: UInt32
+    let name: String
+}
+
+private func readInotifyEvents(_ fd: Int32) -> [InotifyEvent] {
+    var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+    let count = bytes.withUnsafeMutableBytes { POSIX.read(fd, $0.baseAddress, $0.count) }
+    guard count > 0 else { return [] }
+    return bytes.withUnsafeBytes { bytes in
+        var events: [InotifyEvent] = []
+        var offset = 0
+        let headerSize = MemoryLayout<inotify_event>.size
+        while offset + headerSize <= count {
+            let event = bytes.loadUnaligned(fromByteOffset: offset, as: inotify_event.self)
+            let start = offset + headerSize
+            let end = start + Int(event.len)
+            guard end <= count else { break }
+            let name = String(decoding: bytes[start..<end].prefix { $0 != 0 }, as: UTF8.self)
+            events.append(InotifyEvent(descriptor: event.wd, mask: event.mask, name: name))
+            offset = end
+        }
+        return events
     }
 }
 
-/// Calls a handler when a file open as `descriptor` grows or is written. On a platform without
-/// a dispatch file-system source it never fires, so callers back it with a slow poll.
+/// Dispatch integration for Linux file notifications. Reading one buffer lets
+/// Dispatch coalesce bursts while still reporting a refresh after a queue overflow.
+package final class LinuxFileWatch: @unchecked Sendable {
+    private let source: DispatchSourceRead
+
+    package convenience init?(directory: URL, names: Set<String>, queue: DispatchQueue, handler: @escaping @Sendable () -> Void) {
+        self.init(
+            path: directory.path, mask: UInt32(IN_MODIFY | IN_MOVED_TO | IN_CREATE | IN_DELETE),
+            names: names, queue: queue, handler: handler
+        )
+    }
+
+    fileprivate convenience init?(fileDescriptor: Int32, queue: DispatchQueue, handler: @escaping @Sendable () -> Void) {
+        self.init(path: "/proc/self/fd/\(fileDescriptor)", mask: UInt32(IN_MODIFY | IN_CLOSE_WRITE),
+                  names: nil, queue: queue, handler: handler)
+    }
+
+    private init?(path: String, mask: UInt32, names: Set<String>?, queue: DispatchQueue, handler: @escaping @Sendable () -> Void) {
+        let fd = inotify_init1(Int32(IN_NONBLOCK | IN_CLOEXEC))
+        guard fd >= 0 else { return nil }
+        guard inotify_add_watch(fd, path, mask) >= 0 else {
+            POSIX.close(fd)
+            return nil
+        }
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler {
+            if readInotifyEvents(fd).contains(where: { event in
+                event.mask & UInt32(IN_Q_OVERFLOW) != 0 || (names?.contains(event.name) ?? true)
+            }) { handler() }
+        }
+        source.setCancelHandler { POSIX.close(fd) }
+        source.resume()
+    }
+
+    package func cancel() { source.cancel() }
+    deinit { source.cancel() }
+}
+
+/// One inotify descriptor for a workspace. Directory registration and updates
+/// stay on a utility queue so large repositories do not block the UI.
+package final class LinuxWorkspaceFileWatch {
+    private let source: DispatchSourceRead
+    private let retry: DispatchSourceTimer
+
+    package init?(paths: [String], handler: @escaping @Sendable () -> Void) {
+        let fd = inotify_init1(Int32(IN_NONBLOCK | IN_CLOEXEC))
+        guard fd >= 0 else { return nil }
+        let queue = DispatchQueue(label: "playhouse.workspace-inotify", qos: .utility)
+        let tree = WatchTree(
+            fd: fd,
+            roots: paths.map { URL(fileURLWithPath: $0, isDirectory: true).resolvingSymlinksInPath() }
+        )
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler {
+            let events = readInotifyEvents(fd)
+            if tree.update(events) { DispatchQueue.main.async(execute: handler) }
+        }
+        source.setCancelHandler { POSIX.close(fd) }
+        retry = DispatchSource.makeTimerSource(queue: queue)
+        retry.schedule(deadline: .now() + .seconds(3), repeating: .seconds(3), leeway: .milliseconds(300))
+        retry.setEventHandler {
+            guard tree.coverageIncomplete else { return }
+            let watched = tree.watchedPaths
+            tree.rebuild()
+            // A folder that came back (the watched set changed) may hold changes, and a folder
+            // that exists but can't be watched (the inotify limit, no permission) is polled here.
+            // A folder that is still missing changed nothing: reporting it would rescan every
+            // 3 seconds for as long as it stays missing.
+            guard tree.watchedPaths != watched || tree.hasUnwatchableFolder else { return }
+            DispatchQueue.main.async(execute: handler)
+        }
+        queue.async {
+            tree.rebuild()
+            DispatchQueue.main.async(execute: handler)
+        }
+        source.resume()
+        retry.resume()
+    }
+
+    package func cancel() {
+        retry.cancel()
+        source.cancel()
+    }
+
+    deinit { cancel() }
+
+    // Only accessed by the watcher queue, including initial registration.
+    private final class WatchTree: @unchecked Sendable {
+        let fd: Int32
+        let roots: [URL]
+        private var paths: [Int32: URL] = [:]
+        private(set) var coverageIncomplete = false
+        /// A folder that exists could not be watched, so only polling sees its changes.
+        private(set) var hasUnwatchableFolder = false
+        var watchedPaths: Set<URL> { Set(paths.values) }
+
+        init(fd: Int32, roots: [URL]) {
+            self.fd = fd
+            self.roots = roots
+        }
+
+        func rebuild() {
+            for descriptor in paths.keys { inotify_rm_watch(fd, descriptor) }
+            paths.removeAll()
+            coverageIncomplete = false
+            hasUnwatchableFolder = false
+            for root in roots { addTree(root) }
+        }
+
+        func update(_ events: [InotifyEvent]) -> Bool {
+            var changed = false
+            var rescan = false
+            for event in events {
+                if event.mask & UInt32(IN_Q_OVERFLOW | IN_MOVE_SELF) != 0 { rescan = true }
+                if event.mask & UInt32(IN_DELETE_SELF) != 0,
+                   let path = paths[event.descriptor], roots.contains(path) {
+                    rescan = true
+                }
+                if event.mask & UInt32(IN_IGNORED) != 0 {
+                    paths.removeValue(forKey: event.descriptor)
+                    continue
+                }
+                changed = true
+                if event.mask & UInt32(IN_ISDIR) != 0,
+                   event.mask & UInt32(IN_CREATE | IN_MOVED_TO) != 0,
+                   let path = paths[event.descriptor] {
+                    addTree(path.appendingPathComponent(event.name, isDirectory: true))
+                }
+            }
+            if rescan { rebuild() }
+            return changed || rescan
+        }
+
+        private func addTree(_ root: URL) {
+            guard addDirectory(root) else { return }
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+            guard let listing = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return }
+            for case let url as URL in listing {
+                let info = try? url.resourceValues(forKeys: keys)
+                if info?.isSymbolicLink == true { listing.skipDescendants() }
+                if info?.isDirectory == true, info?.isSymbolicLink != true {
+                    if url.lastPathComponent == "objects", url.deletingLastPathComponent().lastPathComponent == ".git" {
+                        listing.skipDescendants()
+                    } else {
+                        _ = addDirectory(url)
+                    }
+                }
+            }
+        }
+
+        private func addDirectory(_ path: URL) -> Bool {
+            let flags = UInt32(IN_ONLYDIR | IN_DONT_FOLLOW | IN_MODIFY | IN_ATTRIB |
+                               IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM | IN_MOVE_SELF | IN_DELETE_SELF)
+            let descriptor = inotify_add_watch(fd, path.path, flags)
+            guard descriptor >= 0 else {
+                coverageIncomplete = true
+                if errno != ENOENT && errno != ENOTDIR { hasUnwatchableFolder = true }
+                return false
+            }
+            paths[descriptor] = path
+            return true
+        }
+    }
+}
+#endif
+
+/// Calls a handler when a file open as `descriptor` grows or is written.
 package final class FileWriteWatch: @unchecked Sendable {
     #if canImport(Darwin)
     private let source: DispatchSourceFileSystemObject
+    #elseif os(Linux)
+    private let source: LinuxFileWatch?
     #endif
 
     package init(descriptor: Int32, queue: DispatchQueue, handler: @escaping @Sendable () -> Void) {
@@ -462,12 +846,16 @@ package final class FileWriteWatch: @unchecked Sendable {
         source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.extend, .write], queue: queue)
         source.setEventHandler(handler: handler)
         source.resume()
+        #elseif os(Linux)
+        source = LinuxFileWatch(fileDescriptor: descriptor, queue: queue, handler: handler)
         #endif
     }
 
     package func cancel() {
         #if canImport(Darwin)
         source.cancel()
+        #elseif os(Linux)
+        source?.cancel()
         #endif
     }
 }

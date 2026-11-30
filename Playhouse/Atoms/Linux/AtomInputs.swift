@@ -1,0 +1,290 @@
+#if os(Linux)
+import Foundation
+import PlayhouseCore
+import PlayhouseUI
+
+/// A segmented control showing `selected`; choosing a segment calls
+/// `onChange` with its value. The menu style is a pull-down; the others are
+/// linked toggle buttons, one per option.
+package struct AtomSegmented: PHView {
+    package var props: SegmentedProps
+    package var common = AtomCommon()
+    package let onChange: (String) -> Void
+
+    package var body: some PHView {
+        if props.style == "menu" {
+            AtomMenu(
+                props: MenuProps(
+                    text: props.options.first { $0.value == props.selected }?.label ?? props.selected,
+                    indicator: true, disabled: props.disabled,
+                    items: [props.options.map { MenuProps.Item(id: $0.value, title: $0.label, checked: $0.value == props.selected) }],
+                    style: "bordered"
+                ),
+                common: common,
+                onMenu: { if $0 != props.selected { onChange($0) } }
+            )
+        } else {
+            AtomStack(props: StackProps(axis: props.style == "radio" ? "v" : "h", spacing: props.style == "radio" ? 4 : 0, align: "leading"),
+                      common: layout) {
+                if props.showsLabel == true, let label = common.label {
+                    AtomText(props: TextProps(text: label))
+                }
+                PHForEach(props.options, id: \.value) { option in
+                    let selected = option.value == props.selected
+                    AtomButton(
+                        props: ButtonProps(style: "bordered", disabled: props.disabled, selected: selected, title: option.label),
+                        common: AtomCommon(testID: common.testID.map { "\($0)-\(option.value)" }, label: option.label, help: option.label),
+                        action: { if !selected { onChange(option.value) } }
+                    ) {
+                        AtomText(props: TextProps(text: option.label, size: 12, weight: selected ? "semibold" : "regular", color: selected ? "accent" : nil))
+                    }
+                }
+            }
+            .phAccessibility(AtomCommon(testID: common.testID, label: common.label, value: props.options.first { $0.value == props.selected }?.label))
+        }
+    }
+
+    private var layout: AtomCommon {
+        var copy = common
+        copy.testID = nil
+        copy.label = nil
+        return copy
+    }
+
+    package init(props: SegmentedProps, common: AtomCommon = AtomCommon(), onChange: @escaping (String) -> Void) {
+        self.props = props
+        self.common = common
+        self.onChange = onChange
+    }
+
+    /// Adapts a native typed selection to the same control used by plugin props.
+    package init<Value: Equatable>(
+        style: String = "segmented", showsLabel: Bool = false, fitContent: Bool? = nil, selection: PHBinding<Value>,
+        options: [Value], label: (Value) -> String, common: AtomCommon = AtomCommon()
+    ) {
+        let selectedIndex = options.firstIndex(of: selection.wrappedValue)
+        self.init(
+            props: SegmentedProps(
+                options: options.enumerated().map { .init(value: String($0.offset), label: label($0.element)) },
+                selected: selectedIndex.map { String($0) } ?? "", style: style, showsLabel: showsLabel, fitContent: fitContent
+            ),
+            common: common,
+            onChange: { value in
+                if let index = Int(value), options.indices.contains(index) {
+                    selection.wrappedValue = options[index]
+                }
+            }
+        )
+    }
+}
+
+/// The composer's multiline editor: the platform's native chat editor, with
+/// the placeholder over it while the text is empty.
+package struct AtomEditor: PHView {
+    package var props: EditorProps
+    package var common = AtomCommon()
+    package let onChange: (String) -> Void
+    package var onSubmit: () -> Void = {}
+    package var onSteerSubmit: () -> Void = {}
+    package var onFocusChange: (Bool) -> Void = { _ in }
+    package var onPasteImage: (Data) -> Void = { _ in }
+    package var onCancel: (() -> Void)? = nil
+    package var onSelectionChange: (NSRange) -> Void = { _ in }
+    package var mentions = ChatEditorMentions()
+    @PHState private var text: String
+    @PHState private var height: CGFloat = 28
+
+    package init(
+        props: EditorProps, common: AtomCommon = AtomCommon(), onChange: @escaping (String) -> Void,
+        onSubmit: @escaping () -> Void = {}, onSteerSubmit: @escaping () -> Void = {},
+        onFocusChange: @escaping (Bool) -> Void = { _ in }, onPasteImage: @escaping (Data) -> Void = { _ in },
+        onCancel: (() -> Void)? = nil,
+        onSelectionChange: @escaping (NSRange) -> Void = { _ in },
+        mentions: ChatEditorMentions = ChatEditorMentions()
+    ) {
+        self.props = props
+        self.mentions = mentions
+        self.onCancel = onCancel
+        self.common = common
+        self.onChange = onChange
+        self.onSubmit = onSubmit
+        self.onSteerSubmit = onSteerSubmit
+        self.onFocusChange = onFocusChange
+        self.onPasteImage = onPasteImage
+        self.onSelectionChange = onSelectionChange
+        _text = PHState(initialValue: props.text)
+    }
+
+    package var body: some PHView {
+        PHNativeChatEditor(
+            text: PHBinding(get: { text }, set: { text = $0; onChange($0) }),
+            height: $height,
+            isFocused: PHBinding(get: { props.focused ?? false }, set: { if $0 != (props.focused ?? false) { onFocusChange($0) } }),
+            focusRequest: props.focusRequest ?? 0,
+            isEnabled: props.enabled != false,
+            autofocusOnAppear: props.autofocus == true,
+            accessibilityHelp: common.hint ?? "",
+            inputTestID: props.inputTestID,
+            inputLabel: props.inputLabel,
+            onSubmit: onSubmit,
+            onSteerSubmit: onSteerSubmit,
+            onPasteImage: onPasteImage,
+            onCancel: onCancel,
+            onSelectionChange: onSelectionChange,
+            mentions: mentions
+        )
+        .frame(height: Double(height))
+        .overlay(alignment: .topLeading) {
+            if props.text.isEmpty, let placeholder = props.placeholder {
+                AtomText(
+                    props: TextProps(text: placeholder, size: 15, color: "tertiary"),
+                    common: AtomCommon(testID: props.placeholderTestID, paddingTop: 4, paddingLeading: 5, passThrough: true)
+                )
+            }
+        }
+        .onChange(of: props.text) { _, owned in
+            if owned != text { text = owned }
+        }
+        .atomCommon(common.withoutHint, atom: .editor)
+    }
+}
+
+extension AtomCommon {
+    /// The editor takes the hint as its text view's accessibility help, so the
+    /// container must not repeat it.
+    package var withoutHint: AtomCommon {
+        var copy = self
+        copy.hint = nil
+        return copy
+    }
+}
+
+/// A popover over its anchor, open while `props.isPresented`: a GTK popover
+/// pointing at the anchor from `arrowEdge`. A hover popover opens after its
+/// delay while the pointer is over the anchor.
+package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
+    package var props: PopoverProps
+    package var common = AtomCommon()
+    package let onDismiss: () -> Void
+    @PHViewBuilder package var anchor: () -> PHAnchor
+    @PHViewBuilder package var content: () -> Content
+    @PHState private var hoverShown = false
+    @PHState private var hoverGeneration = 0
+
+    package var body: some PHView {
+        anchor()
+            .phOnHover { hovering in
+                guard props.hover == true else { return }
+                hoverGeneration += 1
+                let generation = hoverGeneration
+                if hovering {
+                    let delay = props.delay ?? PopoverProps.defaultHoverDelay
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(delay))
+                        if generation == hoverGeneration { hoverShown = true }
+                    }
+                } else {
+                    hoverShown = false
+                }
+            }
+            .phGtkPopover(isPresented: PHBinding(
+                get: { props.hover == true ? (props.isPresented && hoverShown) : props.isPresented },
+                set: { shown in
+                    if !shown {
+                        hoverShown = false
+                        if props.isPresented && props.hover != true { onDismiss() }
+                    }
+                }
+            ), edge: edge, autohide: props.hover != true) {
+                content()
+                    .padding(atomInset(props.inset ?? PopoverProps.defaultInset))
+                    .frame(width: props.width)
+            }
+            .atomCommon(layoutOnly, atom: .popover, accessibility: false)
+    }
+
+    private var layoutOnly: AtomCommon {
+        var copy = common
+        copy.width = nil
+        copy.testID = nil
+        copy.label = nil
+        copy.value = nil
+        copy.hint = nil
+        return copy
+    }
+
+    private var edge: PHGtkPopoverEdge {
+        switch props.arrowEdge {
+        case "bottom": .bottom
+        case "leading": .leading
+        case "trailing": .trailing
+        default: .top
+        }
+    }
+
+    package init(props: PopoverProps, common: AtomCommon = AtomCommon(), onDismiss: @escaping () -> Void, @PHViewBuilder anchor: @escaping () -> PHAnchor, @PHViewBuilder content: @escaping () -> Content) {
+        self.props = props
+        self.common = common
+        self.onDismiss = onDismiss
+        self.anchor = anchor
+        self.content = content
+    }
+}
+
+/// A discrete slider over the options: a GTK scale that snaps to each step.
+package struct AtomStepSlider: PHView {
+    package var props: StepSliderProps
+    package var common = AtomCommon()
+    package let onChange: (String) -> Void
+
+    private var values: [String] { props.options.map(\.value) }
+    private var selectedLabel: String { props.options.first { $0.value == props.selected }?.label ?? props.selected }
+
+    package var body: some PHView {
+        PHGtkStepSlider(
+            count: values.count,
+            index: values.firstIndex(of: props.selected) ?? 0,
+            common: AtomCommon(testID: common.testID, label: common.label, value: selectedLabel, help: common.help),
+            onChange: { index in
+                if values.indices.contains(index), values[index] != props.selected { onChange(values[index]) }
+            }
+        )
+        .atomCommon(layout, atom: .stepSlider, accessibility: false)
+    }
+
+    private var layout: AtomCommon {
+        var copy = common
+        copy.testID = nil
+        copy.label = nil
+        return copy
+    }
+
+    package init(props: StepSliderProps, common: AtomCommon = AtomCommon(), onChange: @escaping (String) -> Void) {
+        self.props = props
+        self.common = common
+        self.onChange = onChange
+    }
+}
+
+/// An invisible strip that drags a border, showing the resize cursor; `onDrag`
+/// gets the translation along the axis since the drag began, and `onDragEnd`
+/// follows the last one.
+package struct AtomResizeHandle: PHView {
+    package var props = ResizeHandleProps()
+    package var common = AtomCommon()
+    package let onDrag: (Double) -> Void
+    package let onDragEnd: () -> Void
+
+    package var body: some PHView {
+        PHGtkDragStrip(vertical: props.axis == "v", onDrag: onDrag, onDragEnd: onDragEnd)
+            .atomCommon(common, atom: .resizeHandle)
+    }
+
+    package init(props: ResizeHandleProps = ResizeHandleProps(), common: AtomCommon = AtomCommon(), onDrag: @escaping (Double) -> Void, onDragEnd: @escaping () -> Void = {}) {
+        self.props = props
+        self.common = common
+        self.onDrag = onDrag
+        self.onDragEnd = onDragEnd
+    }
+}
+#endif

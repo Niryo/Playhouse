@@ -1,0 +1,59 @@
+#if os(Linux)
+import CGtkPlayhouse
+import Gtk
+import GtkBackend
+import SwiftCrossUI
+
+/// The text field atom's Up, Down and Escape keys, as macOS's `onKeyPress` in `AtomTextField`:
+/// a key goes to its handler, which consumes it, only while that handler is given; otherwise
+/// the entry handles it as usual (GTK moves focus on Up and Down).
+private final class PHTextFieldKeyHandlers {
+    var onArrow: ((String) -> Void)?
+    var onEscape: (() -> Void)?
+}
+
+private struct PHTextFieldKeysView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
+    let content: Content
+    let onArrow: ((String) -> Void)?
+    let onEscape: (() -> Void)?
+    @State private var handlers = PHTextFieldKeyHandlers()
+
+    var body: some SwiftCrossUI.View {
+        // The handlers change with the owner's state, so the controller reads the latest ones.
+        handlers.onArrow = onArrow
+        handlers.onEscape = onEscape
+        let handlers = handlers
+        return inspectedNode(content) { widget in
+            let box = Unmanaged.passRetained(handlers).toOpaque()
+            // A capture-phase controller on the field's container sees the focused entry's keys first.
+            playhouse_gtk_add_key_handler(widget.widgetPointer, box, { context, keyval, _ in
+                let handlers = Unmanaged<PHTextFieldKeyHandlers>.fromOpaque(context!).takeUnretainedValue()
+                return MainActor.assumeIsolated {
+                    switch keyval {
+                    case UInt32(GDK_KEY_Down), UInt32(GDK_KEY_KP_Down), UInt32(GDK_KEY_Up), UInt32(GDK_KEY_KP_Up):
+                        guard let onArrow = handlers.onArrow else { return 0 }
+                        let down = keyval == UInt32(GDK_KEY_Down) || keyval == UInt32(GDK_KEY_KP_Down)
+                        onArrow(down ? "down" : "up")
+                        return 1
+                    case UInt32(GDK_KEY_Escape):
+                        guard let onEscape = handlers.onEscape else { return 0 }
+                        onEscape()
+                        return 1
+                    default:
+                        return 0
+                    }
+                }
+            }, { context in
+                Unmanaged<PHTextFieldKeyHandlers>.fromOpaque(context!).release()
+            })
+        }
+    }
+}
+
+extension SwiftCrossUI.View {
+    /// Hands the field's Up/Down arrows to `onArrow` and Escape to `onEscape` while they are given.
+    package func phTextFieldKeys(onArrow: ((String) -> Void)?, onEscape: (() -> Void)?) -> some SwiftCrossUI.View {
+        PHTextFieldKeysView(content: self, onArrow: onArrow, onEscape: onEscape)
+    }
+}
+#endif

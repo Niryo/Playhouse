@@ -3,6 +3,9 @@ import Foundation
 /// A JSON value as it crosses from the plugin's JavaScript into Swift: an op
 /// field, an atom prop, or an event's value.
 package enum PluginValue: Codable, Equatable, Sendable {
+    /// A guard for the native stack when traversing JavaScript objects.
+    package static let maxJavaScriptDepth = 1000
+
     case null
     case bool(Bool)
     case number(Double)

@@ -188,6 +188,9 @@ package enum TaskThreadDeveloperInstructions {
     package static let noVisibleOutputNoticeRule = "If you receive a notice that your previous response had no visible output but you already answered in this turn, do not repeat the answer; reply briefly or say nothing more."
 
     package static func cliExecutableURL() -> URL {
+        #if os(Linux)
+        return PlayhouseAppIdentity.siblingExecutable("playhouse-cli") ?? URL(fileURLWithPath: "/usr/bin/playhouse-cli")
+        #else
         let fileManager = FileManager.default
         var candidate = Bundle.main.bundleURL
         for _ in 0..<5 {
@@ -196,6 +199,7 @@ package enum TaskThreadDeveloperInstructions {
             candidate.deleteLastPathComponent()
         }
         return Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/playhouse-cli")
+        #endif
     }
 }
 

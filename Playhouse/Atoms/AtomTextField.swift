@@ -1,0 +1,184 @@
+import Foundation
+import PlayhouseCore
+import PlayhouseUI
+
+/// A rounded one-line text field. It edits its own copy of `text` so typing
+/// never waits on the owner, reports each edit through `onChange`, and takes
+/// the owner's `text` whenever that changes. Only real edits reach the owner:
+/// ending editing as the field goes away (a popover closing) sets the same
+/// text again, which must not undo a reset the owner just made. Return goes to `onSubmit` and
+/// the Up and Down arrows to `onArrow` only when they are given; otherwise
+/// the field handles those keys as usual.
+package struct AtomTextField: PHView {
+    package var props: TextFieldProps
+    package var common = AtomCommon()
+    package let onChange: (String) -> Void
+    package var onSubmit: (() -> Void)?
+    package var onArrow: ((String) -> Void)?
+    package var onEscape: (() -> Void)?
+    #if !os(Linux)
+    private var formattedField: (() -> PHAnyView)?
+    #endif
+    private var namedFocus: (PHFocusState<String?>.Binding, String)?
+    private var externalFocus: PHFocusState<Bool>.Binding?
+    @PHState private var text: String
+    @PHFocusState private var isFocused: Bool
+
+    package init(
+        props: TextFieldProps, common: AtomCommon = AtomCommon(), onChange: @escaping (String) -> Void,
+        onSubmit: (() -> Void)? = nil, onArrow: ((String) -> Void)? = nil, onEscape: (() -> Void)? = nil, focus: PHFocusState<Bool>.Binding? = nil, namedFocus: (PHFocusState<String?>.Binding, String)? = nil
+    ) {
+        self.props = props
+        self.common = common
+        self.onChange = onChange
+        self.onSubmit = onSubmit
+        self.onArrow = onArrow
+        self.onEscape = onEscape
+        self.externalFocus = focus
+        self.namedFocus = namedFocus
+        _text = PHState(wrappedValue: props.text)
+    }
+
+    package var body: some PHView {
+        #if os(Linux)
+        focusedField
+            .onSubmit { onSubmit?() }
+            .phTextFieldKeys(onArrow: onArrow, onEscape: onEscape)
+            .onChange(of: props.text) {
+                if props.text != text { text = props.text }
+            }
+            .onChange(of: props.focusRequest) {
+                if props.focusRequest != nil { isFocused = true }
+            }
+            .onAppear {
+                if props.autoFocus == true { isFocused = true }
+            }
+            .atomCommon(common, atom: .textField, accessibility: false)
+        #else
+        focusedField
+            .atomFont(AtomFont.font(size: props.size, weight: nil, design: props.design))
+            .modifier(Applied(when: props.controlSize == "large") { $0.controlSize(.large) })
+            .modifier(Applied(when: props.controlSize == "small") { $0.controlSize(.small) })
+            .onKeyPress { press in
+                switch press.key {
+                case .downArrow, .upArrow:
+                    guard let onArrow else { return .ignored }
+                    onArrow(press.key == .downArrow ? "down" : "up")
+                    return .handled
+                case .return:
+                    // A multiline field's Return without a handler adds a line.
+                    guard let onSubmit else { return .ignored }
+                    onSubmit()
+                    return .handled
+                case .escape:
+                    guard let onEscape else { return .ignored }
+                    onEscape()
+                    return .handled
+                default:
+                    return .ignored
+                }
+            }
+            .onChange(of: props.text) { _, owned in
+                if owned != text { text = owned }
+            }
+            .onChange(of: props.focusRequest) { _, request in
+                if request != nil { isFocused = true }
+            }
+            .onAppear {
+                if props.focusRequest != nil, props.autoFocus == true { isFocused = true }
+            }
+            .atomCommon(common, atom: .textField)
+        #endif
+    }
+
+    #if os(Linux)
+    /// A field editing a number: its text is the value, and each edit that parses sets the value.
+    package init<Value: LosslessStringConvertible>(
+        value: PHBinding<Value>, format: AtomNumberFormat, placeholder: String, common: AtomCommon = AtomCommon()
+    ) {
+        self.init(props: TextFieldProps(text: String(describing: value.wrappedValue), placeholder: placeholder), common: common, onChange: { text in
+            if let parsed = Value(text.trimmingCharacters(in: .whitespaces)) { value.wrappedValue = parsed }
+        })
+    }
+    #else
+    package init<Format: ParseableFormatStyle>(
+        value: PHBinding<Format.FormatInput>, format: Format, placeholder: String, common: AtomCommon = AtomCommon()
+    ) where Format.FormatOutput == String {
+        self.init(props: TextFieldProps(text: "", placeholder: placeholder), common: common, onChange: { _ in })
+        self.formattedField = { PHAnyView(PHTextField(placeholder, value: value, format: format)) }
+    }
+
+    #endif
+
+    @PHViewBuilder
+    private var focusedField: some PHView {
+        if let (focus, id) = namedFocus {
+            styledField.focused(focus, equals: id)
+        } else {
+            #if os(Linux)
+            if externalFocus != nil || props.autoFocus == true || props.focusRequest != nil {
+                styledField.focused(externalFocus ?? $isFocused)
+            } else {
+                // A native entry already manages its own keyboard focus.
+                styledField
+            }
+            #else
+            styledField
+                .focused(externalFocus ?? $isFocused)
+                .defaultFocus(externalFocus ?? $isFocused, props.autoFocus == true)
+            #endif
+        }
+    }
+
+    private var binding: PHBinding<String> {
+        PHBinding(get: { text }, set: { edited in
+            guard edited != text else { return }
+            text = edited
+            onChange(edited)
+        })
+    }
+
+    @PHViewBuilder
+    private var field: some PHView {
+        #if os(Linux)
+        if props.secure == true {
+            PHSecureField(props.placeholder ?? "", text: binding)
+                .phAccessibility(common)
+        } else if props.multiline == true {
+            PHGtkMultilineInput(text: binding, common: common, lineLimit: props.lineLimit)
+        } else {
+            PHTextField(props.placeholder ?? "", text: binding)
+                .phAccessibility(common)
+        }
+        #else
+        if let formattedField {
+            formattedField()
+        } else if props.secure == true {
+            PHSecureField(props.placeholder ?? "", text: binding)
+        } else if props.multiline == true {
+            PHTextField(props.placeholder ?? "", text: binding, axis: .vertical)
+                .modifier(Applied(when: props.lineLimit != nil) { $0.lineLimit(1...max(1, props.lineLimit ?? 1)) })
+        } else {
+            PHTextField(props.placeholder ?? "", text: binding)
+        }
+        #endif
+    }
+
+    @PHViewBuilder
+    private var styledField: some PHView {
+        #if os(Linux)
+        field
+        #else
+        if props.style == "plain" {
+            field.textFieldStyle(.plain)
+        } else {
+            field.textFieldStyle(.roundedBorder)
+        }
+        #endif
+    }
+}
+
+#if os(Linux)
+/// How a number field formats its value; Linux shows the plain number.
+package enum AtomNumberFormat { case number }
+#endif

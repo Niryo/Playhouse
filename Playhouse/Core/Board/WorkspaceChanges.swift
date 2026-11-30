@@ -3,14 +3,15 @@ import Foundation
 import CoreServices
 #endif
 
-/// Watches a task's workspace for file changes. On macOS it follows an FSEvents stream; on a
-/// platform without FSEvents it never fires yet (a Linux port watches with inotify here), and
-/// the changes list refreshes when it is opened.
+/// Watches a task's workspace for file changes through FSEvents or inotify.
 package final class WorkspaceChangeWatcher {
     private let paths: [String]
     private let onChange: () -> Void
     #if canImport(CoreServices)
     private var stream: FSEventStreamRef?
+    #elseif os(Linux)
+    private var stream: LinuxWorkspaceFileWatch?
+    private var watchGeneration = 0
     #endif
     private var pendingRefresh: DispatchWorkItem?
 
@@ -69,6 +70,13 @@ package final class WorkspaceChangeWatcher {
             return
         }
         self.stream = stream
+        #elseif os(Linux)
+        guard stream == nil, !paths.isEmpty else { return }
+        let generation = watchGeneration
+        stream = LinuxWorkspaceFileWatch(paths: paths) { [weak self] in
+            guard let self, self.watchGeneration == generation else { return }
+            self.scheduleRefresh()
+        }
         #endif
     }
 
@@ -81,6 +89,10 @@ package final class WorkspaceChangeWatcher {
         FSEventStreamInvalidate(stream)
         FSEventStreamRelease(stream)
         self.stream = nil
+        #elseif os(Linux)
+        watchGeneration += 1
+        stream?.cancel()
+        stream = nil
         #endif
     }
 

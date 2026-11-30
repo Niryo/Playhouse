@@ -18,6 +18,22 @@ package enum ScheduleFormatting {
 /// launch agent on macOS.
 @MainActor
 package enum SchedulerAgent {
+    #if os(Linux)
+    /// The installed timer runs one store selected by the user's systemd session.
+    package static func syncInstalledStore(_ storeURL: URL, tasks: BoardTaskManager) {
+        syncInstalledStore(storeURL, hasActiveSchedules: try tasks.scheduledTasks().contains { $0.schedule?.paused == false })
+    }
+
+    package static func syncInstalledStore(_ storeURL: URL, hasActiveSchedules: @autoclosure () throws -> Bool) {
+        guard let linux = Platform.services as? LinuxPlatformServices, linux.schedulerUsesStore(storeURL) else { return }
+        do {
+            sync(hasActiveSchedules: try hasActiveSchedules())
+        } catch {
+            PlayhouseDiagnostics.record("scheduler.agent.failed", fields: PlayhouseDiagnostics.errorFields(error))
+        }
+    }
+    #endif
+
     package static var requiresApproval: Bool {
         Platform.services.schedulerAgentStatus == .requiresApproval
     }

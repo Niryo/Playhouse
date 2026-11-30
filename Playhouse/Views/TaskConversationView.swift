@@ -175,6 +175,9 @@ package struct TaskConversationView: PHView {
     @PHState package var composerSchedule: ComposerSchedule?
     /// What the open hint is editing.
     @PHState package var scheduleDraft = ComposerSchedule()
+    /// Whether the schedule hint's date field holds a date it accepts. A field that takes typed
+    /// text (GTK) can hold one it doesn't, such as a time already past; macOS's picker can't.
+    @PHState package var isScheduleDateEntryValid = true
     @PHState package var isSchedulePopoverPresented = false
     @PHState package var isSavingSchedule = false
     @PHFocusState package var isScheduleTitleFocused: Bool
@@ -415,8 +418,7 @@ package struct TaskConversationView: PHView {
 
     package var isExistingConversation: Bool {
         guard let boardTask = task as? BoardTask else { return false }
-        return boardTask.activeConversationID != nil || boardTask.pendingSubmittedPrompt != nil
-            || !(boardTask.status == .backlog || boardTask.status == .blocked)
+        return ComposerSchedule.isExistingConversation(boardTask)
     }
 
     package var isScheduleSendDisabled: Bool {
@@ -561,7 +563,11 @@ package struct TaskConversationView: PHView {
     /// Reached generically, as SwiftUI reaches it: that path resolves the body's
     /// conformances, which naming the concrete `Body` type directly leaves for later.
     private nonisolated static func prepareBodyTypeMetadata<V: PHView>(of _: V.Type) -> any PHView.Type {
+        #if os(Linux)
+        V.Content.self
+        #else
         V.Body.self
+        #endif
     }
 
     /// First message of the newest user turn. Opening a conversation renders
@@ -754,6 +760,7 @@ package struct TaskConversationView: PHView {
             }
             if let kind = presentScheduleOnAppear, !isReadOnly {
                 scheduleDraft = composerSchedule ?? defaultScheduleDraft(kind: kind)
+                isScheduleDateEntryValid = true
                 Task { @MainActor in
                     // Let the composer lay out first, so the hint opens anchored to its button.
                     try? await Task.sleep(for: .milliseconds(300))
@@ -1055,14 +1062,7 @@ package struct TaskConversationView: PHView {
     /// than risk dropping text that never reached the conversation.
     package func historyIfSendReachedConversation(_ text: String, after anchorID: String?) async -> ConversationHistory? {
         guard let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) else { return nil }
-        let later: ArraySlice<ConversationMessage>
-        if let anchorID {
-            guard let anchorIndex = history.messages.firstIndex(where: { $0.id == anchorID }) else { return nil }
-            later = history.messages[history.messages.index(after: anchorIndex)...]
-        } else {
-            later = history.messages[...]
-        }
-        return later.contains { $0.role == .user && MentionText.sameUserText($0.text, text) } ? history : nil
+        return history.containsSubmittedPrompt(text, after: anchorID) ? history : nil
     }
 
 

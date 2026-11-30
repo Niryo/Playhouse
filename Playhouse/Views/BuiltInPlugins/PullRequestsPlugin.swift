@@ -241,6 +241,9 @@ package struct PullRequestsPlugin: PHView {
     }
 
     private func alert(_ error: Error) async {
+        // A probe or sync still in flight when its task was deleted (the card leaves the board
+        // as the delete is confirmed) has nothing left to report.
+        if (error as? PluginHostError)?.code == "not_found" { return }
         try? await host.call("ui", "alert", ["title": .string("Pull request operation failed"), "message": .string(PullRequestModePlugin.message(error))])
     }
 

@@ -641,9 +641,19 @@ extension TaskConversationView {
         let taskID = task.id
         let taskManager = BoardTaskManager(modelContext: modelContext)
         composerDraft.settledText = text
-        Task { @MainActor in
+        let previousWrite = composerDraft.draftWriteTask
+        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
+        let clearsPendingDraft = isNewTask && isEmpty
+        let editedAt = Date()
+        composerDraft.draftWriteTask = Task { @MainActor in
+            await previousWrite?.value
+            let expectedEdit = clearsPendingDraft ? composerDraft.lastSavedDraftEdit : nil
+            if clearsPendingDraft && expectedEdit == nil { return }
             do {
-                _ = try await taskManager.saveDraft(taskID, prompt: text, imageDataURLs: images)
+                _ = try await taskManager.saveDraft(
+                    taskID, prompt: text, imageDataURLs: images, editedAt: editedAt, ifCurrentDraftEditedAt: expectedEdit
+                )
+                composerDraft.lastSavedDraftEdit = isEmpty ? nil : editedAt
             } catch {
                 if reportingErrors { errorMessage = error.localizedDescription }
             }
@@ -700,7 +710,13 @@ extension TaskConversationView {
            !hasDraft, !isLoadingHistory {
             Task { @MainActor in
                 do {
-                    try await BoardTaskManager(modelContext: modelContext).delete(task.id)
+                    await composerDraft.draftWriteTask?.value
+                    guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pendingImages.isEmpty else { return }
+                    _ = try await BoardTaskManager(modelContext: modelContext).discardEmptyTask(
+                        task.id, clearingDraftEditedAt: composerDraft.lastSavedDraftEdit
+                    )
+                    // The empty composer is settled even when a newer external draft wins.
+                    composerDraft.settledText = draft
                     onBack()
                 } catch {
                     errorMessage = error.localizedDescription

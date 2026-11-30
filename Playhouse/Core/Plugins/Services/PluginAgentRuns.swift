@@ -88,17 +88,23 @@ package enum PluginAgentRuns {
     /// A run of this daemon process, by run ID.
     package final class Run {
         package let record: PluginAgentRunRecord
+        let storeURL: URL
         /// Ends the run: terminates Claude Code, or interrupts the Codex turn.
         package let stop: () -> Void
         package var cancelled = false
         package var timedOut = false
-        package init(record: PluginAgentRunRecord, stop: @escaping () -> Void) {
+        init(record: PluginAgentRunRecord, storeURL: URL, stop: @escaping () -> Void) {
             self.record = record
+            self.storeURL = storeURL
             self.stop = stop
         }
     }
 
     package private(set) static var active: [String: Run] = [:]
+
+    package static func activeCount(in store: PluginAgentRunStore) -> Int {
+        active.values.count { $0.storeURL == store.url }
+    }
     /// The cut-off runs this daemon has reported, so concurrent recoveries tell each once.
     private static var reported: Set<String> = []
 
@@ -120,37 +126,46 @@ package enum PluginAgentRuns {
         if let schema = request.jsonSchema { arguments += ["--json-schema", schema.jsonText] }
         if !request.allowedTools.isEmpty { arguments += ["--allowedTools", request.allowedTools.joined(separator: ",")] }
         let command = ConversationProviderFixture.launchCommand(executable: executable, arguments: arguments)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: command.executable)
-        process.arguments = command.arguments
-        process.currentDirectoryURL = request.cwd
-        process.environment = ClaudeCodeClient.childEnvironment(dataDirectoryOverride: claude.dataDirectoryOverride, configDirectoryOverride: claude.configDirectoryOverride)
         let input = Pipe(), output = Pipe(), errors = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
+        let process: AgentProcessIdentity
         do {
-            try process.run()
+            process = try AgentRunHost.spawn(
+                executable: command.executable,
+                arguments: command.arguments,
+                environment: ClaudeCodeClient.childEnvironment(
+                    dataDirectoryOverride: claude.dataDirectoryOverride,
+                    configDirectoryOverride: claude.configDirectoryOverride
+                ),
+                workingDirectory: request.cwd.path,
+                stdin: .descriptor(input.fileHandleForReading.fileDescriptor),
+                stdout: .descriptor(output.fileHandleForWriting.fileDescriptor),
+                stderr: .descriptor(errors.fileHandleForWriting.fileDescriptor)
+            )
         } catch {
             throw BridgeCommandError(code: "unavailable", message: "Playhouse couldn't start Claude Code: \(error.localizedDescription)")
         }
+        // The detached provider owns its own copies of these ends of the pipes.
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        try? errors.fileHandleForWriting.close()
         let record = PluginAgentRunRecord(
             runID: newRunID(), pluginID: request.pluginID, context: request.context, startedAt: Date(),
-            model: request.model, process: AgentProcessIdentity.current(pid: process.processIdentifier), provider: ConversationProvider.claude.rawValue
+            model: request.model, process: process, provider: ConversationProvider.claude.rawValue
         )
         let prompt = Data(request.prompt.utf8)
         let hasSchema = request.jsonSchema != nil
-        return follow(record, request: request, store: store, origin: origin, stop: { process.terminate() }) {
+        return follow(record, request: request, store: store, origin: origin, stop: {
+            Task { await AgentRunHost.terminate(process) }
+        }) {
+            async let exit = AgentRunHost.waitForChildExitCode(process.pid)
             let (stdout, stderr) = await Task.detached {
-                input.fileHandleForWriting.write(prompt)
-                try? input.fileHandleForWriting.close()
                 async let errorText = errors.fileHandleForReading.readDataToEndOfFile()
+                try? input.fileHandleForWriting.write(contentsOf: prompt)
+                try? input.fileHandleForWriting.close()
                 let text = output.fileHandleForReading.readDataToEndOfFile()
-                let stderr = await errorText
-                process.waitUntilExit()
-                return (text, stderr)
+                return await (text, errorText)
             }.value
-            return Self.outcome(stdout: stdout, stderr: stderr, exitStatus: process.terminationStatus, structured: hasSchema)
+            return Self.outcome(stdout: stdout, stderr: stderr, exitStatus: await exit ?? 1, structured: hasSchema)
         }
     }
 
@@ -263,7 +278,7 @@ package enum PluginAgentRuns {
         _ record: PluginAgentRunRecord, request: Request, store: PluginAgentRunStore, origin: BridgeRequest,
         stop: @escaping () -> Void, wait: @escaping @MainActor () async -> Outcome
     ) -> String {
-        let run = Run(record: record, stop: stop)
+        let run = Run(record: record, storeURL: store.url, stop: stop)
         // Active before it is saved, so a recovery pass never takes it for a cut-off run.
         active[record.runID] = run
         store.runs.append(record)
@@ -273,9 +288,9 @@ package enum PluginAgentRuns {
         ])
         let timeout = timeout
         let requestContext = PlayhouseRequestContext.capture()
-        // The daemon stays up while the agent runs, whatever window started it.
-        BridgeBackgroundWork.onBegin?()
-        Task { @MainActor in
+        // Track the work until the run ends so idle shutdown and idle updates
+        // both wait for the provider.
+        BridgeBackgroundWork.start {
             let timer = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(timeout))
                 guard !Task.isCancelled else { return }
@@ -295,7 +310,6 @@ package enum PluginAgentRuns {
             await requestContext.run {
                 finish(record.runID, outcome: outcome, store: store, origin: origin)
             }
-            BridgeBackgroundWork.onEnd?()
         }
         return record.runID
     }
@@ -465,6 +479,10 @@ package enum PluginAgentRuns {
             Task { @MainActor in _ = try? await codex.request(method: "turn/interrupt", params: ["threadId": threadID, "turnId": turnID]) }
         }
         guard let identity = record.process, identity.isAlive else { return }
-        kill(identity.pid, SIGTERM)
+        if record.provider == nil || record.provider == ConversationProvider.claude.rawValue {
+            Task { await AgentRunHost.terminate(identity) }
+        } else {
+            kill(identity.pid, SIGTERM)
+        }
     }
 }

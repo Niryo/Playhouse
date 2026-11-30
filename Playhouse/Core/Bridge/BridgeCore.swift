@@ -710,22 +710,32 @@ package struct ConversationUpdate: Codable {
 /// A turn's own sender still gets its updates directly; this is a copy of the same stream.
 @MainActor
 package enum ConversationTurnEvents {
-    private static var activeTurns: [UUID: Int] = [:]
+    private struct ActiveTurn {
+        let generation = UUID()
+        var depth = 1
+    }
+
+    private static var activeTurns: [UUID: ActiveTurn] = [:]
     private static var watchers: [UUID: [UUID: AsyncStream<ConversationUpdate>.Continuation]] = [:]
 
-    package static func isActive(_ taskID: UUID) -> Bool { activeTurns[taskID, default: 0] > 0 }
+    package static func isActive(_ taskID: UUID) -> Bool { activeTurns[taskID] != nil }
 
     /// Every task with a turn running in this process, whichever provider runs it.
-    package static var activeTaskIDs: [UUID] { Array(activeTurns.keys) }
+    package static var activeGenerations: [UUID: UUID] { activeTurns.mapValues(\.generation) }
 
     /// Turns can nest (a reminder continuation inside a send), so watchers stay until the
     /// outermost one ends.
-    package static func begin(_ taskID: UUID) { activeTurns[taskID, default: 0] += 1 }
+    package static func begin(_ taskID: UUID) {
+        if activeTurns[taskID] != nil {
+            activeTurns[taskID]?.depth += 1
+        } else {
+            activeTurns[taskID] = ActiveTurn()
+        }
+    }
 
     package static func end(_ taskID: UUID) {
-        let remaining = activeTurns[taskID, default: 0] - 1
-        guard remaining <= 0 else {
-            activeTurns[taskID] = remaining
+        if let turn = activeTurns[taskID], turn.depth > 1 {
+            activeTurns[taskID]?.depth -= 1
             return
         }
         activeTurns.removeValue(forKey: taskID)

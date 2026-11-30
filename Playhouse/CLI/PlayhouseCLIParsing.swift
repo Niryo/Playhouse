@@ -1,4 +1,7 @@
 import Foundation
+#if os(Linux)
+import PlayhouseCore
+#endif
 
 extension PlayhouseCLI {
     /// `task pr autopilot`'s options, or nil when one is unknown or `--confirm-with` lacks its plugin id.
@@ -40,6 +43,17 @@ extension PlayhouseCLI {
         case ("version", _):
             guard args.count == 1 else { throw CLIError.usage("Use: playhouse version") }
             let request = BridgeRequest(command: "version")
+            #if os(Linux)
+            let installed = LinuxPackageRelease.InstalledBuild.current
+            return .success(request, result: .object([
+                "version": .string(installed?.version ?? ""),
+                "build": .string(installed?.build ?? ""),
+                "commit": .string(installed?.commit ?? ""),
+                "channel": .string(installed?.channel ?? "development"),
+                "bundleIdentifier": .string(PlayhouseAppIdentity.applicationIdentifier),
+                "bundlePath": .string(installed == nil ? Bundle.main.bundleURL.path : LinuxPackageRelease.installDirectory.path),
+            ]))
+            #else
             let info = Bundle.main.infoDictionary ?? [:]
             return .success(request, result: .object([
                 "version": .string(info["CFBundleShortVersionString"] as? String ?? ""),
@@ -49,6 +63,8 @@ extension PlayhouseCLI {
                 "bundleIdentifier": .string(Bundle.main.bundleIdentifier ?? ""),
                 "bundlePath": .string(Bundle.main.bundleURL.path)
             ]))
+            #endif
+        #if os(macOS)
         case ("update", "apply"):
             let usage = "Use: playhouse update apply --staged <app> --target <app> --state-dir <path> [--service-name <name>] [--socket-path <path>] [--relaunch-env <NAME=value>...]"
             let flags = try parseFlags(tail, valueFlags: ["--staged", "--target", "--state-dir", "--service-name", "--socket-path", "--relaunch-env"])
@@ -94,6 +110,14 @@ extension PlayhouseCLI {
             } catch let error as ReleaseVerificationError {
                 return .failure(request, code: error.code, message: error.message)
             }
+        #else
+        case ("update", "apply"), ("update", "verify-bundle"):
+            return .failure(
+                BridgeRequest(command: "update.\(operation)"),
+                code: "update_unavailable",
+                message: "App bundle updates require macOS."
+            )
+        #endif
         case ("daemon", "info"), ("daemon", "shutdown"):
             guard tail.isEmpty else { throw CLIError.usage("Use: playhouse daemon info|shutdown") }
             let request = BridgeRequest(command: "daemon.\(operation)")
@@ -406,8 +430,14 @@ extension PlayhouseCLI {
                     "append": .boolean(rest.contains("--append"))
                 ])
             case "delete":
-                let id = try firstPositional(tail)
-                return BridgeRequest(command: "task.delete", arguments: ["taskID": .string(id)])
+                let options = Array(tail.dropFirst())
+                guard options.isEmpty || options == ["--if-empty"] else {
+                    throw CLIError.usage("task delete accepts only --if-empty after the task ID.")
+                }
+                let id = try firstPositional(Array(tail.prefix(1)))
+                return BridgeRequest(command: "task.delete", arguments: [
+                    "taskID": .string(id), "ifEmpty": .boolean(!options.isEmpty)
+                ])
             case "delete-check":
                 let id = try firstPositional(tail)
                 return BridgeRequest(command: "task.delete.requires-confirmation", arguments: ["taskID": .string(id)])

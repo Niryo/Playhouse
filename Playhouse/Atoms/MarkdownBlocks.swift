@@ -65,9 +65,15 @@ package struct TableBlockView: PHView {
     /// the `Grid` row settles on a shorter height and long cells are cut off with an ellipsis.
     private func cellText(_ cell: String, weight: PHFont.Weight = .regular) -> some PHView {
         let formatted = MarkdownInlineText.nsAttributedString(cell, baseFont: font)
+        #if os(Linux)
+        return PHText(formatted.string)
+            .font(.system(size: font.pointSize, weight: weight))
+            .fixedSize(horizontal: false, vertical: true)
+        #else
         return PHText((try? AttributedString(formatted, including: \.appKit)) ?? AttributedString(cell))
             .font(.system(size: font.pointSize, weight: weight))
             .fixedSize(horizontal: false, vertical: true)
+        #endif
     }
 
     package var body: some PHView {
@@ -200,7 +206,7 @@ extension PHNativeSelectableText {
     package static let responseCommentTextKey = NSAttributedString.Key("PlayhouseResponseCommentText")
     package static let responseCommentBodyKey = NSAttributedString.Key("PlayhouseResponseCommentBody")
 
-    package static func replaceResponseAnnotationMarkers(in value: NSMutableAttributedString, references: [ResponseAnnotationReference]) {
+    package nonisolated static func replaceResponseAnnotationMarkers(in value: NSMutableAttributedString, references: [ResponseAnnotationReference]) {
         let pattern = #":(?:playhouse-annotation|codex-annotation)\{index=\"(\d+)\"\}"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
         let originalText = value.string as NSString

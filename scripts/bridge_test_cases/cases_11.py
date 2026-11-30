@@ -342,7 +342,7 @@ class BridgeTestCases11:
         self.assertEqual(self.assert_success(unchanged_draft)["draftImageDataURLs"], saved_draft["draftImageDataURLs"])
         # Removing the first of several draft images keeps the later one, as the composer's badge does.
         wide = self.data_directory / "wide.png"
-        subprocess.run(["sips", "-z", "80", "400", str(image), "--out", str(wide)], check=True, capture_output=True)
+        self.convert_fixture_image(image, wide, size=(400, 80))
         two_drafts, _ = self.call_cli("task", "prompt", backlog_task["id"], "--text", "", "--image", str(image), "--image", str(wide))
         two_draft_images = self.assert_success(two_drafts)["draftImageDataURLs"]
         self.assertEqual(len(two_draft_images), 2)
@@ -363,7 +363,7 @@ class BridgeTestCases11:
         first_user_message = next(message for message in initial_history["messages"] if message["role"] == "user")
         self.assertEqual(first_user_message["imageDataURLs"], sent["images"], "History should expose inline images through Codex's `url` field.")
         jpeg = self.data_directory / "tiny.jpg"
-        subprocess.run(["sips", "-s", "format", "jpeg", str(image), "--out", str(jpeg)], check=True, capture_output=True)
+        self.convert_fixture_image(image, jpeg)
         jpeg_result, _ = self.call_cli(
             "conversation", "send", task_id, "--image", str(jpeg),
             extra_environment={"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)},
@@ -433,7 +433,7 @@ class BridgeTestCases11:
         thread_instructions = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))["threadStartDeveloperInstructions"]
         self.assertIn("conversation present-image", thread_instructions)
         jpeg = self.data_directory / "agent-image.jpg"
-        subprocess.run(["sips", "-s", "format", "jpeg", str(image), "--out", str(jpeg)], check=True, capture_output=True)
+        self.convert_fixture_image(image, jpeg)
         published_jpeg, _ = self.call_cli(
             "conversation", "present-image", task_id, "--image", str(jpeg), "--caption", "Agent JPEG screenshot",
             extra_environment={"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)},

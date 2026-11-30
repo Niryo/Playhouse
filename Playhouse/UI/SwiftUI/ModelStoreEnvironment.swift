@@ -1,5 +1,11 @@
+#if canImport(SwiftUI) || os(Linux)
 #if canImport(SwiftUI)
 import SwiftUI
+#endif
+#if os(Linux)
+import Foundation
+import SwiftCrossUI
+#endif
 import PlayhouseCore
 
 private struct ModelContextKey: EnvironmentKey {

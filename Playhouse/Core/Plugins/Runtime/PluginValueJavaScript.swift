@@ -5,9 +5,6 @@ import JavaScriptCore
 /// Direct conversion between `PluginValue` and JavaScript values, so a commit,
 /// the plugin's props and event values cross without a JSON string in between.
 extension PluginValue {
-    /// A guard for the native stack; JSON.stringify has a similar limit.
-    package static let maxJavaScriptDepth = 1000
-
     /// Reads `value` with JSON.stringify's rules: only an object's own
     /// enumerable keys are read, `undefined`, functions and symbols are left out
     /// of objects and become `null` in arrays, non-finite numbers become

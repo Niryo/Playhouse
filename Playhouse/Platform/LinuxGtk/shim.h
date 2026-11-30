@@ -1,0 +1,836 @@
+#include <gtk/gtk.h>
+
+/// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
+/// only on range widgets, so a caller passes another control's value as its description.
+static inline void playhouse_gtk_accessibility(void *widget, const char *identifier,
+                                              const char *label, const char *description, const char *help) {
+    GtkBuildable *buildable = GTK_BUILDABLE(widget);
+    GtkBuildableIface *builder = GTK_BUILDABLE_GET_IFACE(buildable);
+    // GtkWidget exposes its buildable ID as its AT-SPI accessible identifier.
+    if (builder->set_id && g_strcmp0(gtk_buildable_get_buildable_id(buildable), identifier) != 0)
+        builder->set_id(buildable, identifier);
+    GtkAccessible *accessible = GTK_ACCESSIBLE(widget);
+    if (label)
+        gtk_accessible_update_property(accessible, GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    else
+        gtk_accessible_reset_property(accessible, GTK_ACCESSIBLE_PROPERTY_LABEL);
+    if (description)
+        gtk_accessible_update_property(accessible, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, description, -1);
+    else
+        gtk_accessible_reset_property(accessible, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION);
+    if (help)
+        gtk_accessible_update_property(accessible, GTK_ACCESSIBLE_PROPERTY_HELP_TEXT, help, -1);
+    else
+        gtk_accessible_reset_property(accessible, GTK_ACCESSIBLE_PROPERTY_HELP_TEXT);
+}
+
+static inline void playhouse_gtk_accessibility_selection(GtkWidget *widget, int selected) {
+    GtkAccessible *accessible = GTK_ACCESSIBLE(widget);
+    if (selected < 0)
+        gtk_accessible_reset_state(accessible, GTK_ACCESSIBLE_STATE_SELECTED);
+    else
+        gtk_accessible_update_state(accessible, GTK_ACCESSIBLE_STATE_SELECTED, selected, -1);
+}
+
+typedef void (*playhouse_drag_update_fn)(void *context, double x, double y);
+typedef void (*playhouse_drag_end_fn)(void *context);
+typedef void (*playhouse_release_fn)(void *context);
+
+typedef struct {
+    void *context;
+    playhouse_drag_update_fn update;
+    playhouse_drag_end_fn end;
+    playhouse_release_fn release;
+} PlayhouseDragHandlers;
+
+static void playhouse_drag_handlers_free(gpointer data) {
+    PlayhouseDragHandlers *handlers = data;
+    handlers->release(handlers->context);
+    g_free(handlers);
+}
+
+static void playhouse_drag_updated(GtkGestureDrag *gesture, double x, double y, gpointer data) {
+    PlayhouseDragHandlers *handlers = data;
+    handlers->update(handlers->context, x, y);
+}
+
+static void playhouse_drag_ended(GtkGestureDrag *gesture, double x, double y, gpointer data) {
+    PlayhouseDragHandlers *handlers = data;
+    handlers->end(handlers->context);
+}
+
+/// Adds a drag gesture to `widget` that reports the offset since the drag began
+/// and its end. The context is released with the gesture.
+static inline void playhouse_gtk_add_drag(GtkWidget *widget, void *context, playhouse_drag_update_fn update,
+                                          playhouse_drag_end_fn end, playhouse_release_fn release) {
+    GtkGesture *gesture = gtk_gesture_drag_new();
+    PlayhouseDragHandlers *handlers = g_new0(PlayhouseDragHandlers, 1);
+    handlers->context = context;
+    handlers->update = update;
+    handlers->end = end;
+    handlers->release = release;
+    g_object_set_data_full(G_OBJECT(gesture), "playhouse-drag", handlers, playhouse_drag_handlers_free);
+    g_signal_connect(gesture, "drag-update", G_CALLBACK(playhouse_drag_updated), handlers);
+    g_signal_connect(gesture, "drag-end", G_CALLBACK(playhouse_drag_ended), handlers);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
+}
+
+static inline void gtk_accessible_update_property_value_text(GtkAccessible *accessible, const char *text) {
+    gtk_accessible_update_property(accessible, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, text, -1);
+}
+
+static inline void playhouse_gtk_set_accessible_id(GtkWidget *widget, const char *identifier) {
+    GtkBuildable *buildable = GTK_BUILDABLE(widget);
+    GtkBuildableIface *builder = GTK_BUILDABLE_GET_IFACE(buildable);
+    if (builder->set_id && g_strcmp0(gtk_buildable_get_buildable_id(buildable), identifier) != 0)
+        builder->set_id(buildable, identifier);
+}
+
+static inline void playhouse_gtk_set_accessible_label(GtkWidget *widget, const char *label) {
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+}
+
+/// Takes the widget and everything inside it out of the accessibility tree, or puts it back.
+static inline void playhouse_gtk_set_accessible_hidden(GtkWidget *widget, int hidden) {
+    gtk_accessible_update_state(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_STATE_HIDDEN, hidden ? TRUE : FALSE, -1);
+}
+
+static inline void playhouse_gtk_set_accessible_description(GtkWidget *widget, const char *description) {
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, description, -1);
+}
+
+/// The widget an accessibility modifier applied to `widget` describes. SwiftUI merges a view's
+/// modifiers into one element, but a modifier applied outside a view's own container (an atom's
+/// `if`/`else` wrapper) gets that container here: a container with no identifier stands for the
+/// identified widget its chain of single children leads to.
+static inline GtkWidget *playhouse_gtk_accessible_target(GtkWidget *widget) {
+    if (gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget)))
+        return widget;
+    GtkWidget *current = widget;
+    for (int depth = 0; depth < 8; depth++) {
+        GtkWidget *child = gtk_widget_get_first_child(current);
+        if (!child || gtk_widget_get_next_sibling(child))
+            return widget;
+        if (gtk_buildable_get_buildable_id(GTK_BUILDABLE(child)))
+            return child;
+        current = child;
+    }
+    return widget;
+}
+
+static inline void playhouse_gtk_set_accessible_help(GtkWidget *widget, const char *help) {
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_HELP_TEXT, help, -1);
+}
+
+static inline void playhouse_gtk_set_accessible_value(GtkWidget *widget, const char *value) {
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, value, -1);
+}
+
+typedef void (*playhouse_signal_fn)(void *context);
+
+typedef struct {
+    void *context;
+    playhouse_signal_fn callback;
+} PlayhouseSignalHandler;
+
+static void playhouse_signal_trampoline(GtkAdjustment *adjustment, gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+/// Connects `callback` to a GtkAdjustment signal ("value-changed" or "changed").
+static inline gulong playhouse_connect_adjustment(GtkAdjustment *adjustment, const char *signal, void *context,
+                                                  playhouse_signal_fn callback) {
+    PlayhouseSignalHandler *handler = g_new0(PlayhouseSignalHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    return g_signal_connect_data(adjustment, signal, G_CALLBACK(playhouse_signal_trampoline), handler,
+                                 (GClosureNotify)g_free, 0);
+}
+
+typedef void (*playhouse_scroll_fn)(void *context, double dy);
+
+typedef struct {
+    void *context;
+    playhouse_scroll_fn callback;
+} PlayhouseScrollHandler;
+
+static gboolean playhouse_scroll_trampoline(GtkEventControllerScroll *controller, double dx, double dy, gpointer data) {
+    PlayhouseScrollHandler *handler = data;
+    handler->callback(handler->context, dy);
+    return FALSE;
+}
+
+/// Reports each vertical wheel scroll over `widget` (negative `dy` scrolls up), including one
+/// that can't move it because its content already fits. It watches in the capture phase and
+/// lets the event through, so the widget still scrolls. Remove it with gtk_widget_remove_controller.
+/// The height SwiftCrossUI laid a widget out at (its size request).
+static inline int playhouse_widget_height_request(GtkWidget *widget) {
+    int height = -1;
+    gtk_widget_get_size_request(widget, NULL, &height);
+    return height;
+}
+
+static inline GtkEventController *playhouse_add_scroll_watch(GtkWidget *widget, void *context, playhouse_scroll_fn callback) {
+    GtkEventController *controller = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    PlayhouseScrollHandler *handler = g_new0(PlayhouseScrollHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    g_signal_connect_data(controller, "scroll", G_CALLBACK(playhouse_scroll_trampoline), handler, (GClosureNotify)g_free, 0);
+    gtk_widget_add_controller(widget, controller);
+    return controller;
+}
+
+typedef char *(*playhouse_drag_prepare_fn)(void *context);
+typedef void (*playhouse_drop_motion_fn)(void *context);
+typedef gboolean (*playhouse_drop_fn)(void *context, const char *value);
+
+typedef struct {
+    void *context;
+    playhouse_drag_prepare_fn prepare;
+    playhouse_release_fn release;
+} PlayhouseDragSource;
+
+static void playhouse_drag_source_free(gpointer data) {
+    PlayhouseDragSource *source = data;
+    source->release(source->context);
+    g_free(source);
+}
+
+static GdkContentProvider *playhouse_drag_prepare(GtkDragSource *gesture, double x, double y, gpointer data) {
+    PlayhouseDragSource *source = data;
+    char *value = source->prepare(source->context);
+    if (!value) return NULL;
+    GdkContentProvider *provider = gdk_content_provider_new_typed(G_TYPE_STRING, value);
+    free(value);
+    return provider;
+}
+
+/// Makes `widget` a drag source whose content is the string `prepare` returns (malloc'd), or no drag for NULL.
+static inline void playhouse_gtk_add_drag_source(GtkWidget *widget, void *context, playhouse_drag_prepare_fn prepare,
+                                                 playhouse_release_fn release) {
+    GtkDragSource *gesture = gtk_drag_source_new();
+    gtk_drag_source_set_actions(gesture, GDK_ACTION_MOVE | GDK_ACTION_COPY);
+    PlayhouseDragSource *source = g_new0(PlayhouseDragSource, 1);
+    source->context = context;
+    source->prepare = prepare;
+    source->release = release;
+    g_object_set_data_full(G_OBJECT(gesture), "playhouse-drag-source", source, playhouse_drag_source_free);
+    g_signal_connect(gesture, "prepare", G_CALLBACK(playhouse_drag_prepare), source);
+    // A button inside the source (a task card is one) claims the press in the bubble phase,
+    // which would deny the drag; in the capture phase the source sees the press first and
+    // claims it only once the pointer passes the drag threshold, so clicks still reach the button.
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(gesture), GTK_PHASE_CAPTURE);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
+}
+
+typedef struct {
+    void *context;
+    playhouse_drop_motion_fn enter;
+    playhouse_drop_motion_fn leave;
+    playhouse_drop_fn drop;
+    playhouse_release_fn release;
+} PlayhouseDropTarget;
+
+static void playhouse_drop_target_free(gpointer data) {
+    PlayhouseDropTarget *target = data;
+    target->release(target->context);
+    g_free(target);
+}
+
+static GdkDragAction playhouse_drop_enter(GtkDropTarget *gesture, double x, double y, gpointer data) {
+    PlayhouseDropTarget *target = data;
+    target->enter(target->context);
+    return GDK_ACTION_MOVE;
+}
+
+static void playhouse_drop_leave(GtkDropTarget *gesture, gpointer data) {
+    PlayhouseDropTarget *target = data;
+    target->leave(target->context);
+}
+
+static gboolean playhouse_drop_value(GtkDropTarget *gesture, const GValue *value, double x, double y, gpointer data) {
+    PlayhouseDropTarget *target = data;
+    if (!G_VALUE_HOLDS_STRING(value)) return FALSE;
+    return target->drop(target->context, g_value_get_string(value));
+}
+
+/// Makes `widget` accept dropped strings.
+static inline void playhouse_gtk_add_drop_target(GtkWidget *widget, void *context, playhouse_drop_motion_fn enter,
+                                                 playhouse_drop_motion_fn leave, playhouse_drop_fn drop,
+                                                 playhouse_release_fn release) {
+    GtkDropTarget *gesture = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_MOVE | GDK_ACTION_COPY);
+    PlayhouseDropTarget *target = g_new0(PlayhouseDropTarget, 1);
+    target->context = context;
+    target->enter = enter;
+    target->leave = leave;
+    target->drop = drop;
+    target->release = release;
+    g_object_set_data_full(G_OBJECT(gesture), "playhouse-drop-target", target, playhouse_drop_target_free);
+    g_signal_connect(gesture, "enter", G_CALLBACK(playhouse_drop_enter), target);
+    g_signal_connect(gesture, "leave", G_CALLBACK(playhouse_drop_leave), target);
+    g_signal_connect(gesture, "drop", G_CALLBACK(playhouse_drop_value), target);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
+}
+
+// MARK: Desktop services
+
+static GtkWindow *playhouse_active_window(void) {
+    GApplication *application = g_application_get_default();
+    if (application && GTK_IS_APPLICATION(application)) {
+        GtkWindow *window = gtk_application_get_active_window(GTK_APPLICATION(application));
+        if (window) return window;
+    }
+    GListModel *windows = gtk_window_get_toplevels();
+    guint count = g_list_model_get_n_items(windows);
+    for (guint index = 0; index < count; index++) {
+        GtkWindow *window = g_list_model_get_item(windows, index);
+        g_object_unref(window);
+        if (gtk_widget_get_visible(GTK_WIDGET(window))) return window;
+    }
+    return NULL;
+}
+
+/// Whether the primary mouse button is down, read from the pointer over the active window
+/// (GTK has no global button state; a drag in progress keeps the pointer's button mask).
+static inline int playhouse_primary_button_down(void) {
+    GtkWindow *window = playhouse_active_window();
+    GdkSurface *surface = window ? gtk_native_get_surface(GTK_NATIVE(window)) : NULL;
+    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!surface || !pointer) return 0;
+    double x = 0, y = 0;
+    GdkModifierType mask = 0;
+    gdk_surface_get_device_position(surface, pointer, &x, &y, &mask);
+    return (mask & GDK_BUTTON1_MASK) != 0;
+}
+
+static inline void playhouse_clipboard_set_text(const char *text) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (display) gdk_clipboard_set_text(gdk_display_get_clipboard(display), text);
+}
+
+static inline void playhouse_clipboard_set_png(const void *bytes, gsize length) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return;
+    GBytes *data = g_bytes_new(bytes, length);
+    GdkTexture *texture = gdk_texture_new_from_bytes(data, NULL);
+    g_bytes_unref(data);
+    if (!texture) return;
+    gdk_clipboard_set_texture(gdk_display_get_clipboard(display), texture);
+    g_object_unref(texture);
+}
+
+typedef struct {
+    GMainLoop *loop;
+    char *text;
+    int choice;
+} PlayhouseWait;
+
+static void playhouse_clipboard_text_ready(GObject *source, GAsyncResult *result, gpointer data) {
+    PlayhouseWait *wait = data;
+    wait->text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
+    g_main_loop_quit(wait->loop);
+}
+
+/// The clipboard's text, read by waiting in a nested main loop; the caller frees it.
+static inline char *playhouse_clipboard_text(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return NULL;
+    PlayhouseWait wait = { g_main_loop_new(NULL, FALSE), NULL, -1 };
+    gdk_clipboard_read_text_async(gdk_display_get_clipboard(display), NULL, playhouse_clipboard_text_ready, &wait);
+    g_main_loop_run(wait.loop);
+    g_main_loop_unref(wait.loop);
+    return wait.text;
+}
+
+static void playhouse_alert_chosen(GObject *source, GAsyncResult *result, gpointer data) {
+    PlayhouseWait *wait = data;
+    wait->choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL);
+    g_main_loop_quit(wait->loop);
+}
+
+/// Shows a modal alert over the active window and waits for a button; returns its index, or -1.
+static inline int playhouse_alert(const char *title, const char *message, const char *cancel, const char *confirm) {
+    GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", title);
+    if (message && *message) gtk_alert_dialog_set_detail(dialog, message);
+    const char *buttons[3] = { cancel, confirm, NULL };
+    if (!confirm) { buttons[0] = cancel; buttons[1] = NULL; }
+    gtk_alert_dialog_set_buttons(dialog, buttons);
+    gtk_alert_dialog_set_cancel_button(dialog, 0);
+    gtk_alert_dialog_set_default_button(dialog, confirm ? 1 : 0);
+    gtk_alert_dialog_set_modal(dialog, TRUE);
+    PlayhouseWait wait = { g_main_loop_new(NULL, FALSE), NULL, -1 };
+    gtk_alert_dialog_choose(dialog, playhouse_active_window(), NULL, playhouse_alert_chosen, &wait);
+    g_main_loop_run(wait.loop);
+    g_main_loop_unref(wait.loop);
+    g_object_unref(dialog);
+    return wait.choice;
+}
+
+typedef void (*playhouse_files_fn)(void *context, const char *const *paths, int count, gboolean cancelled);
+
+typedef struct {
+    void *context;
+    playhouse_files_fn done;
+    int mode;
+} PlayhouseFileRequest;
+
+static void playhouse_files_finish(GObject *source, GAsyncResult *result, gpointer data) {
+    PlayhouseFileRequest *request = data;
+    GtkFileDialog *dialog = GTK_FILE_DIALOG(source);
+    GError *error = NULL;
+    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    if (request->mode == 2) {
+        GListModel *files = gtk_file_dialog_open_multiple_finish(dialog, result, &error);
+        if (files) {
+            for (guint index = 0; index < g_list_model_get_n_items(files); index++) {
+                GFile *file = g_list_model_get_item(files, index);
+                g_ptr_array_add(paths, g_file_get_path(file));
+                g_object_unref(file);
+            }
+            g_object_unref(files);
+        }
+    } else {
+        GFile *file = request->mode == 1 ? gtk_file_dialog_select_folder_finish(dialog, result, &error)
+                                         : gtk_file_dialog_open_finish(dialog, result, &error);
+        if (file) {
+            g_ptr_array_add(paths, g_file_get_path(file));
+            g_object_unref(file);
+        }
+    }
+    request->done(request->context, (const char *const *)paths->pdata, (int)paths->len, error != NULL && paths->len == 0);
+    if (error) g_error_free(error);
+    g_ptr_array_unref(paths);
+    g_free(request);
+}
+
+/// Opens GTK's file chooser: mode 0 one file, 1 a folder, 2 several files. `done` gets the paths.
+static inline void playhouse_choose_files(const char *title, const char *accept, int mode, gboolean imagesOnly,
+                                          const char *startingDirectory, void *context, playhouse_files_fn done) {
+    GtkFileDialog *dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(dialog, title);
+    gtk_file_dialog_set_accept_label(dialog, accept);
+    gtk_file_dialog_set_modal(dialog, TRUE);
+    if (startingDirectory) {
+        GFile *folder = g_file_new_for_path(startingDirectory);
+        gtk_file_dialog_set_initial_folder(dialog, folder);
+        g_object_unref(folder);
+    }
+    if (imagesOnly) {
+        GtkFileFilter *filter = gtk_file_filter_new();
+        gtk_file_filter_set_name(filter, "Images");
+        gtk_file_filter_add_mime_type(filter, "image/*");
+        GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+        g_list_store_append(filters, filter);
+        gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+        g_object_unref(filters);
+        g_object_unref(filter);
+    }
+    PlayhouseFileRequest *request = g_new0(PlayhouseFileRequest, 1);
+    request->context = context;
+    request->done = done;
+    request->mode = mode;
+    GtkWindow *parent = playhouse_active_window();
+    if (mode == 1) gtk_file_dialog_select_folder(dialog, parent, NULL, playhouse_files_finish, request);
+    else if (mode == 2) gtk_file_dialog_open_multiple(dialog, parent, NULL, playhouse_files_finish, request);
+    else gtk_file_dialog_open(dialog, parent, NULL, playhouse_files_finish, request);
+    g_object_unref(dialog);
+}
+
+static inline gboolean playhouse_open_uri(const char *uri) {
+    return g_app_info_launch_default_for_uri(uri, NULL, NULL);
+}
+
+static inline void playhouse_present_active_window(void) {
+    GtkWindow *window = playhouse_active_window();
+    if (window) gtk_window_present(window);
+}
+
+/// GTK draws its own widgets (entries, scrollbars, popovers) from the theme's light or dark
+/// variant; SwiftCrossUI's GTK backend can't set a window's color scheme, so the app sets it.
+static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
+    GtkSettings *settings = gtk_settings_get_default();
+    if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", dark, NULL);
+}
+
+static inline void playhouse_quit_application(void) {
+    GApplication *application = g_application_get_default();
+    if (application) g_application_quit(application);
+}
+
+// MARK: Native text views
+
+typedef gboolean (*playhouse_key_fn)(void *context, guint keyval, GdkModifierType state);
+
+typedef struct {
+    void *context;
+    playhouse_key_fn pressed;
+    playhouse_release_fn release;
+} PlayhouseKeyHandler;
+
+static void playhouse_key_handler_free(gpointer data) {
+    PlayhouseKeyHandler *handler = data;
+    handler->release(handler->context);
+    g_free(handler);
+}
+
+static gboolean playhouse_key_pressed(GtkEventControllerKey *controller, guint keyval, guint keycode,
+                                      GdkModifierType state, gpointer data) {
+    PlayhouseKeyHandler *handler = data;
+    return handler->pressed(handler->context, keyval, state);
+}
+
+/// Hands `widget`'s key presses to `pressed` before the widget sees them; TRUE consumes the key.
+static inline void playhouse_gtk_add_key_handler(GtkWidget *widget, void *context, playhouse_key_fn pressed,
+                                                 playhouse_release_fn release) {
+    GtkEventController *controller = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    PlayhouseKeyHandler *handler = g_new0(PlayhouseKeyHandler, 1);
+    handler->context = context;
+    handler->pressed = pressed;
+    handler->release = release;
+    g_object_set_data_full(G_OBJECT(controller), "playhouse-key-handler", handler, playhouse_key_handler_free);
+    g_signal_connect(controller, "key-pressed", G_CALLBACK(playhouse_key_pressed), handler);
+    gtk_widget_add_controller(widget, controller);
+}
+
+static void playhouse_object_signal_trampoline(GObject *object, gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+static void playhouse_mark_set_trampoline(GtkTextBuffer *buffer, const GtkTextIter *location, GtkTextMark *mark,
+                                          gpointer data) {
+    if (mark != gtk_text_buffer_get_insert(buffer) && mark != gtk_text_buffer_get_selection_bound(buffer)) return;
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+static void playhouse_focus_trampoline(GtkEventControllerFocus *controller, gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+/// Swapped handlers receive their data first, so one trampoline serves every signal shape.
+static void playhouse_swapped_signal_trampoline(gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+}
+
+/// Connects `callback` to any signal, ignoring its arguments ("changed", "notify::…" with its
+/// GParamSpec, "items-changed" with its counts). The handler is connected swapped so its data
+/// arrives first whatever the signal passes after the instance.
+static inline gulong playhouse_connect_simple(gpointer object, const char *signal, void *context, playhouse_signal_fn callback) {
+    PlayhouseSignalHandler *handler = g_new0(PlayhouseSignalHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    return g_signal_connect_data(object, signal, G_CALLBACK(playhouse_swapped_signal_trampoline), handler,
+                                 (GClosureNotify)g_free, G_CONNECT_SWAPPED);
+}
+
+/// Connects `callback` to a text buffer's cursor and selection moves.
+static inline gulong playhouse_connect_selection(GtkTextBuffer *buffer, void *context, playhouse_signal_fn callback) {
+    PlayhouseSignalHandler *handler = g_new0(PlayhouseSignalHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    return g_signal_connect_data(buffer, "mark-set", G_CALLBACK(playhouse_mark_set_trampoline), handler,
+                                 (GClosureNotify)g_free, 0);
+}
+
+/// Calls `entered` and `left` as keyboard focus enters and leaves `widget`.
+static inline void playhouse_gtk_add_focus_handler(GtkWidget *widget, void *context, playhouse_signal_fn entered,
+                                                   playhouse_signal_fn left) {
+    GtkEventController *controller = gtk_event_controller_focus_new();
+    PlayhouseSignalHandler *enter = g_new0(PlayhouseSignalHandler, 1);
+    enter->context = context;
+    enter->callback = entered;
+    PlayhouseSignalHandler *leave = g_new0(PlayhouseSignalHandler, 1);
+    leave->context = context;
+    leave->callback = left;
+    g_signal_connect_data(controller, "enter", G_CALLBACK(playhouse_focus_trampoline), enter, (GClosureNotify)g_free, 0);
+    g_signal_connect_data(controller, "leave", G_CALLBACK(playhouse_focus_trampoline), leave, (GClosureNotify)g_free, 0);
+    gtk_widget_add_controller(widget, controller);
+}
+
+/// The buffer's whole text; the caller frees it.
+static inline char *playhouse_text_buffer_text(GtkTextBuffer *buffer) {
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    return gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+}
+
+/// The selection's character offsets; FALSE without a selection.
+static inline gboolean playhouse_text_buffer_selection(GtkTextBuffer *buffer, int *start, int *end) {
+    GtkTextIter first, last;
+    gboolean selected = gtk_text_buffer_get_selection_bounds(buffer, &first, &last);
+    *start = gtk_text_iter_get_offset(&first);
+    *end = gtk_text_iter_get_offset(&last);
+    return selected;
+}
+
+/// Moves the cursor to the end of the buffer.
+static inline void playhouse_text_buffer_place_cursor_at_end(GtkTextBuffer *buffer) {
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(buffer, &end);
+    gtk_text_buffer_place_cursor(buffer, &end);
+}
+
+/// The height `widget` needs at `width`.
+static inline int playhouse_widget_height_for_width(GtkWidget *widget, int width) {
+    int minimum = 0, natural = 0;
+    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, width, &minimum, &natural, NULL, NULL);
+    return natural;
+}
+
+static inline int playhouse_widget_natural_width(GtkWidget *widget) {
+    int minimum = 0, natural = 0;
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, &natural, NULL, NULL);
+    return natural;
+}
+
+static inline void playhouse_accessible_role_text(GtkWidget *widget) {}
+
+static void playhouse_dump_widget(GtkWidget *widget, int depth, FILE *out) {
+    graphene_rect_t bounds;
+    GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(widget));
+    gboolean located = root && gtk_widget_compute_bounds(widget, root, &bounds);
+    const char *identifier = gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget));
+    const char *name = gtk_widget_get_name(widget);
+    int requestWidth = 0, requestHeight = 0, naturalWidth = 0, naturalHeight = 0, minimumWidth = 0, minimumHeight = 0;
+    gtk_widget_get_size_request(widget, &requestWidth, &requestHeight);
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &minimumWidth, &naturalWidth, NULL, NULL);
+    gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, -1, &minimumHeight, &naturalHeight, NULL, NULL);
+    fprintf(out, "%*s%s(%.60s)@%p req=%dx%d min=%dx%d nat=%dx%d%s%s [%d,%d %dx%d]%s%s\n", depth * 2, "", G_OBJECT_TYPE_NAME(widget), name ? name : "", (void *)widget, requestWidth, requestHeight, minimumWidth, minimumHeight, naturalWidth, naturalHeight,
+            identifier ? " #" : "", identifier ? identifier : "",
+            located ? (int)bounds.origin.x : -1, located ? (int)bounds.origin.y : -1,
+            gtk_widget_get_width(widget), gtk_widget_get_height(widget),
+            gtk_widget_get_visible(widget) ? (gtk_widget_get_mapped(widget) ? (gtk_widget_get_child_visible(widget) ? "" : " child-invisible") : " unmapped") : " hidden",
+            gtk_widget_get_overflow(widget) == GTK_OVERFLOW_HIDDEN ? " clips" : "");
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        playhouse_dump_widget(child, depth + 1, out);
+}
+
+/// Writes every window's widget tree, with identifiers and window-relative bounds, to `path`.
+static inline void playhouse_dump_windows(const char *path) {
+    FILE *out = fopen(path, "w");
+    if (!out) return;
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint index = 0; index < g_list_model_get_n_items(windows); index++) {
+        GtkWidget *window = g_list_model_get_item(windows, index);
+        GdkFrameClock *clock = gtk_widget_get_frame_clock(window);
+        fprintf(out, "FRAMECLOCK %p frame=%lld\n", (void *)clock, clock ? (long long)gdk_frame_clock_get_frame_counter(clock) : -1LL);
+        playhouse_dump_widget(window, 0, out);
+        const char *pick = getenv("PLAYHOUSE_GTK_PICK");
+        double pickX = 0, pickY = 0;
+        if (pick && sscanf(pick, "%lf,%lf", &pickX, &pickY) == 2) {
+            GtkWidget *picked = gtk_widget_pick(window, pickX, pickY, GTK_PICK_DEFAULT);
+            fprintf(out, "PICK %.0f,%.0f:", pickX, pickY);
+            for (GtkWidget *w = picked; w; w = gtk_widget_get_parent(w)) {
+                const char *id = gtk_buildable_get_buildable_id(GTK_BUILDABLE(w));
+                fprintf(out, " %s(%s)%s%s", G_OBJECT_TYPE_NAME(w), gtk_widget_get_name(w), id ? "#" : "", id ? id : "");
+            }
+            fprintf(out, "\n");
+        }
+        g_object_unref(window);
+    }
+    fclose(out);
+}
+
+// MARK: Offset box
+
+/// A container drawing its one child moved by an offset, sized only by its own size request: the
+/// offset never grows it, as SwiftUI's `offset` never changes layout.
+/// `escapes`: the child may sit anywhere in its parent's space (SwiftUI's `position`), so every
+/// ancestor up to the scroll view or window lets it draw and take the pointer outside its bounds.
+typedef struct { double x, y; int escapes; } PlayhouseOffset;
+
+static void playhouse_offset_box_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
+                                         int *minimum, int *natural, int *minimum_baseline, int *natural_baseline) {
+    *minimum = 0;
+    *natural = 0;
+}
+
+static void playhouse_offset_box_allocate(GtkWidget *widget, int width, int height, int baseline) {
+    GtkWidget *child = gtk_widget_get_first_child(widget);
+    if (!child || !gtk_widget_should_layout(child)) return;
+    PlayhouseOffset *offset = g_object_get_data(G_OBJECT(widget), "playhouse-offset");
+    GtkRequisition minimum;
+    gtk_widget_get_preferred_size(child, &minimum, NULL);
+    graphene_point_t point = GRAPHENE_POINT_INIT(offset ? (float)offset->x : 0, offset ? (float)offset->y : 0);
+    gtk_widget_allocate(child, minimum.width, minimum.height, -1, gsk_transform_translate(NULL, &point));
+    // SwiftUI's offset never clips the moved view, but SwiftCrossUI's containers are GtkFixed,
+    // which clip to their bounds: the wrappers holding only this box (and so sized like it) would
+    // cut off whatever the offset moves outside it, and stop it taking the pointer there.
+    if (offset && offset->escapes) {
+        // A view positioned outside its parent (the transcript's selection actions above the
+        // selected line) is unclipped up to the scroll view, which still clips it as on macOS,
+        // stopping at a container that clips on purpose (`clipShape`).
+        for (GtkWidget *parent = gtk_widget_get_parent(widget);
+             parent && !GTK_IS_NATIVE(parent) && !GTK_IS_VIEWPORT(parent) && !GTK_IS_SCROLLED_WINDOW(parent)
+                 && !g_object_get_data(G_OBJECT(parent), "playhouse-clips");
+             parent = gtk_widget_get_parent(parent)) {
+            if (gtk_widget_get_overflow(parent) != GTK_OVERFLOW_VISIBLE) gtk_widget_set_overflow(parent, GTK_OVERFLOW_VISIBLE);
+        }
+    } else if (offset && (offset->x != 0 || offset->y != 0)) {
+        for (GtkWidget *parent = gtk_widget_get_parent(widget);
+             parent && gtk_widget_get_first_child(parent) == gtk_widget_get_last_child(parent) && !GTK_IS_NATIVE(parent);
+             parent = gtk_widget_get_parent(parent)) {
+            if (gtk_widget_get_overflow(parent) != GTK_OVERFLOW_VISIBLE) gtk_widget_set_overflow(parent, GTK_OVERFLOW_VISIBLE);
+        }
+    }
+}
+
+static void playhouse_offset_box_dispose(GObject *object) {
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(GTK_WIDGET(object)))) gtk_widget_unparent(child);
+    G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)))->dispose(object);
+}
+
+static gboolean playhouse_offset_box_contains(GtkWidget *widget, double x, double y) {
+    return FALSE;
+}
+
+static void playhouse_offset_box_class_init(gpointer klass, gpointer data) {
+    // Only its child takes clicks, as with SwiftCrossUI's containers.
+    GTK_WIDGET_CLASS(klass)->contains = playhouse_offset_box_contains;
+    GTK_WIDGET_CLASS(klass)->measure = playhouse_offset_box_measure;
+    GTK_WIDGET_CLASS(klass)->size_allocate = playhouse_offset_box_allocate;
+    G_OBJECT_CLASS(klass)->dispose = playhouse_offset_box_dispose;
+}
+
+static inline GType playhouse_offset_box_get_type(void) {
+    static GType type = 0;
+    if (type == 0) {
+        GTypeInfo info = { sizeof(GtkWidgetClass), NULL, NULL, playhouse_offset_box_class_init, NULL, NULL,
+                           sizeof(GtkWidget), 0, NULL, NULL };
+        type = g_type_register_static(GTK_TYPE_WIDGET, "PlayhouseOffsetBox", &info, 0);
+    }
+    return type;
+}
+
+static inline GtkWidget *playhouse_offset_box_new(void) {
+    GtkWidget *box = g_object_new(playhouse_offset_box_get_type(), NULL);
+    g_object_set_data_full(G_OBJECT(box), "playhouse-offset", g_new0(PlayhouseOffset, 1), g_free);
+    return box;
+}
+
+/// Marks the box's child as positioned anywhere in its parent's space (see `PlayhouseOffset`).
+static inline void playhouse_offset_box_set_escapes(GtkWidget *box, int escapes) {
+    PlayhouseOffset *offset = g_object_get_data(G_OBJECT(box), "playhouse-offset");
+    if (offset->escapes != escapes) {
+        offset->escapes = escapes;
+        gtk_widget_queue_allocate(box);
+    }
+}
+
+/// Marks `widget` as clipping on purpose, so positioned descendants don't unclip it.
+static inline void playhouse_mark_clips(GtkWidget *widget) {
+    g_object_set_data(G_OBJECT(widget), "playhouse-clips", GINT_TO_POINTER(1));
+    gtk_widget_set_overflow(widget, GTK_OVERFLOW_HIDDEN);
+}
+
+/// Puts `child` in the box (replacing any other) and moves it by the offset.
+static inline void playhouse_offset_box_set(GtkWidget *box, GtkWidget *child, double x, double y) {
+    GtkWidget *current = gtk_widget_get_first_child(box);
+    if (current != child) {
+        if (current) gtk_widget_unparent(current);
+        if (child) gtk_widget_set_parent(child, box);
+    }
+    PlayhouseOffset *offset = g_object_get_data(G_OBJECT(box), "playhouse-offset");
+    if (offset->x != x || offset->y != y) {
+        offset->x = x;
+        offset->y = y;
+        gtk_widget_queue_allocate(box);
+    }
+}
+
+/// Where `widget`'s top leading corner is in its innermost scrolled window's visible area (SwiftUI's
+/// `.scrollView` coordinate space). Returns 1 with the point, 0 when no scrolled window holds the
+/// widget, and -1 when GTK can't place it yet (not in a window, not laid out).
+static inline int playhouse_scroll_origin(GtkWidget *widget, double *x, double *y) {
+    GtkWidget *scroller = gtk_widget_get_parent(widget);
+    while (scroller && !GTK_IS_SCROLLED_WINDOW(scroller)) scroller = gtk_widget_get_parent(scroller);
+    if (!scroller) return gtk_widget_get_root(widget) ? 0 : -1;
+    if (!gtk_widget_get_mapped(scroller)) return -1;
+    graphene_point_t origin = GRAPHENE_POINT_INIT(0, 0);
+    graphene_point_t point;
+    if (!gtk_widget_compute_point(widget, scroller, &origin, &point)) return -1;
+    *x = point.x;
+    *y = point.y;
+    return 1;
+}
+
+static gboolean playhouse_popover_escape_pressed(GtkEventControllerKey *controller, guint keyval, guint keycode,
+                                                 GdkModifierType state, gpointer popover) {
+    if (keyval == GDK_KEY_Escape) g_object_set_data(G_OBJECT(popover), "playhouse-closed-by-key", GINT_TO_POINTER(1));
+    return FALSE;
+}
+
+/// Records an Escape pressed in the popover, so its close isn't taken for an outside click.
+static inline void playhouse_popover_track_escape(void *popover) {
+    GtkEventController *keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(playhouse_popover_escape_pressed), popover);
+    gtk_widget_add_controller(GTK_WIDGET(popover), keys);
+}
+
+static gboolean playhouse_focus_idle(gpointer data) {
+    GtkWidget *widget = data;
+    if (gtk_widget_get_mapped(widget)) gtk_widget_grab_focus(widget);
+    g_object_unref(widget);
+    return G_SOURCE_REMOVE;
+}
+
+/// After an autohide popover closed on a click outside it, focuses the editable text under the
+/// pointer: GDK swallows that click, while macOS delivers the click that closes a transient
+/// popover to the view under it, so clicking a text field with a popover open starts typing there.
+static inline void playhouse_popover_focus_text_under_pointer(void *popover, void *anchor) {
+    if (g_object_get_data(G_OBJECT(popover), "playhouse-closed-by-key")) return;
+    GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(anchor));
+    if (!root) return;
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(root));
+    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!surface || !pointer) return;
+    double x = 0, y = 0, dx = 0, dy = 0;
+    if (!gdk_surface_get_device_position(surface, pointer, &x, &y, NULL)) return;
+    gtk_native_get_surface_transform(GTK_NATIVE(root), &dx, &dy);
+    GtkWidget *picked = gtk_widget_pick(GTK_WIDGET(root), x - dx, y - dy, GTK_PICK_DEFAULT);
+    for (GtkWidget *widget = picked; widget; widget = gtk_widget_get_parent(widget)) {
+        gboolean editable = GTK_IS_EDITABLE(widget) ||
+            (GTK_IS_TEXT_VIEW(widget) && gtk_text_view_get_editable(GTK_TEXT_VIEW(widget)));
+        if (editable && gtk_widget_get_focusable(widget)) {
+            g_idle_add(playhouse_focus_idle, g_object_ref(widget));
+            return;
+        }
+    }
+}
+
+/// Gives `button` a window-wide keyboard shortcut (as SwiftUI's `keyboardShortcut`): `keyval`
+/// with `modifiers` activates it while its window has focus. A unicode `character` (non-zero)
+/// names the key instead of `keyval`; both zero removes the shortcut. Re-applying the same
+/// shortcut keeps the existing controller.
+static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval, guint32 character, GdkModifierType modifiers) {
+    if (character != 0) keyval = gdk_unicode_to_keyval(character);
+    GObject *object = G_OBJECT(button);
+    guint current = GPOINTER_TO_UINT(g_object_get_data(object, "playhouse-shortcut-keyval"));
+    guint currentModifiers = GPOINTER_TO_UINT(g_object_get_data(object, "playhouse-shortcut-modifiers"));
+    GtkEventController *existing = g_object_get_data(object, "playhouse-shortcut-controller");
+    if (existing && current == keyval && currentModifiers == (guint)modifiers) return;
+    if (existing) {
+        gtk_widget_remove_controller(GTK_WIDGET(button), existing);
+        g_object_set_data(object, "playhouse-shortcut-controller", NULL);
+    }
+    g_object_set_data(object, "playhouse-shortcut-keyval", GUINT_TO_POINTER(keyval));
+    g_object_set_data(object, "playhouse-shortcut-modifiers", GUINT_TO_POINTER((guint)modifiers));
+    if (keyval == 0) return;
+    GtkShortcut *shortcut = gtk_shortcut_new(gtk_keyval_trigger_new(keyval, modifiers),
+                                             g_object_ref(gtk_activate_action_get()));
+    GtkEventController *controller = gtk_shortcut_controller_new();
+    gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
+    gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
+    gtk_widget_add_controller(GTK_WIDGET(button), controller);
+    g_object_set_data(object, "playhouse-shortcut-controller", controller);
+}

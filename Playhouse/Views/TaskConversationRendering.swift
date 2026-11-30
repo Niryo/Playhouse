@@ -14,6 +14,8 @@ package final class ComposerDraftModel {
     /// composer a send, steer, or queue left behind.
     @ObservationIgnored package var settledText = ""
     @ObservationIgnored package var autosaveTask: Task<Void, Never>?
+    @ObservationIgnored package var draftWriteTask: Task<Void, Never>?
+    @ObservationIgnored package var lastSavedDraftEdit: Date?
     /// The latest pending-comment save; the next one waits for it.
     @ObservationIgnored package var annotationSaveTask: Task<Void, Never>?
 }

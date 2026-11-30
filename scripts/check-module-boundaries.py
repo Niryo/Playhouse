@@ -26,10 +26,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "Playhouse"
 
 CORE_ALLOWED = {"Foundation", "FoundationNetworking", "Observation", "Dispatch", "GRDB", "GRDBSQLite"}
-CORE_GUARDED = {"CryptoKit", "JavaScriptCore", "Security", "CoreServices", "OSLog", "notify"}
+CORE_GUARDED = {"CryptoKit", "CPlayhouseCrypto", "CPlayhouseSound", "JavaScriptCore", "CJavaScriptCoreGTK", "Security", "CoreServices", "OSLog", "notify"}
 LIBC = {"Darwin", "Glibc", "Musl"}
 NEVER = {"AppKit", "SwiftUI", "SwiftData", "Combine", "UIKit", "WebKit", "SwiftTerm", "ServiceManagement", "Cocoa"}
-VIEW_ALLOWED = {"Foundation", "Observation", "PlayhouseCore", "PlayhouseUI", "PlayhouseAtoms"}
+VIEW_ALLOWED = {"Foundation", "FoundationNetworking", "Observation", "PlayhouseCore", "PlayhouseUI", "PlayhouseAtoms"}
 TEST_ALLOWED = {"XCTest", "GRDB", "PlayhouseCore"}
 
 # SwiftUI forms SwiftCrossUI lacks; atoms and composites use PlayhouseUI's shim instead.
@@ -123,6 +123,10 @@ def check_imports(path: Path, source: str, errors: list[str], allowed: set[str],
             if not any(re.search(r"canImport\((SwiftUI|AppKit)\)|os\(macOS\)", c) for c in in_force):
                 errors.append(f"{where}: imports {module} outside an #if canImport(SwiftUI) / #if os(macOS) block")
             continue
+        if ui and module in {"SwiftCrossUI", "Gtk", "GtkBackend", "CGtkPlayhouse"}:
+            if not any("os(Linux)" in condition for condition in in_force):
+                errors.append(f"{where}: imports {module} outside an #if os(Linux) block")
+            continue
         if module in guarded:
             if not any(f"canImport({module})" in c for c in in_force):
                 errors.append(f"{where}: imports {module} outside #if canImport({module})")
@@ -170,7 +174,10 @@ def main() -> int:
     # The CLI and the daemon's entry point are Foundation programs over PlayhouseCore.
     for folder in ("CLI", "Bridge"):
         for path in sorted((SOURCES / folder).rglob("*.swift")):
-            check_imports(path, path.read_text(encoding="utf-8"), errors, {"Foundation", "PlayhouseCore"}, set())
+            allowed = {"Foundation", "PlayhouseCore"}
+            if folder == "Bridge":
+                allowed.add("Dispatch")
+            check_imports(path, path.read_text(encoding="utf-8"), errors, allowed, set())
 
     for path in sorted((SOURCES / "CoreTests").rglob("*.swift")):
         check_imports(path, path.read_text(encoding="utf-8"), errors, CORE_ALLOWED | TEST_ALLOWED, set())
@@ -191,15 +198,17 @@ def main() -> int:
         "PlayhouseUI": {"PlayhouseCore"},
         "PlayhouseAtoms": {"PlayhouseUI"},
         "PlayhouseViews": {"PlayhouseAtoms"},
+        "PlayhouseCLI": {"PlayhouseCore"},
+        "PlayhouseDaemon": {"PlayhouseCore"},
     }
     for target, dependencies in expected.items():
-        match = re.search(r'\.target\(\s*name:\s*"' + target + r'",\s*dependencies:\s*\[([^\]]*)\]', manifest)
-        if not match:
+        declarations = re.findall(r'\.(?:target|executableTarget)\(\s*name:\s*"' + target + r'",\s*dependencies:\s*\[([^\]]*)\]', manifest)
+        if not declarations:
             errors.append(f"Playhouse/Package.swift: target {target} is missing or has no dependency list")
-            continue
-        found = set(re.findall(r'"(Playhouse\w+)"', match.group(1)))
-        if found != dependencies:
-            errors.append(f"Playhouse/Package.swift: {target} depends on {sorted(found)}, expected {sorted(dependencies)}")
+        for declaration in declarations:
+            found = set(re.findall(r'"(Playhouse\w+)"', declaration))
+            if found != dependencies:
+                errors.append(f"Playhouse/Package.swift: {target} depends on {sorted(found)}, expected {sorted(dependencies)}")
 
     if errors:
         print("Module boundary check failed:", file=sys.stderr)

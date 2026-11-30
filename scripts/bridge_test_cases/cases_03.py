@@ -146,25 +146,38 @@ class BridgeTestCases03:
         self.assertEqual(status, {"bridgeVersion": 1, "service": "Playhouse"})
         self.assertGreater(process_id, 0, "The bridge should report the daemon process that answered.")
         self.assertTrue(self.process_is_running(process_id))
-        app_bundle = self.cli.parent.parent.parent
-        assets_catalog = app_bundle / "Contents" / "Resources" / "Assets.car"
-        catalog = subprocess.run(
-            ["/usr/bin/assetutil", "--info", str(assets_catalog)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(catalog.returncode, 0, f"Could not inspect the app asset catalog: {catalog.stderr}")
-        assets = json.loads(catalog.stdout)
-        bundled_assets = {asset.get("Name") for asset in assets}
-        self.assertTrue(
-            {"PlayhouseLogo", "AppIcon"}.issubset(bundled_assets),
-            f"The app bundle should contain PlayhouseLogo and AppIcon assets; found {bundled_assets}.",
-        )
-        repository_root = Path(__file__).resolve().parent.parent
-        app_icon = repository_root / "Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-        header_logo = repository_root / "Playhouse/Assets.xcassets/PlayhouseLogo.imageset/PlayhouseLogo.png"
+        if sys.platform.startswith("linux"):
+            assets = self.cli.parent / "Assets"
+            app_icon = assets / "AppIcon.png"
+            header_logo = assets / "PlayhouseLogo.png"
+            self.assertTrue(app_icon.is_file(), "The Linux desktop build includes its application icon.")
+            self.assertTrue(header_logo.is_file(), "The Linux desktop build includes the transparent header logo.")
+        else:
+            app_bundle = self.cli.parent.parent.parent
+            assets_catalog = app_bundle / "Contents" / "Resources" / "Assets.car"
+            catalog = subprocess.run(
+                ["/usr/bin/assetutil", "--info", str(assets_catalog)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(catalog.returncode, 0, f"Could not inspect the app asset catalog: {catalog.stderr}")
+            assets = json.loads(catalog.stdout)
+            bundled_assets = {asset.get("Name") for asset in assets}
+            self.assertTrue(
+                {"PlayhouseLogo", "AppIcon"}.issubset(bundled_assets),
+                f"The app bundle should contain PlayhouseLogo and AppIcon assets; found {bundled_assets}.",
+            )
+            repository_root = Path(__file__).resolve().parent.parent
+            app_icon = repository_root / "Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+            header_logo = repository_root / "Playhouse/Assets.xcassets/PlayhouseLogo.imageset/PlayhouseLogo.png"
         def bitmap(path, output):
+            if sys.platform.startswith("linux"):
+                from PIL import Image
+
+                with Image.open(path) as source:
+                    image = source.convert("RGBA")
+                return image.width, image.height, lambda x, y: image.getpixel((x, y))
             converted = subprocess.run(
                 ["/usr/bin/sips", "-s", "format", "bmp", str(path), "--out", str(output)],
                 check=False, capture_output=True, text=True,

@@ -203,11 +203,53 @@ class BridgeTestHelpers02:
         legacy_path = runs / f"{key_hash}.json"
         legacy_path.write_text(json.dumps(legacy), encoding="utf-8")
         return legacy_path
+    def linux_defaults(self):
+        path = Path(self.defaults_suite + ".plist")
+        try:
+            return plistlib.loads(path.read_bytes())
+        except FileNotFoundError:
+            return {}
+
+    def edit_linux_defaults(self, key, value):
+        path = Path(self.defaults_suite + ".plist")
+        preferences = self.linux_defaults()
+        if value is None:
+            preferences.pop(key, None)
+        else:
+            preferences[key] = value
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as staging:
+            try:
+                plistlib.dump(preferences, staging)
+                staging.close()
+                os.replace(staging.name, path)
+            finally:
+                Path(staging.name).unlink(missing_ok=True)
+
     def write_default(self, key, value):
-        subprocess.run(["/usr/bin/defaults", "write", self.defaults_suite, key, value], check=True, capture_output=True)
+        if sys.platform.startswith("linux"):
+            self.edit_linux_defaults(key, value)
+            return
+        arguments = ["-int", str(value)] if isinstance(value, int) else [value]
+        subprocess.run(["/usr/bin/defaults", "write", self.defaults_suite, key, *arguments],
+                       check=True, capture_output=True)
+
+    def delete_default(self, key):
+        if sys.platform.startswith("linux"):
+            self.edit_linux_defaults(key, None)
+            return
+        subprocess.run(["/usr/bin/defaults", "delete", self.defaults_suite, key],
+                       check=False, capture_output=True)
+
     def default_exists(self, key):
+        if sys.platform.startswith("linux"):
+            return key in self.linux_defaults()
         return subprocess.run(["/usr/bin/defaults", "read", self.defaults_suite, key], capture_output=True).returncode == 0
+
     def read_default(self, key):
+        if sys.platform.startswith("linux"):
+            preferences = self.linux_defaults()
+            self.assertIn(key, preferences, f"Could not read isolated preference {key}")
+            return str(preferences[key]), ""
         completed = subprocess.run(
             ["/usr/bin/defaults", "read", self.defaults_suite, key],
             check=False,
@@ -216,6 +258,18 @@ class BridgeTestHelpers02:
         )
         self.assertEqual(completed.returncode, 0, f"Could not read isolated preference {key}: {completed.stderr}")
         return completed.stdout.strip(), completed.stderr
+    def convert_fixture_image(self, source, output, *, size=None):
+        if sys.platform.startswith("linux"):
+            from PIL import Image
+
+            with Image.open(source) as image:
+                converted = image.resize(size) if size else image.convert("RGB")
+                converted.save(output)
+            return
+        arguments = ("-z", str(size[1]), str(size[0])) if size else ("-s", "format", "jpeg")
+        subprocess.run(["sips", *arguments, str(source), "--out", str(output)],
+                       check=True, capture_output=True)
+
     def install_codex_fixture(self, name):
         """Installs the Codex app-server protocol fixture and returns its environment."""
         executable = self.data_directory / name

@@ -1,4 +1,7 @@
 import Foundation
+#if os(Linux)
+import PlayhouseCore
+#endif
 
 @main
 enum PlayhouseCLI {

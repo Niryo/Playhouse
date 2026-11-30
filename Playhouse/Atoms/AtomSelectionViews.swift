@@ -232,31 +232,6 @@ package struct AtomDisclosure<Content: PHView>: PHView {
     }
 }
 
-/// A composite atom: the column Stack with a surface that `PanelProps.stack`
-/// describes, drawn by the Stack's own view, padded by
-/// `PanelProps.defaultPadding` unless its `padding` is set.
-package struct AtomPanel<Content: PHView>: PHView {
-    package var props = PanelProps()
-    package var common = AtomCommon()
-    @PHViewBuilder package var content: () -> Content
-
-    package var body: some PHView {
-        AtomStack(props: props.stack, common: padded, atom: .panel, content: content)
-    }
-
-    private var padded: AtomCommon {
-        var copy = common
-        copy.padding = copy.padding ?? PanelProps.defaultPadding
-        return copy
-    }
-
-    package init(props: PanelProps = PanelProps(), common: AtomCommon = AtomCommon(), @PHViewBuilder content: @escaping () -> Content) {
-        self.props = props
-        self.common = common
-        self.content = content
-    }
-}
-
 /// A capsule usage bar filled to `fraction`. Drawn rather than a ProgressView:
 /// an AppKit progress indicator per bar makes every accessibility query of
 /// the window slow.
@@ -428,18 +403,6 @@ private struct AtomScrollViewportHeightKey: PHPreferenceKey {
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
 }
 
-package struct AtomDivider: PHView {
-    package var common = AtomCommon()
-
-    package var body: some PHView {
-        PHDivider()
-            .atomCommon(common, atom: .divider)
-    }
-
-    package init(common: AtomCommon = AtomCommon()) {
-        self.common = common
-    }
-}
 
 /// A row of mutually exclusive choices, each its own button so it can be
 /// found by its option's `testID`. The selected one is highlighted and

@@ -56,7 +56,7 @@ Playhouse.service.on("agent.finished", async function (e) {
         target.unlink(missing_ok=True)
         try:
             self.assert_success(self.call_cli(
-                "conversation", "send", task["id"], "--message", "[[tools]] Update the fixture file.", extra_environment=environment,
+                "conversation", "send", task["id"], "--message", "[[tools]] [[late-prompt-reply]] Update the fixture file.", extra_environment=environment,
             )[0])
             self.assertEqual(target.read_text(encoding="utf-8"), "Written by the OpenCode fixture.\n",
                              "The OpenCode turn's edit tool writes into the task's working folder.")
@@ -238,7 +238,7 @@ Playhouse.service.on("agent.finished", async function (e) {
         ready = Path(f"{executable}.hold-ready")
 
         # A steer reaches the running execution through the session's inbox.
-        sender = self.start_cli("conversation", "send", task["id"], "--message", "[[hold]] Work for a while.", extra_environment=environment)
+        sender = self.start_cli("conversation", "send", task["id"], "--message", "[[hold]] [[late-steer-reply]] Work for a while.", extra_environment=environment)
         self.wait_for(ready.is_file, "The OpenCode turn holds.")
         session_id = self.task_for(task["id"], environment)["openCodeSessionID"]
         runtime = self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])
@@ -247,10 +247,13 @@ Playhouse.service.on("agent.finished", async function (e) {
                         "The running turn is recorded on its server, for a later daemon.")
         self.assert_success(self.call_cli("conversation", "steer", task["id"], "--message", "Also check the tests.", extra_environment=environment)[0])
         self.assert_success(self.finish_cli(sender, "conversation send", timeout=60)[0])
-        steered = self.opencode_records(executable, "history")[-1]
+        executions = self.opencode_records(executable, "history")
+        self.assertEqual(len(executions), 1, "The delivered steer never starts a second execution.")
+        steered = executions[0]
         self.assertEqual(steered["steer"], "Also check the tests.")
-        steer_request = self.opencode_requests(executable, "POST", f"/api/session/{session_id}/prompt")[-1]
-        self.assertEqual(steer_request["body"].get("delivery"), "steer")
+        steer_requests = [request for request in self.opencode_requests(executable, "POST", f"/api/session/{session_id}/prompt")
+                          if request["body"].get("text") == "Also check the tests."]
+        self.assertEqual([request["body"].get("delivery") for request in steer_requests], ["steer"])
         history = self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=environment)[0])
         texts = [m["text"] for m in history["messages"]]
         self.assertIn("Also check the tests.", texts)
@@ -419,22 +422,26 @@ Playhouse.service.on("agent.finished", async function (e) {
         environment = self.restart_service_environment("opencode", executable, PLAYHOUSE_E2E_OPENCODE_SERVER_IDLE_SECONDS="3")
         task = self.create_task("OpenCode restart", roots=[self.primary], provider="opencode")
         ready = Path(f"{executable}.hold-ready")
-        sent = {}
-        sender = threading.Thread(target=lambda: sent.setdefault("turn", self.call_cli(
+        sender = self.start_cli(
             "conversation", "send", task["id"], "--message", "[[hold]] [[step]] Survive a restart.",
-            expected_status=69, timeout=60, extra_environment=environment)), daemon=True)
-        sender.start()
+            extra_environment=environment)
         self.wait_for(ready.is_file, "The OpenCode turn holds before the daemon dies.")
         session_id = self.task_for(task["id"], environment)["openCodeSessionID"]
-        servers = [m for m in self.opencode_servers() if m["serviceName"] == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"]]
-        self.assertEqual([session_id in m["turns"] for m in servers].count(True), 1, servers)
-        server = next(m for m in servers if session_id in m["turns"])["process"]
+
+        def recorded_servers():
+            return [m for m in self.opencode_servers()
+                    if m["serviceName"] == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] and session_id in m["turns"]]
+
+        servers = self.wait_for(recorded_servers, "The accepted OpenCode turn is persisted on its server.")
+        self.assertEqual(len(servers), 1, servers)
+        server = servers[0]["process"]
         request_log = self.data_directory / "opencode-request-logs" / f"{session_id}.jsonl"
         self.wait_for(lambda: request_log.is_file() and "Holding the OpenCode turn." in request_log.read_text(encoding="utf-8"),
                       "The running turn's finished model request reaches the token map's log.")
         launches_before = len(self.opencode_records(executable, "launches"))
         self.kill_daemon(environment)
-        sender.join(timeout=30)
+        response, _ = self.finish_cli(sender, "OpenCode send on killed daemon", expected_status=69, timeout=15)
+        self.assert_failure(response, "service_unavailable")
         self.assertTrue(self.process_is_running(server["pid"]), "The OpenCode server outlives the daemon that started it.")
         # The next daemon carries the turn on: the released answer lands in the task's history.
         self.assert_success(self.call_cli("task", "get", task["id"], extra_environment=environment)[0])

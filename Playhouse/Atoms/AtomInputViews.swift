@@ -89,127 +89,6 @@ package struct AtomToggle: PHView {
     }
 }
 
-/// A rounded one-line text field. It edits its own copy of `text` so typing
-/// never waits on the owner, reports each edit through `onChange`, and takes
-/// the owner's `text` whenever that changes. Only real edits reach the owner:
-/// ending editing as the field goes away (a popover closing) sets the same
-/// text again, which must not undo a reset the owner just made. Return goes to `onSubmit` and
-/// the Up and Down arrows to `onArrow` only when they are given; otherwise
-/// the field handles those keys as usual.
-package struct AtomTextField: PHView {
-    package var props: TextFieldProps
-    package var common = AtomCommon()
-    package let onChange: (String) -> Void
-    package var onSubmit: (() -> Void)?
-    package var onArrow: ((String) -> Void)?
-    package var onEscape: (() -> Void)?
-    private var formattedField: (() -> PHAnyView)?
-    private var namedFocus: (PHFocusState<String?>.Binding, String)?
-    private var externalFocus: PHFocusState<Bool>.Binding?
-    @PHState private var text: String
-    @PHFocusState private var isFocused: Bool
-
-    package init(
-        props: TextFieldProps, common: AtomCommon = AtomCommon(), onChange: @escaping (String) -> Void,
-        onSubmit: (() -> Void)? = nil, onArrow: ((String) -> Void)? = nil, onEscape: (() -> Void)? = nil, focus: PHFocusState<Bool>.Binding? = nil, namedFocus: (PHFocusState<String?>.Binding, String)? = nil
-    ) {
-        self.props = props
-        self.common = common
-        self.onChange = onChange
-        self.onSubmit = onSubmit
-        self.onArrow = onArrow
-        self.onEscape = onEscape
-        self.externalFocus = focus
-        self.namedFocus = namedFocus
-        _text = PHState(initialValue: props.text)
-    }
-
-    package var body: some PHView {
-        focusedField
-            .atomFont(AtomFont.font(size: props.size, weight: nil, design: props.design))
-            .modifier(Applied(when: props.controlSize == "large") { $0.controlSize(.large) })
-            .modifier(Applied(when: props.controlSize == "small") { $0.controlSize(.small) })
-            .onKeyPress { press in
-                switch press.key {
-                case .downArrow, .upArrow:
-                    guard let onArrow else { return .ignored }
-                    onArrow(press.key == .downArrow ? "down" : "up")
-                    return .handled
-                case .return:
-                    // A multiline field's Return without a handler adds a line.
-                    guard let onSubmit else { return .ignored }
-                    onSubmit()
-                    return .handled
-                case .escape:
-                    guard let onEscape else { return .ignored }
-                    onEscape()
-                    return .handled
-                default:
-                    return .ignored
-                }
-            }
-            .onChange(of: props.text) { _, owned in
-                if owned != text { text = owned }
-            }
-            .onChange(of: props.focusRequest) { _, request in
-                if request != nil { isFocused = true }
-            }
-            .onAppear {
-                if props.focusRequest != nil, props.autoFocus == true { isFocused = true }
-            }
-            .atomCommon(common, atom: .textField)
-    }
-
-    package init<Format: ParseableFormatStyle>(
-        value: PHBinding<Format.FormatInput>, format: Format, placeholder: String, common: AtomCommon = AtomCommon()
-    ) where Format.FormatOutput == String {
-        self.init(props: TextFieldProps(text: "", placeholder: placeholder), common: common, onChange: { _ in })
-        self.formattedField = { PHAnyView(PHTextField(placeholder, value: value, format: format)) }
-    }
-
-    @PHViewBuilder
-    private var focusedField: some PHView {
-        if let (focus, id) = namedFocus {
-            styledField.focused(focus, equals: id)
-        } else {
-            styledField
-                .focused(externalFocus ?? $isFocused)
-                .defaultFocus(externalFocus ?? $isFocused, props.autoFocus == true)
-        }
-    }
-
-    private var binding: PHBinding<String> {
-        PHBinding(get: { text }, set: { edited in
-            guard edited != text else { return }
-            text = edited
-            onChange(edited)
-        })
-    }
-
-    @PHViewBuilder
-    private var field: some PHView {
-        if let formattedField {
-            formattedField()
-        } else if props.secure == true {
-            PHSecureField(props.placeholder ?? "", text: binding)
-        } else if props.multiline == true {
-            PHTextField(props.placeholder ?? "", text: binding, axis: .vertical)
-                .modifier(Applied(when: props.lineLimit != nil) { $0.lineLimit(1...max(1, props.lineLimit ?? 1)) })
-        } else {
-            PHTextField(props.placeholder ?? "", text: binding)
-        }
-    }
-
-    @PHViewBuilder
-    private var styledField: some PHView {
-        if props.style == "plain" {
-            field.textFieldStyle(.plain)
-        } else {
-            field.textFieldStyle(.roundedBorder)
-        }
-    }
-}
-
 /// A segmented control showing `selected`; choosing a segment calls
 /// `onChange` with its value. Without a `width` it fits its segments.
 package struct AtomSegmented: PHView {
@@ -711,7 +590,10 @@ package struct AtomDatePicker: PHView {
         }
     }
 
-    package init(props: DatePickerProps, common: AtomCommon = AtomCommon(), onChange: @escaping (Double) -> Void) {
+    /// `onValidityChange` is for a field that takes typed text (GTK's); this picker only ever
+    /// holds a date it accepts, so it never calls it.
+    package init(props: DatePickerProps, common: AtomCommon = AtomCommon(),
+                 onValidityChange: @escaping (Bool) -> Void = { _ in }, onChange: @escaping (Double) -> Void) {
         self.props = props
         self.common = common
         self.onChange = onChange

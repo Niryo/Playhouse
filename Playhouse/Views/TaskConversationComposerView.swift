@@ -215,6 +215,7 @@ extension TaskConversationView {
                     isSchedulePopoverPresented = false
                 } else {
                     scheduleDraft = composerSchedule ?? savedSchedule ?? defaultScheduleDraft(kind: .once)
+                    isScheduleDateEntryValid = true
                     isSchedulePopoverPresented = true
                 }
             },
@@ -272,8 +273,13 @@ extension TaskConversationView {
     /// The hint for choosing when the task runs. For a task that isn't scheduled yet, Done only
     /// arms Send's schedule mode and Send saves the schedule; for a task that is already
     /// scheduled, Done saves the edited schedule at once.
+    /// Why Done can't use the schedule hint's choice yet, if it can't.
+    package var scheduleValidationMessage: String? {
+        isScheduleDateEntryValid ? scheduleDraft.validationMessage() : "Enter a valid date and time in the future."
+    }
+
     package var scheduleHint: some PHView {
-        let validation = scheduleDraft.validationMessage()
+        let validation = scheduleValidationMessage
         return AtomStack(props: StackProps(axis: "v", spacing: 12, align: "leading"), common: AtomCommon(width: 300, paddingX: 18, paddingY: 13)) {
             if !isExistingConversation {
                 AtomSegmented(
@@ -281,10 +287,7 @@ extension TaskConversationView {
                     selection: PHBinding(
                         get: { scheduleDraft.kind },
                         set: { kind in
-                            scheduleDraft.kind = kind
-                            if kind == .recurring, scheduleDraft.title.isEmpty, !Self.placeholderTitles.contains(task.title) {
-                                scheduleDraft.title = task.title
-                            }
+                            scheduleDraft.select(kind, taskTitle: task.title)
                         }
                     ),
                     options: [.once, .recurring], label: { $0 == .once ? "Once" : "Recurring" },
@@ -327,6 +330,7 @@ extension TaskConversationView {
                         AtomDatePicker(
                             props: DatePickerProps(date: scheduleDraft.time.timeIntervalSince1970, components: "time"),
                             common: AtomCommon(testID: "schedule-time-picker", label: "Time", fixedSize: true),
+                            onValidityChange: { isScheduleDateEntryValid = $0 },
                             onChange: { scheduleDraft.time = Date(timeIntervalSince1970: $0) }
                         )
                     }
@@ -335,6 +339,7 @@ extension TaskConversationView {
                 AtomDatePicker(
                     props: DatePickerProps(date: scheduleDraft.fireAt.timeIntervalSince1970, min: Date.now.timeIntervalSince1970),
                     common: AtomCommon(testID: "schedule-date-picker", label: "Run at"),
+                    onValidityChange: { isScheduleDateEntryValid = $0 },
                     onChange: { scheduleDraft.fireAt = Date(timeIntervalSince1970: $0) }
                 )
             }
@@ -356,13 +361,14 @@ extension TaskConversationView {
             }
         }
         .accessibilityElement(children: .contain)
+        // The kind or repeat picks which date field shows, and a new field starts out valid.
+        .onChange(of: "\(scheduleDraft.kind)-\(scheduleDraft.preset)") { isScheduleDateEntryValid = true }
         .accessibilityIdentifier("schedule-hint")
         .onAppear {
             if scheduleDraft.kind == .recurring { isScheduleTitleFocused = true }
         }
     }
 
-    package static let placeholderTitles: Set<String> = ["Untitled task", "Generating title…"]
     package func useSkill(_ skill: SkillRecord) {
         let token = skill.invocationToken
         let rest = draft.trimmingCharacters(in: .whitespacesAndNewlines)

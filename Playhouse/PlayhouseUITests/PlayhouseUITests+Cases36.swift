@@ -61,7 +61,7 @@ extension PlayhouseUITests {
         let target = fixture.primary.appendingPathComponent("opencode-fixture.txt")
         try? FileManager.default.removeItem(at: target)
         defer { try? FileManager.default.removeItem(at: target) }
-        sendFromComposer("[[tools]] Update the fixture file.")
+        sendFromComposer("[[tools]] [[late-prompt-reply]] Update the fixture file.")
         let first = try XCTUnwrap(waitForOpenCodeTurn(executable, containing: "[[tools]]"), "The OpenCode turn runs.")
         XCTAssertEqual(first["model"] as? String, "fixture/deep")
         XCTAssertEqual(Set((first["additionalDirectories"] as? [String] ?? []).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }),
@@ -90,6 +90,9 @@ extension PlayhouseUITests {
         attachScreenshot(named: "opencode-2-tools-turn")
         attachElementScreenshot(shellRow, named: "opencode-2-shell-row")
         let session = try XCTUnwrap(try taskRecord(id: taskID)?["openCodeSessionID"] as? String)
+        XCTAssertTrue(waitForDisappearance(element("pause-response-button"), timeout: 10), "The first turn settled.")
+        let serverTurns = try XCTUnwrap(openCodeServerManifest()?["turns"] as? [String: Any])
+        XCTAssertNil(serverTurns[session], "The delayed prompt reply must not restore the finished turn.")
 
         sendFromComposer("Anything else?")
         let second = try XCTUnwrap(waitForOpenCodeTurn(executable, containing: "Anything else?"))
@@ -427,7 +430,7 @@ extension PlayhouseUITests {
         launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
         let taskID = try createOpenCodeTask(title: "OpenCode steering", roots: [fixture.primary.path])
         openTask(named: "OpenCode steering")
-        sendFromComposer("[[hold]] Work for a while.")
+        sendFromComposer("[[hold]] [[late-steer-reply]] Work for a while.")
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready) }, timeout: 20), "The OpenCode turn holds.")
         XCTAssertTrue(transcriptMessage("Holding the OpenCode turn.").waitToExist(timeout: 10))
         steerFromComposer("Also check the tests.")
@@ -447,10 +450,15 @@ extension PlayhouseUITests {
         let steerIndex = try XCTUnwrap(texts.firstIndex(of: "Also check the tests."))
         XCTAssertLessThan(try XCTUnwrap(texts.firstIndex(of: "Holding the OpenCode turn.")), steerIndex)
         XCTAssertEqual(texts.last, "OpenCode fixture took the steer: Also check the tests.")
-        let steerRequest = jsonLines(executable + ".methods").compactMap { $0 as? [String: Any] }.last {
-            ($0["path"] as? String ?? "").hasSuffix("/prompt") && (($0["body"] as? [String: Any])?["text"] as? String) == "Also check the tests."
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 15), "The steered execution settled.")
+        let executed = jsonLines(executable + ".history").compactMap { $0 as? [String: Any] }
+        XCTAssertEqual(executed.count, 1, "The delivered steer never starts a second execution.")
+        let steerRequests = jsonLines(executable + ".methods").compactMap { $0 as? [String: Any] }.filter {
+            ($0["method"] as? String) == "POST" && ($0["path"] as? String ?? "").hasSuffix("/prompt") &&
+                (($0["body"] as? [String: Any])?["text"] as? String) == "Also check the tests."
         }
-        XCTAssertEqual((steerRequest?["body"] as? [String: Any])?["delivery"] as? String, "steer", "The steer goes to the running execution's inbox.")
+        XCTAssertEqual(steerRequests.map { ($0["body"] as? [String: Any])?["delivery"] as? String }, ["steer"],
+                       "The steer goes to the running execution's inbox once.")
         attachScreenshot(named: "opencode-7-steered")
 
         try FileManager.default.removeItem(atPath: ready)

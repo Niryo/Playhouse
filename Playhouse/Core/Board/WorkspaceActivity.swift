@@ -532,6 +532,18 @@ package struct ConversationHistory: Codable, Equatable {
     /// `messages` is the whole conversation.
     package var laterMessageCount: Int?
 
+    /// If the anchor aged out of the page, delivery cannot be determined from this page.
+    package func containsSubmittedPrompt(_ text: String, after anchorID: String?) -> Bool {
+        let later: ArraySlice<ConversationMessage>
+        if let anchorID {
+            guard let anchor = messages.firstIndex(where: { $0.id == anchorID }) else { return false }
+            later = messages[messages.index(after: anchor)...]
+        } else {
+            later = messages[...]
+        }
+        return later.contains { $0.role == .user && MentionText.sameUserText($0.text, text) }
+    }
+
     package init(messages: [ConversationMessage], activities: [ConversationActivity], timelineActivities: [ConversationActivity] = [], diff: ConversationTurnDiff?, answeredAsyncQuestionIDs: [String] = [], pendingUserInputRequest: ConversationUserInputRequest? = nil, providerBoundaries: [ConversationProviderBoundary] = [], earlierMessageCount: Int? = nil, laterMessageCount: Int? = nil) {
         self.messages = messages
         self.activities = activities

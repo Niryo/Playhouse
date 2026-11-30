@@ -1,0 +1,5 @@
+module CPlayhouseCrypto [system] {
+    header "shim.h"
+    link "crypto"
+    export *
+}

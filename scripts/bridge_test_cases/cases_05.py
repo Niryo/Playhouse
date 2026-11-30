@@ -43,7 +43,7 @@ class BridgeTestCases05:
         # Forget, too, that the tasks saved while PR was the default had it saved as their own: a
         # first launch since Manual became the default runs both, the import first.
         for flag in ("legacyPullRequestModesImported", "existingTaskPullRequestModesPinned"):
-            subprocess.run(["/usr/bin/defaults", "delete", self.defaults_suite, flag], check=False, capture_output=True)
+            self.delete_default(flag)
             self.assertFalse(self.default_exists(flag))
         imported_state = self.assert_success(self.call_cli("plugin", "state", "--id", "pull-request-mode")[0])["state"]
         for title, (_, mode) in legacy_columns.items():

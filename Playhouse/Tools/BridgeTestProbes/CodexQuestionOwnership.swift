@@ -1,4 +1,7 @@
 import Foundation
+#if os(Linux)
+import PlayhouseCore
+#endif
 
 // Supplemental assertion for the paired CLI/XPC question case. Compile this
 // with the same production core as the XPC service; no replacement managers.

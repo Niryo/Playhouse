@@ -99,7 +99,7 @@ package enum CLICommandCatalog {
         command("task move", "<task-id> <Backlog|In Progress|Blocked|Waiting Response|Review|Done> [--allow-unmerged]",
                 "Move a task to another column. Done archives it and removes its worktrees; --allow-unmerged allows that with an unmerged pull request.", board),
         command("task move", "<task-id> Done --discard-changes", "Move a task to Done although its worktrees have uncommitted changes, discarding them.", task),
-        command("task delete", "<task-id>", "Delete a task with its conversation and worktrees.", chat),
+        command("task delete", "<task-id> [--if-empty]", "Delete a task or discard it only if it is an empty pending task.", chat),
         command("task delete-check", "<task-id>", "Report whether deleting a task needs the user's confirmation.", internalUse),
         command("task token-usage", "<task-id> [--turn <turn-id>]", "Show a task's token usage by turn and tool; --turn shows only that turn.", board),
         command("task token-waste", "<task-id> [--turn <turn-id>]", "Show where a task's tokens went on repeated or cache-missed input; --turn reads only that turn's requests.", board),
