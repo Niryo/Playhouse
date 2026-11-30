@@ -328,17 +328,23 @@ final class LinuxUIFixture {
         let deadline = ContinuousClock.now + timeout
         var previous: AccessibleElement?
         var confirming = false
+        var slowestRead = Duration.zero
         while true {
             guard app.isRunning else { throw LinuxUITestFailure(message: "Playhouse closed while waiting for \(id)") }
+            let started = ContinuousClock.now
             let current = try query(id, containing: containing)
+            slowestRead = max(slowestRead, ContinuousClock.now - started)
             if let current, current == previous, current.bounds.count == 4,
                current.bounds[2] > 0, current.bounds[3] > 0, predicate(current) {
                 return current
             }
             previous = current
             if ContinuousClock.now >= deadline {
-                // A read of a large accessibility tree can take seconds on a busy host, so an element
-                // that matches at the deadline gets one more read to confirm it has settled.
+                // A read of a large accessibility tree can take seconds on a busy host (CI), so a read
+                // that began before the deadline may miss an element that appeared during it. The
+                // element gets one read that begins after the deadline, and a match gets one more
+                // read to confirm it has settled.
+                if started < deadline { continue }
                 guard !confirming, let current, predicate(current) else { break }
                 confirming = true
                 continue
@@ -351,14 +357,17 @@ final class LinuxUIFixture {
         ]) {
             print("Accessibility tree of \(id):\n" + String(decoding: tree, as: UTF8.self))
         }
-        throw LinuxUITestFailure(message: "No visible accessible element matches \(id); last observed: \(String(describing: previous))")
+        throw LinuxUITestFailure(message: "No visible accessible element matches \(id) within \(timeout) (slowest accessibility read: \(slowestRead)); last observed: \(String(describing: previous))")
     }
 
     /// Waits until no visible element matches `id`.
     func waitForAbsence(_ id: String, containing: String? = nil, timeout: Duration = .seconds(10)) throws {
         let deadline = ContinuousClock.now + timeout
-        while try query(id, containing: containing) != nil {
-            guard ContinuousClock.now < deadline else {
+        while true {
+            // As in waitFor, only a read that begins after the deadline can fail the wait.
+            let started = ContinuousClock.now
+            guard try query(id, containing: containing) != nil else { return }
+            guard started < deadline else {
                 try? attach("failure-window")
                 throw LinuxUITestFailure(message: "\(id) is still visible")
             }
@@ -372,8 +381,10 @@ final class LinuxUIFixture {
                    _ condition: () throws -> Bool) throws -> Bool {
         let deadline = ContinuousClock.now + timeout
         while true {
+            // As in waitFor, only a check that begins after the deadline can fail the wait.
+            let started = ContinuousClock.now
             if try condition() { return true }
-            guard ContinuousClock.now < deadline else {
+            guard started < deadline else {
                 try? attach("failure-window")
                 throw LinuxUITestFailure(message: message.isEmpty ? "Timed out waiting for a condition" : message)
             }

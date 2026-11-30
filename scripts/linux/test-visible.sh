@@ -51,9 +51,13 @@ else
   swiftc LinuxUITests/*.swift -o "$runner"
 fi
 
+# Every case runs even after one fails, so a single run reports every failure.
 passed=0
+index=0
+failed=()
 for case in "${selected[@]}"; do
-  printf 'Linux UI %s/%s: %s\n' "$((passed + 1))" "${#selected[@]}" "$case"
+  index=$((index + 1))
+  printf 'Linux UI %s/%s: %s\n' "$index" "${#selected[@]}" "$case"
   case_root="$(mktemp -d /tmp/playhouse-linux-ui.XXXXXX)"
   export PLAYHOUSE_DATA_DIRECTORY="$case_root/data"
   export PLAYHOUSE_BRIDGE_SERVICE_NAME=com.playhouse.app.e2e.linux.ui
@@ -120,8 +124,18 @@ for case in "${selected[@]}"; do
       [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''
     timeout --kill-after=5s 420s "$0" "$@"
   ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
-    "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern"
+    "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern" && status=0 || status=$?
   unset PLAYHOUSE_E2E_DEFAULTS_SUITE PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE
-  passed=$((passed + 1))
+  if (( status == 0 )); then
+    passed=$((passed + 1))
+  else
+    printf 'Linux UI FAILED (exit %s): %s\n' "$status" "$case"
+    failed+=("$case")
+  fi
+  rm -rf "$case_root"
 done
-printf 'Linux UI suite: total=%s, passed=%s, skipped=0\n' "${#selected[@]}" "$passed"
+printf 'Linux UI suite: total=%s, passed=%s, failed=%s, skipped=0\n' "${#selected[@]}" "$passed" "${#failed[@]}"
+if (( ${#failed[@]} )); then
+  printf 'Failed: %s\n' "${failed[@]}"
+  exit 1
+fi
