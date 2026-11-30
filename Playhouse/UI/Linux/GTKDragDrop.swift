@@ -118,6 +118,16 @@ package struct PHMoveDropDestination<Content: SwiftCrossUI.View>: SwiftCrossUI.V
     }
 }
 
+/// `content` inspected when its widget is created. A composite's body is flattened into its
+/// node's children, so an `inspect` returned straight from `body` never gets a node of its own
+/// and never runs; the one-child stack gives it one.
+@MainActor
+func inspectedNode<Content: SwiftCrossUI.View>(
+    _ content: Content, _ action: @escaping @MainActor @Sendable (Gtk.Widget) -> Void
+) -> some SwiftCrossUI.View {
+    SwiftCrossUI.VStack(spacing: 0) { content.inspect(.onCreate, action) }
+}
+
 private struct PHDragSourceView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     let content: Content
     let data: () -> NSItemProvider
@@ -126,7 +136,7 @@ private struct PHDragSourceView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     var body: some SwiftCrossUI.View {
         handlers.prepare = data
         let handlers = handlers
-        return content.inspect(.onCreate) { widget in
+        return inspectedNode(content) { widget in
             let box = Unmanaged.passRetained(handlers).toOpaque()
             playhouse_gtk_add_drag_source(widget.widgetPointer, box, { context in
                 let handlers = Unmanaged<PHDragSourceHandlers>.fromOpaque(context!).takeUnretainedValue()
@@ -151,7 +161,7 @@ private struct PHDropTargetView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
         handlers.leave = leave
         handlers.drop = drop
         let handlers = handlers
-        return content.inspect(.onCreate) { widget in
+        return inspectedNode(content) { widget in
             let box = Unmanaged.passRetained(handlers).toOpaque()
             playhouse_gtk_add_drop_target(widget.widgetPointer, box, { context in
                 MainActor.assumeIsolated { Unmanaged<PHDropTargetHandlers>.fromOpaque(context!).takeUnretainedValue().enter() }

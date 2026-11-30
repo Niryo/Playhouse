@@ -68,7 +68,7 @@ final class LinuxDesktopServices: PlatformServices {
     var keyWindowFrame: CGRect? { nil }
     var activeScreenVisibleFrame: CGRect? { nil }
     var mainScreenVisibleFrame: CGRect? { nil }
-    var isPrimaryMouseButtonDown: Bool { false }
+    var isPrimaryMouseButtonDown: Bool { playhouse_primary_button_down() != 0 }
 
     func showErrorAlert(_ error: Error) {
         _ = playhouse_alert(error.localizedDescription, nil, "OK", nil)

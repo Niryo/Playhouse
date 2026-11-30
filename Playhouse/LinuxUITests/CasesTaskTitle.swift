@@ -3,6 +3,7 @@ import Foundation
 extension LinuxUIFixture {
     // case-contract: test_task_rename_persists_and_rejects_blank_title | A rename waits for the real per-task operation lock, then persists across fresh CLI/XPC reads; rejecting a blank rename preserves the last valid title.
     func test_task_rename_persists_and_rejects_blank_title() throws {
+        try launchApp()
         let id = try createTask("Before rename")
         let card = try waitFor("task-card-\(id)") { $0.name == "Before rename" }
         let barrier = try LinuxTaskOperationLockBarrier(fixture: self, taskID: id)
@@ -31,6 +32,7 @@ extension LinuxUIFixture {
 
     // case-contract: test_task_title_is_selectable_and_matches_persisted_title | The conversation title has no copy button and its text is selectable: selecting and copying it places the task's exact persisted title on the pasteboard, including spaces, an ampersand and non-ASCII text, after a rename, and fresh CLI/XPC reads report the same title.
     func test_task_title_is_selectable_and_matches_persisted_title() throws {
+        try launchApp()
         let id = try createTask("Before copy")
         let title = "Café & tea: ready ✓"
         _ = try cli(["task", "rename", id, "--title", title])
@@ -48,4 +50,11 @@ extension LinuxUIFixture {
         try attach("selected-task-title")
         try attach("selected-task-title-detail", elementID: "task-view-title")
     }
+}
+
+extension LinuxUIFixture {
+    static let casesTaskTitle: [String: LinuxUICase] = [
+        "test_task_rename_persists_and_rejects_blank_title": { try $0.test_task_rename_persists_and_rejects_blank_title() },
+        "test_task_title_is_selectable_and_matches_persisted_title": { try $0.test_task_title_is_selectable_and_matches_persisted_title() },
+    ]
 }

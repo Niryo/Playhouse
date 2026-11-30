@@ -113,8 +113,22 @@ extension PHView {
         if let textSize = props.textSize { content = PHAnyView(content.font(.system(size: textSize))) }
         if let textColor = props.textColor { content = PHAnyView(content.foregroundColor(GTKAtomAppearance.color(textColor))) }
         if let onHover { content = PHAnyView(content.onHover(perform: onHover)) }
-        if props.collapsed == true { content = PHAnyView(content.frame(height: 0, alignment: .top)) }
+        if let collapsed = props.collapsed {
+            // A collapsed stack draws nothing, so, as macOS's collapsed plugin section hides its
+            // content from accessibility, its content leaves the accessibility tree too.
+            content = PHAnyView(PHCollapseView(
+                body: content.inspect(.afterUpdate) { widget in playhouse_gtk_set_accessible_hidden(widget.widgetPointer, collapsed ? 1 : 0) },
+                collapsed: collapsed))
+        }
         return content
+    }
+}
+
+extension SwiftCrossUI.View {
+    /// The view and its subtree never take pointer input, as SwiftUI's `allowsHitTesting(false)`
+    /// on an atom with `passThrough`: a click lands on whatever lies beneath it.
+    package func phPassesPointerThrough() -> some SwiftCrossUI.View {
+        inspect(.onCreate) { gtk_widget_set_can_target($0.widgetPointer, 0) }
     }
 }
 #endif

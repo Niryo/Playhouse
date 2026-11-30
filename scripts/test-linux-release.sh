@@ -14,7 +14,8 @@ artifacts="$(cd "$1" && pwd)"
 
 if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
   export PLAYHOUSE_LINUX_IMAGE=playhouse-linux-dev
-  docker build -t "$PLAYHOUSE_LINUX_IMAGE" "$scripts/linux"
+  source "$scripts/linux/docker-cleanup.sh"
+  playhouse_docker_build "$PLAYHOUSE_LINUX_IMAGE" "$scripts/linux"
 fi
 
 "$scripts/test-linux-core.sh" --bridge --ported

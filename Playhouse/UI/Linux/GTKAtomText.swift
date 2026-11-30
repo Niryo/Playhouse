@@ -20,6 +20,9 @@ package struct PHGtkAtomText: PHView {
             .font(font)
             .foregroundColor(GTKAtomAppearance.color(props.color))
             .multilineTextAlignment(alignment)
+            // As on macOS: extra space between characters and between wrapped lines.
+            .tracking(props.tracking ?? 0)
+            .lineSpacing(props.lineSpacing ?? 0)
             .lineLimit(props.lineLimit)
             .textSelectionEnabled(props.selectable == true)
             .fixedSize(horizontal: false, vertical: props.wrap == true)

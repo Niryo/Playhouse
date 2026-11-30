@@ -3,6 +3,7 @@ import Foundation
 extension LinuxUIFixture {
     // case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
     func test_new_task_has_empty_conversation_history() throws {
+        try launchApp()
         let parent = URL(fileURLWithPath: workspace).deletingLastPathComponent()
         try cli(["settings", "set-parent", parent.path])
         try click(waitFor("new-task-button"))
@@ -96,6 +97,7 @@ extension LinuxUIFixture {
 
     // case-contract: test_new_task_failure_diagnostics | A real directory at the task-store write-lock path makes CLI task creation fail with operation_failed and leaves no task persisted; the paired New Task button shows the save error and writes correlated start and failure diagnostics with the same attempt ID, error domain, and code.
     func test_new_task_failure_diagnostics() throws {
+        try launchApp()
         _ = try waitFor("board-title")
         let lock = dataDirectory.appendingPathComponent("store-write.lock")
         // The write-lock inode may already exist from normal store creation. Exercise
@@ -126,4 +128,11 @@ extension LinuxUIFixture {
             try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
         }
     }
+}
+
+extension LinuxUIFixture {
+    static let casesNewTask: [String: LinuxUICase] = [
+        "test_new_task_has_empty_conversation_history": { try $0.test_new_task_has_empty_conversation_history() },
+        "test_new_task_failure_diagnostics": { try $0.test_new_task_failure_diagnostics() },
+    ]
 }

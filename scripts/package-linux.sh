@@ -12,7 +12,8 @@ mkdir -p -- "$2"
 output="$(cd "$2" && pwd)"
 image="${PLAYHOUSE_LINUX_IMAGE:-playhouse-linux-dev}"
 if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
-  docker build --platform linux/arm64 -t "$image" "$repository_root/scripts/linux"
+  source "$repository_root/scripts/linux/docker-cleanup.sh"
+  playhouse_docker_build "$image" "$repository_root/scripts/linux" --platform linux/arm64
 fi
 
 scratch=/tmp/playhouse-swift-build
@@ -21,7 +22,7 @@ if [[ -n "${PLAYHOUSE_LINUX_PACKAGE_CACHE:-}" ]]; then
   cache=(-v "$PLAYHOUSE_LINUX_PACKAGE_CACHE:/build")
   scratch=/build
 fi
-container="$(docker create --init --platform linux/arm64 \
+container="$(docker create --init --label com.playhouse=1 --platform linux/arm64 \
   -v "$repository_root/Playhouse:/src/Playhouse:ro" \
   -v "$repository_root/Vendor:/src/Vendor:ro" \
   -v "$repository_root/scripts:/src/scripts:ro" \
@@ -35,6 +36,6 @@ container="$(docker create --init --platform linux/arm64 \
     bash /src/scripts/linux/build-deb.sh "$1" "$2" /package-results "$3" "$4" "$5"
   ' playhouse-package "$version" "$scratch" "${PLAYHOUSE_LINUX_RELEASE_CHANNEL:-development}" \
   "${PLAYHOUSE_LINUX_BUILD_NUMBER:-$version}" "${PLAYHOUSE_LINUX_RELEASE_COMMIT:-}")"
-trap 'docker rm -f "$container" >/dev/null' EXIT
+trap 'docker rm -f -v "$container" >/dev/null' EXIT
 docker start --attach "$container"
 docker cp "$container:/package-results/playhouse_${version}_arm64.deb" "$output/"

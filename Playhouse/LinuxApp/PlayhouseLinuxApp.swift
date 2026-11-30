@@ -36,6 +36,15 @@ struct PlayhouseLinuxApp: App {
                 }
             }
         }
+        #if DEBUG
+        // A test launch names the parent folder the app starts with, as the macOS app does.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["PLAYHOUSE_E2E_DEFAULTS_SUITE"] != nil,
+           let parentPath = environment["PLAYHOUSE_E2E_DEFAULT_PARENT_FOLDER"] {
+            WorkspaceSettings.preferencesStore.set(parentPath == "__unset__" ? "" : parentPath,
+                                                   forKey: WorkspaceSettings.defaultParentFolderKey)
+        }
+        #endif
         do {
             container = try PlayhouseStore.makeContainer(
                 dataDirectory: ProcessInfo.processInfo.environment["PLAYHOUSE_DATA_DIRECTORY"]
@@ -134,7 +143,14 @@ private struct LinuxMainWindow: PHView {
                 AtomSpinner(props: SpinnerProps(size: "regular"), common: AtomCommon(fillWidth: true, fillHeight: true))
             }
         }
+        // The Suggestions from modal: at launch while no folder is set, and when a send needs one.
+        .modifier(SuggestionsFolderPromptModifier(isReady: isLifecycleReady))
         .preferredColorScheme(appearance == "light" ? .light : .dark)
+        // SwiftCrossUI's GTK backend ignores a preferred color scheme (it can't override a
+        // window's), so the chosen appearance is set on the environment the views resolve
+        // their adaptive colors from, and on GTK's own widgets.
+        .environment(\.colorScheme, appearance == "light" ? .light : .dark)
+        .task(id: appearance) { playhouse_gtk_prefer_dark_theme(appearance == "light" ? 0 : 1) }
         .task(id: pluginsRevision) { await pluginRegistry.reload() }
         .task {
             guard !isLifecycleReady else { return }

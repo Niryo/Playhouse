@@ -30,16 +30,21 @@ package struct PHGtkButton<Label: PHView>: PHView {
             } else {
                 if let selected = props.selected {
                     ForEach([selected], id: \.self) { _ in
-                        label().fixedSize(horizontal: useIdealLabelWidth, vertical: false)
+                        GTKIdealButtonLabel(label: label(), ideal: useIdealLabelWidth)
                     }
                 } else if onLongPress != nil {
                     GTKFiniteButtonLabel(label: label())
                 } else {
-                    label().fixedSize(horizontal: useIdealLabelWidth, vertical: false)
+                    GTKIdealButtonLabel(label: label(), ideal: useIdealLabelWidth)
                 }
             }
         }
         .inspect(.afterUpdate) { button in
+            preferInnerButtons(button.widgetPointer)
+            // As on macOS, clicking a button leaves keyboard focus where it was (a text field
+            // being edited keeps Escape and Return); Tab still reaches the button.
+            gtk_widget_set_focus_on_click(button.widgetPointer, 0)
+            applyShortcut(props.shortcut, to: button.widgetPointer)
             applyGTKAccessibility(common, to: button)
             let selected: Int32 = props.selected.map { $0 ? 1 : 0 } ?? -1
             playhouse_gtk_accessibility_selection(button.widgetPointer, selected)
@@ -76,6 +81,40 @@ package struct PHGtkButton<Label: PHView>: PHView {
         }
     }
 
+    /// A modifier shortcut (`cmd+,`) activates the button from anywhere in its window, as
+    /// SwiftUI's `keyboardShortcut`; Cmd is Ctrl on Linux. The window's default and cancel
+    /// roles (Return and Escape) stay with the focused control.
+    private func applyShortcut(_ spec: String?, to widget: UnsafeMutablePointer<GtkWidget>) {
+        guard let spec, let shortcut = AtomShortcut(spec), shortcut.role == nil else {
+            playhouse_gtk_set_button_shortcut(widget, 0, 0, GdkModifierType(rawValue: 0))
+            return
+        }
+        var modifiers: UInt32 = 0
+        for modifier in shortcut.modifiers {
+            switch modifier {
+            case .cmd: modifiers |= GDK_CONTROL_MASK.rawValue
+            // With Cmd taken by Ctrl, macOS's Ctrl is Super (Ctrl-Cmd-S stays apart from Cmd-S).
+            case .ctrl: modifiers |= shortcut.modifiers.contains(.cmd) ? GDK_SUPER_MASK.rawValue : GDK_CONTROL_MASK.rawValue
+            case .option: modifiers |= GDK_ALT_MASK.rawValue
+            case .shift: modifiers |= GDK_SHIFT_MASK.rawValue
+            }
+        }
+        var keyval: UInt32 = 0
+        var character: UInt32 = 0
+        switch shortcut.key {
+        case .character(let value): character = value.unicodeScalars.first?.value ?? 0
+        case .named(let named):
+            keyval = switch named {
+            case .return: UInt32(GDK_KEY_Return)
+            case .escape: UInt32(GDK_KEY_Escape)
+            case .tab: UInt32(GDK_KEY_Tab)
+            case .space: UInt32(GDK_KEY_space)
+            case .delete: UInt32(GDK_KEY_BackSpace)
+            }
+        }
+        playhouse_gtk_set_button_shortcut(widget, keyval, character, GdkModifierType(rawValue: modifiers))
+    }
+
     private func setGTKClass(_ name: String, on widget: Gtk.Widget, active: Bool) {
         if active { gtk_widget_add_css_class(widget.widgetPointer, name) }
         else { gtk_widget_remove_css_class(widget.widgetPointer, name) }
@@ -84,9 +123,58 @@ package struct PHGtkButton<Label: PHView>: PHView {
 
 private final class GTKButtonLongPress: Gtk.GestureLongPress {}
 
+/// GTK 4 buttons take their clicks in the capture phase, so a button nested in another (a task
+/// card's pull request controls inside the card) never sees a click: the outer one claims it
+/// first. As in AppKit and SwiftUI, the innermost control under the pointer should win, so every
+/// atom button takes its clicks in the bubble phase instead.
+private func preferInnerButtons(_ widget: UnsafeMutablePointer<GtkWidget>) {
+    guard g_object_get_data(UnsafeMutablePointer(OpaquePointer(widget)), "playhouse-bubble-clicks") == nil else { return }
+    g_object_set_data(UnsafeMutablePointer(OpaquePointer(widget)), "playhouse-bubble-clicks", UnsafeMutableRawPointer(bitPattern: 1))
+    guard let controllers = gtk_widget_observe_controllers(widget) else { return }
+    defer { g_object_unref(UnsafeMutableRawPointer(controllers)) }
+    for index in 0..<g_list_model_get_n_items(controllers) {
+        guard let controller = g_list_model_get_item(controllers, index) else { continue }
+        defer { g_object_unref(controller) }
+        if g_type_check_instance_is_a(UnsafeMutablePointer<GTypeInstance>(OpaquePointer(controller)), gtk_gesture_click_get_type()) != 0 {
+            gtk_event_controller_set_propagation_phase(OpaquePointer(controller), GTK_PHASE_BUBBLE)
+        }
+    }
+}
+
 /// Stack layout probes at infinity to measure flexibility. The GTK button
 /// converts its label size to integer device coordinates, so measure at the
 /// label's ideal size on unbounded axes and use the real proposal otherwise.
+/// A plain button's label at its ideal width, as `fixedSize` gave it, so its text stays on one
+/// line. A label that fills the width it's offered (a repository picker row's panel) instead
+/// takes a real (finite, nonzero) width proposal narrower than its ideal width, as SwiftUI's
+/// plain button proposes its size to the label, so the row truncates its text inside a
+/// 280-point list as on macOS rather than overflowing it.
+private struct GTKIdealButtonLabel<Label: PHView>: PHView {
+    let label: Label
+    let ideal: Bool
+
+    var body: some PHView { label }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        func layout(width: Double?) -> ViewLayoutResult {
+            var proposal = proposedSize
+            proposal.width = width
+            return defaultComputeLayout(widget, children: children, proposedSize: proposal, environment: environment, backend: backend)
+        }
+        guard ideal else { return layout(width: proposedSize.width) }
+        let idealResult = layout(width: nil)
+        guard let width = proposedSize.width, width.isFinite, width > 0, idealResult.size.width > width else {
+            return idealResult
+        }
+        let fills = layout(width: .infinity).size.width > idealResult.size.width
+        // The last layout is the one committed, so it is laid out again either way.
+        return layout(width: fills ? width : nil)
+    }
+}
+
 private struct GTKFiniteButtonLabel<Label: PHView>: PHView {
     let label: Label
 

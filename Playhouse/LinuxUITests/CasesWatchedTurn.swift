@@ -3,6 +3,7 @@ import Foundation
 extension LinuxUIFixture {
     // case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
     func test_turn_events_stream_to_a_watcher_that_did_not_send() throws {
+        try launchApp()
         guard let executable = ProcessInfo.processInfo.environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] else {
             throw LinuxUITestFailure(message: "Missing the Claude reattach fixture")
         }
@@ -88,4 +89,10 @@ extension LinuxUIFixture {
         }
         return id
     }
+}
+
+extension LinuxUIFixture {
+    static let casesWatchedTurn: [String: LinuxUICase] = [
+        "test_turn_events_stream_to_a_watcher_that_did_not_send": { try $0.test_turn_events_stream_to_a_watcher_that_did_not_send() },
+    ]
 }

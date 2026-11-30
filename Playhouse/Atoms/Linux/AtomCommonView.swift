@@ -34,6 +34,7 @@ extension PHView {
         if common.fixedHeight == true { view = PHAnyView(view.fixedSize(horizontal: false, vertical: true)) }
         if common.fixedSize == true { view = PHAnyView(view.fixedSize()) }
         if let priority = common.layoutPriority { view = PHAnyView(view.layoutPriority(priority)) }
+        if common.passThrough == true { view = PHAnyView(view.phPassesPointerThrough()) }
         return view
     }
 }

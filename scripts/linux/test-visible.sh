@@ -3,7 +3,12 @@ set -euo pipefail
 
 scratch=(--scratch-path "$1" --force-resolved-versions -Xswiftc -DPLAYHOUSE_LINUX_BRIDGE_TESTS)
 shift
-registry="$(python3 /src/scripts/check-test-parity.py --list-linux-ui)"
+if [[ -n "${PLAYHOUSE_LINUX_UI_PREBUILT:-}" ]]; then
+  # A development runner may carry cases that are not registered yet.
+  registry="$("$PLAYHOUSE_LINUX_UI_PREBUILT/playhouse-linux-ui-runner" --list)"
+else
+  registry="$(python3 /src/scripts/check-test-parity.py --list-linux-ui)"
+fi
 if [[ -z "$registry" ]]; then
   printf 'The Linux UI registry is empty.\n' >&2
   exit 2
@@ -28,14 +33,23 @@ if (( ${#selected[@]} == 0 )); then
   selected=("${registered[@]}")
 fi
 
-for product in playhouse playhouse-cli playhouse-daemon; do
-  swift build "${scratch[@]}" --product "$product"
-done
-binaries="$(swift build "${scratch[@]}" --show-bin-path)"
-ln -sfn /work/Playhouse/Resources/PluginRuntime "$binaries/PluginRuntime"
-bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" \
-  "$binaries/Assets/PlayhouseLogo.png" "$binaries/Assets/AppIcon.png"
-swiftc LinuxUITests/*.swift -o /tmp/playhouse-linux-ui-runner
+# PLAYHOUSE_LINUX_UI_PREBUILT names a directory that already holds the GUI, CLI and daemon
+# binaries and the compiled runner (`playhouse-linux-ui-runner`), so a development loop
+# can build once and run cases side by side.
+if [[ -n "${PLAYHOUSE_LINUX_UI_PREBUILT:-}" ]]; then
+  binaries="$PLAYHOUSE_LINUX_UI_PREBUILT"
+  runner="$binaries/playhouse-linux-ui-runner"
+else
+  for product in playhouse playhouse-cli playhouse-daemon; do
+    swift build "${scratch[@]}" --product "$product"
+  done
+  binaries="$(swift build "${scratch[@]}" --show-bin-path)"
+  ln -sfn /work/Playhouse/Resources/PluginRuntime "$binaries/PluginRuntime"
+  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" \
+    "$binaries/Assets/PlayhouseLogo.png" "$binaries/Assets/AppIcon.png"
+  runner=/tmp/playhouse-linux-ui-runner
+  swiftc LinuxUITests/*.swift -o "$runner"
+fi
 
 passed=0
 for case in "${selected[@]}"; do
@@ -50,14 +64,18 @@ for case in "${selected[@]}"; do
   export GDK_BACKEND=x11
   export GSK_RENDERER=cairo
   mkdir -m 700 "$XDG_RUNTIME_DIR"
+  mkdir -m 700 "$PLAYHOUSE_DATA_DIRECTORY"
+  export PLAYHOUSE_E2E_DEFAULTS_SUITE="$PLAYHOUSE_DATA_DIRECTORY/preferences"
+  python3 /src/scripts/prepare-e2e-fixture.py --fixture-root "$case_root/fixtures"
+  bash /src/scripts/install-ui-provider-fixtures.sh "$case_root/fixtures"
+  # These cases read their provider fixture from the runner's environment; every other case
+  # picks its fixture in Swift, as the macOS suite does.
   if [[ "$case" == test_conversation_transcript_reopens_from_local_store ||
         "$case" == test_schedule_missed_beyond_grace_is_blocked ||
         "$case" == test_schedule_one_time_task_fires_when_due ||
         "$case" == test_settings_status_sounds_toggle_mutes_task_sounds ||
         "$case" == test_turn_events_stream_to_a_watcher_that_did_not_send ]]; then
-    mkdir -m 700 "$PLAYHOUSE_DATA_DIRECTORY"
     providers=/src/scripts/fixtures
-    export PLAYHOUSE_E2E_DEFAULTS_SUITE="$PLAYHOUSE_DATA_DIRECTORY/preferences"
     export PLAYHOUSE_E2E_CODEX_EXECUTABLE="$PLAYHOUSE_DATA_DIRECTORY/codex-fixture-local-store"
     export PLAYHOUSE_E2E_CLAUDE_EXECUTABLE="$PLAYHOUSE_DATA_DIRECTORY/claude-fixture-local-store"
     if [[ "$case" == test_turn_events_stream_to_a_watcher_that_did_not_send ]]; then
@@ -69,7 +87,6 @@ for case in "${selected[@]}"; do
     printf '%s\n' 'Playhouse test owns this Codex protocol fixture (v1).' >"$PLAYHOUSE_DATA_DIRECTORY/.playhouse-codex-fixture-owner"
     printf '%s\n' 'Playhouse test owns this Claude Code protocol fixture (v1).' >"$PLAYHOUSE_DATA_DIRECTORY/.playhouse-claude-fixture-owner"
   fi
-  python3 /src/scripts/prepare-e2e-fixture.py --fixture-root "$case_root/fixtures"
   pattern="${case#test_}"
   mkdir -p "/ui-results/$pattern"
   chown -R ubuntu:ubuntu "$case_root" "/ui-results/$pattern"
@@ -89,7 +106,11 @@ for case in "${selected[@]}"; do
       if [[ "$audio" == true ]]; then pulseaudio --kill >/dev/null 2>&1 || true; fi
     }
     trap cleanup EXIT
-    if [[ "$1" == test_settings_status_sounds_toggle_mutes_task_sounds ]]; then
+    # Cases that assert played status sounds need a sound server (a null sink) to play to.
+    if [[ "$1" == test_settings_status_sounds_toggle_mutes_task_sounds ||
+          "$1" == test_waiting_response_task_moves_to_review_manually ||
+          "$1" == test_waiting_and_blocked_tasks_move_directly_to_review_and_done ||
+          "$1" == test_task_progress_reports_publish_persist_and_clear ]]; then
       pulseaudio -n --log-target=stderr --daemonize=yes --disable-shm=true --exit-idle-time=-1 \
         --load=module-native-protocol-unix --load=module-null-sink
       audio=true
@@ -97,8 +118,8 @@ for case in "${selected[@]}"; do
     fi
     timeout 5s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
       [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''
-    timeout --kill-after=5s 300s /tmp/playhouse-linux-ui-runner "$@"
-  ' playhouse-ui "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
+    timeout --kill-after=5s 420s "$0" "$@"
+  ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
     "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern"
   unset PLAYHOUSE_E2E_DEFAULTS_SUITE PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE
   passed=$((passed + 1))

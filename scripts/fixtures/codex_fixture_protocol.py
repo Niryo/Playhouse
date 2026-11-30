@@ -271,7 +271,13 @@ def answer_question(runtime, _session_state, message):
         _session_state.active = runtime.Path(str(runtime.sys.argv[0]) + ".outcome-active")
         _session_state.release = runtime.Path(str(runtime.sys.argv[0]) + ".outcome-release")
         _session_state.active.write_text("The answered fixture turn is waiting for its explicit outcome.\n", encoding="utf-8")
-        _session_state.deadline = runtime.time.monotonic() + 30
+        # The hold file may name how many seconds to wait for the release (30 when empty), for a
+        # suite whose steps during the held turn take longer.
+        try:
+            hold_seconds = float(runtime.Path(str(runtime.sys.argv[0]) + ".outcome-hold").read_text(encoding="utf-8").strip() or 30)
+        except (OSError, ValueError):
+            hold_seconds = 30
+        _session_state.deadline = runtime.time.monotonic() + hold_seconds
         while not _session_state.release.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
             runtime.time.sleep(0.02)

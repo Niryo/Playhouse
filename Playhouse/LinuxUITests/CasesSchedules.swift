@@ -31,6 +31,7 @@ extension LinuxUIFixture {
     // case-contract: test_plugin_main_sidebar_schedules_context_and_new_task | A plugin at the board's mainSidebar placement gets `props.schedules`: `tasks`, the scheduled tasks exactly as `schedule list` returns them (soonest first, each with its schedule's kind and paused state), and `needsLoginItemsApproval`; with no schedules the list is empty, and a conversation sidebar plugin gets no schedules. ui.newTask (with schedule "recurring", "once" or none) and ui.openLoginItems are host calls only the board answers: a conversation sidebar plugin is refused as unavailable, and any other schedule is invalid_argument. The board's Scheduled Tasks button and popover are the built-in scheduled-tasks popover plugin, which can't be rendered headlessly (invalid_argument). In the window, a mainSidebar page plugin lists the schedules and follows them live as one is paused, and its ui.newTask opens a new task with the schedule picker up; disabling the built-in Scheduled Tasks removes its sidebar button, and enabling it brings back the button, which opens the Scheduled Tasks popover.
 
     func test_plugin_main_sidebar_schedules_context_and_new_task() throws {
+        try launchApp()
         let plugin = dataDirectory.appendingPathComponent("plugins/schedules-probe", isDirectory: true)
         try FileManager.default.createDirectory(at: plugin, withIntermediateDirectories: true)
         let manifest = ["id": "schedules-probe", "name": "Schedules Probe", "icon": "calendar",
@@ -105,6 +106,7 @@ extension LinuxUIFixture {
 
     // case-contract: test_schedule_one_time_task_fires_when_due | A task whose conversation hasn't started is scheduled once (the composer's schedule hint, or schedule set --once); scheduling saves the prompt as the schedule's own payload without starting a turn, keeps the task in Backlog with a clock badge, and lists it in schedule list. A task with its own title keeps it, while an untitled task scheduled once (from the composer or schedule set) shows Generating title… and is then named from its prompt by the provider's title turn, as a first send would, without starting a conversation turn. Removing the schedule in the hint before Send turns the clock button off and returns Send to sending. A time in the past or a blank prompt is rejected with invalid_argument. A tick before the time does nothing; a tick 30 minutes after it, inside the one-hour grace period, sends the scheduled prompt to the provider, clears the schedule, and the task follows the ordinary board lifecycle. A second tick doesn't run it again. An existing conversation still shows scheduling, offers one-time messages only, preserves its lifecycle state, keeps the scheduled message in the composer as its unsent draft while Send returns to sending, and sends the due message, including edits made to that draft since it was scheduled, to that same task and conversation, preserving its Claude session or Codex thread identifier; once it is sent, the draft is cleared from storage and from the open composer. The app bundle carries the scheduler LaunchAgent (<bundle-id>.scheduler.plist running playhouse-cli schedule tick every 60 seconds), and a plain tick on the real clock fires a schedule that has come due.
     func test_schedule_one_time_task_fires_when_due() throws {
+        try launchApp()
         try cli(["settings", "set-parent", URL(fileURLWithPath: workspace).deletingLastPathComponent().path])
         let data = ProcessInfo.processInfo.environment
         guard let executable = data["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] else {
@@ -296,6 +298,7 @@ extension LinuxUIFixture {
 
     // case-contract: test_schedule_missed_beyond_grace_is_blocked | A scheduled run more than one hour late is not started. A one-time task lands in Blocked with a 'Missed scheduled run' message and its prompt kept as an unsent draft, and sending that draft starts it. A recurring schedule ticked a week late creates exactly one Blocked run task linked to its schedule, skips the older missed occurrences, and moves its next run into the future. A due run whose provider can't start lands in Blocked saying the scheduled run couldn't start, with its prompt kept as the draft.
     func test_schedule_missed_beyond_grace_is_blocked() throws {
+        try launchApp()
         try cli(["settings", "set-parent", URL(fileURLWithPath: workspace).deletingLastPathComponent().path])
         guard let executable = ProcessInfo.processInfo.environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] else {
             throw LinuxUITestFailure(message: "Missing Claude protocol fixture")
@@ -377,4 +380,12 @@ extension LinuxUIFixture {
         try attach("failed-scheduled-run")
         try attach("failed-scheduled-run-reason", elementID: "task-status-message-\(unavailable)")
     }
+}
+
+extension LinuxUIFixture {
+    static let casesSchedules: [String: LinuxUICase] = [
+        "test_plugin_main_sidebar_schedules_context_and_new_task": { try $0.test_plugin_main_sidebar_schedules_context_and_new_task() },
+        "test_schedule_one_time_task_fires_when_due": { try $0.test_schedule_one_time_task_fires_when_due() },
+        "test_schedule_missed_beyond_grace_is_blocked": { try $0.test_schedule_missed_beyond_grace_is_blocked() },
+    ]
 }

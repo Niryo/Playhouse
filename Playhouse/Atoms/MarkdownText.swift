@@ -247,18 +247,24 @@ package struct MarkdownProseLayout {
             PHNativeSelectableText.replaceResponseAnnotationMarkers(in: content, references: responseAnnotations)
             let contentRange = NSRange(location: text.length, length: content.length)
             let whole = NSRange(location: 0, length: content.length)
+            // Collected first and applied after: Linux Foundation traps when attributes change
+            // while it enumerates them.
+            var unfonted: [NSRange] = []
             content.enumerateAttribute(.font, in: whole) { value, range, _ in
-                if value == nil { content.addAttribute(.font, value: font, range: range) }
+                if value == nil { unfonted.append(range) }
             }
+            for range in unfonted { content.addAttribute(.font, value: font, range: range) }
             content.addAttribute(.paragraphStyle, value: paragraph, range: whole)
             let isQuote = if case .quote = block.kind { true } else { false }
             if isQuote {
                 content.addAttribute(MarkdownQuoteStyle.attribute, value: MarkdownQuoteStyle.barColor, range: whole)
             }
             let color = isQuote ? PHPlatformColor.secondaryLabelColor : textColor
+            var uncolored: [NSRange] = []
             content.enumerateAttribute(.foregroundColor, in: whole) { value, range, _ in
-                if value == nil { content.addAttribute(.foregroundColor, value: color, range: range) }
+                if value == nil { uncolored.append(range) }
             }
+            for range in uncolored { content.addAttribute(.foregroundColor, value: color, range: range) }
             text.append(content)
             placed.append(PlacedBlock(
                 block: block,

@@ -3,6 +3,7 @@ import Foundation
 extension LinuxUIFixture {
     // case-contract: test_plugin_stack_surface_composes_panel_and_choice_bar | The Plugin Catalog's Stack page draws a surface on a Stack in both axes, while its Stacks without surface props draw nothing: a column filled accent at 0.18 with an accent border and an 8-point radius keeps its children at its top leading corner, inside its padding, when its 220-point minWidth and 90-point minHeight are larger than they are; a capsule row filled #2E7D32 with a dashed border lays its icon and text out side by side on that green; and a border-only Stack with align unset (a Stack's default, center) and fillWidth stretches across the page, draws its border and no fill with rounded corners, and keeps its text centered both ways in its 60-point minHeight. The Panel page shows each Panel beside the Stack it is shorthand for (a column Stack with group, fill primary at 0.05, radius 8 and padding 12 unless set), and each pair is the same size, including a Panel with no padding prop beside a Stack padded 12, including the accent Log in Panel and the single decorated row Stack that replaces its nested row. `plugin render` reports the surface props on those nodes with no errors and none on the plain Stacks, and a mistyped surface prop on a Stack (fill, fillOpacity, cornerRadius, capsule, strokeWidth, dash or shadow) or an unknown one (axis on a Panel) is reported in errors with exit 1, naming the prop and what is wrong. The ChoiceBar page also composes the bar from atoms, a decorated row Stack of Buttons each marked selected (the Button's selected prop) around a decorated Stack with a Text: it is the same size as the ChoiceBar atom beside it, its Overview button carries the selected trait, and clicking Wasters runs its onPress, which moves the selected trait to it (Composed: wasters) while the ChoiceBar atom stays on Overview; a mistyped selected on a Button is reported with its path.
     func test_plugin_stack_surface_composes_panel_and_choice_bar() throws {
+        try launchApp()
         try click(waitFor("plugins-menu"))
         try click(waitFor("open-plugin-catalog"))
         try openCatalogPage("Stack")
@@ -118,13 +119,8 @@ extension LinuxUIFixture {
     }
 }
 
-extension AccessibleElement {
-    var left: Int { bounds[0] }
-    var top: Int { bounds[1] }
-    var width: Int { bounds[2] }
-    var height: Int { bounds[3] }
-    var right: Int { left + width }
-    var bottom: Int { top + height }
-    var midX: Int { left + width / 2 }
-    var midY: Int { top + height / 2 }
+extension LinuxUIFixture {
+    static let casesCatalog: [String: LinuxUICase] = [
+        "test_plugin_stack_surface_composes_panel_and_choice_bar": { try $0.test_plugin_stack_surface_composes_panel_and_choice_bar() },
+    ]
 }

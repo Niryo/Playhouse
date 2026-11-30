@@ -43,6 +43,7 @@ package struct AtomTextField: PHView {
         #if os(Linux)
         focusedField
             .onSubmit { onSubmit?() }
+            .phTextFieldKeys(onArrow: onArrow, onEscape: onEscape)
             .onChange(of: props.text) {
                 if props.text != text { text = props.text }
             }

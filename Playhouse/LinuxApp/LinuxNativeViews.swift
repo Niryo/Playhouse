@@ -187,27 +187,93 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
 private final class RichLabelCoordinator {
     var text: PHNativeSelectableText?
     var markup = ""
+    /// Whether the label last reported a selection, so a click that clears it reports that once.
+    private var hasReportedSelection = false
+    private var reportedRange: (Int32, Int32)?
 
+    /// GtkLabel claims the pointer for its own selection gesture (so a click gesture beside it is
+    /// cancelled) and has no selection-changed signal, so a capture-phase controller sees each
+    /// button and key release and the selection is read once the label has handled it: a
+    /// selection dragged out with the pointer or made with the keyboard (Ctrl-A, Shift-arrows)
+    /// is reported, as macOS's text view reports every selection change.
     func attach(_ widget: Gtk.Widget) {
-        let click = Gtk.GestureClick()
-        gtk_event_controller_set_propagation_phase(click.opaquePointer, GTK_PHASE_BUBBLE)
-        click.released = { [weak self, weak widget] _, _, _, _ in
-            guard let self, let widget else { return }
-            self.reportSelection(widget)
+        self.widget = widget
+        guard let legacy = gtk_event_controller_legacy_new() else { return }
+        gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE)
+        let handler: @convention(c) (UnsafeMutableRawPointer?, OpaquePointer?, UnsafeMutableRawPointer?) -> gboolean = { _, event, context in
+            let type = gdk_event_get_event_type(event)
+            guard let context, type == GDK_BUTTON_RELEASE || type == GDK_KEY_RELEASE else { return 0 }
+            let coordinator = Unmanaged<RichLabelCoordinator>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { coordinator.scheduleReport(clearing: type == GDK_BUTTON_RELEASE) }
+            return 0
         }
-        widget.addEventController(click)
+        _ = g_signal_connect_data(UnsafeMutableRawPointer(legacy), "event", unsafeBitCast(handler, to: GCallback.self),
+                                  Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
+        gtk_widget_add_controller(widget.widgetPointer, legacy)
     }
 
-    private func reportSelection(_ widget: Gtk.Widget) {
+    private weak var widget: Gtk.Widget?
+
+    private func scheduleReport(clearing: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, let widget = self.widget else { return }
+            self.reportSelection(widget, clearing: clearing)
+        }
+    }
+
+    private func reportSelection(_ widget: Gtk.Widget, clearing: Bool) {
         guard let text else { return }
+        let label = OpaquePointer(widget.widgetPointer)
         var start: Int32 = 0
         var end: Int32 = 0
-        guard gtk_label_get_selection_bounds(OpaquePointer(widget.widgetPointer), &start, &end) != 0, end > start else { return }
+        guard gtk_label_get_selection_bounds(label, &start, &end) != 0, end > start else {
+            if clearing && hasReportedSelection {
+                hasReportedSelection = false
+                reportedRange = nil
+                text.onSelection(NSRange(location: 0, length: 0), "", .zero)
+            }
+            return
+        }
+        // The same selection reported again (a click releasing over it) keeps its open bubble.
+        if let reported = reportedRange, reported == (start, end) { return }
+        reportedRange = (start, end)
         let shown = text.formattedText?.string ?? text.text
         let location = LinuxTextOffsets.utf16Offset(Int(start), in: shown)
         let range = NSRange(location: location, length: LinuxTextOffsets.utf16Offset(Int(end), in: shown) - location)
         let selected = (shown as NSString).substring(with: range)
-        text.onSelection(range, selected, .zero)
+        hasReportedSelection = true
+        text.onSelection(range, selected, Self.selectionBounds(label, start: start, end: end))
+    }
+
+    /// The selected lines' rectangle in the label's own coordinates, as macOS reports the
+    /// selection's rect in its text view: from the start's line to the end's, the full layout
+    /// width when the selection spans lines.
+    private static func selectionBounds(_ label: OpaquePointer?, start: Int32, end: Int32) -> CGRect {
+        guard let layout = gtk_label_get_layout(label), let characters = gtk_label_get_text(label) else { return .zero }
+        var offsetX: Int32 = 0
+        var offsetY: Int32 = 0
+        gtk_label_get_layout_offsets(label, &offsetX, &offsetY)
+        func byteIndex(_ offset: Int32) -> Int32 {
+            Int32(UnsafeRawPointer(g_utf8_offset_to_pointer(characters, glong(offset))) - UnsafeRawPointer(characters))
+        }
+        var first = PangoRectangle()
+        var last = PangoRectangle()
+        pango_layout_index_to_pos(layout, byteIndex(start), &first)
+        // The end's own position starts the next character; the last selected character ends the selection.
+        pango_layout_index_to_pos(layout, byteIndex(end - 1), &last)
+        let scale = Double(PANGO_SCALE)
+        let top = Double(min(first.y, last.y)) / scale
+        let bottom = Double(max(first.y + first.height, last.y + last.height)) / scale
+        var minX = Double(min(first.x, last.x)) / scale
+        var maxX = Double(max(first.x, last.x + last.width)) / scale
+        if last.y != first.y {
+            var ink = PangoRectangle()
+            var logical = PangoRectangle()
+            pango_layout_get_extents(layout, &ink, &logical)
+            minX = Double(logical.x) / scale
+            maxX = Double(logical.x + logical.width) / scale
+        }
+        return CGRect(x: Double(offsetX) + minX, y: Double(offsetY) + top, width: max(1, maxX - minX), height: max(1, bottom - top))
     }
 }
 

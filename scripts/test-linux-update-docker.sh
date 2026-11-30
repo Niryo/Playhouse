@@ -21,11 +21,12 @@ mkdir -p -- "$2"
 artifacts="$(cd "$2" && pwd)"
 image="${PLAYHOUSE_LINUX_IMAGE:-playhouse-linux-dev}"
 if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
-  docker build --platform linux/arm64 -t "$image" "$root/scripts/linux"
+  source "$root/scripts/linux/docker-cleanup.sh"
+  playhouse_docker_build "$image" "$root/scripts/linux" --platform linux/arm64
 fi
-container="$(docker create --init --platform linux/arm64 \
+container="$(docker create --init --label com.playhouse=1 --platform linux/arm64 \
   -v "$root/scripts:/src/scripts:ro" "$image" bash /src/scripts/linux/test-update-in-container.sh "$test_case")"
-trap 'docker rm -f "$container" >/dev/null' EXIT
+trap 'docker rm -f -v "$container" >/dev/null' EXIT
 docker cp "$fixture" "$container:/fixtures"
 result=0
 docker start --attach "$container" || result=$?

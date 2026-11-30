@@ -8,7 +8,8 @@ package struct AtomIcon: PHView {
 
     package var body: some PHView {
         #if os(Linux)
-        if let asset = props.asset, let image = PHGtkAssetIcon(asset: asset, width: common.width, height: common.height) {
+        if let asset = props.asset, let image = PHGtkAssetIcon(asset: asset, width: common.width ?? props.size, height: common.height ?? props.size,
+                                                                original: props.original == true, color: props.color) {
             image.atomCommon(common, atom: .icon)
         } else {
             PHGtkSymbol(name: props.name.map(PHIcon.init(named:)) ?? .questionmark, size: props.size, color: props.color)

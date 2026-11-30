@@ -16,7 +16,8 @@ fi
 
 image="${PLAYHOUSE_LINUX_IMAGE:-playhouse-linux-dev}"
 if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
-  docker build --platform linux/arm64 -t "$image" "$repository/scripts/linux"
+  source "$repository/scripts/linux/docker-cleanup.sh"
+  playhouse_docker_build "$image" "$repository/scripts/linux" --platform linux/arm64
 fi
 scratch=/tmp/playhouse-swift-build
 cache=()
@@ -24,10 +25,10 @@ if [[ -n "${PLAYHOUSE_LINUX_PACKAGE_CACHE:-}" ]]; then
   cache=(-v "$PLAYHOUSE_LINUX_PACKAGE_CACHE:/build")
   scratch=/build
 fi
-container="$(docker create --init --platform linux/arm64 \
+container="$(docker create --init --label com.playhouse=1 --platform linux/arm64 \
   -v "$repository/Playhouse:/src/Playhouse:ro" -v "$repository/Vendor:/src/Vendor:ro" \
   -v "$repository/scripts:/src/scripts:ro" -v "$repository/LICENSE:/src/LICENSE:ro" \
   ${cache[@]+"${cache[@]}"} "$image" bash /src/scripts/linux/build-update-fixtures-in-container.sh "$scratch")"
-trap 'docker rm -f "$container" >/dev/null' EXIT
+trap 'docker rm -f -v "$container" >/dev/null' EXIT
 docker start --attach "$container"
 docker cp "$container:/fixtures/." "$output/"

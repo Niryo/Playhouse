@@ -107,11 +107,129 @@ extension SwiftCrossUI.View {
         }(), content: content)
     }
 
-    public func interactiveDismissDisabled(_ disabled: Bool = true) -> some SwiftCrossUI.View { self }
+    // `interactiveDismissDisabled` is SwiftCrossUI's own: it keeps Escape from dismissing a sheet.
 
     /// Runs `action` when the app's window becomes active again.
     public func phOnAppActivation(perform action: @escaping @MainActor () -> Void) -> some SwiftCrossUI.View {
-        self
+        PHAppActivationObserver(content: self, action: action)
+    }
+}
+
+/// Runs its action, as macOS's `didBecomeActiveNotification` does, whenever the app goes from
+/// having no active window to having one, for as long as the view is on screen.
+private struct PHAppActivationObserver<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
+    let content: Content
+    let action: @MainActor () -> Void
+    @State private var registration = PHAppActivationRegistration()
+
+    var body: some SwiftCrossUI.View {
+        registration.action = action
+        return content
+            .onAppear { PHAppActivationCenter.shared.add(registration) }
+            .onDisappear { PHAppActivationCenter.shared.remove(registration) }
+    }
+}
+
+@MainActor
+private final class PHAppActivationRegistration {
+    var action: (@MainActor () -> Void)?
+}
+
+/// Watches every GTK toplevel window's `is-active` and tells the registered views when the app
+/// as a whole becomes active again (no window of it was active, now one is).
+@MainActor
+private final class PHAppActivationCenter {
+    static let shared = PHAppActivationCenter()
+    private var registrations: [ObjectIdentifier: PHAppActivationRegistration] = [:]
+    private var watching = false
+    private var appIsActive = false
+    private var everActive = false
+    private var inactiveSince: TimeInterval?
+    /// When one of the app's windows last appeared or went away (an alert or sheet opening or
+    /// closing). The window manager moves focus to or from such a window through a moment with
+    /// no window focused, which on macOS (a sheet inside the same window) never deactivates the app.
+    private var ownWindowChangedAt: TimeInterval?
+
+    func add(_ registration: PHAppActivationRegistration) {
+        registrations[ObjectIdentifier(registration)] = registration
+        watch()
+    }
+
+    func remove(_ registration: PHAppActivationRegistration) {
+        registrations[ObjectIdentifier(registration)] = nil
+    }
+
+    private func watch() {
+        guard !watching, let toplevels = gtk_window_get_toplevels() else { return }
+        watching = true
+        appIsActive = Self.anyWindowIsActive()
+        everActive = appIsActive
+        _ = playhouse_connect_simple(UnsafeMutableRawPointer(toplevels), "items-changed", nil) { _ in
+            MainActor.assumeIsolated {
+                PHAppActivationCenter.shared.ownWindowChanged()
+                PHAppActivationCenter.shared.connectWindows()
+            }
+        }
+        connectWindows()
+    }
+
+    private func connectWindows() {
+        guard let toplevels = gtk_window_get_toplevels() else { return }
+        for index in 0..<g_list_model_get_n_items(toplevels) {
+            guard let window = g_list_model_get_item(toplevels, index) else { continue }
+            defer { g_object_unref(window) }
+            guard g_object_get_data(UnsafeMutablePointer(OpaquePointer(window)), "playhouse-app-activation") == nil else { continue }
+            g_object_set_data(UnsafeMutablePointer(OpaquePointer(window)), "playhouse-app-activation", UnsafeMutableRawPointer(bitPattern: 1))
+            _ = playhouse_connect_simple(window, "notify::is-active", nil) { _ in
+                MainActor.assumeIsolated { PHAppActivationCenter.shared.windowActivationChanged() }
+            }
+            // A dialog (transient for another window) showing or hiding; the main window mapping
+            // again after it was minimized is the user coming back, so it doesn't count.
+            for signal in ["map", "unmap"] {
+                _ = playhouse_connect_simple(window, signal, window) { window in
+                    MainActor.assumeIsolated {
+                        guard let window, gtk_window_get_transient_for(UnsafeMutablePointer(OpaquePointer(window))) != nil else { return }
+                        PHAppActivationCenter.shared.ownWindowChanged()
+                    }
+                }
+            }
+        }
+    }
+
+    private func ownWindowChanged() {
+        ownWindowChangedAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// The app becomes active as soon as one of its windows does. Focus moving between two of
+    /// the app's own windows deactivates one just before it activates the other, so a gap with no
+    /// active window shorter than a moment doesn't count as the app having been left, nor does a
+    /// gap around one of its windows opening or closing (an alert, a sheet), however long the
+    /// window manager takes to hand focus over. (This reads times rather than waiting, as nothing
+    /// wakes the idle GTK loop to resume a sleeping task.)
+    private func windowActivationChanged() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if Self.anyWindowIsActive() {
+            let ownWindowMoved = ownWindowChangedAt.map { now - $0 < 1 } == true
+            let returned = !everActive
+                || ((!appIsActive || inactiveSince.map { now - $0 >= 0.05 } == true) && !ownWindowMoved)
+            everActive = true
+            appIsActive = true
+            inactiveSince = nil
+            guard returned else { return }
+            for registration in Array(registrations.values) { registration.action?() }
+        } else if inactiveSince == nil {
+            inactiveSince = now
+        }
+    }
+
+    private static func anyWindowIsActive() -> Bool {
+        guard let toplevels = gtk_window_get_toplevels() else { return false }
+        for index in 0..<g_list_model_get_n_items(toplevels) {
+            guard let window = g_list_model_get_item(toplevels, index) else { continue }
+            defer { g_object_unref(window) }
+            if gtk_window_is_active(UnsafeMutablePointer(OpaquePointer(window))) != 0 { return true }
+        }
+        return false
     }
 }
 
@@ -125,8 +243,13 @@ private struct PHAlertDialog<Actions: SwiftCrossUI.View, Message: SwiftCrossUI.V
     let actions: () -> Actions
     let message: () -> Message
 
+    @State private var closer = PHAlertCloser()
+
     var body: some SwiftCrossUI.View {
-        SwiftCrossUI.VStack(alignment: .leading, spacing: 12) {
+        let isPresented = isPresented
+        closer.close = { isPresented.wrappedValue = false }
+        let closer = closer
+        return SwiftCrossUI.VStack(alignment: .leading, spacing: 12) {
             SwiftCrossUI.Text(title).font(.system(size: 15, weight: .bold))
                 .accessibilityIdentifier("alert-title")
             SwiftCrossUI.VStack(alignment: .leading, spacing: 4) { message() }
@@ -146,6 +269,11 @@ private struct PHAlertDialog<Actions: SwiftCrossUI.View, Message: SwiftCrossUI.V
                 }
                 row.addEventController(gesture)
             }
+            // A button claims its click, so the row's gesture above never sees a release over
+            // one; every action button closes the alert as SwiftUI's do, through its "clicked".
+            .inspect([.onCreate, .afterUpdate]) { row in
+                closer.relayClicks(of: row.widgetPointer)
+            }
         }
         .padding(20)
         .frame(minWidth: 320)
@@ -154,12 +282,95 @@ private struct PHAlertDialog<Actions: SwiftCrossUI.View, Message: SwiftCrossUI.V
     }
 }
 
+/// Closes an alert when any of its action buttons is clicked.
+@MainActor
+private final class PHAlertCloser {
+    var close: () -> Void = {}
+
+    func relayClicks(of widget: UnsafeMutablePointer<GtkWidget>) {
+        if g_type_check_instance_is_a(UnsafeMutablePointer<GTypeInstance>(OpaquePointer(widget)), gtk_button_get_type()) != 0,
+           g_object_get_data(UnsafeMutablePointer(OpaquePointer(widget)), "playhouse-alert-close") == nil {
+            g_object_set_data(UnsafeMutablePointer(OpaquePointer(widget)), "playhouse-alert-close", UnsafeMutableRawPointer(bitPattern: 1))
+            // The closer is the dialog's state and outlives its buttons.
+            _ = playhouse_connect_simple(UnsafeMutableRawPointer(widget), "clicked", Unmanaged.passUnretained(self).toOpaque()) { context in
+                let closer = Unmanaged<PHAlertCloser>.fromOpaque(context!).takeUnretainedValue()
+                MainActor.assumeIsolated {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(10))
+                        closer.close()
+                    }
+                }
+            }
+        }
+        var child = gtk_widget_get_first_child(widget)
+        while let current = child {
+            relayClicks(of: current)
+            child = gtk_widget_get_next_sibling(current)
+        }
+    }
+}
+
 /// SwiftUI's geometry proxy: the size it read, and that size as a frame in any coordinate space.
 public struct PHGeometryProxy {
     public let size: CGSize
+    /// Reads where the reader's top leading corner sits in its innermost scroll view's visible
+    /// area, when GTK has placed it there. Read only for a `.scrollView` frame, so readers that
+    /// never ask (most) never wait for GTK to place them.
+    let scrollOrigin: (@MainActor () -> CGPoint?)?
 
+    public init(size: CGSize) {
+        self.size = size
+        scrollOrigin = nil
+    }
+
+    init(size: CGSize, scrollOrigin: @escaping @MainActor () -> CGPoint?) {
+        self.size = size
+        self.scrollOrigin = scrollOrigin
+    }
+
+    /// The reader's frame: in `.scrollView`, offset by where it sits in the scroll view's visible
+    /// area (the transcript pins its selection actions inside the visible top with it); in any
+    /// other space, at the origin.
     public func frame(in space: PHCoordinateSpace) -> CGRect {
-        CGRect(origin: .zero, size: size)
+        // Views read their geometry while laying out, on the main actor.
+        if case .scrollView = space, let scrollOrigin, let origin = MainActor.assumeIsolated({ scrollOrigin() }) {
+            return CGRect(origin: origin, size: size)
+        }
+        return CGRect(origin: .zero, size: size)
+    }
+}
+
+/// The widget a geometry reader got, read for its place in the scroll view around it. A reader
+/// GTK hasn't placed yet is asked again shortly, a few times, by bumping `retry`.
+@MainActor
+final class PHGeometryPlacement {
+    weak var widget: Gtk.Widget?
+    var retry: (() -> Void)?
+    private var retries = 0
+    private var retryScheduled = false
+
+    func scrollOrigin() -> CGPoint? {
+        var x = 0.0
+        var y = 0.0
+        let placed = widget.map { playhouse_scroll_origin($0.widgetPointer, &x, &y) } ?? -1
+        switch placed {
+        case 1:
+            retries = 0
+            return CGPoint(x: x, y: y)
+        case 0:
+            return nil
+        default:
+            if retries < 5, !retryScheduled {
+                retries += 1
+                retryScheduled = true
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(30))
+                    self?.retryScheduled = false
+                    self?.retry?()
+                }
+            }
+            return nil
+        }
     }
 }
 
@@ -171,14 +382,29 @@ public enum PHCoordinateSpace: Sendable {
 /// SwiftUI's geometry reader, handing its content a `PHGeometryProxy`.
 public struct PHGeometryReader<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     private let content: (PHGeometryProxy) -> Content
+    @State private var placement = PHGeometryPlacement()
+    @State private var generation = 0
 
     public init(@SwiftCrossUI.ViewBuilder content: @escaping (PHGeometryProxy) -> Content) {
         self.content = content
     }
 
     public var body: some SwiftCrossUI.View {
-        SwiftCrossUI.GeometryReader { proxy in
-            content(PHGeometryProxy(size: CGSize(width: proxy.size.width, height: proxy.size.height)))
+        let placement = placement
+        let content = content
+        let generationBinding = $generation
+        placement.retry = { generationBinding.wrappedValue += 1 }
+        _ = generation
+        return inspectedNode(SwiftCrossUI.GeometryReader { proxy in
+            // SwiftUI lays a geometry reader's views over one another from its top leading
+            // corner; SwiftCrossUI stacks several vertically, which pushed the transcript's
+            // selection actions down by the height of the selection anchor drawn before them.
+            SwiftCrossUI.ZStack(alignment: .topLeading) {
+                content(PHGeometryProxy(size: CGSize(width: proxy.size.width, height: proxy.size.height),
+                                        scrollOrigin: { placement.scrollOrigin() }))
+            }
+        }) { widget in
+            placement.widget = widget
         }
     }
 }

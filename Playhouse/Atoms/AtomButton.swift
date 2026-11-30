@@ -11,10 +11,12 @@ package struct AtomButton<Content: PHView>: PHView {
     @PHViewBuilder
     package var body: some PHView {
         #if os(Linux)
+        // As on macOS, a minimum size frames the label inside the button, so the button itself
+        // (its click target and accessible frame) is at least that large.
         PHGtkButton(props: props, common: common, action: action) {
-            content()
+            linuxLabel
         }
-        .atomCommon(common, atom: .button, accessibility: false)
+        .atomCommon(outsideButton, atom: .button, accessibility: false)
         #else
         if props.style == "menuItem", let title = props.title {
             PHButton(title, role: role, action: action)
@@ -27,6 +29,37 @@ package struct AtomButton<Content: PHView>: PHView {
         }
         #endif
     }
+
+    #if os(Linux)
+    /// As on macOS, the size props frame the label inside the button, so the button itself (its
+    /// click target and accessible frame) has that size; an unsized button's label sits in its
+    /// hover capsule, `emphasis` points of padding, while a sized one's slot is the target and
+    /// its capsule.
+    private var linuxLabel: PHAnyView {
+        var label = PHAnyView(content())
+        if common.width != nil || common.height != nil {
+            label = PHAnyView(label.frame(width: common.width, height: common.height, alignment: PHAlignment(atomName: common.frameAlign) ?? .center))
+        }
+        if common.minWidth != nil || common.minHeight != nil {
+            label = PHAnyView(label.frame(minWidth: common.minWidth, minHeight: common.minHeight))
+        }
+        if let emphasis = props.emphasis {
+            // A sized button's capsule tints its own slot; GTK can't let it spill past the button.
+            let padding = common.width == nil && common.height == nil ? CGFloat(emphasis) : 0
+            label = PHAnyView(label.actionButtonHoverEmphasis(padding: padding))
+        }
+        return label
+    }
+
+    private var outsideButton: AtomCommon {
+        var outer = common
+        outer.width = nil
+        outer.height = nil
+        outer.minWidth = nil
+        outer.minHeight = nil
+        return outer
+    }
+    #endif
 
     #if !os(Linux)
     private var ordinaryButton: some PHView {

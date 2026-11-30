@@ -31,7 +31,8 @@ fi
 
 if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
   printf 'Building %s from scripts/linux/Dockerfile\n' "${image}" >&2
-  docker build -t "${image}" "${repository_root}/scripts/linux"
+  source "${repository_root}/scripts/linux/docker-cleanup.sh"
+  playhouse_docker_build "${image}" "${repository_root}/scripts/linux"
 fi
 
 scratch=/tmp/playhouse-build
@@ -43,6 +44,7 @@ fi
 
 docker_arguments=(
   --init
+  --label com.playhouse=1
   -v "${repository_root}/Playhouse:/src/Playhouse:ro"
   -v "${repository_root}/Vendor:/src/Vendor:ro"
   -v "${repository_root}/scripts:/src/scripts:ro"
@@ -58,7 +60,7 @@ fi
 # Copy evidence through Docker, so the output can be anywhere on the Mac
 # even when the Docker daemon runs in a VM that cannot mount that path.
 container="$(docker create "${docker_arguments[@]}")"
-trap 'docker rm -f "$container" >/dev/null' EXIT
+trap 'docker rm -f -v "$container" >/dev/null' EXIT
 result=0
 docker start --attach "$container" || result=$?
 if ! docker cp "$container:$container_artifacts/." "$artifact_output" && (( result == 0 )); then

@@ -72,7 +72,8 @@ package struct AtomLink<Content: PHView>: PHView {
 
     package var body: some PHView {
         if let url = URL(string: props.url) {
-            AtomButton(props: ButtonProps(style: "link"), common: common, action: { Platform.services.open(url) }, content: content)
+            // As on macOS, `emphasis` gives the link the hover capsule an action button has.
+            AtomButton(props: ButtonProps(style: "link", emphasis: props.emphasis), common: common, action: { Platform.services.open(url) }, content: content)
         } else {
             content().atomCommon(common, atom: .link)
         }
@@ -109,7 +110,8 @@ package struct AtomPillPicker: PHView {
                     props: ButtonProps(style: "plain"),
                     common: AtomCommon(
                         testID: common.testID, label: common.label ?? shownOption?.label ?? shown, value: shown,
-                        help: (common.help ?? "{help}").replacingOccurrences(of: "{help}", with: shownOption?.help ?? "")
+                        help: (common.help ?? "{help}").replacingOccurrences(of: "{help}", with: shownOption?.help ?? ""),
+                        minHeight: 30
                     ),
                     action: { isExpanded = true }
                 ) {
@@ -122,7 +124,7 @@ package struct AtomPillPicker: PHView {
             }
         }
         .padding(.horizontal, 1)
-        .background(PHCapsule().fill(PHColor.atom("primary").opacity(0.07)))
+        .background(PHCapsule().fill(PHColor.atom("primary").opacity(0.07)).frame(height: 19))
         .fixedSize()
         .onChange(of: props.selected) { _, stored in
             if stored == chosen { chosen = nil }
@@ -138,7 +140,8 @@ package struct AtomPillPicker: PHView {
         let isSelected = option.value == shown
         return AtomButton(
             props: ButtonProps(style: "plain", selected: isSelected),
-            common: AtomCommon(testID: option.testID, label: option.label, value: isSelected ? "selected" : "", help: option.help ?? option.label),
+            // As on macOS, the 17-point capsule sits in a 30-point tall hit target.
+            common: AtomCommon(testID: option.testID, label: option.label, value: isSelected ? "selected" : "", help: option.help ?? option.label, minHeight: 30),
             action: {
                 if !isSelected {
                     chosen = option.value

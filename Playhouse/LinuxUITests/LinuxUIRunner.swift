@@ -11,21 +11,82 @@ struct AccessibleElement: Decodable, Equatable {
     /// The atom's accessibility value (macOS's AXValue).
     let value: String?
     let help: String?
+    /// A text field's placeholder (macOS `placeholderValue`).
+    let placeholder: String?
     let text: String?
     let bounds: [Int]
     let enabled: Bool
     let selected: Bool
     let checked: Bool?
+
+    /// The text a reader sees: the label's text when it has one, otherwise its accessible name.
+    var label: String { text ?? name }
+    var left: Int { bounds[0] }
+    var top: Int { bounds[1] }
+    var width: Int { bounds[2] }
+    var height: Int { bounds[3] }
+    var right: Int { left + width }
+    var bottom: Int { top + height }
+    var midX: Int { left + width / 2 }
+    var midY: Int { top + height / 2 }
 }
 
+/// The committed Git fixtures `prepare-e2e-fixture.py` writes for each case, under the same
+/// names as the macOS suite's `WorkspaceFixture`.
+struct LinuxWorkspaceFixture {
+    static let ownerMarker = ".playhouse-bridge-fixture"
+    static let ownerContents = "Playhouse bridge tests own this deterministic fixture (v1).\n"
+
+    let root: URL
+    var parent: URL { root.appendingPathComponent("suggested-parent", isDirectory: true) }
+    var primary: URL { parent.appendingPathComponent("primary", isDirectory: true) }
+    var secondary: URL { parent.appendingPathComponent("group/secondary", isDirectory: true) }
+    var alternateParent: URL { parent.appendingPathComponent("alternate-parent", isDirectory: true) }
+    var alternate: URL { parent.appendingPathComponent("alternate-parent/alternate", isDirectory: true) }
+    var custom: URL { parent.appendingPathComponent("custom-folder", isDirectory: true) }
+    var changes: URL { parent.appendingPathComponent("changes", isDirectory: true) }
+    var missing: URL { parent.appendingPathComponent("missing-folder", isDirectory: true) }
+    var emptyGitRepository: URL { root.appendingPathComponent("empty-git-repo", isDirectory: true) }
+    var nested: URL { parent.appendingPathComponent("primary/nested", isDirectory: true) }
+    var linkedOutside: URL { parent.appendingPathComponent("linked-outside", isDirectory: true) }
+    var existingWorktree: URL { root.appendingPathComponent("existing-worktree", isDirectory: true) }
+
+    init(primary: String) throws {
+        root = URL(fileURLWithPath: primary).deletingLastPathComponent().deletingLastPathComponent()
+        let marker = root.appendingPathComponent(Self.ownerMarker)
+        guard (try? String(contentsOf: marker, encoding: .utf8)) == Self.ownerContents else {
+            throw LinuxUITestFailure(message: "The deterministic Git fixtures at \(root.path) are missing or not owned by Playhouse")
+        }
+    }
+}
+
+typealias LinuxUICase = (LinuxUIFixture) throws -> Void
+
 final class LinuxUIFixture {
+    static let fixtureTaskPrompt = "Fixture task description."
+
     private(set) var app = Process()
     private let appPath: String
     let cliPath: String
     let scripts: String
     let workspace: String
+    let fixture: LinuxWorkspaceFixture
     let dataDirectory: URL
     let artifacts: URL
+    let preferencesSuiteName: String
+
+    /// The provider executables the app, its daemon and every CLI call use, as in the macOS
+    /// suite: each case starts on the plain Codex fixture and no Claude or OpenCode, and a case
+    /// that needs another fixture sets it before `launchApp`.
+    var codexFixtureExecutable: String?
+    var claudeFixtureExecutable: String?
+    var openCodeFixtureExecutable: String?
+    var codexFixtureStateDirectory: URL?
+    /// A case about the Suggestions folder prompt keeps the launch without a parent folder.
+    var keepsSuggestionsFolderPrompt = false
+    var launchWindowTitle: String?
+    private var launchDefaultParent: String?
+    private var launchOverrides: [String: String] = [:]
 
     init(appPath: String, cliPath: String, scripts: String, workspace: String, artifacts: URL) throws {
         self.appPath = appPath
@@ -33,15 +94,82 @@ final class LinuxUIFixture {
         self.scripts = scripts
         self.workspace = workspace
         self.artifacts = artifacts
-        guard let data = ProcessInfo.processInfo.environment["PLAYHOUSE_DATA_DIRECTORY"] else {
+        fixture = try LinuxWorkspaceFixture(primary: workspace)
+        let environment = ProcessInfo.processInfo.environment
+        guard let data = environment["PLAYHOUSE_DATA_DIRECTORY"] else {
             throw LinuxUITestFailure(message: "Missing isolated PLAYHOUSE_DATA_DIRECTORY")
         }
         dataDirectory = URL(fileURLWithPath: data, isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        preferencesSuiteName = environment["PLAYHOUSE_E2E_DEFAULTS_SUITE"] ?? dataDirectory.appendingPathComponent("preferences").path
+        codexFixtureExecutable = environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] ??
+            fixture.root.appendingPathComponent("codex-fixture-ui").path
+        claudeFixtureExecutable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
         try FileManager.default.createDirectory(at: artifacts, withIntermediateDirectories: true)
-        try launchApp()
     }
 
-    private func launchApp() throws {
+    // MARK: - Environment
+
+    var providerExecutableEnvironment: [String: String] {
+        [
+            "PLAYHOUSE_E2E_CODEX_EXECUTABLE": codexFixtureExecutable ?? "none",
+            "PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": claudeFixtureExecutable ?? "none",
+            "PLAYHOUSE_E2E_OPENCODE_EXECUTABLE": openCodeFixtureExecutable ?? "none",
+        ]
+    }
+
+    /// The environment every process a case starts shares: its isolated data, preferences,
+    /// Codex home, provider fixtures and a `gh` that knows no pull requests.
+    func baseEnvironment(_ overrides: [String: String] = [:]) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        environment["PLAYHOUSE_DATA_DIRECTORY"] = dataDirectory.path
+        environment["PLAYHOUSE_MUTE_SOUNDS"] = "1"
+        environment["CODEX_HOME"] = dataDirectory.appendingPathComponent("codex-home").path
+        environment["PLAYHOUSE_E2E_DEFAULTS_SUITE"] = preferencesSuiteName
+        environment.merge(providerExecutableEnvironment) { _, new in new }
+        if let codexFixtureStateDirectory {
+            environment["PLAYHOUSE_E2E_FIXTURE_STATE_DIRECTORY"] = codexFixtureStateDirectory.path
+        }
+        environment.merge(overrides) { _, new in new }
+        addDefaultGitHubFixture(to: &environment)
+        return environment
+    }
+
+    func addDefaultGitHubFixture(to environment: inout [String: String]) {
+        let ghDirectory = fixture.root.appendingPathComponent("gh-fixture", isDirectory: true).path
+        let path = environment["PATH"] ?? "/usr/bin:/bin"
+        if !path.split(separator: ":").contains(Substring(ghDirectory)) {
+            environment["PATH"] = "\(ghDirectory):\(path)"
+        }
+        guard environment["PLAYHOUSE_E2E_GH_STATE_PATH"] == nil else { return }
+        let directory = dataDirectory.appendingPathComponent("gh-default", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let state = directory.appendingPathComponent("state")
+        if !FileManager.default.fileExists(atPath: state.path) {
+            FileManager.default.createFile(atPath: state.path, contents: Data())
+        }
+        environment["PLAYHOUSE_E2E_GH_STATE_PATH"] = state.path
+        environment["PLAYHOUSE_E2E_GH_CALL_LOG"] = directory.appendingPathComponent("calls").path
+        environment["PLAYHOUSE_E2E_GH_CREATE_LOG"] = directory.appendingPathComponent("create-calls").path
+        environment["PLAYHOUSE_E2E_GH_DETECT_LOG"] = directory.appendingPathComponent("detect-calls").path
+    }
+
+    // MARK: - App lifecycle
+
+    /// Launches the GTK app, as the macOS suite's `launchApp` does: a case launched without a
+    /// folder starts with the fixture's parent, so the Suggestions folder prompt stays closed,
+    /// and clears it again once the board shows.
+    func launchApp(defaultParent: String? = nil, environmentOverrides: [String: String] = [:]) throws {
+        launchDefaultParent = defaultParent
+        launchOverrides = environmentOverrides
+        try startApp()
+        _ = try waitFor("board-title", timeout: .seconds(30))
+        if defaultParent == nil && !keepsSuggestionsFolderPrompt {
+            try cli(["settings", "clear-parent"])
+        }
+    }
+
+    private func startApp() throws {
         let log = artifacts.appendingPathComponent("app.log")
         guard FileManager.default.fileExists(atPath: log.path) ||
                 FileManager.default.createFile(atPath: log.path, contents: nil) else {
@@ -50,11 +178,33 @@ final class LinuxUIFixture {
         let handle = try FileHandle(forWritingTo: log)
         defer { try? handle.close() }
         try handle.seekToEnd()
+        var environment = baseEnvironment(launchOverrides)
+        environment["PLAYHOUSE_WORKTREE_LABEL"] = "Playhouse UI Test Worktree"
+        environment["PLAYHOUSE_E2E_DEFAULT_PARENT_FOLDER"] = launchDefaultParent ??
+            (keepsSuggestionsFolderPrompt ? "__unset__" : fixture.parent.path)
+        if let launchWindowTitle { environment["PLAYHOUSE_WINDOW_TITLE"] = launchWindowTitle }
+        environment.merge(launchOverrides) { _, new in new }
         app = Process()
         app.executableURL = URL(fileURLWithPath: appPath)
+        app.environment = environment
         app.standardOutput = handle
         app.standardError = handle
         try app.run()
+    }
+
+    /// Quits the app and waits for it to exit, leaving the daemon running.
+    func terminateApp() {
+        guard app.isRunning else { return }
+        app.terminate()
+        app.waitUntilExit()
+    }
+
+    /// Relaunches the app with the last launch's folder and environment.
+    func relaunchApp(environmentOverrides: [String: String]? = nil) throws {
+        terminateApp()
+        if let environmentOverrides { launchOverrides = environmentOverrides }
+        try startApp()
+        _ = try waitFor("board-title", timeout: .seconds(30))
     }
 
     func restartAppAndDaemon() throws {
@@ -62,62 +212,99 @@ final class LinuxUIFixture {
         guard let daemonPID = status["processID"] as? Int32, daemonPID > 0 else {
             throw LinuxUITestFailure(message: "Missing the fixture's daemon PID")
         }
-        app.terminate()
-        app.waitUntilExit()
+        terminateApp()
         try command("/usr/bin/kill", ["-KILL", String(daemonPID)])
-        try launchApp()
+        try startApp()
         let newPID = try cli(["status"])["processID"] as? Int32
         try assert(newPID != nil && newPID != daemonPID, "The reopened app should use a fresh bridge daemon")
     }
 
     deinit {
-        if app.isRunning {
-            app.terminate()
-            app.waitUntilExit()
-        }
-        _ = try? cli(["daemon", "shutdown"])
+        terminateApp()
+        _ = try? cliEnvelope(["daemon", "shutdown"], status: nil)
     }
 
+    // MARK: - Processes and the CLI
+
     @discardableResult
-    func command(_ executable: String, _ arguments: [String], status: Int32 = 0) throws -> Data {
+    func command(_ executable: String, _ arguments: [String], status: Int32? = 0,
+                 environment: [String: String]? = nil, input: Data? = nil) throws -> Data {
         let process = Process()
         let output = Pipe()
+        let errors = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = output
+        process.standardError = errors
+        if let environment { process.environment = environment }
+        let stdin = Pipe()
+        if input != nil { process.standardInput = stdin }
         try process.run()
+        if let input {
+            stdin.fileHandleForWriting.write(input)
+            try stdin.fileHandleForWriting.close()
+        }
+        // Drain standard error while reading standard output, so neither pipe fills and blocks.
+        final class Box: @unchecked Sendable { var data = Data() }
+        let errorBox = Box()
+        let drained = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            errorBox.data = errors.fileHandleForReading.readDataToEndOfFile()
+            drained.signal()
+        }
         let data = output.fileHandleForReading.readDataToEndOfFile()
+        drained.wait()
+        let errorData = errorBox.data
         process.waitUntilExit()
-        guard process.terminationStatus == status else {
-            throw LinuxUITestFailure(message: "\(executable) \(arguments) exited \(process.terminationStatus), expected \(status): \(String(decoding: data, as: UTF8.self))")
+        if let status, process.terminationStatus != status {
+            throw LinuxUITestFailure(message: "\(executable) \(arguments) exited \(process.terminationStatus), expected \(status): \(String(decoding: data, as: UTF8.self)) \(String(decoding: errorData, as: UTF8.self))")
         }
         return data
     }
 
     @discardableResult
-    func cli(_ arguments: [String]) throws -> [String: Any] {
-        let response = try cliEnvelope(arguments)
+    func cli(_ arguments: [String], extraEnvironment: [String: String] = [:]) throws -> [String: Any] {
+        let response = try cliEnvelope(arguments, extraEnvironment: extraEnvironment)
         guard response["ok"] as? Bool == true, let result = response["result"] as? [String: Any] else {
             throw LinuxUITestFailure(message: "Invalid bridge result for \(arguments): \(response)")
         }
         return result
     }
 
-    func cliEnvelope(_ arguments: [String], status: Int32 = 0) throws -> [String: Any] {
-        let data = try command(cliPath, arguments, status: status)
-        guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw LinuxUITestFailure(message: "Non-object bridge result for \(arguments)")
+    /// The CLI's whole JSON response. A nil `status` accepts any exit. As in the macOS suite, a
+    /// fixture task's placeholder prompt is cleared right after `task create`.
+    func cliEnvelope(_ arguments: [String], status: Int32? = 0,
+                     extraEnvironment: [String: String] = [:]) throws -> [String: Any] {
+        let data = try command(cliPath, arguments, status: status, environment: baseEnvironment(extraEnvironment))
+        guard let line = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).last,
+              let response = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
+            throw LinuxUITestFailure(message: "Non-object bridge result for \(arguments): \(String(decoding: data, as: UTF8.self))")
         }
-        return result
+        if status == 0, arguments.starts(with: ["task", "create"]), arguments.contains(Self.fixtureTaskPrompt),
+           let created = (response["result"] as? [String: Any])?["id"] as? String {
+            _ = try cliEnvelope(["task", "prompt", created, "--text", ""], extraEnvironment: extraEnvironment)
+        }
+        return response
     }
 
-    func createTask(_ title: String) throws -> String {
-        let result = try cli(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", workspace])
+    /// The macOS suite's `runCLI`: the whole response, with the exit status checked.
+    @discardableResult
+    func runCLI(_ arguments: [String], expectedStatus: Int32? = 0,
+                extraEnvironment: [String: String] = [:]) throws -> [String: Any] {
+        try cliEnvelope(arguments, status: expectedStatus, extraEnvironment: extraEnvironment)
+    }
+
+    func createTask(_ title: String, roots: [String]? = nil) throws -> String {
+        var arguments = ["task", "create", "--title", title, "--prompt", Self.fixtureTaskPrompt]
+        for root in roots ?? [workspace] { arguments += ["--root", root] }
+        let result = try cli(arguments)
         guard let id = result["id"] as? String, let uuid = UUID(uuidString: id) else {
             throw LinuxUITestFailure(message: "The bridge did not return the created task ID")
         }
         return uuid.uuidString
     }
+
+    // MARK: - Accessibility
 
     /// The visible element with accessibility identifier `id` (a trailing `*` matches a prefix),
     /// optionally only one whose text contains `containing`.
@@ -126,6 +313,14 @@ final class LinuxUIFixture {
             "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id,
         ] + (containing.map { ["--contains", $0] } ?? []))
         return try JSONDecoder().decode(AccessibleElement?.self, from: data)
+    }
+
+    /// Every visible element whose identifier matches `id` (a trailing `*` matches a prefix).
+    func queryAll(_ id: String, containing: String? = nil) throws -> [AccessibleElement] {
+        let data = try command("/usr/bin/python3", [
+            "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id, "--all",
+        ] + (containing.map { ["--contains", $0] } ?? []))
+        return try JSONDecoder().decode([AccessibleElement].self, from: data)
     }
 
     func waitFor(_ id: String, containing: String? = nil, timeout: Duration = .seconds(10),
@@ -159,6 +354,35 @@ final class LinuxUIFixture {
         throw LinuxUITestFailure(message: "No visible accessible element matches \(id); last observed: \(String(describing: previous))")
     }
 
+    /// Waits until no visible element matches `id`.
+    func waitForAbsence(_ id: String, containing: String? = nil, timeout: Duration = .seconds(10)) throws {
+        let deadline = ContinuousClock.now + timeout
+        while try query(id, containing: containing) != nil {
+            guard ContinuousClock.now < deadline else {
+                try? attach("failure-window")
+                throw LinuxUITestFailure(message: "\(id) is still visible")
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+
+    /// Polls `condition` until it holds, as the macOS suite's `waitUntil`.
+    @discardableResult
+    func waitUntil(timeout: Duration = .seconds(10), _ message: String = "",
+                   _ condition: () throws -> Bool) throws -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            if try condition() { return true }
+            guard ContinuousClock.now < deadline else {
+                try? attach("failure-window")
+                throw LinuxUITestFailure(message: message.isEmpty ? "Timed out waiting for a condition" : message)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
+    // MARK: - Input
+
     func click(_ element: AccessibleElement, firstWord: Bool = false, button: Int = 1) throws {
         let bounds = element.bounds
         guard bounds.count == 4, bounds[2] > 0, bounds[3] > 0 else {
@@ -169,9 +393,93 @@ final class LinuxUIFixture {
                         (firstWord ? ["click", "--repeat", "2", "--delay", "80", "1"] : ["click", String(button)]))
     }
 
+    /// Clicks at a fraction of the element's width and height, as XCUITest's normalized coordinates.
+    func click(_ element: AccessibleElement, atX dx: Double, y dy: Double, button: Int = 1, repeat count: Int = 1) throws {
+        let x = element.bounds[0] + Int(Double(element.bounds[2]) * dx)
+        let y = element.bounds[1] + Int(Double(element.bounds[3]) * dy)
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(x), String(y),
+                                             "click", "--repeat", String(count), "--delay", "80", String(button)])
+    }
+
+    func rightClick(_ element: AccessibleElement) throws { try click(element, button: 3) }
+
+    func doubleClick(_ element: AccessibleElement) throws {
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(element.midX), String(element.midY),
+                                             "click", "--repeat", "2", "--delay", "80", "1"])
+    }
+
+    /// Moves the pointer over the element, as XCUITest's `hover()`.
+    func hover(_ element: AccessibleElement) throws {
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(element.midX), String(element.midY)])
+    }
+
+    /// Moves the pointer to a corner of the screen, away from any hover target.
+    func moveMouseAway() throws {
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", "1", "1"])
+    }
+
+    /// Presses the left button over `source` and releases it over `target`.
+    func drag(_ source: AccessibleElement, to target: AccessibleElement, targetX dx: Double = 0.5, targetY dy: Double = 0.5,
+              press: TimeInterval = 0.3, hold: TimeInterval = 0.5) throws {
+        try drag(from: (source.midX, source.midY),
+                 to: (target.bounds[0] + Int(Double(target.bounds[2]) * dx), target.bounds[1] + Int(Double(target.bounds[3]) * dy)),
+                 press: press, hold: hold)
+    }
+
+    /// Presses the left button at `start`, moves in steps to `end`, holds, and releases, as
+    /// XCUITest's `press(forDuration:thenDragTo:withVelocity:thenHoldForDuration:)`.
+    func drag(from start: (Int, Int), to end: (Int, Int), press: TimeInterval = 0.3, hold: TimeInterval = 0.5) throws {
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(start.0), String(start.1), "mousedown", "1"])
+        Thread.sleep(forTimeInterval: press)
+        for step in 1...16 {
+            let px = start.0 + (end.0 - start.0) * step / 16
+            let py = start.1 + (end.1 - start.1) * step / 16
+            _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(px), String(py)])
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        Thread.sleep(forTimeInterval: hold)
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(end.0 + 1), String(end.1)])
+        Thread.sleep(forTimeInterval: 0.1)
+        _ = try command("/usr/bin/xdotool", ["mouseup", "1"])
+    }
+
+    /// The app's main window on screen: x, y, width, height.
+    func windowBounds() throws -> [Int] {
+        let ids = String(decoding: try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)]), as: UTF8.self)
+            .split(separator: "\n").map(String.init)
+        var best: [Int] = []
+        for id in ids {
+            let shape = String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id]), as: UTF8.self)
+            var values: [String: Int] = [:]
+            for line in shape.split(separator: "\n") {
+                let parts = line.split(separator: "=")
+                if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
+            }
+            let bounds = [values["X"] ?? 0, values["Y"] ?? 0, values["WIDTH"] ?? 0, values["HEIGHT"] ?? 0]
+            if best.isEmpty || bounds[2] * bounds[3] > best[2] * best[3] { best = bounds }
+        }
+        guard best.count == 4, best[2] > 0 else { throw LinuxUITestFailure(message: "Playhouse has no visible window") }
+        return best
+    }
+
+    /// Scrolls the wheel over `anchor`: positive `clicks` scroll down, negative up.
+    func scroll(over anchor: AccessibleElement, clicks: Int) throws {
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(anchor.midX), String(anchor.midY)])
+        guard clicks != 0 else { return }
+        _ = try command("/usr/bin/xdotool", ["click", "--repeat", String(abs(clicks)), "--delay", "30", clicks > 0 ? "5" : "4"])
+    }
+
     /// Scrolls the wheel up over `anchor` until an element `id` shows, as a reader scrolling a
     /// transcript up to its earlier turns renders them.
     func scrollUp(over anchor: AccessibleElement, until id: String) throws -> AccessibleElement {
+        try scroll(over: anchor, until: id, button: "4")
+    }
+
+    func scrollDown(over anchor: AccessibleElement, until id: String) throws -> AccessibleElement {
+        try scroll(over: anchor, until: id, button: "5")
+    }
+
+    private func scroll(over anchor: AccessibleElement, until id: String, button: String) throws -> AccessibleElement {
         let bounds = anchor.bounds
         guard bounds.count == 4, bounds[2] > 0, bounds[3] > 0 else {
             throw LinuxUITestFailure(message: "Invalid screen bounds for \(anchor.name): \(anchor.bounds)")
@@ -181,15 +489,50 @@ final class LinuxUIFixture {
             if let found = try query(id), found.bounds.count == 4, found.bounds[2] > 0, found.bounds[3] > 0 {
                 return try waitFor(id)
             }
-            _ = try command("/usr/bin/xdotool", ["click", "4"])
+            _ = try command("/usr/bin/xdotool", ["click", button])
             Thread.sleep(forTimeInterval: 0.2)
         }
         return try waitFor(id)
     }
 
+    /// Presses keys by X keysym chord, such as `ctrl+a`, `Return` or `Escape`.
     func keys(_ keys: String...) throws {
         _ = try command("/usr/bin/xdotool", ["key", "--clearmodifiers"] + keys)
     }
+
+    /// Types text into the focused control, as XCUITest's `typeText`.
+    func type(_ text: String) throws {
+        _ = try command("/usr/bin/xdotool", ["type", "--clearmodifiers", "--delay", "12", text])
+    }
+
+    /// Clicks a text control, selects its contents and replaces them with `text`.
+    func replaceText(in element: AccessibleElement, with text: String) throws {
+        try click(element)
+        try keys("ctrl+a")
+        if text.isEmpty { try keys("BackSpace") } else { try type(text) }
+    }
+
+    var clipboard: String {
+        get throws { String(decoding: try command("/usr/bin/xclip", ["-selection", "clipboard", "-out"], status: nil), as: UTF8.self) }
+    }
+
+    /// xclip stays running to serve the selection (holding any output pipe open), so it is
+    /// started and left to it rather than run through `command`, which waits for its output.
+    func setClipboard(_ text: String) throws {
+        let process = Process()
+        let input = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xclip")
+        process.arguments = ["-selection", "clipboard", "-in"]
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        input.fileHandleForWriting.write(Data(text.utf8))
+        try input.fileHandleForWriting.close()
+        Thread.sleep(forTimeInterval: 0.3)
+    }
+
+    // MARK: - Evidence
 
     func attach(_ name: String, elementID: String? = nil) throws {
         var arguments = [
@@ -253,41 +596,37 @@ final class LinuxTaskOperationLockBarrier {
 
 @main
 enum LinuxUIRunner {
+    /// Every file of cases contributes one table; `LinuxUICaseTables.swift` lists them.
+    static func registry() throws -> [String: LinuxUICase] {
+        var registry: [String: LinuxUICase] = [:]
+        for table in LinuxUIFixture.caseTables {
+            for (name, body) in table {
+                guard registry.updateValue(body, forKey: name) == nil else {
+                    throw LinuxUITestFailure(message: "Linux UI case \(name) is registered twice")
+                }
+            }
+        }
+        return registry
+    }
+
     static func main() {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
+            if args == ["--list"] {
+                print(try registry().keys.sorted().joined(separator: "\n"))
+                return
+            }
             guard args.count == 6 else {
                 throw LinuxUITestFailure(message: "Pass the case, GUI binary, CLI binary, Linux scripts, fixture repository, and artifact directory")
+            }
+            guard let body = try registry()[args[0]] else {
+                throw LinuxUITestFailure(message: "Unknown Linux UI case \(args[0])")
             }
             let fixture = try LinuxUIFixture(
                 appPath: args[1], cliPath: args[2], scripts: args[3], workspace: args[4],
                 artifacts: URL(fileURLWithPath: args[5], isDirectory: true)
             )
-            switch args[0] {
-            case "test_plugin_main_sidebar_schedules_context_and_new_task":
-                try fixture.test_plugin_main_sidebar_schedules_context_and_new_task()
-            case "test_schedule_one_time_task_fires_when_due":
-                try fixture.test_schedule_one_time_task_fires_when_due()
-            case "test_schedule_missed_beyond_grace_is_blocked":
-                try fixture.test_schedule_missed_beyond_grace_is_blocked()
-            case "test_new_task_failure_diagnostics":
-                try fixture.test_new_task_failure_diagnostics()
-            case "test_new_task_has_empty_conversation_history":
-                try fixture.test_new_task_has_empty_conversation_history()
-            case "test_task_rename_persists_and_rejects_blank_title":
-                try fixture.test_task_rename_persists_and_rejects_blank_title()
-            case "test_task_title_is_selectable_and_matches_persisted_title":
-                try fixture.test_task_title_is_selectable_and_matches_persisted_title()
-            case "test_plugin_stack_surface_composes_panel_and_choice_bar":
-                try fixture.test_plugin_stack_surface_composes_panel_and_choice_bar()
-            case "test_conversation_transcript_reopens_from_local_store":
-                try fixture.test_conversation_transcript_reopens_from_local_store()
-            case "test_settings_status_sounds_toggle_mutes_task_sounds":
-                try fixture.test_settings_status_sounds_toggle_mutes_task_sounds()
-            case "test_turn_events_stream_to_a_watcher_that_did_not_send":
-                try fixture.test_turn_events_stream_to_a_watcher_that_did_not_send()
-            default: throw LinuxUITestFailure(message: "Unknown Linux UI case \(args[0])")
-            }
+            try body(fixture)
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
             exit(1)

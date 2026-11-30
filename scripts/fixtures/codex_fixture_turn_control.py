@@ -12,7 +12,12 @@ def held_release(runtime, _session_state, message):
     _session_state.active = runtime.Path(str(runtime.sys.argv[0]) + ".turn-active")
     _session_state.release = runtime.Path(str(runtime.sys.argv[0]) + ".turn-release")
     _session_state.active.write_text("The fixture turn is active for a CLI outcome report.\n", encoding="utf-8")
-    _session_state.deadline = runtime.time.monotonic() + 30
+    # The hold-release file may name how many seconds to wait for the release (30 when empty).
+    try:
+        hold_seconds = float(runtime.Path(str(runtime.sys.argv[0]) + ".hold-release").read_text(encoding="utf-8").strip() or 30)
+    except (OSError, ValueError):
+        hold_seconds = 30
+    _session_state.deadline = runtime.time.monotonic() + hold_seconds
     while not _session_state.release.exists() and runtime.time.monotonic() < _session_state.deadline:
         _session_state.drain_pending_stdin()
         runtime.time.sleep(0.02)

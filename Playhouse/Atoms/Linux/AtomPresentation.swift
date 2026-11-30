@@ -90,6 +90,7 @@ package struct AtomModal<Base: PHView, Content: PHView>: PHView {
                     }
                     content()
                 }
+                .interactiveDismissDisabled(!isDismissible)
                 .padding(atomInset(props.inset ?? ModalProps.defaultInset))
                 .frame(width: props.width, height: props.height, alignment: .topLeading)
                 .atomCommon(common.presentationAccessibility, atom: .modal)

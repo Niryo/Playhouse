@@ -3,6 +3,7 @@ import Foundation
 extension LinuxUIFixture {
     // case-contract: test_settings_status_sounds_toggle_mutes_task_sounds | Task status sounds are on by default and turn off and back on through the CLI/XPC settings commands, persisting across a fresh read; an unknown value is rejected as invalid_argument without changing the stored setting. With sounds off, a task that waits for a response and then settles in Review after its turn plays no sound and records the Ping and Glass it would have played as muted; once sounds are back on, the next such task plays Ping then Glass, and because the test runner sets PLAYHOUSE_MUTE_SOUNDS=1 each played sound is recorded as muted by the environment (played at volume 0). In the visible UI, the Workspace Settings Sounds toggle shows the stored setting and turning it off or on changes the setting the bridge reads.
     func test_settings_status_sounds_toggle_mutes_task_sounds() throws {
+        try launchApp()
         try cli(["settings", "set-parent", URL(fileURLWithPath: workspace).deletingLastPathComponent().path])
         try click(waitFor("open-workspace-settings"))
         _ = try waitForSounds(true)
@@ -88,4 +89,10 @@ extension LinuxUIFixture {
         } while ContinuousClock.now < deadline
         throw LinuxUITestFailure(message: "The expected sound events were not recorded for \(taskID)")
     }
+}
+
+extension LinuxUIFixture {
+    static let casesStatusSounds: [String: LinuxUICase] = [
+        "test_settings_status_sounds_toggle_mutes_task_sounds": { try $0.test_settings_status_sounds_toggle_mutes_task_sounds() },
+    ]
 }

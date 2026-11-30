@@ -3,6 +3,7 @@ import Foundation
 extension LinuxUIFixture {
     // case-contract: test_conversation_transcript_reopens_from_local_store | Playhouse stores every conversation turn in its own transcript store, for Codex and Claude alike. After a Codex turn and, following a provider switch, a Claude turn, a fresh daemon serves the same messages, roles, texts, providers and order without asking Codex for its thread history: Codex replies stay labeled Codex with the model that wrote them, Claude replies stay labeled Claude, and a limited read returns only the latest page with the count of earlier messages and keeps the Codex-to-Claude boundary after the last Codex message.
     func test_conversation_transcript_reopens_from_local_store() throws {
+        try launchApp()
         let title = "Local transcript UI"
         try cli(["settings", "set-parent", URL(fileURLWithPath: workspace).deletingLastPathComponent().path])
         let task = try cli(["task", "create", "--title", title, "--prompt", "Fixture task description.",
@@ -168,4 +169,10 @@ extension LinuxUIFixture {
         }
         return boundaries.map { boundary in ["provider", "afterMessageID"].map { boundary[$0] as? String ?? "" } }
     }
+}
+
+extension LinuxUIFixture {
+    static let casesTranscript: [String: LinuxUICase] = [
+        "test_conversation_transcript_reopens_from_local_store": { try $0.test_conversation_transcript_reopens_from_local_store() },
+    ]
 }

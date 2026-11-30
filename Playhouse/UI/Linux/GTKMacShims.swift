@@ -31,7 +31,10 @@ extension SwiftCrossUI.View {
         nativeHelp(AtomShortcut(spec)?.help(text) ?? text)
     }
 
-    package func actionButtonHoverEmphasis(padding: CGFloat = 4) -> some SwiftCrossUI.View { self }
+    /// The content padded into a capsule that tints while the pointer is over it, as on macOS.
+    package func actionButtonHoverEmphasis(padding: CGFloat = 4) -> some SwiftCrossUI.View {
+        PHActionButtonHoverEmphasis(content: self, padding: Int(padding.rounded()))
+    }
 
     /// SwiftUI's `ignoresSafeArea`: GTK windows have no safe area.
     public func ignoresSafeArea() -> some SwiftCrossUI.View { self }
@@ -41,6 +44,19 @@ extension SwiftCrossUI.View {
 
     public func navigationSplitViewColumnWidth(min: Double? = nil, ideal: Double, max: Double? = nil) -> some SwiftCrossUI.View {
         frame(width: ideal)
+    }
+}
+
+private struct PHActionButtonHoverEmphasis<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
+    let content: Content
+    let padding: Int
+    @State private var isHovering = false
+
+    var body: some SwiftCrossUI.View {
+        content
+            .padding(padding)
+            .background(SwiftCrossUI.Capsule().fill(GTKAtomAppearance.color("accent").opacity(isHovering ? 0.14 : 0)))
+            .onHover { isHovering = $0 }
     }
 }
 
@@ -78,16 +94,15 @@ package struct PHEscapeKeyMonitor: SwiftCrossUI.View {
     }
 
     package var body: some SwiftCrossUI.View {
-        SwiftCrossUI.Color.clear
-            .inspect(.onCreate) { widget in
-                let controller = Gtk.EventControllerKey()
-                gtk_event_controller_set_propagation_phase(controller.opaquePointer, GTK_PHASE_CAPTURE)
-                let onEscape = onEscape
-                controller.keyPressed = { _, keyval, _, _ in
-                    if keyval == UInt32(GDK_KEY_Escape) { onEscape() }
-                }
-                widget.addEventController(controller)
+        inspectedNode(SwiftCrossUI.Color.clear) { widget in
+            let controller = Gtk.EventControllerKey()
+            gtk_event_controller_set_propagation_phase(controller.opaquePointer, GTK_PHASE_CAPTURE)
+            let onEscape = onEscape
+            controller.keyPressed = { _, keyval, _, _ in
+                if keyval == UInt32(GDK_KEY_Escape) { onEscape() }
             }
+            widget.addEventController(controller)
+        }
     }
 }
 
@@ -151,6 +166,8 @@ public final class PHScrollSurface {
     private var signalHandlers: [gulong] = []
     private var adjustment: UnsafeMutablePointer<GtkAdjustment>?
     private var scrollWatch: OpaquePointer?
+    private var document: UnsafeMutablePointer<GtkWidget>?
+    private var documentHandler: gulong = 0
 
     fileprivate init(scrolledWindow: UnsafeMutablePointer<GtkWidget>) {
         self.scrolledWindow = scrolledWindow
@@ -172,6 +189,36 @@ public final class PHScrollSurface {
         }
     }
 
+    /// A document shorter than the viewport changes no adjustment as it grows or shrinks, so its
+    /// layout changes (older rows revealed above a short transcript) arrive from the height
+    /// SwiftCrossUI lays out the scrolled content at instead, as AppKit reports a document view's frame.
+    fileprivate func watchContent(_ content: UnsafeMutablePointer<GtkWidget>) {
+        guard content != document else { return }
+        if ProcessInfo.processInfo.environment["PH_NO_DOC_WATCH"] != nil { return } // TEMP-E
+        stopWatchingContent()
+        g_object_ref(content)
+        document = content
+        let box = Unmanaged.passUnretained(self).toOpaque()
+        documentHandler = playhouse_connect_simple(UnsafeMutableRawPointer(content), "notify::height-request", box) { context in
+            MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().documentHeightDidChange() }
+        }
+    }
+
+    private func stopWatchingContent() {
+        guard let document else { return }
+        if documentHandler != 0 { g_signal_handler_disconnect(UnsafeMutableRawPointer(document), documentHandler) }
+        documentHandler = 0
+        g_object_unref(document)
+        self.document = nil
+    }
+
+    private func documentHeightDidChange() {
+        guard let adjustment, let document,
+              Double(playhouse_widget_height_request(document)) <= gtk_adjustment_get_page_size(adjustment) + 0.5 else { return }
+        // Reported after the pass that set it, as the adjustment's own change arrives.
+        Task { @MainActor [weak self] in self?.onLayoutChange?() }
+    }
+
     public func invalidate() {
         stopFrameUpdates()
         if let adjustment {
@@ -183,9 +230,14 @@ public final class PHScrollSurface {
             gtk_widget_remove_controller(scrolledWindow, scrollWatch)
             self.scrollWatch = nil
         }
+        stopWatchingContent()
     }
 
     deinit {
+        if let document {
+            if documentHandler != 0 { g_signal_handler_disconnect(UnsafeMutableRawPointer(document), documentHandler) }
+            g_object_unref(document)
+        }
         g_object_unref(scrolledWindow)
     }
 
@@ -243,7 +295,7 @@ extension SwiftCrossUI.View {
             var ancestor = gtk_widget_get_parent(widget.widgetPointer)
             while let current = ancestor {
                 if g_type_check_instance_is_a(UnsafeMutablePointer<GTypeInstance>(OpaquePointer(current)), gtk_scrolled_window_get_type()) != 0 {
-                    attach(PHScrollViewHandle(scrolledWindow: current))
+                    attach(PHScrollViewHandle(scrolledWindow: current, content: widget.widgetPointer))
                     return
                 }
                 ancestor = gtk_widget_get_parent(current)
@@ -257,17 +309,22 @@ extension SwiftCrossUI.View {
 @MainActor
 public struct PHScrollViewHandle {
     fileprivate let scrolledWindow: UnsafeMutablePointer<GtkWidget>
+    /// The scrolled content the finding view lays out, whose height the surface watches.
+    fileprivate let content: UnsafeMutablePointer<GtkWidget>
 
     public func surface(reusing current: PHScrollSurface?) -> PHScrollSurface? {
-        if let current, current.scrolledWindow == scrolledWindow { return current }
-        return PHScrollSurface(scrolledWindow: scrolledWindow)
+        let surface = current.flatMap { $0.scrolledWindow == scrolledWindow ? $0 : nil } ?? PHScrollSurface(scrolledWindow: scrolledWindow)
+        surface.watchContent(content)
+        return surface
     }
 }
 #endif
 
 #if os(Linux)
 package enum HoverRevealScrollers {
-    /// GTK's overlay scrollbars take no space beside the content.
-    package static let scrollerWidth: CGFloat = 0
+    /// The lane a GTK overlay scrollbar takes at a scroll view's trailing edge once the pointer
+    /// reaches it (Adwaita's hovered slider and its margins), as macOS reserves its overlay
+    /// scroller's width: controls kept at the edge, such as the board's Done drawer, sit left of it.
+    package static let scrollerWidth: CGFloat = 14
 }
 #endif

@@ -153,20 +153,29 @@ extension SwiftCrossUI.View {
     }
 
     /// The value text, and the description too: AT-SPI shows a value only on a range widget
-    /// (see `gtkAccessibleTexts`).
+    /// (see `gtkAccessibleTexts`). As SwiftUI merges the modifiers of one view into one element,
+    /// a value applied outside a view's own container (an atom's `if`/`else` wrapper) lands on the
+    /// identified widget inside it (see `playhouse_gtk_accessible_target`).
     public func accessibilityValue(_ value: String) -> some SwiftCrossUI.View {
         inspect(.afterUpdate) { widget in
-            playhouse_gtk_set_accessible_value(widget.widgetPointer, value)
-            playhouse_gtk_set_accessible_description(widget.widgetPointer, value)
+            let target = playhouse_gtk_accessible_target(widget.widgetPointer)
+            playhouse_gtk_set_accessible_value(target, value)
+            playhouse_gtk_set_accessible_description(target, value)
         }
     }
 
+    /// The hint is help text: the description carries the value (see `accessibilityValue`), which
+    /// a hint applied after it must not displace, as `gtkAccessibleTexts` does for atoms.
     public func accessibilityHint(_ hint: String) -> some SwiftCrossUI.View {
-        inspect(.afterUpdate) { widget in playhouse_gtk_set_accessible_description(widget.widgetPointer, hint) }
+        inspect(.afterUpdate) { widget in playhouse_gtk_set_accessible_help(playhouse_gtk_accessible_target(widget.widgetPointer), hint) }
     }
 
     public func accessibilityElement(children: PHAccessibilityChildBehavior = .ignore) -> some SwiftCrossUI.View { self }
-    public func accessibilityHidden(_ hidden: Bool) -> some SwiftCrossUI.View { self }
+    /// The view and its subtree leave the accessibility tree while `hidden`, as on macOS (a plugin
+    /// section with nothing to show, the chat sidebar kept alive behind an open task).
+    public func accessibilityHidden(_ hidden: Bool) -> some SwiftCrossUI.View {
+        inspect(.afterUpdate) { widget in playhouse_gtk_set_accessible_hidden(widget.widgetPointer, hidden ? 1 : 0) }
+    }
     public func accessibilityAddTraits(_ traits: PHAccessibilityTraits) -> some SwiftCrossUI.View { self }
     public func accessibilityRemoveTraits(_ traits: PHAccessibilityTraits) -> some SwiftCrossUI.View { self }
     public func accessibilitySortPriority(_ priority: Double) -> some SwiftCrossUI.View { self }
@@ -322,7 +331,7 @@ extension SwiftCrossUI.View {
 
     /// Clips to a rounded rectangle's corners; other shapes leave the view unclipped.
     public func clipShape<S: SwiftCrossUI.Shape>(_ shape: S) -> some SwiftCrossUI.View {
-        inspect(.afterUpdate) { widget in gtk_widget_set_overflow(widget.widgetPointer, GTK_OVERFLOW_HIDDEN) }
+        inspect(.afterUpdate) { widget in playhouse_mark_clips(widget.widgetPointer) }
     }
 }
 #endif
@@ -354,7 +363,7 @@ public enum PHScrollContentBackgroundVisibility: Sendable { case automatic, visi
 
 extension SwiftCrossUI.View {
     public func clipShape<S: PHShape>(_ shape: S) -> some SwiftCrossUI.View {
-        inspect(.afterUpdate) { widget in gtk_widget_set_overflow(widget.widgetPointer, GTK_OVERFLOW_HIDDEN) }
+        inspect(.afterUpdate) { widget in playhouse_mark_clips(widget.widgetPointer) }
     }
 
     public func offset(x: CGFloat = 0, y: CGFloat = 0) -> some SwiftCrossUI.View {
@@ -380,9 +389,10 @@ extension SwiftCrossUI.View {
     /// Keeps the view's space but draws nothing.
     public func hidden() -> some SwiftCrossUI.View { opacity(0) }
 
-    /// Places the view's leading top corner at the point, in its parent's space.
+    /// Centers the view on the point, in its parent's space, as SwiftUI's `position` does; the point
+    /// may lie outside the parent (the transcript's selection actions sit above the selected line).
     public func position(x: CGFloat, y: CGFloat) -> some SwiftCrossUI.View {
-        phOffset(x: max(0, Double(x)), y: max(0, Double(y)))
+        PHOffsetView(body: self, x: Double(x), y: Double(y), centered: true)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

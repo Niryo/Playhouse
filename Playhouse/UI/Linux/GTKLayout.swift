@@ -191,11 +191,15 @@ struct PHOffsetView<Content: View>: View {
     var body: TupleView1<Content>
     let x: Double
     let y: Double
+    /// Whether (x, y) is where the content's center goes (SwiftUI's `position`) rather than how
+    /// far its top leading corner moves.
+    var centered = false
 
-    init(body: Content, x: Double, y: Double) {
+    init(body: Content, x: Double, y: Double, centered: Bool = false) {
         self.body = TupleView1(body)
         self.x = x
         self.y = y
+        self.centered = centered
     }
 
     func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
@@ -203,6 +207,7 @@ struct PHOffsetView<Content: View>: View {
         if let child = children.widgets(for: backend).first as? Gtk.Widget {
             playhouse_offset_box_set(box.widgetPointer, child.widgetPointer, 0, 0)
         }
+        playhouse_offset_box_set_escapes(box.widgetPointer, centered ? 1 : 0)
         return box as! Backend.Widget
     }
 
@@ -222,7 +227,9 @@ struct PHOffsetView<Content: View>: View {
         _ = child.commit()
         backend.setSize(of: widget, to: layout.size.vector)
         if let box = widget as? Gtk.Widget, let content = children.widgets(for: backend).first as? Gtk.Widget {
-            playhouse_offset_box_set(box.widgetPointer, content.widgetPointer, x.rounded(), y.rounded())
+            let anchorX = centered ? layout.size.width / 2 : 0
+            let anchorY = centered ? layout.size.height / 2 : 0
+            playhouse_offset_box_set(box.widgetPointer, content.widgetPointer, (x - anchorX).rounded(), (y - anchorY).rounded())
         }
     }
 }
@@ -289,5 +296,55 @@ final class PHIdentityChildren<Content: View>: ViewGraphNodeChildren {
 
     var widgets: [AnyWidget] { [node.widget] }
     var erasedNodes: [ErasedViewGraphNode] { [ErasedViewGraphNode(wrapping: node)] }
+}
+#endif
+
+#if os(Linux)
+/// Its content, or, while `collapsed`, nothing: a frame of no height with the content at its top,
+/// as SwiftUI's `frame(height: 0, alignment: .top)`. SwiftCrossUI's own frame is a GtkFixed,
+/// which GTK never makes smaller than its children, so a collapsed frame kept its content's
+/// height (a minimized plugin section still pushed the sidebar's bottom out of the window); this
+/// box measures nothing of its own and takes the size the layout gives it.
+struct PHCollapseView<Content: View>: View {
+    var body: TupleView1<Content>
+    let collapsed: Bool
+
+    init(body: Content, collapsed: Bool) {
+        self.body = TupleView1(body)
+        self.collapsed = collapsed
+    }
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        let box = Gtk.Widget(playhouse_offset_box_new())
+        if let child = children.widgets(for: backend).first as? Gtk.Widget {
+            playhouse_offset_box_set(box.widgetPointer, child.widgetPointer, 0, 0)
+        }
+        return box as! Backend.Widget
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        guard let child = layoutableChildren(backend: backend, children: children).first else { return .leafView(size: .zero) }
+        let proposal = collapsed ? ProposedViewSize(proposedSize.width, 0) : proposedSize
+        var result = child.computeLayout(proposedSize: proposal, environment: environment)
+        if collapsed { result.size = ViewSize(result.size.width, 0) }
+        return result
+    }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        guard let child = layoutableChildren(backend: backend, children: children).first else { return }
+        _ = child.commit()
+        backend.setSize(of: widget, to: layout.size.vector)
+        if let box = widget as? Gtk.Widget, let content = children.widgets(for: backend).first as? Gtk.Widget {
+            playhouse_offset_box_set(box.widgetPointer, content.widgetPointer, 0, 0)
+            // Collapsed, the content below the frame's top is cut off, as the frame's bounds end there.
+            gtk_widget_set_overflow(box.widgetPointer, collapsed ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE)
+        }
+    }
 }
 #endif

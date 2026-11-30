@@ -6,8 +6,23 @@ import SwiftCrossUI
 // attributes, Linux's counterparts of AppKit's. The GTK native text views turn
 // an attributed string styled with them into Pango markup.
 
+/// The base of the values rich text carries in its attributes: equal only to itself, as an
+/// NSObject is. They aren't NSObjects because swift-corelibs Foundation traps (CFRunArrayReplace)
+/// when it compares two different NSObject-subclass values of adjacent runs, as setting a font
+/// beside a run with another font does; Hashable Swift values compare normally.
+open class PHAttributeValue: Hashable, CustomStringConvertible, @unchecked Sendable {
+    public init() {}
+
+    /// Names the instance, as NSObject's description does (a cache key tells colors apart by it).
+    open var description: String { "<\(type(of: self)): \(ObjectIdentifier(self))>" }
+
+    public static func == (lhs: PHAttributeValue, rhs: PHAttributeValue) -> Bool { lhs === rhs }
+
+    public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
 /// A font: a size, a weight, and whether it is monospaced, bold or italic.
-public final class PHPlatformFont: NSObject, @unchecked Sendable {
+public final class PHPlatformFont: PHAttributeValue, @unchecked Sendable {
     public enum Weight: Sendable { case regular, medium, semibold, bold }
 
     public let pointSize: CGFloat
@@ -55,7 +70,7 @@ public final class PHPlatformFont: NSObject, @unchecked Sendable {
 }
 
 /// A color with a light and a dark appearance, resolved when a native text view draws it.
-public final class PHPlatformColor: NSObject, @unchecked Sendable {
+public final class PHPlatformColor: PHAttributeValue, @unchecked Sendable {
     public let color: SwiftCrossUI.Color
 
     public init(_ color: SwiftCrossUI.Color) {
@@ -113,7 +128,7 @@ extension SwiftCrossUI.Color {
 public enum PHTextAlignmentValue: Sendable { case left, center, right, natural }
 
 /// Paragraph layout in an attributed string, read by the GTK text views.
-public class PHParagraphStyle: NSObject, @unchecked Sendable {
+public class PHParagraphStyle: PHAttributeValue, @unchecked Sendable {
     public var lineSpacing: CGFloat = 0
     public var paragraphSpacing: CGFloat = 0
     public var paragraphSpacingBefore: CGFloat = 0
@@ -131,7 +146,7 @@ public class PHParagraphStyle: NSObject, @unchecked Sendable {
 
 public final class PHMutableParagraphStyle: PHParagraphStyle, @unchecked Sendable {}
 
-public final class PHTextTab: NSObject, @unchecked Sendable {
+public final class PHTextTab: PHAttributeValue, @unchecked Sendable {
     public let alignment: PHTextAlignmentValue
     public let location: CGFloat
 
@@ -142,7 +157,7 @@ public final class PHTextTab: NSObject, @unchecked Sendable {
 }
 
 /// A picture inline in rich text.
-public final class PHTextAttachment: NSObject, @unchecked Sendable {
+public final class PHTextAttachment: PHAttributeValue, @unchecked Sendable {
     public var image: PHPlatformImage?
     public var bounds = CGRect.zero
 }

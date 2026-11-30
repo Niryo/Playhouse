@@ -82,6 +82,12 @@ def application(pid):
     for index in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(index)
         if app and app.get_process_id() == pid:
+            # GTK realizes a widget's accessible lazily and its AT-SPI cache lists only realized
+            # children, so a view inserted into an already-read container (a transcript's new
+            # message, a question form) stayed missing from cached child lists for many seconds.
+            # Read child lists live, which realizes them, and keep caching everything else.
+            app.set_cache_mask(Atspi.Cache(int(Atspi.Cache.DEFAULT) & ~int(Atspi.Cache.CHILDREN)))
+            app.clear_cache()
             return app
     return None
 
@@ -121,7 +127,36 @@ def bounds(node, pid):
     if active not in windows:
         return [0, 0, 0, 0]
     x, y, _, _ = windows[active]
-    return [x + rect.x, y + rect.y, rect.width, rect.height]
+    popups = [(wx - x, wy - y, ww, wh) for window_id, (wx, wy, ww, wh) in windows.items() if window_id != active]
+    inset = popover_content_inset(node, popups)
+    return [x + rect.x + inset, y + rect.y + inset, rect.width, rect.height]
+
+
+# GTK reports a popover itself at its surface's window-relative rectangle, but places the
+# widgets inside it without the popover surface's shadow margin, so they read up and left of
+# where they're drawn (and hit) by this many pixels (measured on the repository picker and
+# repository settings popovers).
+POPOVER_CONTENT_INSET = int(os.environ.get("PLAYHOUSE_A11Y_POPOVER_INSET", "9"))
+
+
+def popover_content_inset(node, popups):
+    """The correction for a node inside a popover: an ancestor at the rectangle of one of the
+    app's other X11 windows (a popover's surface) holds it."""
+    if not popups:
+        return 0
+    current = node.get_parent()
+    while current is not None and current.get_role() not in (Atspi.Role.APPLICATION, Atspi.Role.FRAME):
+        try:
+            component = current.get_component_iface()
+            rect = component.get_extents(Atspi.CoordType.WINDOW) if component else None
+        except GLib.Error:
+            rect = None
+        if rect is not None and any(
+                abs(rect.y - py) <= 1 and abs(rect.height - ph) <= 1 and abs(rect.x - px) <= 8 and abs(rect.width - pw) <= 8
+                for px, py, pw, ph in popups):
+            return POPOVER_CONTENT_INSET
+        current = current.get_parent()
+    return 0
 
 
 def node_text(node):
@@ -135,7 +170,11 @@ def node_text(node):
 
 
 def matches_id(node, identifier):
-    """An identifier ending in * matches every identifier with that prefix."""
+    """An identifier ending in * matches every identifier with that prefix. `name:<text>` matches
+    an element by its accessible name instead (macOS `element(withAccessibilityLabel:)`), for
+    GTK's own widgets, such as a file dialog's buttons, that carry no identifier."""
+    if identifier.startswith("name:"):
+        return (node.get_name() or "") == identifier[len("name:"):]
     actual = node.get_accessible_id() or ""
     if identifier.endswith("*"):
         return actual.startswith(identifier[:-1])
@@ -153,6 +192,52 @@ def find_element(app, identifier, contains=None):
         except GLib.Error:
             continue
     return None
+
+
+def find_elements(app, identifier, contains=None):
+    found = []
+    for node in descendants(app):
+        try:
+            if matches_id(node, identifier) and visible(node) and (
+                    contains is None or contains in (node_text(node) or node.get_name() or "")):
+                found.append(node)
+        except GLib.Error:
+            continue
+    return found
+
+
+def value_text(node):
+    try:
+        return (node.get_attributes() or {}).get("valuetext") or None
+    except GLib.Error:
+        return None
+
+
+def placeholder_text(node):
+    """A text field's placeholder (macOS `placeholderValue`), which GTK publishes as an attribute."""
+    try:
+        return (control(node).get_attributes() or {}).get("placeholder-text") or None
+    except GLib.Error:
+        return None
+
+
+def describe(node, pid):
+    return {
+        "id": node.get_accessible_id(),
+        "name": node.get_name(),
+        # GTK carries an atom's value in its description (AT-SPI has no value for
+        # non-range widgets), and its help in the help text. GTK withholds a description
+        # from a role that can't be named (a scroll pane), so the value text attribute
+        # `accessibilityValue` also sets stands in for it there.
+        "value": node.get_description() or value_text(node),
+        "help": node.get_help_text() or None,
+        "placeholder": placeholder_text(node),
+        "text": node_text(node),
+        "bounds": bounds(node, pid),
+        "enabled": is_enabled(node),
+        "selected": node.get_state_set().contains(Atspi.StateType.SELECTED),
+        "checked": control(node).get_state_set().contains(Atspi.StateType.CHECKED),
+    }
 
 
 def capture(pid, output):
@@ -180,12 +265,15 @@ def main():
     args.add_argument("pid", type=int)
     args.add_argument("--id")
     args.add_argument("--contains", help="Match only an element whose text contains this.")
+    args.add_argument("--role", help="With --all, match only elements of this AT-SPI role (\"progress bar\").")
+    args.add_argument("--inside", help="Search only inside the first visible element with this identifier.")
     operation = args.add_mutually_exclusive_group()
     operation.add_argument("--capture")
     operation.add_argument("--read-visible", action="store_true")
     operation.add_argument("--activate", action="store_true")
     operation.add_argument("--wait-absent", action="store_true")
     operation.add_argument("--tree", action="store_true", help="Print the element's subtree: roles, ids and states.")
+    operation.add_argument("--all", action="store_true", help="Print every visible match, in tree order.")
     options = args.parse_args()
     if not options.id and (options.read_visible or options.activate or options.wait_absent):
         args.error("Reading or activating a visible control requires --id.")
@@ -196,7 +284,15 @@ def main():
     while True:
         try:
             app = application(options.pid)
+            if app and options.inside:
+                # Searching one element's subtree (a message's text labels, which carry no
+                # identifier) reads far fewer nodes than the whole window.
+                app = find_element(app, options.inside)
             if app and options.capture and not options.id and capture(options.pid, options.capture):
+                return
+            if app and options.id and options.all:
+                print(json.dumps([describe(node, options.pid) for node in find_elements(app, options.id, options.contains)
+                                  if not options.role or node.get_role_name() == options.role]))
                 return
             if app and options.id:
                 node = find_element(app, options.id, options.contains)
@@ -217,19 +313,7 @@ def main():
                     if options.read_visible:
                         print(text_value if text_value is not None else node.get_name())
                         return
-                    print(json.dumps({
-                        "id": node.get_accessible_id(),
-                        "name": node.get_name(),
-                        # GTK carries an atom's value in its description (AT-SPI has no value for
-                        # non-range widgets), and its help in the help text.
-                        "value": node.get_description() or None,
-                        "help": node.get_help_text() or None,
-                        "text": text_value,
-                        "bounds": bounds(node, options.pid),
-                        "enabled": is_enabled(node),
-                        "selected": node.get_state_set().contains(Atspi.StateType.SELECTED),
-                        "checked": control(node).get_state_set().contains(Atspi.StateType.CHECKED),
-                    }))
+                    print(json.dumps(describe(node, options.pid)))
                     return
         except GLib.Error:
             pass
@@ -242,7 +326,7 @@ def main():
         raise SystemExit(f"No visible control {options.id} for PID {options.pid}")
     if options.capture:
         raise SystemExit(f"No visible window for PID {options.pid}")
-    print("null")
+    print("[]" if options.all else "null")
 
 
 if __name__ == "__main__":

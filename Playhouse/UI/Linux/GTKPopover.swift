@@ -80,7 +80,12 @@ private struct GtkPopoverModifier<Anchor: PHView, Content: PHView>: PHView {
             gtk_popover_set_child(pointer, nativeContent.widgetPointer)
             gtk_widget_set_parent(popover.widgetPointer, anchor.widgetPointer)
             popover.parentWidget = anchor
-            popover.closed = { [weak children] _ in
+            playhouse_popover_track_escape(popover.widgetPointer)
+            popover.closed = { [weak children, weak popover, weak anchor] _ in
+                // Only GTK's own closes (an outside click, Escape) get here; `close()` detaches this first.
+                if let popover, let anchor {
+                    playhouse_popover_focus_text_under_pointer(popover.widgetPointer, anchor.widgetPointer)
+                }
                 children?.close()
                 isPresented.wrappedValue = false
             }
