@@ -340,8 +340,11 @@ extension SwiftCrossUI.View {
 public enum PHScrollIndicatorVisibility: Sendable { case automatic, visible, hidden, never }
 
 extension SwiftCrossUI.View {
-    /// GTK overlay scrollbars already appear only while scrolling.
-    public func hoverRevealScrollers() -> some SwiftCrossUI.View { self }
+    /// As on macOS, the enclosing scroll view's overlay scrollbars stay shown while the pointer
+    /// is over it, rather than fading out once the pointer rests, and hide when it leaves.
+    public func hoverRevealScrollers() -> some SwiftCrossUI.View {
+        inspectedNode(self) { widget in playhouse_gtk_hover_reveal_scrollers(widget.widgetPointer) }
+    }
     public func scrollIndicators(_ visibility: PHScrollIndicatorVisibility) -> some SwiftCrossUI.View { self }
     public func defaultScrollAnchor(_ anchor: PHUnitPoint?) -> some SwiftCrossUI.View { self }
 }

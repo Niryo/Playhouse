@@ -56,4 +56,6 @@ PlayhouseUI pins `https://github.com/Niryo/swift-cross-ui` (branch `playhouse-po
 - Each process on Linux keeps its own copy of UserDefaults, so settings changes travel through `WorkspaceSettings`.
 - swift-corelibs Foundation traps when attributes are added to an attributed string while it is being enumerated. It also traps when adjacent runs carry different NSObject-subclass values for one key.
 - In GTK's AT-SPI tree, widgets inside a popover read 9 px up and to the left of where they're drawn. `accessible-window.py` corrects for this.
+- GTK4 lays text out with unrounded glyph positions. A test that measures text with Pango to compare against the app should call `set_round_glyph_positions(False)` on its context, or a line that fits the app's width may wrap in the measurement.
+- An offset child unclips the single-child containers around it, since SwiftUI's offset never clips. A container that must clip (`StackProps.clip`, `clipShape`) is marked with `playhouse_mark_clips`, and the unclipping stops there.
 - **Chat slowdown.** While a chat turn runs, the GTK app re-lays out the whole conversation subtree on every state change, and each turn gets slower as the transcript grows (about 23, 36, 47 and 63 seconds for turns 1–4). AT-SPI queries also slow from about 0.5 s to 15–25 s while turns run. Cases with many chat turns are blocked until that is fixed.

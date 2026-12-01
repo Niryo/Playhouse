@@ -455,6 +455,11 @@ extension LinuxUIFixture {
         try release("Release the reminder after its outcome is reported.\n")
         _ = try finishHeldCLI(waitingReminderProcess, "The waiting reminder fixture conversation should finish successfully")
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "A waiting-response outcome reported during a private reminder should stop retries and be honored.")
+        // The task is still open: those turns re-laid out its transcript, and until that ends
+        // the accessibility tree can't show its back button.
+        waitForAppToSettle()
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("board-title", timeout: .seconds(5))
         try assertTaskVisible("Progress reports", inColumn: "Waiting Response")
         let turnData = try Data(contentsOf: URL(fileURLWithPath: executable.path + ".history"))
         let turn = try unwrap(try JSONSerialization.jsonObject(with: turnData) as? [String: Any], "fixture history")
@@ -1065,10 +1070,12 @@ extension LinuxUIFixture {
                 "PLAYHOUSE_E2E_CODEX_BACKGROUND_RECONCILE_SECONDS": "0.2"
             ]
         )
+        // The CLI streams the turn's events to pipes nobody reads until it exits, and the wait
+        // polls every 0.2 s, so it is always finished through `finishCLIProcess`, which drains them.
         defer {
             if turn.process.isRunning {
                 try? releaseCommand(["exitCode": 0, "output": ""])
-                turn.process.waitUntilExit()
+                _ = try? finishCLIProcess(turn, expectedStatus: nil)
             }
         }
         try waitUntil(timeout: .seconds(30), "The command should be waited for before the follow-up.") { running() == 1 && count("listCalls") >= 2 }
@@ -1094,7 +1101,7 @@ extension LinuxUIFixture {
 
         try releaseCommand(["exitCode": 0, "output": "Executed 1 test, with 0 failures\n"])
         try waitForStatus(taskID, "Review", timeout: .seconds(60))
-        turn.process.waitUntilExit()
+        _ = try finishCLIProcess(turn)
         turns = fixtureTurns()
         try assert(turns.count == 3, "The command's result is delivered in exactly one private turn after the follow-up.")
         try assert(turns.filter { $0.contains(resultsMarker) }.count == 1, "One results turn")
@@ -1166,30 +1173,6 @@ extension LinuxUIFixture {
             throw LinuxUITestFailure(message: "\(message): no JSON response: \(output) \(errorOutput)")
         }
         return response
-    }
-
-    /// Waits until the app's main thread has used under a third of a core for a second. Each
-    /// turn event re-lays out the open transcript (seconds of main-thread time in the debug
-    /// build), and the accessibility tree can't be read while that runs; this is only a
-    /// synchronization aid, so it gives up quietly after `timeout`.
-    fileprivate func waitForAppToSettle(timeout: Duration = .seconds(60)) {
-        func ticks() -> Int? {
-            let pid = app.processIdentifier
-            guard let stat = try? String(contentsOfFile: "/proc/\(pid)/task/\(pid)/stat", encoding: .utf8),
-                  let close = stat.lastIndex(of: ")") else { return nil }
-            let fields = stat[stat.index(after: close)...].split(separator: " ")
-            // utime and stime are fields 14 and 15; `fields` starts at field 3.
-            guard fields.count > 13, let user = Int(fields[11]), let system = Int(fields[12]) else { return nil }
-            return user + system
-        }
-        let deadline = ContinuousClock.now + timeout
-        guard var previous = ticks() else { return }
-        while ContinuousClock.now < deadline {
-            Thread.sleep(forTimeInterval: 1)
-            guard let current = ticks() else { return }
-            if current - previous < 33 { return }
-            previous = current
-        }
     }
 
     /// Stops the fixture's Codex app-server so the next turn starts a fresh one, as the macOS
