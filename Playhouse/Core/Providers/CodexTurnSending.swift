@@ -429,7 +429,7 @@ extension CodexAppServerClient {
                 "turnID": turnID,
                 "turnStatus": turn["status"] as? String ?? "unknown",
             ]))
-            throw ClientError.turnFailed(Self.turnFailureDescription(turn))
+            throw Self.turnFailure(turn)
         default:
             let mailboxTask = Task { @MainActor [weak self] in
                 while let self, !Task.isCancelled, self.turnContexts[threadID]?.turnID == turnID {

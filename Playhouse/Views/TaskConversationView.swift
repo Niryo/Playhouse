@@ -369,6 +369,8 @@ package struct TaskConversationView: PHView {
     @PHState package var repositoryParentPanel: (any FileChooserPanel)?
     @PHState package var repositorySearch = ""
     @PHState package var repositorySuggestionIndex = 0
+    /// The picker row's part the keyboard highlights (`row`, `replace` or `add`); nil until an arrow moves into the list.
+    @PHState package var repositoryKeyboardTarget: String?
     @PHState package var lastSelectedRepositoryPaths: [String] = []
     @PHState package var didOverrideRepositoryDefault = false
     @PHState package var suggestedRepositories: [URL] = []
@@ -819,7 +821,6 @@ package struct TaskConversationView: PHView {
             // first frame instead of "Default" while the conversation and a
             // fresh model list are still round-tripping through the bridge.
             if !isReadOnly { primeModelOptionsFromCache() }
-            if !isReadOnly { refreshQueuedMessages() }
             // One request reconciles the task's status and reads the transcript; its draft and
             // pending prompt are restored from the record the daemon returns with it. The
             // request leaves now rather than once the main actor is free: building a
@@ -830,6 +831,8 @@ package struct TaskConversationView: PHView {
             } else {
                 Task { try await readHistoryOnOpen() }
             }
+            // The queue is read after the history leaves, so the daemon starts on the history first.
+            if !isReadOnly { refreshQueuedMessages() }
             // The chat's pages are a quick local read, so the labels and the transcript's page
             // separators are ready for its first frame rather than waiting on the provider's
             // model list below, which can take seconds on a cold start.
@@ -1063,17 +1066,6 @@ package struct TaskConversationView: PHView {
     package func historyIfSendReachedConversation(_ text: String, after anchorID: String?) async -> ConversationHistory? {
         guard let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) else { return nil }
         return history.containsSubmittedPrompt(text, after: anchorID) ? history : nil
-    }
-
-
-    package func standaloneChatPageSeparator(before message: ConversationMessage) -> StandaloneChatPage? {
-        guard task.isStandaloneChat,
-              let turnID = message.turnID,
-              let page = chatPagesByTurnID[turnID],
-              let messageIndex = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
-        let previousTurnID = messages[..<messageIndex].last(where: { $0.turnID != nil })?.turnID
-        guard previousTurnID.flatMap({ chatPagesByTurnID[$0]?.id }) != page.id else { return nil }
-        return page
     }
 
     /// Pages that the pending annotations quote from, excluding the page this turn already runs

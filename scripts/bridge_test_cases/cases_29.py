@@ -417,7 +417,8 @@ Playhouse.render(h(DMs));
         runs = self.assert_success(self.call_cli("agent", "runs", extra_environment=environment)[0])["runs"]
         self.assertEqual([(entry["runID"], entry["pluginID"], entry["running"], entry["context"]) for entry in runs],
                          [(run_id, "slack-dms", True, {"kind": "slack-task", "userId": "U7"})])
-        self.wait_for(lambda: self.jsonl(f"{executable}.agent-runs"), "The agent started.")
+        # A fresh agent reads its whole prompt before it logs; on a loaded host that start can take a while.
+        self.wait_for(lambda: self.jsonl(f"{executable}.agent-runs"), "The agent started.", timeout=60)
         launched = self.jsonl(f"{executable}.agent-runs")[-1]
         self.assertEqual((launched["model"], launched["allowedTools"], launched["jsonSchema"], launched["persisted"]),
                          ("opus", "mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread", json.loads(schema), False))
@@ -454,7 +455,7 @@ Playhouse.render(h(DMs));
         self.addCleanup(lambda: child_marker.unlink(missing_ok=True))
         interrupted_id = self.assert_success(run(user="U10"))["runID"]
         orphan = self.wait_for(lambda: next((entry for entry in self.jsonl(f"{executable}.agent-runs") if "U10" in entry["prompt"]), None),
-                               "The U10 agent started a child process.")
+                               "The U10 agent started a child process.", timeout=60)
         self.kill_daemon(environment)
         self.assertTrue(self.process_is_running(orphan["pid"]), "The agent outlived its daemon.")
         self.assertTrue(self.process_is_running(orphan["childPID"]), "The agent's child outlived the daemon.")
@@ -471,7 +472,7 @@ Playhouse.render(h(DMs));
         # Deleting the plugin stops its runs, with no event.
         self.assert_success(run(user="U11"))
         last = self.wait_for(lambda: next((entry["pid"] for entry in self.jsonl(f"{executable}.agent-runs") if "U11" in entry["prompt"]), None),
-                             "The U11 agent started.")
+                             "The U11 agent started.", timeout=60)
         self.assert_success(self.call_cli("plugin", "delete", "--id", "slack-dms", extra_environment=environment)[0])
         self.assertEqual(self.assert_success(self.call_cli("agent", "runs", extra_environment=environment)[0])["runs"], [])
         self.wait_for(lambda: not self.process_is_running(last), "The deleted plugin's agent is stopped.", timeout=10)

@@ -31,7 +31,9 @@ extension PlayhouseUITests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codex.path)
         try Data("Playhouse test owns this Codex protocol fixture (v1).\n".utf8).write(to: dataDirectory.appendingPathComponent(".playhouse-codex-fixture-owner"))
         codexFixtureExecutable = codex.path
-        launchApp(defaultParent: fixture.parent.path)
+        // The window's history reads are held a second, so a mention list read alongside the
+        // opening history (rather than after it) would start first and fail the order check below.
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: ["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS": "1"])
         // A Claude task, so its send below reaches the Claude fixture rather than the held Codex one.
         let otherID = try XCTUnwrap((try runCLI(["task", "create", "--title", "Other mention task", "--prompt", "Fixture task description.",
                                                  "--provider", "claude"])["result"] as? [String: Any])?["id"] as? String)
@@ -67,9 +69,23 @@ extension PlayhouseUITests {
         XCTAssertFalse(items.contains { $0["id"] as? String == "task:\(reviewedID)" }, "A Done task is off the board and not listed.")
         XCTAssertEqual(try mentions()["recentIDs"] as? [String], [], "A recent mention of a task now Done is dropped.")
 
+        let eventsBeforeOpen = try diagnosticEvents().count
         openTask(named: "Mention task")
         let composer = element("message-composer")
         XCTAssertTrue(composer.waitToExist(timeout: 10))
+        // The composer reads its mention list once the conversation is shown, so the open's
+        // history read never waits behind the skill, MCP and agent folder scans.
+        func openEvents() -> [[String: Any]] { Array(((try? self.diagnosticEvents()) ?? []).dropFirst(eventsBeforeOpen)) }
+        func isMentionRead(_ event: [String: Any]) -> Bool {
+            event["event"] as? String == "bridge.request.started" && event["command"] as? String == "mentions.list"
+        }
+        XCTAssertTrue(waitUntil({ openEvents().contains(where: isMentionRead) }, timeout: 10),
+                      "Opening the task reads its mention list without waiting for an @.")
+        let opened = openEvents()
+        let historyRead = try XCTUnwrap(opened.firstIndex { $0["event"] as? String == "conversation.history.read" && $0["taskID"] as? String == taskID },
+                                        "Opening the task reads its history.")
+        XCTAssertLessThan(historyRead, try XCTUnwrap(opened.firstIndex(where: isMentionRead)),
+                          "The mention list is read only after the conversation history.")
         composer.click()
         composer.typeText("@")
         let menu = element("mention-menu")
@@ -219,9 +235,15 @@ extension PlayhouseUITests {
         openTask(named: "Mention steer task")
         let steerComposer = element("message-composer")
         XCTAssertTrue(waitUntil({ steerComposer.exists && steerComposer.isHittable }, timeout: 15))
+        // Send stays disabled until the held history read answers.
+        let steerTranscript = element("conversation-scroll-view")
+        XCTAssertTrue(waitUntil({ steerTranscript.exists && steerTranscript.value as? String != "Loading conversation history" }, timeout: 15),
+                      "The steer task's conversation loads before its first send.")
         steerComposer.click()
         steerComposer.typeText("Hold this turn for a steer.")
-        element("send-message-button").click()
+        let steerSend = element("send-message-button")
+        XCTAssertTrue(waitUntil({ steerSend.isEnabled }, timeout: 15), "Send is enabled once the steer task's history has loaded.")
+        steerSend.click()
         let ready = URL(fileURLWithPath: codex.path + ".resolve-ready")
         let release = URL(fileURLWithPath: codex.path + ".resolve-continue")
         defer { try? Data("Release the active turn.\n".utf8).write(to: release) }

@@ -509,13 +509,13 @@ package final class RuleCatalogManager {
         return nil
     }
 
-    package static func ordered(_ providers: Set<ConversationProvider>) -> [ConversationProvider] {
+    package nonisolated static func ordered(_ providers: Set<ConversationProvider>) -> [ConversationProvider] {
         [.claude, .codex, .opencode].filter(providers.contains)
     }
 
     package static func repoID(repositoryPath: String, path: String) -> String { "repo:\(repositoryPath)#\(path)" }
 
-    package static func relativePath(of path: String, inside root: String) -> String {
+    package nonisolated static func relativePath(of path: String, inside root: String) -> String {
         let prefix = URL(fileURLWithPath: root).standardizedFileURL.path + "/"
         let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
         return standardized.hasPrefix(prefix) ? String(standardized.dropFirst(prefix.count)) : standardized

@@ -51,7 +51,7 @@ package struct PHGtkButton<Label: PHView>: PHView {
             setGTKClass("suggested-action", on: button, active: props.style == "prominent")
             setGTKClass("destructive-action", on: button, active: props.destructive == true)
             gtk_widget_set_cursor_from_name(button.widgetPointer, props.disabled == true || !pointer ? nil : "pointer")
-            gtk_widget_set_tooltip_text(button.widgetPointer, common.help ?? common.label ?? props.title)
+            playhouse_set_tooltip_text(button.widgetPointer, common.help ?? common.label ?? props.title)
             if let onLongPress {
                 let existing = button.eventControllers.compactMap { $0 as? GTKButtonLongPress }.first
                 let gesture = existing ?? GTKButtonLongPress()
@@ -82,9 +82,11 @@ package struct PHGtkButton<Label: PHView>: PHView {
     }
 
     /// A modifier shortcut (`cmd+,`) activates the button from anywhere in its window, as
-    /// SwiftUI's `keyboardShortcut`; Cmd is Ctrl on Linux. The window's default and cancel
-    /// roles (Return and Escape) stay with the focused control.
+    /// SwiftUI's `keyboardShortcut`; Cmd is Ctrl on Linux. The default role makes Return press
+    /// it, as a macOS default button, unless a text control has focus. The cancel role (Escape)
+    /// stays with the focused control.
     private func applyShortcut(_ spec: String?, to widget: UnsafeMutablePointer<GtkWidget>) {
+        playhouse_gtk_set_default_button(widget, spec.flatMap(AtomShortcut.init)?.role == .default ? 1 : 0)
         guard let spec, let shortcut = AtomShortcut(spec), shortcut.role == nil else {
             playhouse_gtk_set_button_shortcut(widget, 0, 0, GdkModifierType(rawValue: 0))
             return

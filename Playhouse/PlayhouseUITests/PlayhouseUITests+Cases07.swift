@@ -291,7 +291,7 @@ extension PlayhouseUITests {
         XCTAssertEqual((fresh["repositoryWorktrees"] as? [Any])?.count, 0)
         attachScreenshot(named: "Edited ordered folders in task conversation")
     }
-    // case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection waits for an active turn and persists a pending auto branch. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
+    // case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection during an active turn attaches the repository at once, so its chip shows while the turn runs, as a pending auto branch whose worktree waits for a later turn. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
     func test_conversation_repository_picker_adds_repository_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         launchApp(defaultParent: fixture.parent.path)
@@ -323,21 +323,16 @@ extension PlayhouseUITests {
             if !conversationReservationReleased { try? conversationReservation.release() }
         }
         search.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        Thread.sleep(forTimeInterval: 0.25)
-        XCTAssertEqual(
-            (try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])?.count,
-            0,
-            "The selected repository should not be attached until the conversation turn releases its reservation."
-        )
-        XCTAssertEqual(
-            accessibleLabelOrValue(of: repositoryTitle()),
-            "primary",
-            "A Git workspace root should name its repository before the pending worktree is attached."
-        )
+        let badge = element("conversation-repository-badge-primary")
+        XCTAssertTrue(badge.waitToExist(timeout: 5), "The selected repository's chip should show while the conversation turn still holds its reservation.")
+        attachScreenshot(named: "Repository chip shown while the turn reservation is held")
+        attachScreenshot(named: "Repository chip close-up while the turn reservation is held", around: [badge, element("task-view-title")])
+        let attachedDuringTurn = try XCTUnwrap(try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])
+        XCTAssertEqual(attachedDuringTurn.count, 1, "The selected repository should be attached without waiting for the turn.")
+        XCTAssertEqual(attachedDuringTurn.first?["isPending"] as? Bool, true, "A repository added during a turn should wait as pending for a later turn's worktree.")
+        XCTAssertEqual(attachedDuringTurn.first?["worktreePath"] as? String, fixture.primary.path, "No worktree should be created while the turn runs.")
         try conversationReservation.release()
         conversationReservationReleased = true
-        let badge = element("conversation-repository-badge-primary")
-        XCTAssertTrue(badge.waitToExist(timeout: 10))
         let emptyTitle = repositoryTitle()
         XCTAssertEqual(accessibleLabelOrValue(of: emptyTitle), "primary", "The prominent empty-conversation title should identify the selected repository.")
         XCTAssertTrue(waitUntil({ repositoryTitleHasColor(emptyTitle, appearance: "dark") }, timeout: 5), "Dark appearance should render an orange repository title.")
@@ -434,7 +429,7 @@ extension PlayhouseUITests {
         XCTAssertGreaterThan(badgeAfterSend.frame.minX, title.frame.maxX, "Repository badges should remain beside the task title after a message is sent.")
         XCTAssertLessThan(abs(badgeAfterSend.frame.midY - headerMidY()), 4, "Repository badges should stay vertically centered in the fixed task header after the timeline scrolls.")
     }
-    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it.
+    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise.
     func test_conversation_repository_picker_add_and_replace_buttons() throws {
         launchApp(defaultParent: fixture.parent.path)
         let created = try runCLI(["task", "create", "--title", "Picker add and replace", "--prompt", "Fixture task description.", "--root", fixture.primary.path])["result"] as? [String: Any]
@@ -450,11 +445,64 @@ extension PlayhouseUITests {
             field.click()
             field.typeText(text)
         }
+        // How far two captures of the same element differ, per color channel.
+        func meanDifference(_ first: NSImage, _ second: NSImage) -> CGFloat {
+            guard let a = first.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let b = second.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0 }
+            let left = NSBitmapImageRep(cgImage: a), right = NSBitmapImageRep(cgImage: b)
+            let width = min(left.pixelsWide, right.pixelsWide), height = min(left.pixelsHigh, right.pixelsHigh)
+            var total: CGFloat = 0
+            for x in 0..<width {
+                for y in 0..<height {
+                    guard let l = left.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                          let r = right.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    total += abs(l.redComponent - r.redComponent) + abs(l.greenComponent - r.greenComponent) + abs(l.blueComponent - r.blueComponent)
+                }
+            }
+            return total / CGFloat(max(1, width * height * 3))
+        }
+        // How many pixels of a capture are drawn in the accent (blue) color.
+        func accentPixels(_ image: NSImage) -> Int {
+            guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0 }
+            let bitmap = NSBitmapImageRep(cgImage: cg)
+            var count = 0
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    if color.blueComponent - color.redComponent > 0.3 { count += 1 }
+                }
+            }
+            return count
+        }
+        let searchField = element("conversation-repository-search")
         // The plus button adds the first repository.
         search("primary")
         let primaryRow = element("conversation-repository-suggestion-primary")
         XCTAssertTrue(primaryRow.waitToExist(timeout: 10))
         XCTAssertFalse(element("conversation-repository-suggestion-primary-add").exists, "The row buttons show only while hovering it.")
+        // Before an arrow enters the list, Left and Right move the search's caret.
+        searchField.hover()
+        for _ in 0..<3 { searchField.typeKey(.leftArrow, modifierFlags: []) }
+        searchField.typeText("X")
+        XCTAssertEqual(searchField.value as? String, "primXary", "Left should move the caret before the keyboard enters the list.")
+        searchField.typeKey(.rightArrow, modifierFlags: [])
+        searchField.typeKey(.delete, modifierFlags: [])
+        searchField.typeKey(.delete, modifierFlags: [])
+        searchField.typeText("a")
+        XCTAssertEqual(searchField.value as? String, "primary", "Right should move the caret before the keyboard enters the list.")
+        XCTAssertTrue(primaryRow.waitToExist(timeout: 10))
+        XCTAssertFalse(element("conversation-repository-suggestion-primary-add").exists, "Editing the search leaves the row's buttons hidden.")
+        // Without attached repositories there is no Replace, so Right goes from the row to Add.
+        searchField.typeKey(.downArrow, modifierFlags: [])
+        let primaryAddButton = element("conversation-repository-suggestion-primary-add")
+        XCTAssertTrue(primaryAddButton.waitToExist(timeout: 5), "Down should show the row's buttons without hovering it.")
+        XCTAssertFalse(primaryAddButton.isSelected, "Down highlights the row itself.")
+        searchField.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ primaryAddButton.isSelected }, timeout: 5), "Right should highlight Add when there is no Replace.")
+        XCTAssertFalse(element("conversation-repository-suggestion-primary-replace").exists)
+        attachElementScreenshot(element("conversation-repository-picker"), named: "Without repositories Right highlights Add")
+        searchField.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !primaryAddButton.isSelected }, timeout: 5), "Left should step back to the row.")
         primaryRow.hover()
         let primaryAdd = element("conversation-repository-suggestion-primary-add")
         XCTAssertTrue(primaryAdd.waitToExist(timeout: 5))
@@ -467,6 +515,51 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("conversation-repository-suggestion-primary-replace").exists, "Replace is offered only once the task has repositories.")
         primaryAdd.click()
         XCTAssertTrue(element("conversation-repository-badge-primary").waitToExist(timeout: 10))
+        // From the keyboard, Up and Down move the highlight between rows, each showing its buttons in turn.
+        search("suggested-parent")
+        func suggestionRowIDs() -> [String] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'conversation-repository-suggestion-'")).allElementsBoundByIndex
+                .filter { !["-add", "-replace", "-parent"].contains(where: $0.identifier.hasSuffix) }
+                .sorted { $0.frame.minY < $1.frame.minY }
+                .map(\.identifier)
+        }
+        XCTAssertTrue(waitUntil({ suggestionRowIDs().count >= 2 }, timeout: 10), "The folder's path should match several repositories.")
+        let rowIDs = Array(suggestionRowIDs().prefix(2))
+        func showsButtons(_ id: String) -> Bool { element("\(id)-replace").exists && element("\(id)-add").exists }
+        searchField.hover()
+        XCTAssertFalse(showsButtons(rowIDs[0]) || showsButtons(rowIDs[1]))
+        searchField.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ showsButtons(rowIDs[1]) && !self.element("\(rowIDs[0])-add").exists }, timeout: 5), "Down should show the next row's buttons and hide the first row's.")
+        attachElementScreenshot(element("conversation-repository-picker"), named: "Down moves the keyboard highlight to the second row")
+        searchField.typeKey(.upArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ showsButtons(rowIDs[0]) && !self.element("\(rowIDs[1])-add").exists }, timeout: 5), "Up should move the buttons back to the first row.")
+        let firstReplace = element("\(rowIDs[0])-replace")
+        let restingReplace = firstReplace.screenshot().image
+        searchField.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ firstReplace.isSelected }, timeout: 5), "Right should highlight the row's Replace.")
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertGreaterThan(accentPixels(firstReplace.screenshot().image), accentPixels(restingReplace) + 4, "The keyboard's Replace should draw its icon in the accent color.")
+        searchField.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ showsButtons(rowIDs[1]) && !self.element("\(rowIDs[1])-replace").isSelected && !self.element("\(rowIDs[1])-add").isSelected }, timeout: 5),
+                      "Down should highlight the next row itself, not a button.")
+        // Return on a highlighted Add adds that repository alongside the selected ones.
+        searchField.typeKey("a", modifierFlags: .command)
+        searchField.typeText("changes")
+        let changesAdd = element("conversation-repository-suggestion-changes-add")
+        XCTAssertTrue(element("conversation-repository-suggestion-changes").waitToExist(timeout: 10))
+        searchField.typeKey(.downArrow, modifierFlags: [])
+        searchField.typeKey(.rightArrow, modifierFlags: [])
+        searchField.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ changesAdd.isSelected }, timeout: 5), "Right twice should highlight Add.")
+        Thread.sleep(forTimeInterval: 0.3)
+        let changesReplace = element("conversation-repository-suggestion-changes-replace")
+        XCTAssertGreaterThan(accentPixels(changesAdd.screenshot().image), accentPixels(changesReplace.screenshot().image) + 4,
+                             "The keyboard's Add should draw its icon in the accent color, and Replace should not.")
+        searchField.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(element("conversation-repository-badge-changes").waitToExist(timeout: 10))
+        XCTAssertTrue(element("conversation-repository-badge-primary").exists, "Return on Add keeps the other selected repositories.")
+        XCTAssertTrue(waitUntil({ Set((try? attachedPaths()) ?? []) == Set([self.fixture.primary.path, self.fixture.changes.path]) }, timeout: 10),
+                      "Return on Add should attach changes alongside primary: \(String(describing: try? attachedPaths()))")
         // The row itself adds alongside.
         search("secondary")
         let secondaryRow = element("conversation-repository-suggestion-secondary")
@@ -487,21 +580,6 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Hovered repository row shows Replace and Add once the task has a repository")
         attachElementScreenshot(element("conversation-repository-picker"), named: "Repository picker hover actions")
         // Each button draws a highlight behind its icon only while the pointer is on it.
-        func meanDifference(_ first: NSImage, _ second: NSImage) -> CGFloat {
-            guard let a = first.cgImage(forProposedRect: nil, context: nil, hints: nil),
-                  let b = second.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0 }
-            let left = NSBitmapImageRep(cgImage: a), right = NSBitmapImageRep(cgImage: b)
-            let width = min(left.pixelsWide, right.pixelsWide), height = min(left.pixelsHigh, right.pixelsHigh)
-            var total: CGFloat = 0
-            for x in 0..<width {
-                for y in 0..<height {
-                    guard let l = left.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-                          let r = right.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                    total += abs(l.redComponent - r.redComponent) + abs(l.greenComponent - r.greenComponent) + abs(l.blueComponent - r.blueComponent)
-                }
-            }
-            return total / CGFloat(max(1, width * height * 3))
-        }
         for (button, other) in [(secondaryAdd, secondaryReplace), (secondaryReplace, secondaryAdd)] {
             other.hover()
             Thread.sleep(forTimeInterval: 0.4)
@@ -518,7 +596,7 @@ extension PlayhouseUITests {
         secondaryRow.click()
         XCTAssertTrue(element("conversation-repository-badge-secondary").waitToExist(timeout: 10))
         XCTAssertTrue(element("conversation-repository-badge-primary").exists, "Adding keeps the other selected repositories.")
-        XCTAssertEqual(Set(try attachedPaths()), Set([fixture.primary.path, fixture.secondary.path]))
+        XCTAssertEqual(Set(try attachedPaths()), Set([fixture.primary.path, fixture.changes.path, fixture.secondary.path]))
         attachScreenshot(named: "Clicking the row added secondary alongside primary")
         // Adding an attached repository again gives it another worktree, with a chip per worktree.
         let again = try XCTUnwrap((try runCLI(["task", "repository", "add", taskID, "--repo", fixture.secondary.path])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]])
@@ -529,25 +607,57 @@ extension PlayhouseUITests {
             XCTAssertTrue(element("conversation-repository-badge-secondary-\(branch)").waitToExist(timeout: 10), "Each secondary worktree gets its own chip.")
         }
         XCTAssertFalse(element("conversation-repository-badge-secondary").exists)
-        // Replace removes every selected repository.
+        // From the keyboard: Down shows the row's buttons without the pointer, Right and Left step
+        // through Replace and Add, and Return on Replace removes every selected repository.
         search("alternate")
         let alternateRow = element("conversation-repository-suggestion-alternate")
         XCTAssertTrue(alternateRow.waitToExist(timeout: 10))
-        alternateRow.hover()
         let alternateReplace = element("conversation-repository-suggestion-alternate-replace")
-        XCTAssertTrue(alternateReplace.waitToExist(timeout: 5))
+        let alternateAdd = element("conversation-repository-suggestion-alternate-add")
+        let alternateSearch = element("conversation-repository-search")
+        alternateSearch.hover()
+        XCTAssertFalse(alternateReplace.exists, "The row buttons stay hidden until the keyboard or the pointer reaches the row.")
+        alternateSearch.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(alternateReplace.waitToExist(timeout: 5) && alternateAdd.exists, "Down should show the highlighted row's buttons without hovering it.")
+        XCTAssertTrue(alternateReplace.isHittable && alternateAdd.isHittable)
         XCTAssertLessThanOrEqual(alternateRow.frame.maxX - alternateReplace.frame.minX, 71, "Replace and plus should both sit in the space the row's text leaves clear.")
-        alternateReplace.hover()
-        attachScreenshot(named: "Hovering Replace on alternate")
-        alternateReplace.click()
+        XCTAssertFalse(alternateReplace.isSelected || alternateAdd.isSelected, "Down highlights the row itself.")
+        attachElementScreenshot(element("conversation-repository-picker"), named: "Keyboard highlighted row shows Replace and Add")
+        func keyboardSelection() -> [Bool] { [alternateReplace.isSelected, alternateAdd.isSelected] }
+        alternateSearch.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ keyboardSelection() == [true, false] }, timeout: 5), "Right should highlight Replace.")
+        attachElementScreenshot(element("conversation-repository-picker"), named: "Right highlights Replace")
+        alternateSearch.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ keyboardSelection() == [false, true] }, timeout: 5), "Right again should highlight Add.")
+        attachElementScreenshot(element("conversation-repository-picker"), named: "Right again highlights Add")
+        alternateSearch.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ keyboardSelection() == [true, false] }, timeout: 5), "Left should step back to Replace.")
+        alternateSearch.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ keyboardSelection() == [false, false] }, timeout: 5), "Left from Replace should highlight the row.")
+        alternateSearch.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ keyboardSelection() == [true, false] }, timeout: 5))
+        alternateSearch.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(element("conversation-repository-badge-alternate").waitToExist(timeout: 10))
         // Replace removes the worktrees one by one; the last secondary one is briefly the plain chip.
         XCTAssertTrue(waitUntil({ (try? attachedPaths().map { URL(fileURLWithPath: $0).lastPathComponent }) == ["alternate"] }, timeout: 15),
                       "Replace should leave only alternate attached: \(String(describing: try? attachedPaths()))")
         XCTAssertTrue(waitUntil({ !self.element("conversation-repository-badge-primary").exists
             && !self.element("conversation-repository-badge-secondary").exists
+            && !self.element("conversation-repository-badge-changes").exists
             && secondaryBranches.allSatisfy { !self.element("conversation-repository-badge-secondary-\($0)").exists } }, timeout: 10), "Replace should remove the previous repository badges.")
         attachScreenshot(named: "Replace left only alternate attached")
+        // Clicking a hovered row's Replace removes every selected repository too.
+        search("primary")
+        XCTAssertTrue(primaryRow.waitToExist(timeout: 10))
+        primaryRow.hover()
+        let primaryReplace = element("conversation-repository-suggestion-primary-replace")
+        XCTAssertTrue(primaryReplace.waitToExist(timeout: 5))
+        primaryReplace.hover()
+        attachScreenshot(named: "Hovering Replace on primary")
+        primaryReplace.click()
+        XCTAssertTrue(waitUntil({ (try? attachedPaths()) == [self.fixture.primary.path] }, timeout: 15),
+                      "Replace should leave only primary attached: \(String(describing: try? attachedPaths()))")
+        XCTAssertTrue(waitUntil({ !self.element("conversation-repository-badge-alternate").exists }, timeout: 10))
     }
     // case-contract: test_task_repository_settings_validate_persist_and_lock_after_start | Pending repository branch, merge-from, and merge-to settings wait for an active conversation turn, then persist across fresh CLI/XPC reads; a field saved while the repository's default branch-from and merge target are still being worked out waits for them and saves the typed value alongside the resolved defaults; invalid settings leave prior values intact, and settings are locked after worktree creation. Each setting is edited in place: the pencil beside a value opens an inline field with a checkmark that saves only that field and keeps the editor open on the saved value, and clicking outside the field or pressing Escape dismisses the edit without saving. The settings popover is wider than before with a larger title, and the repository chip's remove button is a larger target.
     func test_task_repository_settings_validate_persist_and_lock_after_start() throws {

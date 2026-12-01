@@ -512,6 +512,7 @@ extension ConversationManager {
         requiresSensitiveAnswerRedaction: Bool = false,
         hideSensitiveRecoveryPrompt: Bool = false,
         isPlayhouseNudge: Bool = false,
+        preservesComposerDraft: Bool = false,
         applyingUserInputRequestID: String? = nil,
         onUserInputApplied: (() throws -> Void)? = nil,
         historyMessageLimit: Int? = nil
@@ -531,6 +532,9 @@ extension ConversationManager {
         var ownsTurnReservation = false
         defer { if !ownsTurnReservation { ConversationTurnLaunch.sendStoppedWaiting(taskID, ownsTurn: false) } }
         let task = try tasks.conversationSubject(taskID)
+        // Any turn supersedes an automatic continue the usage limit scheduled: the task is
+        // moving again, on whichever provider and model this turn uses.
+        if !task.isStandaloneChat { try? await tasks.clearLimitContinuation(taskID) }
         if !task.isStandaloneChat, !isPlayhouseNudge, !text.hasPrefix(Self.pullRequestAutopilotPromptMarker) {
             try await tasks.clearPullRequestAutopilotSignature(taskID)
         }
@@ -636,6 +640,7 @@ extension ConversationManager {
                         requiresSensitiveAnswerRedaction: requiresSensitiveAnswerRedaction,
                         hideSensitiveRecoveryPrompt: hideSensitiveRecoveryPrompt,
                         isPlayhouseNudge: isPlayhouseNudge,
+                        preservesComposerDraft: preservesComposerDraft,
                         deferMissingOutcomeStatus: true,
                         statusBeforeSubmission: statusBeforeSubmission,
                         contextPageIDs: contextPageIDs,

@@ -40,6 +40,7 @@ extension TaskConversationView {
                                         TranscriptMessageRows(
                                             ids: renderedMessages.map(\.id),
                                             signatures: transcriptRowSignatures(renderedMessages, context: rowContext),
+                                            rowInputs: transcriptRowInputs(renderedMessages, context: rowContext),
                                             latestTurnStartID: rowContext.latestTurnStartID,
                                             virtualizer: scroll.virtualizer,
                                             pinnedIDs: Set([
@@ -175,7 +176,7 @@ extension TaskConversationView {
     /// Shown in place of the transcript while the conversation has no messages.
     package var emptyConversationPlaceholder: some PHView {
         AtomStack(common: AtomCommon(paddingX: 30, paddingY: 38)) {
-            AtomStack(props: StackProps(axis: "v", spacing: 0), common: AtomCommon(minHeight: 280, fillWidth: true)) {
+            AtomStack(props: StackProps(axis: "v", spacing: 0), common: AtomCommon(minHeight: 280, fillWidth: true, frameAlign: "center")) {
                 if task.isStandaloneChat || task.authoringPluginID != nil {
                     // A chat has no repository to name, so the placeholder keeps only
                     // its prompt. The leading spacer balances the trailing one that
@@ -681,7 +682,10 @@ extension TaskConversationView {
                 .onChange(of: pluginRegistry.plugins) { _, _ in
                     if slashEntries != nil { Task { await loadSlashEntries() } }
                 }
-                .task(id: task.id) {
+                // Read once the conversation is shown: the daemon builds both lists from the
+                // skill, MCP and agent folders, and they would otherwise compete with the history.
+                .task(id: hasLoadedConversation ? task.id : nil) {
+                    guard hasLoadedConversation else { return }
                     await loadMentions()
                     await loadSlashEntries()
                 }
@@ -728,7 +732,7 @@ private struct ConversationHistoryLoadingIndicator: PHView {
     @PHState private var isShown = false
 
     var body: some PHView {
-        AtomStack(props: StackProps(axis: "z"), common: AtomCommon(minHeight: 280, fillWidth: true)) {
+        AtomStack(props: StackProps(axis: "z"), common: AtomCommon(minHeight: 280, fillWidth: true, frameAlign: "center")) {
             if isShown {
                 AtomStack(props: StackProps(axis: "h", spacing: 8)) {
                     AtomSpinner(props: SpinnerProps(size: "small"))

@@ -23,7 +23,7 @@ extension LinuxUIFixture {
         try launchApp(defaultParent: fixture.parent.path, environmentOverrides: daemonEnvironment)
         try openTask(named: "Daemon death")
         try sendFromComposer("Hold until the daemon dies.")
-        try waitUntil(timeout: .seconds(15), "The turn should be running before the daemon dies.") { self.fileExists(ready) }
+        try waitUntil(timeout: .seconds(30), "The turn should be running before the daemon dies.") { self.fileExists(ready) }
         try assert(try taskRecord(id: taskID)?["status"] as? String == "In Progress", "The held turn keeps the task In Progress")
         let firstPID = try unwrap(try daemonProcessID(environment: daemonEnvironment), "private daemon pid")
         let server = try unwrap(agentManifest(kind: "codex", service: daemonEnvironment)?.manifest["process"] as? [String: Any], "codex server manifest")

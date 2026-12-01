@@ -109,7 +109,7 @@ products += [
 
 #if os(Linux)
 packageDependencies += [
-    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "c1bb4690a23118425239d8067637c91bd5b48cf3"),
+    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "b3e8766aecf3cf8714a0f70c81f1a96f4345e4a5"),
 ]
 targets += [
     .target(
@@ -146,7 +146,7 @@ targets += [
     .executableTarget(
         name: "PlayhouseLinux",
         dependencies: [
-            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse",
+            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse", "CVtePlayhouse",
             .product(name: "Gtk", package: "swift-cross-ui"),
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
@@ -158,6 +158,12 @@ targets += [
         path: "Platform/LinuxGtk",
         pkgConfig: "gtk4",
         providers: [.apt(["libgtk-4-dev"])]
+    ),
+    .systemLibrary(
+        name: "CVtePlayhouse",
+        path: "Platform/LinuxVte",
+        pkgConfig: "vte-2.91-gtk4",
+        providers: [.apt(["libvte-2.91-gtk4-dev"])]
     ),
     .target(
         name: "PlayhouseGtkCapture",

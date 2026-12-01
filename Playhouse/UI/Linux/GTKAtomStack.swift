@@ -92,6 +92,9 @@ extension PHAlignment {
 extension PHView {
     package func phStackAppearance(_ props: StackProps, onHover: ((Bool) -> Void)?) -> some PHView {
         var content = PHAnyView(self)
+        // As macOS's `clipShape`: offset or positioned children (the Done drawer's resting tab)
+        // don't draw outside a clipping stack.
+        if props.clip == true { content = PHAnyView(content.inspect(.afterUpdate) { playhouse_mark_clips($0.widgetPointer) }) }
         if props.hasFill || props.hasStroke {
             let radius = props.capsule == true ? Double.greatestFiniteMagnitude : max(0, props.cornerRadius ?? 0)
             let shape = RoundedRectangle(cornerRadius: radius)

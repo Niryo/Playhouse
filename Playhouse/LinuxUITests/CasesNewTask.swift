@@ -1,7 +1,7 @@
 import Foundation
 
 extension LinuxUIFixture {
-    // case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
+    // case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation, centered over the composer, prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
     func test_new_task_has_empty_conversation_history() throws {
         try launchApp()
         let parent = URL(fileURLWithPath: workspace).deletingLastPathComponent()
@@ -28,6 +28,11 @@ extension LinuxUIFixture {
         let plusMid = Double(plus.bounds[0]) + Double(plus.bounds[2]) / 2
         let captionMid = Double(caption.bounds[0]) + Double(caption.bounds[2]) / 2
         try assert(caption.bounds[1] >= plus.bounds[1] + plus.bounds[3] && abs(plusMid - captionMid) < 2, "The caption is centered below the plus")
+        let composerBox = try waitFor("message-composer")
+        let composerMid = Double(composerBox.bounds[0]) + Double(composerBox.bounds[2]) / 2
+        let titleMid = Double(title.bounds[0]) + Double(title.bounds[2]) / 2
+        try assert(abs(titleMid - composerMid) < 4 && abs(plusMid - composerMid) < 4,
+                   "The empty state is centered over the composer: title \(title.bounds), plus \(plus.bounds), composer \(composerBox.bounds)")
         try assert(try query("model-prompt") == nil, "The add action replaces the send prompt")
         try attach("empty-task-repository-choice")
         try attach("empty-task-plus-caption", elementID: "empty-conversation")

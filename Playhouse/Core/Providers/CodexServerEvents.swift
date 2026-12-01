@@ -177,6 +177,12 @@ extension CodexAppServerClient {
             }
         case "thread/tokenUsage/updated":
             reportCallUsage(params)
+        case "error":
+            // A failure Codex won't retry; a usage limit one marks its turn for `turn/completed`.
+            guard params["willRetry"] as? Bool != true,
+                  let threadID = params["threadId"] as? String, let turnID = params["turnId"] as? String,
+                  let error = params["error"] as? [String: Any], Self.isUsageLimitError(error) else { return }
+            usageLimitTurnKeys.insert(Self.turnKey(threadID: threadID, turnID: turnID))
         case "account/rateLimits/updated":
             if let snapshot = params["rateLimits"] as? [String: Any] {
                 AgentUsageStore.shared(scope: runtimeScope).recordCodexUpdate(snapshot)
@@ -259,11 +265,12 @@ extension CodexAppServerClient {
             }
 
             let key = Self.turnKey(threadID: threadID, turnID: turnID)
+            defer { usageLimitTurnKeys.remove(key) }
             let result: Result<Void, Error>
             if turn["status"] as? String == "completed" {
                 result = .success(())
             } else {
-                result = .failure(ClientError.turnFailed(Self.turnFailureDescription(turn)))
+                result = .failure(Self.turnFailure(turn, reportedUsageLimit: usageLimitTurnKeys.contains(key)))
             }
 
             if let pending = pendingCompactions[threadID], pending.turnID == turnID {

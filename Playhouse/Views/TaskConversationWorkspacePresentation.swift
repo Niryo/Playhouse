@@ -207,6 +207,7 @@ extension TaskConversationView {
     }
     package func showRepositoryPicker() {
         isShowingRepositoryPicker = true
+        repositoryKeyboardTarget = nil
         loadRecentRepositories()
         if suggestedRepositories.isEmpty { loadSuggestedRepositories() }
     }
@@ -289,7 +290,8 @@ extension TaskConversationView {
                 highlighted: repositorySuggestionIndex,
                 focusesSearch: isNewTask,
                 canSubmit: isUsingSavedRepositoryDefault || available.indices.contains(repositorySuggestionIndex),
-                canReplace: !task.repositoryWorktrees.isEmpty
+                canReplace: !task.repositoryWorktrees.isEmpty,
+                keyboardTarget: repositoryKeyboardTarget
             ),
             actions: RepositoryPickerActions(
                 chooseParent: { chooseRepositoryParentFolder() },
@@ -298,13 +300,19 @@ extension TaskConversationView {
                     let available = pickerRepositories
                     guard !available.isEmpty else { return }
                     didOverrideRepositoryDefault = true
-                    repositorySuggestionIndex = direction == "down"
-                        ? min(repositorySuggestionIndex + 1, available.count - 1)
-                        : max(repositorySuggestionIndex - 1, 0)
+                    let move = RepositoryPickerModel.keyboardMove(
+                        direction, highlighted: repositorySuggestionIndex, target: repositoryKeyboardTarget,
+                        count: available.count, canReplace: !task.repositoryWorktrees.isEmpty
+                    )
+                    repositorySuggestionIndex = move.highlighted
+                    repositoryKeyboardTarget = move.target
                 },
                 submit: {
                     let available = pickerRepositories
-                    if isUsingSavedRepositoryDefault {
+                    if repositoryKeyboardTarget == "replace", !task.repositoryWorktrees.isEmpty,
+                       available.indices.contains(repositorySuggestionIndex) {
+                        replaceRepositories(with: available[repositorySuggestionIndex])
+                    } else if isUsingSavedRepositoryDefault {
                         let savedRepositories = validLastSelectedRepositoryURLs
                         guard !savedRepositories.isEmpty else { return }
                         selectRepositories(savedRepositories)
@@ -327,6 +335,7 @@ extension TaskConversationView {
     package func replaceRepositories(with repository: URL) {
         didOverrideRepositoryDefault = true
         isShowingRepositoryPicker = false
+        repositoryKeyboardTarget = nil
         repositorySearch = ""
         Task { @MainActor in
             do {
@@ -398,6 +407,7 @@ extension TaskConversationView {
         isApplyingDefault: Bool = false
     ) {
         isShowingRepositoryPicker = false
+        repositoryKeyboardTarget = nil
         repositorySearch = ""
         if isApplyingDefault { isApplyingSavedRepositories = true }
         Task { @MainActor in
@@ -415,7 +425,13 @@ extension TaskConversationView {
                     repositoriesToAdd.append(path)
                 }
                 if !repositoriesToAdd.isEmpty {
-                    _ = try await manager.addRepositories(task.id, repositoryPaths: repositoriesToAdd)
+                    // Saved as pending at once, so the chip shows while a turn runs; the
+                    // worktree is created when the next turn starts.
+                    _ = try await manager.addRepositories(
+                        task.id,
+                        repositoryPaths: repositoriesToAdd,
+                        duringActiveConversation: true
+                    )
                 }
                 let availablePaths = selectedPaths.filter { path in
                     FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).appendingPathComponent(".git").path)

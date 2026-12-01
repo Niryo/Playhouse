@@ -1,7 +1,7 @@
 FROM swift:6.4.3-resolute@sha256:e0f67c4120502628d4ced5058df25d334332e21501ae1a0797fd0c0a96486e79
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        dbus-x11 gh git libgtk-4-dev libjavascriptcoregtk-6.0-dev libsqlite3-dev pkg-config \
+        dbus-x11 gh git libgtk-4-dev libjavascriptcoregtk-6.0-dev libvte-2.91-gtk4-dev libsqlite3-dev pkg-config \
         python3 python3-pil util-linux xauth xvfb \
     && rm -rf /var/lib/apt/lists/*
 

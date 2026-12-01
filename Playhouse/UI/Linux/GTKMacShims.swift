@@ -36,11 +36,14 @@ extension SwiftCrossUI.View {
         PHActionButtonHoverEmphasis(content: self, padding: Int(padding.rounded()))
     }
 
+    /// SwiftUI's `equatable`: the view's subtree keeps its layouts while its parent passes an
+    /// equal view (the fork's `EquatableView`).
+    public func equatable() -> SwiftCrossUI.EquatableView<Self> where Self: Equatable {
+        SwiftCrossUI.EquatableView(content: self)
+    }
+
     /// SwiftUI's `ignoresSafeArea`: GTK windows have no safe area.
     public func ignoresSafeArea() -> some SwiftCrossUI.View { self }
-
-    /// SwiftUI's `equatable`: SwiftCrossUI already skips unchanged views.
-    public func equatable() -> some SwiftCrossUI.View { self }
 
     public func navigationSplitViewColumnWidth(min: Double? = nil, ideal: Double, max: Double? = nil) -> some SwiftCrossUI.View {
         frame(width: ideal)
@@ -327,4 +330,9 @@ package enum HoverRevealScrollers {
     /// scroller's width: controls kept at the edge, such as the board's Done drawer, sit left of it.
     package static let scrollerWidth: CGFloat = 14
 }
+
+/// Builds `content` and keeps its layouts while `key` is equal and no state read while building
+/// or laying it out has changed (the fork's `StateReadBoundary`). `key` must hold every value
+/// `content` takes from the caller's body other than states.
+public typealias PHReusedWhileUnchanged<Key: Equatable, Content: SwiftCrossUI.View> = SwiftCrossUI.StateReadBoundary<Key, Content>
 #endif

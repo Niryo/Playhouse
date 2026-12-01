@@ -1158,6 +1158,22 @@ def main():
                 write({"type": "result", "subtype": "error", "is_error": True,
                        "result": "Fixture provider echoed Answer: Green and the private recovery prompt."})
                 continue
+            # `.usage-limit` ({"resetsAt": epoch seconds or null, "result": text}) makes the next
+            # turn fail on the plan's usage limit, as Claude Code reports it: a rejected
+            # `rate_limit_event` carrying the reset, then an error result. Later turns succeed.
+            usage_limit = Path(str(sys.argv[0]) + ".usage-limit")
+            if usage_limit.exists():
+                limit = json.loads(usage_limit.read_text(encoding="utf-8"))
+                usage_limit.unlink(missing_ok=True)
+                if limit.get("resetsAt"):
+                    write({"type": "rate_limit_event", "rate_limit_info": {
+                        "status": "rejected", "rateLimitType": "five_hour", "resetsAt": limit["resetsAt"], "utilization": 1.0}})
+                turn["failure"] = limit["result"]
+                history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
+                history["turns"].append(turn)
+                history_path.write_text(json.dumps(history), encoding="utf-8")
+                write({"type": "result", "subtype": "error", "is_error": True, "result": limit["result"]})
+                continue
             # `.fail-new-page` makes the next New page prompt's turn fail before it answers.
             fail_new_page = Path(str(sys.argv[0]) + ".fail-new-page")
             if user_text.rstrip().endswith(CHAT_NEW_PAGE_PROMPT) and fail_new_page.exists():

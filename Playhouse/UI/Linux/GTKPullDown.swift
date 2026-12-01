@@ -72,7 +72,7 @@ private final class MenuAnchor: Gtk.Widget {
         gtk_menu_button_set_has_frame(opaquePointer, props.style == "bordered" ? 1 : 0)
         gtk_widget_set_sensitive(widgetPointer, props.disabled == true ? 0 : 1)
         gtk_widget_set_cursor_from_name(widgetPointer, props.disabled == true ? nil : "pointer")
-        gtk_widget_set_tooltip_text(widgetPointer, common.help ?? common.label ?? props.text)
+        playhouse_set_tooltip_text(widgetPointer, common.help ?? common.label ?? props.text)
         applyGTKAccessibility(common, to: self)
         if groups != props.items {
             groups = props.items

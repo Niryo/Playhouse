@@ -175,7 +175,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(fresh["contextFolders"] as? [String], [fixture.custom.path])
         attachScreenshot(named: "Concurrent repository removal rejects a stale settings save")
     }
-    // case-contract: test_task_repository_removal_preserves_state_on_dirty_worktree | Removing one of two pending repositories leaves the remaining repository in task context and remembered settings, while preserving the removed source repository; the next task restores only the remaining remembered repository. Removing a pending repository preserves other context folders; removing a clean managed worktree through the GUI waits for an active turn, while the task repository API removes it from context immediately and defers clean worktree deletion until the turn releases; a bridge service restart preserves the cleanup intent and a fresh request completes removal; if the active turn writes files before release, deferred cleanup preserves that worktree and its changes; a dirty worktree rejects removal and preserves its task record and files.
+    // case-contract: test_task_repository_removal_preserves_state_on_dirty_worktree | Removing one of two pending repositories leaves the remaining repository in task context and remembered settings, while preserving the removed source repository; the next task restores only the remaining remembered repository. Removing a pending repository preserves other context folders; removing a clean managed worktree through the GUI waits for an active turn, while the task repository API removes it from context immediately and defers clean worktree deletion until the turn releases; a bridge service restart preserves the cleanup intent and a fresh request completes removal, while a deferred cleanup whose worktree was deleted before the restart is cleared once, without a failure, and no later request retries it; if the active turn writes files before release, deferred cleanup preserves that worktree and its changes; a dirty worktree rejects removal and preserves its task record and files.
     func test_task_repository_removal_preserves_state_on_dirty_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         // Its own daemon, so killing it below leaves the UI runner's shared one alone.
@@ -248,6 +248,30 @@ extension PlayhouseUITests {
         }
         _ = try runCLI(["task", "repository", "remove", cleanActiveID, "--repo", fixture.alternate.path], extraEnvironment: daemonEnvironment)
         XCTAssertTrue(FileManager.default.fileExists(atPath: cleanWorktreePath))
+        // A second deferred cleanup whose worktree is deleted while no daemon runs.
+        element("back-to-board-button").click()
+        let goneTitle = "Missing worktree repository removal through API"
+        let gone = try runCLI([
+            "task", "create", "--title", goneTitle, "--prompt", "Fixture task description.",
+            "--repo", fixture.alternate.path,
+            "--root", fixture.custom.path,
+        ])["result"] as? [String: Any]
+        let goneID = try XCTUnwrap(gone?["id"] as? String)
+        openTask(named: goneTitle)
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: goneTitle)
+        let goneWorktreePath = try XCTUnwrap(repositoryRecord(taskID: goneID, repositoryPath: fixture.alternate.path)?["worktreePath"] as? String)
+        let goneReservation = try ConversationTurnLockBarrier(dataDirectory: dataDirectory, taskID: goneID)
+        var goneReservationReleased = false
+        defer {
+            if !goneReservationReleased { try? goneReservation.release() }
+        }
+        _ = try runCLI(["task", "repository", "remove", goneID, "--repo", fixture.alternate.path], extraEnvironment: daemonEnvironment)
+        let lockDirectory = dataDirectory.appendingPathComponent("conversation-turn-locks", isDirectory: true)
+        let goneIntents = {
+            ((try? FileManager.default.contentsOfDirectory(atPath: lockDirectory.path)) ?? [])
+                .filter { $0.hasPrefix(goneID + ".") && $0.hasSuffix(".repository-removal.json") }
+        }
+        XCTAssertEqual(goneIntents().count, 1, "The removal waiting for the turn should leave its cleanup intent.")
         let cleanupScheduled = try XCTUnwrap(diagnosticEvents().first {
             $0["event"] as? String == "workspace.repository.deferred_removal_scheduled"
                 && $0["taskID"] as? String == cleanActiveID
@@ -260,12 +284,26 @@ extension PlayhouseUITests {
             XCTAssertEqual(errno, ESRCH, "The bridge service should either be killed here or already have exited.")
         }
         XCTAssertTrue(waitUntil({ kill(bridgePID, 0) != 0 && errno == ESRCH }, timeout: 5), "The isolated bridge service should exit before recovery is tested.")
+        try FileManager.default.removeItem(atPath: goneWorktreePath)
         try cleanReservation.release()
         cleanReservationReleased = true
+        try goneReservation.release()
+        goneReservationReleased = true
         // A fresh daemon on the same service recovers the cleanup the killed one scheduled.
         _ = try runCLI(["task", "get", cleanActiveID], extraEnvironment: daemonEnvironment)
         XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: cleanWorktreePath) }, timeout: 10),
                       "Deferred cleanup should remove an unchanged managed worktree after the turn releases.")
+        // The cleanup whose worktree is gone drops its intent without running git, so no later request retries it.
+        let goneEvents = { (name: String) in
+            ((try? self.diagnosticEvents()) ?? []).filter { $0["event"] as? String == name && $0["taskID"] as? String == goneID }
+        }
+        XCTAssertTrue(waitUntil({ !goneEvents("workspace.repository.deferred_removal_worktree_missing").isEmpty }, timeout: 10),
+                      "A deferred cleanup whose worktree is already gone should be cleared.")
+        XCTAssertEqual(goneIntents(), [], "The cleared cleanup should leave no intent for later requests to retry.")
+        _ = try runCLI(["task", "get", goneID], extraEnvironment: daemonEnvironment)
+        XCTAssertEqual(goneEvents("workspace.repository.deferred_removal_failed").count, 0, "A missing worktree is not a failed cleanup.")
+        XCTAssertEqual(goneEvents("workspace.repository.deferred_removal_worktree_missing").count, 1,
+                       "The cleanup is cleared once, and a later request does not retry it.")
 
         element("back-to-board-button").click()
         let activeTitle = "Started repository removal through UI"
@@ -605,6 +643,7 @@ extension PlayhouseUITests {
     }
     // case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.
     func test_default_parent_settings_read_write_clear_and_validation() throws {
+        executionTimeAllowance = 300 // It picks a folder five times through the system open panel, which is slow to drive.
         keepsSuggestionsFolderPrompt = true
         launchApp(defaultParent: nil)
         let initialSettings = try runCLI(["settings", "get"])["result"] as? [String: Any]

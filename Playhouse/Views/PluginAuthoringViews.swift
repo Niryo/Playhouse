@@ -130,7 +130,7 @@ package struct PluginAuthoringPreview: PHView {
                     }
                 }
             } else {
-                AtomStack(props: StackProps(axis: "v", spacing: 10), common: AtomCommon(fillWidth: true, fillHeight: true)) {
+                AtomStack(props: StackProps(axis: "v", spacing: 10), common: AtomCommon(fillWidth: true, fillHeight: true, frameAlign: "center")) {
                     AtomIcon(props: IconProps(name: PHIcon.squareOnSquare.name, textStyle: "largeTitle"))
                     AtomText(props: TextProps(text: "Your plugin preview will appear here", textStyle: "headline"))
                     if let plugin, !plugin.errors.isEmpty {

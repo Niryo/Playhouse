@@ -135,6 +135,57 @@ private final class PHAppActivationRegistration {
     var action: (@MainActor () -> Void)?
 }
 
+/// Gives a sheet's or alert's parent window the keyboard back when the sheet closes, as a
+/// desktop window manager does (and as a macOS sheet, inside its window, never takes it away). A
+/// window manager that doesn't (the UI tests' display) otherwise leaves no window active, so the
+/// main window's shortcuts stop working until it is clicked.
+@MainActor
+public enum PHDialogFocusReturn {
+    private static var installed = false
+
+    public static func install() {
+        guard !installed, let toplevels = gtk_window_get_toplevels() else { return }
+        installed = true
+        _ = playhouse_connect_simple(UnsafeMutableRawPointer(toplevels), "items-changed", nil) { _ in
+            MainActor.assumeIsolated { PHDialogFocusReturn.connectWindows() }
+        }
+        connectWindows()
+    }
+
+    /// Whether one of the app's other windows has the keyboard already (the user moved on to it).
+    private static func anotherWindowIsActive(than closing: UnsafeMutablePointer<GtkWindow>) -> Bool {
+        guard let toplevels = gtk_window_get_toplevels() else { return false }
+        for index in 0..<g_list_model_get_n_items(toplevels) {
+            guard let window = g_list_model_get_item(toplevels, index) else { continue }
+            defer { g_object_unref(window) }
+            let other = UnsafeMutablePointer<GtkWindow>(OpaquePointer(window))
+            if other != closing && gtk_window_is_active(other) != 0 { return true }
+        }
+        return false
+    }
+
+    private static func connectWindows() {
+        guard let toplevels = gtk_window_get_toplevels() else { return }
+        for index in 0..<g_list_model_get_n_items(toplevels) {
+            guard let window = g_list_model_get_item(toplevels, index) else { continue }
+            defer { g_object_unref(window) }
+            guard g_object_get_data(UnsafeMutablePointer(OpaquePointer(window)), "playhouse-focus-return") == nil else { continue }
+            g_object_set_data(UnsafeMutablePointer(OpaquePointer(window)), "playhouse-focus-return", UnsafeMutableRawPointer(bitPattern: 1))
+            // The window's surface is already hidden when "unmap" runs, so the window manager
+            // sees the parent's activation after the sheet went away.
+            _ = playhouse_connect_simple(window, "unmap", window) { window in
+                MainActor.assumeIsolated {
+                    guard let window else { return }
+                    let closing = UnsafeMutablePointer<GtkWindow>(OpaquePointer(window))
+                    guard !PHDialogFocusReturn.anotherWindowIsActive(than: closing), let parent = gtk_window_get_transient_for(closing),
+                          gtk_widget_get_visible(UnsafeMutablePointer(OpaquePointer(parent))) != 0 else { return }
+                    gtk_window_present(parent)
+                }
+            }
+        }
+    }
+}
+
 /// Watches every GTK toplevel window's `is-active` and tells the registered views when the app
 /// as a whole becomes active again (no window of it was active, now one is).
 @MainActor
@@ -416,22 +467,43 @@ extension SwiftCrossUI.View {
         action: @escaping (Value) -> Void
     ) -> some SwiftCrossUI.View {
         background(PHGeometryReader { proxy in
-            PHGeometryReport(value: transform(proxy), action: action)
+            // A layout probe can propose an unbounded size, which a flexible view takes; SwiftUI
+            // only reports the geometry a view is placed at, so an unbounded one isn't reported
+            // (a width fed back into a frame would otherwise grow without bound).
+            if proxy.size.width.isFinite && proxy.size.height.isFinite {
+                PHGeometryReport(value: transform(proxy), action: action)
+            }
         })
     }
 
     public func coordinateSpace(name: String) -> some SwiftCrossUI.View { self }
 }
 
+/// Reports the geometry the view is committed at. SwiftCrossUI also lays a view out at the sizes
+/// its parents probe (its minimum, its ideal size), and `onChange` runs during those passes, so a
+/// value read there flipped between the probed and the real size on every layout: each flip set
+/// the caller's state, which laid the whole conversation out again and probed it again.
 private struct PHGeometryReport<Value: Equatable>: SwiftCrossUI.View {
+    @SwiftCrossUI.State private var reported = PHGeometryReportStorage<Value>()
     let value: Value
     let action: (Value) -> Void
 
-    var body: some SwiftCrossUI.View {
-        SwiftCrossUI.Color.clear
-            .onAppear { action(value) }
-            .onChange(of: value) { action(value) }
+    var body: some SwiftCrossUI.View { SwiftCrossUI.Color.clear }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        defaultCommit(widget, children: children, layout: layout, environment: environment, backend: backend)
+        guard reported.value != value else { return }
+        reported.value = value
+        action(value)
     }
+}
+
+/// The value last reported, kept in a reference cell so remembering it lays nothing out.
+private final class PHGeometryReportStorage<Value> {
+    var value: Value?
 }
 
 /// SwiftUI's preference key: a value a view passes up to an ancestor's `onPreferenceChange`.

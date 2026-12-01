@@ -36,7 +36,7 @@ package struct PHGtkStepSlider: GtkWidgetRepresentable {
         if let value = common.value {
             gtk_accessible_update_property_value_text(OpaquePointer(scale.widgetPointer), value)
         }
-        gtk_widget_set_tooltip_text(scale.widgetPointer, common.help)
+        playhouse_set_tooltip_text(scale.widgetPointer, common.help)
         let report = onChange
         scale.valueChanged = { range in
             let step = Int(range.value.rounded())
@@ -77,6 +77,13 @@ package struct PHGtkDragStrip: GtkWidgetRepresentable {
         widget.handlers.onDrag = onDrag
         widget.handlers.onDragEnd = onDragEnd
         gtk_widget_set_cursor_from_name(widget.widgetPointer, vertical ? "row-resize" : "col-resize")
+    }
+
+    /// Takes all the room offered: a drawing area asks for none, so a strip framed only on its
+    /// thickness (a resize handle laid over a border) would otherwise be drawn, and grabbed, at 0×0.
+    package func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: DragStripWidget, context: Context) -> ViewSize {
+        func finite(_ value: Double?) -> Double { value.flatMap { $0.isFinite ? $0 : nil } ?? 1 }
+        return ViewSize(finite(proposal.width), finite(proposal.height))
     }
 }
 
