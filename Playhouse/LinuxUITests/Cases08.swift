@@ -839,7 +839,19 @@ extension LinuxUIFixture {
     /// Scrolls Settings' General form (560 x 420, macOS's Form size) until `id` lies inside its
     /// visible area, as XCUITest scrolls an element into view before clicking it.
     private func revealInSettingsForm(_ id: String) throws -> AccessibleElement {
-        let anchor = try waitFor("appearance-picker", timeout: .seconds(10))
+        // The visible area is measured from the picker at the form's top, so first scroll back up
+        // what an earlier reveal scrolled. The pointer sits just below the page's Back button,
+        // which is inside the form at any scroll position.
+        let back = try waitFor("close-workspace-settings", timeout: .seconds(10))
+        var anchor = try waitFor("appearance-picker", timeout: .seconds(10))
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(anchor.midX), String(back.bottom + 100)])
+        for _ in 0..<30 {
+            _ = try command("/usr/bin/xdotool", ["click", "4"])
+            Thread.sleep(forTimeInterval: 0.15)
+            let scrolled = try waitFor("appearance-picker")
+            if scrolled.top == anchor.top { break }
+            anchor = scrolled
+        }
         // The picker is the form's first row: 20 points of form padding, the section title and its group's 12.
         let visibleBottom = anchor.top - 60 + 420
         var target = try waitFor(id, timeout: .seconds(10))
