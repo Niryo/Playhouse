@@ -6,23 +6,33 @@ import SwiftCrossUI
 package struct PHGtkScroll<Content: PHView>: PHView {
     let axis: String?
     let onEndReached: (() -> Void)?
+    /// Each new `scrollRequest` scrolls the descendant Stack whose `scrollID` is `scrollTo` to the top.
+    var scrollTo: String? = nil
+    var scrollRequest: Int? = nil
     @PHViewBuilder var content: () -> Content
     @State private var endWatch = PHScrollEndWatch()
+    @State private var anchorRequest = PHScrollAnchorRequest()
 
-    package init(axis: String? = nil, onEndReached: (() -> Void)? = nil, @PHViewBuilder content: @escaping () -> Content) {
+    package init(axis: String? = nil, onEndReached: (() -> Void)? = nil, scrollTo: String? = nil, scrollRequest: Int? = nil,
+                 @PHViewBuilder content: @escaping () -> Content) {
         self.axis = axis
         self.onEndReached = onEndReached
+        self.scrollTo = scrollTo
+        self.scrollRequest = scrollRequest
         self.content = content
     }
 
     package var body: some PHView {
         endWatch.onEndReached = onEndReached
         let endWatch = endWatch
+        let anchorRequest = anchorRequest
+        let target = scrollTo, request = scrollRequest
         return SwiftCrossUI.ScrollView(axes, content)
             .inspect(.afterUpdate) { scroll in
                 guard let native = scroll as? Gtk.ScrolledWindow else { return }
                 gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
                 endWatch.attach(to: native.opaquePointer)
+                anchorRequest.update(native, target: target, request: request)
             }
     }
 
@@ -31,6 +41,44 @@ package struct PHGtkScroll<Content: PHView>: PHView {
         case "h": .horizontal
         case "both": [.horizontal, .vertical]
         default: .vertical
+        }
+    }
+}
+
+/// A Stack's `scrollID`, kept as its widget name so an enclosing scroll view can find it.
+@MainActor
+package enum PHGtkScrollAnchor {
+    static let prefix = "playhouse-scroll-"
+
+    package static func mark(_ widget: Gtk.Widget, _ scrollID: String?) {
+        let pointer = widget.widgetPointer
+        if let scrollID {
+            gtk_widget_set_name(pointer, prefix + scrollID)
+        } else if let name = gtk_widget_get_name(pointer), String(cString: name).hasPrefix(prefix) {
+            gtk_widget_set_name(pointer, "")
+        }
+    }
+}
+
+/// Scrolls to the marked Stack once per new request, on the next turn, once the content that
+/// grows to reach it is laid out, as macOS's AtomScroll does.
+@MainActor
+final class PHScrollAnchorRequest {
+    private var handled: Int?
+
+    func update(_ scroll: Gtk.ScrolledWindow, target: String?, request: Int?) {
+        guard request != handled else { return }
+        let first = handled == nil
+        handled = request
+        // The first request seen is the one the view was built with, not a new one.
+        guard !first || (request ?? 0) > 0, let target else { return }
+        let pointer = scroll.widgetPointer
+        let name = PHGtkScrollAnchor.prefix + target
+        Task { @MainActor in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(30))
+                if playhouse_scrolled_window_scroll_to_named(pointer, name) != 0 { return }
+            }
         }
     }
 }

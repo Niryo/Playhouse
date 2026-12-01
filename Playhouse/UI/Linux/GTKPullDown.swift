@@ -17,17 +17,28 @@ package struct PHGtkPullDown: PHView {
         self.onMenu = onMenu
     }
 
+    /// SwiftCrossUI's GTK representable keeps the value it was first created with, so each render
+    /// hands the anchor its menu through this box: a skill's menu follows the skill (Enable once it
+    /// is off, Remove Outside Link once it is linked) instead of keeping its first items.
+    @State private var latest = LatestMenu()
+
     package var body: some PHView {
-        Anchor(props: props, common: common, onMenu: onMenu)
+        let _ = { latest.value = (props, common, onMenu) }()
+        Anchor(latest: latest, rendered: (props, common, onMenu))
+    }
+
+    @MainActor
+    private final class LatestMenu {
+        var value: (MenuProps, AtomCommon, (String) -> Void)?
     }
 
     private struct Anchor: GtkWidgetRepresentable {
-        let props: MenuProps
-        let common: AtomCommon
-        let onMenu: (String) -> Void
+        let latest: LatestMenu
+        let rendered: (MenuProps, AtomCommon, (String) -> Void)
 
         func makeGtkWidget(context: Context) -> MenuAnchor { MenuAnchor() }
         func updateGtkWidget(_ widget: MenuAnchor, context: Context) {
+            let (props, common, onMenu) = latest.value ?? rendered
             widget.configure(props, common: common, onMenu: onMenu)
         }
     }

@@ -159,6 +159,11 @@ extension AtomCommon {
     }
 }
 
+@MainActor
+final class AtomPopoverHoverGeneration {
+    var value = 0
+}
+
 /// A popover over its anchor, open while `props.isPresented`: a GTK popover
 /// pointing at the anchor from `arrowEdge`. A hover popover opens after its
 /// delay while the pointer is over the anchor.
@@ -169,26 +174,31 @@ package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
     @PHViewBuilder package var anchor: () -> PHAnchor
     @PHViewBuilder package var content: () -> Content
     @PHState private var hoverShown = false
-    @PHState private var hoverGeneration = 0
+    /// Counts pointer entries and exits without redrawing: a redraw as the pointer enters a row
+    /// lands between the press and release of a click on a switch in it and loses the click.
+    @PHState private var hoverGeneration = AtomPopoverHoverGeneration()
 
     package var body: some PHView {
-        anchor()
+        let hoverGeneration = hoverGeneration
+        return anchor()
             .phOnHover { hovering in
                 guard props.hover == true else { return }
-                hoverGeneration += 1
-                let generation = hoverGeneration
+                hoverGeneration.value += 1
+                let generation = hoverGeneration.value
                 if hovering {
                     let delay = props.delay ?? PopoverProps.defaultHoverDelay
                     Task { @MainActor in
                         try? await Task.sleep(for: .seconds(delay))
-                        if generation == hoverGeneration { hoverShown = true }
+                        if generation == hoverGeneration.value, !hoverShown { hoverShown = true }
                     }
-                } else {
+                } else if hoverShown {
                     hoverShown = false
                 }
             }
             .phGtkPopover(isPresented: PHBinding(
-                get: { props.hover == true ? (props.isPresented && hoverShown) : props.isPresented },
+                // A hover popover shows while presented or once the pointer has rested on its
+                // anchor, as macOS's PHHoverPopoverPresenter does.
+                get: { props.hover == true ? (props.isPresented || hoverShown) : props.isPresented },
                 set: { shown in
                     if !shown {
                         hoverShown = false

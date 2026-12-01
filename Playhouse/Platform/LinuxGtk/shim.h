@@ -577,6 +577,59 @@ static inline void playhouse_text_buffer_place_cursor_at_end(GtkTextBuffer *buff
     gtk_text_buffer_place_cursor(buffer, &end);
 }
 
+/// Replaces the characters [start, end) with `text` and leaves the cursor after it, as typing would.
+static inline void playhouse_text_buffer_replace(GtkTextBuffer *buffer, int start, int end, const char *text) {
+    GtkTextIter first, last;
+    gtk_text_buffer_get_iter_at_offset(buffer, &first, start);
+    gtk_text_buffer_get_iter_at_offset(buffer, &last, end);
+    gtk_text_buffer_begin_user_action(buffer);
+    gtk_text_buffer_delete(buffer, &first, &last);
+    gtk_text_buffer_insert(buffer, &first, text, -1);
+    gtk_text_buffer_end_user_action(buffer);
+    gtk_text_buffer_place_cursor(buffer, &first);
+}
+
+/// The first descendant of `root` (depth first) whose widget name is `name`.
+static inline GtkWidget *playhouse_find_named_descendant(GtkWidget *root, const char *name) {
+    for (GtkWidget *child = gtk_widget_get_first_child(root); child; child = gtk_widget_get_next_sibling(child)) {
+        if (g_strcmp0(gtk_widget_get_name(child), name) == 0) return child;
+        GtkWidget *found = playhouse_find_named_descendant(child, name);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/// Scrolls the scrolled window until its descendant named `name` sits at its top; FALSE when
+/// there is no such descendant or it is not laid out yet.
+static inline gboolean playhouse_scrolled_window_scroll_to_named(GtkWidget *scrolled, const char *name) {
+    GtkWidget *target = playhouse_find_named_descendant(scrolled, name);
+    if (!target) return FALSE;
+    graphene_point_t origin = GRAPHENE_POINT_INIT(0, 0), point;
+    if (!gtk_widget_compute_point(target, scrolled, &origin, &point)) return FALSE;
+    GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+    gtk_adjustment_set_value(adjustment, gtk_adjustment_get_value(adjustment) + point.y);
+    return TRUE;
+}
+
+/// Removes the tag named `name` from the whole buffer.
+static inline void playhouse_text_buffer_clear_tag(GtkTextBuffer *buffer, const char *name) {
+    GtkTextTag *tag = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer), name);
+    if (!tag) return;
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    gtk_text_buffer_remove_tag(buffer, tag, &start, &end);
+}
+
+/// Draws the characters [start, end) in `color` with a tag named `name`, created on first use.
+static inline void playhouse_text_buffer_apply_color_tag(GtkTextBuffer *buffer, const char *name, const char *color, int start, int end) {
+    GtkTextTag *tag = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer), name);
+    if (!tag) tag = gtk_text_buffer_create_tag(buffer, name, "foreground", color, NULL);
+    GtkTextIter first, last;
+    gtk_text_buffer_get_iter_at_offset(buffer, &first, start);
+    gtk_text_buffer_get_iter_at_offset(buffer, &last, end);
+    gtk_text_buffer_apply_tag(buffer, tag, &first, &last);
+}
+
 /// The height `widget` needs at `width`.
 static inline int playhouse_widget_height_for_width(GtkWidget *widget, int width) {
     int minimum = 0, natural = 0;
