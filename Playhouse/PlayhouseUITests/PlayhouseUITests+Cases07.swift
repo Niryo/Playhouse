@@ -291,7 +291,7 @@ extension PlayhouseUITests {
         XCTAssertEqual((fresh["repositoryWorktrees"] as? [Any])?.count, 0)
         attachScreenshot(named: "Edited ordered folders in task conversation")
     }
-    // case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection waits for an active turn and persists a pending auto branch. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
+    // case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection during an active turn attaches the repository at once, so its chip shows while the turn runs, as a pending auto branch whose worktree waits for a later turn. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
     func test_conversation_repository_picker_adds_repository_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         launchApp(defaultParent: fixture.parent.path)
@@ -323,21 +323,16 @@ extension PlayhouseUITests {
             if !conversationReservationReleased { try? conversationReservation.release() }
         }
         search.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        Thread.sleep(forTimeInterval: 0.25)
-        XCTAssertEqual(
-            (try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])?.count,
-            0,
-            "The selected repository should not be attached until the conversation turn releases its reservation."
-        )
-        XCTAssertEqual(
-            accessibleLabelOrValue(of: repositoryTitle()),
-            "primary",
-            "A Git workspace root should name its repository before the pending worktree is attached."
-        )
+        let badge = element("conversation-repository-badge-primary")
+        XCTAssertTrue(badge.waitToExist(timeout: 5), "The selected repository's chip should show while the conversation turn still holds its reservation.")
+        attachScreenshot(named: "Repository chip shown while the turn reservation is held")
+        attachScreenshot(named: "Repository chip close-up while the turn reservation is held", around: [badge, element("task-view-title")])
+        let attachedDuringTurn = try XCTUnwrap(try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])
+        XCTAssertEqual(attachedDuringTurn.count, 1, "The selected repository should be attached without waiting for the turn.")
+        XCTAssertEqual(attachedDuringTurn.first?["isPending"] as? Bool, true, "A repository added during a turn should wait as pending for a later turn's worktree.")
+        XCTAssertEqual(attachedDuringTurn.first?["worktreePath"] as? String, fixture.primary.path, "No worktree should be created while the turn runs.")
         try conversationReservation.release()
         conversationReservationReleased = true
-        let badge = element("conversation-repository-badge-primary")
-        XCTAssertTrue(badge.waitToExist(timeout: 10))
         let emptyTitle = repositoryTitle()
         XCTAssertEqual(accessibleLabelOrValue(of: emptyTitle), "primary", "The prominent empty-conversation title should identify the selected repository.")
         XCTAssertTrue(waitUntil({ repositoryTitleHasColor(emptyTitle, appearance: "dark") }, timeout: 5), "Dark appearance should render an orange repository title.")

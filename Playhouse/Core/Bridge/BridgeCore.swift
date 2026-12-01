@@ -523,6 +523,9 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     package let schedule: TaskScheduleRecord?
     /// The recurring schedule that started this task, if any.
     package let scheduleSourceTaskID: UUID?
+    /// When Playhouse continues a task its provider's usage limit stopped; internal state,
+    /// not a schedule the user set.
+    package var limitContinueAt: Date? = nil
     /// The plugin placement a plugin editor builds for, if any.
     package var pluginPlacement: String?
     package let authoredPluginID: String?
@@ -536,6 +539,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         let boardTask = task as? BoardTask
         schedule = boardTask.flatMap(TaskScheduleRecord.init(task:))
         scheduleSourceTaskID = boardTask?.scheduleSourceTaskID
+        limitContinueAt = boardTask?.limitContinueAt
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement
         authoredPluginID = (task as? StandaloneChat)?.authoredPluginID
         pluginAuthoringName = (task as? StandaloneChat)?.pluginAuthoringName

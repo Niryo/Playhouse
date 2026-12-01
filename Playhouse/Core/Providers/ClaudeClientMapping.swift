@@ -81,6 +81,9 @@ extension ClaudeCodeClient {
             || normalized.contains("authentication") || normalized.contains("oauth token") {
             return ClientError.authentication(text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        if let limit = ProviderUsageLimitError.detect(provider: ConversationProvider.claude.rawValue, text: text) {
+            return limit
+        }
         return error
     }
 

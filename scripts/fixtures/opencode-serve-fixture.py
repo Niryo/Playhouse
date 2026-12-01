@@ -29,6 +29,8 @@ What a prompt does is chosen by markers in its text:
 - `[[background-hold]]` starts that job, writes `<executable>.hold-ready` and holds the turn until
   the job is cancelled or the session interrupted.
 - `[[auth]]` fails the execution the way OpenCode does without a usable model provider.
+- `[[usage-limit]]` fails the execution on the provider's rate limit: a 429 whose `Retry-After`
+  header says the limit lifts in two hours.
 - `[[token-map]]` reads a long build log, runs an explore subagent and answers, in three model
   requests whose tokens grow with the session: each is sent a fixed hidden 2,000 tokens (OpenCode's
   system prompt and tools) plus a quarter of the characters of every message before it, the earlier
@@ -324,6 +326,10 @@ class Turn:
         if "[[auth]]" in prompt:
             outcome = "failed"
             error = {"type": "provider.auth", "message": "No model provider is connected. Run `opencode auth login`."}
+        elif "[[usage-limit]]" in prompt:
+            outcome = "failed"
+            error = {"type": "provider.rate_limit", "message": "Rate limit exceeded for this plan.", "statusCode": 429,
+                     "responseHeaders": {"Retry-After": "7200"}}
         elif "JSON Schema" in prompt and answers_path.exists():
             with LOCK:
                 answers = json.loads(answers_path.read_text(encoding="utf-8"))
