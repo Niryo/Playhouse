@@ -134,8 +134,37 @@ def bounds(node, pid):
         return [0, 0, 0, 0]
     x, y, _, _ = windows[active]
     popups = [(wx - x, wy - y, ww, wh) for window_id, (wx, wy, ww, wh) in windows.items() if window_id != active]
+    nested = nested_popover_origin(node, popups)
+    if nested is not None:
+        return [x + nested[0] + rect.x + POPOVER_CONTENT_INSET, y + nested[1] + rect.y + POPOVER_CONTENT_INSET, rect.width, rect.height]
     inset = popover_content_inset(node, popups)
     return [x + rect.x + inset, y + rect.y + inset, rect.width, rect.height]
+
+
+def nested_popover_origin(node, popups):
+    """For a node inside a popover opened from another popover (a menu in the Scheduled Tasks
+    popover), GTK reports the inner popover and its content relative to the outer popover's
+    surface, not the window. Its nearest ancestor the size of one of the app's popup windows,
+    but not at that window's place, is the inner popover: the content's offset within it is
+    kept, and the popup window gives the origin. Returns the window-relative offset to add to
+    the node's rectangle, or None outside a nested popover."""
+    if not popups:
+        return None
+    current = node.get_parent()
+    while current is not None and current.get_role() not in (Atspi.Role.APPLICATION, Atspi.Role.FRAME):
+        try:
+            component = current.get_component_iface()
+            rect = component.get_extents(Atspi.CoordType.WINDOW) if component else None
+        except GLib.Error:
+            rect = None
+        if rect is not None:
+            for px, py, pw, ph in popups:
+                if abs(rect.width - pw) <= 1 and abs(rect.height - ph) <= 1:
+                    if abs(rect.y - py) <= 1 and abs(rect.x - px) <= 8:
+                        return None  # a popover of the window itself
+                    return (px - rect.x, py - rect.y)
+        current = current.get_parent()
+    return None
 
 
 # GTK reports a popover itself at its surface's window-relative rectangle, but places the

@@ -346,7 +346,20 @@
     "test_task_title_is_selectable_and_matches_persisted_title",
     "test_task_worktree_preparation_serializes_auto_branch_claims",
     "test_test_bundle_rejects_unisolated_data_directory",
-    "test_turn_events_stream_to_a_watcher_that_did_not_send"
+    "test_turn_events_stream_to_a_watcher_that_did_not_send",
+    "test_external_git_edits_and_commit_refresh_workspace_changes",
+    "test_task_workspace_changes_over_limit_show_notice",
+    "test_task_token_usage_records_codex_turn_breakdown",
+    "test_task_token_usage_records_claude_turn_breakdown",
+    "test_task_token_waste_ranks_claude_items_by_size",
+    "test_task_token_waste_ranks_codex_items_by_size",
+    "test_task_raw_input_single_request_lists_resumed_instruction_copies_in_order",
+    "test_task_terminal_opens_shell_in_task_worktree",
+    "test_task_terminal_splits_per_repository_worktree",
+    "test_schedule_recurring_template_hidden_and_spawns_runs",
+    "test_scheduled_task_edit_and_page_management",
+    "test_task_raw_input_pages_final_transcript_without_duplicates",
+    "test_claude_native_auto_compaction_and_warm_idle"
   ],
   "installed": [
     "test_update_rejects_tampered_release"

@@ -78,6 +78,13 @@ package struct PHGtkDragStrip: GtkWidgetRepresentable {
         widget.handlers.onDragEnd = onDragEnd
         gtk_widget_set_cursor_from_name(widget.widgetPointer, vertical ? "row-resize" : "col-resize")
     }
+
+    /// Takes all the room offered: a drawing area asks for none, so a strip framed only on its
+    /// thickness (a resize handle laid over a border) would otherwise be drawn, and grabbed, at 0×0.
+    package func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: DragStripWidget, context: Context) -> ViewSize {
+        func finite(_ value: Double?) -> Double { value.flatMap { $0.isFinite ? $0 : nil } ?? 1 }
+        return ViewSize(finite(proposal.width), finite(proposal.height))
+    }
 }
 
 package final class DragStripHandlers {

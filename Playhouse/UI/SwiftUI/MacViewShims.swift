@@ -5,6 +5,14 @@ import SwiftUI
 // Hover tracking, press areas, accessibility anchors and other pieces of platform behavior
 // SwiftCrossUI lacks, built on AppKit views on macOS.
 
+extension View {
+    /// SwiftUI's own `onAppear`, which in a lazy stack runs once the row scrolls into view; the
+    /// GTK version waits for that itself, as its stacks build every row at once.
+    package func onAppearInLazyStack(perform action: @escaping () -> Void) -> some View {
+        onAppear(perform: action)
+    }
+}
+
 package struct PHHoverTracker: NSViewRepresentable {
     package var onChange: (Bool) -> Void
 

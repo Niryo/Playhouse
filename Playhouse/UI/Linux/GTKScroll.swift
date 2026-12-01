@@ -64,4 +64,35 @@ final class PHScrollEndWatch {
         wasAtEnd = atEnd
     }
 }
+extension SwiftCrossUI.View {
+    /// SwiftUI's `onAppear` for a row of a lazy stack, which runs once the row scrolls into
+    /// view. A GTK stack builds every row at once, so its own `onAppear` would run for rows
+    /// that are still out of sight (a list's last row asking for its next page right away).
+    public func onAppearInLazyStack(perform action: @escaping @MainActor () -> Void) -> some SwiftCrossUI.View {
+        PHScrollAppearanceView(content: self, action: action)
+    }
+}
+
+@MainActor
+private final class PHScrollAppearanceHandler {
+    var action: () -> Void = {}
+}
+
+private struct PHScrollAppearanceView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
+    let content: Content
+    let action: @MainActor () -> Void
+    @State private var handler = PHScrollAppearanceHandler()
+
+    var body: some SwiftCrossUI.View {
+        handler.action = action
+        let handler = handler
+        return inspectedNode(content) { widget in
+            playhouse_gtk_on_scroll_appearance(widget.widgetPointer, Unmanaged.passRetained(handler).toOpaque(), { context in
+                MainActor.assumeIsolated { Unmanaged<PHScrollAppearanceHandler>.fromOpaque(context!).takeUnretainedValue().action() }
+            }, { context in
+                Unmanaged<PHScrollAppearanceHandler>.fromOpaque(context!).release()
+            })
+        }
+    }
+}
 #endif

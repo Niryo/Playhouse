@@ -69,7 +69,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Niryo/swift-cross-ui",
       "state" : {
-        "revision" : "c1bb4690a23118425239d8067637c91bd5b48cf3"
+        "revision" : "b38ea45c8820b3eefa95c21ac59af385327943f7"
       }
     },
     {

@@ -151,6 +151,7 @@ private struct LinuxMainWindow: PHView {
         // their adaptive colors from, and on GTK's own widgets.
         .environment(\.colorScheme, appearance == "light" ? .light : .dark)
         .task(id: appearance) { playhouse_gtk_prefer_dark_theme(appearance == "light" ? 0 : 1) }
+        .task { PHDialogFocusReturn.install() }
         .task(id: pluginsRevision) { await pluginRegistry.reload() }
         .task {
             guard !isLifecycleReady else { return }

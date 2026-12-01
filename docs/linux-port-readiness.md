@@ -125,7 +125,7 @@ On Linux, process introspection reads `/proc`, process exit uses pidfds, and fil
 - the Monaco diff editor;
 - the settings section the app adds.
 
-The app installs `MacNativeViews` (`App/NativeViews/MacNativeViews.swift`), which wraps the existing `NSTextView`, SwiftTerm and WKWebView implementations.
+The app installs `MacNativeViews` (`App/NativeViews/MacNativeViews.swift`), which wraps the existing `NSTextView`, SwiftTerm and WKWebView implementations. The Linux app installs `LinuxNativeViews` (`LinuxApp/LinuxNativeViews.swift`); its task terminal (`LinuxApp/LinuxTerminalPanel.swift`) runs each shell in a VTE terminal (`libvte-2.91-gtk4`, through `Platform/LinuxVte`), with the same panel, panes and Clear Dark/Clear Light colors as the macOS SwiftTerm panel.
 
 ### ScriptEngine
 

@@ -35,8 +35,14 @@ struct LinuxNativeViews: NativeViewFactory {
     func makeTerminalSession() -> any NativeTerminalSession { LinuxTerminalSession() }
 
     func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView {
-        PHAnyView(AtomText(props: TextProps(text: "The terminal isn't available on Linux yet.", color: "secondary"),
-                           common: AtomCommon(testID: "terminal-panel-unavailable", padding: 12)))
+        guard let session = panel.session as? LinuxTerminalSession else { return PHAnyView(PHEmptyView()) }
+        let workspaceManager = panel.workspaceManager
+        return PHAnyView(LinuxTaskTerminalPanel(
+            session: session,
+            onRestart: { session.restart(workspaceManager: workspaceManager) },
+            onRestartPane: { session.restart($0, workspaceManager: workspaceManager) },
+            onClose: panel.onClose
+        ))
     }
 
     func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(LinuxDiffText(editor: editor)) }
@@ -44,11 +50,6 @@ struct LinuxNativeViews: NativeViewFactory {
     func resetDiffEditor() {}
 
     func settingsSection() -> PHAnyView { PHAnyView(PHEmptyView()) }
-}
-
-private final class LinuxTerminalSession: NativeTerminalSession {
-    func startIfNeeded(taskID: UUID, workspaceManager: WorkspaceManager) {}
-    func terminate() {}
 }
 
 // MARK: - Text conversion
