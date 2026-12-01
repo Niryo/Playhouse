@@ -67,9 +67,14 @@ extension PlayhouseUITests {
     }
     func chooseFolder(in panel: XCUIElement, folder: URL, confirmationButton: String) throws {
         XCTAssertTrue(panel.waitToExist(timeout: 10), "The system folder panel did not open.")
-        panel.typeKey("g", modifierFlags: [.command, .shift])
+        // A panel that has just opened may not be key yet and drops the shortcut, so press it again.
         let goToSheet = app.sheets.firstMatch
-        XCTAssertTrue(goToSheet.waitToExist(timeout: 5), "Go to Folder did not open from the system panel.")
+        var attempts = 0
+        repeat {
+            panel.typeKey("g", modifierFlags: [.command, .shift])
+            attempts += 1
+        } while !goToSheet.waitToExist(timeout: 3) && attempts < 3
+        XCTAssertTrue(goToSheet.exists, "Go to Folder did not open from the system panel.")
         let pathField = goToSheet.textFields.firstMatch
         XCTAssertTrue(pathField.waitToExist(timeout: 5))
         pathField.click()
