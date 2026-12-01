@@ -577,6 +577,11 @@ static inline void playhouse_text_buffer_place_cursor_at_end(GtkTextBuffer *buff
     gtk_text_buffer_place_cursor(buffer, &end);
 }
 
+/// Reports `widget` to assistive tech as disabled (or not) while it stays sensitive and focusable.
+static inline void playhouse_gtk_set_accessible_disabled(GtkWidget *widget, int disabled) {
+    gtk_accessible_update_state(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_STATE_DISABLED, disabled ? TRUE : FALSE, -1);
+}
+
 /// Replaces the characters [start, end) with `text` and leaves the cursor after it, as typing would.
 static inline void playhouse_text_buffer_replace(GtkTextBuffer *buffer, int start, int end, const char *text) {
     GtkTextIter first, last;

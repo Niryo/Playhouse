@@ -355,8 +355,6 @@ private final class ChatEditorCoordinator {
     private var didAutofocus = false
     private var lastHeight: CGFloat = 0
     private var handledEditID: Int?
-    /// Whether the editor had the focus when it was disabled.
-    private var refocusWhenEnabled = false
     private var coloredHandles: Set<String> = []
     private var mentionsTitle = ""
 
@@ -407,16 +405,13 @@ private final class ChatEditorCoordinator {
             handledEditID = edit.id
             apply(edit)
         }
+        // Disabled, it stops taking text but keeps the keyboard focus, as macOS's text view stays
+        // first responder while a send disables it: GTK would take the focus from an insensitive
+        // widget, losing what the user types next. Assistive tech still reads it as disabled.
         gtk_text_view_set_editable(asTextView(textView), editor.isEnabled ? 1 : 0)
-        // GTK takes the focus from a widget it makes insensitive, where macOS's text view stays
-        // first responder while a send disables it; the focus comes back once it is enabled,
-        // unless the user has moved it elsewhere meanwhile.
-        if !editor.isEnabled, gtk_widget_has_focus(textView) != 0 { refocusWhenEnabled = true }
-        gtk_widget_set_sensitive(textView, editor.isEnabled ? 1 : 0)
-        if editor.isEnabled, refocusWhenEnabled {
-            refocusWhenEnabled = false
-            if let root = gtk_widget_get_root(textView), gtk_root_get_focus(root) == nil { gtk_widget_grab_focus(textView) }
-        }
+        gtk_text_view_set_cursor_visible(asTextView(textView), editor.isEnabled ? 1 : 0)
+        playhouse_gtk_set_accessible_disabled(textView, editor.isEnabled ? 0 : 1)
+        if editor.isEnabled { gtk_widget_remove_css_class(textView, "dim-label") } else { gtk_widget_add_css_class(textView, "dim-label") }
         playhouse_gtk_set_accessible_id(textView, editor.inputTestID ?? "conversation-composer-input")
         if let label = editor.inputLabel { playhouse_gtk_set_accessible_label(textView, label) }
         // Cleared once the help no longer applies (the history finished loading).
