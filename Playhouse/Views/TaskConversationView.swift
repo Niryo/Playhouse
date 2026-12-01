@@ -1065,17 +1065,6 @@ package struct TaskConversationView: PHView {
         return history.containsSubmittedPrompt(text, after: anchorID) ? history : nil
     }
 
-
-    package func standaloneChatPageSeparator(before message: ConversationMessage) -> StandaloneChatPage? {
-        guard task.isStandaloneChat,
-              let turnID = message.turnID,
-              let page = chatPagesByTurnID[turnID],
-              let messageIndex = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
-        let previousTurnID = messages[..<messageIndex].last(where: { $0.turnID != nil })?.turnID
-        guard previousTurnID.flatMap({ chatPagesByTurnID[$0]?.id }) != page.id else { return nil }
-        return page
-    }
-
     /// Pages that the pending annotations quote from, excluding the page this turn already runs
     /// in. Only standalone chat has pages, so task conversations always send an empty list.
     package func standaloneChatPageIDs(for pendingAnnotations: [ConversationAnnotation]) -> [String] {

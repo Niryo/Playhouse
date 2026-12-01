@@ -26,7 +26,7 @@ package struct PHGtkSwitch: PHView {
             let fields = gtkAccessibleTexts(common)
             playhouse_gtk_accessibility(control, common.testID, common.label, fields.description, fields.help)
             gtk_widget_set_cursor_from_name(control, props.disabled == true ? nil : "pointer")
-            gtk_widget_set_tooltip_text(control, common.help)
+            playhouse_set_tooltip_text(control, common.help)
         }
         .toggleStyle(.switch)
         .labelsHidden()

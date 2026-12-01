@@ -423,15 +423,31 @@ extension SwiftCrossUI.View {
     public func coordinateSpace(name: String) -> some SwiftCrossUI.View { self }
 }
 
+/// Reports the geometry the view is committed at. SwiftCrossUI also lays a view out at the sizes
+/// its parents probe (its minimum, its ideal size), and `onChange` runs during those passes, so a
+/// value read there flipped between the probed and the real size on every layout: each flip set
+/// the caller's state, which laid the whole conversation out again and probed it again.
 private struct PHGeometryReport<Value: Equatable>: SwiftCrossUI.View {
+    @SwiftCrossUI.State private var reported = PHGeometryReportStorage<Value>()
     let value: Value
     let action: (Value) -> Void
 
-    var body: some SwiftCrossUI.View {
-        SwiftCrossUI.Color.clear
-            .onAppear { action(value) }
-            .onChange(of: value) { action(value) }
+    var body: some SwiftCrossUI.View { SwiftCrossUI.Color.clear }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        defaultCommit(widget, children: children, layout: layout, environment: environment, backend: backend)
+        guard reported.value != value else { return }
+        reported.value = value
+        action(value)
     }
+}
+
+/// The value last reported, kept in a reference cell so remembering it lays nothing out.
+private final class PHGeometryReportStorage<Value> {
+    var value: Value?
 }
 
 /// SwiftUI's preference key: a value a view passes up to an ancestor's `onPreferenceChange`.

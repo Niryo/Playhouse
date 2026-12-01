@@ -60,14 +60,42 @@ struct PlayhouseLinuxApp: App {
 
     nonisolated(unsafe) private static var preferenceWrites: StoreChangeSignal?
 
+    /// The macOS Edit menu's Search Tasks command (⌘F): Ctrl+F anywhere in the window reveals and
+    /// focuses the board search, with no button for it.
+    @MainActor
+    private static func addSearchTasksShortcut(to widget: UnsafeMutablePointer<GtkWidget>) {
+        playhouse_gtk_add_window_shortcut(widget, UInt32(GDK_KEY_f), GDK_CONTROL_MASK, nil) { _ in
+            NotificationCenter.default.post(name: .playhouseShowBoardSearch, object: nil)
+        }
+    }
+
+    /// As macOS overlay scrollers: a knob under the pointer stays subdued, and holding it makes
+    /// it fully opaque (Adwaita draws a hovered and a held slider alike). GTK keeps `hovering` on
+    /// a scrollbar while the pointer is near it, and doesn't restore the slider's `:hover` after
+    /// a release until the pointer moves.
+    @MainActor
+    private static func addScrollerStyles() {
+        playhouse_gtk_add_app_css("""
+            scrollbar.hovering slider, scrollbar slider:hover { background-color: alpha(currentColor, 0.4); }
+            scrollbar slider:active { background-color: currentColor; }
+            """)
+    }
+
     var body: some Scene {
         WindowGroup(windowTitle) {
-            LinuxMainWindow(updates: updates)
-                .modelContainer(container)
-                .environment(conversationRuntime)
-                .environment(cpuUsageModel)
-                .environment(agentUsageModel)
-                .environment(pluginRegistry)
+            // The stack gives the inspected content a node of its own, so its inspection runs.
+            SwiftCrossUI.VStack(spacing: 0) {
+                LinuxMainWindow(updates: updates)
+                    .modelContainer(container)
+                    .environment(conversationRuntime)
+                    .environment(cpuUsageModel)
+                    .environment(agentUsageModel)
+                    .environment(pluginRegistry)
+                    .inspect(.onCreate) { widget in
+                        Self.addSearchTasksShortcut(to: widget.widgetPointer)
+                        Self.addScrollerStyles()
+                    }
+            }
         }
         // Wide enough for the board beside the open chat (`ChatSidebarLayout`): macOS grows the
         // window when the chat opens, which GTK 4 can't do to a window already on screen.

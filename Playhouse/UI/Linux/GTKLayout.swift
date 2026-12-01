@@ -66,11 +66,14 @@ public struct PHLayoutSubview {
     fileprivate let index: Int
     fileprivate let child: LayoutSystem.LayoutableChild
     fileprivate let environment: EnvironmentValues
-    fileprivate let values: [ObjectIdentifier: Any]
+    fileprivate let values: [ObjectIdentifier: LayoutValue]
     fileprivate let placements: PHPlacements
 
     public func sizeThatFits(_ proposal: PHProposedViewSize) -> CGSize {
-        let size = MainActor.assumeIsolated { child.computeLayout(proposedSize: proposal.scui, environment: environment).size }
+        // A probe: the layout's own placement lays the child out for real.
+        let size = MainActor.assumeIsolated {
+            child.computeLayout(proposedSize: proposal.scui, environment: environment.with(\.allowLayoutCaching, true)).size
+        }
         return CGSize(width: size.width, height: size.height)
     }
 
@@ -79,7 +82,7 @@ public struct PHLayoutSubview {
     }
 
     public subscript<Key: PHLayoutValueKey>(key: Key.Type) -> Key.Value {
-        values[ObjectIdentifier(key)] as? Key.Value ?? Key.defaultValue
+        values[ObjectIdentifier(key)]?.value as? Key.Value ?? Key.defaultValue
     }
 
     public var priority: Double { 0 }
@@ -95,12 +98,6 @@ private struct PHPlacement {
 
 private final class PHPlacements {
     var items: [Int: PHPlacement] = [:]
-}
-
-/// Layout values the child being measured reports, gathered by the layout measuring it.
-@MainActor
-private enum PHLayoutValueCapture {
-    static var stack: [[ObjectIdentifier: Any]] = []
 }
 
 private struct PHLayoutContainer<Layout: PHLayout, Content: View>: View {
@@ -119,11 +116,13 @@ private struct PHLayoutContainer<Layout: PHLayout, Content: View>: View {
     private func subviews<Backend: BaseAppBackend>(
         _ children: any ViewGraphNodeChildren, backend: Backend, environment: EnvironmentValues, placements: PHPlacements
     ) -> PHLayoutSubviews {
-        layoutableChildren(backend: backend, children: children).enumerated().map { index, child in
-            // Measuring once at the unspecified proposal reports the child's layout values.
-            PHLayoutValueCapture.stack.append([:])
-            _ = child.computeLayout(proposedSize: .unspecified, environment: environment)
-            let values = PHLayoutValueCapture.stack.removeLast()
+        // Probing with caching on lets a subview that hasn't changed answer from its cached
+        // layouts. Probing with it off laid every subview out again at each proposal, so every
+        // pass over the transcript re-laid out all of its messages.
+        let probing = environment.with(\.allowLayoutCaching, true)
+        return layoutableChildren(backend: backend, children: children).enumerated().map { index, child in
+            // The child's layout result carries the layout values it reports, cached with it.
+            let values = child.computeLayout(proposedSize: .unspecified, environment: probing).preferences.layoutValues
             return PHLayoutSubview(index: index, child: child, environment: environment, values: values, placements: placements)
         }
     }
@@ -176,10 +175,9 @@ private struct PHLayoutValueCarrier<Key: PHLayoutValueKey, Content: View>: View 
         _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
         environment: EnvironmentValues, backend: Backend
     ) -> ViewLayoutResult {
-        if !PHLayoutValueCapture.stack.isEmpty {
-            PHLayoutValueCapture.stack[PHLayoutValueCapture.stack.count - 1][ObjectIdentifier(Key.self)] = value
-        }
-        return defaultComputeLayout(widget, children: children, proposedSize: proposedSize, environment: environment, backend: backend)
+        var result = defaultComputeLayout(widget, children: children, proposedSize: proposedSize, environment: environment, backend: backend)
+        result.preferences.layoutValues[ObjectIdentifier(Key.self)] = LayoutValue(value)
+        return result
     }
 }
 #endif

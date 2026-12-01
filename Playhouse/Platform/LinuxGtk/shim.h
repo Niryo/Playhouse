@@ -674,8 +674,10 @@ static void playhouse_offset_box_allocate(GtkWidget *widget, int width, int heig
             if (gtk_widget_get_overflow(parent) != GTK_OVERFLOW_VISIBLE) gtk_widget_set_overflow(parent, GTK_OVERFLOW_VISIBLE);
         }
     } else if (offset && (offset->x != 0 || offset->y != 0)) {
+        // As above, a container that clips on purpose (the Done drawer's resting sliver) stays clipped.
         for (GtkWidget *parent = gtk_widget_get_parent(widget);
-             parent && gtk_widget_get_first_child(parent) == gtk_widget_get_last_child(parent) && !GTK_IS_NATIVE(parent);
+             parent && gtk_widget_get_first_child(parent) == gtk_widget_get_last_child(parent) && !GTK_IS_NATIVE(parent)
+                 && !g_object_get_data(G_OBJECT(parent), "playhouse-clips");
              parent = gtk_widget_get_parent(parent)) {
             if (gtk_widget_get_overflow(parent) != GTK_OVERFLOW_VISIBLE) gtk_widget_set_overflow(parent, GTK_OVERFLOW_VISIBLE);
         }
@@ -729,6 +731,43 @@ static inline void playhouse_offset_box_set_escapes(GtkWidget *box, int escapes)
 static inline void playhouse_mark_clips(GtkWidget *widget) {
     g_object_set_data(G_OBJECT(widget), "playhouse-clips", GINT_TO_POINTER(1));
     gtk_widget_set_overflow(widget, GTK_OVERFLOW_HIDDEN);
+}
+
+/// Turns the tooltips of `widget` and its descendants off (and back on), so a context menu opened
+/// over them isn't covered by a tooltip that takes the clicks meant for its items, as macOS hides
+/// tooltips while a menu is open. Only the tooltips this turned off are turned back on.
+static void playhouse_suppress_subtree_tooltips(GtkWidget *widget, gboolean suppressed) {
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        playhouse_suppress_subtree_tooltips(child, suppressed);
+    if (suppressed && gtk_widget_get_has_tooltip(widget)) {
+        g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-suppressed", GINT_TO_POINTER(1));
+        gtk_widget_set_has_tooltip(widget, FALSE);
+    } else if (!suppressed && g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-suppressed")) {
+        g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-suppressed", NULL);
+        gtk_widget_set_has_tooltip(widget, TRUE);
+    }
+}
+
+static inline void playhouse_suppress_tooltips(GtkWidget *widget, gboolean suppressed) {
+    g_object_set_data(G_OBJECT(widget), "playhouse-menu-open", suppressed ? GINT_TO_POINTER(1) : NULL);
+    playhouse_suppress_subtree_tooltips(widget, suppressed);
+    // A tooltip already showing is asked for again, and with nothing to show it closes.
+    if (suppressed) gtk_widget_trigger_tooltip_query(widget);
+}
+
+/// Sets a widget's tooltip as `gtk_widget_set_tooltip_text`, except that under an open context
+/// menu (see `playhouse_suppress_tooltips`) it stays off until the menu closes, so a re-render
+/// while the menu is open doesn't bring back the tooltip the menu hid.
+static inline void playhouse_set_tooltip_text(GtkWidget *widget, const char *text) {
+    gtk_widget_set_tooltip_text(widget, text);
+    if (!gtk_widget_get_has_tooltip(widget)) return;
+    for (GtkWidget *ancestor = widget; ancestor; ancestor = gtk_widget_get_parent(ancestor)) {
+        if (g_object_get_data(G_OBJECT(ancestor), "playhouse-menu-open")) {
+            g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-suppressed", GINT_TO_POINTER(1));
+            gtk_widget_set_has_tooltip(widget, FALSE);
+            return;
+        }
+    }
 }
 
 /// Puts `child` in the box (replacing any other) and moves it by the offset.
@@ -833,4 +872,117 @@ static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval,
     gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
     gtk_widget_add_controller(GTK_WIDGET(button), controller);
     g_object_set_data(object, "playhouse-shortcut-controller", controller);
+}
+
+// MARK: Hover-reveal scrollers
+
+/// GTK fades an overlay scrollbar out (its opacity) a moment after the pointer stops; while the
+/// pointer is over the scroll view, the opacity is held up instead.
+static void playhouse_reveal_bar_opacity(GObject *bar, GParamSpec *pspec, gpointer data) {
+    if (g_object_get_data(bar, "playhouse-reveal-hovered") && gtk_widget_get_opacity(GTK_WIDGET(bar)) < 1.0)
+        gtk_widget_set_opacity(GTK_WIDGET(bar), 1.0);
+}
+
+static void playhouse_reveal_set(GtkWidget *window, gboolean hovered) {
+    GtkWidget *bars[2] = {
+        gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(window)),
+        gtk_scrolled_window_get_hscrollbar(GTK_SCROLLED_WINDOW(window)),
+    };
+    for (int i = 0; i < 2; i++) {
+        GtkWidget *bar = bars[i];
+        if (!bar) continue;
+        if (!g_object_get_data(G_OBJECT(bar), "playhouse-reveal-watched")) {
+            g_object_set_data(G_OBJECT(bar), "playhouse-reveal-watched", GINT_TO_POINTER(1));
+            g_signal_connect(bar, "notify::opacity", G_CALLBACK(playhouse_reveal_bar_opacity), NULL);
+        }
+        g_object_set_data(G_OBJECT(bar), "playhouse-reveal-hovered", GINT_TO_POINTER(hovered ? 1 : 0));
+        gtk_widget_set_opacity(bar, hovered ? 1.0 : 0.0);
+    }
+}
+
+/// Whether the pointer lies over `widget`: GTK also sends a leave when the widget under the
+/// pointer changes as the view re-renders, with the pointer still over the scroll view.
+static gboolean playhouse_pointer_inside(GtkWidget *widget) {
+    GtkNative *native = gtk_widget_get_native(widget);
+    GdkSurface *surface = native ? gtk_native_get_surface(native) : NULL;
+    GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(widget));
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    double x, y, dx, dy;
+    if (!surface || !pointer || !gdk_surface_get_device_position(surface, pointer, &x, &y, NULL)) return FALSE;
+    gtk_native_get_surface_transform(native, &dx, &dy);
+    graphene_point_t point = GRAPHENE_POINT_INIT((float)(x - dx), (float)(y - dy)), local;
+    if (!gtk_widget_compute_point(GTK_WIDGET(native), widget, &point, &local)) return FALSE;
+    return gtk_widget_contains(widget, local.x, local.y);
+}
+
+static void playhouse_reveal_update(GtkWidget *window, gboolean hovered) {
+    if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(window), "playhouse-reveal-hovered")) == (hovered ? 1 : 0)) return;
+    g_object_set_data(G_OBJECT(window), "playhouse-reveal-hovered", GINT_TO_POINTER(hovered ? 1 : 0));
+    playhouse_reveal_set(window, hovered);
+}
+
+static void playhouse_reveal_enter(GtkEventControllerMotion *motion, double x, double y, gpointer data) {
+    playhouse_reveal_update(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(motion)), TRUE);
+}
+
+static void playhouse_reveal_leave(GtkEventControllerMotion *motion, gpointer data) {
+    GtkWidget *window = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(motion));
+    if (!playhouse_pointer_inside(window)) playhouse_reveal_update(window, FALSE);
+}
+
+static inline void playhouse_gtk_hover_reveal_scrollers(GtkWidget *content);
+
+static void playhouse_reveal_realized(GtkWidget *content, gpointer data) {
+    playhouse_gtk_hover_reveal_scrollers(content);
+}
+
+/// As macOS's `hoverRevealScrollers`: the scroll view enclosing `content` keeps its overlay
+/// scrollbars shown while the pointer is over it and hides them once it leaves. Idempotent; a
+/// `content` not yet in a scroll view installs once it is realized.
+static inline void playhouse_gtk_hover_reveal_scrollers(GtkWidget *content) {
+    GtkWidget *window = gtk_widget_get_ancestor(content, GTK_TYPE_SCROLLED_WINDOW);
+    if (!window) {
+        if (!g_object_get_data(G_OBJECT(content), "playhouse-reveal-pending")) {
+            g_object_set_data(G_OBJECT(content), "playhouse-reveal-pending", GINT_TO_POINTER(1));
+            g_signal_connect(content, "realize", G_CALLBACK(playhouse_reveal_realized), NULL);
+        }
+        return;
+    }
+    if (g_object_get_data(G_OBJECT(window), "playhouse-hover-reveal")) return;
+    g_object_set_data(G_OBJECT(window), "playhouse-hover-reveal", GINT_TO_POINTER(1));
+    GtkEventController *motion = gtk_event_controller_motion_new();
+    g_signal_connect(motion, "enter", G_CALLBACK(playhouse_reveal_enter), NULL);
+    g_signal_connect(motion, "motion", G_CALLBACK(playhouse_reveal_enter), NULL);
+    g_signal_connect(motion, "leave", G_CALLBACK(playhouse_reveal_leave), NULL);
+    gtk_widget_add_controller(window, motion);
+}
+
+/// Adds `css` to every widget on the default display, above the theme.
+static inline void playhouse_gtk_add_app_css(const char *css) {
+    GtkCssProvider *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider, css);
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
+static gboolean playhouse_window_shortcut_activated(GtkWidget *widget, GVariant *args, gpointer data) {
+    PlayhouseSignalHandler *handler = data;
+    handler->callback(handler->context);
+    return TRUE;
+}
+
+/// Runs `callback` when `keyval` with `modifiers` is pressed anywhere in `widget`'s window, as a
+/// macOS menu command's key equivalent does with no button to activate.
+static inline void playhouse_gtk_add_window_shortcut(GtkWidget *widget, guint keyval, GdkModifierType modifiers,
+                                                     void *context, playhouse_signal_fn callback) {
+    PlayhouseSignalHandler *handler = g_new0(PlayhouseSignalHandler, 1);
+    handler->context = context;
+    handler->callback = callback;
+    GtkShortcut *shortcut = gtk_shortcut_new(gtk_keyval_trigger_new(keyval, modifiers),
+                                             gtk_callback_action_new(playhouse_window_shortcut_activated, handler, g_free));
+    GtkEventController *controller = gtk_shortcut_controller_new();
+    gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
+    gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
+    gtk_widget_add_controller(widget, controller);
 }
