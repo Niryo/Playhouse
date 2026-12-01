@@ -39,13 +39,13 @@ package final class SkillCatalogManager {
         let issue: String?
     }
 
-    package var disabledSkillIDs: Set<String> {
+    package nonisolated var disabledSkillIDs: Set<String> {
         Set(preferences.stringArray(forKey: Self.disabledSkillsKey) ?? [])
     }
 
     /// The gallery for a task's roots. `bundledClaudeSkills` are the names
     /// Claude Code reports as built in; they have no folder to scan.
-    package func catalog(roots: [SkillRoot], bundledClaudeSkills: [(name: String, description: String)] = []) -> SkillCatalog {
+    package nonisolated func catalog(roots: [SkillRoot], bundledClaudeSkills: [(name: String, description: String)] = []) -> SkillCatalog {
         let disabled = disabledSkillIDs
         var sections = roots.map { root in
             let scanned = scan(root.path + "/.agents/skills", layout: .agents)
@@ -115,7 +115,7 @@ package final class SkillCatalogManager {
         return SkillCatalog(repositories: sections, global: openCodeGlobal, builtin: builtin)
     }
 
-    private func globalSkills() -> [ScannedSkill] {
+    private nonisolated func globalSkills() -> [ScannedSkill] {
         scan(environment.homeDirectory + "/.agents/skills", layout: .agents)
             + scan(environment.claudeConfigDirectory + "/skills", layout: .claude, excluding: ["synced"])
             + scan(environment.codexHome + "/skills", layout: .codexLegacy)
@@ -124,7 +124,7 @@ package final class SkillCatalogManager {
     /// Adds OpenCode to a skill it finds itself: the working folder's `.agents` and `.claude`
     /// skills, and the home folder's `.agents` skills and Claude Code's own `~/.claude/skills`.
     /// `providerNote` says why OpenCode doesn't use another, or that it still uses one turned off.
-    private func openCodeMarked(_ record: SkillRecord, workingFolder: String?, isWorking: Bool) -> SkillRecord {
+    private nonisolated func openCodeMarked(_ record: SkillRecord, workingFolder: String?, isWorking: Bool) -> SkillRecord {
         guard !record.providers.isEmpty else { return record }
         let layouts = Set(record.locations.map(\.layout))
         let note: String
@@ -147,7 +147,7 @@ package final class SkillCatalogManager {
         return record.adjusted(providerNote: .some(note))
     }
 
-    private func builtinSkills() -> [ScannedSkill] {
+    private nonisolated func builtinSkills() -> [ScannedSkill] {
         var skills = scan(environment.codexHome + "/skills/.system", layout: .codexSystem)
         let synced = URL(fileURLWithPath: environment.claudeConfigDirectory + "/skills/synced")
         let buckets = (try? fileManager.contentsOfDirectory(atPath: synced.path))?.sorted() ?? []
@@ -160,7 +160,7 @@ package final class SkillCatalogManager {
         return skills
     }
 
-    private func scan(_ directory: String, layout: SkillLayout, excluding: Set<String> = []) -> [ScannedSkill] {
+    private nonisolated func scan(_ directory: String, layout: SkillLayout, excluding: Set<String> = []) -> [ScannedSkill] {
         guard let entries = try? fileManager.contentsOfDirectory(atPath: directory) else { return [] }
         return entries.sorted().compactMap { entry in
             guard !entry.hasPrefix("."), !excluding.contains(entry) else { return nil }
@@ -184,7 +184,7 @@ package final class SkillCatalogManager {
         }
     }
 
-    private func records(_ scanned: [ScannedSkill], scope: SkillScope, root: SkillRoot?, disabled: Set<String>) -> [SkillRecord] {
+    private nonisolated func records(_ scanned: [ScannedSkill], scope: SkillScope, root: SkillRoot?, disabled: Set<String>) -> [SkillRecord] {
         var order: [String] = []
         var groups: [String: [ScannedSkill]] = [:]
         for skill in scanned {
@@ -221,13 +221,13 @@ package final class SkillCatalogManager {
         }
     }
 
-    package static func globalID(name: String) -> String { "global:\(name)" }
-    package static func repoID(repositoryPath: String, name: String) -> String { "repo:\(repositoryPath)#\(name)" }
-    package static func builtinID(provider: ConversationProvider, name: String) -> String { "builtin:\(provider.rawValue):\(name)" }
-    package static func privateID(repositoryPath: String, name: String) -> String { "private:\(repositoryPath)#\(name)" }
+    package nonisolated static func globalID(name: String) -> String { "global:\(name)" }
+    package nonisolated static func repoID(repositoryPath: String, name: String) -> String { "repo:\(repositoryPath)#\(name)" }
+    package nonisolated static func builtinID(provider: ConversationProvider, name: String) -> String { "builtin:\(provider.rawValue):\(name)" }
+    package nonisolated static func privateID(repositoryPath: String, name: String) -> String { "private:\(repositoryPath)#\(name)" }
 
     /// The ID of a user skill: built-in skills are keyed by their provider instead.
-    package static func id(scope: SkillScope, repositoryPath: String?, name: String) -> String {
+    package nonisolated static func id(scope: SkillScope, repositoryPath: String?, name: String) -> String {
         switch scope {
         case .repo: repoID(repositoryPath: repositoryPath ?? "", name: name)
         case .privateRepo: privateID(repositoryPath: repositoryPath ?? "", name: name)
@@ -242,7 +242,7 @@ package final class SkillCatalogManager {
     /// and the checkout itself, shares one set of private skills. The readable
     /// name is for people browsing the folder; the hash keeps two repositories
     /// with the same name apart.
-    package func privateStoreRoot(repositoryPath: String) -> String {
+    package nonisolated func privateStoreRoot(repositoryPath: String) -> String {
         let standardized = URL(fileURLWithPath: repositoryPath).standardizedFileURL.path
         let readable = URL(fileURLWithPath: standardized).lastPathComponent
             .replacingOccurrences(of: #"[^A-Za-z0-9._-]"#, with: "-", options: .regularExpression)
@@ -252,7 +252,7 @@ package final class SkillCatalogManager {
 
     /// Laid out as `.claude/skills`, the standard skill layout, so the folder
     /// stays a valid skills root for either provider.
-    package func privateSkillsFolder(repositoryPath: String) -> String {
+    package nonisolated func privateSkillsFolder(repositoryPath: String) -> String {
         privateStoreRoot(repositoryPath: repositoryPath) + "/.claude/skills"
     }
 
@@ -663,7 +663,7 @@ package final class SkillCatalogManager {
 
     /// A skill Playhouse ships in its app bundle (`PluginRuntime/skills/<name>`),
     /// bridged into the sessions that need it and never installed anywhere.
-    package static func playhouseSkillFolder(_ name: String) -> String? {
+    package nonisolated static func playhouseSkillFolder(_ name: String) -> String? {
         guard let folder = PluginRuntime.bundledResources?.appendingPathComponent("skills/\(name)", isDirectory: true),
               FileManager.default.fileExists(atPath: folder.appendingPathComponent("SKILL.md").path) else { return nil }
         return folder.path
@@ -845,7 +845,7 @@ package final class SkillCatalogManager {
 
     /// A repository name as a single folder name, which Claude Code uses as the
     /// namespace of a clashing skill.
-    package static func wrapperFolderName(_ name: String) -> String {
+    package nonisolated static func wrapperFolderName(_ name: String) -> String {
         let cleaned = name.replacingOccurrences(of: #"[^A-Za-z0-9._-]"#, with: "-", options: .regularExpression)
         return cleaned.isEmpty || cleaned.hasPrefix(".") ? "repository" + cleaned : cleaned
     }

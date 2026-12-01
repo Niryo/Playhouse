@@ -141,11 +141,14 @@ package enum PlayhouseStore {
 
     @MainActor
     package static func prepareLifecycle(container: PlayhouseModelContainer, dataDirectory: String? = nil) async throws {
-        await Self.acquireLifecycleGate()
-        defer { Self.releaseLifecycleGate() }
         let storeURL = try Self.storeURL(dataDirectory: dataDirectory)
         let directory = storeURL.deletingLastPathComponent()
         let marker = directory.appendingPathComponent("task-lifecycle-v2-reset")
+        // The daemon prepares the store for every request. Once the reset is done its marker
+        // is enough, so those requests skip the gate and the file lock.
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+        await Self.acquireLifecycleGate()
+        defer { Self.releaseLifecycleGate() }
         let lockURL = directory.appendingPathComponent("task-lifecycle-v2-reset.lock")
         let lockDescriptor = try await Self.acquireLifecycleLock(at: lockURL)
         defer { _ = POSIX.close(lockDescriptor) }

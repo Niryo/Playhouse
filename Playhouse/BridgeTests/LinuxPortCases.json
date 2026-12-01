@@ -357,7 +357,8 @@
     "test_task_progress_reports_publish_persist_and_clear",
     "test_task_stopping_outcomes_and_single_recovery_prompt",
     "test_codex_background_command_holds_task_in_progress_until_its_result",
-    "test_codex_follow_up_queued_during_background_wait_runs_next"
+    "test_codex_follow_up_queued_during_background_wait_runs_next",
+    "test_task_repository_removal_preserves_state_on_dirty_worktree"
   ],
   "installed": [
     "test_update_rejects_tampered_release"
@@ -386,7 +387,6 @@
     "test_task_repository_branch_from_fetches_remote_branch",
     "test_task_repository_default_branch_from_uses_fresh_origin",
     "test_task_repository_edit_rejects_stale_validation_after_removal",
-    "test_task_repository_removal_preserves_state_on_dirty_worktree",
     "test_task_repository_settings_validate_persist_and_lock_after_start",
     "test_task_roots_set_get_order_deduplication_and_validation",
     "test_untracked_agent_process_is_stopped_on_startup"

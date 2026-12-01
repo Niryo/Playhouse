@@ -498,7 +498,7 @@ extension BoardTaskManager {
 
     /// Removes a worktree the task no longer uses once its current turn ends, because the
     /// turn's provider may still run in it. A restart picks the intent up through
-    /// `reconcileDeferredRepositoryRemovals`.
+    /// `WorkspaceManager.startDeferredRepositoryRemovalReconcile`.
     package func scheduleDeferredWorktreeRemoval(taskID id: UUID, record: RepositoryWorktreeRecord, intentURL deferredIntentURL: URL?) {
         // Runs after this request returns, once the task's turn ends; keep
         // this request's environment and diagnostics routing for it.

@@ -682,7 +682,10 @@ extension TaskConversationView {
                 .onChange(of: pluginRegistry.plugins) { _, _ in
                     if slashEntries != nil { Task { await loadSlashEntries() } }
                 }
-                .task(id: task.id) {
+                // Read once the conversation is shown: the daemon builds both lists from the
+                // skill, MCP and agent folders, and they would otherwise compete with the history.
+                .task(id: hasLoadedConversation ? task.id : nil) {
+                    guard hasLoadedConversation else { return }
                     await loadMentions()
                     await loadSlashEntries()
                 }
