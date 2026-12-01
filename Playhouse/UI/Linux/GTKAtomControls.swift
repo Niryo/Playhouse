@@ -51,7 +51,7 @@ package struct PHGtkButton<Label: PHView>: PHView {
             setGTKClass("suggested-action", on: button, active: props.style == "prominent")
             setGTKClass("destructive-action", on: button, active: props.destructive == true)
             gtk_widget_set_cursor_from_name(button.widgetPointer, props.disabled == true || !pointer ? nil : "pointer")
-            gtk_widget_set_tooltip_text(button.widgetPointer, common.help ?? common.label ?? props.title)
+            playhouse_set_tooltip_text(button.widgetPointer, common.help ?? common.label ?? props.title)
             if let onLongPress {
                 let existing = button.eventControllers.compactMap { $0 as? GTKButtonLongPress }.first
                 let gesture = existing ?? GTKButtonLongPress()

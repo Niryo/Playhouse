@@ -134,14 +134,17 @@ for case in "${selected[@]}"; do
   fi
   # A case that fails mid-turn can leave its daemon or provider fixture writing into the case's
   # data, so stop the processes that still carry this case's data directory before removing it,
-  # or the removal would end the suite early. Cases running beside it keep their own.
-  for environ in /proc/[0-9]*/environ; do
-    [[ "$environ" == "/proc/$$/environ" ]] && continue
-    if tr '\0' '\n' <"$environ" 2>/dev/null | grep -Fxq "PLAYHOUSE_DATA_DIRECTORY=$PLAYHOUSE_DATA_DIRECTORY"; then
-      pid="${environ#/proc/}"
-      kill -KILL "${pid%/environ}" 2>/dev/null || true
-    fi
-  done
+  # or the removal would end the suite early. Cases running beside it keep their own. The scan
+  # runs as the case user: without CAP_SYS_PTRACE, root can't read another user's environment.
+  setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash -c '
+    for environ in /proc/[0-9]*/environ; do
+      [[ "$environ" == "/proc/$$/environ" ]] && continue
+      if tr "\0" "\n" 2>/dev/null <"$environ" | grep -Fxq "PLAYHOUSE_DATA_DIRECTORY=$1"; then
+        pid="${environ#/proc/}"
+        printf "Linux UI stopped a leftover process of %s: %s\n" "$2" "$(tr "\0" " " 2>/dev/null <"/proc/${pid%/environ}/cmdline")"
+        kill -KILL "${pid%/environ}" 2>/dev/null || true
+      fi
+    done' _ "$PLAYHOUSE_DATA_DIRECTORY" "$case" || true
   for _ in 1 2 3 4 5; do rm -rf "$case_root" 2>/dev/null && break; sleep 1; done
   rm -rf "$case_root"
 done

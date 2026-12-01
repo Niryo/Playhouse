@@ -733,6 +733,43 @@ static inline void playhouse_mark_clips(GtkWidget *widget) {
     gtk_widget_set_overflow(widget, GTK_OVERFLOW_HIDDEN);
 }
 
+/// Turns the tooltips of `widget` and its descendants off (and back on), so a context menu opened
+/// over them isn't covered by a tooltip that takes the clicks meant for its items, as macOS hides
+/// tooltips while a menu is open. Only the tooltips this turned off are turned back on.
+static void playhouse_suppress_subtree_tooltips(GtkWidget *widget, gboolean suppressed) {
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        playhouse_suppress_subtree_tooltips(child, suppressed);
+    if (suppressed && gtk_widget_get_has_tooltip(widget)) {
+        g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-suppressed", GINT_TO_POINTER(1));
+        gtk_widget_set_has_tooltip(widget, FALSE);
+    } else if (!suppressed && g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-suppressed")) {
+        g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-suppressed", NULL);
+        gtk_widget_set_has_tooltip(widget, TRUE);
+    }
+}
+
+static inline void playhouse_suppress_tooltips(GtkWidget *widget, gboolean suppressed) {
+    g_object_set_data(G_OBJECT(widget), "playhouse-menu-open", suppressed ? GINT_TO_POINTER(1) : NULL);
+    playhouse_suppress_subtree_tooltips(widget, suppressed);
+    // A tooltip already showing is asked for again, and with nothing to show it closes.
+    if (suppressed) gtk_widget_trigger_tooltip_query(widget);
+}
+
+/// Sets a widget's tooltip as `gtk_widget_set_tooltip_text`, except that under an open context
+/// menu (see `playhouse_suppress_tooltips`) it stays off until the menu closes, so a re-render
+/// while the menu is open doesn't bring back the tooltip the menu hid.
+static inline void playhouse_set_tooltip_text(GtkWidget *widget, const char *text) {
+    gtk_widget_set_tooltip_text(widget, text);
+    if (!gtk_widget_get_has_tooltip(widget)) return;
+    for (GtkWidget *ancestor = widget; ancestor; ancestor = gtk_widget_get_parent(ancestor)) {
+        if (g_object_get_data(G_OBJECT(ancestor), "playhouse-menu-open")) {
+            g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-suppressed", GINT_TO_POINTER(1));
+            gtk_widget_set_has_tooltip(widget, FALSE);
+            return;
+        }
+    }
+}
+
 /// Puts `child` in the box (replacing any other) and moves it by the offset.
 static inline void playhouse_offset_box_set(GtkWidget *box, GtkWidget *child, double x, double y) {
     GtkWidget *current = gtk_widget_get_first_child(box);

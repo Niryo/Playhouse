@@ -36,7 +36,7 @@ package struct PHGtkStepSlider: GtkWidgetRepresentable {
         if let value = common.value {
             gtk_accessible_update_property_value_text(OpaquePointer(scale.widgetPointer), value)
         }
-        gtk_widget_set_tooltip_text(scale.widgetPointer, common.help)
+        playhouse_set_tooltip_text(scale.widgetPointer, common.help)
         let report = onChange
         scale.valueChanged = { range in
             let step = Int(range.value.rounded())
