@@ -7,8 +7,9 @@ import PlayhouseUI
 /// the owner's `text` whenever that changes. Only real edits reach the owner:
 /// ending editing as the field goes away (a popover closing) sets the same
 /// text again, which must not undo a reset the owner just made. Return goes to `onSubmit` and
-/// the Up and Down arrows to `onArrow` only when they are given; otherwise
-/// the field handles those keys as usual.
+/// the Up and Down arrows to `onArrow` only when they are given (and Left and
+/// Right too while `horizontalArrows` is on); otherwise the field handles
+/// those keys as usual.
 package struct AtomTextField: PHView {
     package var props: TextFieldProps
     package var common = AtomCommon()
@@ -43,7 +44,7 @@ package struct AtomTextField: PHView {
         #if os(Linux)
         focusedField
             .onSubmit { onSubmit?() }
-            .phTextFieldKeys(onArrow: onArrow, onEscape: onEscape)
+            .phTextFieldKeys(onArrow: onArrow, horizontalArrows: props.horizontalArrows == true, onEscape: onEscape)
             .onChange(of: props.text) {
                 if props.text != text { text = props.text }
             }
@@ -64,6 +65,10 @@ package struct AtomTextField: PHView {
                 case .downArrow, .upArrow:
                     guard let onArrow else { return .ignored }
                     onArrow(press.key == .downArrow ? "down" : "up")
+                    return .handled
+                case .leftArrow, .rightArrow:
+                    guard props.horizontalArrows == true, let onArrow else { return .ignored }
+                    onArrow(press.key == .rightArrow ? "right" : "left")
                     return .handled
                 case .return:
                     // A multiline field's Return without a handler adds a line.

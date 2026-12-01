@@ -5,7 +5,8 @@
 // (Playhouse.props.repositoryChips and Playhouse.props.repositoryPicker). The
 // header presents the picker as a popover; here it shows in a panel under the
 // chips, and the + button shows and hides it. A readout names the last action.
-// The demo keeps the chips, the search text and the highlighted row.
+// The demo keeps the chips, the search text, the highlighted row and what the
+// keyboard highlights in it (the row, its Replace or its Add button).
 
 // Children of a row are siblings in an array, so each needs a key.
 function keyed(element, index) {
@@ -49,6 +50,18 @@ function ChooseParentButton(props) {
   }, h(Text, { size: 10, color: "secondary" }, props.title));
 }
 
+// Where an arrow moves the keyboard, as RepositoryPickerModel.keyboardMove: Up
+// and Down highlight a row, Right and Left step through its Replace and Add.
+function keyboardMove(direction, highlighted, target, count, canReplace) {
+  if (count === 0) return { highlighted: highlighted, target: target };
+  if (direction === "down") return { highlighted: Math.min(highlighted + 1, count - 1), target: "row" };
+  if (direction === "up") return { highlighted: Math.max(highlighted - 1, 0), target: "row" };
+  var targets = canReplace ? ["row", "replace", "add"] : ["row", "add"];
+  var current = Math.max(targets.indexOf(target || "row"), 0);
+  var next = direction === "right" ? Math.min(current + 1, targets.length - 1) : Math.max(current - 1, 0);
+  return { highlighted: highlighted, target: targets[next] };
+}
+
 function Picker(props) {
   var model = props.model, on = props.on, prefix = model.prefix;
   var children = [];
@@ -68,7 +81,9 @@ function Picker(props) {
     text: model.search, placeholder: model.placeholder, autoFocus: model.focusesSearch,
     testID: prefix + "conversation-repository-search", onChange: on.search,
     onSubmit: model.canSubmit ? on.submit : undefined,
-    onArrow: model.repositories.length > 0 ? on.arrow : undefined
+    onArrow: model.repositories.length > 0 ? on.arrow : undefined,
+    // Left and Right move the caret until an arrow moves the keyboard into the list.
+    horizontalArrows: model.keyboardTarget != null
   }));
   if (model.listing === "recent") {
     children.push(h(Text, { size: 10, weight: "semibold", color: "secondary", testID: prefix + "conversation-repository-recent-header" }, "Recent"));
@@ -82,10 +97,13 @@ function Picker(props) {
         testID: prefix + "conversation-repository-list"
       }, model.repositories.map(function (repository, index) {
         var id = prefix + "conversation-repository-" + model.listing + "-" + repository.name;
+        var highlighted = index === model.highlighted;
+        // The keyboard's row shows its buttons without the pointer, and its highlighted button.
+        var target = highlighted ? model.keyboardTarget : null;
         // The inset keeps the buttons clear of the list's overlay scroller.
-        return h(Overlay, { key: repository.path, align: "trailing", offsetX: -16, revealOnHover: true },
+        return h(Overlay, { key: repository.path, align: "trailing", offsetX: -16, revealOnHover: target == null },
           h(Button, { testID: id, help: "Add " + repository.name + " alongside the selected repositories", onPress: function () { on.select(repository.path); } },
-            h(Panel, { fill: "accent", fillOpacity: index === model.highlighted ? 0.16 : 0, cornerRadius: 5, fillWidth: true, padding: 7 },
+            h(Panel, { fill: "accent", fillOpacity: highlighted ? 0.16 : 0, cornerRadius: 5, fillWidth: true, padding: 7 },
               // The spacer keeps the text clear of the buttons the hover reveals.
               h(Stack, { axis: "h", spacing: 0 },
                 h(Stack, { axis: "v", spacing: 2, align: "leading" },
@@ -94,17 +112,17 @@ function Picker(props) {
                 h(Spacer, { minLength: 64 })))),
           h(Stack, { axis: "h", spacing: 2 },
             model.canReplace ? h(Button, {
-              emphasis: 4,
+              emphasis: 4, selected: target === "replace",
               testID: id + "-replace", label: "Replace with " + repository.name,
               help: "Replace the selected repositories with " + repository.name,
               onPress: function () { on.replace(repository.path); }
-            }, h(Icon, { name: "repeat", size: 11, weight: "semibold", color: "secondary" })) : null,
+            }, h(Icon, { name: "repeat", size: 11, weight: "semibold", color: target === "replace" ? "accent" : "secondary" })) : null,
             h(Button, {
-              emphasis: 4,
+              emphasis: 4, selected: target === "add",
               testID: id + "-add", label: "Add " + repository.name,
               help: "Add " + repository.name + " alongside the selected repositories",
               onPress: function () { on.select(repository.path); }
-            }, h(Icon, { name: "plus", size: 11, weight: "semibold", color: "secondary" }))));
+            }, h(Icon, { name: "plus", size: 11, weight: "semibold", color: target === "add" ? "accent" : "secondary" }))));
       })));
     }
   }
@@ -118,9 +136,14 @@ function Demo() {
   var open = React.useState(true);
   var search = React.useState(pickerSample.search);
   var highlighted = React.useState(pickerSample.highlighted);
+  var keyboardTarget = React.useState(pickerSample.keyboardTarget || null);
   var last = React.useState("none");
   var chipsModel = Object.assign({}, chipsSample, { chips: chips[0] });
-  var pickerModel = Object.assign({}, pickerSample, { search: search[0], highlighted: highlighted[0] });
+  // As in the task header, rows offer Replace only while repositories are attached.
+  var pickerModel = Object.assign({}, pickerSample, {
+    search: search[0], highlighted: highlighted[0], keyboardTarget: keyboardTarget[0],
+    canReplace: pickerSample.canReplace && chips[0].length > 0
+  });
   // A chip's actions name its worktree (key), or its repository's path.
   function named(path, list) {
     var found = list.filter(function (each) { return (each.key || each.path) === path; })[0];
@@ -134,16 +157,18 @@ function Demo() {
     },
     add: function () { open[1](!open[0]); last[1](open[0] ? "close picker" : "open picker"); },
     chooseParent: function () { last[1]("choose folder"); },
-    search: function (text) { search[1](text); highlighted[1](0); last[1]("search " + text); },
+    search: function (text) { search[1](text); highlighted[1](0); keyboardTarget[1](null); last[1]("search " + text); },
     arrow: function (direction) {
-      var count = pickerModel.repositories.length;
-      highlighted[1](direction === "down" ? Math.min(highlighted[0] + 1, count - 1) : Math.max(highlighted[0] - 1, 0));
+      var move = keyboardMove(direction, highlighted[0], keyboardTarget[0], pickerModel.repositories.length, pickerModel.canReplace);
+      highlighted[1](move.highlighted);
+      keyboardTarget[1](move.target);
       last[1](direction);
     },
     submit: function () {
       var repository = pickerModel.repositories[highlighted[0]];
+      var verb = keyboardTarget[0] === "replace" && pickerModel.canReplace ? "replace " : "submit ";
       open[1](false);
-      last[1]("submit " + (repository ? repository.name : "saved"));
+      last[1](verb + (repository ? repository.name : "saved"));
     },
     select: function (path) { open[1](false); last[1]("select " + named(path, pickerModel.repositories)); },
     replace: function (path) { open[1](false); last[1]("replace " + named(path, pickerModel.repositories)); }
