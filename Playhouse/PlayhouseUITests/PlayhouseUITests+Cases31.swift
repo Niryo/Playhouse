@@ -494,6 +494,13 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("plugin-creation-start").waitToExist(timeout: 5))
         element("plugin-creation-start").click()
         XCTAssertTrue(element("plugin-creation-preview").waitToExist(timeout: 15))
+        let emptyPreview = element("plugin-creation-preview").staticTexts["Your plugin preview will appear here"]
+        XCTAssertTrue(emptyPreview.waitToExist(timeout: 10), "A plugin with no draft shows the empty-preview prompt.")
+        XCTAssertLessThan(
+            abs(emptyPreview.frame.midX - element("plugin-creation-preview").frame.midX), 4,
+            "The empty-preview prompt is centered across the preview, not pushed to its leading edge."
+        )
+        attachAppWindowScreenshot(named: "Empty plugin preview prompt centered")
         let blamosID = try XCTUnwrap(try sessions().first)
 
         // The unsaved plugin is its own submenu, never a root Edit item.
