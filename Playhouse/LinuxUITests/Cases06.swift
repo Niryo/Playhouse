@@ -241,11 +241,48 @@ extension LinuxUIFixture {
         }
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title", timeout: .seconds(5))
-        try rightClick(waitFor(waitingCard))
-        let moveWaitingToDone = try waitFor("move-task-to-done-menu-item", timeout: .seconds(5))
+        // The right-click lands on the card's middle, its token badge, and the pointer stays there.
+        let finishedCard = try waitFor(waitingCard)
+        let badge = try waitFor("task-token-usage-counter-\(waitingTaskID)")
+        try assert(badge.left <= finishedCard.midX && finishedCard.midX < badge.right && badge.top <= finishedCard.midY && finishedCard.midY < badge.bottom,
+                   "The card's menu should open from its token badge (badge \(badge.bounds), card \(finishedCard.bounds)).")
+        try rightClick(finishedCard)
+        _ = try waitFor("move-task-to-done-menu-item", timeout: .seconds(5))
         try attach("a-waiting-response-card-offers-move-to-done")
         try menuCloseUp("waiting-response-card-menu-close-up-with-move-to-done")
-        try click(moveWaitingToDone)
+        // A re-render of the card while its menu is open (here a rename) keeps the badge's tooltip
+        // hidden too, and past GTK's tooltip delay nothing covers the menu's items, as on macOS: the
+        // app shows only its window and the menu.
+        _ = try runCLI(["task", "rename", waitingTaskID, "--title", "Direct waiting done, renamed"])
+        try waitUntil(timeout: .seconds(10), "The card under the open menu should re-render with its new title.") {
+            try query(waitingCard)?.name == "Direct waiting done, renamed"
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        let menuItems = try ["rename-task-menu-item", "move-task-to-review-menu-item", "move-task-to-done-menu-item"].map { try waitFor($0) }
+        let main = try mainWindowID()
+        let windows = try String(decoding: command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)], status: nil), as: UTF8.self)
+            .split(separator: "\n").map(String.init).filter { $0 != main }.compactMap { id -> [Int]? in
+                var values: [String: Int] = [:]
+                for line in String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id], status: nil), as: UTF8.self).split(separator: "\n") {
+                    let parts = line.split(separator: "=")
+                    if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
+                }
+                guard let x = values["X"], let y = values["Y"], let width = values["WIDTH"], let height = values["HEIGHT"], width > 1, height > 1 else { return nil }
+                return [x, y, width, height]
+            }
+        // The menu is the one window holding all of its items; a tooltip over an item holds only part of them.
+        let menuWindow = windows.filter { window in
+            menuItems.allSatisfy { $0.left >= window[0] && $0.right <= window[0] + window[2] && $0.top >= window[1] && $0.bottom <= window[1] + window[3] }
+        }.max { $0[2] * $0[3] < $1[2] * $1[3] }
+        try assert(menuWindow != nil, "The open card menu's window should be found among \(windows).")
+        let overlays = windows.filter { window in
+            window != menuWindow &&
+                max(0, badge.left - (window[0] + window[2]), window[0] - badge.right) <= 80 &&
+                max(0, badge.top - (window[1] + window[3]), window[1] - badge.bottom) <= 80
+        }
+        try attach("open-card-menu-keeps-the-badge-tooltip-hidden")
+        try assert(overlays.isEmpty, "An open card menu should keep the badge's tooltip hidden: \(overlays) beside the menu \(menuWindow ?? []).")
+        try click(menuItems[2])
         try waitUntil(timeout: .seconds(15), "Move to Done should take a Waiting Response task straight to Done.") {
             (try? taskRecord(id: waitingTaskID)?["status"] as? String) == "Done"
         }
@@ -455,6 +492,11 @@ extension LinuxUIFixture {
         try release("Release the reminder after its outcome is reported.\n")
         _ = try finishHeldCLI(waitingReminderProcess, "The waiting reminder fixture conversation should finish successfully")
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "A waiting-response outcome reported during a private reminder should stop retries and be honored.")
+        // The task is still open: those turns re-laid out its transcript, and until that ends
+        // the accessibility tree can't show its back button.
+        waitForAppToSettle()
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("board-title", timeout: .seconds(5))
         try assertTaskVisible("Progress reports", inColumn: "Waiting Response")
         let turnData = try Data(contentsOf: URL(fileURLWithPath: executable.path + ".history"))
         let turn = try unwrap(try JSONSerialization.jsonObject(with: turnData) as? [String: Any], "fixture history")
@@ -1065,10 +1107,12 @@ extension LinuxUIFixture {
                 "PLAYHOUSE_E2E_CODEX_BACKGROUND_RECONCILE_SECONDS": "0.2"
             ]
         )
+        // The CLI streams the turn's events to pipes nobody reads until it exits, and the wait
+        // polls every 0.2 s, so it is always finished through `finishCLIProcess`, which drains them.
         defer {
             if turn.process.isRunning {
                 try? releaseCommand(["exitCode": 0, "output": ""])
-                turn.process.waitUntilExit()
+                _ = try? finishCLIProcess(turn, expectedStatus: nil)
             }
         }
         try waitUntil(timeout: .seconds(30), "The command should be waited for before the follow-up.") { running() == 1 && count("listCalls") >= 2 }
@@ -1094,7 +1138,7 @@ extension LinuxUIFixture {
 
         try releaseCommand(["exitCode": 0, "output": "Executed 1 test, with 0 failures\n"])
         try waitForStatus(taskID, "Review", timeout: .seconds(60))
-        turn.process.waitUntilExit()
+        _ = try finishCLIProcess(turn)
         turns = fixtureTurns()
         try assert(turns.count == 3, "The command's result is delivered in exactly one private turn after the follow-up.")
         try assert(turns.filter { $0.contains(resultsMarker) }.count == 1, "One results turn")
@@ -1166,30 +1210,6 @@ extension LinuxUIFixture {
             throw LinuxUITestFailure(message: "\(message): no JSON response: \(output) \(errorOutput)")
         }
         return response
-    }
-
-    /// Waits until the app's main thread has used under a third of a core for a second. Each
-    /// turn event re-lays out the open transcript (seconds of main-thread time in the debug
-    /// build), and the accessibility tree can't be read while that runs; this is only a
-    /// synchronization aid, so it gives up quietly after `timeout`.
-    fileprivate func waitForAppToSettle(timeout: Duration = .seconds(60)) {
-        func ticks() -> Int? {
-            let pid = app.processIdentifier
-            guard let stat = try? String(contentsOfFile: "/proc/\(pid)/task/\(pid)/stat", encoding: .utf8),
-                  let close = stat.lastIndex(of: ")") else { return nil }
-            let fields = stat[stat.index(after: close)...].split(separator: " ")
-            // utime and stime are fields 14 and 15; `fields` starts at field 3.
-            guard fields.count > 13, let user = Int(fields[11]), let system = Int(fields[12]) else { return nil }
-            return user + system
-        }
-        let deadline = ContinuousClock.now + timeout
-        guard var previous = ticks() else { return }
-        while ContinuousClock.now < deadline {
-            Thread.sleep(forTimeInterval: 1)
-            guard let current = ticks() else { return }
-            if current - previous < 33 { return }
-            previous = current
-        }
     }
 
     /// Stops the fixture's Codex app-server so the next turn starts a fresh one, as the macOS

@@ -245,7 +245,9 @@ extension LinuxUIFixture {
             $0["hasUnsentDraft"] as? Bool == false && $0["schedule"] == nil
         }
         try assert(completed["claudeSessionID"] as? String == session, "The follow-up keeps the original Claude session")
-        try assert(try recordedPrompts().contains(revised) && !recordedPrompts().contains(followUp), "Only the edited scheduled draft reaches Claude")
+        // The schedule clears when the run is claimed, before the fixture records the turn it receives.
+        _ = try waitUntil(timeout: .seconds(30), "The edited follow-up reaches Claude") { try recordedPrompts().contains(revised) }
+        try assert(!recordedPrompts().contains(followUp), "Only the edited scheduled draft reaches Claude")
         let history = (try cli(["conversation", "history", first])["messages"] as? [[String: Any]] ?? [])
         try assert(history.contains { $0["role"] as? String == "user" && $0["text"] as? String == revised },
                    "The delivered follow-up is in history")

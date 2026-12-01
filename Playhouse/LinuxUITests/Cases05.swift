@@ -539,9 +539,9 @@ extension LinuxUIFixture {
         try assert(try query("board-search-button") == nil, "The top bar should not show a search button; search is keyboard-only.")
         let statusTaskID = try taskID(named: "Status transitions")
         try keys("ctrl+f")
-        let boardSearch = try waitFor("board-search-field", timeout: .seconds(5))
+        _ = try waitFor("board-search-field", timeout: .seconds(5))
         try assert(try waitFor("board-search-bar").bottom < (try waitFor("board-columns-scroll-view")).top, "Board search should sit above the task columns.")
-        try click(boardSearch)
+        // Typed with no click first, so the shortcut itself must have focused the field.
         try type("Searchable")
         _ = try waitFor("task-card-\(searchableID)", timeout: .seconds(5))
         try waitForAbsence("task-card-\(statusTaskID)", timeout: .seconds(5))
@@ -592,6 +592,11 @@ extension LinuxUIFixture {
         let releaseMarker = URL(fileURLWithPath: activeExecutable.path + ".turn-release")
         try? FileManager.default.removeItem(at: activeMarker)
         try? FileManager.default.removeItem(at: releaseMarker)
+        // Without this file the fixture waits 90 s for the release marker; the question form and
+        // the answered turn below take longer on Linux, so it holds the turn up to 180 s instead,
+        // and the case still releases it itself.
+        let holdRelease = URL(fileURLWithPath: activeExecutable.path + ".hold-release")
+        try "180\n".write(to: holdRelease, atomically: true, encoding: .utf8)
         let activeTurn = try startCLIProcess(["conversation", "send", activeTaskID, "--message", "Work on this task."],
                                              extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": activeExecutable.path])
         defer {
@@ -601,6 +606,7 @@ extension LinuxUIFixture {
             }
             try? FileManager.default.removeItem(at: activeMarker)
             try? FileManager.default.removeItem(at: releaseMarker)
+            try? FileManager.default.removeItem(at: holdRelease)
         }
         try waitUntil(timeout: .seconds(10), "The fixture holds the In Progress turn") { FileManager.default.fileExists(atPath: activeMarker.path) }
         try assert(try taskRecord(id: activeTaskID)?["status"] as? String == "In Progress", "The held task is In Progress")
@@ -742,31 +748,43 @@ extension LinuxUIFixture {
         // every capture shares the same scroll offset.
         let viewport = try waitFor("board-columns-scroll-view")
         try hover(viewport)
+        waitForAppToSettle()
         Thread.sleep(forTimeInterval: 1)
         let knob = try scrollerKnob(strip: strip)
         _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(knob.0), String(knob.1)])
         Thread.sleep(forTimeInterval: 1)
-        // The press-drag-hold below blocks while it runs, so a background capture reads the
-        // screen while the knob is held.
-        let heldCapture = artifacts.appendingPathComponent("board-scroller-knob-held-fully-opaque.png")
-        let capturer = Process()
-        capturer.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        capturer.arguments = ["-c", "import time, sys\nfrom PIL import ImageGrab\ntime.sleep(2)\nImageGrab.grab().save(sys.argv[1])", heldCapture.path]
-        capturer.environment = ProcessInfo.processInfo.environment
-        try capturer.run()
-        try drag(from: knob, to: (knob.0, knob.1 + 40), press: 0.3, hold: 3.5)
-        capturer.waitUntilExit()
-        let held = try imageLuminance(heldCapture, strip)
+        // Dragging the knob scrolls the board, which holds the main thread (and the next frame) for
+        // seconds on Linux, so the held knob is read once the app settles with the button still down.
+        _ = try command("/usr/bin/xdotool", ["mousedown", "1"])
+        Thread.sleep(forTimeInterval: 0.3)
+        for step in 1...16 {
+            _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(knob.0), String(knob.1 + 40 * step / 16)])
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        waitForAppToSettle()
+        Thread.sleep(forTimeInterval: 1)
+        let held = try screenLuminance(strip)
+        try attach("board-scroller-knob-held-fully-opaque")
+        try attach("board-scroller-knob-held-fully-opaque-close-up", elementID: "board-columns-scroll-view")
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(knob.0 + 1), String(knob.1 + 40)])
+        Thread.sleep(forTimeInterval: 0.1)
+        _ = try command("/usr/bin/xdotool", ["mouseup", "1"])
+        waitForAppToSettle()
         Thread.sleep(forTimeInterval: 1)
         let released = try screenLuminance(strip)
+        // Found while the pointer still rests on it: the knob is read from the screen, and it
+        // isn't drawn once the pointer leaves.
+        let knobAfterDrag = try scrollerKnob(strip: strip)
         try hover(boardTitle)
+        waitForAppToSettle()
         Thread.sleep(forTimeInterval: 2)
         let hiddenAfterDrag = try screenLuminance(strip)
-        let knobAfterDrag = try scrollerKnob(strip: strip)
         _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(knobAfterDrag.0), String(knobAfterDrag.1)])
+        waitForAppToSettle()
         Thread.sleep(forTimeInterval: 2)
         let knobHovered = try screenLuminance(strip)
         try attach("board-scroller-knob-hovered-but-not-held-subdued")
+        try attach("board-scroller-knob-hovered-but-not-held-subdued-close-up", elementID: "board-columns-scroll-view")
         let heldChange = largestLuminanceChange(hiddenAfterDrag, held)
         let knobHoveredChange = largestLuminanceChange(hiddenAfterDrag, knobHovered)
         try assert(knobHoveredChange > 0.06, "Hovering the knob should show the scroller (change \(knobHoveredChange)).")
@@ -798,11 +816,6 @@ extension LinuxUIFixture {
     /// macOS `luminance(in:of:)` samples a screenshot.
     fileprivate func screenLuminance(_ region: [Int]) throws -> [Double] {
         try luminanceSamples(nil, region)
-    }
-
-    /// The same samples read from a saved capture of the whole screen.
-    fileprivate func imageLuminance(_ capture: URL, _ region: [Int]) throws -> [Double] {
-        try luminanceSamples(capture, region)
     }
 
     private func luminanceSamples(_ capture: URL?, _ region: [Int]) throws -> [Double] {
@@ -852,14 +865,17 @@ extension LinuxUIFixture {
     }
 
     /// The height Pango gives `text` wrapped at `width` pixels with `tracking`, without extra line
-    /// spacing, as the macOS case's `boundingRect` of the kerned title.
+    /// spacing, as the macOS case's `boundingRect` of the kerned title. GTK4 lays text out with
+    /// unrounded glyph positions; rounded ones would wrap a line that fits the app's width.
     fileprivate func renderedTextHeight(_ text: String, size: Double, weight: String, tracking: Double, width: Int) throws -> Double {
         let script = """
             import sys, gi
             gi.require_version('Pango', '1.0')
             gi.require_version('PangoCairo', '1.0')
             from gi.repository import Pango, PangoCairo
-            layout = Pango.Layout.new(PangoCairo.FontMap.get_default().create_context())
+            context = PangoCairo.FontMap.get_default().create_context()
+            context.set_round_glyph_positions(False)
+            layout = Pango.Layout.new(context)
             font = Pango.FontDescription.from_string('Sans ' + sys.argv[3])
             font.set_absolute_size(float(sys.argv[2]) * Pango.SCALE)
             layout.set_font_description(font)
@@ -889,18 +905,26 @@ extension LinuxUIFixture {
     /// The macOS `assertScrollerRevealsOnlyOnHover`; returns the scroller's strip.
     fileprivate func assertScrollerRevealsOnlyOnHover(_ id: String, elsewhere: AccessibleElement, named name: String) throws -> [Int] {
         let strip = try verticalScrollerStrip(of: id)
+        // Hovering a card re-renders the board, which holds the main thread (and the next frame)
+        // for seconds on Linux, so each capture first waits for the app to settle.
         try hover(elsewhere)
+        waitForAppToSettle()
         Thread.sleep(forTimeInterval: 2)
         let away = try screenLuminance(strip)
         try attach("the-\(name)-scroller-is-hidden-while-the-pointer-is-elsewhere")
+        try attach("the-\(name)-scroller-is-hidden-while-the-pointer-is-elsewhere-close-up", elementID: id)
         try hover(try waitFor(id))
+        waitForAppToSettle()
         Thread.sleep(forTimeInterval: 2)
         let hovered = try screenLuminance(strip)
         try attach("the-\(name)-scroller-shows-at-a-subdued-opacity-while-its-content-is-hovered")
+        try attach("the-\(name)-scroller-shows-at-a-subdued-opacity-while-its-content-is-hovered-close-up", elementID: id)
         try hover(elsewhere)
+        waitForAppToSettle()
         Thread.sleep(forTimeInterval: 2)
         let awayAgain = try screenLuminance(strip)
         try attach("the-\(name)-scroller-hides-again-once-the-pointer-leaves")
+        try attach("the-\(name)-scroller-hides-again-once-the-pointer-leaves-close-up", elementID: id)
         let revealChange = largestLuminanceChange(away, hovered)
         try assert(revealChange > 0.06, "Hovering the \(name) should draw its scroller and keep it drawn while the pointer rests there (change \(revealChange)).")
         try assert(revealChange < 0.4, "A hovered \(name) scroller that is not being dragged should be subdued, not fully opaque (change \(revealChange)).")
@@ -917,21 +941,26 @@ extension LinuxUIFixture {
             from PIL import ImageGrab
             x, y, w, h = map(int, sys.argv[1:5])
             image = ImageGrab.grab().convert('L')
-            column = x + w // 2
-            values = [image.getpixel((column, yy)) for yy in range(y, y + h)]
-            background = sorted(values)[len(values) // 2] if False else min(values, key=values.count)
-            best = (0, 0); start = None
-            for index, value in enumerate(values + [background]):
-                if abs(value - background) > 12:
-                    start = index if start is None else start
-                elif start is not None:
-                    if index - start > best[1] - best[0]: best = (start, index)
-                    start = None
-            print(column, y + (best[0] + best[1]) // 2, best[1] - best[0])
+            # Every column of the strip: GTK widens the scrollbar while the pointer is near it,
+            # which moves the knob off the strip's middle.
+            found = (x + w // 2, 0, 0)
+            for column in range(x, x + w):
+                values = [image.getpixel((column, yy)) for yy in range(y, y + h)]
+                background = max(set(values), key=values.count)
+                best = (0, 0); start = None
+                for index, value in enumerate(values + [background]):
+                    if abs(value - background) > 12:
+                        start = index if start is None else start
+                    elif start is not None:
+                        if index - start > best[1] - best[0]: best = (start, index)
+                        start = None
+                if best[1] - best[0] > found[2]: found = (column, best[0], best[1] - best[0])
+            print(found[0], y + found[1] + found[2] // 2, found[2])
             """
         let output = String(decoding: try command("/usr/bin/python3", ["-c", script] + strip.map(String.init)), as: UTF8.self)
         let values = output.split(separator: " ").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         try assert(values.count == 3 && values[2] >= 8, "The board scroller should draw its knob: \(output)")
+        try assert(Double(values[2]) < 0.9 * Double(strip[3]), "The knob should be shorter than its scroller's strip, not the whole strip: \(output)")
         return (values[0], values[1])
     }
 }

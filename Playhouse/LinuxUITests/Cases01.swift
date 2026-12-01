@@ -313,7 +313,9 @@ extension LinuxUIFixture {
         // A signed-out agent shows Log in instead of usage; logging in brings its usage back.
         try JSONSerialization.data(withJSONObject: ["loggedIn": false, "email": NSNull(), "used": [0, 0]]).write(to: codexAccount)
         try JSONSerialization.data(withJSONObject: ["loggedIn": false]).write(to: URL(fileURLWithPath: claudeExecutable.path + ".auth-state"))
-        try relaunchApp(environmentOverrides: [:])
+        // As the macOS case, the relaunch keeps the 3-second usage refresh: the subscription reads its
+        // interval from the app's environment, and the default 30 seconds would outlast the wait below.
+        try relaunchApp()
         _ = try waitFor("agents-info-login-codex", timeout: .seconds(40))
         // The daemon reads each agent's account separately and shows the persisted state until its read lands.
         _ = try waitFor("agents-info-login-claude", timeout: .seconds(40))
