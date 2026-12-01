@@ -433,6 +433,9 @@ enum PlayhouseBridgeDaemonMain {
             }
         }
         Task { @MainActor in
+            // A daemon starts when the app opens, as the first task opens; the first tick
+            // waits, so the requests that load the board and the conversation go first.
+            try? await Task.sleep(for: .seconds(interval))
             while true {
                 await tick()
                 try? await Task.sleep(for: .seconds(interval))

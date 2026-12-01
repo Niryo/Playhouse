@@ -212,6 +212,28 @@ package struct ContextCompactionSessionState: Equatable {
 
     package static let empty = ContextCompactionSessionState()
 
+    /// `read(file:)`, reused while the file keeps its size and modification date. The
+    /// scheduler tick reads every eligible session each 30 seconds and most of them are idle,
+    /// so their files are parsed once rather than on every tick.
+    package static func cachedRead(file: URL) -> ContextCompactionSessionState? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let size = (attributes[.size] as? NSNumber)?.intValue,
+              let modified = attributes[.modificationDate] as? Date else { return read(file: file) }
+        let path = file.standardizedFileURL.path
+        readCacheLock.lock()
+        let cached = readCache[path]
+        readCacheLock.unlock()
+        if let cached, cached.size == size, cached.modified == modified { return cached.state }
+        let state = read(file: file)
+        readCacheLock.lock()
+        readCache[path] = (size, modified, state)
+        readCacheLock.unlock()
+        return state
+    }
+
+    private static let readCacheLock = NSLock()
+    nonisolated(unsafe) private static var readCache: [String: (size: Int, modified: Date, state: ContextCompactionSessionState?)] = [:]
+
     /// Reads the end of a session file, widening the window until it reaches
     /// a model call or the start of the file: only the newest lines matter.
     package static func read(file: URL) -> ContextCompactionSessionState? {

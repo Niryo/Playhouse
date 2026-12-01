@@ -4,7 +4,17 @@ import GRDBSQLite
 extension ConversationManager {
     package func claudeSessionCacheState(sessionID: String) -> ClaudeSessionCacheState? {
         guard let file = ClaudeSessionUsageReader.sessionFile(sessionID: sessionID, configDirectory: clients.claude.configDirectory) else { return nil }
-        return ClaudeSessionCacheState.read(file: file)
+        return ClaudeSessionCacheState.cachedRead(file: file)
+    }
+
+    /// `claudeSessionCacheState`, read off the main actor: a session file can be hundreds of
+    /// megabytes, and the daemon serves every other request on the main actor meanwhile.
+    package func claudeSessionCacheStateInBackground(sessionID: String) async -> ClaudeSessionCacheState? {
+        let configDirectory = clients.claude.configDirectory
+        return try? await PlayhouseBackgroundOperation.run {
+            ClaudeSessionUsageReader.sessionFile(sessionID: sessionID, configDirectory: configDirectory)
+                .flatMap(ClaudeSessionCacheState.cachedRead(file:))
+        }
     }
 
     package func codexCompactionState(taskID: UUID, threadID: String) -> ContextCompactionSessionState? {
@@ -65,7 +75,7 @@ extension ConversationManager {
                 workspace: workspace, developerInstructions: developerInstructions, callbacks: callbacks
             )
             await persistUsage()
-            let after = claudeSessionCacheState(sessionID: threadID)
+            let after = await claudeSessionCacheStateInBackground(sessionID: threadID)
             let event = ContextCompactionEvent(
                 id: UUID().uuidString.lowercased(), recordedAt: now, trigger: trigger,
                 preTokens: state.contextTokens, postTokens: after?.contextTokens,
@@ -183,13 +193,20 @@ extension ConversationManager {
     package func idleCompactionTick(now testTime: Date? = nil) async -> [String] {
         guard settingsManager.contextCompaction.enabled else { return [] }
         var compacted: [String] = []
-        for record in (try? tasks.list()) ?? [] {
+        // Only the statuses the policy compacts are read at all: most of a board is Done, and
+        // reading each of those tasks' transcripts and session files kept the daemon's main
+        // actor busy for seconds on every tick.
+        let candidates = ContextCompactionPolicy.idleEligibleStatuses
+            .compactMap(TaskStatus.init(rawValue:))
+            .flatMap { (try? tasks.list(status: $0)) ?? [] }
+            .sorted { $0.createdAt > $1.createdAt }
+        for record in candidates {
             let now = testTime ?? .now
             guard record.conversationProvider == ConversationProvider.claude.rawValue,
                   let sessionID = record.claudeSessionID else { continue }
             let transcript: ConversationTranscript
             do { transcript = try transcripts.readState(record.id) } catch { continue }
-            let state = claudeSessionCacheState(sessionID: sessionID)
+            let state = await claudeSessionCacheStateInBackground(sessionID: sessionID)
             let pendingInput = transcript.pendingUserInputRequest != nil
             let queued = (try? tasks.queuedConversationMessages(taskID: record.id).contains { $0.state == .queued }) ?? false
             let reserved = (try? tasks.hasConversationTurnReservation(record.id)) ?? true

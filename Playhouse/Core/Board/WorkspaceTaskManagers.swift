@@ -564,10 +564,36 @@ package final class WorkspaceManager {
         return records.map(\.repositoryPath).filter { seen.insert($0).inserted }
     }
 
-    package func reconcileDeferredRepositoryRemovals() async throws {
+    /// Intent files this process couldn't complete. The next process retries them; this one
+    /// doesn't, or a removal that keeps failing would run git on every request. A passing
+    /// failure (git's index lock, say) therefore waits for the next daemon too.
+    private static var failedDeferredRemovalIntents: Set<String> = []
+    /// Lock directories whose intents this process is reconciling right now.
+    private static var reconcilingRemovalDirectories: Set<String> = []
+
+    /// Completes, in the background, removals a previous process deferred until a turn ended,
+    /// so the request that notices them doesn't wait for git. One pass per store runs at a
+    /// time; finding no intent costs one directory listing.
+    package func startDeferredRepositoryRemovalReconcile() {
+        guard let taskManager,
+              let intents = try? taskManager.deferredRepositoryRemovals()
+                .filter({ !Self.failedDeferredRemovalIntents.contains($0.0.path) }),
+              let directory = intents.first?.0.deletingLastPathComponent().path,
+              Self.reconcilingRemovalDirectories.insert(directory).inserted else { return }
+        // Runs after this request returns; keep its environment and diagnostics routing.
+        let requestContext = PlayhouseRequestContext.capture()
+        Task.detached { @MainActor in
+            await requestContext.run {
+                await self.reconcileDeferredRepositoryRemovals(intents)
+            }
+            Self.reconcilingRemovalDirectories.remove(directory)
+        }
+    }
+
+    private func reconcileDeferredRepositoryRemovals(_ intents: [(URL, DeferredRepositoryRemoval)]) async {
         guard let taskManager else { return }
-        for (intentURL, intent) in try taskManager.deferredRepositoryRemovals() {
-            guard try !taskManager.hasConversationTurnReservation(intent.taskID) else { continue }
+        for (intentURL, intent) in intents {
+            guard (try? taskManager.hasConversationTurnReservation(intent.taskID)) == false else { continue }
             do {
                 try await taskManager.withConversationTurnReservation(intent.taskID) {
                     try await taskManager.withTaskOperationLock(intent.taskID) {
@@ -576,6 +602,16 @@ package final class WorkspaceManager {
                             // The intent is written before detaching the task record. If the save failed or
                             // the service exited before it, leave the still-attached worktree in place.
                             try taskManager.clearDeferredRepositoryRemoval(at: intentURL)
+                            return
+                        }
+                        // A worktree already gone has nothing left to remove or protect.
+                        guard FileManager.default.fileExists(atPath: intent.record.worktreePath) else {
+                            try taskManager.clearDeferredRepositoryRemoval(at: intentURL)
+                            PlayhouseDiagnostics.record("workspace.repository.deferred_removal_worktree_missing", fields: [
+                                "taskID": intent.taskID.uuidString,
+                                "repositoryPath": intent.record.repositoryPath,
+                                "worktreePath": intent.record.worktreePath
+                            ])
                             return
                         }
                         if try await self.worktreeService.hasChanges(intent.record) {
@@ -596,6 +632,7 @@ package final class WorkspaceManager {
                     }
                 }
             } catch {
+                Self.failedDeferredRemovalIntents.insert(intentURL.path)
                 PlayhouseDiagnostics.record("workspace.repository.deferred_removal_failed", fields: [
                     "taskID": intent.taskID.uuidString,
                     "repositoryPath": intent.record.repositoryPath,

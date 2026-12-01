@@ -819,7 +819,6 @@ package struct TaskConversationView: PHView {
             // first frame instead of "Default" while the conversation and a
             // fresh model list are still round-tripping through the bridge.
             if !isReadOnly { primeModelOptionsFromCache() }
-            if !isReadOnly { refreshQueuedMessages() }
             // One request reconciles the task's status and reads the transcript; its draft and
             // pending prompt are restored from the record the daemon returns with it. The
             // request leaves now rather than once the main actor is free: building a
@@ -830,6 +829,8 @@ package struct TaskConversationView: PHView {
             } else {
                 Task { try await readHistoryOnOpen() }
             }
+            // The queue is read after the history leaves, so the daemon starts on the history first.
+            if !isReadOnly { refreshQueuedMessages() }
             // The chat's pages are a quick local read, so the labels and the transcript's page
             // separators are ready for its first frame rather than waiting on the provider's
             // model list below, which can take seconds on a cold start.

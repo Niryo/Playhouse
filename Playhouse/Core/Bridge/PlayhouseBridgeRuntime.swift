@@ -97,7 +97,7 @@ package final class PlayhouseBridgeRuntime {
             let taskManager = BoardTaskManager(modelContext: context, worktreeRoot: worktreeRoot, preferences: preferences)
             let settings = WorkspaceSettingsManager(defaults: preferences)
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)
-            try await workspaces.reconcileDeferredRepositoryRemovals()
+            workspaces.startDeferredRepositoryRemovalReconcile()
             try taskManager.importLegacyPullRequestModes(into: settings)
             try taskManager.pinPullRequestModeOfExistingTasks(into: settings)
 

@@ -536,7 +536,7 @@ extension ConversationManager {
                !hideSensitiveRecoveryPrompt, userInputAnswers.isEmpty {
                 let settings = settingsManager.contextCompaction
                 let state: ClaudeSessionCacheState? = switch provider {
-                case .claude: claudeSessionCacheState(sessionID: threadID)
+                case .claude: await claudeSessionCacheStateInBackground(sessionID: threadID)
                 case .codex: codexCompactionState(taskID: taskID, threadID: threadID)
                 case .opencode: await clients.opencode.compactionState(sessionID: threadID, workspace: workspace)
                 }

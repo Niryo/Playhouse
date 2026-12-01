@@ -102,15 +102,15 @@ package final class McpCatalogManager {
         self.preferences = preferences
     }
 
-    package var disabledServerIDs: Set<String> {
+    package nonisolated var disabledServerIDs: Set<String> {
         Set(preferences.stringArray(forKey: Self.disabledServersKey) ?? [])
     }
 
-    package var claudeStatePath: String { environment.claudeStateFile }
-    package var codexConfigPath: String { environment.codexHome + "/config.toml" }
-    package var managedPath: String { environment.managedClaudeDirectory + "/managed-mcp.json" }
-    package static func projectJSONPath(_ root: String) -> String { root + "/.mcp.json" }
-    package static func codexProjectPath(_ root: String) -> String { root + "/.codex/config.toml" }
+    package nonisolated var claudeStatePath: String { environment.claudeStateFile }
+    package nonisolated var codexConfigPath: String { environment.codexHome + "/config.toml" }
+    package nonisolated var managedPath: String { environment.managedClaudeDirectory + "/managed-mcp.json" }
+    package nonisolated static func projectJSONPath(_ root: String) -> String { root + "/.mcp.json" }
+    package nonisolated static func codexProjectPath(_ root: String) -> String { root + "/.codex/config.toml" }
 
     // MARK: Reading
 
@@ -132,7 +132,7 @@ package final class McpCatalogManager {
         let rootIndex: Int?
     }
 
-    package func catalog(roots: [SkillRoot]) -> McpCatalog {
+    package nonisolated func catalog(roots: [SkillRoot]) -> McpCatalog {
         let (entries, problems) = self.entries(roots: roots)
         let sections = roots.enumerated().map { index, root in
             McpRepositorySection(
@@ -148,7 +148,7 @@ package final class McpCatalogManager {
         )
     }
 
-    private func entries(roots: [SkillRoot]) -> (entries: [Entry], problems: [McpFileProblem]) {
+    private nonisolated func entries(roots: [SkillRoot]) -> (entries: [Entry], problems: [McpFileProblem]) {
         let disabled = disabledServerIDs
         var problems: [McpFileProblem] = []
         var result: [Entry] = []
@@ -171,7 +171,7 @@ package final class McpCatalogManager {
         return (result, problems)
     }
 
-    private func scanJSON(_ path: String, layout: McpLayout, problems: inout [McpFileProblem]) -> [Scanned] {
+    private nonisolated func scanJSON(_ path: String, layout: McpLayout, problems: inout [McpFileProblem]) -> [Scanned] {
         let object: [String: Any]?
         do {
             object = try McpJSONFile.read(path)
@@ -187,7 +187,7 @@ package final class McpCatalogManager {
         }
     }
 
-    private func scanTOML(_ path: String, layout: McpLayout, problems: inout [McpFileProblem]) -> [Scanned] {
+    private nonisolated func scanTOML(_ path: String, layout: McpLayout, problems: inout [McpFileProblem]) -> [Scanned] {
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
         do {
             return try CodexConfigTOML.servers(in: text).map { server in
@@ -202,7 +202,7 @@ package final class McpCatalogManager {
     }
 
     /// Definitions with one name in one scope are one server, in scan order.
-    private func grouped(_ scanned: [Scanned]) -> [[Scanned]] {
+    private nonisolated func grouped(_ scanned: [Scanned]) -> [[Scanned]] {
         var order: [String] = []
         var groups: [String: [Scanned]] = [:]
         for item in scanned {
@@ -212,7 +212,7 @@ package final class McpCatalogManager {
         return order.sorted().compactMap { groups[$0] }
     }
 
-    private func entry(_ group: [Scanned], scope: McpScope, root: SkillRoot?, rootIndex: Int?, disabled: Set<String>) -> Entry {
+    private nonisolated func entry(_ group: [Scanned], scope: McpScope, root: SkillRoot?, rootIndex: Int?, disabled: Set<String>) -> Entry {
         let primary = group[0]
         let name = primary.name
         let id: String
@@ -291,15 +291,15 @@ package final class McpCatalogManager {
         return Entry(record: record, config: primary.config, nativeInLaunch: inLaunch, codexTable: codexTable, rootIndex: rootIndex)
     }
 
-    private static func fingerprint(_ config: McpServerConfig) -> Data {
+    private nonisolated static func fingerprint(_ config: McpServerConfig) -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return (try? encoder.encode(config.normalized)) ?? Data()
     }
 
-    package static func globalID(name: String) -> String { "global:\(name)" }
-    package static func repoID(repositoryPath: String, name: String) -> String { "repo:\(repositoryPath)#\(name)" }
-    package static func managedID(name: String) -> String { "managed:\(name)" }
+    package nonisolated static func globalID(name: String) -> String { "global:\(name)" }
+    package nonisolated static func repoID(repositoryPath: String, name: String) -> String { "repo:\(repositoryPath)#\(name)" }
+    package nonisolated static func managedID(name: String) -> String { "managed:\(name)" }
 
     /// The server's definition with every value, for the editor.
     package func config(id: String, roots: [SkillRoot]) throws -> McpServerConfig {
