@@ -357,7 +357,8 @@
     "test_task_progress_reports_publish_persist_and_clear",
     "test_task_stopping_outcomes_and_single_recovery_prompt",
     "test_codex_background_command_holds_task_in_progress_until_its_result",
-    "test_codex_follow_up_queued_during_background_wait_runs_next"
+    "test_codex_follow_up_queued_during_background_wait_runs_next",
+    "test_conversation_repository_picker_adds_repository_worktree"
   ],
   "installed": [
     "test_update_rejects_tampered_release"
@@ -372,7 +373,6 @@
     "test_codex_stop_rejection_restores_active_task",
     "test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary",
     "test_conversation_repository_picker_add_and_replace_buttons",
-    "test_conversation_repository_picker_adds_repository_worktree",
     "test_default_parent_settings_read_write_clear_and_validation",
     "test_new_task_remembers_last_selected_repositories",
     "test_new_task_repository_restore_is_atomic_on_invalid_default",
