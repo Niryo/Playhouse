@@ -41,7 +41,23 @@ typedef struct {
     playhouse_drag_update_fn update;
     playhouse_drag_end_fn end;
     playhouse_release_fn release;
+    graphene_point_t start;
 } PlayhouseDragHandlers;
+
+/// The gesture's current point in its window's coordinates.
+static graphene_point_t playhouse_drag_point_in_root(GtkGestureDrag *gesture) {
+    GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    double x = 0, y = 0;
+    gtk_gesture_get_point(GTK_GESTURE(gesture), gtk_gesture_get_last_updated_sequence(GTK_GESTURE(gesture)), &x, &y);
+    graphene_point_t local = GRAPHENE_POINT_INIT((float)x, (float)y), root = local;
+    gtk_widget_compute_point(widget, GTK_WIDGET(gtk_widget_get_root(widget)), &local, &root);
+    return root;
+}
+
+static void playhouse_drag_began(GtkGestureDrag *gesture, double x, double y, gpointer data) {
+    PlayhouseDragHandlers *handlers = data;
+    handlers->start = playhouse_drag_point_in_root(gesture);
+}
 
 static void playhouse_drag_handlers_free(gpointer data) {
     PlayhouseDragHandlers *handlers = data;
@@ -51,7 +67,8 @@ static void playhouse_drag_handlers_free(gpointer data) {
 
 static void playhouse_drag_updated(GtkGestureDrag *gesture, double x, double y, gpointer data) {
     PlayhouseDragHandlers *handlers = data;
-    handlers->update(handlers->context, x, y);
+    graphene_point_t point = playhouse_drag_point_in_root(gesture);
+    handlers->update(handlers->context, point.x - handlers->start.x, point.y - handlers->start.y);
 }
 
 static void playhouse_drag_ended(GtkGestureDrag *gesture, double x, double y, gpointer data) {
@@ -59,8 +76,10 @@ static void playhouse_drag_ended(GtkGestureDrag *gesture, double x, double y, gp
     handlers->end(handlers->context);
 }
 
-/// Adds a drag gesture to `widget` that reports the offset since the drag began
-/// and its end. The context is released with the gesture.
+/// Adds a drag gesture to `widget` that reports the offset since the drag began and its end.
+/// The offset is measured in the window, as SwiftUI's drag in the global space: a resize
+/// handle moves with the edge it drags, so an offset in its own coordinates would shrink.
+/// The context is released with the gesture.
 static inline void playhouse_gtk_add_drag(GtkWidget *widget, void *context, playhouse_drag_update_fn update,
                                           playhouse_drag_end_fn end, playhouse_release_fn release) {
     GtkGesture *gesture = gtk_gesture_drag_new();
@@ -70,6 +89,7 @@ static inline void playhouse_gtk_add_drag(GtkWidget *widget, void *context, play
     handlers->end = end;
     handlers->release = release;
     g_object_set_data_full(G_OBJECT(gesture), "playhouse-drag", handlers, playhouse_drag_handlers_free);
+    g_signal_connect(gesture, "drag-begin", G_CALLBACK(playhouse_drag_began), handlers);
     g_signal_connect(gesture, "drag-update", G_CALLBACK(playhouse_drag_updated), handlers);
     g_signal_connect(gesture, "drag-end", G_CALLBACK(playhouse_drag_ended), handlers);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
@@ -872,6 +892,119 @@ static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval,
     gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
     gtk_widget_add_controller(GTK_WIDGET(button), controller);
     g_object_set_data(object, "playhouse-shortcut-controller", controller);
+}
+
+static gboolean playhouse_default_button_return(GtkWidget *widget, GVariant *args, gpointer data) {
+    GtkWidget *button = data;
+    if (!gtk_widget_get_mapped(button) || !gtk_widget_is_sensitive(button)) return FALSE;
+    GtkWidget *focus = gtk_root_get_focus(gtk_widget_get_root(button));
+    // A text control keeps its own Return (its submit action).
+    if (focus && (GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus))) return FALSE;
+    return gtk_widget_activate(button);
+}
+
+/// Makes `button` its window's default button, as a macOS default button: Return activates it
+/// even while another button has keyboard focus (GTK focuses a window's first control, which
+/// would take Return itself), but not while a text control has focus. 0 removes the role.
+static inline void playhouse_gtk_set_default_button(void *button, int enabled) {
+    GObject *object = G_OBJECT(button);
+    GtkEventController *existing = g_object_get_data(object, "playhouse-default-controller");
+    if ((existing != NULL) == (enabled != 0)) return;
+    if (existing) {
+        gtk_widget_remove_controller(GTK_WIDGET(button), existing);
+        g_object_set_data(object, "playhouse-default-controller", NULL);
+        return;
+    }
+    GtkShortcut *shortcut = gtk_shortcut_new(gtk_keyval_trigger_new(GDK_KEY_Return, 0),
+                                             gtk_callback_action_new(playhouse_default_button_return, button, NULL));
+    GtkEventController *controller = gtk_shortcut_controller_new();
+    gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
+    // Before the focused control, which would otherwise take Return.
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
+    gtk_widget_add_controller(GTK_WIDGET(button), controller);
+    g_object_set_data(object, "playhouse-default-controller", controller);
+}
+
+/// SwiftUI's onAppear for a row of a lazy stack: `appeared` runs each time `widget` comes into
+/// its scroll view's visible area (or, outside a scroll view, each time it is mapped), rather
+/// than when it is created. `release` frees `context` when the widget goes away.
+typedef struct {
+    void *context;
+    playhouse_signal_fn appeared;
+    playhouse_release_fn release;
+    GtkAdjustment *adjustment;
+    gboolean visible;
+} PlayhouseScrollAppearance;
+
+static void playhouse_scroll_appearance_free(gpointer data) {
+    PlayhouseScrollAppearance *watch = data;
+    watch->release(watch->context);
+    g_free(watch);
+}
+
+static void playhouse_scroll_appearance_check(GtkWidget *widget) {
+    PlayhouseScrollAppearance *watch = g_object_get_data(G_OBJECT(widget), "playhouse-scroll-appearance");
+    if (!watch) return;
+    gboolean visible = FALSE;
+    if (gtk_widget_get_mapped(widget)) {
+        GtkWidget *scrolled = gtk_widget_get_ancestor(widget, GTK_TYPE_SCROLLED_WINDOW);
+        graphene_rect_t bounds;
+        if (!scrolled) {
+            visible = TRUE;
+        } else if (gtk_widget_compute_bounds(widget, scrolled, &bounds)) {
+            int height = gtk_widget_get_height(scrolled);
+            GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+            // Scrolled to its end, a row laid out past the content's measured height (GTK can
+            // measure wrapped text a little short) is as far into view as it can come.
+            // (Before the scroll view has its size, its adjustment is all zeros: not yet at an end.)
+            double page = gtk_adjustment_get_page_size(adjustment);
+            gboolean atEnd = page > 0 && gtk_adjustment_get_value(adjustment) + page >= gtk_adjustment_get_upper(adjustment) - 1;
+            visible = bounds.origin.y + bounds.size.height > 0 && (bounds.origin.y < height || atEnd);
+        }
+    }
+    gboolean appeared = visible && !watch->visible;
+    watch->visible = visible;
+    if (appeared) watch->appeared(watch->context);
+}
+
+static gboolean playhouse_scroll_appearance_idle(gpointer data) {
+    playhouse_scroll_appearance_check(GTK_WIDGET(data));
+    return G_SOURCE_REMOVE;
+}
+
+/// Checks once the current layout pass is over, when the widget has its position.
+static void playhouse_scroll_appearance_schedule(GtkWidget *widget) {
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, playhouse_scroll_appearance_idle, g_object_ref(widget), g_object_unref);
+}
+
+static void playhouse_scroll_appearance_mapped(GtkWidget *widget, gpointer data) {
+    PlayhouseScrollAppearance *watch = g_object_get_data(G_OBJECT(widget), "playhouse-scroll-appearance");
+    GtkWidget *scrolled = gtk_widget_get_ancestor(widget, GTK_TYPE_SCROLLED_WINDOW);
+    if (watch && scrolled && !watch->adjustment) {
+        // Connected to the widget's lifetime, so a row that goes away stops checking.
+        watch->adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+        g_signal_connect_object(watch->adjustment, "value-changed", G_CALLBACK(playhouse_scroll_appearance_check), widget, G_CONNECT_SWAPPED);
+        g_signal_connect_object(watch->adjustment, "changed", G_CALLBACK(playhouse_scroll_appearance_schedule), widget, G_CONNECT_SWAPPED);
+    }
+    playhouse_scroll_appearance_schedule(widget);
+}
+
+static void playhouse_scroll_appearance_unmapped(GtkWidget *widget, gpointer data) {
+    PlayhouseScrollAppearance *watch = g_object_get_data(G_OBJECT(widget), "playhouse-scroll-appearance");
+    if (watch) watch->visible = FALSE;
+}
+
+static inline void playhouse_gtk_on_scroll_appearance(GtkWidget *widget, void *context, playhouse_signal_fn appeared,
+                                                      playhouse_release_fn release) {
+    PlayhouseScrollAppearance *watch = g_new0(PlayhouseScrollAppearance, 1);
+    watch->context = context;
+    watch->appeared = appeared;
+    watch->release = release;
+    g_object_set_data_full(G_OBJECT(widget), "playhouse-scroll-appearance", watch, playhouse_scroll_appearance_free);
+    g_signal_connect(widget, "map", G_CALLBACK(playhouse_scroll_appearance_mapped), NULL);
+    g_signal_connect(widget, "unmap", G_CALLBACK(playhouse_scroll_appearance_unmapped), NULL);
+    if (gtk_widget_get_mapped(widget)) playhouse_scroll_appearance_mapped(widget, NULL);
 }
 
 // MARK: Hover-reveal scrollers

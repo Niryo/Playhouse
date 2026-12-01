@@ -31,7 +31,7 @@ package struct WorkspaceSettingsView: PHView {
     }
 
     private var general: some PHView {
-        AtomStack(props: StackProps(layout: "form"), common: AtomCommon(width: 560, height: 420)) {
+        AtomStack(props: StackProps(group: true, layout: "form"), common: AtomCommon(testID: "workspace-settings-general-form", width: 560, height: 420)) {
             AtomStack(props: StackProps(sectionTitle: "Appearance", layout: "section")) {
                 AtomSegmented(
                     style: "menu", showsLabel: true, fitContent: false,
