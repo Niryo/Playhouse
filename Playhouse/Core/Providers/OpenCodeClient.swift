@@ -781,6 +781,9 @@ package final class OpenCodeClient: ConversationProviderClient {
             || normalized.contains("provider.auth") || normalized.contains("no provider") || normalized.contains("api key") && normalized.contains("missing") {
             return ClientError.authentication(text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        if let limit = ProviderUsageLimitError.detect(provider: ConversationProvider.opencode.rawValue, text: text) {
+            return limit
+        }
         return error
     }
 }

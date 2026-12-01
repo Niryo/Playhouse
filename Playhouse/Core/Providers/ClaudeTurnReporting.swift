@@ -322,6 +322,13 @@ extension ClaudeSessionRunner {
             let error: Error
             if wasInterrupted {
                 error = ClientError.turnFailed("The Claude turn was interrupted.")
+            } else if let limit = ProviderUsageLimitError.detect(
+                provider: ConversationProvider.claude.rawValue,
+                text: text.isEmpty ? "Claude's usage limit was reached." : text,
+                reportedResetsAt: turnCompletion.usageLimitResetsAt,
+                force: turnCompletion.usageLimitRejected || (message["api_error_status"] as? Int) == 429
+            ) {
+                error = limit
             } else {
                 error = ClaudeCodeClient.classifyFailure(ClientError.turnFailed(text.isEmpty ? "Claude couldn't complete this turn (\(subtype))." : text), text: text)
             }

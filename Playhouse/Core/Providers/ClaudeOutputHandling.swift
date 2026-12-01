@@ -48,6 +48,13 @@ extension ClaudeSessionRunner {
             // Account-wide, so it feeds the shared store rather than this turn.
             guard !isReplaying else { return }
             AgentUsageStore.shared(scope: owner?.runtimeScope).recordClaudeEvent(message)
+            // A rejection also explains why this turn is about to fail, and when it can go on.
+            if let parsed = ClaudeRateLimitEvent.parse(message), parsed.status == .rejected {
+                turnCompletion.usageLimitRejected = true
+                if let reset = parsed.windows.compactMap(\.resetsAt).max() {
+                    turnCompletion.usageLimitResetsAt = Date(timeIntervalSince1970: reset)
+                }
+            }
         default:
             break
         }

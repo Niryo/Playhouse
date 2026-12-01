@@ -46,5 +46,6 @@ extension LinuxUIFixture {
         cases34,
         cases35,
         cases36,
+        cases37,
     ]
 }

@@ -113,6 +113,7 @@ extension ConversationManager {
         requiresSensitiveAnswerRedaction: Bool = false,
         hideSensitiveRecoveryPrompt: Bool,
         isPlayhouseNudge: Bool,
+        preservesComposerDraft: Bool = false,
         deferMissingOutcomeStatus: Bool,
         statusBeforeSubmission: TaskStatus?,
         contextPageIDs: [String],
@@ -123,6 +124,9 @@ extension ConversationManager {
         historyMessageLimit: Int? = nil
     ) async throws -> ConversationHistory {
         let normalizedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Playhouse's own turns (status nudges, a usage limit continue) leave the task's saved
+        // prompt and the composer draft alone: the user may have their own draft waiting there.
+        let touchesComposer = !isPlayhouseNudge && !preservesComposerDraft
         // The transcript keeps a recovery prompt as sent; the task's saved prompt, which is
         // task state rather than conversation, holds a stand-in for the answers it carries.
         let savedPromptText = hideSensitiveRecoveryPrompt ? PrivatePromptPlaceholder.recoveryAnswer : normalizedText
@@ -191,7 +195,7 @@ extension ConversationManager {
                 throw error
             }
         }
-        let shouldGenerateTitle = !isPlayhouseNudge
+        let shouldGenerateTitle = touchesComposer
             && !normalizedText.isEmpty
             && ["Untitled task", "Generating title…"].contains(task.title)
         // A caller that already saved the submitted prompt (the composer does,
@@ -219,7 +223,7 @@ extension ConversationManager {
                 .compactMap { WorkspaceSettings.validDirectoryURL(for: $0) }
                 .first ?? settingsManager.requireRepositoryRootFolder())
             try ConversationTurnLaunch.checkStop(taskID)
-            if !isPlayhouseNudge && !reopensDoneTask {
+            if touchesComposer && !reopensDoneTask {
                 _ = try await tasks.savePrompt(taskID, prompt: savedPromptText, status: .inProgress, submitted: true)
             }
             // Resolve the first submitted prompt's title before preparing any
@@ -278,7 +282,7 @@ extension ConversationManager {
                 .map { URL(fileURLWithPath: $0, isDirectory: true) }
             workspace = try launchWorkspace(for: task, roots: roots, message: normalizedText, excludedRoots: pendingSources)
             try ConversationTurnLaunch.checkStop(taskID)
-            if !isPlayhouseNudge, !normalizedText.isEmpty {
+            if touchesComposer, !normalizedText.isEmpty {
                 _ = try await tasks.savePrompt(taskID, prompt: typedText, status: .inProgress, submitted: true)
             }
             _ = try await tasks.clearProgressReport(taskID)
@@ -322,7 +326,7 @@ extension ConversationManager {
                 ? .waitingResponse
                 : priorStatus
             _ = try? await tasks.setLifecycleStatus(taskID, to: restoredStatus, message: priorStatusMessage)
-            if !isPlayhouseNudge { try? await tasks.returnUnsentSubmittedPromptToDraft(taskID) }
+            if touchesComposer { try? await tasks.returnUnsentSubmittedPromptToDraft(taskID) }
             throw error
         }
         let started = try await tasks.setLifecycleStatus(taskID, to: .inProgress)
@@ -615,7 +619,7 @@ extension ConversationManager {
                 client.markTurnStarting(threadID: threadID)
                 onTurnStarting?()
             }
-            if !isPlayhouseNudge, !imageDataURLs.isEmpty {
+            if touchesComposer, !imageDataURLs.isEmpty {
                 // Leftover images stay safely in the draft, so a failed cleanup must not fail the turn.
                 do {
                     try await tasks.clearSentDraftImages(taskID, sentImageDataURLs: imageDataURLs)
@@ -697,7 +701,7 @@ extension ConversationManager {
                     to: priorStatus == .inProgress ? .waitingResponse : priorStatus,
                     message: priorStatusMessage
                 )
-                if !isPlayhouseNudge { try? await tasks.returnUnsentSubmittedPromptToDraft(taskID) }
+                if touchesComposer { try? await tasks.returnUnsentSubmittedPromptToDraft(taskID) }
                 PlayhouseDiagnostics.record("conversation.send.stopped_before_start", fields: [
                     "taskID": taskID.uuidString,
                     "provider": provider.rawValue,
@@ -747,11 +751,19 @@ extension ConversationManager {
             } else {
                 failureStatus = .blocked
             }
-            _ = try? await tasks.setLifecycleStatus(
-                taskID,
-                to: failureStatus,
-                message: wasUserInterrupted ? nil : (hasPendingBlockingQuestion ? "Waiting for your saved question to be answered." : (hasPendingNonBlockingQuestion ? "A saved question is available for your response." : safeFailureMessage))
-            )
+            if let usageLimit = error as? ProviderUsageLimitError,
+               !hasPendingBlockingQuestion, !hasPendingNonBlockingQuestion, !shouldKeepWaiting, !hideSensitiveRecoveryPrompt {
+                // The provider's usage limit stopped the turn, a nudge's too.
+                let continueAt = await blockForUsageLimit(taskID: taskID, provider: provider, limit: usageLimit)
+                fields["usageLimit"] = "true"
+                fields["limitContinueAt"] = continueAt.map { ISO8601DateFormatter().string(from: $0) } ?? "none"
+            } else {
+                _ = try? await tasks.setLifecycleStatus(
+                    taskID,
+                    to: failureStatus,
+                    message: wasUserInterrupted ? nil : (hasPendingBlockingQuestion ? "Waiting for your saved question to be answered." : (hasPendingNonBlockingQuestion ? "A saved question is available for your response." : safeFailureMessage))
+                )
+            }
             PlayhouseDiagnostics.record("conversation.send.failed", fields: fields)
             if hideSensitiveRecoveryPrompt || isPlayhouseNudge || !sensitiveUserInputAnswerValues.isEmpty {
                 throw BridgeCommandError(code: "operation_failed", message: safeFailureMessage)
@@ -769,6 +781,30 @@ extension ConversationManager {
         )
         onUpdate(ConversationUpdate(type: "completed", history: finalHistory))
         return finalHistory
+    }
+
+    /// Blocks a task whose turn the provider's usage limit stopped. When the reset is known (from
+    /// the provider, its message, or the provider's usage snapshot) the task continues on its own a
+    /// minute after it. A turn this daemon sent and one it reattached after a restart both end here.
+    @discardableResult
+    package func blockForUsageLimit(taskID: UUID, provider: ConversationProvider, limit: ProviderUsageLimitError) async -> Date? {
+        let now = Date.now
+        let scope: String? = switch provider {
+        case .claude: clients.claude.runtimeScope
+        case .codex: clients.codex.runtimeScope
+        case .opencode: clients.opencode.runtimeScope
+        }
+        let resetsAt = limit.resetsAt ?? ProviderUsageLimitParsing.resetDate(
+            fromSnapshot: AgentUsageStore.shared(scope: scope).state(provider).snapshot, now: now
+        )
+        let continueAt = resetsAt.map { ProviderUsageLimitParsing.continueDate(resetsAt: $0, now: now) }
+        _ = try? await tasks.blockForUsageLimit(
+            taskID,
+            message: ProviderUsageLimitParsing.statusMessage(continueAt: continueAt, providerMessage: limit.message, now: now),
+            continueAt: continueAt,
+            provider: provider
+        )
+        return continueAt
     }
 
     /// Whether the provider's thread is pursuing a goal (active, or paused on Codex's thread; a

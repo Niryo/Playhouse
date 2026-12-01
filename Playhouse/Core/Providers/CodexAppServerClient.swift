@@ -276,6 +276,9 @@ package final class CodexAppServerClient: ConversationProviderClient {
     package var threadStatuses: [String: String] = [:]
     package var turnWaiters: [String: CheckedContinuation<Void, Error>] = [:]
     package var completedTurns: [String: Result<Void, Error>] = [:]
+    /// Turns an `error` notification reported as stopped by the plan's usage limit, so the
+    /// `turn/completed` that follows ends them with a usage limit error.
+    package var usageLimitTurnKeys: Set<String> = []
     package final class PendingCompaction {
         package init() {}
 
