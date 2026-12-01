@@ -21,7 +21,8 @@ package enum SchedulerAgent {
     #if os(Linux)
     /// The installed timer runs one store selected by the user's systemd session.
     package static func syncInstalledStore(_ storeURL: URL, tasks: BoardTaskManager) {
-        syncInstalledStore(storeURL, hasActiveSchedules: try tasks.scheduledTasks().contains { $0.schedule?.paused == false })
+        syncInstalledStore(storeURL, hasActiveSchedules: try tasks.scheduledTasks().contains { $0.schedule?.paused == false }
+            || tasks.hasPendingLimitContinuations())
     }
 
     package static func syncInstalledStore(_ storeURL: URL, hasActiveSchedules: @autoclosure () throws -> Bool) {

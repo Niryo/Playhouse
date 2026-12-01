@@ -248,6 +248,20 @@ def start_turn(runtime, _session_state, message):
             "turn": {"id": runtime.TURN_ID, "status": "failed", "error": {"message": "Fixture provider failed after receiving fixture-secret. Answer: Green. Continue this conversation by applying the user's answer to the pending question."}},
         }})
         return
+    # `.usage-limit` (the limit message) makes the next turn stop on the plan's usage limit, as
+    # Codex reports it: a non-retried `error` notification and a failed `turn/completed`, both
+    # carrying `codexErrorInfo: usageLimitExceeded`. Later turns succeed.
+    usage_limit = runtime.Path(str(runtime.sys.argv[0]) + ".usage-limit")
+    if usage_limit.exists():
+        limit_message = usage_limit.read_text(encoding="utf-8").strip()
+        usage_limit.unlink(missing_ok=True)
+        error = {"message": limit_message, "codexErrorInfo": "usageLimitExceeded", "additionalDetails": None}
+        runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"turn": {"id": runtime.TURN_ID, "status": "inProgress"}}})
+        runtime.write({"jsonrpc": "2.0", "method": "error", "params": {
+            "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID, "willRetry": False, "error": error}})
+        runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+            "threadId": runtime.THREAD_ID, "turn": {"id": runtime.TURN_ID, "status": "failed", "error": error}}})
+        return
     # Codex can deliver a turn's first items ahead of its turn/start response, so a steer sent
     # while the turn launched reaches Codex only after the client read them. One turn only.
     early_commentary = runtime.Path(str(runtime.sys.argv[0]) + ".commentary-before-turn-response")

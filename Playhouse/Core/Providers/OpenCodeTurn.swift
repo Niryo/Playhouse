@@ -61,6 +61,9 @@ package final class OpenCodeTurn {
     private var deferredResync = false
     package var usage = ConversationTokenUsage()
     package var stepError: (type: String, message: String)?
+    /// A failed model request that hit the provider's rate or usage limit (HTTP 429), and the
+    /// reset its `retry-after` or `x-ratelimit-reset` header named.
+    package var usageLimit: (hit: Bool, resetsAt: Date?) = (false, nil)
     package var pendingQuestion: PendingQuestion?
     package var pendingUserInputRequest: ConversationUserInputRequest?
     package var callbacks: ConversationTurnCallbacks
@@ -343,6 +346,7 @@ package final class OpenCodeTurn {
             if let tokens = data["tokens"] as? [String: Any] { addUsage(tokens) }
             if let error = data["error"] as? [String: Any] {
                 stepError = (error["type"] as? String ?? "", error["message"] as? String ?? "OpenCode's model request failed.")
+                noteUsageLimit(error)
             }
         case "session.execution.succeeded":
             Task { await self.executionEnded(.succeeded) }
@@ -350,6 +354,7 @@ package final class OpenCodeTurn {
             Task { await self.executionEnded(.interrupted) }
         case "session.execution.failed":
             let error = data["error"] as? [String: Any]
+            if let error { noteUsageLimit(error) }
             let failure = error.map { ($0["type"] as? String ?? "", $0["message"] as? String ?? "") }
             Task { await self.executionEnded(.failed(failure ?? self.stepError ?? ("", ""))) }
         default:
@@ -413,9 +418,29 @@ package final class OpenCodeTurn {
         let message = error.message.isEmpty ? "OpenCode couldn't finish the turn." : error.message
         if error.type == "provider.auth" {
             finish(.failure(ClientError.authentication(message)))
+        } else if let limit = ProviderUsageLimitError.detect(
+            provider: ConversationProvider.opencode.rawValue, text: message,
+            reportedResetsAt: usageLimit.resetsAt, force: usageLimit.hit || error.type.contains("rate_limit")
+        ) {
+            finish(.failure(limit))
         } else {
             finish(.failure(OpenCodeClient.classifyFailure(ClientError.turnFailed(message), text: "\(error.type) \(message)")))
         }
+    }
+
+    /// Records a 429 model error and the reset its response headers name.
+    package func noteUsageLimit(_ error: [String: Any], now: Date = .now) {
+        let status = AgentUsageParsing.number(error["statusCode"] ?? error["status"])
+        guard status == 429 || (error["type"] as? String ?? "").contains("rate_limit") || usageLimit.hit else { return }
+        let headers = ((error["responseHeaders"] ?? error["headers"]) as? [String: Any] ?? [:])
+            .reduce(into: [String: Any]()) { $0[$1.key.lowercased()] = $1.value }
+        var resetsAt = usageLimit.resetsAt
+        if let seconds = AgentUsageParsing.number(headers["retry-after"]), seconds > 0 {
+            resetsAt = now.addingTimeInterval(seconds)
+        } else if let reset = AgentUsageParsing.timestamp(headers["x-ratelimit-reset"] ?? headers["anthropic-ratelimit-unified-reset"]) {
+            resetsAt = Date(timeIntervalSince1970: reset)
+        }
+        usageLimit = (true, resetsAt)
     }
 
     package func complete() {

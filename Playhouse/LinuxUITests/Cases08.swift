@@ -152,7 +152,7 @@ extension LinuxUIFixture {
         try attach("concurrent-removal-rejects-stale-save")
     }
 
-    // case-contract: test_task_repository_removal_preserves_state_on_dirty_worktree | Removing one of two pending repositories leaves the remaining repository in task context and remembered settings, while preserving the removed source repository; the next task restores only the remaining remembered repository. Removing a pending repository preserves other context folders; removing a clean managed worktree through the GUI waits for an active turn, while the task repository API removes it from context immediately and defers clean worktree deletion until the turn releases; a bridge service restart preserves the cleanup intent and a fresh request completes removal; if the active turn writes files before release, deferred cleanup preserves that worktree and its changes; a dirty worktree rejects removal and preserves its task record and files.
+    // case-contract: test_task_repository_removal_preserves_state_on_dirty_worktree | Removing one of two pending repositories leaves the remaining repository in task context and remembered settings, while preserving the removed source repository; the next task restores only the remaining remembered repository. Removing a pending repository preserves other context folders; removing a clean managed worktree through the GUI waits for an active turn, while the task repository API removes it from context immediately and defers clean worktree deletion until the turn releases; a bridge service restart preserves the cleanup intent and a fresh request completes removal, while a deferred cleanup whose worktree was deleted before the restart is cleared once, without a failure, and no later request retries it; if the active turn writes files before release, deferred cleanup preserves that worktree and its changes; a dirty worktree rejects removal and preserves its task record and files.
     func test_task_repository_removal_preserves_state_on_dirty_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         // Its own daemon, so killing it below leaves the UI runner's shared one alone.
@@ -223,6 +223,28 @@ extension LinuxUIFixture {
         defer { try? cleanReservation.release() }
         _ = try runCLI(["task", "repository", "remove", cleanActiveID, "--repo", fixture.alternate.path], extraEnvironment: daemonEnvironment)
         try assert(FileManager.default.fileExists(atPath: cleanWorktreePath), "The worktree waits for the turn")
+        // A second deferred cleanup whose worktree is deleted while no daemon runs.
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("board-title")
+        let goneTitle = "Missing worktree repository removal through API"
+        let gone = try runCLI([
+            "task", "create", "--title", goneTitle, "--prompt", "Fixture task description.",
+            "--repo", fixture.alternate.path,
+            "--root", fixture.custom.path,
+        ])["result"] as? [String: Any]
+        let goneID = try unwrap(gone?["id"] as? String, "task ID")
+        try openTask(named: goneTitle)
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: goneTitle)
+        let goneWorktreePath = try unwrap(repositoryRecord(taskID: goneID, repositoryPath: fixture.alternate.path)?["worktreePath"] as? String, "missing worktree")
+        let goneReservation = try ConversationTurnLockBarrier(dataDirectory: dataDirectory, taskID: goneID)
+        defer { try? goneReservation.release() }
+        _ = try runCLI(["task", "repository", "remove", goneID, "--repo", fixture.alternate.path], extraEnvironment: daemonEnvironment)
+        let lockDirectory = dataDirectory.appendingPathComponent("conversation-turn-locks", isDirectory: true)
+        let goneIntents = {
+            ((try? FileManager.default.contentsOfDirectory(atPath: lockDirectory.path)) ?? [])
+                .filter { $0.hasPrefix(goneID + ".") && $0.hasSuffix(".repository-removal.json") }
+        }
+        try assert(goneIntents().count == 1, "The removal waiting for the turn should leave its cleanup intent.")
         let cleanupScheduled = try unwrap(diagnosticEvents().first {
             $0["event"] as? String == "workspace.repository.deferred_removal_scheduled" && $0["taskID"] as? String == cleanActiveID
         }, "deferred_removal_scheduled event")
@@ -235,12 +257,26 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "The isolated bridge service should exit before recovery is tested.") {
             kill(bridgePID, 0) != 0 && errno == ESRCH
         }
+        try FileManager.default.removeItem(atPath: goneWorktreePath)
         try cleanReservation.release()
+        try goneReservation.release()
         // A fresh daemon on the same service recovers the cleanup the killed one scheduled.
         _ = try runCLI(["task", "get", cleanActiveID], extraEnvironment: daemonEnvironment)
         try waitUntil(timeout: .seconds(10), "Deferred cleanup should remove an unchanged managed worktree after the turn releases.") {
             !FileManager.default.fileExists(atPath: cleanWorktreePath)
         }
+        // The cleanup whose worktree is gone drops its intent without running git, so no later request retries it.
+        let goneEvents = { (name: String) in
+            ((try? self.diagnosticEvents()) ?? []).filter { $0["event"] as? String == name && $0["taskID"] as? String == goneID }
+        }
+        try waitUntil(timeout: .seconds(10), "A deferred cleanup whose worktree is already gone should be cleared.") {
+            !goneEvents("workspace.repository.deferred_removal_worktree_missing").isEmpty
+        }
+        try assert(goneIntents().isEmpty, "The cleared cleanup should leave no intent for later requests to retry.")
+        _ = try runCLI(["task", "get", goneID], extraEnvironment: daemonEnvironment)
+        try assert(goneEvents("workspace.repository.deferred_removal_failed").isEmpty, "A missing worktree is not a failed cleanup.")
+        try assert(goneEvents("workspace.repository.deferred_removal_worktree_missing").count == 1,
+                   "The cleanup is cleared once, and a later request does not retry it.")
 
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title")
@@ -839,7 +875,19 @@ extension LinuxUIFixture {
     /// Scrolls Settings' General form (560 x 420, macOS's Form size) until `id` lies inside its
     /// visible area, as XCUITest scrolls an element into view before clicking it.
     private func revealInSettingsForm(_ id: String) throws -> AccessibleElement {
-        let anchor = try waitFor("appearance-picker", timeout: .seconds(10))
+        // The visible area is measured from the picker at the form's top, so first scroll back up
+        // what an earlier reveal scrolled. The pointer sits just below the page's Back button,
+        // which is inside the form at any scroll position.
+        let back = try waitFor("close-workspace-settings", timeout: .seconds(10))
+        var anchor = try waitFor("appearance-picker", timeout: .seconds(10))
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(anchor.midX), String(back.bottom + 100)])
+        for _ in 0..<30 {
+            _ = try command("/usr/bin/xdotool", ["click", "4"])
+            Thread.sleep(forTimeInterval: 0.15)
+            let scrolled = try waitFor("appearance-picker")
+            if scrolled.top == anchor.top { break }
+            anchor = scrolled
+        }
         // The picker is the form's first row: 20 points of form padding, the section title and its group's 12.
         let visibleBottom = anchor.top - 60 + 420
         var target = try waitFor(id, timeout: .seconds(10))

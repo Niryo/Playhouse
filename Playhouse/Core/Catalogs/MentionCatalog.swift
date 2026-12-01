@@ -216,7 +216,6 @@ package final class MentionCatalogManager {
     private let preferences: UserDefaults
     private let skills: SkillCatalogManager
     private let mcp: McpCatalogManager
-    private let fileManager = FileManager.default
 
     package init(environment: SkillEnvironment, preferences: UserDefaults, skills: SkillCatalogManager, mcp: McpCatalogManager) {
         self.environment = environment
@@ -237,10 +236,13 @@ package final class MentionCatalogManager {
 
     package func catalog(for task: any ConversationSubject, tasks: BoardTaskManager, settings: WorkspaceSettingsManager) async -> MentionCatalog {
         let roots = SkillRoot.roots(for: task)
-        var items: [MentionItem] = []
-        items += skillItems(skills.catalog(roots: roots))
-        items += mcpItems(mcp.catalog(roots: roots))
-        items += agentItems(roots: roots, provider: task.conversationProvider)
+        let (skills, mcp, environment, provider) = (skills, mcp, environment, task.conversationProvider)
+        // The skill, MCP and agent folders are read off the main actor, which serves the
+        // daemon's other requests (a conversation's history among them) meanwhile.
+        var items = (try? await PlayhouseBackgroundOperation.run(priority: .userInitiated) {
+            Self.skillItems(skills.catalog(roots: roots)) + Self.mcpItems(mcp.catalog(roots: roots))
+                + Self.agentItems(roots: roots, provider: provider, environment: environment)
+        }) ?? []
         items += await repositoryItems(task: task, settings: settings)
         items += taskItems(excluding: task.id, tasks: tasks)
         let unique = Self.uniqueHandles(items)
@@ -259,7 +261,7 @@ package final class MentionCatalogManager {
 
     // MARK: Sources
 
-    private func skillItems(_ catalog: SkillCatalog) -> [MentionItem] {
+    private nonisolated static func skillItems(_ catalog: SkillCatalog) -> [MentionItem] {
         catalog.allSkills.filter { $0.enabled && !$0.providers.isEmpty }.map { skill in
             let name = skill.invocationName ?? skill.name
             let reference = skill.folderPath.map { "the skill `\(name)`; read `\($0)/SKILL.md` and follow its instructions." }
@@ -268,7 +270,7 @@ package final class MentionCatalogManager {
         }
     }
 
-    private func mcpItems(_ catalog: McpCatalog) -> [MentionItem] {
+    private nonisolated static func mcpItems(_ catalog: McpCatalog) -> [MentionItem] {
         catalog.allServers.filter(\.enabled).map { server in
             MentionItem(
                 id: "mcp:" + server.id, kind: .mcp, handle: Self.handle(server.name), title: server.name, detail: server.summary,
@@ -280,11 +282,11 @@ package final class MentionCatalogManager {
     /// Claude Code's subagents (`.claude/agents/*.md`) and Codex's agent roles (`.codex/agents/*.toml`),
     /// in the task's repositories and the user's homes. An agent both define is one item naming each file,
     /// the running provider's first.
-    private func agentItems(roots: [SkillRoot], provider: ConversationProvider) -> [MentionItem] {
+    private nonisolated static func agentItems(roots: [SkillRoot], provider: ConversationProvider, environment: SkillEnvironment) -> [MentionItem] {
         struct Definition { let provider: ConversationProvider; let name: String; let description: String; let path: String; let scope: String }
         var definitions: [Definition] = []
         func read(_ folder: String, provider: ConversationProvider, scope: String) {
-            let entries = ((try? fileManager.contentsOfDirectory(atPath: folder)) ?? []).sorted()
+            let entries = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted()
             for entry in entries where !entry.hasPrefix(".") {
                 let path = folder + "/" + entry
                 guard let contents = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
@@ -357,7 +359,9 @@ package final class MentionCatalogManager {
     /// The board's tasks other than `taskID`, newest first. Done tasks are off the board, so a
     /// mention of one, even a recent one, no longer resolves and is sent as typed.
     private func taskItems(excluding taskID: UUID, tasks: BoardTaskManager) -> [MentionItem] {
-        ((try? tasks.list()) ?? []).filter { $0.id != taskID && $0.status != TaskStatus.done.rawValue }.sorted { $0.createdAt > $1.createdAt }.map { record in
+        // Read by status, so the Done tasks that make up most of a board are never decoded.
+        let onBoard = TaskStatus.allCases.filter { $0 != .done }.flatMap { (try? tasks.list(status: $0)) ?? [] }
+        return onBoard.filter { $0.id != taskID }.sorted { $0.createdAt > $1.createdAt }.map { record in
             var reference = "the Playhouse board task \"\(record.title)\" (ID \(record.id.uuidString), status \(record.status))"
             let worktrees = record.repositoryWorktrees.map { "`\($0.worktreePath)`" }
             if !worktrees.isEmpty { reference += ", whose worktrees are " + worktrees.joined(separator: ", ") }
@@ -371,7 +375,7 @@ package final class MentionCatalogManager {
     // MARK: Helpers
 
     /// A handle has no whitespace: runs of it become a dash.
-    package static func handle(_ name: String) -> String {
+    package nonisolated static func handle(_ name: String) -> String {
         name.split(whereSeparator: { $0.isWhitespace }).joined(separator: "-")
     }
 
@@ -394,7 +398,7 @@ package final class MentionCatalogManager {
     }
 
     /// `name` and `description` from a Markdown file's YAML frontmatter.
-    package static func frontmatter(_ contents: String) -> (name: String?, description: String?) {
+    package nonisolated static func frontmatter(_ contents: String) -> (name: String?, description: String?) {
         let lines = contents.components(separatedBy: "\n")
         guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else { return (nil, nil) }
         var fields: [String: String] = [:]
@@ -407,7 +411,7 @@ package final class MentionCatalogManager {
     }
 
     /// Top-level `name` and `description` strings of a TOML file.
-    package static func tomlFields(_ contents: String) -> (name: String?, description: String?) {
+    package nonisolated static func tomlFields(_ contents: String) -> (name: String?, description: String?) {
         var fields: [String: String] = [:]
         for line in contents.components(separatedBy: "\n") {
             if line.hasPrefix("[") { break }
@@ -419,7 +423,7 @@ package final class MentionCatalogManager {
         return (fields["name"].flatMap { $0.isEmpty ? nil : $0 }, fields["description"])
     }
 
-    private static func unquoted(_ value: String) -> String {
+    private nonisolated static func unquoted(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespaces)
         guard trimmed.count >= 2, let first = trimmed.first, first == "\"" || first == "'", trimmed.last == first else { return trimmed }
         return String(trimmed.dropFirst().dropLast())

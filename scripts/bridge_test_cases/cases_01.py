@@ -192,7 +192,9 @@ class BridgeTestCases01:
 
         sender = threading.Thread(target=send_turn, args=("first", 69), daemon=True)
         sender.start()
-        deadline = time.monotonic() + 15
+        # Longer than the daemon's 20-second wait for the app-server socket, so a loaded machine
+        # slowing the fixture's start fails only when the daemon itself gives up.
+        deadline = time.monotonic() + 30
         while not ready.is_file() and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertTrue(ready.is_file(), "The turn should be running before the daemon dies.")

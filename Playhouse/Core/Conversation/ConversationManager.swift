@@ -231,18 +231,25 @@ package final class ConversationManager {
     /// every MCP server that is on. Every path that can start
     /// or load the task's own provider session (send, history, goals) uses this:
     /// Codex keeps a loaded thread's skill config, so the first load decides it.
-    package func launchWorkspace(for task: any ConversationSubject, roots: [URL], message: String = "") throws -> ConversationWorkspaceContext {
+    /// `excludedRoots` are task roots this launch leaves out of its bridges too.
+    package func launchWorkspace(
+        for task: any ConversationSubject,
+        roots: [URL],
+        message: String = "",
+        excludedRoots: Set<String> = []
+    ) throws -> ConversationWorkspaceContext {
         // A rootless task runs in the same repository root its instructions name.
         var workspace = try ConversationWorkspaceContext(roots: roots, rootlessDirectory: settingsManager.defaultParentFolderURL)
+        let skillRoots = SkillRoot.roots(for: task).filter { !excludedRoots.contains($0.path) }
         if let skills = clients.skills {
-            let bridge = skills.bridge(for: task, message: message)
+            let bridge = skills.bridge(for: task, message: message, roots: skillRoots)
             workspace.skillBridge = bridge
         }
         if let rules = clients.rules {
-            workspace.ruleBridge = rules.bridge(roots: SkillRoot.roots(for: task))
+            workspace.ruleBridge = rules.bridge(roots: skillRoots)
         }
         if let mcp = clients.mcp {
-            workspace.mcpBridge = mcp.bridge(roots: SkillRoot.roots(for: task))
+            workspace.mcpBridge = mcp.bridge(roots: skillRoots)
         }
         return workspace
     }

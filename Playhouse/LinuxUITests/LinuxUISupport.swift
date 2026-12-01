@@ -904,3 +904,29 @@ final class LinuxGitHoldBarrier {
 
     deinit { try? release() }
 }
+
+extension LinuxUIFixture {
+    /// Waits until the app's main thread has used under a third of a core for a second. Each
+    /// turn event re-lays out the open transcript (seconds of main-thread time in the debug
+    /// build), and the accessibility tree can't be read while that runs; this is only a
+    /// synchronization aid, so it gives up quietly after `timeout`.
+    func waitForAppToSettle(timeout: Duration = .seconds(60)) {
+        func ticks() -> Int? {
+            let pid = app.processIdentifier
+            guard let stat = try? String(contentsOfFile: "/proc/\(pid)/task/\(pid)/stat", encoding: .utf8),
+                  let close = stat.lastIndex(of: ")") else { return nil }
+            let fields = stat[stat.index(after: close)...].split(separator: " ")
+            // utime and stime are fields 14 and 15; `fields` starts at field 3.
+            guard fields.count > 13, let user = Int(fields[11]), let system = Int(fields[12]) else { return nil }
+            return user + system
+        }
+        let deadline = ContinuousClock.now + timeout
+        guard var previous = ticks() else { return }
+        while ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 1)
+            guard let current = ticks() else { return }
+            if current - previous < 33 { return }
+            previous = current
+        }
+    }
+}

@@ -79,11 +79,18 @@ package struct ScheduleTickResult: Codable, Equatable {
     package var fired: [ScheduledRunOutcome] = []
     package var dropped: [ScheduledRunOutcome] = []
     package var failed: [String] = []
+    /// Tasks a usage limit had stopped, continued now that the limit has reset.
+    package var continued: [UUID] = []
+    /// Tasks whose automatic continue came due after they had already left that Blocked
+    /// status (the user continued them, perhaps on another model), so nothing was sent.
+    package var skipped: [UUID] = []
 
-    package init(fired: [ScheduledRunOutcome] = [], dropped: [ScheduledRunOutcome] = [], failed: [String] = []) {
+    package init(fired: [ScheduledRunOutcome] = [], dropped: [ScheduledRunOutcome] = [], failed: [String] = [], continued: [UUID] = [], skipped: [UUID] = []) {
         self.fired = fired
         self.dropped = dropped
         self.failed = failed
+        self.continued = continued
+        self.skipped = skipped
     }
 }
 
@@ -143,7 +150,52 @@ package struct TaskScheduler {
                 PlayhouseDiagnostics.record("task.schedule.fire.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
             }
         }
+        await continueAfterUsageLimits(now: now, into: &result)
         return result
+    }
+
+    /// Sends the automatic continue of each task whose usage limit has reset, if the task is
+    /// still Blocked by it. The turn uses the task's current provider and model, and leaves
+    /// the composer draft alone.
+    private func continueAfterUsageLimits(now: Date, into result: inout ScheduleTickResult) async {
+        let due: [UUID]
+        do {
+            due = try tasks.dueLimitContinuationIDs(at: now)
+        } catch {
+            result.failed.append(error.localizedDescription)
+            return
+        }
+        for id in due {
+            do {
+                guard let claim = try await tasks.claimLimitContinuation(id, now: now) else { continue }
+                guard claim.fires else {
+                    result.skipped.append(id)
+                    continue
+                }
+                let conversations = conversations
+                let tasks = tasks
+                BridgeBackgroundWork.start {
+                    do {
+                        _ = try await conversations.send(
+                            taskID: id,
+                            text: PlayhouseSentMessage.usageLimitContinue,
+                            statusBeforeSubmission: .blocked,
+                            preservesComposerDraft: true
+                        )
+                    } catch {
+                        // A failed continue leaves the task Blocked with its reason, and a new
+                        // usage limit failure schedules the next continue itself.
+                        PlayhouseDiagnostics.record("task.limit_continue.turn.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
+                        try? await tasks.markLimitContinuationFailed(id, reason: error.localizedDescription)
+                    }
+                }
+                result.continued.append(id)
+                PlayhouseDiagnostics.record("task.limit_continue.fired", fields: ["taskID": id.uuidString])
+            } catch {
+                result.failed.append("\(id.uuidString): \(error.localizedDescription)")
+                PlayhouseDiagnostics.record("task.limit_continue.fire.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
+            }
+        }
     }
 
     /// Starts one run of a schedule now, whatever its time.

@@ -270,6 +270,9 @@ extension TaskConversationView {
         /// return, or under the last message when it returns after everything loaded.
         package var parallelPlaceholdersByMessageID: [String: [ParallelChatPlaceholder]] = [:]
         package var parallelPlaceholdersAfterMessageID: [String: [ParallelChatPlaceholder]] = [:]
+        /// The page separator above each rendered message that starts a page, and whether it
+        /// offers to recall the page.
+        package var pageSeparators: [String: TranscriptPageSeparator] = [:]
 
         package init(inlineTools: [String: [ConversationActivity]], activityDisclosureAnchorID: String?, latestTurnStartID: String?, conversationMessages: [ConversationMessage], boundariesByAnchorID: [String: [ConversationProviderBoundary]], goalEntriesByAnchorID: [String: [GoalAchievementTimelineEntry]], orderedContextCompactions: [ConversationActivity], parallelPlaceholdersByMessageID: [String: [ParallelChatPlaceholder]] = [:], parallelPlaceholdersAfterMessageID: [String: [ParallelChatPlaceholder]] = [:]) {
             self.inlineTools = inlineTools
@@ -300,7 +303,7 @@ extension TaskConversationView {
         let goalEntries = TranscriptRowAnchors.rowsByRenderedAnchor(goalAchievementTimelineEntries, renderedIDs: renderedIDs) {
             $0.afterMessageID == GoalAchievementTimelineEntry.beforeFirstMessageID ? nil : anchor($0.afterMessageID)
         }
-        return TranscriptRowContext(
+        var context = TranscriptRowContext(
             inlineTools: inlineToolCalls.byMessageID,
             activityDisclosureAnchorID: shouldShowActivityDisclosure ? activityDisclosureAnchorID : nil,
             latestTurnStartID: latestConversationTurnStartID,
@@ -311,6 +314,25 @@ extension TaskConversationView {
             parallelPlaceholdersByMessageID: placeholders.before,
             parallelPlaceholdersAfterMessageID: placeholders.after
         )
+        context.pageSeparators = transcriptPageSeparators(rendered: renderedIDs)
+        return context
+    }
+
+    /// The page separators above the rendered messages, found in one pass over the loaded
+    /// messages: a message starts a page when its turn's page differs from the previous turn's.
+    package func transcriptPageSeparators(rendered: Set<String>) -> [String: TranscriptPageSeparator] {
+        guard task.isStandaloneChat, !chatPagesByTurnID.isEmpty else { return [:] }
+        let canRecallPages = !isReadOnly && !isResponding
+        var separators: [String: TranscriptPageSeparator] = [:]
+        var previousTurnID: String?
+        for message in messages {
+            guard let turnID = message.turnID else { continue }
+            defer { previousTurnID = turnID }
+            guard rendered.contains(message.id), let page = chatPagesByTurnID[turnID],
+                  previousTurnID.flatMap({ chatPagesByTurnID[$0]?.id }) != page.id else { continue }
+            separators[message.id] = TranscriptPageSeparator(page: page, canRecall: canRecallPages && page.id != activeChatPageID)
+        }
+        return separators
     }
 
     /// Where each open bubble's page will return among the loaded turns, by the same rule its
@@ -370,6 +392,44 @@ extension TaskConversationView {
         }
     }
 
+    /// What each rendered message's rows take from the body besides the view's states: the
+    /// message and the rows anchored to it. GTK keeps a message's rows laid out while these are
+    /// equal and no state the rows read has changed (`PHReusedWhileUnchanged`), so a value the
+    /// rows read from `TranscriptRowContext`, or from another local of the body, belongs here.
+    package func transcriptRowInputs(_ rendered: [ConversationMessage], context: TranscriptRowContext) -> [TranscriptRowInputs] {
+        rendered.map { message in
+            TranscriptRowInputs(
+                message: message,
+                inlineTools: context.inlineTools[message.id] ?? [],
+                boundaries: context.boundariesByAnchorID[message.id] ?? [],
+                goalEntries: context.goalEntriesByAnchorID[message.id] ?? [],
+                placeholdersBefore: context.parallelPlaceholdersByMessageID[message.id] ?? [],
+                placeholdersAfter: context.parallelPlaceholdersAfterMessageID[message.id] ?? [],
+                pageSeparator: context.pageSeparators[message.id],
+                anchorsActivityDisclosure: message.id == context.activityDisclosureAnchorID,
+                startsLatestTurn: message.id == context.latestTurnStartID,
+                compactions: transcriptCompactions(after: message, context: context)
+            )
+        }
+    }
+
+    /// The context compactions shown under a message: those after it and before the next
+    /// message in timeline order.
+    package func transcriptCompactions(after message: ConversationMessage, context: TranscriptRowContext) -> [ConversationActivity] {
+        // Most transcripts have no compaction, so the scan for the next ordered message runs only when one exists.
+        let compactions = message.timelineOrder == nil ? [] : context.orderedContextCompactions
+        guard !compactions.isEmpty else { return [] }
+        let nextOrder = context.conversationMessages.first(where: {
+            guard let current = message.timelineOrder, let candidate = $0.timelineOrder else { return false }
+            return candidate > current
+        })?.timelineOrder
+        return compactions.filter {
+            guard let eventOrder = $0.timelineOrder,
+                  let messageOrder = message.timelineOrder, eventOrder > messageOrder else { return false }
+            return nextOrder.map { eventOrder < $0 } ?? true
+        }
+    }
+
     /// The rows above a message: its page separator and the activity disclosure.
     @PHViewBuilder
     package func transcriptLeadingRows(for message: ConversationMessage, context: TranscriptRowContext) -> some PHView {
@@ -381,10 +441,10 @@ extension TaskConversationView {
             // The turn's page is filed when the turn ends; until then its separator is the new page's.
             newChatPageSeparator(removable: false)
                 .id("new-chat-page-separator-\(message.id)")
-        } else if let page = standaloneChatPageSeparator(before: message) {
+        } else if let separator = context.pageSeparators[message.id] {
             // A message written during a turn is queued or steers it, and neither carries a page.
-            standaloneChatPageSeparator(page, canRecall: page.id != activeChatPageID && !isReadOnly && !isResponding)
-                .id("chat-page-separator-\(page.id)-\(message.id)")
+            standaloneChatPageSeparator(separator.page, canRecall: separator.canRecall)
+                .id("chat-page-separator-\(separator.page.id)-\(message.id)")
         }
         if message.id == context.activityDisclosureAnchorID {
             activityList
@@ -420,17 +480,7 @@ extension TaskConversationView {
                 ToolCallTimelineRow(activity: activity, expansion: toolCallExpansion)
             }
         }
-        // Most transcripts have no compaction, so the scan for the next ordered message runs only when one exists.
-        let compactions = message.timelineOrder == nil ? [] : context.orderedContextCompactions
-        let nextOrder = compactions.isEmpty ? nil : context.conversationMessages.first(where: {
-            guard let current = message.timelineOrder, let candidate = $0.timelineOrder else { return false }
-            return candidate > current
-        })?.timelineOrder
-        PHForEach(compactions.filter {
-            guard let eventOrder = $0.timelineOrder,
-                  let messageOrder = message.timelineOrder, eventOrder > messageOrder else { return false }
-            return nextOrder.map { eventOrder < $0 } ?? true
-        }) { activity in
+        PHForEach(transcriptCompactions(after: message, context: context)) { activity in
             contextCompactionTimelineRow(activity)
         }
         PHForEach(context.parallelPlaceholdersAfterMessageID[message.id] ?? []) { placeholder in

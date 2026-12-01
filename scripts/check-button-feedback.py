@@ -197,7 +197,8 @@ def main() -> int:
             help_match = (re.search(help_modifier + r"\(\s*(\"(?:\\.|[^\"\\])*\"|[^)\n]+)\s*\)", chain)
                           or (None if in_menu else re.search(r"\.shortcutHelp\(\s*(\"(?:\\.|[^\"\\])*\"|[^\n]+?)\s*,\s*shortcut:", chain)))
             if not help_match and native_gtk and not in_menu:
-                help_match = re.search(r"gtk_widget_set_tooltip_text\([^,\n]+,\s*([^\n)]+)\)", chain)
+                # `playhouse_set_tooltip_text` is the shim's tooltip setter, which keeps a tooltip off under an open menu.
+                help_match = re.search(r"(?:gtk_widget|playhouse)_set_tooltip_text\([^,\n]+,\s*([^\n)]+)\)", chain)
             if not help_match and re.search(r"//\s*no-tooltip:\s*\S", chain):
                 # Deliberate opt-out for controls whose tooltip would only restate the obvious.
                 pass

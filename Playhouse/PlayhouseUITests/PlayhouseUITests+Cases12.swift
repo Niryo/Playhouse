@@ -27,7 +27,7 @@ extension PlayhouseUITests {
         launchApp(defaultParent: fixture.parent.path, environmentOverrides: daemonEnvironment)
         openTask(named: "Daemon death")
         sendFromComposer("Hold until the daemon dies.")
-        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready.path) }, timeout: 15), "The turn should be running before the daemon dies.")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready.path) }, timeout: 30), "The turn should be running before the daemon dies.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "In Progress")
         let firstPID = try XCTUnwrap(try daemonProcessID(environment: daemonEnvironment))
         let server = try XCTUnwrap(agentManifest(kind: "codex", service: daemonEnvironment)?.manifest["process"] as? [String: Any])

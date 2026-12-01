@@ -240,7 +240,12 @@ extension ConversationManager {
             } else {
                 (status, message) = (.waitingResponse, Self.interruptedByRestartMessage)
             }
-            _ = try? await tasks.setLifecycleStatus(taskID, to: status, message: message)
+            if let limit = error as? ProviderUsageLimitError, !client.wasLastTurnInterrupted(threadID: threadID), pendingQuestion == nil {
+                // The provider's usage limit ended the turn while no daemon followed it.
+                await blockForUsageLimit(taskID: taskID, provider: provider, limit: limit)
+            } else {
+                _ = try? await tasks.setLifecycleStatus(taskID, to: status, message: message)
+            }
             try? await tasks.clearPendingSubmittedPrompt(taskID)
             var fields = PlayhouseDiagnostics.errorFields(error)
             fields["taskID"] = taskID.uuidString

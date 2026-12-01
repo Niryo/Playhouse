@@ -84,6 +84,12 @@ extension LinuxUIFixture {
         _ = try waitFor(prLinkID) { $0.value == "merged" }
         try assert(try waitFor(secondPRLinkID).value == "green", "The open PR keeps its check colour.")
         try attach("One of two PRs merged: its number is purple, no checkmark yet")
+        // Waiting for the link and the screenshot can outlast the cooldown on a slow runner, so
+        // start a fresh one right before the rapid changes: they then all fall inside it.
+        Thread.sleep(forTimeInterval: Self.prCheckCooldown + 0.1)
+        let cooldownStartCount = calls().count
+        try activateOtherAppThenReturn()
+        try waitUntil(timeout: .seconds(25), "A focus change after the cooldown should check both PRs.") { calls().count >= cooldownStartCount + 2 }
         let rapidFocusCheckCount = calls().count
         for _ in 0..<4 { try activateOtherAppThenReturn() }
         Thread.sleep(forTimeInterval: 0.5)

@@ -1,4 +1,11 @@
-"""Read GTK's AT-SPI tree and capture the application's visible window."""
+"""Read GTK's AT-SPI tree and capture the application's visible window.
+
+The tree is read over D-Bus in batches. GTK's cache (`GetItems`) lists every accessible it has
+realized, with its role, name, states and child count, in one call; the calls that are still
+needed (each level's child lists, identifiers, the accessibles GTK hasn't realized yet) go out
+together and are answered together. GTK answers on the app's main loop, between layout passes while a chat turn runs, and a
+read that made its 10,000 calls one at a time waited for the loop each time: 15 to 25 seconds
+during a turn. Batched, a read waits a handful of times."""
 import argparse
 import json
 import os
@@ -10,97 +17,282 @@ import gi
 from PIL import ImageGrab
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi, GLib
+from gi.repository import Atspi, Gio, GLib
+
+ROOT_PATH = "/org/a11y/atspi/accessible/root"
+CACHE_PATH = "/org/a11y/atspi/cache"
+ACCESSIBLE = "org.a11y.atspi.Accessible"
+TEXT = "org.a11y.atspi.Text"
+ACTION = "org.a11y.atspi.Action"
+COMPONENT = "org.a11y.atspi.Component"
+CALL_TIMEOUT_MS = 30000
 
 
-def descendants(root, showing_only=False):
-    """Every node under `root`, depth first. With `showing_only`, a node that isn't showing is
-    skipped with its whole subtree: GTK shows a widget only while its parent is showing, so none
-    of them can match a visible element, and each node costs D-Bus round trips. Hidden pages,
-    closed panels and offscreen views made a full read take over 15 seconds on CI."""
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        if node is None:
-            continue
+def state_bit(state):
+    return 1 << int(state)
+
+
+SHOWING = state_bit(Atspi.StateType.SHOWING)
+VISIBLE = state_bit(Atspi.StateType.VISIBLE)
+SENSITIVE = state_bit(Atspi.StateType.SENSITIVE)
+CHECKED = state_bit(Atspi.StateType.CHECKED)
+SELECTED = state_bit(Atspi.StateType.SELECTED)
+FOCUSED = state_bit(Atspi.StateType.FOCUSED)
+
+
+class Bus:
+    """The accessibility bus, with calls sent in batches."""
+
+    def __init__(self):
+        session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        address = session.call_sync(
+            "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None,
+            GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None).unpack()[0]
+        self.connection = Gio.DBusConnection.new_for_address_sync(
+            address,
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None)
+
+    def call_all(self, calls):
+        """Sends every call at once and returns their unpacked results in order: None for a call
+        that failed (an accessible that went away while the tree was read)."""
+        results = [None] * len(calls)
+        pending = [len(calls)]
+
+        def finished(connection, result, index):
+            try:
+                results[index] = connection.call_finish(result).unpack()
+            except GLib.Error:
+                pass
+            pending[0] -= 1
+
+        for index, (bus_name, path, interface, method, parameters) in enumerate(calls):
+            self.connection.call(bus_name, path, interface, method, parameters, None,
+                                 Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None, finished, index)
+        context = GLib.MainContext.default()
+        while pending[0]:
+            context.iteration(True)
+        return results
+
+
+class Node:
+    __slots__ = ("path", "parent", "index", "child_count", "interfaces", "name", "role", "description",
+                 "states", "children", "accessible_id", "help")
+
+    def __init__(self, path):
+        self.path = path
+        self.parent = None
+        self.index = -1
+        self.child_count = 0
+        self.interfaces = ()
+        self.name = ""
+        self.role = 0
+        self.description = ""
+        self.states = 0
+        self.children = None
+        self.accessible_id = None
+        self.help = None
+
+    def has(self, state):
+        return bool(self.states & state)
+
+    @property
+    def role_name(self):
         try:
-            if showing_only and node is not root and not node.get_state_set().contains(Atspi.StateType.SHOWING):
+            return Atspi.role_get_name(Atspi.Role(self.role))
+        except ValueError:  # The accessible went away before its role was read.
+            return "invalid"
+
+
+def packed_states(words):
+    return sum(word << (32 * index) for index, word in enumerate(words))
+
+
+class Tree:
+    """The accessible tree of one application."""
+
+    def __init__(self, bus, bus_name):
+        self.bus = bus
+        self.bus_name = bus_name
+        self.nodes = {}
+        items = self.call_all([(CACHE_PATH, "org.a11y.atspi.Cache", "GetItems", None)])[0]
+        cached_children = {}
+        for ref, _, parent, index, child_count, interfaces, name, role, description, states in (items or ([],))[0]:
+            if ref[0] != bus_name:
                 continue
-            children = [node.get_child_at_index(index) for index in range(node.get_child_count())]
-            pending.extend(reversed(children))
+            node = self.node(ref[1])
+            if parent[0] == bus_name:
+                cached_children.setdefault(parent[1], []).append((index, node))
+            node.child_count = child_count
+            node.interfaces = tuple(interfaces)
+            node.name = name
+            node.role = role
+            node.description = description
+            node.states = packed_states(states)
+        self.root = self.node(ROOT_PATH)
+        self.root.child_count = -1  # The cache lists the application with no children.
+        # GTK realizes a child when it joins a realized parent, and every child a parent lists
+        # over D-Bus, so a realized parent's cached children are all of its children, unless the
+        # parent took children before it was realized (a view built off screen and then added):
+        # those children are missing, and the count shows it. GTK also keeps a child it stopped
+        # presenting (a hidden one), at a presented sibling's index, so a list whose indices
+        # aren't exactly 0..<count is read live as well.
+        for path, children in cached_children.items():
+            node = self.nodes.get(path)
+            if node is None:
+                continue
+            children.sort(key=lambda child: child[0])
+            if [index for index, _ in children] == list(range(node.child_count)):
+                node.children = [child for _, child in children]
+        self.read(list(self.nodes.values()))
+
+    def call_all(self, calls):
+        return self.bus.call_all([(self.bus_name, *call) for call in calls])
+
+    def node(self, path):
+        node = self.nodes.get(path)
+        if node is None:
+            node = self.nodes[path] = Node(path)
+        return node
+
+    def read(self, nodes):
+        """Reads the identifiers of `nodes` and the child lists the cache couldn't give, then the
+        same for the accessibles among those children the cache didn't list, and so on: one
+        batch for everything GTK has realized, then one per level of what it hasn't."""
+        while nodes:
+            calls = []
+            unread = [node.role == 0 and node is not self.root for node in nodes]
+            listed = [node.children is None and (node.child_count != 0 or node.role == 0) for node in nodes]
+            for node, is_unread, is_listed in zip(nodes, unread, listed):
+                if is_unread:
+                    calls += [
+                        (node.path, ACCESSIBLE, "GetRole", None),
+                        (node.path, ACCESSIBLE, "GetState", None),
+                        (node.path, ACCESSIBLE, "GetInterfaces", None),
+                        (node.path, "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (ACCESSIBLE,))),
+                    ]
+                elif node is not self.root:
+                    calls.append((node.path, "org.freedesktop.DBus.Properties", "Get",
+                                  GLib.Variant("(ss)", (ACCESSIBLE, "AccessibleId"))))
+                if is_listed:
+                    calls.append((node.path, ACCESSIBLE, "GetChildren", None))
+            results = iter(self.call_all(calls))
+            unknown = {}
+            for node, is_unread, is_listed in zip(nodes, unread, listed):
+                if is_unread:
+                    role, states, interfaces, properties = (next(results) for _ in range(4))
+                    node.role = role[0] if role else -1
+                    node.states = packed_states(states[0]) if states else 0
+                    node.interfaces = tuple(interfaces[0]) if interfaces else ()
+                    properties = properties[0] if properties else {}
+                    node.name = properties.get("Name", "")
+                    node.description = properties.get("Description", "")
+                    node.accessible_id = properties.get("AccessibleId", "")
+                    node.help = properties.get("HelpText")
+                elif node is not self.root:
+                    result = next(results)
+                    node.accessible_id = result[0] if result else ""
+                if is_listed:
+                    result = next(results)
+                    refs = [path for bus_name, path in (result or ([],))[0] if bus_name == self.bus_name]
+                    node.children = [self.node(path) for path in refs]
+                elif node.children is None:
+                    node.children = []
+                for child in node.children:
+                    child.parent = node.path
+                    if child.role == 0 and child.children is None:
+                        unknown[child.path] = child
+            nodes = list(unknown.values())
+
+    def descendants(self, start, showing_only=False):
+        """Every node under `start`, `start` first, depth first. With `showing_only`, a node
+        that isn't showing is skipped with its whole subtree: GTK shows a widget only while its
+        parent is showing, so none of them can match a visible element."""
+        pending = [start]
+        # A widget moved while the tree is read (a dialog's content) can be listed under two
+        # parents, one inside it; each node is read once.
+        seen = set()
+        while pending:
+            node = pending.pop()
+            if node.path in seen or (showing_only and node is not start and not node.has(SHOWING)):
+                continue
+            seen.add(node.path)
             yield node
-        except GLib.Error:
-            continue
+            pending.extend(reversed(node.children or []))
+
+    def ancestors(self, node):
+        current = self.nodes.get(node.parent) if node.parent else None
+        seen = {node.path}
+        while current is not None and current.path not in seen:
+            seen.add(current.path)
+            yield current
+            current = self.nodes.get(current.parent) if current.parent else None
 
 
-def descendant_text(root):
-    parts = []
-    for node in descendants(root):
-        if node is root:
-            continue
-        try:
-            text = node.get_text_iface()
-            value = Atspi.Text.get_text(text, 0, -1) if text else None
-        except GLib.Error:
-            value = None
-        if value:
-            parts.append(value)
-    return " ".join(parts) if parts else None
-
-
-CONTROL_ROLES = (
+CONTROL_ROLES = {int(role) for role in (
     Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON, Atspi.Role.CHECK_BOX, Atspi.Role.RADIO_BUTTON,
     Atspi.Role.SWITCH, Atspi.Role.ENTRY, Atspi.Role.TEXT, Atspi.Role.SLIDER, Atspi.Role.COMBO_BOX,
     Atspi.Role.MENU_ITEM, Atspi.Role.LINK,
-)
+)}
+CONTAINER_ROLES = {int(Atspi.Role.GROUPING), int(Atspi.Role.PANEL), int(Atspi.Role.FILLER)}
 
 
-def control(node):
+def text_of(tree, nodes):
+    """Each node's text, or None for one without the text interface."""
+    readable = [node for node in nodes if TEXT in node.interfaces]
+    results = tree.call_all([(node.path, TEXT, "GetText", GLib.Variant("(ii)", (0, -1))) for node in readable])
+    texts = {node.path: (result[0] if result else None) for node, result in zip(readable, results)}
+    return [texts.get(node.path) for node in nodes]
+
+
+def descendant_text(tree, root):
+    nodes = [node for node in tree.descendants(root) if node is not root]
+    parts = [value for value in text_of(tree, nodes) if value]
+    return " ".join(parts) if parts else None
+
+
+def control(tree, node):
     """The control an element stands for. An identifier set on a SwiftUI-style view can land on
     the container wrapping its control, so a container stands for the first control inside it."""
-    if node.get_role() in (Atspi.Role.GROUPING, Atspi.Role.PANEL, Atspi.Role.FILLER):
-        for child in descendants(node):
-            if child is not node and child.get_role() in CONTROL_ROLES:
+    if node.role in CONTAINER_ROLES:
+        for child in tree.descendants(node):
+            if child is not node and child.role in CONTROL_ROLES:
                 return child
     return node
 
 
-def is_enabled(node):
-    if not node.get_state_set().contains(Atspi.StateType.SENSITIVE):
-        return False
-    return control(node).get_state_set().contains(Atspi.StateType.SENSITIVE)
+def is_enabled(tree, node):
+    return node.has(SENSITIVE) and control(tree, node).has(SENSITIVE)
 
 
-def print_tree(node, depth=0):
+def print_tree(tree, node, depth=0):
     if depth > 8:
         return
-    states = [state.value_nick for state in node.get_state_set().get_states()
-              if state in (Atspi.StateType.SENSITIVE, Atspi.StateType.CHECKED, Atspi.StateType.SELECTED,
-                           Atspi.StateType.FOCUSED, Atspi.StateType.SHOWING)]
-    print(f"{'  ' * depth}{node.get_role_name()} id={node.get_accessible_id()!r} name={node.get_name()!r} "
-          f"action={node.get_action_iface() is not None} {' '.join(states)}")
-    for index in range(node.get_child_count()):
-        print_tree(node.get_child_at_index(index), depth + 1)
+    states = [state.value_nick for state in (Atspi.StateType.SENSITIVE, Atspi.StateType.CHECKED, Atspi.StateType.SELECTED,
+                                             Atspi.StateType.FOCUSED, Atspi.StateType.SHOWING)
+              if node.has(state_bit(state))]
+    print(f"{'  ' * depth}{node.role_name} id={node.accessible_id!r} name={node.name!r} "
+          f"action={ACTION in node.interfaces} {' '.join(states)}")
+    for child in node.children or []:
+        print_tree(tree, child, depth + 1)
 
 
-def application(pid):
-    desktop = Atspi.get_desktop(0)
-    for index in range(desktop.get_child_count()):
-        app = desktop.get_child_at_index(index)
-        if app and app.get_process_id() == pid:
-            # GTK realizes a widget's accessible lazily and its AT-SPI cache lists only realized
-            # children, so a view inserted into an already-read container (a transcript's new
-            # message, a question form) stayed missing from cached child lists for many seconds.
-            # Read child lists live, which realizes them, and keep caching everything else.
-            app.set_cache_mask(Atspi.Cache(int(Atspi.Cache.DEFAULT) & ~int(Atspi.Cache.CHILDREN)))
-            app.clear_cache()
-            return app
+def application(bus, pid):
+    """The bus name of the application with process `pid`."""
+    children = bus.call_all([("org.a11y.atspi.Registry", ROOT_PATH, ACCESSIBLE, "GetChildren", None)])[0]
+    names = [bus_name for bus_name, _ in (children or ([],))[0]]
+    pids = bus.call_all([
+        ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+         GLib.Variant("(s)", (bus_name,)))
+        for bus_name in names])
+    for bus_name, result in zip(names, pids):
+        if result and result[0] == pid:
+            return bus_name
     return None
 
 
 def visible(node):
-    state = node.get_state_set()
-    return state.contains(Atspi.StateType.VISIBLE) and state.contains(Atspi.StateType.SHOWING)
+    return node.has(VISIBLE) and node.has(SHOWING)
 
 
 def x11_windows(pid):
@@ -122,10 +314,17 @@ def x11_windows(pid):
     return windows
 
 
-def bounds(node, pid):
+def extents(tree, nodes):
+    """Each node's window-relative rectangle, or None."""
+    results = tree.call_all([
+        (node.path, COMPONENT, "GetExtents", GLib.Variant("(u)", (int(Atspi.CoordType.WINDOW),))) for node in nodes])
+    return [result[0] if result else None for result in results]
+
+
+def bounds(tree, node, pid):
     # GTK provides window-relative accessibility coordinates. The X11
     # window manager supplies the origin for actual pointer input.
-    rect = node.get_component_iface().get_extents(Atspi.CoordType.WINDOW)
+    rect = extents(tree, [node])[0] or (0, 0, 0, 0)
     windows = x11_windows(pid)
     active = subprocess.run(
         ["xdotool", "getactivewindow"], check=False, capture_output=True, text=True,
@@ -134,14 +333,14 @@ def bounds(node, pid):
         return [0, 0, 0, 0]
     x, y, _, _ = windows[active]
     popups = [(wx - x, wy - y, ww, wh) for window_id, (wx, wy, ww, wh) in windows.items() if window_id != active]
-    nested = nested_popover_origin(node, popups)
+    nested = nested_popover_origin(tree, node, popups)
     if nested is not None:
-        return [x + nested[0] + rect.x + POPOVER_CONTENT_INSET, y + nested[1] + rect.y + POPOVER_CONTENT_INSET, rect.width, rect.height]
-    inset = popover_content_inset(node, popups)
-    return [x + rect.x + inset, y + rect.y + inset, rect.width, rect.height]
+        return [x + nested[0] + rect[0] + POPOVER_CONTENT_INSET, y + nested[1] + rect[1] + POPOVER_CONTENT_INSET, rect[2], rect[3]]
+    inset = popover_content_inset(tree, node, popups)
+    return [x + rect[0] + inset, y + rect[1] + inset, rect[2], rect[3]]
 
 
-def nested_popover_origin(node, popups):
+def nested_popover_origin(tree, node, popups):
     """For a node inside a popover opened from another popover (a menu in the Scheduled Tasks
     popover), GTK reports the inner popover and its content relative to the outer popover's
     surface, not the window. Its nearest ancestor the size of one of the app's popup windows,
@@ -150,20 +349,19 @@ def nested_popover_origin(node, popups):
     the node's rectangle, or None outside a nested popover."""
     if not popups:
         return None
-    current = node.get_parent()
-    while current is not None and current.get_role() not in (Atspi.Role.APPLICATION, Atspi.Role.FRAME):
-        try:
-            component = current.get_component_iface()
-            rect = component.get_extents(Atspi.CoordType.WINDOW) if component else None
-        except GLib.Error:
-            rect = None
-        if rect is not None:
-            for px, py, pw, ph in popups:
-                if abs(rect.width - pw) <= 1 and abs(rect.height - ph) <= 1:
-                    if abs(rect.y - py) <= 1 and abs(rect.x - px) <= 8:
-                        return None  # a popover of the window itself
-                    return (px - rect.x, py - rect.y)
-        current = current.get_parent()
+    chain = []
+    for ancestor in tree.ancestors(node):
+        if ancestor.role in WINDOW_ROLES or ancestor is tree.root:
+            break
+        chain.append(ancestor)
+    for rect in extents(tree, chain):
+        if rect is None:
+            continue
+        for px, py, pw, ph in popups:
+            if abs(rect[2] - pw) <= 1 and abs(rect[3] - ph) <= 1:
+                if abs(rect[1] - py) <= 1 and abs(rect[0] - px) <= 8:
+                    return None  # a popover of the window itself
+                return (px - rect[0], py - rect[1])
     return None
 
 
@@ -172,35 +370,33 @@ def nested_popover_origin(node, popups):
 # where they're drawn (and hit) by this many pixels (measured on the repository picker and
 # repository settings popovers).
 POPOVER_CONTENT_INSET = int(os.environ.get("PLAYHOUSE_A11Y_POPOVER_INSET", "9"))
+WINDOW_ROLES = {int(Atspi.Role.APPLICATION), int(Atspi.Role.FRAME)}
 
 
-def popover_content_inset(node, popups):
+def popover_content_inset(tree, node, popups):
     """The correction for a node inside a popover: an ancestor at the rectangle of one of the
     app's other X11 windows (a popover's surface) holds it."""
     if not popups:
         return 0
-    current = node.get_parent()
-    while current is not None and current.get_role() not in (Atspi.Role.APPLICATION, Atspi.Role.FRAME):
-        try:
-            component = current.get_component_iface()
-            rect = component.get_extents(Atspi.CoordType.WINDOW) if component else None
-        except GLib.Error:
-            rect = None
+    chain = []
+    for ancestor in tree.ancestors(node):
+        if ancestor.role in WINDOW_ROLES or ancestor is tree.root:
+            break
+        chain.append(ancestor)
+    for rect in extents(tree, chain):
         if rect is not None and any(
-                abs(rect.y - py) <= 1 and abs(rect.height - ph) <= 1 and abs(rect.x - px) <= 8 and abs(rect.width - pw) <= 8
+                abs(rect[1] - py) <= 1 and abs(rect[3] - ph) <= 1 and abs(rect[0] - px) <= 8 and abs(rect[2] - pw) <= 8
                 for px, py, pw, ph in popups):
             return POPOVER_CONTENT_INSET
-        current = current.get_parent()
     return 0
 
 
-def node_text(node):
-    text = node.get_text_iface()
-    text_value = Atspi.Text.get_text(text, 0, -1) if text else None
-    if text_value is None and not node.get_name():
+def node_text(tree, node):
+    text_value = text_of(tree, [node])[0]
+    if text_value is None and not node.name:
         # GTK drops the accessible label of a generic container (macOS reads a
         # group's label), so read the text its descendants show instead.
-        text_value = descendant_text(node)
+        text_value = descendant_text(tree, node)
     return text_value
 
 
@@ -209,69 +405,57 @@ def matches_id(node, identifier):
     an element by its accessible name instead (macOS `element(withAccessibilityLabel:)`), for
     GTK's own widgets, such as a file dialog's buttons, that carry no identifier."""
     if identifier.startswith("name:"):
-        return (node.get_name() or "") == identifier[len("name:"):]
-    actual = node.get_accessible_id() or ""
+        return (node.name or "") == identifier[len("name:"):]
+    actual = node.accessible_id or ""
     if identifier.endswith("*"):
         return actual.startswith(identifier[:-1])
     return actual == identifier
 
 
-def find_element(app, identifier, contains=None):
-    for node in descendants(app, showing_only=True):
-        # A node can go away while the tree is read (a transcript still updating); skip it
-        # rather than abandon the whole search.
-        try:
-            if matches_id(node, identifier) and visible(node) and (
-                    contains is None or contains in (node_text(node) or node.get_name() or "")):
-                return node
-        except GLib.Error:
-            continue
-    return None
-
-
-def find_elements(app, identifier, contains=None):
+def find_elements(tree, start, identifier, contains=None, first_only=False):
     found = []
-    for node in descendants(app, showing_only=True):
-        try:
-            if matches_id(node, identifier) and visible(node) and (
-                    contains is None or contains in (node_text(node) or node.get_name() or "")):
-                found.append(node)
-        except GLib.Error:
-            continue
+    for node in tree.descendants(start, showing_only=True):
+        if matches_id(node, identifier) and visible(node) and (
+                contains is None or contains in (node_text(tree, node) or node.name or "")):
+            found.append(node)
+            if first_only:
+                break
     return found
 
 
-def value_text(node):
-    try:
-        return (node.get_attributes() or {}).get("valuetext") or None
-    except GLib.Error:
-        return None
+def find_element(tree, start, identifier, contains=None):
+    found = find_elements(tree, start, identifier, contains, first_only=True)
+    return found[0] if found else None
 
 
-def placeholder_text(node):
-    """A text field's placeholder (macOS `placeholderValue`), which GTK publishes as an attribute."""
-    try:
-        return (control(node).get_attributes() or {}).get("placeholder-text") or None
-    except GLib.Error:
-        return None
+def attributes(tree, nodes):
+    results = tree.call_all([(node.path, ACCESSIBLE, "GetAttributes", None) for node in nodes])
+    return [result[0] if result else {} for result in results]
 
 
-def describe(node, pid):
+def describe(tree, node, pid):
+    target = control(tree, node)
+    own, controls = attributes(tree, [node, target])
+    if node.help is None:
+        result = tree.call_all([(node.path, "org.freedesktop.DBus.Properties", "Get",
+                                 GLib.Variant("(ss)", (ACCESSIBLE, "HelpText")))])[0]
+        node.help = result[0] if result else ""
     return {
-        "id": node.get_accessible_id(),
-        "name": node.get_name(),
+        "id": node.accessible_id,
+        "name": node.name,
         # GTK carries an atom's value in its description (AT-SPI has no value for
         # non-range widgets), and its help in the help text. GTK withholds a description
         # from a role that can't be named (a scroll pane), so the value text attribute
         # `accessibilityValue` also sets stands in for it there.
-        "value": node.get_description() or value_text(node),
-        "help": node.get_help_text() or None,
-        "placeholder": placeholder_text(node),
-        "text": node_text(node),
-        "bounds": bounds(node, pid),
-        "enabled": is_enabled(node),
-        "selected": node.get_state_set().contains(Atspi.StateType.SELECTED),
-        "checked": control(node).get_state_set().contains(Atspi.StateType.CHECKED),
+        "value": node.description or own.get("valuetext") or None,
+        "help": node.help or None,
+        # A text field's placeholder (macOS `placeholderValue`), which GTK publishes as an attribute.
+        "placeholder": controls.get("placeholder-text") or None,
+        "text": node_text(tree, node),
+        "bounds": bounds(tree, node, pid),
+        "enabled": node.has(SENSITIVE) and target.has(SENSITIVE),
+        "selected": node.has(SELECTED),
+        "checked": target.has(CHECKED),
     }
 
 
@@ -287,8 +471,8 @@ def capture(pid, output):
     return True
 
 
-def capture_element(node, pid, output):
-    x, y, width, height = bounds(node, pid)
+def capture_element(tree, node, pid, output):
+    x, y, width, height = bounds(tree, node, pid)
     if width <= 0 or height <= 0:
         return False
     ImageGrab.grab(bbox=(x, y, x + width, y + height)).save(output)
@@ -312,43 +496,46 @@ def main():
     options = args.parse_args()
     if not options.id and (options.read_visible or options.activate or options.wait_absent):
         args.error("Reading or activating a visible control requires --id.")
-    Atspi.init()
+    bus = Bus()
     # Allow fresh processes and windows to appear without guessing a startup delay.
     required = options.capture or options.read_visible or options.activate or options.wait_absent
     deadline = time.monotonic() + (20 if required else 0.25)
     while True:
         try:
-            app = application(options.pid)
-            if app and options.inside:
+            bus_name = application(bus, options.pid)
+            tree = Tree(bus, bus_name) if bus_name else None
+            start = tree.root if tree else None
+            if start and options.inside:
                 # Searching one element's subtree (a message's text labels, which carry no
                 # identifier) reads far fewer nodes than the whole window.
-                app = find_element(app, options.inside)
-            if app and options.capture and not options.id and capture(options.pid, options.capture):
+                start = find_element(tree, start, options.inside)
+            if start and options.capture and not options.id and capture(options.pid, options.capture):
                 return
-            if app and options.id and options.all:
-                print(json.dumps([describe(node, options.pid) for node in find_elements(app, options.id, options.contains)
-                                  if not options.role or node.get_role_name() == options.role]))
+            if start and options.id and options.all:
+                print(json.dumps([describe(tree, node, options.pid) for node in find_elements(tree, start, options.id, options.contains)
+                                  if not options.role or node.role_name == options.role]))
                 return
-            if app and options.id:
-                node = find_element(app, options.id, options.contains)
+            if start and options.id:
+                node = find_element(tree, start, options.id, options.contains)
                 if options.wait_absent and node is None:
                     return
                 if node and options.tree:
-                    print_tree(node)
+                    print_tree(tree, node)
                     return
-                if node and options.capture and capture_element(node, options.pid, options.capture):
+                if node and options.capture and capture_element(tree, node, options.pid, options.capture):
                     return
-                if node and options.activate and node.get_state_set().contains(Atspi.StateType.SENSITIVE):
-                    action = node.get_action_iface()
-                    if action and Atspi.Action.do_action(action, 0):
-                        return
+                if node and options.activate and node.has(SENSITIVE):
+                    if ACTION in node.interfaces:
+                        result = tree.call_all([(node.path, ACTION, "DoAction", GLib.Variant("(i)", (0,)))])[0]
+                        if result and result[0]:
+                            return
                     raise SystemExit(f"Visible control {options.id} cannot be activated.")
                 if node and not options.capture and not options.activate and not options.wait_absent:
-                    text_value = node_text(node)
                     if options.read_visible:
-                        print(text_value if text_value is not None else node.get_name())
+                        text_value = node_text(tree, node)
+                        print(text_value if text_value is not None else node.name)
                         return
-                    print(json.dumps(describe(node, options.pid)))
+                    print(json.dumps(describe(tree, node, options.pid)))
                     return
         except GLib.Error:
             pass

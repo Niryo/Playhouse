@@ -210,6 +210,11 @@ package struct KanbanBoardView: PHView {
     @PHEnvironment(ConversationRuntimeModel.self) package var conversationRuntime
     @PHState private var activeTasksQuery = ModelQuery<BoardTask>(ModelFetch(.notEquals("statusRawValue", TaskStatus.done.rawValue), sortBy: [("createdAt", false)]))
     package var allTasks: [BoardTask] { activeTasksQuery.results(in: modelContext) }
+    /// A user schedule, or an automatic continue after a usage limit, needs the background
+    /// agent that ticks while the app is closed.
+    private var hasActiveSchedules: Bool {
+        allTasks.contains { ($0.scheduleKind != nil && !$0.schedulePaused) || $0.limitContinueAt != nil }
+    }
     /// Board cards. Recurring schedule templates aren't board tasks; the Scheduled Tasks popover
     /// lists them, and each of their runs appears here as its own task.
     package var tasks: [BoardTask] { allTasks.filter { !$0.isRecurringScheduleTemplate && !deletingTaskIDs.contains($0.id) } }
@@ -320,8 +325,8 @@ package struct KanbanBoardView: PHView {
         ) {
             boardPage
         }
-        .task(id: allTasks.contains { $0.scheduleKind != nil && !$0.schedulePaused }) {
-            SchedulerAgent.sync(hasActiveSchedules: allTasks.contains { $0.scheduleKind != nil && !$0.schedulePaused })
+        .task(id: hasActiveSchedules) {
+            SchedulerAgent.sync(hasActiveSchedules: hasActiveSchedules)
         }
         .onAppear {
             // The board renders from its own query, not the board.list path, so it has to

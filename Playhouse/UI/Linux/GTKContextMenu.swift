@@ -64,7 +64,8 @@ private final class GTKContextClick: Gtk.GestureClick {
             button.parentWidget = menu
             return button
         }
-        menu.closed = { [weak self] closed in
+        menu.closed = { [weak self, weak widget] closed in
+            if let widget { playhouse_suppress_tooltips(widget.widgetPointer, 0) }
             gtk_widget_unparent(closed.widgetPointer)
             closed.parentWidget = nil
             if self?.openMenu === closed {
@@ -77,6 +78,9 @@ private final class GTKContextClick: Gtk.GestureClick {
         menu.parentWidget = widget
         var anchor = GdkRectangle(x: Int32(x.rounded()), y: Int32(y.rounded()), width: 1, height: 1)
         gtk_popover_set_pointing_to(popoverPointer(menu), &anchor)
+        // As on macOS, the menu hides the tooltips of what it opened over (such as a card's token
+        // badge), which would otherwise show on top of its items and take their clicks.
+        playhouse_suppress_tooltips(widget.widgetPointer, 1)
         gtk_popover_popup(popoverPointer(menu))
         if let first = menuItems.first {
             gtk_widget_grab_focus(first.widgetPointer)

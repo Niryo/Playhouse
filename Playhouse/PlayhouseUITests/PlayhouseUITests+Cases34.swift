@@ -248,7 +248,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(separator.waitToExist(timeout: 5))
         send(newPagePrompt)
         XCTAssertTrue(separator.waitToExist(timeout: 10), "The failed send keeps its New page separator.")
-        XCTAssertTrue(element("new-chat-page-remove").exists, "The kept New page can still be removed.")
+        // The send's own separator shows until the failure returns the New page, which can be removed.
+        XCTAssertTrue(element("new-chat-page-remove").waitToExist(timeout: 10), "The kept New page can still be removed.")
         XCTAssertFalse(button.exists)
         let failedInChat = try activePage()
         XCTAssertEqual(failedInChat["title"] as? String, "New page")
@@ -1284,6 +1285,10 @@ extension PlayhouseUITests {
         func showsLoading(_ context: String) {
             XCTAssertTrue(loading.waitToExist(timeout: 4), "\(context): the transcript shows that it is loading until the history read answers.")
             XCTAssertFalse(empty.exists, "\(context): a conversation that is still loading never claims to be empty.")
+            XCTAssertLessThan(
+                abs(loading.frame.midX - element("message-composer").frame.midX), 4,
+                "\(context): the loading state is centered over the composer, not pushed to the transcript's leading edge."
+            )
             attachScreenshot(named: "\(context): a held history read shows Loading conversation, not the empty state")
             attachElementScreenshot(loading, named: "\(context): the loading state")
             XCTAssertTrue(loading.exists, "\(context): the screenshots were taken while the read was still held.")

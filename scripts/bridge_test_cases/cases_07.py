@@ -693,7 +693,7 @@ class BridgeTestCases07:
         self.assert_failure(response, "invalid_argument")
         response, _ = self.call_cli("task", "roots", "get", task_id)
         self.assertEqual(self.assert_success(response)["roots"], expected_roots)
-    # case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection waits for an active turn and persists a pending auto branch. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
+    # case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection during an active turn attaches the repository at once, so its chip shows while the turn runs, as a pending auto branch whose worktree waits for a later turn. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
     def test_conversation_repository_picker_adds_repository_worktree(self):
         task = self.create_task("Add repository in conversation", [self.primary])
         task_id = task["id"]
@@ -1087,7 +1087,7 @@ class BridgeTestCases07:
         self.assertEqual(fresh_record["repositoryWorktrees"], [])
         self.assertEqual(fresh_record["workspaceRoots"], [str(self.custom)])
         self.assertEqual(fresh_record["contextFolders"], [str(self.custom)])
-    # case-contract: test_task_repository_removal_preserves_state_on_dirty_worktree | Removing one of two pending repositories leaves the remaining repository in task context and remembered settings, while preserving the removed source repository; the next task restores only the remaining remembered repository. Removing a pending repository preserves other context folders; removing a clean managed worktree through the GUI waits for an active turn, while the task repository API removes it from context immediately and defers clean worktree deletion until the turn releases; a bridge service restart preserves the cleanup intent and a fresh request completes removal; if the active turn writes files before release, deferred cleanup preserves that worktree and its changes; a dirty worktree rejects removal and preserves its task record and files.
+    # case-contract: test_task_repository_removal_preserves_state_on_dirty_worktree | Removing one of two pending repositories leaves the remaining repository in task context and remembered settings, while preserving the removed source repository; the next task restores only the remaining remembered repository. Removing a pending repository preserves other context folders; removing a clean managed worktree through the GUI waits for an active turn, while the task repository API removes it from context immediately and defers clean worktree deletion until the turn releases; a bridge service restart preserves the cleanup intent and a fresh request completes removal, while a deferred cleanup whose worktree was deleted before the restart is cleared once, without a failure, and no later request retries it; if the active turn writes files before release, deferred cleanup preserves that worktree and its changes; a dirty worktree rejects removal and preserves its task record and files.
     def test_task_repository_removal_preserves_state_on_dirty_worktree(self):
         sole = self.create_repo_task("Two repository removal", [self.primary, self.secondary])
         sole_removed, _ = self.call_cli("task", "repository", "remove", sole["id"], "--repo", self.primary)
@@ -1122,6 +1122,17 @@ class BridgeTestCases07:
         clean_removed, _ = self.call_cli("task", "repository", "remove", clean_active_id, "--repo", self.alternate, extra_environment=private_service)
         self.assertEqual(self.assert_success(clean_removed)["repositoryWorktrees"], [])
         self.assertTrue(clean_worktree.exists())
+        # A second deferred cleanup whose worktree is deleted while no daemon runs.
+        gone = self.create_repo_task("Missing worktree repository removal", [self.alternate], roots=[self.custom])
+        gone_id = gone["id"]
+        self.complete_fixture_turn(gone_id)
+        gone, _ = self.call_cli("task", "get", gone_id)
+        gone_worktree = Path(self.assert_success(gone)["repositoryWorktrees"][0]["worktreePath"])
+        gone_lock = ConversationTurnLockBarrier(self.data_directory, gone_id)
+        gone_removed, _ = self.call_cli("task", "repository", "remove", gone_id, "--repo", self.alternate, extra_environment=private_service)
+        self.assertEqual(self.assert_success(gone_removed)["repositoryWorktrees"], [])
+        gone_intents = lambda: list((self.data_directory / "conversation-turn-locks").glob(f"{gone_id}.*.repository-removal.json"))
+        self.assertEqual(len(gone_intents()), 1, "The removal waiting for the turn should leave its cleanup intent.")
         scheduled = next(
             event for event in self.diagnostic_events()
             if event.get("event") == "workspace.repository.deferred_removal_scheduled"
@@ -1145,13 +1156,28 @@ class BridgeTestCases07:
             time.sleep(0.02)
         else:
             self.fail("The isolated bridge service should exit before testing durable cleanup recovery.")
+        shutil.rmtree(gone_worktree)
         clean_lock.release()
+        gone_lock.release()
         # A fresh daemon on the same service recovers the cleanup the killed one scheduled.
         self.call_cli("task", "get", clean_active_id, extra_environment=private_service)
         clean_deadline = time.monotonic() + 30
         while clean_worktree.exists() and time.monotonic() < clean_deadline:
             time.sleep(0.02)
         self.assertFalse(clean_worktree.exists(), "Deferred cleanup should remove an unchanged managed worktree after the turn releases.")
+        # The cleanup whose worktree is gone drops its intent without running git, so no later request retries it.
+        gone_events = lambda name: [event for event in self.diagnostic_events() if event.get("event") == name and event.get("taskID") == gone_id]
+        gone_deadline = time.monotonic() + 30
+        while not gone_events("workspace.repository.deferred_removal_worktree_missing") and time.monotonic() < gone_deadline:
+            time.sleep(0.02)
+        self.assertEqual(len(gone_events("workspace.repository.deferred_removal_worktree_missing")), 1,
+                         "A deferred cleanup whose worktree is already gone should be cleared once.")
+        self.assertEqual(gone_intents(), [], "The cleared cleanup should leave no intent for later requests to retry.")
+        self.call_cli("task", "get", gone_id, extra_environment=private_service)
+        self.assertEqual(gone_events("workspace.repository.deferred_removal_failed"), [],
+                         "A missing worktree is not a failed cleanup.")
+        self.assertEqual(len(gone_events("workspace.repository.deferred_removal_worktree_missing")), 1,
+                         "A later request should not retry the cleared cleanup.")
 
         active = self.create_repo_task("Started repository removal", [self.secondary], roots=[self.custom])
         active_id = active["id"]
