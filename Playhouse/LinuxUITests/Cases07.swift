@@ -228,7 +228,7 @@ extension LinuxUIFixture {
         try attach("edited-ordered-folders")
     }
 
-    // case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection waits for an active turn and persists a pending auto branch. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
+    // case-contract: test_conversation_repository_picker_adds_repository_worktree | Repository suggestions can be filtered and navigated with Up/Down, and Enter selects the highlighted repository; UI selection during an active turn attaches the repository at once, so its chip shows while the turn runs, as a pending auto branch whose worktree waits for a later turn. While the conversation is empty, a prominent theme-colored heading names all selected repositories and updates as repository APIs add or replace context; compact repository labels remain in the header without a duplicate repository summary. Dark and light themes use distinct prominent title colors, the supporting model prompt sits below with generous spacing, and the generic Start a conversation heading is absent. Additional context folders remain identifiable. The task repository API remains available during an active turn, prepares a managed worktree inside the app data directory's task-worktrees folder, updates saved repository selection, replaces repository context safely, and the paired UI shows API additions/removals. The main assistant is instructed to list repositories through Playhouse, inspect listed source paths read-only without attaching them, and add repositories only when it needs a task worktree for changes or commits.
     func test_conversation_repository_picker_adds_repository_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         try launchApp(defaultParent: fixture.parent.path)
@@ -255,13 +255,15 @@ extension LinuxUIFixture {
         let conversationReservation = try ConversationTurnLockBarrier(dataDirectory: dataDirectory, taskID: taskID)
         defer { try? conversationReservation.release() }
         try keys("Return")
-        Thread.sleep(forTimeInterval: 0.25)
-        try assert((try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])?.count == 0,
-                   "The selected repository should not be attached until the conversation turn releases its reservation.")
-        try assert(accessibleLabelOrValue(of: try query("empty-conversation-repository-title")) == "primary",
-                   "A Git workspace root should name its repository before the pending worktree is attached.")
+        let badge = try waitFor("conversation-repository-badge-primary", timeout: .seconds(5))
+        try attach("repository-chip-while-turn-reservation-held")
+        let attachedDuringTurn = try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]] ?? []
+        try assert(attachedDuringTurn.count == 1, "The selected repository should be attached without waiting for the turn.")
+        try assert(attachedDuringTurn.first?["isPending"] as? Bool == true,
+                   "A repository added during a turn should wait as pending for a later turn's worktree.")
+        try assert(attachedDuringTurn.first?["worktreePath"] as? String == fixture.primary.path,
+                   "No worktree should be created while the turn runs.")
         try conversationReservation.release()
-        let badge = try waitFor("conversation-repository-badge-primary", timeout: .seconds(10))
         let emptyTitle = try waitFor("empty-conversation-repository-title")
         try assert(accessibleLabelOrValue(of: emptyTitle) == "primary", "The prominent empty-conversation title should identify the selected repository.")
         try waitUntil(timeout: .seconds(5), "Dark appearance should render an orange repository title.") {
