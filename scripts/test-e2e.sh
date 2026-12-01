@@ -101,6 +101,15 @@ xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
   "${repository_root}/scripts/unit/agent-usage-parsing-tests.swift" \
   -o "${agent_usage_parsing_tests}"
 "${agent_usage_parsing_tests}"
+# Pure-logic unit checks of the usage limit detection and reset rules.
+provider_usage_limit_tests="${test_output_dir}/provider-usage-limit-tests"
+xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+  "${repository_root}/Playhouse/Core/Providers/ProviderUsageLimit.swift" \
+  "${repository_root}/Playhouse/Core/Providers/AgentUsage.swift" \
+  "${repository_root}/Playhouse/Core/Platform/POSIX.swift" \
+  "${repository_root}/scripts/unit/provider-usage-limit-tests.swift" \
+  -o "${provider_usage_limit_tests}"
+"${provider_usage_limit_tests}"
 # Unit checks of the process host that lets provider agents outlive their daemon.
 agent_run_host_tests="${test_output_dir}/agent-run-host-tests"
 xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \

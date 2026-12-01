@@ -70,6 +70,27 @@ extension CodexAppServerClient {
         "\(threadID):\(turnID)"
     }
 
+    /// The error a failed turn ends with: a usage limit error when Codex reports
+    /// `usageLimitExceeded` (or an `error` notification for the turn did) or the message is a
+    /// limit message, otherwise the turn's failure description.
+    package static func turnFailure(_ turn: [String: Any], reportedUsageLimit: Bool = false) -> Error {
+        let error = turn["error"] as? [String: Any]
+        let description = turnFailureDescription(turn)
+        let flagged = reportedUsageLimit || error.map(isUsageLimitError) == true
+        if let limit = ProviderUsageLimitError.detect(provider: ConversationProvider.codex.rawValue, text: description, force: flagged) {
+            return limit
+        }
+        return ClientError.turnFailed(description)
+    }
+
+    /// Codex's `codexErrorInfo` is a bare string for a unit variant and a one-key object for one with fields.
+    package static func isUsageLimitError(_ error: [String: Any]) -> Bool {
+        let info = error["codexErrorInfo"] ?? error["codex_error_info"]
+        if let name = info as? String { return name == "usageLimitExceeded" || name == "usage_limit_exceeded" }
+        if let object = info as? [String: Any] { return object["usageLimitExceeded"] != nil || object["usage_limit_exceeded"] != nil }
+        return false
+    }
+
     package static func turnFailureDescription(_ turn: [String: Any]) -> String {
         if let error = turn["error"] as? [String: Any] {
             if let message = error["message"] as? String, !message.isEmpty {

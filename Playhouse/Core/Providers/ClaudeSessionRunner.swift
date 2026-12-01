@@ -37,6 +37,10 @@ package final class ClaudeSessionRunner {
         /// the wake backstop to give that count back: only a wake whose woken
         /// turn was counted here has a result to stop owing when it times out.
         package var countedWakeInit = false
+        /// Claude Code rejected this turn's request for the plan's usage limit
+        /// (a `rate_limit_event` with status `rejected`), and when that limit resets.
+        package var usageLimitRejected = false
+        package var usageLimitResetsAt: Date?
 
         package init(resultReceived: Bool = false, resultError: Error? = nil, resultCount: Int = 0, wokenTurnCount: Int = 0, awaitingParentWake: Bool = false, countedWakeInit: Bool = false) {
             self.resultReceived = resultReceived

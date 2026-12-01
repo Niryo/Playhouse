@@ -134,7 +134,8 @@ def run_reattach_server(runtime):
     while it runs. Marker files beside the executable drive it from there:
     `.reattach-raise` raises an approval and a question (left pending until a client answers),
     `.reattach-release` finishes the turn with "After restart." and its outcome,
-    `.reattach-release-quiet` finishes it with "After restart." and no outcome report, and
+    `.reattach-release-quiet` finishes it with "After restart." and no outcome report,
+    `.reattach-usage-limit` (the message) fails it on the plan's usage limit, and
     `.reattach-die` makes the server exit with the turn unfinished. For a standalone chat,
     `.reattach-close-turn` runs the turn's real `chat page close-turn` without ending the turn
     (a new page titled by the marker's text, or `--continues true` when it is empty), logging
@@ -170,10 +171,12 @@ def run_reattach_server(runtime):
         threads[thread_id]["items"].append({"turnId": turn_id, "item": item})
         save_threads()
 
-    def set_status(thread_id, turn_id, status):
+    def set_status(thread_id, turn_id, status, error=None):
         for turn in threads[thread_id]["turns"]:
             if turn["id"] == turn_id:
                 turn["status"] = status
+                if error:
+                    turn["error"] = error
         save_threads()
 
     def report_outcome(thread_id):
@@ -186,11 +189,11 @@ def run_reattach_server(runtime):
         return runtime.subprocess.Popen(runtime.shlex.split(line.replace("<completed|waiting-response|blocked>", "waiting-response")),
                                 stdout=runtime.subprocess.DEVNULL, stderr=runtime.subprocess.DEVNULL)
 
-    def complete(thread_id, status="completed"):
+    def complete(thread_id, status="completed", error=None):
         turn_id = active.pop(thread_id)["turn"]
-        set_status(thread_id, turn_id, status)
+        set_status(thread_id, turn_id, status, error)
         runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
-            "threadId": thread_id, "turn": {"id": turn_id, "status": status}}})
+            "threadId": thread_id, "turn": {"id": turn_id, "status": status, **({"error": error} if error else {})}}})
 
     def log(name, value):
         with open(f"{base}.{name}", "a", encoding="utf-8") as handle:
@@ -336,6 +339,12 @@ def run_reattach_server(runtime):
                 # Consumed, so a later server of the same fixture runs normally.
                 runtime.Path(f"{base}.reattach-die").unlink(missing_ok=True)
                 runtime.os._exit(3)
+            usage_limit = runtime.Path(f"{base}.reattach-usage-limit")
+            if usage_limit.exists() and "reporting" not in turn:
+                limit_message = usage_limit.read_text(encoding="utf-8").strip()
+                usage_limit.unlink()
+                complete(thread_id, "failed", {"message": limit_message, "codexErrorInfo": "usageLimitExceeded"})
+                continue
             quiet = runtime.Path(f"{base}.reattach-release-quiet")
             if quiet.exists() and "reporting" not in turn:
                 quiet.unlink()

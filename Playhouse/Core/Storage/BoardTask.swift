@@ -248,6 +248,11 @@ package final class BoardTask: PersistentModel {
     package var lastScheduledRunTaskID: UUID?
     /// The recurring schedule that started this task, if any.
     package var scheduleSourceTaskID: UUID?
+    /// When Playhouse continues a turn the provider's usage limit stopped: a minute after the
+    /// limit resets. Internal state kept apart from the user's schedule and composer draft; it
+    /// fires only while the task is still Blocked by that failure (the same lifecycle revision).
+    package var limitContinueAt: Date?
+    package var limitContinueLifecycleRevision: Int?
 
     package var workspaceRootPaths: [String] {
         get {
@@ -363,6 +368,8 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("lastScheduledRunAt", \.lastScheduledRunAt),
         PersistedProperty("lastScheduledRunTaskID", \.lastScheduledRunTaskID),
         PersistedProperty("scheduleSourceTaskID", \.scheduleSourceTaskID),
+        PersistedProperty("limitContinueAt", \.limitContinueAt),
+        PersistedProperty("limitContinueLifecycleRevision", \.limitContinueLifecycleRevision),
     ]
 
     package required init(storedID: UUID) {

@@ -812,8 +812,9 @@ package final class SkillCatalogManager {
     /// Everything a launch for `task` passes: the gallery's bridge, its
     /// Playhouse skills, and the skills `message` invokes. Codex has no slash
     /// commands, so a Playhouse skill a message names is handed over directly too.
-    package func bridge(for task: any ConversationSubject, message: String) -> SkillBridgeLaunch {
-        let roots = SkillRoot.roots(for: task)
+    /// `roots` overrides the task's skill roots, for a launch that leaves some out.
+    package func bridge(for task: any ConversationSubject, message: String, roots: [SkillRoot]? = nil) -> SkillBridgeLaunch {
+        let roots = roots ?? SkillRoot.roots(for: task)
         let playhouseSkills = Self.playhouseSkills(for: task)
         var launch = bridge(roots: roots, playhouseSkills: playhouseSkills)
         launch.invocations = invocations(in: message, roots: roots)
