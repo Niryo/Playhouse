@@ -313,12 +313,36 @@ package final class TranscriptVirtualizer {
     }
 }
 
+/// What one message's transcript rows take from the conversation's body besides its states
+/// (see `transcriptRowInputs`).
+package struct TranscriptRowInputs: Equatable {
+    package let message: ConversationMessage
+    package let inlineTools: [ConversationActivity]
+    package let boundaries: [ConversationProviderBoundary]
+    package let goalEntries: [TaskConversationView.GoalAchievementTimelineEntry]
+    package let placeholdersBefore: [ParallelChatPlaceholder]
+    package let placeholdersAfter: [ParallelChatPlaceholder]
+    package let pageSeparator: TranscriptPageSeparator?
+    package let anchorsActivityDisclosure: Bool
+    package let startsLatestTurn: Bool
+    package let compactions: [ConversationActivity]
+}
+
+/// A chat page's title separator above the message that starts the page.
+package struct TranscriptPageSeparator: Equatable {
+    package let page: StandaloneChatPage
+    /// An earlier page offers to be recalled while no turn runs.
+    package let canRecall: Bool
+}
+
 /// The transcript's messages, each either rendered or part of a run of messages that share one
 /// box, which `TranscriptLayout` sizes from the messages' last measurements.
 package struct TranscriptMessageRows: PHView {
     package let ids: [String]
     /// Per message, a summary of what its rows show (see `TranscriptGeometry`).
     package let signatures: [Int]
+    /// Per message, what its rows take from the conversation's body besides its states.
+    package let rowInputs: [TranscriptRowInputs]
     package let latestTurnStartID: String?
     package let virtualizer: TranscriptVirtualizer
     /// Messages that render however far they are from the viewport: the newest one, whose rows
@@ -355,7 +379,10 @@ package struct TranscriptMessageRows: PHView {
                 if segment.isBox {
                     PHColor.clear.accessibilityHidden(true)
                 } else {
-                    row(index)
+                    // A change elsewhere in the conversation doesn't build or lay the message
+                    // out again: the row is built inside the boundary, which records the
+                    // states its helpers read.
+                    PHReusedWhileUnchanged(key: rowInputs[index]) { row(index) }
                 }
             }
             .layoutValue(
@@ -386,9 +413,10 @@ package struct TranscriptMessageRows: PHView {
         return segments
     }
 
-    package init(ids: [String], signatures: [Int], latestTurnStartID: String?, virtualizer: TranscriptVirtualizer, pinnedIDs: Set<String>, latestTurnLeadingRows: @escaping (Int) -> PHAnyView, row: @escaping (Int) -> PHAnyView) {
+    package init(ids: [String], signatures: [Int], rowInputs: [TranscriptRowInputs], latestTurnStartID: String?, virtualizer: TranscriptVirtualizer, pinnedIDs: Set<String>, latestTurnLeadingRows: @escaping (Int) -> PHAnyView, row: @escaping (Int) -> PHAnyView) {
         self.ids = ids
         self.signatures = signatures
+        self.rowInputs = rowInputs
         self.latestTurnStartID = latestTurnStartID
         self.virtualizer = virtualizer
         self.pinnedIDs = pinnedIDs

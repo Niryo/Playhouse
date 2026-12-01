@@ -215,6 +215,18 @@ extension View {
     }
 }
 
+/// Builds `content`; on GTK its layouts are kept while `key` is equal and no state read while
+/// building it has changed. SwiftUI compares views itself, so here it is just the content.
+public struct PHReusedWhileUnchanged<Key: Equatable, Content: View>: View {
+    private let content: () -> Content
+
+    public init(key: Key, @ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    public var body: some View { content() }
+}
+
 
 package enum WorkspaceTheme {
     package static let windowBackground = adaptive(dark: (0x1E, 0x1E, 0x1E), light: .windowBackgroundColor)

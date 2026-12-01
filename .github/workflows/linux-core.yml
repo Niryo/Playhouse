@@ -6,6 +6,11 @@ on:
     branches: [master]
   pull_request:
 
+# A new push to a PR cancels that PR's older runs; master runs always finish.
+concurrency:
+  group: linux-core-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   module-boundaries:
     name: Module boundaries
@@ -39,6 +44,8 @@ jobs:
       PLAYHOUSE_LINUX_CACHE: playhouse-linux-ci-swift-build
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: docker/setup-buildx-action@v3
       - name: Build the Linux port image
         uses: docker/build-push-action@v6
@@ -63,24 +70,44 @@ jobs:
         with:
           name: playhouse-linux-atoms
           path: ${{ runner.temp }}/playhouse-linux-atoms
-      - name: Run registered GTK UI contracts
-        if: ${{ !cancelled() }}
+      # The GTK UI cases run locally, only the ones a change affects (see docs/linux-ui-porting.md).
+      # The installed package contracts need a full release build, so pull requests run them
+      # only when they touch the updater, the packaging or the installed cases. Master always runs them.
+      - name: Decide whether the installed package contracts run
+        id: installed-scope
         env:
-          PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
-        run: scripts/test-linux-core.sh --ui "${RUNNER_TEMP}/playhouse-linux-ui"
-      - name: Upload GTK UI artifacts
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: playhouse-linux-ui
-          path: ${{ runner.temp }}/playhouse-linux-ui
+          PLAYHOUSE_BASE_SHA: "${{ github.event.pull_request.base.sha }}"
+        run: |
+          if [[ -z "$PLAYHOUSE_BASE_SHA" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          relevant='^(\.github/workflows/linux-core\.yml'
+          relevant+='|scripts/(test-linux-installed|build-linux-update-fixtures|test-linux-update-docker)\.sh'
+          relevant+='|scripts/linux/(Dockerfile|Package\.resolved|docker-cleanup\.sh|build-deb\.sh|stage-desktop-assets\.sh'
+          relevant+='|build-update-fixtures-in-container\.sh|test-update-in-container\.sh|test-update-installation\.sh'
+          relevant+='|release-manifest\.py|serve-update-fixtures\.py|com\.playhouse\.app\.update\.policy'
+          relevant+='|playhouse\.desktop|playhouse-scheduler\..*|installed-cases/.*)'
+          relevant+='|Playhouse/Core/Bridge/(Update.*|ReleaseSigningKey|LinuxPackageRelease)\.swift'
+          relevant+='|Playhouse/LinuxApp/LinuxUpdate.*\.swift)$'
+          changed="$(git diff --name-only "$PLAYHOUSE_BASE_SHA" HEAD)"
+          installed_cases() {
+            git show "$1:Playhouse/BridgeTests/LinuxPortCases.json" 2>/dev/null \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin).get("installed", []))' || true
+          }
+          if grep -Eq "$relevant" <<<"$changed" \
+            || [[ "$(installed_cases "$PLAYHOUSE_BASE_SHA")" != "$(installed_cases HEAD)" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No updater, packaging or installed-case changes; skipping the installed package contracts."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Run registered installed package contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.installed-scope.outputs.run == 'true' }}
         env:
           PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
         run: scripts/test-linux-installed.sh "${RUNNER_TEMP}/playhouse-linux-installed"
       - name: Upload installed package artifacts
-        if: ${{ always() }}
+        if: ${{ always() && steps.installed-scope.outputs.run == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: playhouse-linux-installed

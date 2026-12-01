@@ -40,6 +40,7 @@ extension TaskConversationView {
                                         TranscriptMessageRows(
                                             ids: renderedMessages.map(\.id),
                                             signatures: transcriptRowSignatures(renderedMessages, context: rowContext),
+                                            rowInputs: transcriptRowInputs(renderedMessages, context: rowContext),
                                             latestTurnStartID: rowContext.latestTurnStartID,
                                             virtualizer: scroll.virtualizer,
                                             pinnedIDs: Set([

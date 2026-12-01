@@ -37,7 +37,7 @@ for c in "$@"; do
   while (( $(jobs -rp | wc -l) >= jobs )); do sleep 2; done
   (
     log="$dev_state/logs/$c.log"
-    docker exec -e PLAYHOUSE_LINUX_UI_PREBUILT="/build/runs/$run" ${PLAYHOUSE_TRACE:+-e PLAYHOUSE_TRACE=1} -w /work/Playhouse "$dev_container" \
+    docker exec -e PLAYHOUSE_LINUX_UI_PREBUILT="/build/runs/$run" ${PLAYHOUSE_TRACE:+-e PLAYHOUSE_TRACE=1} ${PLAYHOUSE_GTK_DUMP:+-e PLAYHOUSE_GTK_DUMP=$PLAYHOUSE_GTK_DUMP} -w /work/Playhouse "$dev_container" \
       bash -c "rm -rf /ui-results/${c#test_}; mkdir -p /ui-results; bash /src/scripts/linux/test-visible.sh /build/dev --case $c 2>&1" \
       | sed "s/\x1b\[[0-9;]*m//g" > "$log"
     st=${PIPESTATUS[0]}

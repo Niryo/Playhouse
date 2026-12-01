@@ -248,7 +248,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(separator.waitToExist(timeout: 5))
         send(newPagePrompt)
         XCTAssertTrue(separator.waitToExist(timeout: 10), "The failed send keeps its New page separator.")
-        XCTAssertTrue(element("new-chat-page-remove").exists, "The kept New page can still be removed.")
+        // The send's own separator shows until the failure returns the New page, which can be removed.
+        XCTAssertTrue(element("new-chat-page-remove").waitToExist(timeout: 10), "The kept New page can still be removed.")
         XCTAssertFalse(button.exists)
         let failedInChat = try activePage()
         XCTAssertEqual(failedInChat["title"] as? String, "New page")
