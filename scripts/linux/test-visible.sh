@@ -132,6 +132,17 @@ for case in "${selected[@]}"; do
     printf 'Linux UI FAILED (exit %s): %s\n' "$status" "$case"
     failed+=("$case")
   fi
+  # A case that fails mid-turn can leave its daemon or provider fixture writing into the case's
+  # data, so stop the processes that still carry this case's data directory before removing it,
+  # or the removal would end the suite early. Cases running beside it keep their own.
+  for environ in /proc/[0-9]*/environ; do
+    [[ "$environ" == "/proc/$$/environ" ]] && continue
+    if tr '\0' '\n' <"$environ" 2>/dev/null | grep -Fxq "PLAYHOUSE_DATA_DIRECTORY=$PLAYHOUSE_DATA_DIRECTORY"; then
+      pid="${environ#/proc/}"
+      kill -KILL "${pid%/environ}" 2>/dev/null || true
+    fi
+  done
+  for _ in 1 2 3 4 5; do rm -rf "$case_root" 2>/dev/null && break; sleep 1; done
   rm -rf "$case_root"
 done
 printf 'Linux UI suite: total=%s, passed=%s, failed=%s, skipped=0\n' "${#selected[@]}" "$passed" "${#failed[@]}"

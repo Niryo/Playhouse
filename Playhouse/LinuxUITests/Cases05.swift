@@ -539,7 +539,7 @@ extension LinuxUIFixture {
         try assert(try query("board-search-button") == nil, "The top bar should not show a search button; search is keyboard-only.")
         let statusTaskID = try taskID(named: "Status transitions")
         try keys("ctrl+f")
-        let boardSearch = try waitFor("board-search-field", timeout: .seconds(5))
+        _ = try waitFor("board-search-field", timeout: .seconds(5))
         try assert(try waitFor("board-search-bar").bottom < (try waitFor("board-columns-scroll-view")).top, "Board search should sit above the task columns.")
         // Typed with no click first, so the shortcut itself must have focused the field.
         try type("Searchable")
