@@ -63,30 +63,22 @@ extension LinuxUIFixture {
 
             try self.click(self.waitFor(pillID))
             try self.click(self.settledPillOption("autopilot", taskID: taskID))
-            try self.waitUntil(timeout: .seconds(5), "Choosing Green should persist immediately in the plugin's state.") {
-                (try? self.pullRequestMode(taskID: taskID)) == "autopilot"
-            }
+            try self.waitForSavedPullRequestMode("autopilot", taskID: taskID, "Choosing Green should persist immediately in the plugin's state.")
             try self.waitUntil(timeout: .seconds(5), "Choosing a mode should fold the pill back onto it.") {
                 try self.query(pillID)?.value == "autopilot" && self.query("task-pr-mode-merge-\(taskID)") == nil
             }
             try self.attach("Choosing Green folds the pill back onto Green")
             try self.selectPullRequestMode("manual", taskID: taskID)
             // Manual is the default, so choosing it clears the saved mode.
-            try self.waitUntil(timeout: .seconds(5), "Choosing Manual should clear the saved mode immediately.") {
-                (try? self.pullRequestMode(taskID: taskID) == nil) == true
-            }
+            try self.waitForSavedPullRequestMode(nil, taskID: taskID, "Choosing Manual should clear the saved mode immediately.")
             // PR is no longer the default, so choosing it is saved.
             try self.selectPullRequestMode("pr", taskID: taskID)
-            try self.waitUntil(timeout: .seconds(5), "Choosing PR should persist immediately in the plugin's state.") {
-                (try? self.pullRequestMode(taskID: taskID)) == "pr"
-            }
+            try self.waitForSavedPullRequestMode("pr", taskID: taskID, "Choosing PR should persist immediately in the plugin's state.")
             // A saved value no mode knows reads as the default: the pill moves from PR to Manual.
             try self.setPullRequestMode("sometimes", taskID: taskID)
             _ = try self.waitFor(pillID, timeout: .seconds(5)) { $0.value == "manual" }
             try self.selectPullRequestMode("pr", taskID: taskID)
-            try self.waitUntil(timeout: .seconds(5), "Choosing PR again saves it over the unknown value.") {
-                (try? self.pullRequestMode(taskID: taskID)) == "pr"
-            }
+            try self.waitForSavedPullRequestMode("pr", taskID: taskID, "Choosing PR again saves it over the unknown value.")
             try self.attach("Choosing PR in the mode control persists")
             try self.attach("Closed mode pill on PR, chosen (card)", elementID: "task-card-\(taskID)")
 

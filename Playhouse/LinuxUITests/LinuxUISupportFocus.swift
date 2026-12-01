@@ -88,6 +88,30 @@ extension LinuxUIFixture {
         return (result?["state"] as? [String: Any])?[taskID] as? String
     }
 
+    /// Waits for the pill's save to reach the plugin's state. The pill folds onto a choice at
+    /// once, before its save reaches the daemon, so on a loaded runner the save and the CLI read
+    /// that checks it can take seconds. A timeout reports the last value or error read, and the
+    /// time each save took is logged.
+    func waitForSavedPullRequestMode(_ expected: String?, taskID: String, _ message: String) throws {
+        let started = ContinuousClock.now
+        var lastRead = "nothing read"
+        do {
+            try waitUntil(timeout: .seconds(15), message) {
+                do {
+                    let mode = try pullRequestMode(taskID: taskID)
+                    lastRead = mode.map { "\"\($0)\"" } ?? "no saved mode"
+                    return mode == expected
+                } catch {
+                    lastRead = "error \(error)"
+                    return false
+                }
+            }
+        } catch {
+            throw LinuxUITestFailure(message: "\(message) Last read: \(lastRead).")
+        }
+        print("Pull request mode \(expected ?? "manual") saved after \(ContinuousClock.now - started)")
+    }
+
     /// Opens the card's mode pill and chooses `mode`, which folds the pill back onto it.
     func selectPullRequestMode(_ mode: String, taskID: String) throws {
         let pill = try waitFor("task-pr-mode-\(taskID)", timeout: .seconds(5))

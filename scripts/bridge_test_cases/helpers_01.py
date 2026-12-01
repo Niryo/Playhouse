@@ -4,14 +4,18 @@ from test_bridge_support import __file__
 class BridgeTestHelpers01:
     def agent_manifests(self):
         """The shared Codex and OpenCode servers and Claude runs this case's data folder recorded. They outlive
-        the bridge daemon on purpose, so a case stops its own when it ends."""
+        the bridge daemon on purpose, so a case stops its own when it ends. A run the daemon removes between
+        listing and reading is gone, so it is left out rather than failing the read."""
         manifests = []
-        for path in sorted((self.data_directory / "codex-runs").glob("*.json")):
-            manifests.append(("codex", path, json.loads(path.read_text(encoding="utf-8"))))
-        for path in sorted((self.data_directory / "provider-runs").glob("*/run.json")):
-            manifests.append(("claude", path, json.loads(path.read_text(encoding="utf-8"))))
-        for path in sorted((self.data_directory / "opencode-runs").glob("*.json")):
-            manifests.append(("opencode", path, json.loads(path.read_text(encoding="utf-8"))))
+        for kind, folder, pattern in (("codex", "codex-runs", "*.json"),
+                                      ("claude", "provider-runs", "*/run.json"),
+                                      ("opencode", "opencode-runs", "*.json")):
+            for path in sorted((self.data_directory / folder).glob(pattern)):
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except FileNotFoundError:
+                    continue
+                manifests.append((kind, path, json.loads(text)))
         return manifests
     def agent_process_alive(self, process):
         """Whether a manifest's process still runs as the process it recorded (by start time)."""
