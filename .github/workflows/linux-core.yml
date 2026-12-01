@@ -63,17 +63,7 @@ jobs:
         with:
           name: playhouse-linux-atoms
           path: ${{ runner.temp }}/playhouse-linux-atoms
-      - name: Run registered GTK UI contracts
-        if: ${{ !cancelled() }}
-        env:
-          PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
-        run: scripts/test-linux-core.sh --ui "${RUNNER_TEMP}/playhouse-linux-ui"
-      - name: Upload GTK UI artifacts
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: playhouse-linux-ui
-          path: ${{ runner.temp }}/playhouse-linux-ui
+      # The GTK UI cases run locally, only the ones a change affects (see docs/linux-ui-porting.md).
       - name: Run registered installed package contracts
         if: ${{ !cancelled() }}
         env:

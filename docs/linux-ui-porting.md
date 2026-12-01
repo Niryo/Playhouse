@@ -5,7 +5,7 @@ The Linux app runs the shared atoms and composites on PlayhouseUI's SwiftCrossUI
 ## Where things are
 
 - Port `Playhouse/PlayhouseUITests/PlayhouseUITests+CasesNN.swift` into `Playhouse/LinuxUITests/CasesNN.swift` (same NN). Some cases were ported earlier into `CasesCatalog`, `CasesNewTask`, `CasesSchedules`, `CasesStatusSounds`, `CasesTaskTitle`, `CasesTranscript` and `CasesWatchedTurn`. Before porting a case, search `Playhouse/LinuxUITests` for its ID.
-- `Playhouse/BridgeTests/LinuxPortCases.json` registers the Linux cases. `ui` lists the GTK cases that pass, and CI runs them. `pending` lists cases that are written but don't pass yet; the GTK runner skips them. `cli` lists the CLI cases that run in Docker, and `installed` lists the installed-package cases.
+- `Playhouse/BridgeTests/LinuxPortCases.json` registers the Linux cases. `ui` lists the GTK cases that pass. CI does not run them; you run the relevant ones locally (see "Which cases to run"). `pending` lists cases that are written but don't pass yet; the GTK runner skips them. `cli` lists the CLI cases that run in Docker, and `installed` lists the installed-package cases.
 - `scripts/check-test-parity.py` fails when a Linux case is in neither `ui` nor `pending`, or when its contract line differs from the macOS one. `--require-linux` is the final gate: it fails while any case is pending or any contract lacks a Linux case.
 
 ## Finishing a case
@@ -37,7 +37,11 @@ Each worktree gets its own Docker container (`playhouse-linux-dev-<key>`) and bu
 - `PHS=<n> scripts/linux/dev/sandbox.sh start` starts a persistent app session with isolated data and the full fixture root, which is much faster than full runs for debugging. `PHS=<n> scripts/linux/dev/sandbox.sh x '<cmd>'` runs a command as the app user, with `$CLI`, `$APP`, `$FIX` and `DISPLAY` set. `PHS=<n> scripts/linux/dev/ax.sh <id> [--tree|--all]` reads the accessibility tree. Run `stop` when you're done.
 - `scripts/linux/dev/down.sh` removes the worktree's container and volume when the task ends.
 - Scripts clean up after themselves: `run-cases.sh` deletes its build snapshot even when interrupted, `sandbox.sh stop` deletes the sandbox, and the one-shot containers of `scripts/test-linux-core.sh` and the packaging scripts are removed with their volumes. Image builds go through `scripts/linux/docker-cleanup.sh`, which deletes the image a rebuild replaces. The container and volume carry the worktree path in the `com.playhouse.worktree` label, so starting any worktree's container removes those of worktrees that no longer exist, even if `down.sh` never ran. Every Docker object Playhouse creates carries the `com.playhouse` label, so `docker ps -a --filter label=com.playhouse` lists them.
-- `scripts/test-linux-core.sh --ui <dir> --case <id>` is the CI path. Use it for final confirmation.
+- `scripts/test-linux-core.sh --ui <dir> --case <id>` builds from scratch in a one-shot container. Use it for final confirmation.
+
+## Which cases to run
+
+The GTK UI suite runs locally only; the `Linux core` CI workflow does not run it. As with the macOS UI suite, a task runs only the Linux UI cases relevant to its change, each named with `--case` (or listed to `run-cases.sh`): (1) the cases the task added, edited or moved into `ui`, (2) the cases whose macOS twin or paired CLI case the task edited, and (3) the registered cases that exercise the Linux code, views, shims or helpers the task touched (search `Playhouse/LinuxUITests` for the identifiers, labels, commands and fixtures the change affects). Never run `scripts/test-linux-core.sh --ui <dir>` without `--case` as part of a task; run the whole suite only when the user asks for it. State in the final response which Linux UI cases ran and why each is relevant.
 
 ## The SwiftCrossUI fork
 
