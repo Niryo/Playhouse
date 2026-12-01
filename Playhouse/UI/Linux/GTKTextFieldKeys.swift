@@ -4,23 +4,26 @@ import Gtk
 import GtkBackend
 import SwiftCrossUI
 
-/// The text field atom's Up, Down and Escape keys, as macOS's `onKeyPress` in `AtomTextField`:
+/// The text field atom's Up, Down (and, while `horizontalArrows` is on, Left and Right) and Escape keys, as macOS's `onKeyPress` in `AtomTextField`:
 /// a key goes to its handler, which consumes it, only while that handler is given; otherwise
 /// the entry handles it as usual (GTK moves focus on Up and Down).
 private final class PHTextFieldKeyHandlers {
     var onArrow: ((String) -> Void)?
+    var horizontalArrows = false
     var onEscape: (() -> Void)?
 }
 
 private struct PHTextFieldKeysView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     let content: Content
     let onArrow: ((String) -> Void)?
+    let horizontalArrows: Bool
     let onEscape: (() -> Void)?
     @State private var handlers = PHTextFieldKeyHandlers()
 
     var body: some SwiftCrossUI.View {
         // The handlers change with the owner's state, so the controller reads the latest ones.
         handlers.onArrow = onArrow
+        handlers.horizontalArrows = horizontalArrows
         handlers.onEscape = onEscape
         let handlers = handlers
         return inspectedNode(content) { widget in
@@ -34,6 +37,11 @@ private struct PHTextFieldKeysView<Content: SwiftCrossUI.View>: SwiftCrossUI.Vie
                         guard let onArrow = handlers.onArrow else { return 0 }
                         let down = keyval == UInt32(GDK_KEY_Down) || keyval == UInt32(GDK_KEY_KP_Down)
                         onArrow(down ? "down" : "up")
+                        return 1
+                    case UInt32(GDK_KEY_Left), UInt32(GDK_KEY_KP_Left), UInt32(GDK_KEY_Right), UInt32(GDK_KEY_KP_Right):
+                        guard handlers.horizontalArrows, let onArrow = handlers.onArrow else { return 0 }
+                        let right = keyval == UInt32(GDK_KEY_Right) || keyval == UInt32(GDK_KEY_KP_Right)
+                        onArrow(right ? "right" : "left")
                         return 1
                     case UInt32(GDK_KEY_Escape):
                         guard let onEscape = handlers.onEscape else { return 0 }
@@ -51,9 +59,10 @@ private struct PHTextFieldKeysView<Content: SwiftCrossUI.View>: SwiftCrossUI.Vie
 }
 
 extension SwiftCrossUI.View {
-    /// Hands the field's Up/Down arrows to `onArrow` and Escape to `onEscape` while they are given.
-    package func phTextFieldKeys(onArrow: ((String) -> Void)?, onEscape: (() -> Void)?) -> some SwiftCrossUI.View {
-        PHTextFieldKeysView(content: self, onArrow: onArrow, onEscape: onEscape)
+    /// Hands the field's Up/Down arrows (and Left/Right with `horizontalArrows`) to `onArrow` and
+    /// Escape to `onEscape` while they are given.
+    package func phTextFieldKeys(onArrow: ((String) -> Void)?, horizontalArrows: Bool = false, onEscape: (() -> Void)?) -> some SwiftCrossUI.View {
+        PHTextFieldKeysView(content: self, onArrow: onArrow, horizontalArrows: horizontalArrows, onEscape: onEscape)
     }
 }
 #endif

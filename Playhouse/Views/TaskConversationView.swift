@@ -369,6 +369,8 @@ package struct TaskConversationView: PHView {
     @PHState package var repositoryParentPanel: (any FileChooserPanel)?
     @PHState package var repositorySearch = ""
     @PHState package var repositorySuggestionIndex = 0
+    /// The picker row's part the keyboard highlights (`row`, `replace` or `add`); nil until an arrow moves into the list.
+    @PHState package var repositoryKeyboardTarget: String?
     @PHState package var lastSelectedRepositoryPaths: [String] = []
     @PHState package var didOverrideRepositoryDefault = false
     @PHState package var suggestedRepositories: [URL] = []

@@ -396,6 +396,7 @@ extension TaskConversationView {
         .onChange(of: attachedRepositoryPaths) { _, _ in loadRecentRepositories() }
         .onChange(of: repositorySearch) { _, value in
             repositorySuggestionIndex = 0
+            repositoryKeyboardTarget = nil
             if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 didOverrideRepositoryDefault = true
             }

@@ -558,6 +558,7 @@ private struct NativeRepositoryChipsDemo: PHView {
     @PHState private var open = true
     @PHState private var search: String?
     @PHState private var highlighted: Int?
+    @PHState private var keyboardTarget: String?
     @PHState private var lastAction = "none"
 
     private var chipsModel: RepositoryChipsModel {
@@ -572,6 +573,9 @@ private struct NativeRepositoryChipsDemo: PHView {
         model.prefix = "native-"
         model.search = search ?? model.search
         model.highlighted = highlighted ?? model.highlighted
+        model.keyboardTarget = keyboardTarget ?? model.keyboardTarget
+        // As in the task header, rows offer Replace only while repositories are attached.
+        model.canReplace = model.canReplace && !(chips ?? sample.repositoryChips.chips).isEmpty
         return model
     }
 
@@ -607,17 +611,23 @@ private struct NativeRepositoryChipsDemo: PHView {
                         search: { text in
                             search = text
                             highlighted = 0
+                            keyboardTarget = nil
                             lastAction = "search \(text)"
                         },
                         arrow: { direction in
-                            let count = pickerModel.repositories.count
-                            highlighted = direction == "down" ? min(pickerModel.highlighted + 1, count - 1) : max(pickerModel.highlighted - 1, 0)
+                            let move = RepositoryPickerModel.keyboardMove(
+                                direction, highlighted: pickerModel.highlighted, target: pickerModel.keyboardTarget,
+                                count: pickerModel.repositories.count, canReplace: pickerModel.canReplace
+                            )
+                            highlighted = move.highlighted
+                            keyboardTarget = move.target
                             lastAction = direction
                         },
                         submit: {
                             let shown = pickerModel.repositories
+                            let verb = pickerModel.keyboardTarget == "replace" && pickerModel.canReplace ? "replace" : "submit"
                             open = false
-                            lastAction = "submit \(shown.indices.contains(pickerModel.highlighted) ? shown[pickerModel.highlighted].name : "saved")"
+                            lastAction = "\(verb) \(shown.indices.contains(pickerModel.highlighted) ? shown[pickerModel.highlighted].name : "saved")"
                         },
                         select: { path in
                             open = false

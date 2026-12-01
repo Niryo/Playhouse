@@ -125,8 +125,12 @@ package struct RepositoryPickerModel: Codable, Equatable {
     package var canSubmit: Bool
     /// The task already has repositories, so each row offers Replace.
     package var canReplace: Bool
+    /// What the keyboard has highlighted in the highlighted row: nil until an
+    /// arrow moves into the list, then `row`, `replace` or `add`. While it is
+    /// set the row shows its buttons and Left and Right step through them.
+    package var keyboardTarget: String?
 
-    package init(prefix: String, parentFolder: String? = nil, isChoosingParent: Bool, placeholder: String, search: String, listing: String, showsList: Bool, repositories: [Repository], listHeight: Double, highlighted: Int, focusesSearch: Bool, canSubmit: Bool, canReplace: Bool) {
+    package init(prefix: String, parentFolder: String? = nil, isChoosingParent: Bool, placeholder: String, search: String, listing: String, showsList: Bool, repositories: [Repository], listHeight: Double, highlighted: Int, focusesSearch: Bool, canSubmit: Bool, canReplace: Bool, keyboardTarget: String? = nil) {
         self.prefix = prefix
         self.parentFolder = parentFolder
         self.isChoosingParent = isChoosingParent
@@ -140,13 +144,14 @@ package struct RepositoryPickerModel: Codable, Equatable {
         self.focusesSearch = focusesSearch
         self.canSubmit = canSubmit
         self.canReplace = canReplace
+        self.keyboardTarget = keyboardTarget
     }
 }
 
 extension RepositoryPickerModel {
     package init(
         parentFolder: String?, isChoosingParent: Bool, placeholder: String, search: String, isListingRecent: Bool,
-        repositories: [URL], highlighted: Int, focusesSearch: Bool, canSubmit: Bool, canReplace: Bool
+        repositories: [URL], highlighted: Int, focusesSearch: Bool, canSubmit: Bool, canReplace: Bool, keyboardTarget: String? = nil
     ) {
         prefix = ""
         self.parentFolder = parentFolder
@@ -161,6 +166,26 @@ extension RepositoryPickerModel {
         self.focusesSearch = focusesSearch
         self.canSubmit = canSubmit
         self.canReplace = canReplace
+        self.keyboardTarget = keyboardTarget
+    }
+
+    /// Where an arrow moves the keyboard in a list of `count` rows: Up and Down
+    /// highlight the row above or below, and Right and Left step from the row
+    /// to its Replace (only with `canReplace`) and Add buttons and back.
+    package static func keyboardMove(
+        _ direction: String, highlighted: Int, target: String?, count: Int, canReplace: Bool
+    ) -> (highlighted: Int, target: String?) {
+        guard count > 0 else { return (highlighted, target) }
+        switch direction {
+        case "down": return (min(highlighted + 1, count - 1), "row")
+        case "up": return (max(highlighted - 1, 0), "row")
+        case "left", "right":
+            let targets = canReplace ? ["row", "replace", "add"] : ["row", "add"]
+            let current = targets.firstIndex(of: target ?? "row") ?? 0
+            let next = direction == "right" ? min(current + 1, targets.count - 1) : max(current - 1, 0)
+            return (highlighted, targets[next])
+        default: return (highlighted, target)
+        }
     }
 }
 
@@ -180,7 +205,9 @@ package struct RepositoryChipsActions {
 }
 
 /// What the picker's controls do. `select` names the row's path; `arrow`
-/// is "up" or "down".
+/// is "up" or "down", or "left" or "right" once the keyboard is in the list.
+/// `submit` is Return: it replaces with the highlighted row while its Replace
+/// button is highlighted, and adds it otherwise.
 package struct RepositoryPickerActions {
     package var chooseParent: () -> Void = {}
     package var search: (String) -> Void = { _ in }
@@ -329,7 +356,8 @@ package struct RepositoryPickerView: PHView {
                 chooseParentButton("Choose suggestion folder…", help: "Choose a folder to find repository suggestions")
             }
             AtomTextField(
-                props: TextFieldProps(text: model.search, placeholder: model.placeholder, autoFocus: model.focusesSearch),
+                // Left and Right move the caret until an arrow moves the keyboard into the list.
+                props: TextFieldProps(text: model.search, placeholder: model.placeholder, autoFocus: model.focusesSearch, horizontalArrows: model.keyboardTarget != nil),
                 common: AtomCommon(testID: "\(prefix)conversation-repository-search"),
                 onChange: actions.search,
                 onSubmit: model.canSubmit ? actions.submit : nil,
@@ -364,8 +392,10 @@ package struct RepositoryPickerView: PHView {
 
     private func row(_ repository: RepositoryPickerModel.Repository, highlighted: Bool) -> some PHView {
         let id = "\(prefix)conversation-repository-\(model.listing)-\(repository.name)"
+        // The keyboard's row shows its buttons without the pointer, and its highlighted button.
+        let target = highlighted ? model.keyboardTarget : nil
         // The inset keeps the buttons clear of the list's overlay scroller.
-        return AtomOverlay(props: OverlayProps(align: "trailing", offsetX: -16, revealOnHover: true)) {
+        return AtomOverlay(props: OverlayProps(align: "trailing", offsetX: -16, revealOnHover: target == nil)) {
             AtomButton(
                 common: AtomCommon(testID: id, help: "Add \(repository.name) alongside the selected repositories"),
                 action: { actions.select(repository.path) }
@@ -388,19 +418,19 @@ package struct RepositoryPickerView: PHView {
             AtomStack(props: StackProps(axis: "h", spacing: 2)) {
                 if model.canReplace {
                     AtomButton(
-                        props: ButtonProps(emphasis: 4),
+                        props: ButtonProps(emphasis: 4, selected: target == "replace"),
                         common: AtomCommon(testID: "\(id)-replace", label: "Replace with \(repository.name)", help: "Replace the selected repositories with \(repository.name)"),
                         action: { actions.replace(repository.path) }
                     ) {
-                        AtomIcon(props: IconProps(name: PHIcon.repeat.name, size: 11, weight: "semibold", color: "secondary"))
+                        AtomIcon(props: IconProps(name: PHIcon.repeat.name, size: 11, weight: "semibold", color: target == "replace" ? "accent" : "secondary"))
                     }
                 }
                 AtomButton(
-                    props: ButtonProps(emphasis: 4),
+                    props: ButtonProps(emphasis: 4, selected: target == "add"),
                     common: AtomCommon(testID: "\(id)-add", label: "Add \(repository.name)", help: "Add \(repository.name) alongside the selected repositories"),
                     action: { actions.select(repository.path) }
                 ) {
-                    AtomIcon(props: IconProps(name: PHIcon.plus.name, size: 11, weight: "semibold", color: "secondary"))
+                    AtomIcon(props: IconProps(name: PHIcon.plus.name, size: 11, weight: "semibold", color: target == "add" ? "accent" : "secondary"))
                 }
             }
         }

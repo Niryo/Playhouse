@@ -362,7 +362,7 @@ extension LinuxUIFixture {
         try attach("repository-picker-after-send")
     }
 
-    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it.
+    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise.
     func test_conversation_repository_picker_add_and_replace_buttons() throws {
         try launchApp(defaultParent: fixture.parent.path)
         let created = try runCLI(["task", "create", "--title", "Picker add and replace", "--prompt", "Fixture task description.", "--root", fixture.primary.path])["result"] as? [String: Any]
@@ -380,6 +380,30 @@ extension LinuxUIFixture {
         try search("primary")
         let primaryRow = try waitFor("conversation-repository-suggestion-primary", timeout: .seconds(10))
         try assert(try query("conversation-repository-suggestion-primary-add") == nil, "The row buttons show only while hovering it.")
+        // Before an arrow enters the list, Left and Right move the search's caret.
+        try hover(waitFor("conversation-repository-search"))
+        try keys("Left", "Left", "Left")
+        try type("X")
+        _ = try waitFor("conversation-repository-search", timeout: .seconds(5)) { $0.text == "primXary" }
+        try keys("Right", "BackSpace", "BackSpace")
+        try type("a")
+        _ = try waitFor("conversation-repository-search", timeout: .seconds(5)) { $0.text == "primary" }
+        _ = try waitFor("conversation-repository-suggestion-primary", timeout: .seconds(10))
+        try assert(try query("conversation-repository-suggestion-primary-add") == nil, "Editing the search leaves the row's buttons hidden.")
+        // Without attached repositories there is no Replace, so Right goes from the row to Add.
+        try keys("Down")
+        _ = try waitFor("conversation-repository-suggestion-primary-add", timeout: .seconds(5))
+        try assert(try query("conversation-repository-suggestion-primary-add")?.selected != true, "Down highlights the row itself.")
+        try keys("Right")
+        try waitUntil(timeout: .seconds(5), "Right should highlight Add when there is no Replace.") {
+            try query("conversation-repository-suggestion-primary-add")?.selected == true
+        }
+        try assert(try query("conversation-repository-suggestion-primary-replace") == nil, "Replace is offered only once the task has repositories.")
+        try attach("keyboard-without-repositories-highlights-add", elementID: "conversation-repository-picker")
+        try keys("Left")
+        try waitUntil(timeout: .seconds(5), "Left should step back to the row.") {
+            try query("conversation-repository-suggestion-primary-add")?.selected != true
+        }
         try hover(primaryRow)
         let primaryAdd = try waitFor("conversation-repository-suggestion-primary-add", timeout: .seconds(5))
         // The row's text stops 64 points (plus its 7-point padding) before its trailing edge, where the hover buttons sit.
@@ -441,15 +465,32 @@ extension LinuxUIFixture {
             _ = try waitFor("conversation-repository-badge-secondary-\(branch)", timeout: .seconds(10))
         }
         try assert(try query("conversation-repository-badge-secondary") == nil, "Each secondary worktree gets its own chip.")
-        // Replace removes every selected repository.
+        // From the keyboard: Down shows the row's buttons without the pointer, Right and Left step
+        // through Replace and Add, and Return on Replace removes every selected repository.
         try search("alternate")
         let alternateRow = try waitFor("conversation-repository-suggestion-alternate", timeout: .seconds(10))
-        try hover(alternateRow)
+        try hover(waitFor("conversation-repository-search"))
+        try assert(try query("conversation-repository-suggestion-alternate-replace") == nil, "The row buttons stay hidden until the keyboard or the pointer reaches the row.")
+        try keys("Down")
         let alternateReplace = try waitFor("conversation-repository-suggestion-alternate-replace", timeout: .seconds(5))
+        _ = try waitFor("conversation-repository-suggestion-alternate-add")
         try assert(alternateRow.right - alternateReplace.left <= 71, "Replace and plus should both sit in the space the row's text leaves clear: \(alternateRow.bounds) \(alternateReplace.bounds)")
-        try hover(alternateReplace)
-        try attach("hovering-replace-on-alternate")
-        try click(alternateReplace)
+        func keyboardSelection() throws -> [Bool] {
+            [try query("conversation-repository-suggestion-alternate-replace")?.selected ?? false,
+             try query("conversation-repository-suggestion-alternate-add")?.selected ?? false]
+        }
+        try assert(try keyboardSelection() == [false, false], "Down highlights the row itself.")
+        try attach("keyboard-row-shows-replace-and-add", elementID: "conversation-repository-picker")
+        for (key, expected, message) in [
+            ("Right", [true, false], "Right should highlight Replace."), ("Right", [false, true], "Right again should highlight Add."),
+            ("Left", [true, false], "Left should step back to Replace."), ("Left", [false, false], "Left from Replace should highlight the row."),
+            ("Right", [true, false], "Right should highlight Replace again."),
+        ] {
+            try keys(key)
+            try waitUntil(timeout: .seconds(5), message) { try keyboardSelection() == expected }
+        }
+        try attach("keyboard-highlights-replace", elementID: "conversation-repository-picker")
+        try keys("Return")
         _ = try waitFor("conversation-repository-badge-alternate", timeout: .seconds(10))
         // Replace removes the worktrees one by one; the last secondary one is briefly the plain chip.
         try waitUntil(timeout: .seconds(15), "Replace should leave only alternate attached") {
@@ -461,6 +502,61 @@ extension LinuxUIFixture {
                 && secondaryBranches.allSatisfy { (try? query("conversation-repository-badge-secondary-\($0)")) == nil }
         }
         try attach("replace-left-only-alternate")
+        // Clicking a hovered row's Replace removes every selected repository too.
+        try search("primary")
+        try hover(waitFor("conversation-repository-suggestion-primary", timeout: .seconds(10)))
+        let primaryReplace = try waitFor("conversation-repository-suggestion-primary-replace", timeout: .seconds(5))
+        try hover(primaryReplace)
+        try attach("hovering-replace-on-primary")
+        try click(primaryReplace)
+        try waitUntil(timeout: .seconds(15), "Replace should leave only primary attached") {
+            try attachedPaths() == [fixture.primary.path]
+        }
+        // Up and Down move the keyboard highlight between rows, each showing its buttons in turn.
+        try search("suggested-parent")
+        func suggestionRowIDs() throws -> [String] {
+            try queryAll("conversation-repository-suggestion-*")
+                .filter { element in !["-add", "-replace", "-parent"].contains { (element.id ?? "").hasSuffix($0) } }
+                .sorted { $0.top < $1.top }
+                .compactMap(\.id)
+        }
+        try waitUntil(timeout: .seconds(10), "The folder's path should match several repositories.") { try suggestionRowIDs().count >= 2 }
+        let rowIDs = Array(try suggestionRowIDs().prefix(2))
+        func showsButtons(_ id: String) throws -> Bool { try query("\(id)-replace") != nil && query("\(id)-add") != nil }
+        try hover(waitFor("conversation-repository-search"))
+        try keys("Down")
+        try waitUntil(timeout: .seconds(5), "Down should show the next row's buttons and hide the first row's.") {
+            try showsButtons(rowIDs[1]) && query("\(rowIDs[0])-add") == nil
+        }
+        try keys("Up")
+        try waitUntil(timeout: .seconds(5), "Up should move the buttons back to the first row.") {
+            try showsButtons(rowIDs[0]) && query("\(rowIDs[1])-add") == nil
+        }
+        // Up highlights the row again rather than a button, and Return on a highlighted Add
+        // attaches the repository alongside the selected ones.
+        try replaceText(in: waitFor("conversation-repository-search"), with: "changes")
+        _ = try waitFor("conversation-repository-suggestion-changes", timeout: .seconds(10))
+        try hover(waitFor("conversation-repository-search"))
+        func changesSelection() throws -> [Bool] {
+            [try query("conversation-repository-suggestion-changes-replace")?.selected ?? false,
+             try query("conversation-repository-suggestion-changes-add")?.selected ?? false]
+        }
+        try keys("Down")
+        _ = try waitFor("conversation-repository-suggestion-changes-add", timeout: .seconds(5))
+        try keys("Right")
+        try waitUntil(timeout: .seconds(5), "Right should highlight Replace.") { try changesSelection() == [true, false] }
+        try keys("Up")
+        try waitUntil(timeout: .seconds(5), "Up should highlight the row itself and keep its buttons.") {
+            try changesSelection() == [false, false] && query("conversation-repository-suggestion-changes-add") != nil
+        }
+        try keys("Right")
+        try keys("Right")
+        try waitUntil(timeout: .seconds(5), "Right twice should highlight Add.") { try changesSelection() == [false, true] }
+        try keys("Return")
+        _ = try waitFor("conversation-repository-badge-changes", timeout: .seconds(10))
+        try waitUntil(timeout: .seconds(15), "Return on Add should attach changes alongside primary") {
+            Set(try attachedPaths()) == Set([fixture.primary.path, fixture.changes.path])
+        }
     }
 
     // case-contract: test_task_repository_settings_validate_persist_and_lock_after_start | Pending repository branch, merge-from, and merge-to settings wait for an active conversation turn, then persist across fresh CLI/XPC reads; a field saved while the repository's default branch-from and merge target are still being worked out waits for them and saves the typed value alongside the resolved defaults; invalid settings leave prior values intact, and settings are locked after worktree creation. Each setting is edited in place: the pencil beside a value opens an inline field with a checkmark that saves only that field and keeps the editor open on the saved value, and clicking outside the field or pressing Escape dismisses the edit without saving. The settings popover is wider than before with a larger title, and the repository chip's remove button is a larger target.
