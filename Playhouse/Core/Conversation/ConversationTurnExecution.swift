@@ -206,6 +206,7 @@ extension ConversationManager {
         let workspace: ConversationWorkspaceContext
         let titleGeneration: Task<Void, Never>?
         var repositoryRoot: URL? = nil
+        var turnRepositories: [RepositoryWorktreeRecord] = []
         var resolvedWorktreeTitle: String? = ["Untitled task", "Generating title…"].contains(task.title)
             ? nil
             : task.title
@@ -268,12 +269,22 @@ extension ConversationManager {
                     resolvedTitle: resolvedWorktreeTitle ?? titleText
                 )
             }
+            // A repository can be attached without waiting for a running turn (the header's
+            // picker does), so one can land while this turn launches. Read the turn's repositories
+            // here, with no await since preparing them, and launch from that: a repository still
+            // pending stays out of this turn's roots, bridges and instructions, and the next turn
+            // prepares its worktree.
+            turnRepositories = task.repositoryWorktrees.filter { !$0.isPending }
+            let pendingSources = Set(task.repositoryWorktrees.filter(\.isPending).map(\.repositoryPath))
+                .subtracting(turnRepositories.map(\.worktreePath))
+            let roots = Self.launchRoots(task)
+                .filter { !pendingSources.contains($0) }
+                .map { URL(fileURLWithPath: $0, isDirectory: true) }
+            workspace = try launchWorkspace(for: task, roots: roots, message: normalizedText, excludedRoots: pendingSources)
             try ConversationTurnLaunch.checkStop(taskID)
             if touchesComposer, !normalizedText.isEmpty {
                 _ = try await tasks.savePrompt(taskID, prompt: typedText, status: .inProgress, submitted: true)
             }
-            let roots = Self.launchRoots(task).map { URL(fileURLWithPath: $0, isDirectory: true) }
-            workspace = try launchWorkspace(for: task, roots: roots, message: normalizedText)
             _ = try await tasks.clearProgressReport(taskID)
             try ConversationTurnLaunch.checkStop(taskID)
             if shouldGenerateTitle && !resolveTitleBeforeWorktree {
@@ -537,7 +548,7 @@ extension ConversationManager {
                     phase = "context-compaction"
                     let compactionInstructions = TaskThreadDeveloperInstructions.make(
                         taskID: taskID,
-                        repositories: task.repositoryWorktrees,
+                        repositories: turnRepositories,
                         contextFolders: task.contextFolderPaths,
                         repositoryRootPath: repositoryRoot?.path,
                         isStandaloneChat: task.isStandaloneChat,
@@ -631,7 +642,7 @@ extension ConversationManager {
             let sendsClaudeGoalCommand = provider == .claude && ClaudeGoal.isCommand(normalizedText)
             let turnInstructions = TaskThreadDeveloperInstructions.make(
                 taskID: taskID,
-                repositories: task.repositoryWorktrees,
+                repositories: turnRepositories,
                 contextFolders: task.contextFolderPaths,
                 repositoryRootPath: repositoryRoot?.path,
                 isStandaloneChat: task.isStandaloneChat,

@@ -415,7 +415,13 @@ extension TaskConversationView {
                     repositoriesToAdd.append(path)
                 }
                 if !repositoriesToAdd.isEmpty {
-                    _ = try await manager.addRepositories(task.id, repositoryPaths: repositoriesToAdd)
+                    // Saved as pending at once, so the chip shows while a turn runs; the
+                    // worktree is created when the next turn starts.
+                    _ = try await manager.addRepositories(
+                        task.id,
+                        repositoryPaths: repositoriesToAdd,
+                        duringActiveConversation: true
+                    )
                 }
                 let availablePaths = selectedPaths.filter { path in
                     FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).appendingPathComponent(".git").path)
