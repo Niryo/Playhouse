@@ -45,7 +45,7 @@ The GTK UI suite runs locally only; the `Linux core` CI workflow does not run it
 
 ## The SwiftCrossUI fork
 
-PlayhouseUI pins `https://github.com/Niryo/swift-cross-ui` (branch `playhouse-port`) in `Playhouse/Package.swift` and `scripts/linux/Package.resolved`. Change the fork only when the fix belongs in SwiftCrossUI. Run the pull, edit, commit, push and pin bump under `scripts/linux/dev/fork-lock.sh`, so parallel tasks bump the pin one at a time.
+PlayhouseUI pins `https://github.com/Niryo/swift-cross-ui` (branch `playhouse-port`) in `Playhouse/Package.swift` and `scripts/linux/Package.resolved`. Change the fork only when the fix belongs in SwiftCrossUI. Run the pull, edit, commit, push and pin bump under `scripts/linux/dev/fork-lock.sh`, so parallel tasks bump the pin one at a time. You don't need to ask before committing, pushing or merging to the fork's `playhouse-port` branch (see "Git write operations" in `AGENTS.md`). Start from the latest `origin/playhouse-port`; if it has commits master doesn't pin yet, your pin bump brings them in, so run the Linux cases they could affect too.
 
 ## Product code you are likely to touch
 
