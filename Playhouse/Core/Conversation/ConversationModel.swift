@@ -117,6 +117,8 @@ package enum PlayhouseSentMessage {
     /// conversations from then still show them as automatic messages.
     package static let pullRequestConflicts = "The PR has conflicts. Fix them, commit, and push."
     package static let pullRequestConflictsRetry = "The PR still has conflicts or your latest commit has not reached GitHub. Resolve the remaining conflicts, commit, and push. Verify the PR's merge status before finishing."
+    /// Sent when the provider's usage limit that stopped the task's last turn has reset.
+    package static let usageLimitContinue = "Playhouse: the usage limit has reset. Continue the task from where you stopped."
 
     package static func matches(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,6 +127,7 @@ package enum PlayhouseSentMessage {
             || trimmed.hasPrefix(pullRequestAutopilotMarker)
             || trimmed == pullRequestConflicts
             || trimmed == pullRequestConflictsRetry
+            || trimmed == usageLimitContinue
     }
 
     /// The text shown in the automatic message: a nudge's or notice's marker line only identifies it.

@@ -91,7 +91,7 @@ extension CodexAppServerClient {
             if latest["status"] as? String != "completed" {
                 if latest["status"] as? String == "interrupted" { interruptedThreadIDs.insert(threadID) }
                 await backfillFinishedTurn(threadID: threadID, turnID: turnID, callbacks: callbacks)
-                throw ClientError.turnFailed(Self.turnFailureDescription(latest))
+                throw Self.turnFailure(latest)
             }
             await backfillFinishedTurn(threadID: threadID, turnID: turnID, callbacks: callbacks)
         }

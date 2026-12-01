@@ -41,6 +41,7 @@
     "test_claude_stopping_outcome_decides_over_background_work",
     "test_claude_turn_progress_reaches_other_windows_mid_turn",
     "test_claude_turn_reattaches_after_daemon_restart",
+    "test_claude_usage_limit_auto_continues",
     "test_cli_help_lists_commands_by_group_and_audience",
     "test_codex_agent_image_published_during_active_turn",
     "test_codex_async_question_queued_answer_retries",
@@ -72,6 +73,7 @@
     "test_codex_stop_rejection_restores_active_task",
     "test_codex_turn_progress_reaches_other_windows_mid_turn",
     "test_codex_turn_reattaches_after_daemon_restart",
+    "test_codex_usage_limit_auto_continues",
     "test_codex_window_and_cli_share_one_app_server",
     "test_composer_draft_autosaves_during_active_turn",
     "test_conversation_adds_ordered_text_annotations",
@@ -139,6 +141,7 @@
     "test_opencode_token_map_reads_session_messages",
     "test_opencode_turn_runs_tools_and_resumes_session",
     "test_opencode_turn_survives_daemon_restart",
+    "test_opencode_usage_limit_auto_continues",
     "test_optimized_context_steer_and_queued_follow_ups",
     "test_parallel_chat_bubble_close_refused_while_generating",
     "test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder",
@@ -292,6 +295,7 @@
     "test_transcript_rows_stay_with_older_messages",
     "test_turn_events_stream_to_a_watcher_that_did_not_send",
     "test_untracked_agent_process_is_stopped_on_startup",
+    "test_usage_limit_continue_skips_unblocked_task",
     "test_waiting_and_blocked_tasks_move_directly_to_review_and_done",
     "test_waiting_response_task_moves_to_review_manually"
   ],
@@ -299,7 +303,9 @@
     "test_agents_info_shows_provider_usage_and_accounts",
     "test_agents_info_usage_recovers_when_account_reads_fail",
     "test_auto_branch_gets_suffix_when_name_is_taken",
+    "test_claude_usage_limit_auto_continues",
     "test_cli_help_lists_commands_by_group_and_audience",
+    "test_codex_usage_limit_auto_continues",
     "test_conversation_transcript_reopens_from_local_store",
     "test_done_task_accepts_follow_up_conversation",
     "test_done_task_follow_up_reopen_failure_keeps_task_done",
@@ -308,6 +314,7 @@
     "test_legacy_swiftdata_store_is_left_untouched",
     "test_new_task_failure_diagnostics",
     "test_new_task_has_empty_conversation_history",
+    "test_opencode_usage_limit_auto_continues",
     "test_persistence_read_failure_records_detailed_error",
     "test_persistence_store_open_failure_records_detailed_error",
     "test_plugin_main_sidebar_schedules_context_and_new_task",
@@ -346,7 +353,8 @@
     "test_task_title_is_selectable_and_matches_persisted_title",
     "test_task_worktree_preparation_serializes_auto_branch_claims",
     "test_test_bundle_rejects_unisolated_data_directory",
-    "test_turn_events_stream_to_a_watcher_that_did_not_send"
+    "test_turn_events_stream_to_a_watcher_that_did_not_send",
+    "test_usage_limit_continue_skips_unblocked_task"
   ],
   "installed": [
     "test_update_rejects_tampered_release"
