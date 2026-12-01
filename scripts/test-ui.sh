@@ -73,7 +73,7 @@ if [[ "$(cat "${fixture_root}/.playhouse-bridge-fixture" 2>/dev/null || true)" !
   printf 'Refusing to prepare UI Codex fixtures without the owned fixture root marker.\n' >&2
   exit 1
 fi
-"${repository_root}/scripts/install-ui-provider-fixtures.sh" "${fixture_root}"
+bash "${repository_root}/scripts/install-ui-provider-fixtures.sh" "${fixture_root}"
 python3 "${repository_root}/scripts/check-test-parity.py"
 python3 "${repository_root}/scripts/check-polling-loops.py"
 

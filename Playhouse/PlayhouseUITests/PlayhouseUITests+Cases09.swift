@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
+    // case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation, centered over the composer, prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
     func test_new_task_has_empty_conversation_history() throws {
         launchApp(defaultParent: fixture.parent.path)
         openNewTaskConversation()
@@ -41,6 +41,9 @@ extension PlayhouseUITests {
         XCTAssertEqual(accessibleLabelOrValue(of: addRepositoryCaption), "Add repositories to the task's context")
         XCTAssertGreaterThanOrEqual(addRepositoryCaption.frame.minY, plusFrame.maxY, "The explanation should sit below the +, not beside it.")
         XCTAssertLessThan(abs(addRepositoryCaption.frame.midX - plusFrame.midX), 2, "The explanation should be centered under the +.")
+        let composerMidX = composer.frame.midX
+        XCTAssertLessThan(abs(repositoryTitle().frame.midX - composerMidX), 4, "The empty state's title should be centered over the composer, not pushed to the transcript's leading edge.")
+        XCTAssertLessThan(abs(plusFrame.midX - composerMidX), 4, "The empty state's + should be centered over the composer.")
         attachScreenshot(named: "Empty task shows the add-repository plus")
         attachElementScreenshot(element("empty-conversation"), named: "Add-repository plus and explanation close-up")
         addRepositoryPrompt.click()
