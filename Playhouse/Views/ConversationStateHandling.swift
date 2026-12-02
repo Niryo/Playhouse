@@ -1245,6 +1245,6 @@ extension TaskConversationView {
     package func startImplementingPlan() {
         isEnteringGoal = false
         setConversationMode(.code)
-        sendMessage(overrideText: "Start implementing the plan.")
+        sendMessage(startsImplementation: true)
     }
 }

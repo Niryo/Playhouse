@@ -15,7 +15,7 @@
     "goal": { "on": false, "help": "Set a goal to keep pursuing" },
     "startImplementing": {
       "disabled": false,
-      "help": "Switch to Code mode and start implementing this plan",
+      "help": "Switch to Code mode and start implementing this plan, with any text you typed as instructions",
       "value": "Available",
       "reasonColor": "secondary",
       "reasonDisabled": false

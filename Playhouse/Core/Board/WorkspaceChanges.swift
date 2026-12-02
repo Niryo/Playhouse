@@ -247,6 +247,14 @@ package enum PlanImplementationHandoff {
     package static func unavailableReason(workspaceRootPaths: [String]) -> String? {
         workspaceRootPaths.isEmpty ? "Add a repository to this task to start implementing." : nil
     }
+
+    /// The message Start Implementing sends. Whatever the user typed in the composer goes with
+    /// it as further instructions for the implementation, such as which step to skip.
+    package static func prompt(instructions: String) -> String {
+        let instructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let handoff = "Start implementing the plan."
+        return instructions.isEmpty ? handoff : "\(handoff)\n\n\(instructions)"
+    }
 }
 
 /// How a task's terminal panel starts its shells. `environment` holds only the variables

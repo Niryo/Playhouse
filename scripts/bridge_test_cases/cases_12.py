@@ -847,3 +847,38 @@ class BridgeTestCases12:
         self.assertNotEqual(os.path.realpath(worktree["worktreePath"]), os.path.realpath(repository))
         self.assertEqual([os.path.realpath(root) for root in handed_off["workspaceRoots"]], [os.path.realpath(worktree["worktreePath"])],
                          "The implementation turn runs in the task's created worktree as its only root.")
+    # case-contract: test_start_implementing_sends_composer_draft | With a plan in a task that has a working folder, a draft typed in the composer goes with Start Implementing: the click switches to Code mode and starts an implementation turn whose message is "Start implementing the plan." followed by a blank line and the draft, the draft leaves the composer, and the transcript shows the sent draft. CLI/XPC history keeps that exact message after the plan turn, and the provider's turn log records it in a Code-mode turn after the Plan-mode turn. Playhouse composes the handoff before the shared send that both providers take, so one representative provider (Codex) covers the case.
+    def test_start_implementing_sends_composer_draft(self):
+        task_id = self.create_task(title="Plan handoff with draft")["id"]
+        fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
+        executable = self.data_directory / "codex-fixture-plan-handoff-markdown"
+        copy_file(fixture, executable)
+        executable.chmod(0o755)
+        (self.data_directory / ".playhouse-codex-fixture-owner").write_text(
+            "Playhouse test owns this Codex protocol fixture (v1).\n", encoding="utf-8"
+        )
+        env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
+        planned, _ = self.call_cli(
+            "conversation", "send", task_id, "--message", "Plan the task.", "--mode", "plan",
+            extra_environment=env,
+        )
+        self.assert_success(planned)
+        # Start Implementing sends its handoff with the composer's draft as further instructions,
+        # a blank line apart, in Code mode.
+        handoff = "Start implementing the plan.\n\nSkip the persistence step for now."
+        implementation, _ = self.call_cli(
+            "conversation", "send", task_id, "--message", handoff, "--mode", "default",
+            extra_environment=env,
+        )
+        self.assertEqual(self.assert_success(implementation)["messages"][-2]["text"], handoff)
+        history, _ = self.call_cli("conversation", "history", task_id, extra_environment=env)
+        nudge_prefix = "Playhouse internal outcome nudge:"
+        prompts = [message["text"] for message in self.assert_success(history)["messages"]
+                   if message["role"] == "user" and not message["text"].startswith(nudge_prefix)]
+        self.assertEqual(prompts[-1], handoff, "A fresh history read keeps the handoff and its instructions as one message.")
+        fixture_history = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))
+        turns = [turn for turn in fixture_history["turns"]
+                 if "playhouse internal outcome nudge:" not in (turn["userMessage"] or "").lower()]
+        self.assertEqual([turn["conversationMode"] for turn in turns], ["plan", "default"],
+                         "The handoff runs in Code mode after the plan turn.")
+        self.assertIn(handoff, turns[-1]["userMessage"], "The provider receives the draft with the handoff.")

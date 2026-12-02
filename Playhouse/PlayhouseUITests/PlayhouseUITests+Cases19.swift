@@ -527,6 +527,64 @@ extension PlayhouseUITests {
             return (record["workspaceRoots"] as? [String] ?? []).map(resolved) == [resolved(path)]
         }, timeout: 20), "The implementation turn runs in the task's created worktree: \(String(describing: lastRecord?["repositoryWorktrees"])) roots \(String(describing: lastRecord?["workspaceRoots"]))")
     }
+    // case-contract: test_start_implementing_sends_composer_draft | With a plan in a task that has a working folder, a draft typed in the composer goes with Start Implementing: the click switches to Code mode and starts an implementation turn whose message is "Start implementing the plan." followed by a blank line and the draft, the draft leaves the composer, and the transcript shows the sent draft. CLI/XPC history keeps that exact message after the plan turn, and the provider's turn log records it in a Code-mode turn after the Plan-mode turn. Playhouse composes the handoff before the shared send that both providers take, so one representative provider (Codex) covers the case.
+    func test_start_implementing_sends_composer_draft() throws {
+        let executable = dataDirectory.appendingPathComponent("codex-fixture-plan-handoff-markdown")
+        try copyFixtureFile(at: WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui"), to: executable)
+        codexFixtureExecutable = executable.path
+        try Data("Playhouse test owns this Codex protocol fixture (v1).\n".utf8)
+            .write(to: dataDirectory.appendingPathComponent(".playhouse-codex-fixture-owner"))
+        launchApp(defaultParent: fixture.parent.path)
+        try createTaskFixture(title: "Plan handoff with draft", roots: [fixture.primary.path])
+        let taskID = try taskID(named: "Plan handoff with draft")
+        func turns() -> [[String: Any]] {
+            let data = try? Data(contentsOf: URL(fileURLWithPath: executable.path + ".history"))
+            let history = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            return (history?["turns"] as? [[String: Any]] ?? [])
+                .filter { !(($0["userMessage"] as? String) ?? "").lowercased().contains("playhouse internal outcome nudge:") }
+        }
+        func conversationMessages() -> [[String: Any]] {
+            (try? self.runCLI(["conversation", "history", taskID])["result"] as? [String: Any])?["messages"] as? [[String: Any]] ?? []
+        }
+        openTask(named: "Plan handoff with draft")
+
+        setPlanMode(true)
+        let composer = element("message-composer")
+        composer.click()
+        composer.typeText("Plan the task.")
+        element("send-message-button").click()
+        let startImplementing = element("start-implementing-button")
+        XCTAssertTrue(waitUntil({ startImplementing.exists && startImplementing.isEnabled }, timeout: 30), "The finished plan offers Start Implementing.")
+        XCTAssertTrue(waitUntil({
+            conversationMessages().contains { $0["role"] as? String == "assistant" && $0["phase"] as? String == "final_answer" }
+        }, timeout: 30), "The plan turn completes.")
+        XCTAssertEqual(turns().compactMap { $0["conversationMode"] as? String }, ["plan"], "The plan turn ran in Plan mode.")
+
+        let instructions = "Skip the persistence step for now."
+        let handoff = "Start implementing the plan.\n\n\(instructions)"
+        replaceComposerText(with: instructions)
+        XCTAssertTrue(waitUntil({ composer.value as? String == instructions }, timeout: 5), "The draft is in the composer before the handoff.")
+        XCTAssertTrue(isModeOn("conversation-plan-button"), "Plan mode is still on before the handoff.")
+        attachScreenshot(named: "Draft typed before Start Implementing")
+        attachScreenshot(named: "Draft beside Start Implementing", around: [composer, startImplementing])
+
+        startImplementing.click()
+        XCTAssertTrue(waitUntil({ !self.isModeOn("conversation-plan-button") }, timeout: 5), "Starting implementation switches the composer to Code mode (Plan off).")
+        XCTAssertTrue(waitUntil({ (composer.value as? String ?? "").isEmpty }, timeout: 5), "The draft leaves the composer with the handoff.")
+        XCTAssertTrue(waitUntil({
+            // The fixture reuses one user item ID per thread, so the handoff's user item replaces
+            // the plan's in history; the fixture's own turn log below records their order.
+            let history = conversationMessages()
+            let handoffIndex = history.firstIndex { $0["role"] as? String == "user" && $0["text"] as? String == handoff }
+            let finalIndex = history.lastIndex { $0["role"] as? String == "assistant" && $0["phase"] as? String == "final_answer" }
+            return handoffIndex != nil && finalIndex != nil && finalIndex! > handoffIndex!
+        }, timeout: 30), "The handoff and the draft go out as one message that starts an implementation turn: \(conversationMessages())")
+        XCTAssertTrue(waitUntil({ turns().compactMap { $0["conversationMode"] as? String } == ["plan", "default"] }, timeout: 30),
+                      "The handoff turn runs in Code mode after the plan turn.")
+        XCTAssertTrue((turns().last?["userMessage"] as? String ?? "").contains(handoff), "The provider receives the draft with the handoff.")
+        XCTAssertTrue(waitUntil({ self.transcriptContains(instructions) }, timeout: 10), "The transcript shows the draft in the sent message.")
+        attachScreenshot(named: "Start Implementing sent the draft in Code mode")
+    }
     // case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime.
     func test_thread_goal_lifecycle_persists_through_cli_xpc() throws {
         if isLiveCodexIntegration {
