@@ -64,5 +64,35 @@ extension SwiftCrossUI.View {
     package func phTextFieldKeys(onArrow: ((String) -> Void)?, horizontalArrows: Bool = false, onEscape: (() -> Void)?) -> some SwiftCrossUI.View {
         PHTextFieldKeysView(content: self, onArrow: onArrow, horizontalArrows: horizontalArrows, onEscape: onEscape)
     }
+
+    /// As macOS's `.textFieldStyle(.plain)`: the entry draws no border, bezel or background, so
+    /// it is only as tall as its text. The class goes on when the entry is made, before its first
+    /// measurement, and follows `plain` on every update.
+    package func phPlainTextField(_ plain: Bool) -> some SwiftCrossUI.View {
+        inspect([.onCreate, .afterUpdate]) { widget in
+            PHPlainTextFieldStyle.install()
+            if plain { gtk_widget_add_css_class(widget.widgetPointer, PHPlainTextFieldStyle.cssClass) }
+            else { gtk_widget_remove_css_class(widget.widgetPointer, PHPlainTextFieldStyle.cssClass) }
+        }
+    }
+}
+
+@MainActor
+private enum PHPlainTextFieldStyle {
+    static let cssClass = "playhouse-plain"
+    /// Above the application priority of the per-widget rules SwiftCrossUI gives every control,
+    /// which set an entry's background: GTK takes a property from the highest-priority provider
+    /// with a matching rule, whatever the selectors' specificity.
+    private static var provider: Gtk.CSSProvider?
+
+    static func install() {
+        guard provider == nil else { return }
+        let provider = Gtk.CSSProvider(priority: UInt32(GTK_STYLE_PROVIDER_PRIORITY_USER))
+        provider.loadCss(from: """
+            entry.\(cssClass) { border: none; box-shadow: none; outline: none; background: none; \
+            min-height: 0; padding: 0; }
+            """)
+        self.provider = provider
+    }
 }
 #endif

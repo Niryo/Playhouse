@@ -158,11 +158,13 @@ package struct AtomTextField: PHView {
         #if os(Linux)
         if props.secure == true {
             PHSecureField(props.placeholder ?? "", text: binding)
+                .phPlainTextField(props.style == "plain")
                 .phAccessibility(common)
         } else if props.multiline == true {
             PHGtkMultilineInput(text: binding, common: common, lineLimit: props.lineLimit)
         } else {
             PHTextField(props.placeholder ?? "", text: binding)
+                .phPlainTextField(props.style == "plain")
                 .phAccessibility(common)
         }
         #else

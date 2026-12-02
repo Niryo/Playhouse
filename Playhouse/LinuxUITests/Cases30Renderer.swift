@@ -176,6 +176,7 @@ extension LinuxUIFixture {
         _ = try waitFor("text-field-key") { self.pluginText($0) == "Key: return" }
         try assert(r30FieldText(try waitFor("text-field-demo")) == "release", "The handled keys leave the text alone.")
         try attach("TextField atom after typing")
+        try attach("Plain TextField atom inside its rounded Stack", elementID: "text-field-plain-box")
         try click(waitFor("text-field-clear"))
         _ = try waitFor("text-field-value") { self.pluginText($0) == "Text: " }
         _ = try waitFor("text-field-demo") { self.r30FieldText($0) == "" }
