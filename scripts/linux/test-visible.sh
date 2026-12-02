@@ -132,8 +132,32 @@ for case in "${selected[@]}"; do
     printf 'Linux UI FAILED (exit %s): %s\n' "$status" "$case"
     failed+=("$case")
   fi
-  # A case that fails mid-turn can leave its daemon or provider fixture writing into the case's
-  # data, so stop the processes that still carry this case's data directory before removing it,
+  # The case's daemon shuts down on its own once the case ends and can still be writing into
+  # the case's folder for a moment. The shared Codex app-server (listening in codex-runs, with
+  # its children) outlives its daemon by design, so a later daemon can reuse it; the case stops
+  # it. Anything else still running there after the grace period leaked, and fails the case.
+  for attempt in $(seq 1 100); do
+    pgrep -u ubuntu -f "$case_root" >/dev/null || break
+    sleep 0.1
+  done
+  shared=()
+  for server in $(pgrep -u ubuntu -f "app-server .*$case_root/data/codex-runs/" || true); do
+    shared+=("$server" $(pgrep -P "$server" || true))
+  done
+  leaked=""
+  for process in $(pgrep -u ubuntu -f "$case_root" || true); do
+    [[ " ${shared[*]-} " == *" $process "* ]] || leaked+="$(ps -o pid=,args= -p "$process" || true)"$'\n'
+  done
+  pkill -KILL -u ubuntu -f "$case_root" || true
+  if [[ -n "$leaked" ]]; then
+    printf 'Linux UI FAILED (leaked processes): %s\n%s' "$case" "$leaked"
+    if (( status == 0 )); then
+      passed=$((passed - 1))
+      failed+=("$case")
+    fi
+  fi
+  # Also stop what carries this case's data directory without naming its folder on the command
+  # line (a case that fails mid-turn can leave its daemon or provider fixture writing there),
   # or the removal would end the suite early. Cases running beside it keep their own. The scan
   # runs as the case user: without CAP_SYS_PTRACE, root can't read another user's environment.
   setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash -c '
@@ -145,7 +169,10 @@ for case in "${selected[@]}"; do
         kill -KILL "${pid%/environ}" 2>/dev/null || true
       fi
     done' _ "$PLAYHOUSE_DATA_DIRECTORY" "$case" || true
-  for _ in 1 2 3 4 5; do rm -rf "$case_root" 2>/dev/null && break; sleep 1; done
+  for attempt in 1 2 3 4 5; do
+    rm -rf "$case_root" 2>/dev/null && break
+    sleep 1
+  done
   rm -rf "$case_root"
 done
 printf 'Linux UI suite: total=%s, passed=%s, failed=%s, skipped=0\n' "${#selected[@]}" "$passed" "${#failed[@]}"

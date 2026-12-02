@@ -972,6 +972,12 @@ def main():
                 delay = Path(str(sys.argv[0]) + ".mcp-status-delay")
                 if delay.exists():
                     time.sleep(float(delay.read_text(encoding="utf-8").strip() or "0"))
+                # While `<executable>.mcp-status-hold` exists the answer waits (up to a minute),
+                # so a test can see the checking state however long opening the page takes.
+                hold = Path(str(sys.argv[0]) + ".mcp-status-hold")
+                held_until = time.monotonic() + 60
+                while hold.exists() and time.monotonic() < held_until:
+                    time.sleep(0.1)
                 seeded = Path(str(sys.argv[0]) + ".mcp-status")
                 servers = json.loads(seeded.read_text(encoding="utf-8")) if seeded.exists() else []
                 # A sign-in finishes when a test writes the server's name to

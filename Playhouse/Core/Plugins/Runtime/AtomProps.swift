@@ -1065,7 +1065,9 @@ package struct ToggleProps: AtomProps {
 /// edit calls `onChange` with the new text. `placeholder` shows while it is
 /// empty, and `autoFocus` gives it the keyboard focus when it appears. With
 /// a handler, Return calls `onSubmit` and the Up and Down arrows call
-/// `onArrow` with "up" or "down" instead of moving the caret. `style`
+/// `onArrow` with "up" or "down" instead of moving the caret; with
+/// `horizontalArrows` too, Left and Right call it with "left" or "right"
+/// (a list whose rows have buttons to step through). `style`
 /// `plain` drops the rounded border, for a field inside a decorated `Stack`
 /// (the Done archive's search); `rounded` is the default.
 ///
@@ -1085,13 +1087,14 @@ package struct TextFieldProps: AtomProps {
     package var size: Double?
     package var design: String?
     package var focusRequest: Int?
+    package var horizontalArrows: Bool?
 
     package var controlSize: String? = nil
     package var lineLimit: Int? = nil
 
-    package enum CodingKeys: String, CodingKey, CaseIterable { case text, placeholder, autoFocus, style, secure, multiline, size, design, focusRequest }
+    package enum CodingKeys: String, CodingKey, CaseIterable { case text, placeholder, autoFocus, style, secure, multiline, size, design, focusRequest, horizontalArrows }
 
-    package init(text: String, placeholder: String? = nil, autoFocus: Bool? = nil, style: String? = nil, secure: Bool? = nil, multiline: Bool? = nil, size: Double? = nil, design: String? = nil, focusRequest: Int? = nil, controlSize: String? = nil, lineLimit: Int? = nil) {
+    package init(text: String, placeholder: String? = nil, autoFocus: Bool? = nil, style: String? = nil, secure: Bool? = nil, multiline: Bool? = nil, size: Double? = nil, design: String? = nil, focusRequest: Int? = nil, horizontalArrows: Bool? = nil, controlSize: String? = nil, lineLimit: Int? = nil) {
         self.controlSize = controlSize
         self.lineLimit = lineLimit
         self.text = text
@@ -1103,6 +1106,7 @@ package struct TextFieldProps: AtomProps {
         self.size = size
         self.design = design
         self.focusRequest = focusRequest
+        self.horizontalArrows = horizontalArrows
     }
 }
 

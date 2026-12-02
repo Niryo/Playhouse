@@ -17,7 +17,7 @@ package struct AtomScroll<Content: PHView>: PHView {
     }
 
     package var body: some PHView {
-        PHGtkScroll(axis: props.axis, onEndReached: onEndReached) {
+        PHGtkScroll(axis: props.axis, onEndReached: onEndReached, scrollTo: props.scrollTo, scrollRequest: props.scrollRequest) {
             if props.directContent == true {
                 content()
             } else {

@@ -192,12 +192,16 @@ struct PHOffsetView<Content: View>: View {
     /// Whether (x, y) is where the content's center goes (SwiftUI's `position`) rather than how
     /// far its top leading corner moves.
     var centered = false
+    /// Whether the content may draw and take the pointer outside its parent's bounds, as a
+    /// positioned view or an overlay hanging off its base does in SwiftUI.
+    var escapes = false
 
-    init(body: Content, x: Double, y: Double, centered: Bool = false) {
+    init(body: Content, x: Double, y: Double, centered: Bool = false, escapes: Bool = false) {
         self.body = TupleView1(body)
         self.x = x
         self.y = y
         self.centered = centered
+        self.escapes = escapes || centered
     }
 
     func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
@@ -205,7 +209,7 @@ struct PHOffsetView<Content: View>: View {
         if let child = children.widgets(for: backend).first as? Gtk.Widget {
             playhouse_offset_box_set(box.widgetPointer, child.widgetPointer, 0, 0)
         }
-        playhouse_offset_box_set_escapes(box.widgetPointer, centered ? 1 : 0)
+        playhouse_offset_box_set_escapes(box.widgetPointer, escapes ? 1 : 0)
         return box as! Backend.Widget
     }
 

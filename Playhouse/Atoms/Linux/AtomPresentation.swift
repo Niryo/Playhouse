@@ -32,11 +32,19 @@ package struct AtomOverlay<Base: PHView, Over: PHView>: PHView {
     @PHViewBuilder
     private var layer: some PHView {
         if isHovering || props.revealOnHover != true {
-            overlay().phOffset(x: props.offsetX ?? 0, y: props.offsetY ?? 0)
+            // SwiftUI never clips an overlay to its base: a menu hanging above a zero-height
+            // anchor (the composer's mention menu) draws and takes clicks outside it. Only a layer
+            // that can leave its base escapes, so covers and backgrounds keep their container's clip.
+            overlay().phOffset(x: props.offsetX ?? 0, y: props.offsetY ?? 0, escapes: canLeaveBase)
         }
     }
 
     private var alignment: PHAlignment { PHAlignment(atomName: props.align) ?? .center }
+
+    /// Whether the layer is moved or pinned to an edge, so it can lie outside its base.
+    private var canLeaveBase: Bool {
+        props.behind != true && ((props.offsetX ?? 0) != 0 || (props.offsetY ?? 0) != 0 || alignment != .center)
+    }
 
     package init(props: OverlayProps = OverlayProps(), common: AtomCommon = AtomCommon(), @PHViewBuilder base: @escaping () -> Base, @PHViewBuilder overlay: @escaping () -> Over) {
         self.props = props

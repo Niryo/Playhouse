@@ -733,7 +733,7 @@ class BridgeTestCases07:
         self.assert_failure(invalid, "operation_failed")
         fresh, _ = self.call_cli("task", "get", task_id)
         self.assertEqual(self.assert_success(fresh)["repositoryWorktrees"], replaced["repositoryWorktrees"])
-    # case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it.
+    # case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise.
     def test_conversation_repository_picker_add_and_replace_buttons(self):
         # The catalog exercises the same Overlay atom used by the native picker.
         # Pointer tracking itself is presentation state, checked by the paired UI case.
@@ -749,6 +749,62 @@ class BridgeTestCases07:
             button = self.plugin_node(row, f"conversation-repository-recent-mre-{action}")
             self.assertIsNotNone(button)
             self.assertEqual(button["props"].get("emphasis"), 4, f"The {action} button should show the hover highlight.")
+        self.assertFalse(self.plugin_node(tree, "conversation-repository-search")["props"].get("horizontalArrows"), "Left and Right move the caret before an arrow enters the list.")
+
+        # The keyboard: Down highlights a row and reveals its buttons, Right steps to Replace
+        # then Add, Left steps back, and Return replaces while Replace is highlighted.
+        def picker(*events):
+            arguments = ["plugin", "render", "--page", "RepositoryChips"]
+            for event in events:
+                arguments += ["--event", f"conversation-repository-search:{event}"]
+            rendered_tree = self.assert_success(self.call_cli(*arguments)[0])["tree"]
+            rows = {}
+            # Return closes the picker, so its rows are gone after onSubmit.
+            if not any(node.get("props", {}).get("testID") == "conversation-repository-list" for node in self.plugin_nodes(rendered_tree)):
+                return rendered_tree, rows
+            for name in ("mre", "mobile-app"):
+                button = self.plugin_node(rendered_tree, f"conversation-repository-recent-{name}")
+                rows[name] = next(node for node in self.plugin_node(rendered_tree, "conversation-repository-list")["children"] if button in node["children"])
+            return rendered_tree, rows
+
+        def selected(row, name):
+            return tuple(bool(self.plugin_node(row, f"conversation-repository-recent-{name}-{action}")["props"].get("selected")) for action in ("replace", "add"))
+
+        keyboard, rows = picker("onArrow:down")
+        self.assertFalse(rows["mobile-app"]["props"]["revealOnHover"], "The keyboard's row shows its buttons without the pointer.")
+        self.assertTrue(rows["mre"]["props"]["revealOnHover"], "Other rows still reveal their buttons only on hover.")
+        self.assertEqual(selected(rows["mobile-app"], "mobile-app"), (False, False), "Down highlights the row itself.")
+        self.assertTrue(self.plugin_node(keyboard, "conversation-repository-search")["props"].get("horizontalArrows"), "Left and Right reach the list once the keyboard is in it.")
+        _, rows = picker("onArrow:down", "onArrow:right")
+        self.assertEqual(selected(rows["mobile-app"], "mobile-app"), (True, False), "Right highlights Replace first.")
+        _, rows = picker("onArrow:down", "onArrow:right", "onArrow:right", "onArrow:right")
+        self.assertEqual(selected(rows["mobile-app"], "mobile-app"), (False, True), "Right again highlights Add, and stops there.")
+        _, rows = picker("onArrow:down", "onArrow:right", "onArrow:right", "onArrow:left")
+        self.assertEqual(selected(rows["mobile-app"], "mobile-app"), (True, False), "Left steps back to Replace.")
+        _, rows = picker("onArrow:down", "onArrow:right", "onArrow:left")
+        self.assertEqual(selected(rows["mobile-app"], "mobile-app"), (False, False), "Left from Replace highlights the row.")
+        _, rows = picker("onArrow:down", "onArrow:right", "onArrow:up")
+        self.assertEqual(selected(rows["mre"], "mre"), (False, False), "Up and Down highlight the row, not a button.")
+        self.assertFalse(rows["mre"]["props"]["revealOnHover"])
+        replaced_tree, _ = picker("onArrow:down", "onArrow:right", "onSubmit")
+        self.assertEqual(self.plugin_text(self.plugin_node(replaced_tree, "js-last-action")), "Last: replace mobile-app", "Return on Replace replaces.")
+        added_tree, _ = picker("onArrow:down", "onArrow:right", "onArrow:right", "onSubmit")
+        self.assertEqual(self.plugin_text(self.plugin_node(added_tree, "js-last-action")), "Last: submit mobile-app", "Return on Add adds.")
+        row_tree, _ = picker("onArrow:down", "onSubmit")
+        self.assertEqual(self.plugin_text(self.plugin_node(row_tree, "js-last-action")), "Last: submit mobile-app", "Return on the row adds.")
+        # Without attached repositories there is no Replace, so Right goes from the row to Add.
+        arguments = ["plugin", "render", "--page", "RepositoryChips",
+                     "--event", "remove-conversation-repository-backend:onPress",
+                     "--event", "remove-conversation-repository-Playhouse-second-line:onPress"]
+        for event in ("onArrow:down", "onArrow:right"):
+            arguments += ["--event", f"conversation-repository-search:{event}"]
+        unattached = self.assert_success(self.call_cli(*arguments)[0])["tree"]
+        self.assertFalse(any(node.get("props", {}).get("testID") == "conversation-repository-recent-mobile-app-replace" for node in self.plugin_nodes(unattached)), "Replace is offered only while repositories are attached.")
+        self.assertTrue(self.plugin_node(unattached, "conversation-repository-recent-mobile-app-add")["props"].get("selected"), "Right from the row highlights Add.")
+        # The TextField atom hands Left and Right to onArrow only with horizontalArrows.
+        horizontal = self.assert_success(self.call_cli("plugin", "render", "--page", "TextField", "--event", "text-field-horizontal:onArrow:right")[0])
+        self.assertTrue(self.plugin_node(horizontal["tree"], "text-field-horizontal")["props"]["horizontalArrows"])
+        self.assertEqual(self.plugin_text(self.plugin_node(horizontal["tree"], "text-field-key")), "Key: right")
 
         task = self.create_task("Picker add and replace", [self.primary])
         task_id = task["id"]

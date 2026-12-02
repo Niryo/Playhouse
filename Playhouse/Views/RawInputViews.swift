@@ -280,7 +280,7 @@ package struct RawInputSheet: PHView {
                                 selectedPosition = row.position
                             }
                             // no-pointer: selecting a list row, which keeps the arrow like other macOS lists.
-                            .onAppear {
+                            .onAppearInLazyStack {
                                 if row.listKey == rows.last?.listKey { Task { await loadMore() } }
                             }
                         }
@@ -630,7 +630,7 @@ private struct RawInputTextPane: PHView {
                                     common: AtomCommon(fillWidth: true)
                                 )
                             }
-                            .onAppear {
+                            .onAppearInLazyStack {
                                 if line.id == lines.last?.id { Task { await loadNextChunk() } }
                             }
                         }

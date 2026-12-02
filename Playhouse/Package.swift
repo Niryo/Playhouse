@@ -146,7 +146,7 @@ targets += [
     .executableTarget(
         name: "PlayhouseLinux",
         dependencies: [
-            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse",
+            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse", "CVtePlayhouse",
             .product(name: "Gtk", package: "swift-cross-ui"),
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
@@ -158,6 +158,12 @@ targets += [
         path: "Platform/LinuxGtk",
         pkgConfig: "gtk4",
         providers: [.apt(["libgtk-4-dev"])]
+    ),
+    .systemLibrary(
+        name: "CVtePlayhouse",
+        path: "Platform/LinuxVte",
+        pkgConfig: "vte-2.91-gtk4",
+        providers: [.apt(["libvte-2.91-gtk4-dev"])]
     ),
     .target(
         name: "PlayhouseGtkCapture",

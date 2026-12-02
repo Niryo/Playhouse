@@ -56,7 +56,15 @@ PlayhouseUI pins `https://github.com/Niryo/swift-cross-ui` (branch `playhouse-po
 
 - A SwiftCrossUI composite's `body` is flattened into its node's children. A `.inspect(.onCreate)` returned straight from `body` never runs; use `inspectedNode(content) { widget in ... }` (see `GTKDragDrop.swift`).
 - `shim.h` is static inline. The dev scripts touch the Swift files that import it when it changes.
+- `Platform/LinuxVte/shim.h` (the terminal's VTE helpers) is static inline too, but the dev scripts don't track it: after changing it, touch `LinuxApp/LinuxTerminalPanel.swift`.
+- A view's own state change inside a sheet re-lays out the sheet from its root (the fork's `relayOutSheet`). Before that fix such a change never showed, because the sheet is laid out at an unspecified proposal; a sheet whose controls seem to do nothing is worth checking against this first.
+- An `onGeometryChange` only reports a finite size: a layout probe can offer an unbounded one, and a width fed back into a frame then grew past what GTK can take (a crash in `setSizeRequest`).
 - GTK owns the main loop, so a Foundation `Timer` never fires in the app. Use main-actor tasks.
+- GTK stacks build every row at once, so a row's `onAppear` runs while it is still out of sight. A list that loads its next page when its last row appears uses `onAppearInLazyStack` (macOS: `onAppear`), which on GTK waits until the row scrolls into view.
+- GTK gives a new window's first control the keyboard focus, and a focused button takes Return. A `default` shortcut role therefore takes Return before the focused control (but not from a text control), as a macOS default button does.
+- A resize handle moves with the edge it drags, so `PHGtkDragStrip` reports offsets in window coordinates (SwiftUI's global drag space); in the handle's own coordinates a drag moved the edge only part of the way.
+- A popover opened from another popover (a row's menu in the Scheduled Tasks popover) reports its content relative to the outer popover's surface. `accessible-window.py` places it from its own popup window.
+- A sheet's window keeps the keyboard until it is gone, and then `PHDialogFocusReturn` presents its parent again (a desktop window manager does this itself; the test display's doesn't). Wait for a closed sheet's controls to disappear before sending the main window a shortcut.
 - Each process on Linux keeps its own copy of UserDefaults, so settings changes travel through `WorkspaceSettings`.
 - swift-corelibs Foundation traps when attributes are added to an attributed string while it is being enumerated. It also traps when adjacent runs carry different NSObject-subclass values for one key.
 - In GTK's AT-SPI tree, widgets inside a popover read 9 px up and to the left of where they're drawn. `accessible-window.py` corrects for this.

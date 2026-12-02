@@ -1,6 +1,7 @@
 // TextField: a rounded one-line field. It is controlled: `text` is what it
 // shows, and every edit calls onChange with the new text. With handlers,
-// Return calls onSubmit and the Up and Down arrows call onArrow. `style:
+// Return calls onSubmit and the Up and Down arrows call onArrow; with
+// `horizontalArrows`, Left and Right call it too. `style:
 // "plain"` drops the border, for a field on a decorated Stack (the Done
 // archive's search). `secure` hides what is typed, `multiline` wraps and
 // grows down, `size` and `design` set the font, each new `focusRequest`
@@ -16,6 +17,10 @@ function Demo() {
     h(TextField, {
       text: text[0], placeholder: "Search skills", width: 200, testID: "text-field-demo", onChange: text[1],
       onSubmit: function () { keys[1]("return"); }, onArrow: function (direction) { keys[1](direction); }
+    }),
+    h(TextField, {
+      text: "", placeholder: "Arrows in four directions", horizontalArrows: true, width: 200, testID: "text-field-horizontal",
+      onChange: function () {}, onArrow: function (direction) { keys[1](direction); }
     }),
     h(Button, { style: "borderless", testID: "text-field-clear", onPress: function () { text[1](""); } },
       h(Text, { size: 11, weight: "medium", color: "accent" }, "Clear")),
