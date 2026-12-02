@@ -47,5 +47,7 @@ extension LinuxUIFixture {
         cases35,
         cases36,
         cases37,
+        cases30Renderer,
+        cases30Composites,
     ]
 }

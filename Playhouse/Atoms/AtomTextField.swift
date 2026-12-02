@@ -17,7 +17,10 @@ package struct AtomTextField: PHView {
     package var onSubmit: (() -> Void)?
     package var onArrow: ((String) -> Void)?
     package var onEscape: (() -> Void)?
-    #if !os(Linux)
+    #if os(Linux)
+    /// A number field's commit: it gets the edited text on Return.
+    private var commitText: ((String) -> Void)?
+    #else
     private var formattedField: (() -> PHAnyView)?
     #endif
     private var namedFocus: (PHFocusState<String?>.Binding, String)?
@@ -43,7 +46,10 @@ package struct AtomTextField: PHView {
     package var body: some PHView {
         #if os(Linux)
         focusedField
-            .onSubmit { onSubmit?() }
+            .onSubmit {
+                commitText?(text)
+                onSubmit?()
+            }
             .phTextFieldKeys(onArrow: onArrow, horizontalArrows: props.horizontalArrows == true, onEscape: onEscape)
             .onChange(of: props.text) {
                 if props.text != text { text = props.text }
@@ -97,13 +103,17 @@ package struct AtomTextField: PHView {
     }
 
     #if os(Linux)
-    /// A field editing a number: its text is the value, and each edit that parses sets the value.
+    /// A field editing a number: its text is the value, and Return sets the value when the edited
+    /// text parses, as SwiftUI's formatted field commits on submit. Setting it on each keystroke
+    /// re-rendered the owner mid-typing, which dropped the keys that followed. Unlike SwiftUI's,
+    /// leaving the field doesn't commit yet: GTK's focus state doesn't report the entry losing focus.
     package init<Value: LosslessStringConvertible>(
         value: PHBinding<Value>, format: AtomNumberFormat, placeholder: String, common: AtomCommon = AtomCommon()
     ) {
-        self.init(props: TextFieldProps(text: String(describing: value.wrappedValue), placeholder: placeholder), common: common, onChange: { text in
+        self.init(props: TextFieldProps(text: String(describing: value.wrappedValue), placeholder: placeholder), common: common, onChange: { _ in })
+        self.commitText = { text in
             if let parsed = Value(text.trimmingCharacters(in: .whitespaces)) { value.wrappedValue = parsed }
-        })
+        }
     }
     #else
     package init<Format: ParseableFormatStyle>(
@@ -148,11 +158,13 @@ package struct AtomTextField: PHView {
         #if os(Linux)
         if props.secure == true {
             PHSecureField(props.placeholder ?? "", text: binding)
+                .phPlainTextField(props.style == "plain")
                 .phAccessibility(common)
         } else if props.multiline == true {
             PHGtkMultilineInput(text: binding, common: common, lineLimit: props.lineLimit)
         } else {
             PHTextField(props.placeholder ?? "", text: binding)
+                .phPlainTextField(props.style == "plain")
                 .phAccessibility(common)
         }
         #else

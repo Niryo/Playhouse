@@ -421,7 +421,19 @@
     "test_scheduled_task_edit_and_page_management",
     "test_task_raw_input_pages_final_transcript_without_duplicates",
     "test_claude_native_auto_compaction_and_warm_idle",
-    "test_start_implementing_sends_composer_draft"
+    "test_start_implementing_sends_composer_draft",
+    "test_settings_cpu_usage_color_max_round_trip",
+    "test_settings_system_prompts_customize_and_reset",
+    "test_task_repository_add_worktree_keeps_several_worktrees_per_repository",
+    "test_task_pr_status_detects_branch_pull_requests_and_switched_branches",
+    "test_task_pr_link_registers_pull_request_for_worktree_branch",
+    "test_plugin_task_item_renders_from_atoms_like_native",
+    "test_plugin_agents_info_renders_from_atoms_like_native",
+    "test_plugin_kanban_column_renders_from_atoms_like_native",
+    "test_plugin_card_uses_default_content_padding",
+    "test_plugin_presentation_atoms_open_modal_page_and_side_panel",
+    "test_plugin_renderer_commits_minimal_ops_and_runs_handlers",
+    "test_plugin_composite_props_and_new_atoms"
   ],
   "installed": [
     "test_update_rejects_tampered_release"

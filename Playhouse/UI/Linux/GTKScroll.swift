@@ -90,6 +90,7 @@ final class PHScrollEndWatch {
     var onEndReached: (() -> Void)?
     private var adjustment: UnsafeMutablePointer<GtkAdjustment>?
     private var wasAtEnd = false
+    private var generation = 0
 
     func attach(to scrolledWindow: OpaquePointer?) {
         guard onEndReached != nil, adjustment == nil, let scrolledWindow else { return }
@@ -102,14 +103,39 @@ final class PHScrollEndWatch {
                 MainActor.assumeIsolated { Unmanaged<PHScrollEndWatch>.fromOpaque(context!).takeUnretainedValue().check() }
             }
         }
+        // A Scroll that goes away reports no pending end, and its freed adjustment is never read.
+        g_object_weak_ref(UnsafeMutablePointer(OpaquePointer(adjustment)), { context, _ in
+            MainActor.assumeIsolated {
+                let watch = Unmanaged<PHScrollEndWatch>.fromOpaque(context!).takeUnretainedValue()
+                watch.adjustment = nil
+                watch.wasAtEnd = false
+                watch.generation += 1
+            }
+        }, box)
         check()
     }
 
+    /// As macOS's `AtomScroll.checkEnd`, the end counts as reached only while it is still in
+    /// view 0.15 s later: GTK can lay the content out once before the rows its model already
+    /// holds are built (the board's archive then read as fitting and asked for a second page).
     private func check() {
-        guard let adjustment else { return }
-        let atEnd = gtk_adjustment_get_value(adjustment) + gtk_adjustment_get_page_size(adjustment) >= gtk_adjustment_get_upper(adjustment) - 40
-        if atEnd && !wasAtEnd { onEndReached?() }
+        guard let atEnd = isAtEnd, atEnd != wasAtEnd else { return }
         wasAtEnd = atEnd
+        generation += 1
+        guard atEnd else { return }
+        let generation = generation
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard self.generation == generation, self.isAtEnd == true else { return }
+            self.onEndReached?()
+        }
+    }
+
+    private var isAtEnd: Bool? {
+        // Until the scroll view is laid out its adjustment is all zeros, which would read as
+        // content that fits and ask for the next page at once.
+        guard let adjustment, gtk_adjustment_get_page_size(adjustment) > 0 else { return nil }
+        return gtk_adjustment_get_value(adjustment) + gtk_adjustment_get_page_size(adjustment) >= gtk_adjustment_get_upper(adjustment) - 40
     }
 }
 extension SwiftCrossUI.View {

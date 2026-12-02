@@ -157,6 +157,10 @@ extension LinuxUIFixture {
         _ = try waitFor(titleMatchResultID, timeout: .seconds(10))
         let archiveList = try waitFor("done-archive-list") { $0.value == "40 tasks loaded" }
         try assert(try query(archiveResultID) == nil, "Older tasks should not be loaded into the first archive page.")
+        // The end of a list counts only once it stays in view, so a second page would come late.
+        Thread.sleep(forTimeInterval: 0.5)
+        try assert(try query("done-archive-list")?.value == "40 tasks loaded" && query(archiveResultID) == nil,
+                   "The archive keeps one page until it is scrolled.")
         // A swipe moves the list a whole page; a wheel click only a few lines.
         try waitUntil(timeout: .seconds(30), "Scrolling should load older completed tasks into the archive viewport.") {
             if let result = try query(archiveResultID), result.top >= archiveList.top, result.bottom <= archiveList.bottom { return true }
