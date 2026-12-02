@@ -240,6 +240,7 @@
     "test_standalone_chat_stays_loaded_behind_open_task",
     "test_standalone_chat_turn_filed_after_daemon_restart",
     "test_start_implementing_explains_missing_repository",
+    "test_start_implementing_sends_composer_draft",
     "test_stop_kills_reattached_agent",
     "test_task_auto_pr_toggle_creates_pull_request_on_review",
     "test_task_cpu_usage_attributes_codex_load_by_worktree",
@@ -382,7 +383,8 @@
     "test_default_parent_settings_read_write_clear_and_validation",
     "test_repository_suggestions_skip_nested_repositories_and_symlinks",
     "test_new_task_remembers_last_selected_repositories",
-    "test_new_task_repository_restore_is_atomic_on_invalid_default"
+    "test_new_task_repository_restore_is_atomic_on_invalid_default",
+    "test_start_implementing_sends_composer_draft"
   ],
   "installed": [
     "test_update_rejects_tampered_release"

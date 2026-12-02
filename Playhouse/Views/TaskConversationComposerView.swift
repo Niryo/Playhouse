@@ -55,7 +55,7 @@ extension TaskConversationView {
                 : nil,
             startImplementing: canShowStartImplementing ? .init(
                 disabled: workspaceRootURLs.isEmpty || isLoadingHistory || isPreparingSubmittedMessage,
-                help: reason ?? "Switch to Code mode and start implementing this plan",
+                help: reason ?? "Switch to Code mode and start implementing this plan, with any text you typed as instructions",
                 value: reason ?? (workspaceRootURLs.isEmpty ? "Unavailable" : "Available"),
                 unavailableReason: reason,
                 reasonColor: colorScheme == .dark ? "orange" : "#2E4FAD",

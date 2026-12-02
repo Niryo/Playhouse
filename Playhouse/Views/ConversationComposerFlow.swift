@@ -574,14 +574,20 @@ extension TaskConversationView {
         }
     }
 
-    package func sendMessage(overrideText: String? = nil) {
+    /// `startsImplementation` sends Start Implementing's handoff with the draft as its
+    /// instructions, so the draft, its images and its comments go with the handoff.
+    package func sendMessage(overrideText: String? = nil, startsImplementation: Bool = false) {
         guard !isApplyingSavedRepositories, !isStopLandingOnOwnSend else { return }
         guard isRepositoryRootConfigured else {
             // The folder repository suggestions come from is also where a rootless task runs.
             SuggestionsFolderPrompt.request()
             return
         }
-        let freeformText = (overrideText ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let composerText = startsImplementation ? PlanImplementationHandoff.prompt(instructions: draft) : draft
+        let freeformText = (overrideText ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
+        // A send that fails or stops before it starts gives the composer back what the user typed,
+        // not the handoff it was sent with.
+        let restorableDraft = startsImplementation ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : freeformText
         let pendingAnnotations = unsentAnnotations
         let usesComposerDraft = overrideText == nil
         // An empty Goal still goes to the bridge, which explains the length rule.
@@ -731,7 +737,7 @@ extension TaskConversationView {
             guard saved else {
                 messages.removeAll { $0.id == userMessageID || $0.id == assistantMessageID }
                 if usesComposerDraft {
-                    draft = freeformText
+                    draft = restorableDraft
                     recalledChatPages = recalledPages
                     if startsNewPage { startsNewChatPage = true }
                     pendingImages = imageDataURLs.compactMap { dataURL in
@@ -822,7 +828,7 @@ extension TaskConversationView {
                     messages.removeAll { $0.id == userMessageID || $0.id == assistantMessageID }
                     if usesComposerDraft {
                         // A steer stopped with this message may have returned to the composer already.
-                        draft = [freeformText, draft].filter { !$0.isEmpty }.joined(separator: "\n")
+                        draft = [restorableDraft, draft].filter { !$0.isEmpty }.joined(separator: "\n")
                         for page in recalledPages where !recalledChatPages.contains(where: { $0.id == page.id }) {
                             recalledChatPages.append(page)
                         }
