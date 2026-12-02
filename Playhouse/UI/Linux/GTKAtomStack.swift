@@ -45,6 +45,9 @@ package struct PHGtkStack<Content: PHView>: PHView {
             ZStack(alignment: alignment) { content() }
         default:
             VStack(alignment: alignment.horizontal, spacing: spacing) { content() }
+                .inspect(.afterUpdate) { [scrollID = props.scrollID] widget in
+                    PHGtkScrollAnchor.mark(widget, scrollID)
+                }
         }
     }
 

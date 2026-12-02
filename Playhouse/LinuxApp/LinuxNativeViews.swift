@@ -12,7 +12,7 @@ import PlayhouseUI
 /// transcript and code blocks. The macOS app installs `MacNativeViews` instead.
 @MainActor
 struct LinuxNativeViews: NativeViewFactory {
-    func chatEditor(_ editor: PHNativeChatEditor) -> PHAnyView { PHAnyView(LinuxChatEditor(editor: editor)) }
+    func chatEditor(_ editor: PHNativeChatEditor) -> PHAnyView { PHAnyView(LinuxChatEditorHost(editor: editor)) }
 
     func effortSlider(_ slider: PHNativeEffortSlider) -> PHAnyView {
         PHAnyView(PHGtkStepSlider(count: slider.choices.count, index: slider.choices.firstIndex(of: slider.selection) ?? 0,
@@ -74,14 +74,14 @@ enum LinuxTextOffsets {
 @MainActor
 enum LinuxPangoMarkup {
     static func markup(_ text: NSAttributedString, baseFont: PHPlatformFont, baseColor: PHPlatformColor,
-                       highlights: [(NSRange, String)], environment: EnvironmentValues) -> String {
+                       highlights: [(NSRange, String)], foregrounds: [(NSRange, String)] = [], environment: EnvironmentValues) -> String {
         let string = text.string as NSString
         var boundaries = Set([0, string.length])
         text.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, range, _ in
             boundaries.insert(range.location)
             boundaries.insert(NSMaxRange(range))
         }
-        for (range, _) in highlights {
+        for (range, _) in highlights + foregrounds {
             boundaries.insert(max(0, min(range.location, string.length)))
             boundaries.insert(max(0, min(NSMaxRange(range), string.length)))
         }
@@ -97,7 +97,9 @@ enum LinuxPangoMarkup {
                 if font.isItalic { span.append("style=\"italic\"") }
                 if font.isMonospaced { span.append("font_family=\"monospace\"") }
             }
-            if let color = attributes[.foregroundColor] as? PHPlatformColor {
+            if let foreground = foregrounds.last(where: { NSIntersectionRange($0.0, range).length > 0 }) {
+                span.append("foreground=\"\(foreground.1)\"")
+            } else if let color = attributes[.foregroundColor] as? PHPlatformColor {
                 span.append("foreground=\"\(color.hex(in: environment))\"")
             }
             if let background = (attributes[InlineCodeStyle.attribute] ?? attributes[.backgroundColor]) as? PHPlatformColor {
@@ -164,11 +166,19 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
         let chatColor = "#AF52DE44"
         let highlights = text.chatRanges.map { ($0, chatColor) } + text.highlightedRanges.map { ($0, highlightColor) }
         let formatted = text.formattedText ?? NSAttributedString(string: text.text)
+        // `@` mentions in the accent color, as macOS draws them.
+        let length = (formatted.string as NSString).length
+        let mentions = text.mentionRanges.filter { $0.location >= 0 && $0.length > 0 && NSMaxRange($0) <= length }
+        let accent = PHPlatformColor.controlAccentColor.hex(in: context.environment)
         let markup = LinuxPangoMarkup.markup(formatted, baseFont: text.font, baseColor: text.textColor,
-                                             highlights: highlights, environment: context.environment)
+                                             highlights: highlights, foregrounds: mentions.map { ($0, accent) },
+                                             environment: context.environment)
         if context.coordinator.markup != markup {
             context.coordinator.markup = markup
             gtk_label_set_markup(label, markup)
+            // The mentions drawn in the accent color, as macOS's text view titles them.
+            let drawn = mentions.map { (formatted.string as NSString).substring(with: $0) }
+            playhouse_gtk_set_accessible_help(widget.widgetPointer, drawn.isEmpty ? "" : "Mentions " + drawn.joined(separator: ", "))
         }
         gtk_label_set_selectable(label, text.allowsSelection ? 1 : 0)
         if let identifier = text.accessibilityIdentifier {
@@ -280,10 +290,33 @@ private final class RichLabelCoordinator {
 
 // MARK: - Chat editor
 
+/// The latest editor value its host rendered.
+@MainActor
+private final class LatestChatEditor {
+    var editor: PHNativeChatEditor?
+}
+
+/// SwiftCrossUI's GTK representable keeps the value it was first created with: later renders
+/// reach it only through its bindings, so a plain value such as `focusRequest` or `isEnabled`
+/// would stay at its first value. The host hands each rendered editor to the representable
+/// through a box it keeps across renders.
+private struct LinuxChatEditorHost: View {
+    let editor: PHNativeChatEditor
+    @State private var latest = LatestChatEditor()
+
+    var body: some View {
+        let _ = { latest.editor = editor }()
+        LinuxChatEditor(rendered: editor, latest: latest)
+    }
+}
+
 /// The composer's editor: a wrapping GtkTextView in a scrolled window. Return sends, Shift-Return
 /// adds a line and Ctrl-Return steers, as on macOS (with Ctrl in place of Command).
 private struct LinuxChatEditor: GtkWidgetRepresentable {
-    let editor: PHNativeChatEditor
+    let rendered: PHNativeChatEditor
+    let latest: LatestChatEditor
+    /// The editor its host rendered last.
+    var editor: PHNativeChatEditor { latest.editor ?? rendered }
 
     func makeCoordinator() -> ChatEditorCoordinator { ChatEditorCoordinator() }
 
@@ -322,11 +355,16 @@ private final class ChatEditorCoordinator {
     private var lastFocusRequest = 0
     private var didAutofocus = false
     private var lastHeight: CGFloat = 0
+    private var handledEditID: Int?
+    private var coloredHandles: Set<String> = []
+    private var mentionsTitle = ""
 
     func attach(textView: UnsafeMutablePointer<GtkWidget>, editor: PHNativeChatEditor) {
         self.textView = textView
         self.editor = editor
         lastFocusRequest = editor.focusRequest
+        // An edit made before this editor existed is not replayed into it.
+        handledEditID = editor.mentions.edit?.id
         let buffer = gtk_text_view_get_buffer(asTextView(textView))
         self.buffer = buffer
         let context = Unmanaged.passRetained(self).toOpaque()
@@ -358,12 +396,27 @@ private final class ChatEditorCoordinator {
             gtk_text_buffer_set_text(buffer, editor.text, -1)
             applying = false
             updateHeight()
+            colorMentions()
         }
+        if coloredHandles != editor.mentions.handles {
+            coloredHandles = editor.mentions.handles
+            colorMentions()
+        }
+        if let edit = editor.mentions.edit, edit.id != handledEditID {
+            handledEditID = edit.id
+            apply(edit)
+        }
+        // Disabled, it stops taking text but keeps the keyboard focus, as macOS's text view stays
+        // first responder while a send disables it: GTK would take the focus from an insensitive
+        // widget, losing what the user types next. Assistive tech still reads it as disabled.
         gtk_text_view_set_editable(asTextView(textView), editor.isEnabled ? 1 : 0)
-        gtk_widget_set_sensitive(textView, editor.isEnabled ? 1 : 0)
+        gtk_text_view_set_cursor_visible(asTextView(textView), editor.isEnabled ? 1 : 0)
+        playhouse_gtk_set_accessible_disabled(textView, editor.isEnabled ? 0 : 1)
+        if editor.isEnabled { gtk_widget_remove_css_class(textView, "dim-label") } else { gtk_widget_add_css_class(textView, "dim-label") }
         playhouse_gtk_set_accessible_id(textView, editor.inputTestID ?? "conversation-composer-input")
         if let label = editor.inputLabel { playhouse_gtk_set_accessible_label(textView, label) }
-        if !editor.accessibilityHelp.isEmpty { playhouse_gtk_set_accessible_description(textView, editor.accessibilityHelp) }
+        // Cleared once the help no longer applies (the history finished loading).
+        playhouse_gtk_set_accessible_description(textView, editor.accessibilityHelp)
         if editor.focusRequest != lastFocusRequest {
             lastFocusRequest = editor.focusRequest
             focusAtEnd()
@@ -388,9 +441,44 @@ private final class ChatEditorCoordinator {
 
     private func textChanged() {
         guard !applying, let editor else { return }
+        colorMentions()
         let text = currentText()
         if editor.text != text { editor.text = text }
         updateHeight()
+        // Typing moves the caret without "mark-set", so report the caret as macOS reports each
+        // selection change; the `@` mention menu reads the text before the caret.
+        selectionChanged()
+    }
+
+    /// Draws each known `@handle` in the accent color and titles the text view with them, as
+    /// macOS's `colorMentions` (the accessible help text stands in for macOS's title).
+    private func colorMentions() {
+        guard let textView, let buffer, let editor else { return }
+        let text = currentText()
+        playhouse_text_buffer_clear_tag(buffer, "playhouse-mention")
+        let matches = MentionText.handles(in: text, known: editor.mentions.handles)
+        let accent = "#007AFF"
+        for match in matches {
+            let start = LinuxTextOffsets.characterOffset(match.range.location, in: text)
+            let end = LinuxTextOffsets.characterOffset(NSMaxRange(match.range), in: text)
+            playhouse_text_buffer_apply_color_tag(buffer, "playhouse-mention", accent, Int32(start), Int32(end))
+        }
+        let title = matches.isEmpty ? "" : "Mentions " + matches.map { (text as NSString).substring(with: $0.range) }.joined(separator: ", ")
+        if title != mentionsTitle {
+            mentionsTitle = title
+            playhouse_gtk_set_accessible_help(textView, title)
+        }
+    }
+
+    /// Replaces the edit's range with its text, leaving the caret after it, as typing would.
+    private func apply(_ edit: ChatEditorEdit) {
+        guard let textView, let buffer else { return }
+        let text = currentText()
+        guard edit.range.location >= 0, NSMaxRange(edit.range) <= (text as NSString).length else { return }
+        if gtk_widget_has_focus(textView) == 0 { gtk_widget_grab_focus(textView) }
+        let start = LinuxTextOffsets.characterOffset(edit.range.location, in: text)
+        let end = LinuxTextOffsets.characterOffset(NSMaxRange(edit.range), in: text)
+        playhouse_text_buffer_replace(buffer, Int32(start), Int32(end), edit.text)
     }
 
     private func updateHeight() {
@@ -414,7 +502,10 @@ private final class ChatEditorCoordinator {
     }
 
     private func focusChanged(_ focused: Bool) {
-        guard let editor, editor.isFocused != focused else { return }
+        guard let editor else { return }
+        // Every start and end of editing, as macOS's textDidBegin/EndEditing report it.
+        DispatchQueue.main.async { editor.mentions.onEditingChange(focused) }
+        guard editor.isFocused != focused else { return }
         DispatchQueue.main.async { editor.isFocused = focused }
     }
 
@@ -422,6 +513,18 @@ private final class ChatEditorCoordinator {
         guard let editor else { return false }
         let shift = state.rawValue & GDK_SHIFT_MASK.rawValue != 0
         let control = state.rawValue & (GDK_CONTROL_MASK.rawValue | GDK_SUPER_MASK.rawValue) != 0
+        let alt = state.rawValue & GDK_ALT_MASK.rawValue != 0
+        // An open mention menu takes the arrows, Return, Tab and Escape, as on macOS.
+        if let onMentionKey = editor.mentions.onKey, !shift, !control, !alt {
+            let key: ChatEditorKey? = switch Int32(keyval) {
+            case GDK_KEY_Up: .up
+            case GDK_KEY_Down: .down
+            case GDK_KEY_Return, GDK_KEY_KP_Enter, GDK_KEY_Tab: .accept
+            case GDK_KEY_Escape: .dismiss
+            default: nil
+            }
+            if let key, onMentionKey(key) { return true }
+        }
         switch Int32(keyval) {
         case GDK_KEY_Return, GDK_KEY_KP_Enter:
             guard editor.isEnabled, !shift else { return false }
