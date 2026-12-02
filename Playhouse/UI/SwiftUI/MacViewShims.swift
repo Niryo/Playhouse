@@ -46,7 +46,34 @@ package struct PHHoverTracker: NSViewRepresentable {
 
         package override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            observeScrolling()
             DispatchQueue.main.async { [weak self] in self?.syncHover() }
+        }
+
+        /// Content that scrolls away from a stationary pointer gets no exit from AppKit, and
+        /// moving the pointer afterwards sends none either, so a hover would stay on. Each scroll
+        /// of the enclosing scroll view settles the state against where the pointer is.
+        private var scrollObserver: NSObjectProtocol?
+        private var isSyncScheduled = false
+
+        private func observeScrolling() {
+            if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+            scrollObserver = nil
+            guard window != nil, let clipView = enclosingScrollView?.contentView else { return }
+            clipView.postsBoundsChangedNotifications = true
+            scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clipView, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleSync() }
+            }
+        }
+
+        private func scheduleSync() {
+            guard !isSyncScheduled else { return }
+            isSyncScheduled = true
+            // After the scroll's layout, once rows are where the pointer will find them.
+            DispatchQueue.main.async { [weak self] in
+                self?.isSyncScheduled = false
+                self?.syncHover()
+            }
         }
 
         private func syncHover() {

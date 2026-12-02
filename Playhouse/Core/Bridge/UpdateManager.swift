@@ -163,8 +163,11 @@ package final class UpdateManager {
         #endif
     }
 
+    /// Turns the runtime shows, plus any `/goal clear` finishing a goal pause or clear, which
+    /// the runtime leaves out but a restart would cut short.
     private var activeTurnCount: Int {
         ConversationRuntimeSnapshot.current(dataDirectory: runtimeScope).activeThreadIDs.count
+            + ClaudeCodeClient.runningGoalCommandCount
     }
 
     private var activePluginRunCount: Int {

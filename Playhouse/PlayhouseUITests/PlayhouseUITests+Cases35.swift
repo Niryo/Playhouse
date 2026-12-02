@@ -495,7 +495,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "parallel-bubbles-restart-3-returned")
     }
 
-    // case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends the objective's /goal command again and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
+    // case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends the objective's /goal command again and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. While the /goal clear that finishes a pause or a clear of an active goal runs, the session lists no running turn and the window offers neither Stop nor Continue. A message sent while that /goal clear runs waits for it and then runs as the next turn. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
     func test_claude_goal_runs_native_goal_command() throws {
         var environment = try installClaudeFixture(named: "claude-fixture-ui-goal")
         let claudeConfig = dataDirectory.appendingPathComponent("claude-config").path
@@ -543,6 +543,28 @@ extension PlayhouseUITests {
         func assertStoppedQuietly(_ action: String) {
             XCTAssertFalse(waitUntil({ self.element("codex-chat-error").exists || self.element("continue-response-button").exists }, timeout: 2),
                            "\(action) a goal ends its turn without an error or a Continue response.")
+        }
+        // `/goal clear` runs after the goal's turn is stopped; holding it keeps the window in the
+        // gap where the stopped turn is already reported but the pause or clear is not done.
+        let clearHold = URL(fileURLWithPath: executable + ".goal-clear-hold")
+        let clearing = URL(fileURLWithPath: executable + ".goal-clearing")
+        addTeardownBlock { try? FileManager.default.removeItem(at: clearHold) }
+        func holdGoalClear() {
+            try? FileManager.default.removeItem(at: clearing)
+            FileManager.default.createFile(atPath: clearHold.path, contents: Data())
+        }
+        func assertQuietWhileClearing(_ action: String, whileHeld: () -> Void = {}) {
+            XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: clearing.path) }, timeout: 20),
+                          "\(action) stops the goal turn and starts /goal clear.")
+            XCTAssertTrue(waitUntil({ !self.element("pause-response-button").exists }, timeout: 10),
+                          "\(action) stops the goal's turn before /goal clear finishes.")
+            assertStoppedQuietly("\(action) (while /goal clear runs)")
+            XCTAssertFalse(element("pause-response-button").exists, "The /goal clear that finishes \(action.lowercased()) is no turn to stop.")
+            attachScreenshot(named: "\(action) a Claude goal while /goal clear runs")
+            attachScreenshot(named: "\(action) a Claude goal while /goal clear runs: composer close up",
+                             around: [element("message-composer"), element("send-message-button")])
+            whileHeld()
+            try? FileManager.default.removeItem(at: clearHold)
         }
         func goalTitle() -> String { accessibleLabelOrValue(of: element("active-goal-title")) }
         let achievements = app.descendants(matching: .any).matching(identifier: "goal-achieved-banner")
@@ -600,7 +622,9 @@ extension PlayhouseUITests {
         XCTAssertEqual(try goal(goalTaskID)?["status"] as? String, "active")
         attachScreenshot(named: "Pursuing a Claude goal while its turn works")
         attachElementScreenshot(row, named: "Pursued Claude goal row close up")
+        holdGoalClear()
         element("goal-pause-resume-button").click()
+        assertQuietWhileClearing("Pausing")
         XCTAssertTrue(waitUntil({ goalTitle().contains("Paused goal") }, timeout: 20), "Pausing shows the paused goal.")
         XCTAssertTrue(waitUntil({ goalCommands().suffix(2) == [second, "clear"] && self.noTurnIsRunning() }, timeout: 20),
                       "Pausing stops the goal turn and sends /goal clear.")
@@ -641,9 +665,30 @@ extension PlayhouseUITests {
         submitGoal(third)
         waitForWorkingGoal(third)
         XCTAssertTrue(waitUntil({ goalTitle().contains(third) }, timeout: 10))
+        holdGoalClear()
         element("goal-clear-button").click()
+        // A message sent while /goal clear runs waits for it and then runs as the next turn.
+        let note = "Note the release date."
+        assertQuietWhileClearing("Clearing") {
+            // A plain message, not a new goal.
+            if isModeOn("conversation-goal-button") { element("conversation-goal-button").click() }
+            XCTAssertTrue(waitUntil({ !self.isModeOn("conversation-goal-button") }, timeout: 5))
+            let composer = element("message-composer")
+            composer.click()
+            composer.typeText(note)
+            element("send-message-button").click()
+            XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: goalTaskID)?["pendingSubmittedPrompt"] as? String) == note }, timeout: 10),
+                          "The message sent during /goal clear is accepted.")
+        }
         XCTAssertTrue(waitUntil({ !row.exists }, timeout: 20), "Clearing hides the goal.")
-        XCTAssertTrue(waitUntil({ goalCommands().suffix(2) == [third, "clear"] && self.noTurnIsRunning() }, timeout: 20))
+        func ranAfterLastClear(_ text: String) -> Bool {
+            let turns = fixtureTurns()
+            guard let clear = turns.lastIndex(where: { $0["goalCommand"] as? String == "clear" }) else { return false }
+            return turns[(clear + 1)...].contains { $0["userText"] as? String == text }
+        }
+        XCTAssertTrue(waitUntil({ goalCommands().suffix(2) == [third, "clear"] && ranAfterLastClear(note)
+            && self.noTurnIsRunning() }, timeout: 20), "The message runs after /goal clear.")
+        XCTAssertTrue(transcriptMessages("user", note).firstMatch.waitToExist(timeout: 10), "The transcript shows the message sent during /goal clear.")
         releaseGoal()
         assertStoppedQuietly("Clearing")
         XCTAssertNil(try goal(goalTaskID), "A cleared goal reads as none.")

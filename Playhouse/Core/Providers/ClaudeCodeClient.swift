@@ -469,6 +469,13 @@ package final class ClaudeCodeClient: ConversationProviderClient {
     ) async throws {
         guard let executable = executablePath else { throw ClientError.cliNotFound }
         let sessionID = threadID
+        // The `/goal clear` that finishes a goal pause or clear is no turn anyone sees (see
+        // `activeThreadIDsSnapshot`), so a message sent meanwhile waits for it instead of failing.
+        let goalCommandDeadline = Date.now.addingTimeInterval(10)
+        while Self.goalCommandSessionIDs.contains(sessionID), Self.activeRunnersBySessionID[sessionID] != nil,
+              Date.now < goalCommandDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         // Separate conversations run in parallel; only the same conversation is
         // single-flight, because a session's transcript can take one writer.
         guard Self.activeRunnersBySessionID[sessionID] == nil else {
@@ -590,6 +597,8 @@ package final class ClaudeCodeClient: ConversationProviderClient {
 
     /// Sessions running a `runGoalCommand` turn, which leaves their interrupted marker alone.
     private static var goalCommandSessionIDs = Set<String>()
+    /// `/goal` commands Playhouse is running to finish a goal pause or clear.
+    package static var runningGoalCommandCount: Int { goalCommandSessionIDs.count }
 
     /// Runs one of Claude Code's own `/goal` commands (see `ClaudeGoal`) in an existing
     /// session, as a turn of its own that Playhouse doesn't record: `/goal clear` needs no model
@@ -771,9 +780,11 @@ package final class ClaudeCodeClient: ConversationProviderClient {
     }
 
     /// Every session with a running turn, a turn that is starting, or a
-    /// question waiting for an answer.
+    /// question waiting for an answer. The `/goal clear` Playhouse runs to finish a goal pause
+    /// or clear (see `runGoalCommand`) is no turn anyone follows or stops, so it isn't listed.
     package var activeThreadIDsSnapshot: Set<String> {
         Set(runners.keys.filter { isTurnActive(threadID: $0) }).union(startingSessionIDs)
+            .subtracting(Self.goalCommandSessionIDs)
     }
 
     package var pendingUserInputsSnapshot: [String: ConversationUserInputRequest] {

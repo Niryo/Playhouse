@@ -1220,10 +1220,19 @@ extension PlayhouseUITests {
             return target.exists
         }
         if found() { return true }
+        func renderedCounts() -> [Int] {
+            (scrollView.value as? String ?? "").split(separator: " ").compactMap { Int($0) }
+        }
         for delta: CGFloat in [300, -300] {
             for _ in 0..<60 {
                 scrollView.scroll(byDeltaX: 0, deltaY: delta)
                 if target.waitToExist(timeout: 0.3), found() { return true }
+                // A target below the reader is not above them: once the whole transcript is
+                // revealed and the scroller is at its top (or bottom), turn around rather than
+                // spend the remaining steps scrolling against the edge.
+                let counts = renderedCounts()
+                guard counts.count == 2, counts[0] == counts[1], let position = transcriptScrollPosition() else { continue }
+                if delta > 0 ? position <= 0.001 : position >= 0.999 { break }
             }
         }
         return found()

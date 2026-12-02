@@ -20,8 +20,9 @@ extension TaskConversationView {
             } else {
                 primary = .init(kind: "stop", disabled: false, help: "Pause \(provider.displayName) response", label: "Stop response", value: "", testID: "pause-response-button")
             }
-        } else if hasPausedResponse, !(provider == .claude && activeGoal?.status == "paused") {
-            // A paused Claude goal stopped its turn on purpose and resumes from its own row.
+        } else if hasPausedResponse, !(provider == .claude && (activeGoal?.status == "paused" || claudeGoalStopsInFlight > 0)) {
+            // A paused Claude goal stopped its turn on purpose and resumes from its own row, and
+            // a pause or clear still finishing has stopped it on purpose too.
             primary = .init(kind: "continue", disabled: isStopLandingOnOwnSend, help: "Continue \(provider.displayName) response", label: "Continue response", value: "", testID: "continue-response-button")
         } else if composerSchedule != nil, canSchedule {
             primary = .init(kind: "schedule", disabled: isScheduleSendDisabled, help: composerSchedule.map { "Schedule: \($0.summary())" } ?? "Schedule task", label: "Schedule task", value: composerSchedule?.summary() ?? "", testID: "send-message-button")

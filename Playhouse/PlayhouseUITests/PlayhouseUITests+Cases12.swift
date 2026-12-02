@@ -57,6 +57,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitForStatus(taskID, "Waiting Response"))
         for marker in [ready, received, release] { try? FileManager.default.removeItem(at: marker) }
         sendFromComposer("Hold again on the fresh daemon.")
+        XCTAssertTrue(transcriptMessage("Hold again on the fresh daemon.").waitToExist(timeout: 10), "The new message is the one sent.")
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready.path) }, timeout: 20), "The fresh daemon should run a new turn.")
         XCTAssertTrue(waitUntil({ stop.exists && stop.isEnabled }, timeout: 20), "The window should follow the fresh daemon and offer Stop.")
         stop.click()

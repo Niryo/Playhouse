@@ -326,6 +326,10 @@ package struct TaskConversationView: PHView {
     /// This window paused or cleared a Claude goal while its own send ran the goal's turn, so
     /// that send ends stopped on purpose: no error and nothing to continue.
     @PHState package var isStoppingTurnForGoal = false
+    /// A Claude goal pause or clear this window started is still running: it stops the goal's
+    /// turn first and clears the goal in the session after, so the stopped turn it reports in
+    /// between is no response to continue.
+    @PHState package var claudeGoalStopsInFlight = 0
     @PHState package var confirmsStoppingBackgroundWork = false
     @PHState package var backgroundStopConfirmationID: String?
     @PHState package var interruptsInFlight = 0

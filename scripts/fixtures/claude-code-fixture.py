@@ -422,7 +422,9 @@ def run_goal_command(session_id, arguments):
     the command (`commandRun`) and each check of the goal (`goal_status`), and a goal set this way
     is worked on in the rest of the turn until a check finds it met, which clears it. Returns
     whether the turn ended because Playhouse interrupted it. `<executable>.goal-hold` keeps the
-    goal's work going, after touching `<executable>.goal-working`, until the turn is interrupted."""
+    goal's work going, after touching `<executable>.goal-working`, until the turn is interrupted.
+    `<executable>.goal-clear-hold` keeps `/goal clear` from finishing, after touching
+    `<executable>.goal-clearing`, until the hold file is removed."""
     def command_output(value):
         write({"type": "assistant", "parent_tool_use_id": None, "uuid": f"fixture-goal-{time.time_ns()}",
                "local_command_run": {"command": "goal", "args": arguments},
@@ -435,6 +437,12 @@ def run_goal_command(session_id, arguments):
                                          "commandRun": {"command": "goal", "args": arguments}})
 
     if arguments in ("", "clear"):
+        clear_hold = Path(str(sys.argv[0]) + ".goal-clear-hold")
+        if arguments == "clear" and clear_hold.exists():
+            Path(str(sys.argv[0]) + ".goal-clearing").touch()
+            deadline = time.monotonic() + 60
+            while clear_hold.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
         output = "Goal cleared" if arguments == "clear" else "No goal set. Usage: `/goal <condition>`"
         record_command(output)
         command_output(output)
