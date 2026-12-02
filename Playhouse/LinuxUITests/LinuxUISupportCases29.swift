@@ -45,18 +45,14 @@ extension LinuxUIFixture {
         let script = """
         import importlib.util, sys
         spec = importlib.util.spec_from_file_location("aw", sys.argv[1]); aw = importlib.util.module_from_spec(spec); spec.loader.exec_module(aw)
-        aw.Atspi.init()
-        app = aw.application(int(sys.argv[2]))
-        found = False
-        for node in aw.descendants(app, showing_only=True):
-            try:
-                text = node.get_text_iface()
-                value = aw.Atspi.Text.get_text(text, 0, -1) if text else None
-                if sys.argv[3] in (value or "") or sys.argv[3] in (node.get_name() or "") or sys.argv[3] in (node.get_description() or ""):
-                    found = True
-                    break
-            except aw.GLib.Error:
-                continue
+        bus = aw.Bus()
+        bus_name = aw.application(bus, int(sys.argv[2]))
+        tree = aw.Tree(bus, bus_name) if bus_name else None
+        nodes = list(tree.descendants(tree.root, showing_only=True)) if tree else []
+        needle = sys.argv[3]
+        found = any(needle in (node.name or "") or needle in (node.description or "") for node in nodes)
+        if not found and nodes:
+            found = any(needle in (value or "") for value in aw.text_of(tree, nodes))
         print("yes" if found else "no")
         """
         let output = try command("/usr/bin/python3", ["-c", script, "\(scripts)/accessible-window.py", String(app.processIdentifier), needle])

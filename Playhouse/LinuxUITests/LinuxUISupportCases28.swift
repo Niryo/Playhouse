@@ -61,17 +61,18 @@ extension LinuxUIFixture {
         let script = """
         import importlib.util, json, sys
         spec = importlib.util.spec_from_file_location("aw", sys.argv[1]); aw = importlib.util.module_from_spec(spec); spec.loader.exec_module(aw)
-        aw.Atspi.init()
-        app = aw.application(int(sys.argv[2]))
-        anchor = next((node for node in aw.descendants(app, showing_only=True) if aw.matches_id(node, sys.argv[3])), None)
-        menu = anchor
-        while menu is not None and menu.get_role_name() not in ("menu", "popup menu"):
-            menu = menu.get_parent()
+        bus = aw.Bus()
+        bus_name = aw.application(bus, int(sys.argv[2]))
+        tree = aw.Tree(bus, bus_name) if bus_name else None
+        anchor = next((node for node in tree.descendants(tree.root, showing_only=True) if aw.matches_id(node, sys.argv[3])), None) if tree else None
+        menu = None
+        if anchor is not None:
+            menu = next((node for node in [anchor, *tree.ancestors(anchor)] if node.role_name in ("menu", "popup menu")), None)
         rows = []
         if menu is not None:
-            for node in aw.descendants(menu, showing_only=True):
-                if node is not menu and node.get_role_name() in ("button", "push button", "menu item", "toggle button", "check menu item"):
-                    rows.append({"id": node.get_accessible_id() or "", "title": node.get_name() or aw.node_text(node) or ""})
+            for node in tree.descendants(menu, showing_only=True):
+                if node is not menu and node.role_name in ("button", "push button", "menu item", "toggle button", "check menu item"):
+                    rows.append({"id": node.accessible_id or "", "title": node.name or aw.node_text(tree, node) or ""})
         print(json.dumps({"found": menu is not None, "rows": rows}))
         """
         let output = try command("/usr/bin/python3", ["-c", script, "\(scripts)/accessible-window.py", String(app.processIdentifier), item])
