@@ -8,9 +8,12 @@ import SwiftCrossUI
 extension PHView {
     @PHViewBuilder
     package func phAccessibility(_ common: AtomCommon) -> some PHView {
-        if common.testID != nil || common.label != nil || common.hint != nil || common.help != nil || common.value != nil {
+        if common.testID != nil || common.label != nil || common.hint != nil || common.help != nil || common.value != nil
+            || common.decorative == true {
             inspect(.afterUpdate) { widget in
                 applyGTKAccessibility(common, to: widget)
+                // A decorative atom is left out of the accessibility tree, as macOS hides it.
+                if common.decorative == true { playhouse_gtk_set_accessible_hidden(widget.widgetPointer, 1) }
             }
         } else {
             self

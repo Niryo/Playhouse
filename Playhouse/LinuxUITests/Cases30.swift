@@ -1,9 +1,596 @@
 import Foundation
 
-// Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases30.swift.
+// Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases30.swift. The plugin
+// catalog cases are in Cases30Renderer.swift and Cases30Composites.swift.
 extension LinuxUIFixture {
+    // case-contract: test_settings_cpu_usage_color_max_round_trip | The CPU usage color maximum defaults to one fully busy core per logical CPU, round-trips through the CLI/XPC settings commands, and rejects a non-positive value as invalid_argument without changing the stored setting.
+    func test_settings_cpu_usage_color_max_round_trip() throws {
+        try launchApp(defaultParent: fixture.parent.path)
+        func stored() -> Int? { (try? runCLI(["settings", "get"]))?["result"].flatMap { $0 as? [String: Any] }?["cpuUsageColorMax"] as? Int }
+        let expectedDefault = ProcessInfo.processInfo.activeProcessorCount * 100
+        try assert(stored() == expectedDefault, "The bar's scale tops out at one busy core per logical CPU by default: \(String(describing: stored()))")
+
+        // Linux shows Settings as a page of the main window (macOS: the Settings window, Cmd-,).
+        try keys("ctrl+comma")
+        let maxField = try settingsControl30("cpu-usage-color-max-field")
+        // Linux shows the plain number (macOS: the locale's grouping, as `formatted()`).
+        try assert(fieldText30(maxField) == String(expectedDefault), "The field should show the stored maximum: \(fieldText30(maxField))")
+        try attach("Workspace Settings exposes the CPU usage color maximum")
+        try replaceText(in: maxField, with: "250")
+        try keys("Return")
+        try waitUntil(timeout: .seconds(10), "An edited maximum should save through the same settings manager the CLI reads.") { stored() == 250 }
+        try click(waitFor("close-workspace-settings"))
+        try waitForAbsence("cpu-usage-color-max-field", timeout: .seconds(5))
+
+        try assertCLIError(try runCLI(["settings", "set-cpu-usage-color-max", "0"], expectedStatus: 2), code: "invalid_argument")
+        try assert(stored() == 250, "A rejected maximum should leave the stored one alone.")
+    }
+
+    // case-contract: test_settings_system_prompts_customize_and_reset | `settings prompts` lists the four prompts Playhouse sends on its own, in order pr-description, green, merge-conflicts and task-title, each with its title, when it is used, its default text and its current text, all at their defaults. `settings set-prompt` saves a changed prompt from --text or from a --file (trimmed), which is reported as custom and persists across fresh reads; text equal to the default is stored as no change; blank text, text over 8,000 characters and an unknown prompt are invalid_argument and leave the stored prompt alone, and resetting an unknown prompt is invalid_argument too. A changed task title prompt is what the next title generation sends to the task's provider, followed by the task's request, and `settings reset-prompt` returns a prompt to its default, which the next title generation sends again. In the visible UI, Workspace Settings has a System Prompts tab beside General that shows each prompt in an editor with a Default status; editing the task title prompt and clicking Save stores it where the bridge reads it and shows Custom, a prompt changed through the CLI shows in the open tab, and Reset to Default returns a prompt to its default.
+    func test_settings_system_prompts_customize_and_reset() throws {
+        let executable = try makeCodexFixture(emptyQuestions: false)
+        codexFixtureExecutable = executable.path
+        try launchApp(defaultParent: fixture.parent.path)
+        func prompts() throws -> [[String: Any]] {
+            try unwrap((try runCLI(["settings", "prompts"])["result"] as? [String: Any])?["prompts"] as? [[String: Any]], "prompts")
+        }
+        func prompt(_ id: String) throws -> [String: Any] {
+            try unwrap(try prompts().first { $0["id"] as? String == id }, "prompt \(id)")
+        }
+        let ids = try prompts().compactMap { $0["id"] as? String }
+        try assert(ids == ["pr-description", "green", "merge-conflicts", "task-title"], "The four prompts in order: \(ids)")
+        let defaults = Dictionary(uniqueKeysWithValues: try prompts().compactMap { item in
+            (item["id"] as? String).flatMap { id in (item["defaultText"] as? String).map { (id, $0) } }
+        })
+        let defaultTitle = try unwrap(defaults["task-title"], "default title prompt")
+
+        // Linux shows Settings as one page of the main window with each tab's content under its
+        // title (macOS: a Settings window with a toolbar tab per page), so the System Prompts tab
+        // is the titled section that follows General's.
+        try keys("ctrl+comma")
+        let general = try waitFor("name:General", timeout: .seconds(10))
+        _ = try waitFor("close-workspace-settings")
+        let promptsTab = try revealInSettingsPage30("name:System Prompts")
+        try assert(promptsTab.top > general.top && abs(promptsTab.left - general.left) <= 4,
+                   "The System Prompts tab sits beside General, after it on the page: \(promptsTab.bounds) vs \(general.bounds)")
+        func editorText(_ id: String) -> String { ((try? query("system-prompt-editor-\(id)")) ?? nil).map(fieldText30) ?? "" }
+        func status(_ id: String) -> String { accessibleLabelOrValue(of: (try? query("system-prompt-status-\(id)")) ?? nil) }
+        for id in ids {
+            _ = try waitFor("system-prompt-editor-\(id)", timeout: .seconds(5))
+            try assert(editorText(id) == defaults[id], "The \(id) editor shows its default: \(editorText(id))")
+            try assert(status(id) == "Default", "The \(id) prompt reads Default: \(status(id))")
+        }
+        _ = try revealInSettingsPage30("system-prompt-editor-pr-description")
+        try attach("System Prompts tab with every prompt at its default")
+
+        // Editing the task title prompt and saving it stores it where the bridge reads it.
+        let customTitle = "Write a concise task title of at most 8 words, in the imperative mood, for this request. Return only the title:"
+        try replaceText(in: revealInSettingsPage30("system-prompt-editor-task-title"), with: customTitle)
+        _ = try waitFor("system-prompt-save-task-title", timeout: .seconds(5)) { $0.enabled }
+        try click(revealInSettingsPage30("system-prompt-save-task-title"))
+        try waitUntil(timeout: .seconds(10), "Saving should store the prompt through the settings the CLI reads.") {
+            (try? prompt("task-title"))?["text"] as? String == customTitle
+        }
+        try assert(try prompt("task-title")["custom"] as? Bool == true, "The saved title prompt is custom")
+        try waitUntil(timeout: .seconds(5), "A saved change shows Custom.") { status("task-title") == "Custom" }
+        _ = try waitFor("system-prompt-save-task-title", timeout: .seconds(5)) { !$0.enabled }
+        try attach("Task title prompt edited in the System Prompts tab", elementID: "system-prompt-editor-task-title")
+
+        // A blank prompt is refused, and the saved one stays.
+        try replaceText(in: revealInSettingsPage30("system-prompt-editor-task-title"), with: "")
+        try click(revealInSettingsPage30("system-prompt-save-task-title"))
+        _ = try waitFor("alert", timeout: .seconds(5))
+        let alertTitle = try waitFor("alert-title", timeout: .seconds(5))
+        try assert(accessibleLabelOrValue(of: alertTitle).contains("Couldn't save system prompt"), "A blank prompt should be refused with an alert: \(accessibleLabelOrValue(of: alertTitle))")
+        try attach("A blank system prompt is refused", elementID: "alert")
+        try dismissAlert("OK")
+        try assert(try prompt("task-title")["text"] as? String == customTitle, "A refused prompt leaves the saved one alone.")
+        try click(revealInSettingsPage30("system-prompt-editor-task-title"))
+        try type(customTitle)
+
+        // The saved prompt is what title generation sends, followed by the request.
+        try createTaskFixture(title: "System prompt title", roots: [fixture.primary.path])
+        let taskID = try taskID(named: "System prompt title")
+        func generatedTitlePrompt(_ request: String) throws -> String {
+            let generated = try unwrap(try runCLI(["task", "title", taskID, "--prompt", request])["result"] as? [String: Any], "generated title")
+            try assert(generated["title"] as? String == "Generated fixture title", "The fixture names the task: \(generated)")
+            // The fixture logs every turn/start, helper turns such as title generation included.
+            let texts = ((try? String(contentsOf: URL(fileURLWithPath: executable.path + ".turn-starts"), encoding: .utf8)) ?? "").split(separator: "\n")
+                .compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["text"] as? String }
+            return try unwrap(texts.last { $0.hasPrefix("Write a concise task title") }, "title prompt")
+        }
+        try assert(try generatedTitlePrompt("Fix the flaky login test") == "\(customTitle)\n\nFix the flaky login test",
+                   "Title generation sends the changed prompt, then the task's request.")
+
+        // A prompt changed through the CLI shows in the open tab.
+        let changelog = "Write the pull request description as a short changelog."
+        _ = try runCLI(["settings", "set-prompt", "pr-description", "--text", changelog])
+        try waitUntil(timeout: .seconds(5), "The open tab follows a change made through the CLI: \(editorText("pr-description"))") {
+            editorText("pr-description") == changelog && status("pr-description") == "Custom"
+        }
+        _ = try revealInSettingsPage30("system-prompt-status-pr-description")
+        try attach("System Prompts tab showing two changed prompts")
+
+        // Reset to Default returns each prompt to its default.
+        for id in ["pr-description", "task-title"] {
+            try click(revealInSettingsPage30("system-prompt-reset-\(id)"))
+            try waitUntil(timeout: .seconds(5), "Reset to Default clears the \(id) change.") { (try? prompt(id))?["custom"] as? Bool == false }
+            try waitUntil(timeout: .seconds(5), "The \(id) editor returns to its default: \(editorText(id))") {
+                editorText(id) == defaults[id] && status(id) == "Default"
+            }
+        }
+        try assert(try generatedTitlePrompt("Add dark mode") == "\(defaultTitle)\n\nAdd dark mode", "A reset prompt sends the default again.")
+        try assertCLIError(try runCLI(["settings", "set-prompt", "unknown", "--text", "Anything"], expectedStatus: 2), code: "invalid_argument")
+        try attach("System Prompts tab after Reset to Default")
+        try click(waitFor("close-workspace-settings"))
+    }
+
+    // case-contract: test_task_repository_add_worktree_keeps_several_worktrees_per_repository | `task repository add-worktree` gives a task another worktree of a repository it already has, created at once on its own new branch (the given name, or a fresh one from the task title), and adding an already attached repository again does the same, so one repository can hold several worktrees, each listed with its own path and branch and persisted across fresh reads. A second worktree on a branch the task already uses is rejected and leaves the task unchanged. While a repository has several worktrees, `--repo` alone no longer picks one: remove, renew, edit and pr link fail with an error naming each worktree path and asking for `--worktree`, and `--worktree <path>`, like that worktree's chip remove badge, removes just that worktree and its folder. Each worktree's chip opens that worktree's settings. The next agent turn lists every worktree mapping and is told to open pull requests with task pr create or register them with task pr link, never to switch a worktree's branch, and to use add-worktree for another branch. `task create` can list a repository more than once: each entry is its own pending worktree with its own chip, the further automatic ones waiting as auto 2, auto 3 and so on, so each can be edited or removed on its own (with `--worktree-branch` naming it on the CLI), and starting the task gives each its own branch; giving two of them the same branch is rejected as invalid_argument and creates no task.
+    func test_task_repository_add_worktree_keeps_several_worktrees_per_repository() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        // Started worktrees without a pull request are looked up on GitHub by the card's probe.
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: try makeGitHubStateFixture(expectedNumbers: []))
+        let created = try unwrap(try runCLI([
+            "task", "create", "--title", "Several worktrees UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path,
+        ])["result"] as? [String: Any], "created task")
+        let taskID = try unwrap(created["id"] as? String, "task ID")
+        try openTask(named: "Several worktrees UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Several worktrees UI")
+        let first = try unwrap(try worktreeRecords30(taskID).first, "first worktree")
+        let firstBranch = try unwrap(first["branch"] as? String, "first branch")
+        let firstPath = try unwrap(first["worktreePath"] as? String, "first path")
+
+        // The chip's settings add another worktree of the same repository on a typed branch.
+        let badge = try waitFor("conversation-repository-badge-primary", timeout: .seconds(10))
+        // A chip with a branch beside the name is wider than the name-only chip, unless the header squeezes it.
+        let nameOnlyChipWidth = badge.width
+        try click(badge)
+        let branchField = try waitFor("conversation-repository-new-worktree-branch", timeout: .seconds(5))
+        try replaceText(in: branchField, with: "second-line")
+        try attach("Repository settings offer another worktree on its own branch")
+        if let popover = try popoverWindowBounds(containing: branchField) {
+            try attachBounds30(popover, named: "The repository settings' Add worktree section")
+        }
+        try click(waitFor("conversation-repository-add-worktree-button"))
+        let secondBadgeID = "conversation-repository-badge-primary-second-line"
+        let firstBadgeID = "conversation-repository-badge-primary-\(firstBranch)"
+        _ = try waitFor(secondBadgeID, timeout: .seconds(20))
+        _ = try waitFor(firstBadgeID, timeout: .seconds(5))
+        let records = try worktreeRecords30(taskID)
+        try assert(records.count == 2, "Two worktrees: \(records)")
+        let second = try unwrap(records.last, "second worktree")
+        let secondPath = try unwrap(second["worktreePath"] as? String, "second path")
+        try assert(second["branch"] as? String == "second-line", "The added worktree is on the typed branch")
+        try assert(second["isPending"] as? Bool == false, "An added worktree is created at once.")
+        try assert(second["repositoryPath"] as? String == first["repositoryPath"] as? String, "Both worktrees are of one repository")
+        try assert(secondPath != firstPath, "Each worktree has its own path")
+        try assert(try runGitOutput(URL(fileURLWithPath: secondPath), "branch", "--show-current") == "second-line", "The second worktree checks out its branch")
+        for chipID in [firstBadgeID, secondBadgeID] {
+            let chip = try waitFor(chipID)
+            try assert(chip.width > nameOnlyChipWidth + 20, "A worktree chip shows its name and branch untruncated: \(chip.bounds) vs \(nameOnlyChipWidth)")
+        }
+        try attach("Two worktrees of one repository, one chip per branch")
+        try attach("The second worktree's chip with its branch", elementID: secondBadgeID)
+
+        // Each chip opens the settings of its own worktree.
+        try click(waitFor(secondBadgeID))
+        try waitUntil(timeout: .seconds(5), "The second chip opens the second worktree's settings") {
+            self.accessibleLabelOrValue(of: try self.query("conversation-repository-branch-value")).contains("second-line")
+        }
+        try keys("Escape")
+        try waitForAbsence("conversation-repository-new-worktree-branch", timeout: .seconds(5))
+
+        // The same branch again is rejected in the window and leaves the task unchanged.
+        try click(waitFor(firstBadgeID))
+        let firstBranchField = try waitFor("conversation-repository-new-worktree-branch", timeout: .seconds(5))
+        try waitUntil(timeout: .seconds(5), "The first chip opens the first worktree's settings") {
+            self.accessibleLabelOrValue(of: try self.query("conversation-repository-branch-value")).contains(firstBranch)
+        }
+        try replaceText(in: firstBranchField, with: "second-line")
+        try click(waitFor("conversation-repository-add-worktree-button"))
+        let error = try waitFor("codex-chat-error", timeout: .seconds(10))
+        let errorText = accessibleLabelOrValue(of: error) + (error.value ?? "")
+        try assert(errorText.contains("already has a worktree on branch 'second-line'"), errorText)
+        try assert(try worktreeRecords30(taskID).count == 2, "A rejected worktree changes nothing")
+        try keys("Escape")
+        let duplicate = try runCLI(["task", "repository", "add-worktree", taskID, "--repo", fixture.primary.path, "--branch", "second-line"], expectedStatus: 2)
+        try assertCLIError(duplicate, code: "invalid_argument")
+
+        // Adding the attached repository again is one more worktree, on a fresh branch.
+        let third = try unwrap(((try runCLI(["task", "repository", "add", taskID, "--repo", fixture.primary.path])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]])?.last, "third worktree")
+        let thirdBranch = try unwrap(third["branch"] as? String, "third branch")
+        let thirdPath = try unwrap(third["worktreePath"] as? String, "third path")
+        try assert(thirdBranch != firstBranch, "The third worktree is on a fresh branch")
+        try assert(thirdBranch.hasPrefix("several-worktrees-ui"), thirdBranch)
+        let thirdBadgeID = "conversation-repository-badge-primary-\(thirdBranch)"
+        _ = try waitFor(thirdBadgeID, timeout: .seconds(10))
+        try assert(try worktreeRecords30(taskID).compactMap { $0["worktreePath"] as? String } == [firstPath, secondPath, thirdPath], "Every worktree persists.")
+
+        for command in [
+            ["task", "repository", "remove", taskID, "--repo", fixture.primary.path],
+            ["task", "repository", "renew", taskID, "--repo", fixture.primary.path],
+            ["task", "repository", "edit", taskID, "--repo", fixture.primary.path, "--branch", "x", "--branch-from", "main"],
+            ["task", "pr", "link", taskID, "--repo", fixture.primary.path, "--url", "https://github.com/playhouse-test/fixture/pull/1"],
+        ] {
+            let ambiguous = try runCLI(command, expectedStatus: 2)
+            try assertCLIError(ambiguous, code: "invalid_argument")
+            let message = cliErrorMessage30(ambiguous)
+            try assert(message.contains("has 3 worktrees on this task") && message.contains("--worktree"), message)
+            for path in [firstPath, secondPath, thirdPath] { try assert(message.contains(path), message) }
+        }
+        try assert(try worktreeRecords30(taskID).count == 3, "Ambiguous commands change nothing.")
+
+        // The third chip's remove badge removes just that worktree.
+        try click(waitFor("remove-conversation-repository-primary-\(thirdBranch)", timeout: .seconds(5)))
+        try waitForAbsence(thirdBadgeID, timeout: .seconds(10))
+        try assert(try query(secondBadgeID) != nil && query(firstBadgeID) != nil, "The other chips stay")
+        try assert(try worktreeRecords30(taskID).compactMap { $0["worktreePath"] as? String } == [firstPath, secondPath], "Only the third worktree is removed")
+        try waitUntil(timeout: .seconds(20), "Removing a worktree removes its folder.") { !FileManager.default.fileExists(atPath: thirdPath) }
+
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Several worktrees UI", prompt: "Keep going on both lines.")
+        let history = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: try unwrap(codexFixtureExecutable, "fixture") + ".history"))) as? [String: Any]
+        let instructions = ([history?["threadStartDeveloperInstructions"]] + ((history?["threadResumeDeveloperInstructions"] as? [Any]) ?? []))
+            .compactMap { $0 as? String }.joined(separator: "\n")
+        let repositoryPath = try unwrap(first["repositoryPath"] as? String, "repository path")
+        try assert(instructions.contains("\(repositoryPath) -> \(firstPath)"), "The turn lists the first mapping")
+        try assert(instructions.contains("\(repositoryPath) -> \(secondPath)"), "The turn lists the second mapping")
+        // The rules name the commands; their usage is in the task agent's help, with this task's ID given.
+        try assert(instructions.contains("create one with task repository add-worktree and work in its returned worktreePath"), "The turn is told to use add-worktree")
+        try assert(instructions.contains("register it right away with task pr link from that worktree's branch"), "The turn is told to use pr link")
+        try assert(instructions.contains("This task's ID is \(taskID)."), "The turn is given its task ID")
+        try assert(instructions.contains("\(cliPath)' help --for task"), "The turn is pointed at the task help")
+        try assert(instructions.contains("Never switch the branch checked out in a task worktree"), "The turn is told never to switch branches")
+
+        // A new task can list one repository twice: each gets its own chip and, once started, its own branch.
+        let repeated = try unwrap(try runCLI([
+            "task", "create", "--title", "Repeated repository UI", "--prompt", "Fixture task description.",
+            "--repo", fixture.primary.path, "--repo", fixture.primary.path, "--repo", fixture.primary.path,
+        ])["result"] as? [String: Any], "repeated task")
+        let repeatedID = try unwrap(repeated["id"] as? String, "repeated task ID")
+        let pending = try worktreeRecords30(repeatedID).map { "\($0["branch"] as? String ?? "") \($0["isPending"] as? Bool ?? false)" }
+        try assert(pending == ["auto true", "auto 2 true", "auto 3 true"], "Each repeated entry waits as its own automatic worktree: \(pending)")
+        try openTask(named: "Repeated repository UI")
+        _ = try waitFor("conversation-repository-badge-primary-auto", timeout: .seconds(10))
+        _ = try waitFor("conversation-repository-badge-primary-auto 2")
+        _ = try waitFor("conversation-repository-badge-primary-auto 3")
+        var pendingChips: [AccessibleElement] = []
+        for name in ["auto", "auto 2", "auto 3"] {
+            let chip = try waitFor("conversation-repository-badge-primary-\(name)")
+            try assert(chip.width > nameOnlyChipWidth + 20, "Three chips of one repository still show name and branch: \(name) \(chip.bounds)")
+            pendingChips.append(chip)
+        }
+        try assert(try waitFor("task-view-title").width > 100, "The title keeps room beside three chips.")
+        try attach("A new task lists one repository three times")
+        try attachRegionScreenshot(pendingChips, named: "One chip per pending worktree: auto, auto 2, auto 3")
+
+        // Each pending duplicate is edited and removed on its own.
+        try click(waitFor("conversation-repository-badge-primary-auto 2"))
+        let pendingBranchEdit = try waitFor("conversation-repository-branch-edit", timeout: .seconds(5))
+        try assert(accessibleLabelOrValue(of: try waitFor("conversation-repository-branch-value")) == "auto 2", "The second chip opens the auto 2 worktree")
+        try click(pendingBranchEdit)
+        try replaceText(in: waitFor("conversation-repository-branch", timeout: .seconds(5)), with: "repeated-second-ui")
+        try click(waitFor("conversation-repository-branch-save"))
+        try waitUntil(timeout: .seconds(10), "Saving the second chip's branch changes only that worktree.") {
+            (try? self.worktreeRecords30(repeatedID).compactMap { $0["branch"] as? String }) == ["auto", "repeated-second-ui", "auto 3"]
+        }
+        try keys("Escape")
+        try waitForAbsence("conversation-repository-branch-value", timeout: .seconds(5))
+        try click(waitFor("remove-conversation-repository-primary-auto 3"))
+        try waitUntil(timeout: .seconds(10), "Removing the third chip removes only that worktree.") {
+            (try? self.worktreeRecords30(repeatedID).compactMap { $0["branch"] as? String }) == ["auto", "repeated-second-ui"]
+        }
+        try waitForAbsence("conversation-repository-badge-primary-auto 3", timeout: .seconds(10))
+        let editedChip = try waitFor("conversation-repository-badge-primary-repeated-second-ui", timeout: .seconds(10))
+        let autoChip = try waitFor("conversation-repository-badge-primary-auto")
+        try attachRegionScreenshot([autoChip, editedChip], named: "The edited and remaining pending worktree chips")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Repeated repository UI")
+        let started = try worktreeRecords30(repeatedID)
+        let startedBranches = started.compactMap { $0["branch"] as? String }
+        try assert(Set(startedBranches).count == 2, "Each worktree starts on its own branch: \(startedBranches)")
+        try assert(Set(started.compactMap { $0["worktreePath"] as? String }).count == 2, "Each worktree has its own path")
+        for record in started {
+            let path = try unwrap(record["worktreePath"] as? String, "started path")
+            try assert(try runGitOutput(URL(fileURLWithPath: path), "branch", "--show-current") == record["branch"] as? String, "\(path) checks out its branch")
+        }
+        var startedChips: [AccessibleElement] = []
+        for branch in startedBranches {
+            startedChips.append(try waitFor("conversation-repository-badge-primary-\(branch)", timeout: .seconds(10)))
+        }
+        try attach("Both worktrees of the repeated repository started on their own branches")
+        try attachRegionScreenshot(startedChips, named: "The repeated repository's started worktree chips")
+        let tasksBefore = try tasksFromBoardList().count
+        let sameBranch = try runCLI([
+            "task", "create", "--title", "Same branch twice UI", "--prompt", "Fixture task description.",
+            "--repo", fixture.primary.path, "--repo", fixture.primary.path, "--branch", "\(fixture.primary.path)=twice",
+        ], expectedStatus: 2)
+        try assertCLIError(sameBranch, code: "invalid_argument")
+        try assert(cliErrorMessage30(sameBranch).contains("needs its own branch"), cliErrorMessage30(sameBranch))
+        try assert(try tasksFromBoardList().count == tasksBefore, "A rejected create adds no task.")
+    }
+
+    // case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests.
+    func test_task_pr_status_detects_branch_pull_requests_and_switched_branches() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"], "gh state"))
+        let detectLogURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_DETECT_LOG"], "gh detect log"))
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: ghEnvironment)
+        let created = try unwrap(try runCLI([
+            "task", "create", "--title", "Detect pull requests UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path,
+        ])["result"] as? [String: Any], "created task")
+        let taskID = try unwrap(created["id"] as? String, "task ID")
+        try openTask(named: "Detect pull requests UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Detect pull requests UI")
+        try click(waitFor("back-to-board-button"))
+        let first = try unwrap(try worktreeRecords30(taskID).first, "first worktree")
+        let firstBranch = try unwrap(first["branch"] as? String, "first branch")
+        let firstPath = try unwrap(first["worktreePath"] as? String, "first path")
+        let second = try unwrap(((try runCLI(["task", "repository", "add-worktree", taskID, "--repo", fixture.primary.path, "--branch", "detect-second"])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]])?.last, "second worktree")
+        let secondPath = try unwrap(second["worktreePath"] as? String, "second path")
+
+        let nothing = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]]
+        try assert(nothing?.count == 0, "No pull request exists yet.")
+        let probes = (try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? ""
+        try assert(probes.contains("--head \(firstBranch) --state all") && probes.contains("--head detect-second --state all"), probes)
+        try assert(try worktreeRecords30(taskID).compactMap { $0["pullRequestNumber"] as? Int } == [], "A read that finds nothing records nothing")
+
+        // Both PRs were opened with gh pr create, outside Playhouse. The card's own probe finds them:
+        // a third worktree changes its branches, so it looks again without any CLI status read.
+        try "head.\(firstBranch)=611\nhead.detect-second=612\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        let probe = try unwrap(((try runCLI(["task", "repository", "add-worktree", taskID, "--repo", fixture.primary.path, "--branch", "detect-probe"])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]])?.last, "probe worktree")
+        let link611 = "task-pr-link-\(taskID)-611", link612 = "task-pr-link-\(taskID)-612"
+        _ = try waitFor(link611, timeout: .seconds(30))
+        _ = try waitFor(link612, timeout: .seconds(15))
+        try assert(try worktreeRecords30(taskID).compactMap { $0["pullRequestNumber"] as? Int } == [611, 612], "The card's probe records both PRs")
+        _ = try runCLI(["task", "repository", "remove", taskID, "--worktree", try unwrap(probe["worktreePath"] as? String, "probe path")])
+        let status = try unwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]], "status")
+        try assert(Set(status.compactMap { item in (item["number"] as? Int).map { "\($0) \(item["worktreePath"] as? String ?? "")" } })
+                   == ["611 \(firstPath)", "612 \(secondPath)"], "Each PR is listed with its worktree: \(status)")
+        _ = try revealOnBoard(link612)
+        try attach("Card lists both detected pull requests")
+        try attach("The card's pull request links, one per worktree", elementID: "task-card-\(taskID)")
+
+        // Someone switches the second worktree to another branch by hand and opens a PR there, later closed.
+        try runGit(URL(fileURLWithPath: secondPath), "checkout", "-q", "-b", "detect-switched")
+        try "head.\(firstBranch)=611\nhead.detect-second=612\nhead.detect-switched=613\n613.closed=true\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        let switchedStatus = try unwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]], "switched status")
+        let listed = switchedStatus.map { "\($0["number"] as? Int ?? 0) closed=\($0["closed"] as? Bool ?? false) past=\($0["past"] as? Bool ?? false)" }.sorted()
+        try assert(listed == ["611 closed=false past=false", "612 closed=false past=true", "613 closed=true past=false"],
+                   "The status read lists the open PR, the closed one and the earlier branch's PR, marked past: \(listed)")
+        try assert(switchedStatus.first { $0["number"] as? Int == 613 }?["health"] as? String == "closed", "The closed PR has closed health")
+        let switched = try unwrap(try worktreeRecords30(taskID).last, "switched worktree")
+        try assert(switched["branch"] as? String == "detect-switched", "The checked-out branch replaces the recorded one.")
+        try assert(switched["pullRequestNumber"] as? Int == 613, "The switched branch's PR is recorded")
+        try assert(switched["isPullRequestClosed"] as? Bool == true, "The switched branch's PR is closed")
+        try assert(try pastPullRequestNumbers30(taskID) == [612], "The earlier branch's PR stays listed.")
+        try assert(try worktreeRecords30(taskID).first?["pullRequestNumber"] as? Int == 611, "The other worktree keeps its PR.")
+        let link613 = "task-pr-link-\(taskID)-613"
+        _ = try waitFor(link613, timeout: .seconds(15))
+        _ = try waitFor(link613, timeout: .seconds(10)) { $0.value == "closed" }
+        try assert(try query(link612) != nil && query(link611) != nil, "The earlier PRs stay on the card.")
+        _ = try revealOnBoard(link613)
+        try attach("Switched branch: earlier PR kept, closed PR shown")
+
+        // The closed PR is replaced by a fresh one for the same branch.
+        try "head.\(firstBranch)=611\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+        try assert(try worktreeRecords30(taskID).last?["pullRequestNumber"] as? Int == 614, "A later PR replaces the closed one")
+        try assert(try pastPullRequestNumbers30(taskID) == [612, 613], "The closed PR joins the past ones")
+        _ = try waitFor("task-pr-link-\(taskID)-614", timeout: .seconds(15))
+
+        // The first worktree's PR merges; renewing just that worktree gives it a fresh branch.
+        try "611=merged\nhead.\(firstBranch)=611\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+        try assert(try worktreeRecords30(taskID).first?["isPullRequestMerged"] as? Bool == true, "The status read records the merge")
+        let renewed = try unwrap((try runCLI(["task", "repository", "renew", taskID, "--worktree", firstPath])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]], "renewed")
+        try assert(renewed.count == 2, "Both worktrees stay")
+        try assert(renewed[0]["branch"] as? String != firstBranch, "The renewed worktree is on a fresh branch.")
+        try assert(renewed[0]["pullRequestNumber"] as? Int == nil, "The renewed worktree has no PR yet")
+        try assert(renewed[1]["worktreePath"] as? String == secondPath, "The other worktree keeps its path")
+        try assert(renewed[1]["branch"] as? String == "detect-switched", "The other worktree keeps its branch")
+        try assert(renewed[1]["pullRequestNumber"] as? Int == 614, "The other worktree and its PR are unchanged.")
+        try assert(try pastPullRequestNumbers30(taskID).sorted() == [611, 612, 613], "The merged PR is listed once with the past ones.")
+        _ = try waitFor("task-pr-link-\(taskID)-611", timeout: .seconds(15)) { $0.value == "merged" }
+        try assert(try query("task-pr-link-\(taskID)-614") != nil, "The sibling's PR stays on the card.")
+        try attach("Renewed worktree: merged PR kept, sibling unchanged")
+
+        try "611=merged\n614=merged\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        try assert((try runCLI(["task", "move", taskID, "Done"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])?["status"] as? String == "Done", "The task moves to Done")
+        let probesAtDone = (try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? ""
+        let doneStatus = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]]
+        let doneListed = (doneStatus ?? []).map { "\($0["number"] as? Int ?? 0) past=\($0["past"] as? Bool ?? false)" }.sorted()
+        try assert(doneListed == ["611 past=true", "612 past=true", "613 past=true", "614 past=false"],
+                   "A Done task lists its recorded pull requests without probing: \(doneListed)")
+        try assert(((try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? "") == probesAtDone, "A Done task is never probed.")
+        try click(waitFor("done-archive-button"))
+        _ = try waitFor("done-archive-task-\(taskID)", timeout: .seconds(10))
+        for number in [611, 612, 613, 614] {
+            let link = try waitFor("done-archive-pr-link-\(taskID)-\(number)", timeout: .seconds(10))
+            // Four links beside the title keep each number on one line: a wrapped
+            // number would shrink its link to the 30 pt minimum.
+            try assert(link.width > 31, "PR #\(number) isn't wrapped: \(link.bounds)")
+        }
+        try assert(try query("done-archive-pr-link-\(taskID)-613")?.value == "closed", "The archive reads #613 as closed")
+        try assert(try query("done-archive-pr-link-\(taskID)-614")?.value == "merged", "The archive reads #614 as merged")
+        try attach("The Done archive row's pull request links", elementID: "done-archive-task-\(taskID)")
+        try attach("Done archive lists every pull request of the task")
+    }
+
+    // case-contract: test_task_pr_link_registers_pull_request_for_worktree_branch | `task pr link <task-id> --worktree <path> --url <pr-url>` reads the pull request from GitHub and records it on that worktree when its head branch is the worktree's checked-out branch, so `task get` and `task pr status` list it. A pull request for another branch is rejected with an error naming both branches, an invalid URL and a pull request GitHub can't find are rejected, and each failure leaves the task unchanged. With one worktree of the repository `--repo` selects it; a pull request GitHub later closes is recorded as closed on the next read, and the worktree's chip settings in the task header show it as #N · closed, linking to it; linking again replaces the link and keeps the earlier pull request listed with the task's past pull requests. A worktree switched by hand to a branch that can't be a task branch (the repository's default branch) keeps its recorded branch and pull request on a read, and linking that branch's pull request is rejected. Linking is rejected on a Done task.
+    func test_task_pr_link_registers_pull_request_for_worktree_branch() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"], "gh state"))
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: ghEnvironment)
+        let created = try unwrap(try runCLI([
+            "task", "create", "--title", "Link pull requests UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path,
+        ])["result"] as? [String: Any], "created task")
+        let taskID = try unwrap(created["id"] as? String, "task ID")
+        try openTask(named: "Link pull requests UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Link pull requests UI")
+        try click(waitFor("back-to-board-button"))
+        let record = try unwrap(try worktreeRecords30(taskID).first, "worktree")
+        let branch = try unwrap(record["branch"] as? String, "branch")
+        let worktreePath = try unwrap(record["worktreePath"] as? String, "worktree path")
+        // Only the other branch's PR exists yet, so the card's own probe has nothing to detect.
+        try "head.someone-else=622\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        let link = ["task", "pr", "link", taskID, "--worktree", worktreePath, "--url"]
+
+        try assertCLIError(try runCLI(link + ["not a url"], expectedStatus: 2, extraEnvironment: ghEnvironment), code: "invalid_argument")
+        let mismatch = try runCLI(link + ["https://github.com/playhouse-test/fixture/pull/622"], expectedStatus: 2, extraEnvironment: ghEnvironment)
+        try assertCLIError(mismatch, code: "invalid_argument")
+        try assert(cliErrorMessage30(mismatch).contains("is for branch 'someone-else'"), cliErrorMessage30(mismatch))
+        try assert(cliErrorMessage30(mismatch).contains("is on branch '\(branch)'"), cliErrorMessage30(mismatch))
+        let missing = try runCLI(link + ["https://github.com/playhouse-test/fixture/pull/699"], expectedStatus: 1, extraEnvironment: ghEnvironment)
+        try assert(missing["ok"] as? Bool == false, "A PR GitHub can't find is rejected")
+        try assert(try worktreeRecords30(taskID).first?["pullRequestNumber"] as? Int == nil, "Failed links change nothing.")
+        try assert(try query("task-pr-link-\(taskID)-622") == nil, "The other branch's PR never reaches the card")
+
+        try "head.\(branch)=621\nhead.someone-else=622\nhead.\(branch)-later=623\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        let linked = try unwrap(((try runCLI(link + ["https://github.com/playhouse-test/fixture/pull/621"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]])?.first, "linked worktree")
+        try assert(linked["pullRequestNumber"] as? Int == 621, "The link records #621")
+        try assert(linked["pullRequestURL"] as? String == "https://github.com/playhouse-test/fixture/pull/621", "The link records its URL")
+        let status = try unwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]], "status")
+        try assert(status.compactMap { $0["number"] as? Int } == [621], "The status lists the linked PR")
+        try assert(status.first?["worktreePath"] as? String == worktreePath, "The status names its worktree")
+        let link621 = "task-pr-link-\(taskID)-621"
+        _ = try waitFor(link621, timeout: .seconds(15))
+        _ = try revealOnBoard(link621)
+        try attach("Linked pull request on the card")
+
+        // GitHub closes the linked PR: the next read records it as closed.
+        try "head.\(branch)=621\n621.closed=true\nhead.someone-else=622\nhead.\(branch)-later=623\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+        let closed = try unwrap(try worktreeRecords30(taskID).first, "closed worktree")
+        try assert(closed["pullRequestNumber"] as? Int == 621, "The closed PR stays recorded")
+        try assert(closed["isPullRequestClosed"] as? Bool == true, "A PR closed on GitHub is recorded as closed.")
+        try assert(closed["isPullRequestMerged"] as? Bool == false, "A closed PR isn't merged")
+        _ = try waitFor(link621, timeout: .seconds(15)) { $0.value == "closed" }
+        // The task header's chip settings show the worktree's pull request and its state.
+        try openTask(named: "Link pull requests UI")
+        try click(waitFor("conversation-repository-badge-primary", timeout: .seconds(10)))
+        // A recorded URL makes the row a link to the pull request on GitHub.
+        let headerPullRequest = try waitFor("conversation-repository-pull-request", timeout: .seconds(5))
+        try assert(headerPullRequest.label == "#621 · closed", "The worktree's settings name its pull request and state: \(headerPullRequest.label)")
+        try assert(headerPullRequest.value == "closed", "The row reads closed: \(String(describing: headerPullRequest.value))")
+        try attach("Worktree settings list its closed pull request")
+        if let popover = try popoverWindowBounds(containing: headerPullRequest) {
+            try attachBounds30(popover, named: "The worktree settings' pull request row")
+        }
+        try keys("Escape")
+        try waitForAbsence("conversation-repository-pull-request", timeout: .seconds(5))
+        try click(waitFor("back-to-board-button"))
+
+        // With a single worktree of the repository, --repo selects it.
+        try runGit(URL(fileURLWithPath: worktreePath), "checkout", "-q", "-b", "\(branch)-later")
+        let relinked = try unwrap(try runCLI([
+            "task", "pr", "link", taskID, "--repo", fixture.primary.path, "--url", "https://github.com/playhouse-test/fixture/pull/623",
+        ], extraEnvironment: ghEnvironment)["result"] as? [String: Any], "relinked")
+        let relinkedRecord = try unwrap((relinked["repositoryWorktrees"] as? [[String: Any]])?.first, "relinked worktree")
+        try assert(relinkedRecord["pullRequestNumber"] as? Int == 623, "Relinking records #623")
+        try assert(relinkedRecord["branch"] as? String == "\(branch)-later", "Linking records the branch the PR is for.")
+        try assert(try pastPullRequestNumbers30(taskID) == [621], "The earlier link is kept with the past PRs")
+        _ = try waitFor("task-pr-link-\(taskID)-623", timeout: .seconds(15))
+        try assert(try query(link621) != nil, "The earlier linked PR stays on the card.")
+        try attach("Relinked pull request beside the earlier one")
+
+        // A worktree switched to a branch that can't be a task branch (the default branch) keeps its record.
+        let defaultBranch = try runGitOutput(fixture.primary, "branch", "--show-current")
+        try runGit(URL(fileURLWithPath: worktreePath), "checkout", "-q", "--ignore-other-worktrees", defaultBranch)
+        try "head.\(branch)-later=623\nhead.\(defaultBranch)=624\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+        let guarded = try unwrap(try worktreeRecords30(taskID).first, "guarded worktree")
+        try assert(guarded["branch"] as? String == "\(branch)-later", "A read doesn't adopt the default branch.")
+        try assert(guarded["pullRequestNumber"] as? Int == 623, "The recorded PR stays")
+        let refused = try runCLI(link + ["https://github.com/playhouse-test/fixture/pull/624"], expectedStatus: 2, extraEnvironment: ghEnvironment)
+        try assertCLIError(refused, code: "invalid_argument")
+        try assert(cliErrorMessage30(refused).contains("is on branch '\(defaultBranch)', which can't be a task branch"), cliErrorMessage30(refused))
+        Thread.sleep(forTimeInterval: 3)
+        try assert(try query("task-pr-link-\(taskID)-624") == nil, "The default branch's PR never reaches the card.")
+        try runGit(URL(fileURLWithPath: worktreePath), "checkout", "-q", "\(branch)-later")
+
+        try "623=merged\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        try assert((try runCLI(["task", "move", taskID, "Done"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])?["status"] as? String == "Done", "The task moves to Done")
+        try assertCLIError(try runCLI(link + ["https://github.com/playhouse-test/fixture/pull/621"], expectedStatus: 1, extraEnvironment: ghEnvironment), code: "invalid_transition")
+    }
+
+    private func worktreeRecords30(_ taskID: String) throws -> [[String: Any]] {
+        try unwrap(try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]], "worktrees of \(taskID)")
+    }
+
+    private func pastPullRequestNumbers30(_ taskID: String) throws -> [Int] {
+        ((try taskRecord(id: taskID)?["pastRepositoryWorktrees"] as? [[String: Any]]) ?? []).compactMap { $0["pullRequestNumber"] as? Int }
+    }
+
+    private func cliErrorMessage30(_ response: [String: Any]) -> String {
+        (response["error"] as? [String: Any])?["message"] as? String ?? ""
+    }
+
+    /// A text control's contents: GTK exposes an entry's or a text view's text as its text.
+    private func fieldText30(_ element: AccessibleElement) -> String {
+        element.text ?? element.value ?? ""
+    }
+
+    /// Scrolls Settings' General form until `id` lies inside its visible part, as XCUITest
+    /// scrolls an element into view (Linux shows the form in its own 420-point scroll view).
+    private func settingsControl30(_ id: String) throws -> AccessibleElement {
+        let form = try waitFor("workspace-settings-general-form", timeout: .seconds(10))
+        func inside(_ element: AccessibleElement) -> Bool { element.top >= form.top && element.bottom <= form.bottom }
+        var target = try waitFor(id, timeout: .seconds(10))
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(form.midX), String(form.midY)])
+        for _ in 0..<40 {
+            guard !inside(target) else { break }
+            _ = try command("/usr/bin/xdotool", ["click", target.top < form.top ? "4" : "5"])
+            Thread.sleep(forTimeInterval: 0.15)
+            target = try waitFor(id)
+        }
+        try assert(inside(target), "\(id) should scroll into the Settings form's visible part: \(target.bounds) in \(form.bounds)")
+        return target
+    }
+
+    /// Scrolls the System Prompts tab until `id` is fully visible, as XCUITest scrolls an element
+    /// into view before clicking it. On Linux the tab is its own 420-point scroll form under its
+    /// title, on a page that scrolls too when the window is shorter than both tabs. The wheel
+    /// turns in the form's left margin, outside the prompt editors, which scroll on their own;
+    /// when the form has no further to go, it turns in the page's gap above the tab's title.
+    @discardableResult
+    private func revealInSettingsPage30(_ id: String) throws -> AccessibleElement {
+        let window = try windowBounds()
+        let windowBottom = window[1] + window[3]
+        var target = try waitFor(id, timeout: .seconds(10))
+        for _ in 0..<60 {
+            let title = try waitFor("name:System Prompts")
+            // The title itself only needs to be below the page's header; its form's rows, below it.
+            let visibleTop = id == "name:System Prompts" ? try waitFor("close-workspace-settings").bottom : title.bottom
+            let up = target.top < visibleTop
+            guard up || target.bottom > windowBottom - 4 else { return target }
+            let before = target.bounds
+            let formY = (max(title.bottom, visibleTop) + windowBottom) / 2
+            _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(title.left + 10), String(formY), "click", up ? "4" : "5"])
+            Thread.sleep(forTimeInterval: 0.15)
+            target = try waitFor(id)
+            if target.bounds == before {
+                _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(title.left + 10), String(title.top - 12), "click", up ? "4" : "5"])
+                Thread.sleep(forTimeInterval: 0.15)
+                target = try waitFor(id)
+            }
+        }
+        throw LinuxUITestFailure(message: "\(id) should scroll into the System Prompts tab: \(target.bounds) in \(window)")
+    }
+
+    private func attachBounds30(_ bounds: [Int], named name: String) throws {
+        let url = artifacts.appendingPathComponent(name + ".png")
+        let script = "import sys\nfrom PIL import ImageGrab\nx, y, w, h = map(int, sys.argv[2:6])\nImageGrab.grab(bbox=(max(0, x), max(0, y), x + w, y + h)).save(sys.argv[1])\n"
+        _ = try command("/usr/bin/python3", ["-c", script, url.path] + bounds.map(String.init))
+    }
 }
 
 extension LinuxUIFixture {
-    static let cases30: [String: LinuxUICase] = [:]
+    static let cases30: [String: LinuxUICase] = [
+        "test_settings_cpu_usage_color_max_round_trip": { try $0.test_settings_cpu_usage_color_max_round_trip() },
+        "test_settings_system_prompts_customize_and_reset": { try $0.test_settings_system_prompts_customize_and_reset() },
+        "test_task_repository_add_worktree_keeps_several_worktrees_per_repository": { try $0.test_task_repository_add_worktree_keeps_several_worktrees_per_repository() },
+        "test_task_pr_status_detects_branch_pull_requests_and_switched_branches": { try $0.test_task_pr_status_detects_branch_pull_requests_and_switched_branches() },
+        "test_task_pr_link_registers_pull_request_for_worktree_branch": { try $0.test_task_pr_link_registers_pull_request_for_worktree_branch() },
+    ]
 }

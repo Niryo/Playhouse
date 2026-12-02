@@ -108,14 +108,19 @@ enum LinuxPangoMarkup {
             if let highlight = highlights.last(where: { NSIntersectionRange($0.0, range).length > 0 }) {
                 span.append("background=\"\(highlight.1)\"")
             }
+            if attributes[.link] != nil {
+                // A link in the link color and underlined, as GTK draws an `<a>` link.
+                span.removeAll { $0.hasPrefix("foreground=") }
+                span.append("foreground=\"\(PHPlatformColor.linkColor.hex(in: environment))\"")
+            }
             if attributes[.strikethroughStyle] != nil { span.append("strikethrough=\"true\"") }
-            if attributes[.underlineStyle] != nil { span.append("underline=\"single\"") }
+            if attributes[.underlineStyle] != nil || attributes[.link] != nil { span.append("underline=\"single\"") }
             var piece = escape(string.substring(with: range))
             if !span.isEmpty { piece = "<span \(span.joined(separator: " "))>\(piece)</span>" }
-            if let link = attributes[.link] {
-                let target = (link as? URL)?.absoluteString ?? "\(link)"
-                piece = "<a href=\"\(escape(target))\">\(piece)</a>"
-            }
+            // A link is drawn by the span above and opened by `RichLabelCoordinator`, not with
+            // `<a>`: GTK aborts when an accessibility client reads the cache after a label whose
+            // links it listed is gone (the links' accessibles outlive the label, even when the
+            // label clears its markup first).
             result += piece
         }
         return result + "</span>"
@@ -213,9 +218,16 @@ private final class RichLabelCoordinator {
         gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE)
         let handler: @convention(c) (UnsafeMutableRawPointer?, OpaquePointer?, UnsafeMutableRawPointer?) -> gboolean = { _, event, context in
             let type = gdk_event_get_event_type(event)
-            guard let context, type == GDK_BUTTON_RELEASE || type == GDK_KEY_RELEASE else { return 0 }
+            guard let context, type == GDK_BUTTON_RELEASE || type == GDK_KEY_RELEASE || type == GDK_MOTION_NOTIFY else { return 0 }
             let coordinator = Unmanaged<RichLabelCoordinator>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { coordinator.scheduleReport(clearing: type == GDK_BUTTON_RELEASE) }
+            MainActor.assumeIsolated {
+                let point = coordinator.labelPoint(of: event)
+                if type == GDK_MOTION_NOTIFY {
+                    coordinator.updateLinkCursor(at: point)
+                } else {
+                    coordinator.scheduleReport(clearing: type == GDK_BUTTON_RELEASE, click: type == GDK_BUTTON_RELEASE ? point : nil)
+                }
+            }
             return 0
         }
         _ = g_signal_connect_data(UnsafeMutableRawPointer(legacy), "event", unsafeBitCast(handler, to: GCallback.self),
@@ -225,12 +237,64 @@ private final class RichLabelCoordinator {
 
     private weak var widget: Gtk.Widget?
 
-    private func scheduleReport(clearing: Bool) {
+    private func scheduleReport(clearing: Bool, click: (Double, Double)? = nil) {
         Task { @MainActor [weak self] in
             guard let self, let widget = self.widget else { return }
             self.reportSelection(widget, clearing: clearing)
+            if let click { self.openLink(at: click) }
         }
     }
+
+    /// An event's pointer position in the label's coordinates.
+    fileprivate func labelPoint(of event: OpaquePointer?) -> (Double, Double)? {
+        guard let widget, let native = gtk_widget_get_native(widget.widgetPointer) else { return nil }
+        var x = 0.0, y = 0.0, surfaceX = 0.0, surfaceY = 0.0, labelX = 0.0, labelY = 0.0
+        guard gdk_event_get_position(event, &x, &y) != 0 else { return nil }
+        gtk_native_get_surface_transform(native, &surfaceX, &surfaceY)
+        let nativeWidget = UnsafeMutablePointer<GtkWidget>(native)
+        guard gtk_widget_translate_coordinates(nativeWidget, widget.widgetPointer, x - surfaceX, y - surfaceY, &labelX, &labelY) != 0 else { return nil }
+        return (labelX, labelY)
+    }
+
+    /// The link drawn under a point in the label's coordinates.
+    private func link(at point: (Double, Double)) -> URL? {
+        guard let widget, let text, let formatted = text.formattedText else { return nil }
+        let label = OpaquePointer(widget.widgetPointer)
+        guard let layout = gtk_label_get_layout(label), let characters = gtk_label_get_text(label) else { return nil }
+        var offsetX: Int32 = 0, offsetY: Int32 = 0, index: Int32 = 0, trailing: Int32 = 0
+        gtk_label_get_layout_offsets(label, &offsetX, &offsetY)
+        guard pango_layout_xy_to_index(layout, Int32((point.0 - Double(offsetX)) * Double(PANGO_SCALE)),
+                                       Int32((point.1 - Double(offsetY)) * Double(PANGO_SCALE)), &index, &trailing) != 0 else { return nil }
+        let character = Int(g_utf8_pointer_to_offset(characters, characters + Int(index)))
+        let location = LinuxTextOffsets.utf16Offset(character, in: formatted.string)
+        guard location < formatted.length, let link = formatted.attribute(.link, at: location, effectiveRange: nil) else { return nil }
+        return link as? URL ?? (link as? String).flatMap(URL.init(string:))
+    }
+
+    /// Opens the link a click (with no selection made) landed on; a restricted label opens only
+    /// web and mail links, as macOS's text view does.
+    private func openLink(at point: (Double, Double)) {
+        guard let widget, let text, let url = link(at: point) else { return }
+        var start: Int32 = 0, end: Int32 = 0
+        if gtk_label_get_selection_bounds(OpaquePointer(widget.widgetPointer), &start, &end) != 0, end > start { return }
+        guard !text.restrictsLinks || MarkdownDocument.opensLink(url) else {
+            PlayhouseDiagnostics.record("rich_text.link.refused", fields: ["url": url.absoluteString])
+            return
+        }
+        let opened = Platform.services.open(url)
+        PlayhouseDiagnostics.record("rich_text.link.opened", fields: ["url": url.absoluteString, "opened": String(opened)])
+    }
+
+    /// The pointing hand over a link, as GTK draws over `<a>` links.
+    fileprivate func updateLinkCursor(at point: (Double, Double)?) {
+        guard let widget else { return }
+        let overLink = point.flatMap { link(at: $0) } != nil
+        guard overLink != showsLinkCursor else { return }
+        showsLinkCursor = overLink
+        gtk_widget_set_cursor_from_name(widget.widgetPointer, overLink ? "pointer" : nil)
+    }
+
+    private var showsLinkCursor = false
 
     private func reportSelection(_ widget: Gtk.Widget, clearing: Bool) {
         guard let text else { return }

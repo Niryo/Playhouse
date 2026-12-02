@@ -43,6 +43,10 @@ package struct AtomButton<Content: PHView>: PHView {
         if common.minWidth != nil || common.minHeight != nil {
             label = PHAnyView(label.frame(minWidth: common.minWidth, minHeight: common.minHeight))
         }
+        if props.controlSize == "large" {
+            // GTK has no control sizes: a large button gets the taller label macOS's large controls have.
+            label = PHAnyView(label.padding(.vertical, 4))
+        }
         if let emphasis = props.emphasis {
             // A sized button's capsule tints its own slot; GTK can't let it spill past the button.
             let padding = common.width == nil && common.height == nil ? CGFloat(emphasis) : 0

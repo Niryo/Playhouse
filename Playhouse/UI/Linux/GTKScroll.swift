@@ -106,7 +106,9 @@ final class PHScrollEndWatch {
     }
 
     private func check() {
-        guard let adjustment else { return }
+        // Until the scroll view is laid out its adjustment is all zeros, which would read as
+        // content that fits and ask for the next page at once.
+        guard let adjustment, gtk_adjustment_get_page_size(adjustment) > 0 else { return }
         let atEnd = gtk_adjustment_get_value(adjustment) + gtk_adjustment_get_page_size(adjustment) >= gtk_adjustment_get_upper(adjustment) - 40
         if atEnd && !wasAtEnd { onEndReached?() }
         wasAtEnd = atEnd
