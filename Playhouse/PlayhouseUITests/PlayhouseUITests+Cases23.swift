@@ -65,7 +65,8 @@ extension PlayhouseUITests {
         XCTAssertEqual(nonblockingStatus, "In Progress", "A non-blocking recovery answer should leave the task active until the resumed turn completes.")
         // The recovered turn and the prompt that carried its answers are shown as sent, as in CLI/XPC history.
         XCTAssertTrue(transcriptMessage("Answers received: Custom approach / fixture-secret.").waitToExist(timeout: 10))
-        XCTAssertTrue(transcriptContains("Answer: Custom approach"), "The prompt that carried the answers is shown as sent.")
+        // The answer can render before the transcript reload that follows the turn brings in its prompt.
+        XCTAssertTrue(waitUntil({ self.transcriptContains("Answer: Custom approach") }, timeout: 10), "The prompt that carried the answers is shown as sent.")
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(named: "Non-blocking question")?["status"] as? String) == "Waiting Response" }, timeout: 20))
         let fixturePath = try XCTUnwrap(codexFixtureExecutable)
         let fixtureHistoryData = try Data(contentsOf: URL(fileURLWithPath: fixturePath + ".history"))
@@ -260,7 +261,9 @@ extension PlayhouseUITests {
         XCTAssertTrue(laterResponse.waitToExist(timeout: 15) || transcriptScan { laterResponse.exists }, "The first answer gets its reply.")
         XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 10))
         XCTAssertTrue(transcriptScan { laterCard.exists && laterCard.staticTexts["Answered"].exists }, "The answered card is marked Answered.")
-        XCTAssertTrue(revealInConversation(submit), "Answering one question leaves the other answerable.")
+        // The reply and the outcome nudge that follows it can push the first card far enough up
+        // that it no longer renders, so find it as a reader scrolling back would.
+        XCTAssertTrue(scrollTranscriptUntilExists(submit) && revealInConversation(submit), "Answering one question leaves the other answerable.")
         XCTAssertFalse(card.staticTexts["Skipped"].exists, "Answering one question doesn't skip the other.")
         let blank = try runCLI([
             "conversation", "answer-async", taskID, "item_playhouse_async_question", "--answer", " ", "--answer", " ",

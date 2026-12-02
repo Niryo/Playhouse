@@ -240,7 +240,7 @@ class BridgeTestCases30:
         ])
         self.assertEqual(self.parallel_bubbles(environment), [])
 
-    # case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends the objective's /goal command again and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
+    # case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends the objective's /goal command again and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. While the /goal clear that finishes a pause or a clear of an active goal runs, the session lists no running turn and the window offers neither Stop nor Continue. A message sent while that /goal clear runs waits for it and then runs as the next turn. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
     def test_claude_goal_runs_native_goal_command(self):
         environment = self.install_claude_fixture("claude-fixture-goal")
         environment["CLAUDE_CONFIG_DIR"] = str(self.data_directory / "claude-config")
@@ -248,6 +248,8 @@ class BridgeTestCases30:
         fixture_history = Path(executable + ".history")
         hold = Path(executable + ".goal-hold")
         working = Path(executable + ".goal-working")
+        clear_hold = Path(executable + ".goal-clear-hold")
+        clearing = Path(executable + ".goal-clearing")
 
         def fixture_turns():
             return json.loads(fixture_history.read_text(encoding="utf-8"))["turns"] if fixture_history.exists() else []
@@ -328,11 +330,30 @@ class BridgeTestCases30:
         # Clearing an active goal stops its turn and clears it in the session.
         third = "Document the release"
         process, command = start_held_goal(task_id, third)
+        session = goal(task_id, "get")["threadId"]
+        clearing.unlink(missing_ok=True)
+        clear_hold.touch()
+        clear_command = ("conversation", "goal", task_id, "clear")
+        clear_process = self.start_cli(*clear_command, extra_environment=environment)
         try:
-            self.assertIsNone(goal(task_id, "clear"))
+            self.wait_for(clearing.exists, timeout=20, message="Clearing stops the goal turn and starts /goal clear.")
+            runtime = self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])
+            self.assertNotIn(session, runtime["activeThreadIDs"], "The /goal clear that finishes a clear is no running turn.")
+            # A message sent meanwhile waits for the /goal clear instead of failing.
+            note = "Note the release date."
+            send_command = ("conversation", "send", task_id, "--message", note)
+            send_process = self.start_cli(*send_command, extra_environment=environment)
+            self.wait_for(lambda: self.assert_success(self.call_cli("task", "get", task_id)[0]).get("pendingSubmittedPrompt") == note,
+                          "The message sent during /goal clear is accepted.")
         finally:
+            clear_hold.unlink(missing_ok=True)
             hold.unlink(missing_ok=True)
+        self.assertIsNone(self.assert_success(self.finish_cli(clear_process, clear_command)[0]))
         self.assert_success(self.finish_cli(process, command)[0])
+        self.assert_success(self.finish_cli(send_process, send_command)[0])
+        turns = fixture_turns()
+        clear_index = max(index for index, turn in enumerate(turns) if turn.get("goalCommand") == "clear")
+        self.assertIn(note, [turn.get("userText") for turn in turns[clear_index + 1:]], "The message runs after /goal clear.")
         self.assertEqual(goal_commands()[-2:], [third, "clear"])
         self.assertIsNone(goal(task_id, "get"), "A cleared goal reads as none.")
 

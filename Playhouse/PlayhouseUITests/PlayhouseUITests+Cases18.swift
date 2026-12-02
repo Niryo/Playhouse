@@ -107,14 +107,35 @@ extension PlayhouseUITests {
 
         // A row that leaves the viewport's surroundings becomes a box of its measured height, so
         // scrolling away and back by the same distance lands it exactly where it was, and the
-        // call the reader expanded is still expanded when its row is rebuilt.
-        let intermediateTop = topInViewport(intermediate)
+        // call the reader expanded is still expanded when its row is rebuilt. A synthesized wheel
+        // event can go undelivered, so the round trip is measured by the scroller, whose position
+        // a short step that keeps the message rendered converts into points.
+        func settledTop() -> CGFloat {
+            _ = waitForStableFrame(intermediate, timeout: 1)
+            return topInViewport(intermediate)
+        }
+        var pointsPerScrollerUnit: CGFloat?
+        for _ in 0..<3 {
+            guard pointsPerScrollerUnit == nil else { break }
+            let top = settledTop()
+            let position = try XCTUnwrap(transcriptScrollPosition(), "The long transcript should overflow its viewport.")
+            scrollView.scroll(byDeltaX: 0, deltaY: 100)
+            let moved = settledTop() - top
+            let advanced = CGFloat(position - (try XCTUnwrap(transcriptScrollPosition())))
+            if moved > 20, advanced > 0 { pointsPerScrollerUnit = moved / advanced }
+        }
+        let scrollerScale = try XCTUnwrap(pointsPerScrollerUnit, "A short scroll should move the message and the scroller together.")
+        XCTAssertTrue(isVisible(intermediate), "The calibration step keeps the message in view.")
+        let intermediateTop = settledTop()
+        let startPosition = try XCTUnwrap(transcriptScrollPosition())
         for _ in 0..<2 { scrollView.scroll(byDeltaX: 0, deltaY: -1500) }
         XCTAssertTrue(waitUntil({ !intermediate.exists && !callRow.exists }, timeout: 5), "Rows scrolled far away should no longer be rendered.")
         for _ in 0..<2 { scrollView.scroll(byDeltaX: 0, deltaY: 1500) }
         XCTAssertTrue(waitUntil({ isVisible(intermediate) }, timeout: 5), "Scrolling back should render the message again.")
-        XCTAssertLessThanOrEqual(abs(topInViewport(intermediate) - intermediateTop), 20,
-                                 "Unrendered messages must keep their real heights, so a round trip lands the message where it was.")
+        let returnedTop = settledTop()
+        let netScroll = CGFloat(try XCTUnwrap(transcriptScrollPosition()) - startPosition) * scrollerScale
+        XCTAssertLessThanOrEqual(abs(returnedTop - (intermediateTop - netScroll)), 20,
+                                 "Unrendered messages must keep their real heights, so a round trip lands the message where it was (net scroll \(netScroll) points).")
         XCTAssertTrue(waitUntil({ callOutput.exists && abs(callOutput.frame.height - expandedOutputHeight) <= 2 }, timeout: 5),
                       "A call the reader expanded should still be expanded when its row is rebuilt.")
         attachScreenshot(named: "Rebuilt rows land where they were with the call still expanded")

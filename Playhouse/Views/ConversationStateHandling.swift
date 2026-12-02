@@ -348,7 +348,10 @@ extension TaskConversationView {
         Task { try? await conversationManager.setEffort(taskID: task.id, effort: pickerEffort) }
     }
     package func mutateGoal(_ action: String, objective: String? = nil, observeRuntime: Bool = false) async -> Bool {
-        if provider == .claude, action == "pause" || action == "clear", isResponding { isStoppingTurnForGoal = true }
+        let stopsClaudeGoal = provider == .claude && (action == "pause" || action == "clear")
+        if stopsClaudeGoal, isResponding { isStoppingTurnForGoal = true }
+        if stopsClaudeGoal { claudeGoalStopsInFlight += 1 }
+        defer { if stopsClaudeGoal { claudeGoalStopsInFlight -= 1 } }
         do {
             activeGoal = try await conversationManager.goal(taskID: task.id, objective: objective, action: action, observeRuntime: observeRuntime)
             if action == "set", let activeGoal { reconcileGoalGeneration(with: activeGoal) }
