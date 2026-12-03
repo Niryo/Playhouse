@@ -975,15 +975,6 @@ extension PlayhouseUITests {
         // The chat slides out from the sidebar's edge; callers click its composer next.
         XCTAssertTrue(waitForStableFrame(element("message-composer")), "The reopened chat's composer settles.")
     }
-    /// Waits for transcript text, scrolling down on each miss: the lazy transcript
-    /// only exposes rows near the viewport.
-    func transcriptShows(_ text: String, timeout: TimeInterval) -> Bool {
-        waitUntil({
-            if self.transcriptContains(text) { return true }
-            self.element("conversation-scroll-view").scroll(byDeltaX: 0, deltaY: -300)
-            return false
-        }, timeout: timeout)
-    }
     /// Runs `body` against the app's SQLite conversation store, which the app
     /// and its bridge daemon share in WAL mode.
     func withConversationDatabase<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
