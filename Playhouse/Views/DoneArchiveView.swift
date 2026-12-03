@@ -27,22 +27,8 @@ package struct DoneArchiveModel: Codable, Equatable {
             }
         }
 
-        package struct Link: Codable, Equatable {
-            package var number: Int
-            package var url: String
-            /// The repository's folder name, with the worktree's branch when the
-            /// task has several worktrees of it; the chip's help.
-            package var repository: String
-            /// "open", "merged" or "closed", the chip's value and the end of its help.
-            package var state: String
-
-            package init(number: Int, url: String, repository: String, state: String) {
-                self.number = number
-                self.url = url
-                self.repository = repository
-                self.state = state
-            }
-        }
+        /// A chip per linked pull request, the task header's own links.
+        package typealias Link = PullRequestLinkModel
 
         package var create: Create?
         package var links: [Link]
@@ -122,22 +108,7 @@ package struct DoneArchiveModel: Codable, Equatable {
                 help: "Create pull requests for repositories without a linked pull request"
             )
         }
-        // Pull requests merged before a renewed worktree stay listed ahead of the current
-        // ones; every worktree's pull request is listed, several per repository included.
-        let records = task.pastRepositoryWorktrees.filter(\.hasPullRequest) + linked
-        let worktreesPerRepository = Dictionary(grouping: records + task.repositoryWorktrees, by: \.repositoryPath)
-            .mapValues { Set($0.map(\.branch)).count }
-        var seen = Set<String>()
-        let links: [PullRequests.Link] = Array(records.reversed().compactMap { record -> PullRequests.Link? in
-            guard let number = record.pullRequestNumber, let url = record.pullRequestURL, seen.insert(url).inserted else { return nil }
-            let name = URL(fileURLWithPath: record.repositoryPath).lastPathComponent
-            return .init(
-                number: number, url: url,
-                repository: (worktreesPerRepository[record.repositoryPath] ?? 0) > 1 ? "\(name) (\(record.branch))" : name,
-                state: record.pullRequestState ?? "open"
-            )
-        }.reversed())
-        return PullRequests(create: create, links: links)
+        return PullRequests(create: create, links: PullRequestLinkModel.links(of: task))
     }
 }
 

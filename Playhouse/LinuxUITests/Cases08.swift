@@ -543,6 +543,104 @@ extension LinuxUIFixture {
         try exerciseDeleteDuringLiveTurns(provider: "codex")
     }
 
+    // case-contract: test_codex_app_server_that_never_listens_is_replaced_once | A Codex app-server Playhouse just started that keeps running but never listens on its socket within the connect window is stopped, its socket and manifest are removed, and one replacement is started: the send that hit it completes on the replacement, which is the one live Codex manifest and serves the next send without another launch, and the conversation shows the reply with no error. When the replacement never listens either, the send fails saying the app-server never started listening, both servers are stopped, and no Codex manifest is left behind.
+    func test_codex_app_server_that_never_listens_is_replaced_once() throws {
+        // Installs a fixture whose first socket server (or, for `-always`, every one) runs
+        // without ever listening, and returns readers for its hung and recorded socket servers.
+        func useStallingFixture(_ fixtureName: String) throws -> (stalled: () -> [Int], sockets: () -> [Int]) {
+            codexFixtureExecutable = fixture.root.appendingPathComponent(fixtureName).path
+            let stateDirectory = dataDirectory.appendingPathComponent("\(fixtureName)-state", isDirectory: true)
+            try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+            codexFixtureStateDirectory = stateDirectory
+            let stalled = {
+                ((try? String(contentsOf: stateDirectory.appendingPathComponent("\(fixtureName).stalled"), encoding: .utf8)) ?? "")
+                    .split(whereSeparator: \.isNewline).compactMap { Int($0) }
+            }
+            let sockets = {
+                ((try? self.jsonLines(stateDirectory.appendingPathComponent("\(fixtureName).app-servers"))) ?? [])
+                    .filter { ($0["listen"] as? String)?.hasPrefix("unix://") == true }.compactMap { $0["pid"] as? Int }
+            }
+            return (stalled, sockets)
+        }
+        // Running and not a zombie: a stopped server is reaped by the daemon that started it.
+        func isRunning(_ pid: Int) -> Bool {
+            guard let line = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+                  let nameEnd = line.lastIndex(of: ")") else { return false }
+            return !["Z", "X"].contains(line[line.index(nameEnd, offsetBy: 2)])
+        }
+        func codexManifestPaths() -> [String] { agentManifests().filter { $0.kind == "codex" }.map(\.path.path).sorted() }
+        func send(_ message: String) throws {
+            try click(waitFor("message-composer", timeout: .seconds(10)))
+            try type(message)
+            try click(waitFor("send-message-button") { $0.enabled })
+        }
+        let environment = ["PLAYHOUSE_E2E_CODEX_SERVER_CONNECT_SECONDS": "5"]
+
+        let (stalled, sockets) = try useStallingFixture("codex-fixture-single-server-stall-listen-success")
+        _ = try runCLI(["task", "create", "--title", "Stalled Codex server", "--prompt", "Fixture task description.", "--repo", fixture.primary.path, "--provider", "codex"])
+        let taskID = try taskID(named: "Stalled Codex server")
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        try openTask(named: "Stalled Codex server")
+        try send("Reach a listening server.")
+        try waitUntil(timeout: .seconds(40), "The window's send should finish on the replacement: \(sockets())") {
+            sockets().count == 2 && (try? self.taskRecord(id: taskID)?["status"] as? String) != "In Progress"
+        }
+        try assert(try query("codex-chat-error") == nil, "The send that hit the hung server shows no error.")
+        let servers = sockets()
+        try assert(servers.count == 2, "The server that never listened is replaced once: \(servers)")
+        let hung = try unwrap(servers.first, "hung server")
+        let replacement = try unwrap(servers.last, "replacement server")
+        try assert(stalled() == [hung], "The first server Playhouse started never listened: \(stalled())")
+        try waitUntil(timeout: .seconds(10), "The server that never listened is stopped.") { !isRunning(hung) }
+        try assert(isRunning(replacement), "The replacement keeps running.")
+        let live = agentManifests().filter { $0.kind == "codex" && agentIsAlive($0.manifest["process"] as? [String: Any]) }
+        try assert(live.compactMap { (($0.manifest["process"] as? [String: Any])?["pid"] as? NSNumber)?.intValue } == [replacement],
+                   "The replacement is the one live Codex manifest.")
+        let history = try cli(["conversation", "history", taskID], extraEnvironment: environment)
+        let messages = history["messages"] as? [[String: Any]] ?? []
+        try assert(messages.contains { $0["text"] as? String == "Reach a listening server." }, "The user's message is saved.")
+        let reply = try unwrap(messages.last { $0["role"] as? String == "assistant" }?["text"] as? String, "The replacement answered.")
+        try assert(!reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "The replacement's reply has text.")
+        try waitUntil(timeout: .seconds(10), "The window shows the replacement's reply.") { try self.transcriptMessage(reply) != nil }
+        try assert(try taskRecord(id: taskID)?["status"] as? String != "Blocked", "The send did not fail.")
+        try attach("stalled-codex-server-1-window-send-on-replacement")
+
+        func assistantReplies() throws -> Int {
+            let messages = (try cli(["conversation", "history", taskID], extraEnvironment: environment))["messages"] as? [[String: Any]] ?? []
+            return messages.filter { $0["role"] as? String == "assistant" }.count
+        }
+        // The first turn may also have answered Playhouse's outcome reminder, so the next send
+        // is answered once the count grows past what it is now.
+        let repliesBefore = try assistantReplies()
+        try send("Reuse the replacement.")
+        try waitUntil(timeout: .seconds(30), "The next send should be answered.") {
+            try assistantReplies() > repliesBefore && (try? self.taskRecord(id: taskID)?["status"] as? String) != "In Progress"
+        }
+        try assert(try query("codex-chat-error") == nil, "The next send succeeds.")
+        try assert(sockets().count == 2, "The next send reuses the replacement without another launch.")
+
+        // Every server the next fixture starts hangs: the window shows why the send failed.
+        terminateApp()
+        let earlierManifests = codexManifestPaths()
+        let (allStalled, allSockets) = try useStallingFixture("codex-fixture-single-server-stall-listen-always-success")
+        _ = try runCLI(["task", "create", "--title", "Codex server that never listens", "--prompt", "Fixture task description.", "--repo", fixture.primary.path, "--provider", "codex"])
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        try openTask(named: "Codex server that never listens")
+        try send("Never reaches a server.")
+        let error = try waitFor("codex-chat-error", timeout: .seconds(40))
+        let errorText = error.label + (error.value ?? "")
+        try assert(errorText.contains("never started listening"), errorText)
+        let failedServers = allSockets()
+        try assert(failedServers.count == 2, "Playhouse starts one replacement and no more: \(failedServers)")
+        try assert(allStalled() == failedServers, "Neither server ever listened.")
+        for pid in failedServers {
+            try waitUntil(timeout: .seconds(10), "Every server that never listened is stopped.") { !isRunning(pid) }
+        }
+        try assert(codexManifestPaths() == earlierManifests, "No Codex manifest is left behind.")
+        try attach("stalled-codex-server-2-window-shows-never-listening-error")
+        try attach("stalled-codex-server-3-never-listening-error-close-up", elementID: "codex-chat-error")
+    }
+
     /// The visible half of the delete-during-live-turn cases, as the macOS `exerciseDeleteDuringLiveTurns`.
     private func exerciseDeleteDuringLiveTurns(provider: String) throws {
         let display = provider == "codex" ? "Codex" : "Claude"
@@ -1103,6 +1201,7 @@ extension LinuxUIFixture {
         "test_task_delete_removes_task_and_later_lookup_is_not_found": { try $0.test_task_delete_removes_task_and_later_lookup_is_not_found() },
         "test_claude_delete_stops_live_turn_immediately": { try $0.test_claude_delete_stops_live_turn_immediately() },
         "test_codex_delete_stops_live_turn_immediately": { try $0.test_codex_delete_stops_live_turn_immediately() },
+        "test_codex_app_server_that_never_listens_is_replaced_once": { try $0.test_codex_app_server_that_never_listens_is_replaced_once() },
         "test_task_delete_reports_real_worktree_failure_and_allows_retry": { try $0.test_task_delete_reports_real_worktree_failure_and_allows_retry() },
         "test_default_parent_settings_read_write_clear_and_validation": { try $0.test_default_parent_settings_read_write_clear_and_validation() },
         "test_repository_suggestions_skip_nested_repositories_and_symlinks": { try $0.test_repository_suggestions_skip_nested_repositories_and_symlinks() },

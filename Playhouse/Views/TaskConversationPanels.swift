@@ -308,6 +308,7 @@ extension TaskConversationView {
 
     package var conversationHeader: some PHView {
         let backLabel = task.isParallelChatBubble ? "Back to the bubble" : "Back to Kanban board"
+        let pullRequestLinks = PullRequestLinkModel.links(current: task.repositoryWorktrees, past: (task as? BoardTask)?.pastRepositoryWorktrees ?? [])
         return AtomStack(
             props: StackProps(axis: "h", spacing: 12, fill: "window", fillOpacity: 0.96),
             common: AtomCommon(fillWidth: true, paddingX: 26, paddingY: 15)
@@ -349,6 +350,9 @@ extension TaskConversationView {
             AtomSpacer(props: SpacerProps(minLength: 0))
 
             if !task.isStandaloneChat {
+                if !pullRequestLinks.isEmpty {
+                    AtomStack(common: AtomCommon(layoutPriority: 1)) { TaskHeaderPullRequestLinks(links: pullRequestLinks) }
+                }
                 // The title column takes whatever is left, so the chips (with a
                 // branch each when a repository repeats) aren't squeezed first.
                 AtomStack(common: AtomCommon(layoutPriority: 1)) { repositoryBadges }

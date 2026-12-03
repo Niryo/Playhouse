@@ -83,6 +83,97 @@ extension PlayhouseUITests {
         XCTAssertEqual(running.compactMap { $0["pid"] as? Int }, [newPID], "One app-server runs on the Codex home.")
         attachScreenshot(named: "legacy-codex-server-retired-window-send-on-new-server")
     }
+    // case-contract: test_codex_app_server_that_never_listens_is_replaced_once | A Codex app-server Playhouse just started that keeps running but never listens on its socket within the connect window is stopped, its socket and manifest are removed, and one replacement is started: the send that hit it completes on the replacement, which is the one live Codex manifest and serves the next send without another launch, and the conversation shows the reply with no error. When the replacement never listens either, the send fails saying the app-server never started listening, both servers are stopped, and no Codex manifest is left behind.
+    func test_codex_app_server_that_never_listens_is_replaced_once() throws {
+        // Installs a fixture whose first socket server (or, for `-always`, every one) runs
+        // without ever listening, and returns readers for its hung and recorded socket servers.
+        func useStallingFixture(_ fixtureName: String) throws -> (stalled: () -> [Int], sockets: () -> [Int]) {
+            codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent(fixtureName).path
+            let stateDirectory = dataDirectory.appendingPathComponent("\(fixtureName)-state", isDirectory: true)
+            try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+            codexFixtureStateDirectory = stateDirectory
+            let stalled = {
+                ((try? String(contentsOf: stateDirectory.appendingPathComponent("\(fixtureName).stalled"), encoding: .utf8)) ?? "")
+                    .split(whereSeparator: \.isNewline).compactMap { Int($0) }
+            }
+            let sockets = {
+                self.jsonLines(stateDirectory.appendingPathComponent("\(fixtureName).app-servers").path).compactMap { $0 as? [String: Any] }
+                    .filter { ($0["listen"] as? String)?.hasPrefix("unix://") == true }.compactMap { $0["pid"] as? Int }
+            }
+            return (stalled, sockets)
+        }
+        func codexManifestPaths() -> [String] { agentManifests().filter { $0.kind == "codex" }.map(\.path.path).sorted() }
+        let environment = ["PLAYHOUSE_E2E_CODEX_SERVER_CONNECT_SECONDS": "5"]
+
+        let (stalled, sockets) = try useStallingFixture("codex-fixture-single-server-stall-listen-success")
+        let created = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Stalled Codex server", "--prompt", Self.fixtureTaskPrompt, "--root", fixture.primary.path, "--provider", "codex",
+        ])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(created["id"] as? String)
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        openTask(named: "Stalled Codex server")
+        sendFromComposer("Reach a listening server.")
+        XCTAssertTrue(transcriptMessage("Reach a listening server.").waitToExist(timeout: 15))
+        XCTAssertTrue(waitUntil({ sockets().count == 2 && !self.element("pause-response-button").exists }, timeout: 40),
+                      "The window's send should finish on the replacement: \(sockets())")
+        XCTAssertFalse(element("codex-chat-error").exists, "The send that hit the hung server shows no error.")
+        let servers = sockets()
+        XCTAssertEqual(servers.count, 2, "The server that never listened is replaced once: \(servers)")
+        let hung = try XCTUnwrap(servers.first)
+        let replacement = try XCTUnwrap(servers.last)
+        XCTAssertEqual(stalled(), [hung], "The first server Playhouse started never listened.")
+        XCTAssertTrue(waitUntil({ kill(pid_t(hung), 0) != 0 }, timeout: 10), "The server that never listened is stopped.")
+        XCTAssertEqual(kill(pid_t(replacement), 0), 0, "The replacement keeps running.")
+        let live = agentManifests().filter { $0.kind == "codex" && agentIsAlive($0.manifest["process"] as? [String: Any]) }
+        XCTAssertEqual(live.compactMap { (($0.manifest["process"] as? [String: Any])?["pid"] as? NSNumber)?.intValue }, [replacement],
+                       "The replacement is the one live Codex manifest.")
+        let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID], extraEnvironment: environment)["result"] as? [String: Any])
+        let messages = try XCTUnwrap(history["messages"] as? [[String: Any]])
+        XCTAssertTrue(messages.contains { $0["text"] as? String == "Reach a listening server." })
+        let reply = try XCTUnwrap(messages.last { $0["role"] as? String == "assistant" }?["text"] as? String, "The replacement answered.")
+        XCTAssertFalse(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "The replacement's reply has text.")
+        XCTAssertTrue(transcriptMessage(reply).waitToExist(timeout: 10), "The window shows the replacement's reply.")
+        XCTAssertNotEqual(try taskRecord(id: taskID)?["status"] as? String, "Blocked", "The send did not fail.")
+        attachScreenshot(named: "stalled-codex-server-1-window-send-on-replacement")
+
+        func assistantReplies() -> Int {
+            let history = (try? self.runCLI(["conversation", "history", taskID], extraEnvironment: environment))?["result"] as? [String: Any]
+            return (history?["messages"] as? [[String: Any]] ?? []).filter { $0["role"] as? String == "assistant" }.count
+        }
+        // The first turn may also have answered Playhouse's outcome reminder, so the next send
+        // is answered once the count grows past what it is now.
+        let repliesBefore = assistantReplies()
+        sendFromComposer("Reuse the replacement.")
+        XCTAssertTrue(transcriptMessage("Reuse the replacement.").waitToExist(timeout: 15))
+        XCTAssertTrue(waitUntil({ assistantReplies() > repliesBefore && !self.element("pause-response-button").exists }, timeout: 30),
+                      "The next send should be answered.")
+        XCTAssertFalse(element("codex-chat-error").exists, "The next send succeeds.")
+        XCTAssertEqual(sockets().count, 2, "The next send reuses the replacement without another launch.")
+
+        // Every server the next fixture starts hangs: the window shows why the send failed.
+        XCTAssertTrue(terminateAppAndWait(app))
+        let earlierManifests = codexManifestPaths()
+        let (allStalled, allSockets) = try useStallingFixture("codex-fixture-single-server-stall-listen-always-success")
+        _ = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Codex server that never listens", "--prompt", Self.fixtureTaskPrompt, "--root", fixture.primary.path, "--provider", "codex",
+        ])["result"] as? [String: Any])
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        openTask(named: "Codex server that never listens")
+        sendFromComposer("Never reaches a server.")
+        let error = element("codex-chat-error")
+        XCTAssertTrue(error.waitToExist(timeout: 40), "The window shows that the send failed.")
+        let errorText = error.label + (error.value as? String ?? "")
+        XCTAssertTrue(errorText.contains("never started listening"), errorText)
+        let failedServers = allSockets()
+        XCTAssertEqual(failedServers.count, 2, "Playhouse starts one replacement and no more: \(failedServers)")
+        XCTAssertEqual(allStalled(), failedServers, "Neither server ever listened.")
+        for pid in failedServers {
+            XCTAssertTrue(waitUntil({ kill(pid_t(pid), 0) != 0 }, timeout: 10), "Every server that never listened is stopped.")
+        }
+        XCTAssertEqual(codexManifestPaths(), earlierManifests, "No Codex manifest is left behind.")
+        attachScreenshot(named: "stalled-codex-server-2-window-shows-never-listening-error")
+        attachScreenshot(named: "stalled-codex-server-3-never-listening-error-close-up", around: [error])
+    }
     // case-contract: test_conversation_models_keep_newest_version_per_family | The model picker removes the Default entry, superseded aliases, older versions, and duplicate snapshots, keeping only the newest concrete version in each family. GPT-6 Luna replaces GPT-5.6 Luna, and Claude Opus 5.5 replaces the Opus alias and older snapshots. Claude Code names its newest release only through an alias entry's resolved model, so that resolved version supersedes the older concrete Opus 5 and keeps Claude Code's own display name. Alias entries with no resolved model are omitted. A remembered selection the filtered list no longer offers moves to its family's newest offered model and is written back, surviving a later refresh whose list no longer offers that family, while a still-offered selection is left alone. A cached intermediate version advances again when live discovery returns a newer version, and the picker and persisted selection converge. A remembered bare alias migrates to its family's offered release, but a dated snapshot pinned through the CLI is left in place because its family's undated release is not a higher version. The shared CLI/XPC list applies the same filtering to Codex and Claude, and the visible picker matches the Codex list. The model popover opens above its composer control.
     func test_conversation_models_keep_newest_version_per_family() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
