@@ -6,11 +6,9 @@ package enum PlayhouseStore {
     private static var lifecycleGateHeld = false
     private static var lifecycleGateWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// SwiftData stores of earlier releases (`Playhouse-v2.store`, `Playhouse.store`) that may sit
-    /// beside this file are never read or changed; a directory holding only those starts empty.
-    package static let storeFileName = "Playhouse-v3.sqlite"
+    nonisolated package static let storeFileName = "Playhouse-v3.sqlite"
 
-    package static func storeURL(dataDirectory: String? = nil) throws -> URL {
+    nonisolated package static func storeURL(dataDirectory: String? = nil) throws -> URL {
         if let dataDirectory {
             if !PlayhouseAppIdentity.isTestBundle {
                 let requested = URL(fileURLWithPath: dataDirectory, isDirectory: true)
@@ -27,7 +25,18 @@ package enum PlayhouseStore {
         return supportDirectory.appendingPathComponent(storeFileName)
     }
 
-    package static func makeContainer(dataDirectory: String? = nil) throws -> PlayhouseModelContainer {
+    package static func makeContainer(dataDirectory: String? = nil) async throws -> PlayhouseModelContainer {
+        let url = try prepareStoreURL(dataDirectory: dataDirectory)
+        do {
+            let result = try await PlayhouseBackgroundOperation.run { try openStore(at: url) }
+            return openedContainer(result)
+        } catch {
+            recordOpenFailure(error, at: url)
+            throw error
+        }
+    }
+
+    private static func prepareStoreURL(dataDirectory: String?) throws -> URL {
         try validateTestDataDirectory(dataDirectory)
         let storeURL: URL
         do {
@@ -45,35 +54,54 @@ package enum PlayhouseStore {
             throw error
         }
         PlayhouseDiagnostics.useDataDirectory(dataDirectory)
-        do {
-            try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if let open = openContainer(at: storeURL) { return open }
-            return try withSchemaRepairLock(at: storeURL) {
-                let container = try PlayhouseModelContainer(storeURL: storeURL)
-                openContainers[storeURL.standardizedFileURL.path] = (container, fileNumber(storeURL))
-                return container
+        return storeURL
+    }
+
+    private struct StoreOpening: Sendable {
+        let container: PlayhouseModelContainer
+        let reports: [SwiftDataStoreMigration.Report]
+    }
+
+    private static func openedContainer(_ result: StoreOpening) -> PlayhouseModelContainer {
+        for report in result.reports {
+            PlayhouseDiagnostics.recordAndFlush(report.event, fields: report.fields)
+        }
+        return result.container
+    }
+
+    private static func recordOpenFailure(_ error: Error, at url: URL) {
+        var fields = PlayhouseDiagnostics.errorFields(error, includeUserInfoDetails: true)
+        fields.merge(PlayhouseDiagnostics.storeContextFields(for: url)) { _, new in new }
+        fields.merge(Self.schemaProbeFields(at: url)) { _, new in new }
+        fields["phase"] = "model-container-open"
+        PlayhouseDiagnostics.recordAndFlush("persistence.store.open.failed", fields: fields)
+    }
+
+    nonisolated private static func openStore(at url: URL) throws -> StoreOpening {
+        try openLock.withLock {
+            if let open = openContainer(at: url) { return StoreOpening(container: open, reports: []) }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return try withSchemaRepairLock(at: url) {
+                let container = try PlayhouseModelContainer(storeURL: url)
+                let reports = SwiftDataStoreMigration.recover(in: container)
+                openContainers[url.standardizedFileURL.path] = (container, fileNumber(url))
+                return StoreOpening(container: container, reports: reports)
             }
-        } catch {
-            var fields = PlayhouseDiagnostics.errorFields(error, includeUserInfoDetails: true)
-            fields.merge(PlayhouseDiagnostics.storeContextFields(for: storeURL)) { _, new in new }
-            fields.merge(Self.schemaProbeFields(at: storeURL)) { _, new in new }
-            fields["phase"] = "model-container-open"
-            PlayhouseDiagnostics.recordAndFlush("persistence.store.open.failed", fields: fields)
-            throw error
         }
     }
 
     /// One open container per store file for the life of the process (the daemon opens the
     /// store for every request). A file replaced since it was opened gets a new container.
-    private static var openContainers: [String: (container: PlayhouseModelContainer, fileNumber: Int?)] = [:]
+    nonisolated private static let openLock = NSLock()
+    nonisolated(unsafe) private static var openContainers: [String: (container: PlayhouseModelContainer, fileNumber: Int?)] = [:]
 
-    private static func openContainer(at storeURL: URL) -> PlayhouseModelContainer? {
+    nonisolated private static func openContainer(at storeURL: URL) -> PlayhouseModelContainer? {
         guard let open = openContainers[storeURL.standardizedFileURL.path],
               let current = fileNumber(storeURL), current == open.fileNumber else { return nil }
         return open.container
     }
 
-    private static func fileNumber(_ url: URL) -> Int? {
+    nonisolated private static func fileNumber(_ url: URL) -> Int? {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber)?.intValue
     }
 
@@ -102,7 +130,7 @@ package enum PlayhouseStore {
 
     /// Probe the task schema only after a persistence failure, so the diagnostic names a missing
     /// table or column rather than only an SQLite error code.
-    package static func schemaProbeFields(at storeURL: URL?) -> [String: String] {
+    nonisolated package static func schemaProbeFields(at storeURL: URL?) -> [String: String] {
         guard let storeURL else { return ["schemaProbeResult": "store-path-unavailable"] }
         guard FileManager.default.fileExists(atPath: storeURL.path) else { return ["schemaProbeResult": "store-missing"] }
         var configuration = Configuration()
@@ -134,7 +162,7 @@ package enum PlayhouseStore {
         }
     }
 
-    private static func withSchemaRepairLock<T>(at storeURL: URL, _ body: () throws -> T) throws -> T {
+    nonisolated private static func withSchemaRepairLock<T>(at storeURL: URL, _ body: () throws -> T) throws -> T {
         let lockURL = storeURL.deletingLastPathComponent().appendingPathComponent("store-schema-repair.lock")
         return try POSIX.withExclusiveFileLock(at: lockURL.path, body)
     }
@@ -153,6 +181,15 @@ package enum PlayhouseStore {
         let lockDescriptor = try await Self.acquireLifecycleLock(at: lockURL)
         defer { _ = POSIX.close(lockDescriptor) }
         guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+
+        // Recovery may be opening a legacy profile with no lifecycle marker. The old
+        // rollout deleted all tasks, which would also delete recovered and current rows.
+        if try await PlayhouseBackgroundOperation.run({
+            try SwiftDataStoreMigration.supersedesLifecycleReset(in: container)
+        }) {
+            try Data("1\n".utf8).write(to: marker, options: .atomic)
+            return
+        }
 
         let context = PlayhouseModelContext(container: container)
         let dirtyWorktrees = try await BoardTaskManager(modelContext: context).resetAllTasksForLifecycle()

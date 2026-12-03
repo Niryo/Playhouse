@@ -179,39 +179,145 @@ extension PlayhouseUITests {
         XCTAssertEqual(app.state, .runningForeground, "The normal app should stay open while the isolated bridge store fails.")
         XCTAssertTrue(element("board-title").waitToExist(timeout: 5), "The normal app board should stay available while the isolated bridge store fails.")
     }
-    // case-contract: test_legacy_swiftdata_store_is_left_untouched | A data directory holding only SwiftData stores of earlier releases (Playhouse-v2.store with its WAL and the older Playhouse.store) opens as an empty GRDB task store: CLI/XPC reads list no tasks, a new task saves to Playhouse-v3.sqlite, the SwiftData files stay byte-for-byte unchanged and no import snapshot is written; the visible app opens such a directory on an empty board and saves a new task there.
+    // case-contract: test_legacy_swiftdata_store_is_left_untouched | An unsupported or corrupt legacy file leaves the current board writable and the source unchanged, records no successful import, and can be replaced by a supported store for automatic recovery on restart.
     func test_legacy_swiftdata_store_is_left_untouched() throws {
-        let legacyFiles: [(URL, Data)] = [
-            (dataDirectory.appendingPathComponent("Playhouse-v2.store"), Data("SwiftData store of an earlier release".utf8)),
-            (dataDirectory.appendingPathComponent("Playhouse-v2.store-wal"), Data("Its write-ahead log".utf8)),
-            (dataDirectory.appendingPathComponent("Playhouse.store"), Data("The older SwiftData store".utf8)),
-        ]
-        for (url, contents) in legacyFiles {
-            try contents.write(to: url)
-        }
+        let source = dataDirectory.appendingPathComponent("Playhouse-v2.store")
+        let original = Data("Invalid legacy database".utf8)
+        try original.write(to: source)
         launchApp(defaultParent: fixture.parent.path)
-        let listed = try XCTUnwrap((try runCLI(["task", "list"])["result"] as? [String: Any])?["tasks"] as? [[String: Any]])
-        XCTAssertTrue(listed.isEmpty, "A directory holding only SwiftData stores opens with no tasks.")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent("Playhouse-v3.sqlite").path))
-        XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
-        let taskCards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "task-card-"))
-        XCTAssertEqual(taskCards.count, 0, "The visible board shows no task cards.")
-        attachScreenshot(named: "Empty board beside SwiftData stores")
+        XCTAssertEqual(try recoverySQL("SELECT count(*) FROM store_meta WHERE key GLOB 'swiftDataRecovery:*'"), "0")
         openNewTaskConversation()
         chooseRepositorySuggestion("primary")
-        saveNewTaskPromptAndReturnToBoard("First GRDB task", prompt: "Saved to the new store")
-        let tasks = try XCTUnwrap((try runCLI(["task", "list"])["result"] as? [String: Any])?["tasks"] as? [[String: Any]])
-        XCTAssertEqual(tasks.compactMap { $0["title"] as? String }, ["First GRDB task"])
-        attachScreenshot(named: "New task on the GRDB board")
-        openTask(named: "First GRDB task")
-        XCTAssertEqual(element("message-composer").value as? String, "Saved to the new store")
-        for (url, contents) in legacyFiles {
-            XCTAssertEqual(try Data(contentsOf: url), contents, "\(url.lastPathComponent) stays as it was.")
-        }
-        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: dataDirectory.path).contains {
-            $0.hasPrefix(".store-migration-") || $0.hasPrefix(".swiftdata-")
-        })
+        saveNewTaskPromptAndReturnToBoard("First GRDB task", prompt: "Current task")
+        assertTaskVisible("First GRDB task", inColumn: "Backlog")
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        attachScreenshot(named: "Board stays writable beside an unsupported store")
+        XCTAssertTrue(terminateAppAndWait(app))
+        try FileManager.default.removeItem(at: source)
+        try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent("v014.store"), to: source)
+        launchApp(defaultParent: fixture.parent.path)
+        assertTaskVisible("Plain task", inColumn: "Backlog")
+        assertTaskVisible("First GRDB task", inColumn: "Backlog")
+        XCTAssertEqual(try recoverySQL("SELECT count(*) FROM store_meta WHERE key GLOB 'swiftDataRecovery:*'"), "1")
+        attachScreenshot(named: "Board after automatic retry on relaunch")
     }
+
+    // case-contract: test_task_store_recovers_direct_swiftdata_upgrades | Each shipped SwiftData schema and the older task-only schema recover directly on startup without updater metadata, preserving stable task IDs and stored task and chat data. The visible board opens with the recovered tasks.
+    func test_task_store_recovers_direct_swiftdata_upgrades() throws {
+        for name in ["v010.store", "v012.store", "v014.store", "pre-v2.store"] {
+            // Keep the concurrent launch in the case's primary profile, whose
+            // Diagnostics.jsonl the test harness uses to audit provider launches.
+            let concurrentLaunch = name == "v014.store"
+            let directory: URL = concurrentLaunch ? dataDirectory : dataDirectory.appendingPathComponent(name, isDirectory: true)
+            if !concurrentLaunch {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            }
+            let environment = ["PLAYHOUSE_DATA_DIRECTORY": directory.path]
+            if name == "v012.store" {
+                launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+                XCTAssertTrue(terminateAppAndWait(app))
+                XCTAssertEqual(try recoverySQL("SELECT count(*) FROM board_tasks", in: directory), "0")
+                try FileManager.default.removeItem(at: directory.appendingPathComponent("task-lifecycle-v2-reset"))
+            }
+            let older = name == "pre-v2.store"
+            let destination = directory.appendingPathComponent(older ? "Playhouse.store" : "Playhouse-v2.store")
+            try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent(name), to: destination)
+            if concurrentLaunch {
+                let barrier = try TaskStoreWriteLockBarrier(dataDirectory: directory, lockName: "store-schema-repair.lock")
+                let read = try startCLIProcess(["task", "get", "84F158A4-1F82-4FEC-9AED-4797553722C8"],
+                                               extraEnvironment: environment)
+                launchDefaultParent = fixture.parent.path
+                launchAppWithOpen(environmentOverrides: environment)
+                XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 5))
+                XCTAssertTrue(read.process.isRunning, "The CLI waits for the store-opening lock")
+                XCTAssertFalse(element("board-title").exists, "The board waits for recovery")
+                try barrier.release()
+                XCTAssertEqual(try finishCLIProcess(read)["ok"] as? Bool, true)
+                waitForBoardOrAbortSuite()
+                // This launch holds the schema lock through app.launch(), so it
+                // bypasses launchApp's normal window fitting before capturing evidence.
+                let windowMenu = app.menuBars.menuBarItems["Window"]
+                windowMenu.click()
+                let zoom = app.menuItems["Zoom"]
+                if zoom.waitToExist(timeout: 2) {
+                    zoom.click()
+                } else {
+                    app.typeKey("f", modifierFlags: [.command, .control])
+                }
+                app.activate()
+                XCTAssertEqual(try recoverySQL("SELECT count(*) FROM store_meta WHERE key GLOB 'swiftDataRecovery:*'",
+                                               in: directory), "1")
+            } else {
+                launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+            }
+            assertTaskVisible(older ? "Legacy pending prompt store" : "Plain task", inColumn: "Backlog")
+            if !older {
+                assertTaskVisible("Backlog with repository", inColumn: "Backlog")
+                XCTAssertEqual(try recoverySQL("SELECT codexThreadID FROM board_tasks WHERE title = 'Task in In Progress'", in: directory),
+                               "thread-fixture-1")
+            }
+            let records = try XCTUnwrap((try runCLI(["task", "list"], extraEnvironment: environment)["result"] as? [String: Any])?["tasks"] as? [[String: Any]])
+            let expectedID = older ? "948A506B-0AE6-47E4-A99E-EAE60CDDDAFB" : "84F158A4-1F82-4FEC-9AED-4797553722C8"
+            XCTAssertTrue(records.contains { $0["id"] as? String == expectedID })
+            attachAppWindowScreenshot(named: "Board after direct upgrade from \(name)")
+            if concurrentLaunch {
+                openTask(named: "Plain task")
+                let composer = element("message-composer")
+                XCTAssertTrue(waitUntil({ composer.value as? String == "Unsent draft with an image" }, timeout: 10))
+                attachAppWindowScreenshot(named: "Recovered draft in its task conversation")
+            }
+            XCTAssertTrue(terminateAppAndWait(app))
+        }
+    }
+
+    // case-contract: test_task_store_merges_legacy_sources_on_upgrade | An existing GRDB board keeps its new and overlapping tasks while importing committed WAL rows and tasks from both legacy filenames in priority order. Completed sources and the historical import record prevent replay, including after a recovered task is deleted. The visible board shows the merged tasks across relaunch.
+    func test_task_store_merges_legacy_sources_on_upgrade() throws {
+        let newTask = try runCLI(["task", "create", "--title", "Post-upgrade task", "--prompt", "Keep me"])
+        XCTAssertEqual(newTask["ok"] as? Bool, true)
+        let overlap = try runCLI(["task", "create", "--title", "Current repository task", "--prompt", "Keep my edits"])
+        let overlapID = try XCTUnwrap((overlap["result"] as? [String: Any])?["id"] as? String)
+        _ = try recoverySQL("UPDATE board_tasks SET id = 'C80A51AE-E6F3-4990-A049-043060FB750D' WHERE id = '\(overlapID)'")
+        for filename in ["Playhouse-v2.store", "Playhouse-v2.store-wal"] {
+            try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent("wal/\(filename)"),
+                                             to: dataDirectory.appendingPathComponent(filename))
+        }
+        try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent("pre-v2.store"),
+                                         to: dataDirectory.appendingPathComponent("Playhouse.store"))
+        launchApp(defaultParent: fixture.parent.path)
+        for title in ["Post-upgrade task", "Current repository task", "Task recovered from WAL", "Legacy pending prompt store"] {
+            assertTaskVisible(title, inColumn: "Backlog")
+        }
+        XCTAssertFalse(element("column-backlog").buttons["Backlog with repository"].exists)
+        attachScreenshot(named: "Current and recovered tasks on the same board")
+        XCTAssertEqual(try runCLI(["task", "delete", "84F158A4-1F82-4FEC-9AED-4797553722C8"])["ok"] as? Bool, true)
+        XCTAssertTrue(terminateAppAndWait(app))
+        launchApp(defaultParent: fixture.parent.path)
+        assertTaskVisible("Post-upgrade task", inColumn: "Backlog")
+        assertTaskVisible("Legacy pending prompt store", inColumn: "Backlog")
+        XCTAssertFalse(element("task-card-84F158A4-1F82-4FEC-9AED-4797553722C8").exists)
+        attachScreenshot(named: "Deleted task stays deleted after relaunch")
+    }
+
+    private var recoveryFixtures: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("BridgeTests/Fixtures/swiftdata-recovery", isDirectory: true)
+    }
+
+    @discardableResult
+    private func recoverySQL(_ statement: String, in directory: URL? = nil) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [(directory ?? dataDirectory).appendingPathComponent("Playhouse-v3.sqlite").path, statement]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, result)
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // case-contract: test_test_bundle_rejects_unisolated_data_directory | A test-built Playhouse service rejects a data directory outside the temporary test area and a linked store inside it before creating or opening either store; the visible app remains on its isolated board and can still read its tasks.
     func test_test_bundle_rejects_unisolated_data_directory() throws {
         launchApp(defaultParent: fixture.parent.path)
