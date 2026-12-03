@@ -1768,6 +1768,7 @@ extension PlayhouseUITests {
         element("back-to-board-button").click()
         XCTAssertTrue(waitForDisappearance(element("back-to-board-button"), timeout: 10), "Going back leaves the new task.")
         XCTAssertTrue(page.waitToExist(timeout: 10), "Going back shows the page plugin again.")
+        XCTAssertTrue(waitForStableFrame(page), "The page finishes sliding back in.")
         XCTAssertTrue(waitUntil({ self.pluginText(probe("count")) == "2 scheduled" }, timeout: 10), "The page plugin still lists the schedules.")
         page.descendants(matching: .any)["plugin-surface-close"].click()
         XCTAssertTrue(waitForDisappearance(page, timeout: 10), "The page closes.")
