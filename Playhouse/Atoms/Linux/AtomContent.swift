@@ -74,6 +74,7 @@ package struct AtomLink<Content: PHView>: PHView {
         if let url = URL(string: props.url) {
             // As on macOS, `emphasis` gives the link the hover capsule an action button has.
             AtomButton(props: ButtonProps(style: "link", emphasis: props.emphasis), common: common, action: { Platform.services.open(url) }, content: content)
+                .atomHighlight(.link)
         } else {
             content().atomCommon(common, atom: .link)
         }
@@ -100,6 +101,13 @@ package struct AtomPillPicker: PHView {
     private var shownOption: PillPickerProps.Option? { props.options.first { $0.value == shown } }
 
     package var body: some PHView {
+        // The atom's own outline for Debug ▸ Highlight Native Atoms: it is composed of other
+        // atoms, which outline only themselves.
+        unhighlighted.atomHighlight(.pillPicker)
+    }
+
+    @PHViewBuilder
+    private var unhighlighted: some PHView {
         PHHStack(spacing: 0) {
             if isExpanded {
                 PHForEach(props.options, id: \.value) { option in

@@ -44,6 +44,10 @@ extension PHView {
         if common.fixedSize == true { view = PHAnyView(view.fixedSize()) }
         if let priority = common.layoutPriority { view = PHAnyView(view.layoutPriority(priority)) }
         if common.passThrough == true { view = PHAnyView(view.phPassesPointerThrough()) }
+        #if DEBUG
+        // Debug ▸ Highlight Native Atoms outlines the atom, as macOS's AtomCommonModifier does.
+        view = PHAnyView(view.atomHighlight(atom))
+        #endif
         return view
     }
 }

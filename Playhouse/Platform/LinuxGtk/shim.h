@@ -1177,3 +1177,8 @@ static inline void playhouse_gtk_add_window_shortcut(GtkWidget *widget, guint ke
     gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
     gtk_widget_add_controller(widget, controller);
 }
+
+/// A menu row's checkmark state, read as a checked control (macOS's checked menu item).
+static inline void playhouse_gtk_accessibility_checked(GtkWidget *widget, int checked) {
+    gtk_accessible_update_state(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_STATE_CHECKED, checked ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+}

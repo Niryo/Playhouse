@@ -12,6 +12,13 @@ package struct AtomSegmented: PHView {
     package let onChange: (String) -> Void
 
     package var body: some PHView {
+        // The atom's own outline for Debug ▸ Highlight Native Atoms: it is composed of other
+        // atoms, which outline only themselves.
+        unhighlighted.atomHighlight(.segmented)
+    }
+
+    @PHViewBuilder
+    private var unhighlighted: some PHView {
         if props.style == "menu" {
             AtomMenu(
                 props: MenuProps(

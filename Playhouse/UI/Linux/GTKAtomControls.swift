@@ -246,19 +246,37 @@ package struct PHGtkSymbol: PHView {
     package var body: some PHView {
         let pixels = Int(exactly: size.rounded()).map { max(1, min($0, 1024)) } ?? 13
         let rgba = GTKAtomAppearance.color(color).resolve(in: environment)
-        return NativeSymbol()
+        let iconName = name.iconThemeName
+        let color = Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity)
+        return NativeSymbol(iconName: iconName, pixels: pixels, color: color)
+            // SwiftCrossUI's GTK representable keeps the value it was made with, so a later
+            // change (an icon turning orange) reaches the image through this inspection.
             .inspect(.afterUpdate) { widget in
                 guard let image = (widget as? Gtk.Fixed)?.children.first as? Gtk.Image else { return }
-                image.iconName = name.iconThemeName
-                image.pixelSize = pixels
-                image.css.set(property: .foregroundColor(Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity)))
+                NativeSymbol.style(image, iconName: iconName, pixels: pixels, color: color)
             }
             .frame(width: Double(pixels), height: Double(pixels))
     }
 
+    /// The image is also styled as it is made: a symbol a plugin renders can be inspected before
+    /// its image is attached, and then kept GTK's 16-pixel default size.
     private struct NativeSymbol: GtkWidgetRepresentable {
-        func makeGtkWidget(context: Context) -> Gtk.Image { Gtk.Image() }
-        func updateGtkWidget(_ gtkWidget: Gtk.Image, context: Context) {}
+        let iconName: String
+        let pixels: Int
+        let color: Gtk.Color
+
+        func makeGtkWidget(context: Context) -> Gtk.Image {
+            let image = Gtk.Image()
+            Self.style(image, iconName: iconName, pixels: pixels, color: color)
+            return image
+        }
+        func updateGtkWidget(_ image: Gtk.Image, context: Context) {}
+
+        static func style(_ image: Gtk.Image, iconName: String, pixels: Int, color: Gtk.Color) {
+            image.iconName = iconName
+            image.pixelSize = pixels
+            image.css.set(property: .foregroundColor(color))
+        }
     }
 }
 #endif

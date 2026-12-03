@@ -129,7 +129,7 @@ targets += [
         sources: [
             "AtomButton.swift", "AtomDivider.swift", "AtomIcon.swift", "AtomLabel.swift", "AtomPanel.swift",
             "AtomRegistry.swift", "AtomSpacer.swift", "AtomSpinner.swift", "AtomStack.swift", "AtomText.swift", "AtomTextField.swift",
-            "AtomModalHeader.swift", "Linux/AtomDatePicker.swift", "Linux/AtomPressArea.swift", "Linux/AtomCard.swift", "Linux/AtomChoiceBar.swift", "Linux/AtomCommonView.swift", "Linux/AtomMenu.swift",
+            "AtomHighlight.swift", "AtomModalHeader.swift", "Linux/AtomDatePicker.swift", "Linux/AtomPressArea.swift", "Linux/AtomCard.swift", "Linux/AtomChoiceBar.swift", "Linux/AtomCommonView.swift", "Linux/AtomMenu.swift",
             "Linux/AtomScroll.swift", "Linux/AtomToggle.swift", "Linux/AtomPresentation.swift", "Linux/AtomContent.swift", "Linux/AtomInputs.swift", "Linux/AtomStyle.swift", "NativeViews.swift", "ComposerControls.swift", "DiffEditorPresentation.swift", "MarkdownBlocks.swift", "MarkdownText.swift", "AtomMarkdown.swift", "AtomImageLoader.swift",
         ]
     ),
