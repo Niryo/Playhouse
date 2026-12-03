@@ -1,13 +1,13 @@
 ---
 name: nightly-tests-improver
-description: Unattended nightly round over Playhouse's visible UI suite in the Tart VM - run everything, root-cause and fix failures and flakiness, find and remove slow spots without dropping checks, raise test quality, review the changes, confirm green, then commit and push.
+description: Improve Playhouse's visible UI tests in Tart and measure and reduce headless CLI/XPC suite runtime during the nightly round. Diagnose failures and flakiness, verify speedups and coverage, and report results.
 ---
 
 # Nightly tests improver
 
 Use this skill when explicitly invoked (for example from a nightly schedule). One
-invocation is one improvement round: it leaves the UI suite at least as green and
-at least as fast as it found it, with every change reviewed, and ends with a
+invocation is one improvement round. It checks the UI and CLI/XPC suites for
+regressions, looks for measurable speedups, reviews every change, and ends with a
 scoped commit pushed to the current branch's upstream. Explicit invocation of this
 skill is authorization for that path-scoped `git add`, `git commit`, and `git push`,
 as `AGENTS.md` states. It never includes pre-existing staged changes.
@@ -106,6 +106,14 @@ Principles that made the previous rounds work:
    If this run is fully green and the round ends up changing nothing that the
    suite depends on, it is also the confirmation run; step 9 does not repeat it.
 
+2a. **CLI/XPC baseline.** Run the full `scripts/test-e2e.sh` on the host and save
+   stdout and stderr in the round's scratch directory. Record wall time, the
+   `E2E phase=` durations, any build or bridge lock wait, and the
+   `E2E case=` durations from `scripts/test-bridge.py`. Use an existing full run
+   if its inputs match the baseline tree and its log has the timing data.
+   Keep the runner's build-cache state and competing workloads in mind when
+   comparing timings.
+
 3. **Triage every failure to a root cause.** For each failed case gather, in this
    order, and stop when the cause is proven:
    - The `error:` line and the last `Waiting Ns for ...` step before it in the
@@ -175,6 +183,15 @@ Principles that made the previous rounds work:
    by construction. A case whose time is real UI actions and real recovery paths
    stays as it is; say so in the report instead of trimming checks.
 
+6a. **CLI/XPC speed.** Rank the cases by duration and compare with previous
+   reports. Investigate the largest reproducible delays, including repeated
+   setup and teardown or waits that dominate the suite total. Use
+   `scripts/test-e2e.sh --case <id> [--case <id>...]` for focused comparisons on
+   the same host and under comparable cache and load conditions. Apply targeted
+   fixes where the measurements support them. Repeat affected cases to confirm
+   the speedup and check for flakiness. Preserve the assertions, CLI/UI parity,
+   and the behavior each wait or fixture is meant to exercise.
+
 7. **Quality.** With the suite green, review the test file and fixtures for:
    cases that assert one detail already covered by a neighbor (fold them in and
    update the contract and CLI case); hand-rolled helpers duplicated across cases;
@@ -201,14 +218,22 @@ Principles that made the previous rounds work:
    known-red suite unless an external blocker prevents any progress, in which case
    report the exact blocker.
 
+9a. **Confirm CLI/XPC.** After review, run the full CLI/XPC suite on the final
+   tree if the baseline failed or a suite input changed. Reuse a matching green
+   run from the review workflow. Confirm every contract case ran
+   once with no failures, skips, or incomplete results, and compare suite and
+   affected-case timings with the baseline. Use the CLI/XPC review and focused
+   retry flow in `.agents/skills/code-review/SKILL.md` for fixes that require it.
+
 10. **Report and commit.** Write `/tmp/playhouse-nightly-tests/<YYYY-MM-DD>.md`
     (create the folder if needed; never write the report into the repository) with:
     the `HEAD` commit the round started from and the commit it pushed, totals
     and wall time of the first and final runs, the daemon peak, each failure with
     its proven cause and fix, what happened to each carried failure and open item from
     the previous report (step 1a), flaky cases fixed, speed changes with before/after
-    seconds, quality changes, what was deliberately left alone and why, and open
-    items for the next night. Then stage only the repository paths this round changed
+    seconds, quality changes, and open items for the next night. Include CLI/XPC
+    suite wall time and phase timings, the slowest cases, measured speedups, and
+    any remaining bottlenecks. Then stage only the repository paths this round changed
     (explicit `git add <path>`), commit with a message that names the round and
     its fixes, and push to the configured upstream. Leave pre-existing staged or
     unstaged work untouched and mention it in the report. The only exception is the
@@ -220,9 +245,9 @@ Principles that made the previous rounds work:
 ## Rules
 
 - All UI test execution happens in the Tart VM through `scripts/test-ui-tart.sh`.
-  Never run `scripts/test-ui.sh` on the host directly and never run the headless
-  suite or live provider turns as part of this round unless a fix requires a
-  specific CLI/XPC case for parity.
+  Run the headless CLI/XPC suite through `scripts/test-e2e.sh` on the host with
+  fixture providers. The main agent owns CLI/XPC runtime execution. Follow the
+  static review barrier in `AGENTS.md` before testing source changes.
 - Never weaken an assertion, extend a timeout as the fix, or remove a check to
   get green. Removing a case is allowed only when its behavior is fully covered
   elsewhere and both suites and the contract are updated together.
