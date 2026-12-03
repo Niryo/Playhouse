@@ -58,6 +58,7 @@ extension ConversationManager {
                 replacementModelID: replacement.id
             )
         }
+        try await repairInvalidModelID(taskID: taskID)
         PlayhouseDiagnostics.record("conversation.models.read.succeeded", fields: [
             "taskID": taskID.uuidString,
             "provider": task.conversationProvider.rawValue,
@@ -67,29 +68,61 @@ extension ConversationManager {
         return models
     }
 
+    /// Older releases saved an empty ID for "the default model", which no send accepts. The
+    /// conversation's own choice becomes the concrete model it resolves to, the one shown.
+    package func repairInvalidModelID(taskID: UUID) async throws {
+        let task = try tasks.conversationSubject(taskID)
+        guard let stored = task.conversationModelID, !Self.isValidModelID(stored) else { return }
+        let resolved = try modelID(taskID: taskID, provider: task.conversationProvider)
+        let replaced = try await tasks.replaceConversationModelID(
+            taskID, expectedProvider: task.conversationProvider, expectedModelID: stored, replacementModelID: resolved
+        )
+        if replaced {
+            PlayhouseDiagnostics.record("conversation.model.selection.repaired", fields: [
+                "taskID": taskID.uuidString, "provider": task.conversationProvider.rawValue, "source": "task", "to": resolved
+            ])
+        }
+    }
+
     package func effort(taskID: UUID) throws -> ConversationEffort {
         ConversationEffort(rawValue: try tasks.conversationSubject(taskID).conversationEffort) ?? .medium
     }
 
-    package func modelID(taskID: UUID) throws -> String? {
+    package func modelID(taskID: UUID) throws -> String {
         try modelID(taskID: taskID, provider: tasks.conversationSubject(taskID).conversationProvider)
     }
 
     /// The model the conversation would run with `provider`, which need not be the
     /// provider it runs now: a window shows a switch before the switch is saved.
-    package func modelID(taskID: UUID, provider: ConversationProvider) throws -> String? {
+    ///
+    /// This is always a concrete model ID, and the one the composer shows is the one a send
+    /// runs: with nothing chosen it is the provider's default model from the cached list.
+    /// A stored ID that isn't valid (an empty one saved by older releases) counts as no
+    /// choice, and the remembered preference holding one is removed.
+    package func modelID(taskID: UUID, provider: ConversationProvider) throws -> String {
         let task = try tasks.conversationSubject(taskID)
         let key = selectedModelKey(for: provider)
-        if let conversationModelID = task.conversationModelID(for: provider) {
+        if let conversationModelID = task.conversationModelID(for: provider), Self.isValidModelID(conversationModelID) {
             return supersededSelection(conversationModelID, provider: provider, key: nil)
         }
-        if let historicalModelID = latestTranscriptModelID(taskID: taskID, provider: provider) {
+        if let historicalModelID = latestTranscriptModelID(taskID: taskID, provider: provider), Self.isValidModelID(historicalModelID) {
             return supersededSelection(historicalModelID, provider: provider, key: nil)
         }
         if let selectedModelID = preferences.string(forKey: key) {
-            return supersededSelection(selectedModelID, provider: provider, key: key)
+            if Self.isValidModelID(selectedModelID) {
+                return supersededSelection(selectedModelID, provider: provider, key: key)
+            }
+            preferences.removeObject(forKey: key)
+            PlayhouseDiagnostics.record("conversation.model.selection.repaired", fields: ["provider": provider.rawValue, "source": "preference"])
         }
-        return nil
+        return defaultModelID(provider: provider)
+    }
+
+    /// The provider's default model as a concrete ID: the one its cached list marks default,
+    /// or the one Playhouse names for it before any list has been read.
+    package func defaultModelID(provider: ConversationProvider) -> String {
+        let models = (try? cachedModels(provider: provider)) ?? []
+        return (models.first(where: \.isDefault) ?? models.first)?.id ?? provider.defaultModelID
     }
 
     package func latestTranscriptModelID(taskID: UUID, provider: ConversationProvider) -> String? {
@@ -139,7 +172,11 @@ extension ConversationManager {
     }
 
     /// Without `provider`, the choice is the current provider's.
+    /// A choice is always a concrete, valid model ID; there is no empty "default" to save.
     package func setModelID(taskID: UUID, modelID: String, provider: ConversationProvider? = nil) async throws {
+        guard Self.isValidModelID(modelID) else {
+            throw BridgeCommandError(code: "invalid_argument", message: Self.invalidModelIDMessage)
+        }
         let provider = try provider ?? tasks.conversationSubject(taskID).conversationProvider
         try await tasks.setConversationModelID(taskID, modelID: modelID, provider: provider)
         preferences.set(modelID, forKey: selectedModelKey(for: provider))

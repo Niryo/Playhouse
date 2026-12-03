@@ -623,7 +623,7 @@ package final class PlayhouseBridgeRuntime {
                 ))
             case "conversation.model.get":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings, preferences: preferences)
-                result = .object(["modelID": try conversations.modelID(taskID: request.requiredUUID("taskID")).map(BridgeValue.string) ?? .null])
+                result = .object(["modelID": .string(try conversations.modelID(taskID: request.requiredUUID("taskID")))])
             case "conversation.model.set":
                 let taskID = try request.requiredUUID("taskID")
                 let modelID = try request.requiredString("modelID")

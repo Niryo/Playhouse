@@ -63,6 +63,75 @@ class BridgeTestCases13:
         history, _ = self.call_cli("conversation", "history", task_id)
         self.assertEqual(self.assert_success(history)["messages"], [])
         self.assertEqual(self.assert_success(history)["activities"], [])
+    # case-contract: test_conversation_model_shown_is_the_model_sent | A conversation's model is always a concrete model ID: with nothing chosen it is the provider's built-in model (GPT-6 Luna, Claude's Sonnet) before any list was read and then the model the provider's list marks default, here GPT-6 Sol and Claude Sonnet 5.5, and a send with no model runs exactly that ID and records it on the reply, while a send naming that same model saves no choice, so the conversation keeps following the provider's default. An empty model ID is rejected and saves nothing, neither on the task nor as the provider-wide choice. An empty ID older releases saved on a task and as the provider-wide choice reads as the list's default, the empty preference is removed, and the next send succeeds on that model and replaces the task's empty ID with it. In the UI, on a fresh profile, opening the model picker, changing only the effort and closing it keeps GPT-6 Sol shown and checked, saves no model, and the send replies as Codex · Sol; a task opened with the empty IDs shows GPT-6 Sol and its send succeeds as Codex · Sol.
+    def test_conversation_model_shown_is_the_model_sent(self):
+        environment = self.install_codex_fixture("codex-fixture-shown-model-unique-turns-success")
+        # The list marks Sol default, so the default the composer resolves is told apart from
+        # Playhouse's built-in Luna fallback.
+        Path(environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] + ".models-override").write_text(json.dumps([
+            {"id": "gpt-6-luna", "displayName": "GPT-6 Luna", "isDefault": False,
+             "supportedReasoningEfforts": ["low", "medium", "high", "xhigh"]},
+            {"id": "gpt-6-sol", "displayName": "GPT-6 Sol", "isDefault": True,
+             "supportedReasoningEfforts": ["low", "medium", "high", "xhigh"]},
+        ]), encoding="utf-8")
+        selected_key = "conversation.model.selected.codex"
+        task_id = self.create_task(title="Shown model")["id"]
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "model", task_id)[0])["modelID"], "gpt-6-luna",
+                         "Before any list was read the model is Codex's built-in model, never empty.")
+        self.assert_success(self.call_cli("conversation", "models", task_id, extra_environment=environment)[0])
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "model", task_id)[0])["modelID"], "gpt-6-sol",
+                         "With nothing chosen the model is the one the provider's list marks default.")
+        empty, _ = self.call_cli("conversation", "model", task_id, "set", "", expected_status=2)
+        self.assert_failure(empty, "invalid_argument")
+        self.assertFalse(self.default_exists(selected_key), "A rejected empty model is not remembered for the provider.")
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "model", task_id)[0])["modelID"], "gpt-6-sol")
+        sent = self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Run on the shown model.", extra_environment=environment)[0])
+        self.assertTrue(sent)
+        recorded = json.loads(Path(environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] + ".history").read_text(encoding="utf-8"))
+        turn = next(turn for turn in reversed(recorded["turns"]) if turn.get("userMessage", "").endswith("Run on the shown model."))
+        self.assertEqual(turn["modelID"], "gpt-6-sol", "A send with no model runs the model the conversation shows.")
+        # A window's send names the shown model; naming the model the conversation already runs saves no choice.
+        self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Run on the named default.", "--model", "gpt-6-sol", extra_environment=environment)[0])
+        self.assertFalse(self.default_exists(selected_key), "A send on the shown default saves no provider-wide choice.")
+        history = self.assert_success(self.call_cli("conversation", "history", task_id)[0])
+        self.assertIn("gpt-6-sol", [message.get("modelID") for message in history["messages"] if message["role"] == "assistant"])
+
+        # Older releases saved an empty ID for "the default model", on the task and provider-wide.
+        repaired_title = "Shown model repaired"
+        repaired_id = self.create_task(title=repaired_title)["id"]
+        with sqlite3.connect(self.data_directory / "Playhouse-v3.sqlite") as database:
+            seeded = database.execute(
+                "UPDATE board_tasks SET conversationModelIDsData = ? WHERE title = ?",
+                (json.dumps({"codex": ""}).encode("utf-8"), repaired_title),
+            )
+            self.assertEqual(seeded.rowcount, 1, "Seed the real stored row with an empty model ID.")
+        self.write_default(selected_key, "")
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "model", repaired_id)[0])["modelID"], "gpt-6-sol",
+                         "An empty stored model reads as the list's default.")
+        self.assertFalse(self.default_exists(selected_key), "The empty provider-wide choice is removed.")
+        self.assert_success(self.call_cli("conversation", "send", repaired_id, "--message", "Run after repair.", extra_environment=environment)[0])
+        recorded = json.loads(Path(environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] + ".history").read_text(encoding="utf-8"))
+        turn = next(turn for turn in reversed(recorded["turns"]) if turn.get("userMessage", "").endswith("Run after repair."))
+        self.assertEqual(turn["modelID"], "gpt-6-sol")
+        with sqlite3.connect(self.data_directory / "Playhouse-v3.sqlite") as database:
+            stored = database.execute("SELECT conversationModelIDsData FROM board_tasks WHERE title = ?", (repaired_title,)).fetchone()[0]
+        self.assertEqual(json.loads(stored), {"codex": "gpt-6-sol"}, "The send replaces the task's empty ID with the model it ran.")
+
+        # Claude resolves the same way: its built-in Sonnet, then the Sonnet release its list marks default.
+        claude_environment = self.install_claude_fixture("claude-fixture-shown-model")
+        claude_task = self.assert_success(self.call_cli(
+            "task", "create", "--title", "Shown Claude model", "--prompt", "Fixture task description.", "--root", self.primary, "--provider", "claude"
+        )[0])["id"]
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "model", claude_task)[0])["modelID"], "sonnet")
+        self.assert_success(self.call_cli("conversation", "models", claude_task, extra_environment=claude_environment)[0])
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "model", claude_task)[0])["modelID"], "claude-sonnet-5-5")
+        claude_empty, _ = self.call_cli("conversation", "model", claude_task, "set", "", expected_status=2)
+        self.assert_failure(claude_empty, "invalid_argument")
+        self.assert_success(self.call_cli("conversation", "send", claude_task, "--message", "Run Claude on the shown model.", extra_environment=claude_environment)[0])
+        claude_history = json.loads(Path(claude_environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] + ".history").read_text(encoding="utf-8"))
+        claude_turn = next(turn for turn in reversed(claude_history["turns"]) if turn.get("userText") == "Run Claude on the shown model.")
+        arguments = claude_turn["arguments"]
+        self.assertEqual(arguments[arguments.index("--model") + 1], "claude-sonnet-5-5", "Claude runs the model the conversation shows.")
     # case-contract: test_conversation_models_cache_and_refresh | Codex and Claude filtered model lists persist across fresh CLI/XPC requests; an unavailable workspace fails refresh without clearing the previous cache. The visible Claude picker shows the seeded cached option before replacing it with the filtered versioned provider list, and, when the installed provider executable fails to launch, stays on Claude and retains the cached option.
     def test_conversation_models_cache_and_refresh(self):
         codex_fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"

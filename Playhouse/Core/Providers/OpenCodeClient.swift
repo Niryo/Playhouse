@@ -363,7 +363,9 @@ package final class OpenCodeClient: ConversationProviderClient {
         }
         try await connection.request("POST", "api/session/\(sessionID)/agent", body: ["agent": mode == .plan ? "plan" : "build"])
         let catalog = try? await modelCatalog(workspace: workspace)
-        let model = modelID == Self.defaultModelID || modelID.isEmpty ? catalog?.models.first(where: \.isDefault)?.id : modelID
+        // `default` is the explicit ID a conversation runs before any catalog was read: the model
+        // OpenCode itself marks default, shown in the composer as Default.
+        let model = modelID == Self.defaultModelID ? catalog?.models.first(where: \.isDefault)?.id : modelID
         guard let model, let slash = model.firstIndex(of: "/") else { return }
         var reference: [String: Any] = ["providerID": String(model[..<slash]), "id": String(model[model.index(after: slash)...])]
         if let variant = Self.variant(for: effort, among: catalog?.variants[model] ?? []) { reference["variant"] = variant }

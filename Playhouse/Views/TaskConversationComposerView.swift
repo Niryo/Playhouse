@@ -68,7 +68,7 @@ extension TaskConversationView {
                 label: "Model: \(selectedModelName), effort: \(selectedEffort.title)",
                 open: isModelPickerPresented,
                 models: modelOptions.map { option in
-                    .init(id: option.id, title: option.name, checked: pickerModelID == option.id || (pickerModelID.isEmpty && option.isDefault), icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
+                    .init(id: option.id, title: option.name, checked: pickerModelID == option.id, icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
                 },
                 effortChoices: pickerEffortChoices.map { .init(value: $0.rawValue, label: $0.title) },
                 selectedEffort: pickerEffort.rawValue

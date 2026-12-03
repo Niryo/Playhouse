@@ -223,11 +223,9 @@ package struct ConversationModelOption: Codable, Identifiable, Hashable {
 }
 
 extension Array where Element == ConversationModelOption {
-    /// The efforts `modelID` supports, or every effort when it doesn't say; an empty ID is the
-    /// default model.
+    /// The efforts `modelID` supports, or every effort when it doesn't say.
     package func effortChoices(for modelID: String) -> [ConversationEffort] {
-        let model = modelID.isEmpty ? first(where: \.isDefault) : first(where: { $0.id == modelID })
-        guard let supported = model?.supportedEfforts, !supported.isEmpty else { return ConversationEffort.allCases }
+        guard let supported = first(where: { $0.id == modelID })?.supportedEfforts, !supported.isEmpty else { return ConversationEffort.allCases }
         return ConversationEffort.allCases.filter(supported.contains)
     }
 

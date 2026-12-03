@@ -343,7 +343,7 @@ extension PlayhouseUITests {
         let taskID = try XCTUnwrap(created["id"] as? String)
         openTask(named: "Claude answer UI")
         let picker = element("model-picker-menu")
-        XCTAssertTrue(waitUntil({ (picker.value as? String)?.contains("Sonnet") == true }, timeout: 10), "A new Claude conversation defaults the picker to Sonnet without an explicit pick.")
+        XCTAssertTrue(waitUntil({ (picker.value as? String)?.contains("Sonnet 5.5") == true }, timeout: 10), "A new Claude conversation defaults the picker to the listed Sonnet release without an explicit pick.")
         let composer = element("message-composer")
         let story = "BISCUIT-7 waited by the gate every evening. One night the boy finally came home."
         func send(_ text: String) {
@@ -371,7 +371,7 @@ extension PlayhouseUITests {
         let firstTurnHistory = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: claudeExecutable.path + ".history"))) as? [String: Any])
         let firstTurnArguments = try XCTUnwrap((firstTurnHistory["turns"] as? [[String: Any]])?.first?["arguments"] as? [String])
         let firstTurnModelArgumentIndex = try XCTUnwrap(firstTurnArguments.firstIndex(of: "--model"))
-        XCTAssertEqual(firstTurnArguments[firstTurnModelArgumentIndex + 1], "sonnet", "Sending without an explicit pick should dispatch to Sonnet.")
+        XCTAssertEqual(firstTurnArguments[firstTurnModelArgumentIndex + 1], "claude-sonnet-5-5", "Sending without an explicit pick should dispatch to the Sonnet release the picker shows.")
         // Settling re-renders the transcript (commentary folds into Worked for), so the answer can briefly be mid-layout.
         XCTAssertTrue(visibleTexts(containing: story).firstMatch.waitToExist(timeout: 5), "The story should be the visible answer, not collapsed commentary.")
         XCTAssertTrue(visibleTexts(containing: "The story is above.").firstMatch.waitToExist(timeout: 5), "The closing line belongs to the same answer.")

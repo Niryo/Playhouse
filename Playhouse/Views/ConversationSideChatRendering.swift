@@ -11,7 +11,6 @@ package struct SideChatBubble: PHView {
     package let source: ConversationTextSource?
     /// The task provider's models; the side chat starts on the task's model and effort.
     package let models: [ConversationModelOption]
-    package let defaultModelName: String
     package let conversationManager: RemoteConversationManager
     package let dismiss: () -> Void
 
@@ -33,7 +32,6 @@ package struct SideChatBubble: PHView {
         source: ConversationTextSource?,
         savedChat: SavedSideChat?,
         models: [ConversationModelOption],
-        defaultModelName: String,
         modelID: String,
         effort: ConversationEffort,
         conversationManager: RemoteConversationManager,
@@ -43,12 +41,12 @@ package struct SideChatBubble: PHView {
         self.selectedText = selectedText
         self.source = source
         self.models = models
-        self.defaultModelName = defaultModelName
         self.conversationManager = conversationManager
         self.dismiss = dismiss
         _runID = PHState(initialValue: savedChat?.id)
         // A saved side chat continues on the model its last message chose.
-        _modelID = PHState(initialValue: savedChat?.modelID ?? modelID)
+        let savedModelID = savedChat.map(\.modelID).flatMap { ConversationManager.isValidModelID($0) ? $0 : nil }
+        _modelID = PHState(initialValue: savedModelID ?? modelID)
         _effort = PHState(initialValue: savedChat?.effort ?? effort)
     }
 
@@ -234,7 +232,7 @@ package struct SideChatBubble: PHView {
     }
 
     private var selectedModel: ConversationModelOption? {
-        modelID.isEmpty ? models.first(where: \.isDefault) : models.first(where: { $0.id == modelID })
+        models.first(where: { $0.id == modelID })
     }
 
     private var effortChoices: [ConversationEffort] {
@@ -243,7 +241,7 @@ package struct SideChatBubble: PHView {
 
     /// The same model button and popover as the conversation's composer, for this side chat.
     private var modelPicker: ComposerModel.ModelPicker {
-        let name = selectedModel?.name ?? (modelID.isEmpty ? defaultModelName : modelID)
+        let name = selectedModel?.name ?? modelID
         return ComposerModel.ModelPicker(
             name: name,
             effort: effort.title,

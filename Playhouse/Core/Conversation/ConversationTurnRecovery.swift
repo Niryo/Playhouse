@@ -208,10 +208,10 @@ extension ConversationManager {
         let recording = TurnRecording()
         // Final answers are numbered within their turn; carry on after the ones already recorded.
         recording.finalMessageCount = localTurn.messages.filter { $0.id.hasPrefix("\(localTurn.id)-final-") }.count
-        let modelID = (try? modelID(taskID: taskID)) ?? nil
+        let modelID = (try? modelID(taskID: taskID)) ?? defaultModelID(provider: provider)
         let callbacks = turnCallbacks(
             taskID: taskID, provider: provider, client: client, threadID: threadID,
-            modelID: modelID ?? provider.defaultModelID,
+            modelID: modelID,
             segment: segment, turnID: localTurn.id,
             isPlayhouseNudge: false, userInputAnswers: [:], recording: recording,
             onUpdate: onUpdate, onUserInput: { _ in }

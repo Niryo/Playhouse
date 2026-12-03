@@ -819,7 +819,9 @@ extension PlayhouseUITests {
         let providerFollowsSwitchTaskID = try self.taskID(named: "Provider follows switch UI")
         XCTAssertEqual(try taskRecord(id: providerFollowsSwitchTaskID)?["conversationProvider"] as? String, "claude", "A new task defaults to the provider last chosen in any conversation, not Codex.")
         let claudeModelBeforeSelection = try runCLI(["conversation", "model", taskID])
-        XCTAssertEqual((claudeModelBeforeSelection["result"] as? [String: Any])?["modelID"] as? String, nil, "Claude must not inherit the Codex model selection.")
+        // With none of its own Claude runs its default Sonnet: the built-in alias, or the listed release once the window has read Claude's list.
+        let claudeModelID = (claudeModelBeforeSelection["result"] as? [String: Any])?["modelID"] as? String
+        XCTAssertTrue(["sonnet", "claude-sonnet-5-5"].contains(claudeModelID ?? ""), "Claude must not inherit the Codex model selection: \(claudeModelID ?? "nil")")
         _ = try runCLI(["conversation", "model", taskID, "set", "claude-choice"])
         XCTAssertTrue(waitUntil({
             let prompt = self.element("model-prompt")

@@ -386,7 +386,7 @@ extension TaskConversationView {
                 taskID: task.id,
                 request: request,
                 answers: answers,
-                modelID: selectedModelID.isEmpty ? nil : selectedModelID,
+                modelID: selectedModelID,
                 onUpdate: { update in
                     if update.type == "assistant_final", let text = update.text, !text.isEmpty {
                         streamedRecoveryFinals.append(text)
@@ -450,7 +450,7 @@ extension TaskConversationView {
             prompt: isEmptyDraft ? "" : draft,
             imageDataURLs: isEmptyDraft ? [] : pendingImages.map(\.dataURL),
             mode: conversationMode,
-            modelID: selectedModelID.isEmpty ? nil : selectedModelID
+            modelID: selectedModelID
         )
         request.keepsPayload = isEmptyDraft
         let taskID = boardTask.id
@@ -545,7 +545,7 @@ extension TaskConversationView {
             prompt: prompt,
             imageDataURLs: pendingImages.map(\.dataURL),
             mode: conversationMode,
-            modelID: selectedModelID.isEmpty ? nil : selectedModelID
+            modelID: selectedModelID
         )
         let taskID = task.id
         let existingConversation = isExistingConversation
@@ -769,7 +769,7 @@ extension TaskConversationView {
                 _ = try await conversationManager.setEffort(taskID: task.id, effort: selectedEffort)
                 awaitsDispatch = false
                 sendsAwaitingDispatch -= 1
-                _ = try await conversationManager.send(taskID: task.id, text: text, imageDataURLs: imageDataURLs, mode: conversationMode, modelID: selectedModelID.isEmpty ? nil : selectedModelID, statusBeforeSubmission: statusBeforeSubmission, contextPageIDs: contextPageIDs, startsNewChatPage: startsNewPage, onTurnStarting: {
+                _ = try await conversationManager.send(taskID: task.id, text: text, imageDataURLs: imageDataURLs, mode: conversationMode, modelID: selectedModelID, statusBeforeSubmission: statusBeforeSubmission, contextPageIDs: contextPageIDs, startsNewChatPage: startsNewPage, onTurnStarting: {
                     // A turn the user already stopped, or one a newer send replaced, starts
                     // only to be stopped.
                     if sendGeneration == generation, !isPausingResponse { isResponding = true }
