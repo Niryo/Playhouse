@@ -148,7 +148,7 @@ extension ConversationManager {
         if let claudeGoalObjective, claudeGoalObjective.count > 4000 {
             throw BridgeCommandError(code: "invalid_argument", message: "Goal text must contain 1 to 4,000 characters.")
         }
-        let modelID = try requestedModelID ?? self.modelID(taskID: taskID) ?? provider.defaultModelID
+        let modelID = try requestedModelID ?? self.modelID(taskID: taskID)
         guard Self.isValidModelID(modelID) else {
             throw BridgeCommandError(code: "invalid_argument", message: ConversationManager.invalidModelIDMessage)
         }
@@ -157,8 +157,13 @@ extension ConversationManager {
         let validationWorkspace = try ConversationWorkspaceContext(roots: availableRoots, rootlessDirectory: settingsManager.defaultParentFolderURL)
         let effort = ConversationEffort(rawValue: task.conversationEffort) ?? .medium
         try await client.validateEffort(effort, modelID: modelID, workspace: validationWorkspace)
-        if requestedModelID != nil {
-            try await setModelID(taskID: taskID, modelID: modelID)
+        // A send names the model it runs; only a different model than the conversation already
+        // resolves to is a choice to save, so a window's send and the CLI's both keep following
+        // the provider's default until someone picks another model.
+        if let requestedModelID, requestedModelID != (try? self.modelID(taskID: taskID)) {
+            try await setModelID(taskID: taskID, modelID: requestedModelID)
+        } else {
+            try await repairInvalidModelID(taskID: taskID)
         }
         try tasks.prepareConversationTurnOutcome(taskID)
         defer { tasks.clearConversationTurnOutcome(taskID) }

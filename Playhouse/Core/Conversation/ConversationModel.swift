@@ -1,7 +1,9 @@
 import Foundation
 
 extension ConversationProvider {
-    /// The model Playhouse requests when the user hasn't picked one.
+    /// The concrete model a conversation runs before the provider's own list has been read;
+    /// once it has, the model that list marks default (`ConversationManager.defaultModelID`).
+    /// The composer names it `defaultModelName`, so what it shows is what a send runs.
     package var defaultModelID: String {
         switch self {
         case .codex: CodexAppServerClient.modelID
@@ -23,7 +25,8 @@ extension ConversationProvider {
     package var defaultModelName: String {
         switch self {
         case .codex: "GPT-6 Luna"
-        case .claude: "Default"
+        case .claude: "Sonnet"
+        // OpenCode's `default` ID runs the model OpenCode itself marks default.
         case .opencode: "Default"
         }
     }
@@ -57,15 +60,6 @@ extension ConversationProvider {
         switch self {
         case .codex, .opencode: true
         case .claude: false
-        }
-    }
-
-    /// Whether the picker's Default stands for no model at all, the provider choosing its own,
-    /// rather than a model the provider lists by that name.
-    package var defaultModelIsPlaceholder: Bool {
-        switch self {
-        case .claude, .opencode: true
-        case .codex: false
         }
     }
 

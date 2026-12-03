@@ -308,7 +308,8 @@ class BridgeTestCases09:
             provider_follows_switch_task["conversationProvider"], "claude",
             "A new task defaults to the provider last chosen in any conversation, not Codex."
         )
-        self.assertIsNone(self.assert_success(self.call_cli("conversation", "model", codex_task["id"])[0])["modelID"], "Claude must not inherit the Codex model selection.")
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "model", codex_task["id"])[0])["modelID"], "sonnet",
+                         "Claude must not inherit the Codex model selection; with none of its own it runs Claude's built-in model.")
         self.assert_success(self.call_cli("conversation", "model", codex_task["id"], "set", "claude-choice")[0])
         self.assertEqual(self.assert_success(self.call_cli("conversation", "provider", codex_task["id"], "set", "codex")[0])["conversationProvider"], "codex")
         self.assertEqual(self.assert_success(self.call_cli("conversation", "model", codex_task["id"])[0])["modelID"], "codex-choice")

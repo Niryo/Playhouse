@@ -489,7 +489,6 @@ extension TaskConversationView {
                                     source: selection.source,
                                     savedChat: selection.sideChatID.flatMap { id in sideChats.first { $0.id == id } },
                                     models: modelOptions,
-                                    defaultModelName: provider.defaultModelName,
                                     modelID: selectedModelID,
                                     effort: selectedEffort,
                                     conversationManager: conversationManager,

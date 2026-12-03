@@ -34,8 +34,8 @@ package struct RemoteConversationManager {
 
     // MARK: - Store-only operations
 
-    package func modelID(taskID: UUID) throws -> String? { try store.modelID(taskID: taskID) }
-    package func modelID(taskID: UUID, provider: ConversationProvider) throws -> String? {
+    package func modelID(taskID: UUID) throws -> String { try store.modelID(taskID: taskID) }
+    package func modelID(taskID: UUID, provider: ConversationProvider) throws -> String {
         try store.modelID(taskID: taskID, provider: provider)
     }
     package func effort(taskID: UUID) throws -> ConversationEffort { try store.effort(taskID: taskID) }
@@ -576,7 +576,7 @@ package struct RemoteConversationManager {
         onDelta: @escaping (String) -> Void
     ) async throws -> SideChatReply {
         var arguments: [String: BridgeValue] = ["taskID": id(taskID), "message": .string(message)]
-        if let modelID, !modelID.isEmpty { arguments["model"] = .string(modelID) }
+        if let modelID { arguments["model"] = .string(modelID) }
         if let effort { arguments["effort"] = .string(effort.rawValue) }
         if let sideChatID { arguments["sideChatID"] = .string(sideChatID) }
         if let selection { arguments["selection"] = .string(selection) }

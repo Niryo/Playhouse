@@ -56,7 +56,7 @@ extension ConversationManager {
             let provider = task.conversationProvider
             let client = clients.client(for: provider)
             let workspace = try sideChatWorkspace(for: task)
-            let modelID = try requestedModelID ?? modelID(taskID: taskID) ?? provider.defaultModelID
+            let modelID = try requestedModelID ?? modelID(taskID: taskID)
             let effort = try requestedEffort ?? effort(taskID: taskID)
             try await client.validateEffort(effort, modelID: modelID, workspace: workspace)
             let threadID = try await client.forkThread(
@@ -683,7 +683,7 @@ package final class ConversationManager {
         try await clients.claude.runGoalCommand(
             ClaudeGoal.clearCommand,
             threadID: sessionID,
-            modelID: try modelID(taskID: taskID) ?? ConversationProvider.claude.defaultModelID,
+            modelID: try modelID(taskID: taskID),
             effort: ConversationEffort(rawValue: task.conversationEffort) ?? .medium,
             workspace: try launchWorkspace(for: task, roots: roots)
         )

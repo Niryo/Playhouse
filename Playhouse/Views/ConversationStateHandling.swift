@@ -252,7 +252,7 @@ extension TaskConversationView {
     /// "Default" placeholder just because the live fetch hasn't returned yet.
     /// Reads for the provider the window shows, which a switch changes before it is saved.
     package func primeModelOptionsFromCache() {
-        selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? ""
+        selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? provider.defaultModelID
         selectedEffort = (try? conversationManager.effort(taskID: task.id)) ?? .medium
         if let cachedModels = try? conversationManager.cachedModels(taskID: task.id, provider: provider), !cachedModels.isEmpty {
             modelOptions = cachedModels.newestVersionPerFamily()
@@ -283,19 +283,14 @@ extension TaskConversationView {
         }
     }
 
-    /// The prompt names only models the provider lists; Claude's and OpenCode's "Default" is a
-    /// placeholder, not a model, and an unlisted ID isn't a name.
+    /// The prompt names only models the provider lists; an unlisted ID isn't a name.
     package var promptModelName: String? {
-        if !selectedModelID.isEmpty, !modelOptions.contains(where: { $0.id == selectedModelID }) { return nil }
-        let name = selectedModelName
-        return provider.defaultModelIsPlaceholder && name == provider.defaultModelName ? nil : name
+        modelOptions.first(where: { $0.id == selectedModelID })?.name
     }
 
+    /// The name of the model a send runs, always a concrete ID (see `ConversationManager.modelID`).
     package var selectedModelName: String {
-        guard !selectedModelID.isEmpty else {
-            return modelOptions.first(where: \.isDefault)?.name ?? provider.defaultModelName
-        }
-        return modelName(for: selectedModelID)
+        modelName(for: selectedModelID)
     }
 
     /// The label shown above an assistant message is based on the model ID
@@ -323,7 +318,8 @@ extension TaskConversationView {
     }
 
     package func modelName(for modelID: String) -> String {
-        modelOptions.first(where: { $0.id == modelID })?.name ?? modelID
+        if let name = modelOptions.first(where: { $0.id == modelID })?.name { return name }
+        return modelID == provider.defaultModelID ? provider.defaultModelName : modelID
     }
 
     package func selectPickerModel(_ model: ConversationModelOption) {
@@ -331,17 +327,24 @@ extension TaskConversationView {
         pickerEffort = modelOptions.effort(pickerEffort, keptFor: model.id)
     }
 
+    /// Closing the picker saves a model only when a different one was clicked: the shown
+    /// model is already the one a send runs, so opening and closing it, or changing only the
+    /// effort, leaves the model choice as it was.
     package func commitModelPickerSelection() {
         let effortChanged = selectedEffort != pickerEffort
-        selectedModelID = pickerModelID
+        let chosenModelID = pickerModelID
+        let modelChanged = chosenModelID != selectedModelID && ConversationManager.isValidModelID(chosenModelID)
+        if modelChanged { selectedModelID = chosenModelID }
         selectedEffort = pickerEffort
         // The choice is the shown provider's, even while a switch to it is being saved.
         let modelProvider = provider
-        Task { @MainActor in
-            do {
-                try await conversationManager.setModelID(taskID: task.id, modelID: pickerModelID, provider: modelProvider)
-            } catch {
-                errorMessage = error.localizedDescription
+        if modelChanged {
+            Task { @MainActor in
+                do {
+                    try await conversationManager.setModelID(taskID: task.id, modelID: chosenModelID, provider: modelProvider)
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
         guard effortChanged else { return }

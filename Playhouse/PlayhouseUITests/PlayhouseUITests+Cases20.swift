@@ -171,6 +171,123 @@ extension PlayhouseUITests {
         XCTAssertFalse(app.buttons["model-option-haiku"].exists)
         claudePicker.click()
     }
+    // case-contract: test_conversation_model_shown_is_the_model_sent | A conversation's model is always a concrete model ID: with nothing chosen it is the provider's built-in model (GPT-6 Luna, Claude's Sonnet) before any list was read and then the model the provider's list marks default, here GPT-6 Sol and Claude Sonnet 5.5, and a send with no model runs exactly that ID and records it on the reply, while a send naming that same model saves no choice, so the conversation keeps following the provider's default. An empty model ID is rejected and saves nothing, neither on the task nor as the provider-wide choice. An empty ID older releases saved on a task and as the provider-wide choice reads as the list's default, the empty preference is removed, and the next send succeeds on that model and replaces the task's empty ID with it. In the UI, on a fresh profile, opening the model picker, changing only the effort and closing it keeps GPT-6 Sol shown and checked, saves no model, and the send replies as Codex · Sol; a task opened with the empty IDs shows GPT-6 Sol and its send succeeds as Codex · Sol.
+    func test_conversation_model_shown_is_the_model_sent() throws {
+        let executable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-unique-turns-success")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
+        codexFixtureExecutable = executable.path
+        try? FileManager.default.removeItem(at: URL(fileURLWithPath: executable.path + ".history"))
+        // The list marks Sol default, so the default the composer resolves is told apart from
+        // Playhouse's built-in Luna fallback.
+        let modelsOverride = URL(fileURLWithPath: executable.path + ".models-override")
+        try JSONSerialization.data(withJSONObject: [
+            ["id": "gpt-6-luna", "displayName": "GPT-6 Luna", "isDefault": false,
+             "supportedReasoningEfforts": ["low", "medium", "high", "xhigh"]],
+            ["id": "gpt-6-sol", "displayName": "GPT-6 Sol", "isDefault": true,
+             "supportedReasoningEfforts": ["low", "medium", "high", "xhigh"]],
+        ]).write(to: modelsOverride, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: modelsOverride) }
+        let selectedKey = "conversation.model.selected.codex"
+        func rememberedModel() -> String? {
+            let read = Process()
+            read.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+            read.arguments = ["read", preferencesSuiteName, selectedKey]
+            let output = Pipe()
+            read.standardOutput = output
+            read.standardError = Pipe()
+            guard (try? read.run()) != nil else { return nil }
+            read.waitUntilExit()
+            guard read.terminationStatus == 0 else { return nil }
+            return String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func send(_ text: String) {
+            let composer = element("message-composer")
+            composer.click()
+            composer.typeText(text)
+            element("send-message-button").click()
+        }
+
+        launchApp(defaultParent: fixture.parent.path)
+        try createTaskFixture(title: "Shown model", roots: [fixture.primary.path])
+        let shownID = try taskID(named: "Shown model")
+        openTask(named: "Shown model")
+        let picker = element("model-picker-menu")
+        XCTAssertTrue(picker.waitToExist(timeout: 10))
+        XCTAssertTrue(waitUntil({ picker.label.hasPrefix("Model: GPT-6 Sol,") }, timeout: 10),
+            "On a fresh profile the composer shows the model the provider's list marks default: \(picker.label)")
+        picker.click()
+        let sol = app.buttons["model-option-gpt-6-sol"]
+        XCTAssertTrue(sol.waitToExist(timeout: 5))
+        XCTAssertEqual(sol.value as? String, "Selected", "The shown model is the checked row.")
+        XCTAssertEqual(app.buttons["model-option-gpt-6-luna"].value as? String, "Not selected")
+        let slider = element("model-effort-slider")
+        XCTAssertTrue(slider.waitToExist(timeout: 5))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).click()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("selected-model-effort")) == "Extra High" }, timeout: 5))
+        attachScreenshot(named: "Fresh profile picker with the default model checked", around: [picker, sol])
+        // Closing the picker without clicking a model row.
+        picker.click()
+        XCTAssertTrue(waitUntil({ !sol.exists }, timeout: 5))
+        XCTAssertTrue(waitUntil({ (try? self.runCLI(["conversation", "effort", shownID])["result"] as? [String: Any])?["effort"] as? String == "xhigh" }, timeout: 5))
+        XCTAssertTrue(picker.label.hasPrefix("Model: GPT-6 Sol,"), "Changing only the effort keeps the shown model: \(picker.label)")
+        XCTAssertNil(rememberedModel(), "Closing the picker without choosing a model saves no model.")
+        XCTAssertEqual((try runCLI(["conversation", "model", shownID])["result"] as? [String: Any])?["modelID"] as? String, "gpt-6-sol",
+            "The bridge reports the model the composer shows.")
+        send("Run on the shown model.")
+        XCTAssertTrue(app.staticTexts["Codex · Sol"].waitForExistence(timeout: 15), "The send runs, and replies as, the model the composer shows.")
+        attachScreenshot(named: "Reply on the shown default model")
+        let history = try XCTUnwrap(try runCLI(["conversation", "history", shownID])["result"] as? [String: Any])
+        let reply = ordinaryMessages(history["messages"] as? [[String: Any]] ?? []).last { ($0["role"] as? String) == "assistant" }
+        XCTAssertEqual(reply?["modelID"] as? String, "gpt-6-sol")
+        XCTAssertNil(rememberedModel(), "A send on the shown default saves no choice, as the CLI's send doesn't, so the conversation keeps following the provider's default.")
+
+        // Older releases saved an empty ID for "the default model", on the task and provider-wide.
+        try createTaskFixture(title: "Shown model repaired", roots: [fixture.primary.path])
+        let repairedID = try taskID(named: "Shown model repaired")
+        XCTAssertTrue(terminateAppAndWait(app))
+        let emptyModelHex = try JSONSerialization.data(withJSONObject: ["codex": ""]).map { String(format: "%02x", $0) }.joined()
+        let seed = Process()
+        seed.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        seed.arguments = [
+            dataDirectory.appendingPathComponent("Playhouse-v3.sqlite").path,
+            "UPDATE board_tasks SET conversationModelIDsData = X'\(emptyModelHex)' WHERE title = 'Shown model repaired'",
+        ]
+        try seed.run()
+        seed.waitUntilExit()
+        XCTAssertEqual(seed.terminationStatus, 0, "Seed the real task row with an empty model ID.")
+        let seedPreference = Process()
+        seedPreference.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        seedPreference.arguments = ["write", preferencesSuiteName, selectedKey, ""]
+        try seedPreference.run()
+        seedPreference.waitUntilExit()
+        XCTAssertEqual(rememberedModel(), "", "Seed the empty provider-wide choice.")
+        launchAppWithOpen()
+        waitForBoardOrAbortSuite()
+        openTask(named: "Shown model repaired")
+        XCTAssertTrue(waitUntil({ picker.label.hasPrefix("Model: GPT-6 Sol,") }, timeout: 10),
+            "A task holding an empty model shows the list's default: \(picker.label)")
+        send("Run after repair.")
+        XCTAssertTrue(app.staticTexts["Codex · Sol"].waitForExistence(timeout: 15), "The repaired task's send succeeds on the shown model.")
+        attachScreenshot(named: "Repaired empty model replies on the shown model")
+        XCTAssertNil(rememberedModel(), "The empty provider-wide choice is removed, not replaced by a choice nobody made.")
+        XCTAssertEqual((try runCLI(["conversation", "model", repairedID])["result"] as? [String: Any])?["modelID"] as? String, "gpt-6-sol")
+        let repairedHistory = try XCTUnwrap(try runCLI(["conversation", "history", repairedID])["result"] as? [String: Any])
+        let repairedReply = ordinaryMessages(repairedHistory["messages"] as? [[String: Any]] ?? []).last { ($0["role"] as? String) == "assistant" }
+        XCTAssertEqual(repairedReply?["modelID"] as? String, "gpt-6-sol")
+        let readStored = Process()
+        readStored.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        readStored.arguments = [
+            dataDirectory.appendingPathComponent("Playhouse-v3.sqlite").path,
+            "SELECT CAST(conversationModelIDsData AS TEXT) FROM board_tasks WHERE title = 'Shown model repaired'",
+        ]
+        let storedOutput = Pipe()
+        readStored.standardOutput = storedOutput
+        try readStored.run()
+        readStored.waitUntilExit()
+        let stored = String(data: storedOutput.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let storedModels = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(stored.utf8)) as? [String: String])
+        XCTAssertEqual(storedModels, ["codex": "gpt-6-sol"], "The send replaces the task's empty ID with the model it ran.")
+    }
     // case-contract: test_conversation_mode_rejects_unknown_mode_without_starting_a_turn | The composer keeps the committed model and effort stable while the picker is open, then updates when it is dismissed. Its popover lists provider models and includes an accessible discrete effort slider with Low, Medium, High, and Extra High choices, constrained by model-reported effort support when available; the visible opaque white knob has no focus border, the 6-point track is visibly thick, and the slider responds to dragging and keyboard arrows. A saved selection belongs to its conversation, persists through fresh CLI/XPC reads and reopening, and stays isolated between providers; legacy per-conversation selections remain available, while a provider-wide preference supplies the default for conversations without a selection. Effort persists per conversation. Malformed model IDs and unsupported efforts are rejected without replacing prior choices. The UI opens a second conversation, changes its model independently, and restores the first conversation's selection; unsupported modes and malformed model IDs are rejected before creating history.
     func test_conversation_mode_rejects_unknown_mode_without_starting_a_turn() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
