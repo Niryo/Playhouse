@@ -1,0 +1,24 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:Playhouse}/Playhouse",
+      "name": "Debug playhouse-atom-snapshots (Playhouse)",
+      "target": "playhouse-atom-snapshots",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug playhouse-atom-snapshots (Playhouse)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:Playhouse}/Playhouse",
+      "name": "Release playhouse-atom-snapshots (Playhouse)",
+      "target": "playhouse-atom-snapshots",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release playhouse-atom-snapshots (Playhouse)"
+    }
+  ]
+}

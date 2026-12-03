@@ -20,6 +20,47 @@ final class ModelStoreTests: XCTestCase {
     func testDeletesReachOtherContextsAndQueries() async throws { try await checkDeletesReachOtherContextsAndQueries() }
     func testFetchFiltersSortsAndPages() async throws { try await checkFetchFiltersSortsAndPages() }
     func testAStoreMissingAColumnFailsToRead() async throws { try await checkAStoreMissingAColumnFailsToRead() }
+    func testAnOlderStoreGainsTheNewColumns() async throws { try await checkAnOlderStoreGainsTheNewColumns() }
+
+    /// A store already at `ModelStoreSchema.version` never gains a column, so adding a
+    /// persisted property without bumping the version leaves existing stores unreadable.
+    /// Update `version` and this list together.
+    func testTheSchemaVersionMatchesThePersistedColumns() {
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String]) = (2, [
+            "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
+            "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
+            "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
+            "conversationModelIDsData", "savedPrompt", "pendingSubmittedPrompt", "hasUnsentDraft", "draftEditedAt",
+            "workspaceRootPathsData", "repositoryWorktreesData", "pastRepositoryWorktreesData", "contextFolderPathsData",
+            "draftImageDataURLsData", "pendingAnnotationsData", "sideChatsData", "conversationActivityDurationsData",
+            "answeredAsyncQuestionIDsData", "viewedWorkspaceChangesData", "totalInputTokens", "totalOutputTokens",
+            "totalCacheReadTokens", "totalCacheCreationTokens", "callUsageSnapshotsData", "autoCreatePullRequestOnReview",
+            "pullRequestAutopilot", "pullRequestAutoMerge", "pullRequestAutopilotFixAttempts",
+            "pullRequestAutopilotLastFixSignature", "legacyStandaloneChatMarker", "scheduleKindRawValue", "scheduledAt",
+            "scheduleRecurrenceData", "scheduledPrompt", "scheduledImageDataURLsData", "scheduledModeRawValue",
+            "scheduledModelID", "schedulePaused", "lastScheduledRunAt", "lastScheduledRunTaskID", "scheduleSourceTaskID",
+            "limitContinueAt", "limitContinueLifecycleRevision",
+        ], [
+            "id", "title", "createdAt", "authoredPluginID", "pluginPlacement", "pluginAuthoringName",
+            "pluginAuthoringPresentation", "pluginContextFolder", "parallelOfChatID", "parallelAnchorTurnID", "parallelPrompt",
+            "parallelIsClosing", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue",
+            "progressLabel", "progressDetail", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID",
+            "claudeSessionID", "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue",
+            "conversationModelIDsData", "savedPrompt", "pendingSubmittedPrompt", "hasUnsentDraft", "draftEditedAt",
+            "draftImageDataURLsData", "pendingAnnotationsData", "sideChatsData", "conversationActivityDurationsData",
+            "answeredAsyncQuestionIDsData", "totalInputTokens", "totalOutputTokens", "totalCacheReadTokens",
+            "totalCacheCreationTokens", "callUsageSnapshotsData",
+        ])
+        let current = (
+            ModelStoreSchema.version,
+            BoardTask.persistedProperties.map(\.name),
+            StandaloneChat.persistedProperties.map(\.name)
+        )
+        let message = "The persisted columns changed: bump ModelStoreSchema.version and record the new columns here."
+        XCTAssertEqual(current.0, recorded.version, message)
+        XCTAssertEqual(Set(current.1), Set(recorded.boardTasks), message)
+        XCTAssertEqual(Set(current.2), Set(recorded.standaloneChats), message)
+    }
 
     #if os(Linux)
     @MainActor
@@ -185,5 +226,22 @@ final class ModelStoreTests: XCTestCase {
         try container.pool.write { db in try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN progressLabel") }
         let context = PlayhouseModelContext(container: container)
         XCTAssertThrowsError(try context.fetch(ModelFetch<BoardTask>()))
+    }
+
+    /// A store written by the previous version, lacking a column added since, opens and reads.
+    @MainActor private func checkAnOlderStoreGainsTheNewColumns() throws {
+        do {
+            let container = try PlayhouseModelContainer(storeURL: storeURL)
+            let context = PlayhouseModelContext(container: container)
+            context.insert(BoardTask(title: "Older store"))
+            try context.save()
+            try container.pool.write { db in
+                try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN limitContinueAt")
+                try db.execute(sql: "PRAGMA user_version = \(ModelStoreSchema.version - 1)")
+            }
+        }
+        let container = try PlayhouseModelContainer(storeURL: storeURL)
+        let tasks = try PlayhouseModelContext(container: container).fetch(ModelFetch<BoardTask>())
+        XCTAssertEqual(tasks.map(\.title), ["Older store"])
     }
 }
