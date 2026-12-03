@@ -11,7 +11,8 @@ import SwiftCrossUI
 @main
 struct PlayhouseLinuxApp: App {
     let backend = GtkBackend(appIdentifier: "com.playhouse.app")
-    private let container: PlayhouseModelContainer
+    @State private var container: PlayhouseModelContainer?
+    @State private var storeOpeningError: String?
     private let updates: LinuxUpdateController
     @State private var conversationRuntime = ConversationRuntimeModel(client: DaemonClient(configuration: .fromEnvironment()))
     @State private var cpuUsageModel = TaskCPUUsageModel(client: DaemonClient(configuration: .fromEnvironment()))
@@ -45,16 +46,22 @@ struct PlayhouseLinuxApp: App {
                                                    forKey: WorkspaceSettings.defaultParentFolderKey)
         }
         #endif
+    }
+
+    @MainActor
+    private func openStore() async {
+        guard container == nil, storeOpeningError == nil else { return }
         do {
-            container = try PlayhouseStore.makeContainer(
+            let opened = try await PlayhouseStore.makeContainer(
                 dataDirectory: ProcessInfo.processInfo.environment["PLAYHOUSE_DATA_DIRECTORY"]
             )
+            // Settings and provider lists saved by the daemon reach this window's views.
+            if Self.preferenceWrites == nil {
+                Self.preferenceWrites = WorkspaceSettings.followPreferenceWrites(storeURL: opened.storeURL)
+            }
+            container = opened
         } catch {
-            fatalError("Couldn't open the Playhouse task store: \(error.localizedDescription)")
-        }
-        // Settings and the provider model lists the daemon saves reach this window's views.
-        if Self.preferenceWrites == nil {
-            Self.preferenceWrites = WorkspaceSettings.followPreferenceWrites(storeURL: container.storeURL)
+            storeOpeningError = error.localizedDescription
         }
     }
 
@@ -85,17 +92,25 @@ struct PlayhouseLinuxApp: App {
         WindowGroup(windowTitle) {
             // The stack gives the inspected content a node of its own, so its inspection runs.
             SwiftCrossUI.VStack(spacing: 0) {
-                LinuxMainWindow(updates: updates)
-                    .modelContainer(container)
-                    .environment(conversationRuntime)
-                    .environment(cpuUsageModel)
-                    .environment(agentUsageModel)
-                    .environment(pluginRegistry)
-                    .inspect(.onCreate) { widget in
-                        Self.addSearchTasksShortcut(to: widget.widgetPointer)
-                        Self.addScrollerStyles()
-                    }
+                if let container {
+                    LinuxMainWindow(updates: updates)
+                        .modelContainer(container)
+                        .environment(conversationRuntime)
+                        .environment(cpuUsageModel)
+                        .environment(agentUsageModel)
+                        .environment(pluginRegistry)
+                        .inspect(.onCreate) { widget in
+                            Self.addSearchTasksShortcut(to: widget.widgetPointer)
+                            Self.addScrollerStyles()
+                        }
+                } else if let storeOpeningError {
+                    AtomText(props: TextProps(text: "Couldn't open the Playhouse task store: \(storeOpeningError)",
+                                              color: "red", wrap: true), common: AtomCommon(padding: 24))
+                } else {
+                    AtomSpinner(props: SpinnerProps(size: "regular"), common: AtomCommon(fillWidth: true, fillHeight: true))
+                }
             }
+            .task { await openStore() }
         }
         // Wide enough for the board beside the open chat (`ChatSidebarLayout`): macOS grows the
         // window when the chat opens, which GTK 4 can't do to a window already on screen.

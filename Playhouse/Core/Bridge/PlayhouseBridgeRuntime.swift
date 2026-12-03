@@ -54,7 +54,7 @@ package final class PlayhouseBridgeRuntime {
             #else
             dataDirectory = nil
             #endif
-            let container = try PlayhouseStore.makeContainer(dataDirectory: dataDirectory)
+            let container = try await PlayhouseStore.makeContainer(dataDirectory: dataDirectory)
             try await PlayhouseStore.prepareLifecycle(container: container, dataDirectory: dataDirectory)
             let context = PlayhouseModelContext(container: container)
             // Beside the store this request opened, whatever chose its directory.
