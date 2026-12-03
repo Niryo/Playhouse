@@ -120,7 +120,8 @@ for case in "${selected[@]}"; do
       audio=true
       pactl get-default-sink >/dev/null
     fi
-    timeout 5s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
+    # Openbox can take several seconds to claim the display when two cases start at once.
+    timeout 30s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
       [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''
     timeout --kill-after=5s 900s "$0" "$@"
   ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \

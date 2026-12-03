@@ -416,7 +416,7 @@ extension LinuxUIFixture {
         try attach("Done archive lists every pull request of the task")
     }
 
-    // case-contract: test_task_pr_link_registers_pull_request_for_worktree_branch | `task pr link <task-id> --worktree <path> --url <pr-url>` reads the pull request from GitHub and records it on that worktree when its head branch is the worktree's checked-out branch, so `task get` and `task pr status` list it. A pull request for another branch is rejected with an error naming both branches, an invalid URL and a pull request GitHub can't find are rejected, and each failure leaves the task unchanged. With one worktree of the repository `--repo` selects it; a pull request GitHub later closes is recorded as closed on the next read, and the worktree's chip settings in the task header show it as #N · closed, linking to it; linking again replaces the link and keeps the earlier pull request listed with the task's past pull requests. A worktree switched by hand to a branch that can't be a task branch (the repository's default branch) keeps its recorded branch and pull request on a read, and linking that branch's pull request is rejected. Linking is rejected on a Done task.
+    // case-contract: test_task_pr_link_registers_pull_request_for_worktree_branch | `task pr link <task-id> --worktree <path> --url <pr-url>` reads the pull request from GitHub and records it on that worktree when its head branch is the worktree's checked-out branch, so `task get` and `task pr status` list it. A pull request for another branch is rejected with an error naming both branches, an invalid URL and a pull request GitHub can't find are rejected, and each failure leaves the task unchanged. With one worktree of the repository `--repo` selects it; a pull request GitHub later closes is recorded as closed on the next read, and the worktree's chip settings in the task header show it as #N · closed, linking to it; the task header also lists every linked pull request beside the repository chips as a #N link valued its recorded state, before the chips on their row; the earlier pull request comes first. Linking again replaces the link and keeps the earlier pull request listed with the task's past pull requests, and the header then links both, the new one valued open and the earlier one closed. A worktree switched by hand to a branch that can't be a task branch (the repository's default branch) keeps its recorded branch and pull request on a read, and linking that branch's pull request is rejected. Linking is rejected on a Done task.
     func test_task_pr_link_registers_pull_request_for_worktree_branch() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -468,7 +468,15 @@ extension LinuxUIFixture {
         _ = try waitFor(link621, timeout: .seconds(15)) { $0.value == "closed" }
         // The task header's chip settings show the worktree's pull request and its state.
         try openTask(named: "Link pull requests UI")
-        try click(waitFor("conversation-repository-badge-primary", timeout: .seconds(10)))
+        // The header itself links the pull request beside the repository chips.
+        let headerLink621 = try waitFor("task-header-pr-link-621", timeout: .seconds(10)) { $0.value == "closed" }
+        let chip = try waitFor("conversation-repository-badge-primary", timeout: .seconds(10))
+        try assert(headerLink621.label == "Pull request #621", "The header link names its pull request: \(headerLink621.label)")
+        try assert(headerLink621.left + headerLink621.width <= chip.left, "The link sits before the repository chips")
+        try assert(abs((headerLink621.top + headerLink621.height / 2) - (chip.top + chip.height / 2)) < 4, "The link shares the chips' row")
+        try attach("Task header links its closed pull request")
+        try attach("The header's closed pull request link", elementID: "task-header-pr-link-621")
+        try click(chip)
         // A recorded URL makes the row a link to the pull request on GitHub.
         let headerPullRequest = try waitFor("conversation-repository-pull-request", timeout: .seconds(5))
         try assert(headerPullRequest.label == "#621 · closed", "The worktree's settings name its pull request and state: \(headerPullRequest.label)")
@@ -493,6 +501,17 @@ extension LinuxUIFixture {
         _ = try waitFor("task-pr-link-\(taskID)-623", timeout: .seconds(15))
         try assert(try query(link621) != nil, "The earlier linked PR stays on the card.")
         try attach("Relinked pull request beside the earlier one")
+        // The header links the relinked PR beside the earlier, closed one.
+        try openTask(named: "Link pull requests UI")
+        let headerLink623 = try waitFor("task-header-pr-link-623", timeout: .seconds(10)) { $0.value == "open" }
+        let earlierHeaderLink = try waitFor("task-header-pr-link-621", timeout: .seconds(5)) { $0.value == "closed" }
+        try assert(headerLink623.label == "Pull request #623", "The header link names its pull request: \(headerLink623.label)")
+        try assert(earlierHeaderLink.left + earlierHeaderLink.width <= headerLink623.left, "The earlier PR comes first")
+        let relinkedChip = try waitFor("conversation-repository-badge-primary", timeout: .seconds(5))
+        try assert(headerLink623.left + headerLink623.width <= relinkedChip.left, "The links sit before the repository chips")
+        try attach("Task header links the relinked and earlier pull requests")
+        try attach("The header's open pull request link", elementID: "task-header-pr-link-623")
+        try click(waitFor("back-to-board-button"))
 
         // A worktree switched to a branch that can't be a task branch (the default branch) keeps its record.
         let defaultBranch = try runGitOutput(fixture.primary, "branch", "--show-current")

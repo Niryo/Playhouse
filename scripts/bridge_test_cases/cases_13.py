@@ -731,6 +731,64 @@ class BridgeTestCases13:
         self.assertEqual([server["pid"] for server in running], [live[0]["process"]["pid"]], "One app-server runs on the Codex home.")
         texts, _ = self.history_texts(task_id, environment)
         self.assertIn("After the upgrade.", texts)
+    # case-contract: test_codex_app_server_that_never_listens_is_replaced_once | A Codex app-server Playhouse just started that keeps running but never listens on its socket within the connect window is stopped, its socket and manifest are removed, and one replacement is started: the send that hit it completes on the replacement, which is the one live Codex manifest and serves the next send without another launch, and the conversation shows the reply with no error. When the replacement never listens either, the send fails saying the app-server never started listening, both servers are stopped, and no Codex manifest is left behind.
+    def test_codex_app_server_that_never_listens_is_replaced_once(self):
+        def stalling_fixture(name):
+            state = self.data_directory / f"{name}-state"
+            state.mkdir()
+            codex_home = self.data_directory / f"{name}-home"
+            codex_home.mkdir()
+            environment = {
+                **self.install_codex_fixture(name),
+                "CODEX_HOME": str(codex_home),
+                "PLAYHOUSE_E2E_FIXTURE_STATE_DIRECTORY": str(state),
+                "PLAYHOUSE_E2E_CODEX_SERVER_CONNECT_SECONDS": "5",
+            }
+            stalled = lambda: [int(line) for line in (state / f"{name}.stalled").read_text(encoding="utf-8").split()]
+            sockets = lambda: [server for server in self.recorded_codex_app_servers(state / f"{name}.app-servers")
+                               if server["listen"].startswith("unix://")]
+            return environment, stalled, sockets
+
+        def live_codex_manifests():
+            return [m for kind, _, m in self.agent_manifests() if kind == "codex" and self.agent_process_alive(m.get("process"))]
+
+        environment, stalled, sockets = stalling_fixture("codex-fixture-single-server-stall-listen-success")
+        task_id = self.create_task("Stalled Codex server", provider="codex")["id"]
+        self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Reach a listening server.", extra_environment=environment)[0])
+        servers = sockets()
+        self.assertEqual(len(servers), 2, f"The server that never listened is replaced once: {servers}")
+        hung, replacement = servers
+        self.assertEqual(stalled(), [hung["pid"]], "The first server Playhouse started never listened.")
+        self.wait_for(lambda: not self.process_is_running(hung["pid"]), "The server that never listened is stopped.")
+        self.assertTrue(self.process_is_running(replacement["pid"]), "The replacement keeps running.")
+        self.assertEqual([m["process"]["pid"] for m in live_codex_manifests()], [replacement["pid"]],
+                         "The replacement is the one live Codex manifest.")
+        failures = [event for event in self.diagnostic_events() if event.get("event") == "codex.app_server.connect_failed"]
+        self.assertEqual([(event.get("serverPID"), event.get("alive")) for event in failures], [(str(hung["pid"]), "true")],
+                         f"Only the hung server's connect failed: {failures}")
+        texts, history = self.history_texts(task_id, environment)
+        self.assertIn("Reach a listening server.", texts)
+        self.assertTrue(any(message["role"] == "assistant" and message["text"].strip() for message in history["messages"]),
+                        "The reply from the replacement is in the conversation.")
+        self.assertNotEqual(self.task_for(task_id, environment)["status"], "Blocked", "The send did not fail.")
+        self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Reuse the replacement.", extra_environment=environment)[0])
+        self.assertEqual(len(sockets()), 2, "The next send reuses the replacement without another launch.")
+        self.assertIn("Reuse the replacement.", self.history_texts(task_id, environment)[0])
+
+        codex_manifest_paths = lambda: sorted(str(path) for kind, path, _ in self.agent_manifests() if kind == "codex")
+        earlier_manifests = codex_manifest_paths()
+        environment, stalled, sockets = stalling_fixture("codex-fixture-single-server-stall-listen-always-success")
+        task_id = self.create_task("Codex server that never listens", provider="codex")["id"]
+        failed, _ = self.call_cli("conversation", "send", task_id, "--message", "Never reaches a server.",
+                                  expected_status=1, extra_environment=environment)
+        self.assertFalse(failed.get("ok"), f"The send fails when no server listens: {failed}")
+        self.assertIn("never started listening", json.dumps(failed), "The failure says the app-server never listened.")
+        servers = sockets()
+        self.assertEqual(len(servers), 2, f"Playhouse starts one replacement and no more: {servers}")
+        self.assertEqual(stalled(), [server["pid"] for server in servers], "Neither server ever listened.")
+        for server in servers:
+            self.wait_for(lambda: not self.process_is_running(server["pid"]), "Every server that never listened is stopped.")
+        self.assertEqual(codex_manifest_paths(), earlier_manifests, "No Codex manifest is left behind.")
     # case-contract: test_pending_question_repair_restores_thread_owner | A misplaced pending question can be repaired through CLI/XPC only into its owning conversation. Repair rejects a wrong owner and a conflicting destination without mutation, applies both tasks' state atomically, preserves request identity and mode, clears only the misplaced source, and is retryable. Fresh history and the visible UI restore the question only on the original task; answering it clears pending state, and the recovery prompt and response are stored and shown as sent and survive reopening. Retrying an interrupted repair after the destination question was answered rejects the stale source without resurrecting the question.
     def test_pending_question_repair_restores_thread_owner(self):
         target = self.create_task("Repair original question", roots=[self.primary])["id"]

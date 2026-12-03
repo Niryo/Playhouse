@@ -34,17 +34,18 @@ extension CodexAppServerClient {
         }
         let flags = sharedServerFlags
         let resolvedExecutable = URL(fileURLWithPath: executablePath).resolvingSymlinksInPath().path
-        var manifest = server.readManifest()
-        if let existing = manifest, existing.process?.isAlive != true {
+        var reused = server.readManifest()
+        if let existing = reused, existing.process?.isAlive != true {
             // A server that died (or a spawn its daemon never finished) leaves only files.
             if let process = existing.process { await AgentRunHost.terminate(process) }
             server.removeFiles(socketPath: existing.socketPath)
-            manifest = nil
+            reused = nil
         }
-        if manifest == nil {
+        func spawnServer() throws -> CodexServerManifest {
             let command = ConversationProviderFixture.launchCommand(executable: executablePath, arguments: ["app-server"] + flags)
+            let spawned: CodexServerManifest
             do {
-                manifest = try server.spawn(
+                spawned = try server.spawn(
                     executable: command.executable, arguments: command.arguments, environment: launchEnvironment(),
                     workingDirectory: workspaceURL.path, resolvedExecutablePath: resolvedExecutable,
                     flags: flags, codexHome: codexHomeOverride
@@ -55,22 +56,48 @@ extension CodexAppServerClient {
             PlayhouseDiagnostics.record("codex.app_server.started", fields: diagnosticFields([
                 "executable": executablePath,
                 "workingDirectory": workspaceURL.path,
-                "processID": String(manifest?.process?.pid ?? -1),
+                "processID": String(spawned.process?.pid ?? -1),
                 "transport": "socket",
             ]))
+            return spawned
         }
-        guard let manifest, let identity = manifest.process else { throw ClientError.processStart("The Codex app-server did not start.") }
+        let spawnedHere = reused == nil
+        // Connects to `candidate`, or returns nil when a server this call started kept running
+        // without ever listening, which is then stopped and its files removed. A server reused
+        // from a previous daemon may still run a turn, so it is never stopped here.
+        func connectServer(_ candidate: CodexServerManifest) async throws -> CodexSocketConnection? {
+            guard let identity = candidate.process else { throw ClientError.processStart("The Codex app-server did not start.") }
+            do {
+                return try await CodexSharedServer.connect(to: candidate, timeout: Self.serverConnectSeconds)
+            } catch {
+                let alive = identity.isAlive
+                PlayhouseDiagnostics.record("codex.app_server.connect_failed", fields: diagnosticFields([
+                    "serverPID": String(identity.pid),
+                    "alive": String(alive),
+                    "spawned": String(spawnedHere),
+                    "error": error.localizedDescription,
+                ]))
+                if spawnedHere, alive { await AgentRunHost.terminate(identity) }
+                if spawnedHere || !alive { server.removeFiles(socketPath: candidate.socketPath) }
+                guard spawnedHere, alive else { throw ClientError.processStart(error.localizedDescription) }
+                return nil
+            }
+        }
+        var manifest = try reused ?? spawnServer()
+        var opened = try await connectServer(manifest)
+        if opened == nil {
+            // A fresh server that never listens is replaced once; a second one that never
+            // listens has been stopped as well, so no unreachable server stays recorded.
+            manifest = try spawnServer()
+            opened = try await connectServer(manifest)
+        }
+        guard let connection = opened, let identity = manifest.process else {
+            throw ClientError.processStart("The Codex app-server never started listening.")
+        }
         // A server keyed before one app-server served every caller is only kept for a turn it
         // still runs: the current client for its Codex home runs everything else.
         isRetiringServer = manifest.resolvedExecutablePath != resolvedExecutable || manifest.flags != flags
             || server.keyParts.count != Self.keyPartCount
-        let connection: CodexSocketConnection
-        do {
-            connection = try await CodexSharedServer.connect(to: manifest, timeout: 20)
-        } catch {
-            if !identity.isAlive { server.removeFiles(socketPath: manifest.socketPath) }
-            throw ClientError.processStart(error.localizedDescription)
-        }
         serverManifest = manifest
         socketConnection = connection
         stdoutBuffer.removeAll(keepingCapacity: true)
@@ -111,6 +138,13 @@ extension CodexAppServerClient {
             "processID": String(identity.pid),
             "retiring": String(isRetiringServer),
         ]))
+    }
+
+    /// How long a connect waits for a shared server to listen.
+    package static var serverConnectSeconds: TimeInterval {
+        // Tests shorten it through the one variable family a test request forwards.
+        let environment = PlayhouseProcessEnvironment.current
+        return environment["PLAYHOUSE_E2E_CODEX_SERVER_CONNECT_SECONDS"].flatMap(TimeInterval.init) ?? 20
     }
 
     /// How long a shared server may sit with nothing to do before it is stopped.

@@ -552,10 +552,31 @@ def record_app_server_launch(socket_path):
         }) + "\n")
 
 
+def stall_first_socket_server():
+    """`-stall-listen` modes: the first socket server this state directory sees stays alive
+    without ever listening, as a hung app-server does; every later launch serves normally.
+    `-stall-listen-always` stalls every launch."""
+    state_directory = Path(os.environ.get("PLAYHOUSE_E2E_FIXTURE_STATE_DIRECTORY", str(Path(sys.argv[0]).parent)))
+    marker = state_directory / f"{Path(sys.argv[0]).name}.stalled"
+    if "-stall-listen-always" in Path(sys.argv[0]).name:
+        with open(marker, "a", encoding="utf-8") as handle:
+            handle.write(f"{os.getpid()}\n")
+    else:
+        try:
+            with open(marker, "x", encoding="utf-8") as handle:
+                handle.write(f"{os.getpid()}\n")
+        except FileExistsError:
+            return
+    while True:
+        time.sleep(60)
+
+
 if __name__ == "__main__":
     socket_path = listen_path()
     if "-single-server" in Path(sys.argv[0]).name:
         record_app_server_launch(socket_path)
+    if socket_path and "-stall-listen" in Path(sys.argv[0]).name:
+        stall_first_socket_server()
     if socket_path:
         raise SystemExit(serve_unix_socket(socket_path))
     sys.stdin = StdinLines(sys.stdin.fileno())

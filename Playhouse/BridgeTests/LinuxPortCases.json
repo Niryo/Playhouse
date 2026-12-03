@@ -45,6 +45,7 @@
     "test_claude_usage_limit_auto_continues",
     "test_cli_help_lists_commands_by_group_and_audience",
     "test_codex_agent_image_published_during_active_turn",
+    "test_codex_app_server_that_never_listens_is_replaced_once",
     "test_codex_async_question_queued_answer_retries",
     "test_codex_async_questions_render_and_reply_as_followup",
     "test_codex_background_command_holds_task_in_progress_until_its_result",
@@ -435,7 +436,8 @@
     "test_plugin_card_uses_default_content_padding",
     "test_plugin_presentation_atoms_open_modal_page_and_side_panel",
     "test_plugin_renderer_commits_minimal_ops_and_runs_handlers",
-    "test_plugin_composite_props_and_new_atoms"
+    "test_plugin_composite_props_and_new_atoms",
+    "test_codex_app_server_that_never_listens_is_replaced_once"
   ],
   "installed": [
     "test_update_rejects_tampered_release"

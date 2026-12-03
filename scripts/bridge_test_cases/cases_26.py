@@ -201,7 +201,7 @@ class BridgeTestCases26:
         listed = sorted(record["pullRequestNumber"] for record in archived["repositoryWorktrees"] + archived["pastRepositoryWorktrees"] if record.get("pullRequestNumber"))
         self.assertEqual(listed, [611, 612, 613, 614], "Every pull request stays listed on the Done task.")
 
-    # case-contract: test_task_pr_link_registers_pull_request_for_worktree_branch | `task pr link <task-id> --worktree <path> --url <pr-url>` reads the pull request from GitHub and records it on that worktree when its head branch is the worktree's checked-out branch, so `task get` and `task pr status` list it. A pull request for another branch is rejected with an error naming both branches, an invalid URL and a pull request GitHub can't find are rejected, and each failure leaves the task unchanged. With one worktree of the repository `--repo` selects it; a pull request GitHub later closes is recorded as closed on the next read, and the worktree's chip settings in the task header show it as #N · closed, linking to it; linking again replaces the link and keeps the earlier pull request listed with the task's past pull requests. A worktree switched by hand to a branch that can't be a task branch (the repository's default branch) keeps its recorded branch and pull request on a read, and linking that branch's pull request is rejected. Linking is rejected on a Done task.
+    # case-contract: test_task_pr_link_registers_pull_request_for_worktree_branch | `task pr link <task-id> --worktree <path> --url <pr-url>` reads the pull request from GitHub and records it on that worktree when its head branch is the worktree's checked-out branch, so `task get` and `task pr status` list it. A pull request for another branch is rejected with an error naming both branches, an invalid URL and a pull request GitHub can't find are rejected, and each failure leaves the task unchanged. With one worktree of the repository `--repo` selects it; a pull request GitHub later closes is recorded as closed on the next read, and the worktree's chip settings in the task header show it as #N · closed, linking to it; the task header also lists every linked pull request beside the repository chips as a #N link valued its recorded state, before the chips on their row; the earlier pull request comes first. Linking again replaces the link and keeps the earlier pull request listed with the task's past pull requests, and the header then links both, the new one valued open and the earlier one closed. A worktree switched by hand to a branch that can't be a task branch (the repository's default branch) keeps its recorded branch and pull request on a read, and linking that branch's pull request is rejected. Linking is rejected on a Done task.
     def test_task_pr_link_registers_pull_request_for_worktree_branch(self):
         gh_state, detect_log, gh_environment = self.install_detect_gh_fixture("link-gh-fixture")
         task = self.create_repo_task("Link pull requests", [str(self.primary)], materialize=True)
@@ -245,6 +245,12 @@ class BridgeTestCases26:
         self.assertEqual(relinked["repositoryWorktrees"][0]["pullRequestNumber"], 623)
         self.assertEqual(relinked["repositoryWorktrees"][0]["branch"], f"{record['branch']}-later", "Linking records the branch the PR is for.")
         self.assertEqual([past.get("pullRequestNumber") for past in relinked["pastRepositoryWorktrees"]], [621])
+        # The task header links both from these records: #623 open and the earlier #621 closed.
+        self.assertEqual([(past.get("pullRequestURL"), past.get("isPullRequestClosed")) for past in relinked["pastRepositoryWorktrees"]],
+                         [("https://github.com/playhouse-test/fixture/pull/621", True)])
+        current = relinked["repositoryWorktrees"][0]
+        self.assertEqual((current["pullRequestURL"], current.get("isPullRequestClosed"), current.get("isPullRequestMerged")),
+                         ("https://github.com/playhouse-test/fixture/pull/623", False, False))
 
         # A worktree switched to a branch that can't be a task branch (the default branch) keeps its record.
         default_branch = self.run_git(self.primary, "branch", "--show-current").strip()
