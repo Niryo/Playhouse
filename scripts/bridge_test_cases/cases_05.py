@@ -36,6 +36,15 @@ class BridgeTestCases05:
         }
         legacy_ids = {title: self.create_task(title=title)["id"] for title in legacy_columns}
         self.set_pull_request_mode(legacy_ids["Legacy PR already chosen"], "manual")
+        # The plugin hears that choice in the daemon and, after the CLI has returned, reads the task
+        # (a Backlog task, so it does nothing more). That read is a bridge request too, so it would run
+        # the import below early, mid-seed, and save the flags again just as they are forgotten.
+        chosen_id = legacy_ids["Legacy PR already chosen"]
+        self.wait_for(lambda: any(
+            event.get("event") == "bridge.request.succeeded" and event.get("command") == "task.get"
+            and event.get("argument.__pluginEventDepth") == "1" and event.get("argument.taskID", "").lower() == chosen_id.lower()
+            for event in self.diagnostic_events()
+        ), "The pull request mode plugin finishes reacting to the chosen mode before the legacy rows are seeded.")
         with sqlite3.connect(self.data_directory / "Playhouse-v3.sqlite") as database:
             for title, (columns, _) in legacy_columns.items():
                 seeded = database.execute(f"UPDATE board_tasks SET {columns} WHERE title = ?", (title,))
