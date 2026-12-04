@@ -100,13 +100,20 @@ extension ConversationManager {
         let client = clients.client(for: session.saved.provider)
         let threadID = session.saved.threadID
         var answers: [String] = []
+        // A side chat forked from a Codex task carries the task's next-prompt rule; its tag is
+        // never shown here either.
+        let suggestionDeltas = PromptSuggestions.DeltaFilter()
         try await client.sendMessage(
             prompt, imageDataURLs: [], mode: .code, modelID: session.saved.modelID, effort: session.saved.effort,
             threadID: threadID, workspace: session.workspace, sessionRecoveryContext: nil,
             developerInstructions: TaskThreadDeveloperInstructions.sideChat(taskID: taskID),
-            onDelta: onDelta,
+            onDelta: { delta in
+                let visible = suggestionDeltas.filter(delta)
+                if !visible.isEmpty { onDelta(visible) }
+            },
             onFinalMessage: { text in
-                let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                suggestionDeltas.reset()
+                let text = PromptSuggestions.visibleText(text).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty { answers.append(text) }
             },
             onActivity: { _ in }, onDiff: { _ in }, onHistory: { _ in }, onActionRequest: {},
@@ -536,7 +543,8 @@ package final class ConversationManager {
                     pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
                     pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
                     pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
-                    isOptimizedContext: task.conversationContextMode == .optimized
+                    isOptimizedContext: task.conversationContextMode == .optimized,
+                    provider: .codex
                 )
             )
             _ = try await tasks.persistConversationID(taskID, provider: .codex, id: id)

@@ -895,6 +895,55 @@ def run_plugin_agent():
 
 
 
+# The next prompt a Claude Code turn launched with --prompt-suggestions reports after its result.
+NATIVE_PROMPT_SUGGESTION = "Run the fixture tests next"
+# The system prompt of Playhouse's bare task-title turn (`ConversationTitleGenerator.systemPrompt`).
+TITLE_SYSTEM_PROMPT = "Follow the instruction in the user's message."
+# The fallback suggestion Playhouse's minimal call gets back.
+MINIMAL_PROMPT_SUGGESTION = "Show me the generated diff"
+
+
+def write_prompt_suggestion():
+    """After a turn's result, as Claude Code reports it a moment later. `<executable>.no-suggestion`
+    leaves it out, as Claude Code does when it has nothing to suggest."""
+    if "--prompt-suggestions" not in sys.argv or Path(str(sys.argv[0]) + ".no-suggestion").exists():
+        return
+    time.sleep(0.3)
+    write({"type": "prompt_suggestion", "suggestion": NATIVE_PROMPT_SUGGESTION,
+           "uuid": f"fixture-suggestion-{time.time_ns()}", "session_id": argument("--session-id") or argument("--resume")})
+
+
+def run_minimal_prompt():
+    """Playhouse's minimal one-shot call (`--system-prompt` replacing Claude Code's own). Each
+    call is logged to `<executable>.minimal-calls` with its arguments, folder, system prompt
+    and input; `<executable>.suggestion-fail` makes it fail."""
+    record = {"arguments": sys.argv[1:], "cwd": os.getcwd(), "systemPrompt": argument("--system-prompt"),
+              "model": argument("--model"), "input": None}
+    for line in STDIN:
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        if message.get("type") == "control_request":
+            request = message.get("request", {})
+            response = {"claude_code_version": "2.1.308 (Claude Code fixture)", "models": [], "commands": [], "agents": []} \
+                if request.get("subtype") == "initialize" else {}
+            write({"type": "control_response", "response": {"subtype": "success", "request_id": message.get("request_id"), "response": response}})
+            continue
+        if message.get("type") != "user":
+            continue
+        content = message.get("message", {}).get("content", "")
+        record["input"] = content if isinstance(content, str) else "".join(
+            block.get("text", "") for block in content if block.get("type") == "text")
+        with open(str(sys.argv[0]) + ".minimal-calls", "a", encoding="utf-8") as calls:
+            calls.write(json.dumps(record) + "\n")
+        if Path(str(sys.argv[0]) + ".suggestion-fail").exists():
+            write({"type": "result", "subtype": "error", "is_error": True, "result": "The fixture failed the minimal call on purpose."})
+            continue
+        text("msg_fixture_minimal", MINIMAL_PROMPT_SUGGESTION)
+        write({"type": "result", "subtype": "success", "is_error": False, "result": MINIMAL_PROMPT_SUGGESTION})
+    return 0
+
+
 def main():
     global background_result_sent, current_command_uuid
     if sys.argv[1:2] == ["auth"]:
@@ -903,6 +952,10 @@ def main():
         return run_plugin_agent()
     if "-reattach" in Path(sys.argv[0]).name and "-p" in sys.argv:
         return run_reattach_turn()
+    # Every bare helper turn replaces the system prompt; the task-title turn (with Playhouse's
+    # one-line prompt) still runs as an ordinary fixture turn, so its title and history stay.
+    if argument("--system-prompt") not in (None, TITLE_SYSTEM_PROMPT):
+        return run_minimal_prompt()
     history_path = Path(str(sys.argv[0]) + ".history")
     instructions = argument("--append-system-prompt") or ""
     turn = {
@@ -1255,6 +1308,7 @@ def main():
                 continue
             if not background_result_sent:
                 write({"type": "result", "subtype": "success", "is_error": False, "result": ""})
+                write_prompt_suggestion()
     return 0
 
 

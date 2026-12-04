@@ -129,6 +129,9 @@ package struct ConversationTranscript: Codable, Equatable {
     package var planTurnIDs: [String]?
     /// Turns an optimized follow-up started in a fresh, seeded provider session.
     package var freshSessionTurnIDs: [String]?
+    /// The next prompt suggested after the latest turn (`PromptSuggestions`), cleared when a
+    /// turn starts or the user dismisses it.
+    package var promptSuggestion: PromptSuggestion?
 
     package var isEmpty: Bool { segments.isEmpty && turns.isEmpty }
 
@@ -274,6 +277,15 @@ package final class ConversationTranscriptStore {
     CREATE INDEX IF NOT EXISTS conversation_activities_by_background_task
         ON conversation_activities(task_id, background_task_id) WHERE background_task_id IS NOT NULL;
     """
+
+    /// The task's suggested next prompt alone, without decoding the rest of its state.
+    package func promptSuggestion(_ taskID: UUID) throws -> PromptSuggestion? {
+        let payload = try pool.read { db in
+            try String.fetchOne(db, sql: "SELECT json_extract(payload, '$.promptSuggestion') FROM conversation_state WHERE task_id = ?",
+                                arguments: [taskID.uuidString])
+        }
+        return try payload.map { try Self.decode(PromptSuggestion.self, $0) }
+    }
 
     /// The task's state, token usage, and segments, without any turns.
     package func readState(_ taskID: UUID) throws -> ConversationTranscript {

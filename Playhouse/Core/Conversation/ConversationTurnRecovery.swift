@@ -290,6 +290,7 @@ extension ConversationManager {
         }
         lastReportedTurnOutcomeByTaskID.removeValue(forKey: taskID)
         try? await tasks.clearPendingSubmittedPrompt(taskID)
+        resolvePromptSuggestion(taskID: taskID)
         let finalHistory = try await history(taskID: taskID, includesImageData: true)
         // The followed turn may be the chat's close-turn nudge, which is never filed: the turn
         // it belongs to is the newest one the user sent.

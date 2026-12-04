@@ -68,7 +68,7 @@ package final class PlayhouseBridgeRuntime {
             #endif
             let preferences: UserDefaults
             #if DEBUG
-            if let suite = request.defaultsSuite, let isolated = UserDefaults(suiteName: suite) {
+            if let suite = request.defaultsSuite, let isolated = WorkspaceSettings.testSuite(named: suite) {
                 preferences = isolated
             } else {
                 let applicationIdentifier = Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
@@ -514,7 +514,7 @@ package final class PlayhouseBridgeRuntime {
                 let requiresConfirmation = try await taskManager.deleteRequiresConfirmation(request.requiredUUID("taskID"))
                 result = .object(["requiresConfirmation": .boolean(requiresConfirmation)])
             case "settings.get", "settings.set-auto-compaction", "settings.set-token-usage-color-max",
-                 "settings.set-cpu-usage-color-max", "settings.set-status-sounds", "settings.set-default-provider", "settings.set-appearance",
+                 "settings.set-cpu-usage-color-max", "settings.set-status-sounds", "settings.set-prompt-suggestions", "settings.set-default-provider", "settings.set-appearance",
                  "settings.set-parent", "settings.clear-parent", "settings.set-last-repositories",
                  "settings.prompts", "settings.set-prompt", "settings.reset-prompt":
                 result = try settingsOperation(request, manager: settings)
@@ -608,6 +608,17 @@ package final class PlayhouseBridgeRuntime {
                 }
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 result = try Self.value(try await conversations.setContextMode(taskID: taskID, mode: mode))
+            case "conversation.suggestion":
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                let taskID = try request.requiredUUID("taskID")
+                _ = try taskManager.conversationSubject(taskID)
+                result = try conversations.promptSuggestion(taskID: taskID).map { try Self.value($0) } ?? .null
+            case "conversation.suggestion.dismiss":
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                let taskID = try request.requiredUUID("taskID")
+                _ = try taskManager.conversationSubject(taskID)
+                conversations.clearPromptSuggestion(taskID: taskID, turnStarting: false)
+                result = .object(["dismissed": .boolean(true)])
             case "conversation.outline":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 result = try Self.value(try conversations.outline(taskID: request.requiredUUID("taskID")))
@@ -1273,7 +1284,7 @@ package final class PlayhouseBridgeRuntime {
                 let generated = await ConversationTitleGenerator(clients: conversationClients().helperClients(preferring: task.conversationProvider))
                     .generateTitle(from: prompt, workspace: workspace, taskID: taskID)
                 result = generated.map { .object(["title": .string($0.title), "provider": .string($0.provider.rawValue)]) } ?? .null
-            case "conversation.send", "conversation.side_chat", "conversation.side_chats.list",
+            case "conversation.send", "conversation.suggestion.send", "conversation.side_chat", "conversation.side_chats.list",
                  "conversation.side_chat.close", "conversation.events.subscribe",
                  "chat.bubble.send", "chat.bubble.list", "chat.bubble.close":
                 result = try await conversationOperation(

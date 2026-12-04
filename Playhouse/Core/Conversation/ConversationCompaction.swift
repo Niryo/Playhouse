@@ -248,7 +248,8 @@ extension ConversationManager {
                         contextFolders: subject.contextFolderPaths, repositoryRootPath: roots.first?.path,
                         isStandaloneChat: false, isArchived: subject.status == .done,
                         pluginsDirectory: self.clients.skills?.pluginsDirectory,
-                        isOptimizedContext: subject.conversationContextMode == .optimized
+                        isOptimizedContext: subject.conversationContextMode == .optimized,
+                        provider: .claude
                     )
                     return await self.runAutomaticCompaction(
                         taskID: record.id, threadID: sessionID, trigger: .warmIdle, state: state,

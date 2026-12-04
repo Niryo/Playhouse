@@ -9,6 +9,7 @@ package struct WorkspaceSettingsView: PHView {
     @PHState private var tokenUsageColorMax = WorkspaceSettingsManager().tokenUsageColorMax
     @PHState private var cpuUsageColorMax = WorkspaceSettingsManager().cpuUsageColorMax
     @PHState private var statusSoundsEnabled = WorkspaceSettingsManager().statusSoundsEnabled
+    @PHState private var promptSuggestionsEnabled = WorkspaceSettingsManager().promptSuggestionsEnabled
     @PHState private var autoCompaction = WorkspaceSettingsManager().contextCompaction
     @PHFocusState private var focusedCompactionField: String?
     @PHState private var compactionFieldDrafts: [String: String] = [:]
@@ -63,6 +64,18 @@ package struct WorkspaceSettingsView: PHView {
                     }
                 )
                 AtomText(props: TextProps(text: "Plays Glass when a task moves to Review and Ping when it moves to Waiting Response.", size: 12, color: "secondary", wrap: true))
+            }
+            AtomStack(props: StackProps(sectionTitle: "Suggestions", layout: "section")) {
+                AtomToggle(
+                    props: ToggleProps(isOn: promptSuggestionsEnabled, showsLabel: true, style: "automatic"),
+                    common: AtomCommon(testID: "prompt-suggestions-toggle", label: "Suggest a next prompt after each turn"),
+                    onToggle: {
+                        let value = !promptSuggestionsEnabled
+                        WorkspaceSettingsManager().setPromptSuggestionsEnabled(value)
+                        promptSuggestionsEnabled = value
+                    }
+                )
+                AtomText(props: TextProps(text: "Shows a likely next message above the composer that sends in one click. Claude suggests one itself and Codex adds one to its answer; when neither does, Playhouse asks the provider's smallest model with only the agent's last message, which costs one small extra call. OpenCode tasks get none.", size: 12, color: "secondary", wrap: true))
             }
             AtomStack(props: StackProps(sectionTitle: "Token usage", layout: "section")) {
                 AtomText(props: TextProps(text: "A task card's dot warms from green to red as the task's token use approaches this total.", wrap: true))
@@ -167,6 +180,8 @@ package struct WorkspaceSettingsView: PHView {
                 if updatedCPUMax != cpuUsageColorMax { cpuUsageColorMax = updatedCPUMax }
                 let updatedSounds = WorkspaceSettingsManager().statusSoundsEnabled
                 if updatedSounds != statusSoundsEnabled { statusSoundsEnabled = updatedSounds }
+                let updatedSuggestions = WorkspaceSettingsManager().promptSuggestionsEnabled
+                if updatedSuggestions != promptSuggestionsEnabled { promptSuggestionsEnabled = updatedSuggestions }
                 if focusedCompactionField == nil {
                     let updatedCompaction = WorkspaceSettingsManager().contextCompaction
                     if updatedCompaction != autoCompaction { autoCompaction = updatedCompaction }

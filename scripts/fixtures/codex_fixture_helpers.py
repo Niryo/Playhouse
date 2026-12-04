@@ -295,11 +295,48 @@ def _unstreamed_turn_items(runtime, thread_id, turn_id):
     return items
 
 
+def with_inline_suggestion(runtime, value):
+    """A final answer ends with the suggestion tag when the instructions ask for one, unless
+    `<executable>.no-inline` exists (an agent that skipped it)."""
+    if not hasattr(runtime, "INLINE_SUGGESTION_REQUESTED"):
+        # A process that serves a thread it never started reads the instructions it was started with.
+        history = runtime.Path(str(runtime.sys.argv[0]) + ".history")
+        saved = runtime.json.loads(history.read_text(encoding="utf-8")) if history.is_file() else {}
+        runtime.INLINE_SUGGESTION_REQUESTED = "<next-prompt>" in (saved.get("threadStartDeveloperInstructions") or "")
+    if not (isinstance(value, dict) and value.get("method") == "item/completed" and runtime.INLINE_SUGGESTION_REQUESTED):
+        return value
+    item = (value.get("params") or {}).get("item") or {}
+    if (item.get("type") != "agentMessage" or item.get("phase") != "final_answer" or not item.get("text")
+            or "<next-prompt>" in item["text"] or runtime.Path(str(runtime.sys.argv[0]) + ".no-inline").exists()):
+        return value
+    suffix = "\n\n<next-prompt>" + INLINE_PROMPT_SUGGESTION + "</next-prompt>"
+    tagged = {**item, "text": item["text"] + suffix}
+    # The tag streams in pieces first, as a model writes it, so Playhouse must hold it back
+    # from the live text before the completed item replaces it.
+    params = value["params"]
+    # An answer no delta streamed yet streams first, then its tag.
+    pieces = ("\n\n<next-", "prompt>" + INLINE_PROMPT_SUGGESTION, "</next-prompt>")
+    if item.get("id") not in getattr(runtime, "DELTA_ITEMS", set()):
+        pieces = (item["text"],) + pieces
+    for piece in pieces:
+        write(runtime, {"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {
+            "threadId": params.get("threadId"), "turnId": params.get("turnId"), "itemId": item.get("id"), "delta": piece}})
+    return {**value, "params": {**params, "item": tagged}}
+
+
 def write(runtime, value):
+    if isinstance(value, dict) and value.get("method") == "item/agentMessage/delta":
+        runtime.DELTA_ITEMS = getattr(runtime, "DELTA_ITEMS", set()) | {(value.get("params") or {}).get("itemId")}
+    original = value
+    value = with_inline_suggestion(runtime, value)
     if not hasattr(runtime, "STREAMED_TURN_ITEMS"):
         runtime.STREAMED_TURN_ITEMS = {}
         runtime.COMPLETED_TURN_ENTRIES = {}
         runtime.COMPLETED_TURN_HISTORY_SIZES = {}
+    if value is not original:
+        # History lists the item as it was before the tag, so that one counts as streamed too.
+        item = (original.get("params") or {}).get("item") or {}
+        runtime.STREAMED_TURN_ITEMS.setdefault((original.get("params") or {}).get("turnId"), set()).update(_streamed_key(item))
     if isinstance(value, dict) and value.get("method") == "turn/started":
         runtime.STREAMED_TURN_ITEMS[((value.get("params") or {}).get("turn") or {}).get("id")] = set()
     if isinstance(value, dict) and value.get("method") in ("item/started", "item/completed"):
@@ -679,9 +716,20 @@ def handle_account_request(runtime, message):
                "params": {"rateLimits": runtime.account_rate_limits(*state["used"])}})
 
 
+# The next prompt the fixture's agent suggests when Playhouse's instructions ask for one.
+INLINE_PROMPT_SUGGESTION = "Add a regression test for this"
+
+
 def remember_thread_cwd(runtime, message):
     
     params = message.get("params") or {}
+    # Whether the latest instructions ask for an inline next-prompt suggestion (`<next-prompt>`).
+    instructions = params.get("developerInstructions") or (
+        (params.get("collaborationMode") or {}).get("settings") or {}).get("developerInstructions")
+    # A thread started without instructions (a helper turn's) asks for none; a resumed thread
+    # or a turn keeps the thread's instructions unless it names its own.
+    if message.get("method") == "thread/start" or (message.get("method") in ("thread/resume", "turn/start") and instructions):
+        runtime.INLINE_SUGGESTION_REQUESTED = "<next-prompt>" in (instructions or "")
     if message.get("method") in ("thread/start", "thread/resume", "turn/start") and params.get("cwd"):
         runtime.LAST_REQUESTED_CWD = params["cwd"]
         if params.get("threadId"):

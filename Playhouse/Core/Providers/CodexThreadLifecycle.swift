@@ -340,13 +340,20 @@ extension CodexAppServerClient {
     /// A thread Codex keeps in memory only, for a plugin's background work: it
     /// never appears in the user's Codex threads. It runs read-only with no
     /// approval prompts, since nobody watches it.
-    package func startEphemeralThread(workspace: ConversationWorkspaceContext, modelID: String) async throws -> String {
+    /// `baseInstructions` replaces Codex's own system prompt and `config` overrides the
+    /// user's configuration for this thread only.
+    package func startEphemeralThread(
+        workspace: ConversationWorkspaceContext, modelID: String, baseInstructions: String? = nil, config: [String: Any]? = nil
+    ) async throws -> String {
         try await ensureInitialized(workspace: workspace)
-        let response = try await request(method: "thread/start", params: [
+        var params: [String: Any] = [
             "ephemeral": true, "model": modelID, "cwd": workspace.cwd.path,
             "sandbox": "read-only", "approvalPolicy": "never", "approvalsReviewer": "user",
             "dynamicTools": [], "selectedCapabilityRoots": [], "runtimeWorkspaceRoots": workspace.roots.map(\.path)
-        ])
+        ]
+        if let baseInstructions { params["baseInstructions"] = baseInstructions }
+        if let config { params["config"] = config }
+        let response = try await request(method: "thread/start", params: params)
         guard let threadID = (response["thread"] as? [String: Any])?["id"] as? String else {
             throw ClientError.protocolFailure("Codex did not return a thread ID.")
         }
@@ -409,10 +416,13 @@ extension CodexAppServerClient {
 
     /// Starts a plugin's agent turn on an ephemeral thread, with `outputSchema`
     /// constraining its final message when given; await `CodexPlainTurn.result()`.
-    package func startPlainTurn(prompt: String, modelID: String?, outputSchema: [String: Any]?, workspace: ConversationWorkspaceContext) async throws -> CodexPlainTurn {
+    package func startPlainTurn(
+        prompt: String, modelID: String?, outputSchema: [String: Any]?, workspace: ConversationWorkspaceContext,
+        effort: ConversationEffort? = nil, baseInstructions: String? = nil, config: [String: Any]? = nil
+    ) async throws -> CodexPlainTurn {
         guard isInstalled else { throw ClientError.cliNotFound }
         let model = modelID ?? Self.modelID
-        let threadID = try await startEphemeralThread(workspace: workspace, modelID: model)
+        let threadID = try await startEphemeralThread(workspace: workspace, modelID: model, baseInstructions: baseInstructions, config: config)
         // Waiting before the turn starts, since its notifications can precede the answer.
         let turn = CodexPlainTurn(threadID: threadID)
         plainTurns[threadID] = turn
@@ -422,6 +432,7 @@ extension CodexAppServerClient {
             "input": [["type": "text", "text": prompt]]
         ]
         if let outputSchema { params["outputSchema"] = outputSchema }
+        if let effort { params["effort"] = effort.rawValue }
         do {
             let response = try await request(method: "turn/start", params: params)
             turn.turnID = turn.turnID ?? (response["turn"] as? [String: Any])?["id"] as? String

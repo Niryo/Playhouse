@@ -141,7 +141,13 @@ for case in "${selected[@]}"; do
       printf "Openbox did not claim the display within 90 seconds; its output is in openbox.log.\n" >&2
       exit 1
     fi
-    timeout --kill-after=5s 900s "$0" "$@"
+    # Cases that check every page of the Plugin Catalog read a large accessibility tree many times.
+    limit=900s
+    if [[ "$1" == test_debug_highlight_native_atoms_outlines_atoms ||
+          "$1" == test_plugin_skills_page_renders_from_atoms_like_native ]]; then
+      limit=1800s
+    fi
+    timeout --kill-after=5s "$limit" "$0" "$@"
   ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
     "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern" && status=0 || status=$?
   unset PLAYHOUSE_E2E_DEFAULTS_SUITE PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE

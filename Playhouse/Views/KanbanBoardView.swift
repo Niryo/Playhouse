@@ -370,11 +370,14 @@ package struct KanbanBoardView: PHView {
     private var boardPage: some PHView {
         PHGroup {
             if let placement = pluginSetupPlacement {
-                PluginCreationSetup(placement: placement, isStarting: isStartingPluginTask, onCancel: {
-                    pluginSetupPlacement = nil
-                }, onStart: { name, presentation in
-                    finishPluginSetup(placement, name: name, presentation: presentation)
-                })
+                // The setup is centered in the whole page, which it fills.
+                AtomStack(common: AtomCommon(fillWidth: true, fillHeight: true, frameAlign: "center")) {
+                    PluginCreationSetup(placement: placement, isStarting: isStartingPluginTask, onCancel: {
+                        pluginSetupPlacement = nil
+                    }, onStart: { name, presentation in
+                        finishPluginSetup(placement, name: name, presentation: presentation)
+                    })
+                }
             } else if let pluginChat, let pluginID = pluginChat.authoredPluginID {
                 AtomStack(props: StackProps(axis: "h", spacing: 0)) {
                     AtomStack(common: AtomCommon(fillWidth: true, fillHeight: true, frameAlign: "center")) {

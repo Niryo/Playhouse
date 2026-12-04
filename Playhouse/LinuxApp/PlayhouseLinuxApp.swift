@@ -147,6 +147,7 @@ private struct LinuxMainWindow: PHView {
     let updates: LinuxUpdateController
     @PHAppStorage(WorkspaceSettings.appearanceKey, store: WorkspaceSettings.preferencesStore) private var appearance = "dark"
     @PHAppStorage(WorkspaceSettings.pluginsRevisionKey, store: WorkspaceSettings.preferencesStore) private var pluginsRevision = 0
+    @PHAppStorage(WorkspaceSettings.pluginAddModeKey, store: WorkspaceSettings.preferencesStore) private var isPluginAddModeOn = false
     @PHEnvironment(PluginRegistry.self) private var pluginRegistry
     @PHEnvironment(\.modelContext) private var modelContext
     @PHEnvironment(ConversationRuntimeModel.self) private var conversationRuntime
@@ -158,6 +159,9 @@ private struct LinuxMainWindow: PHView {
     var body: some PHView {
         AtomStack(props: StackProps(spacing: 0, align: "leading"), common: AtomCommon(fillWidth: true, fillHeight: true)) {
             LinuxUpdateStatusBar(updates: updates)
+            if isPluginAddModeOn, isLifecycleReady {
+                PluginModeBanner()
+            }
             if isLifecycleReady {
                 LinuxAppBar(page: page, open: { page = $0 })
                 KanbanBoardView()
@@ -173,6 +177,7 @@ private struct LinuxMainWindow: PHView {
         }
         // The Suggestions from modal: at launch while no folder is set, and when a send needs one.
         .modifier(SuggestionsFolderPromptModifier(isReady: isLifecycleReady))
+        .atomHighlightRoot()
         .preferredColorScheme(appearance == "light" ? .light : .dark)
         // SwiftCrossUI's GTK backend ignores a preferred color scheme (it can't override a
         // window's), so the chosen appearance is set on the environment the views resolve
@@ -205,21 +210,29 @@ private enum LinuxAppPage: Equatable {
     case pluginCatalog
 }
 
-/// The GNOME window's app bar: Settings and the Plugins menu, which macOS keeps in its menu bar.
+/// The GNOME window's app bar: Settings, the Plugins menu and, in a debug build, the Debug menu,
+/// which macOS keeps in its menu bar.
 private struct LinuxAppBar: PHView {
     let page: LinuxAppPage?
     let open: (LinuxAppPage) -> Void
+    @PHEnvironment(PluginRegistry.self) private var pluginRegistry
+    #if DEBUG
+    @PHAppStorage(AtomHighlight.defaultsKey) private var highlightNativeAtoms = false
+    #endif
 
     var body: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 8, fill: "window"), common: AtomCommon(fillWidth: true, paddingX: 16, paddingY: 4)) {
             AtomSpacer()
+            #if DEBUG
             AtomMenu(
-                props: MenuProps(text: "Plugins", items: [[
-                    .init(id: "catalog", title: "Plugin Catalog", testID: "open-plugin-catalog"),
+                props: MenuProps(text: "Debug", items: [[
+                    .init(id: "highlight", title: "Highlight Native Atoms", testID: "debug-highlight-native-atoms", checked: highlightNativeAtoms),
                 ]]),
-                common: AtomCommon(testID: "plugins-menu", label: "Plugins"),
-                onMenu: { if $0 == "catalog" { open(.pluginCatalog) } }
+                common: AtomCommon(testID: "debug-menu", label: "Debug"),
+                onMenu: { if $0 == "highlight" { highlightNativeAtoms.toggle() } }
             )
+            #endif
+            LinuxPluginsMenu(registry: pluginRegistry, openCatalog: { open(.pluginCatalog) })
             AtomButton(
                 props: ButtonProps(style: "borderless", shortcut: "cmd+,"),
                 common: AtomCommon(testID: "open-workspace-settings", label: "Settings", help: "Open Settings"),

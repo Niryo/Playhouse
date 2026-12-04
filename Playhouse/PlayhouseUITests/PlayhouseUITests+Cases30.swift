@@ -115,7 +115,7 @@ extension PlayhouseUITests {
             "PLAYHOUSE_MUTE_SOUNDS=1 should reach the process that plays the sounds, so they play at volume 0."
         )
     }
-    // case-contract: test_settings_system_prompts_customize_and_reset | `settings prompts` lists the four prompts Playhouse sends on its own, in order pr-description, green, merge-conflicts and task-title, each with its title, when it is used, its default text and its current text, all at their defaults. `settings set-prompt` saves a changed prompt from --text or from a --file (trimmed), which is reported as custom and persists across fresh reads; text equal to the default is stored as no change; blank text, text over 8,000 characters and an unknown prompt are invalid_argument and leave the stored prompt alone, and resetting an unknown prompt is invalid_argument too. A changed task title prompt is what the next title generation sends to the task's provider, followed by the task's request, and `settings reset-prompt` returns a prompt to its default, which the next title generation sends again. In the visible UI, Workspace Settings has a System Prompts tab beside General that shows each prompt in an editor with a Default status; editing the task title prompt and clicking Save stores it where the bridge reads it and shows Custom, a prompt changed through the CLI shows in the open tab, and Reset to Default returns a prompt to its default.
+    // case-contract: test_settings_system_prompts_customize_and_reset | `settings prompts` lists the five prompts Playhouse sends on its own, in order pr-description, green, merge-conflicts, task-title and prompt-suggestion, each with its title, when it is used, its default text and its current text, all at their defaults. `settings set-prompt` saves a changed prompt from --text or from a --file (trimmed), which is reported as custom and persists across fresh reads; text equal to the default is stored as no change; blank text, text over 8,000 characters and an unknown prompt are invalid_argument and leave the stored prompt alone, and resetting an unknown prompt is invalid_argument too. A changed task title prompt is what the next title generation sends to the task's provider, followed by the task's request, and `settings reset-prompt` returns a prompt to its default, which the next title generation sends again. In the visible UI, Workspace Settings has a System Prompts tab beside General that shows each prompt in an editor with a Default status; editing the task title prompt and clicking Save stores it where the bridge reads it and shows Custom, a prompt changed through the CLI shows in the open tab, and Reset to Default returns a prompt to its default.
     func test_settings_system_prompts_customize_and_reset() throws {
         let executable = try makeCodexFixture(emptyQuestions: false)
         codexFixtureExecutable = executable.path
@@ -127,7 +127,7 @@ extension PlayhouseUITests {
             try XCTUnwrap(try prompts().first { $0["id"] as? String == id })
         }
         let ids = try prompts().compactMap { $0["id"] as? String }
-        XCTAssertEqual(ids, ["pr-description", "green", "merge-conflicts", "task-title"])
+        XCTAssertEqual(ids, ["pr-description", "green", "merge-conflicts", "task-title", "prompt-suggestion"])
         let defaults = Dictionary(uniqueKeysWithValues: try prompts().compactMap { item in
             (item["id"] as? String).flatMap { id in (item["defaultText"] as? String).map { (id, $0) } }
         })

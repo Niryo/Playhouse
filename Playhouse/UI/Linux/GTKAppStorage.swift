@@ -150,7 +150,13 @@ final class PHDefaultsVersions: @unchecked Sendable {
         guard !observing else { return }
         observing = true
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
-            DispatchQueue.main.async { self?.refreshChangedKeys() }
+            // A write in a view's action shows in that action's update rather than at the main
+            // queue's next turn, which GTK's loop can reach only at a later event.
+            if Thread.isMainThread {
+                self?.refreshChangedKeys()
+            } else {
+                DispatchQueue.main.async { self?.refreshChangedKeys() }
+            }
         }
     }
 }

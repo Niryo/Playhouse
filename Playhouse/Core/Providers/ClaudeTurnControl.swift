@@ -131,6 +131,39 @@ extension ClaudeSessionRunner {
         steerMessageHandler = nil
         activityHandler = nil
         userInputHandler = nil
+        if launchedWithPromptSuggestions, !wasInterrupted, turnCompletion.resultError == nil {
+            lingerForPromptSuggestion()
+        } else {
+            stopProcess()
+        }
+    }
+
+    /// Stops the process once its suggestion arrived, or after `promptSuggestionLingerLimit`.
+    /// The client lets go of a runner whose turn ended, so the wait holds it (and with it the
+    /// process's output, which still reaches `handle`) until then.
+    private func lingerForPromptSuggestion() {
+        let threadID = sessionID
+        let since = launchedAt
+        Self.lingeringRunners[threadID]?.endPromptSuggestionLinger()
+        Self.lingeringRunners[threadID] = self
+        promptSuggestionLinger = Task { @MainActor in
+            _ = await PromptSuggestions.waitForNative(threadID: threadID, since: since, timeout: ClaudeSessionRunner.promptSuggestionLingerLimit)
+            guard !Task.isCancelled else { return }
+            self.endPromptSuggestionLinger()
+        }
+    }
+
+    package static let promptSuggestionLingerLimit: Duration = .seconds(4)
+    /// Runners whose finished turn waits for its suggestion, by session, so the session's next
+    /// turn stops that process before it resumes the session.
+    package static var lingeringRunners: [String: ClaudeSessionRunner] = [:]
+
+    /// Ends a finished turn's wait for its suggestion, before the process is replaced or stopped.
+    package func endPromptSuggestionLinger() {
+        guard let linger = promptSuggestionLinger else { return }
+        linger.cancel()
+        promptSuggestionLinger = nil
+        if Self.lingeringRunners[sessionID] === self { Self.lingeringRunners.removeValue(forKey: sessionID) }
         stopProcess()
     }
 
@@ -231,6 +264,7 @@ extension ClaudeSessionRunner {
     }
 
     package func shutdown() {
+        endPromptSuggestionLinger()
         stopProcess()
     }
 }

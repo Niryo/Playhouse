@@ -48,18 +48,18 @@ package struct PluginSurfaceView: PHView {
         .onDisappear {
             if let keepAliveKey { PluginRuntimeKeepAlive.release(keepAliveKey) }
         }
+        .preference(key: PluginSectionContentKey.self, value: hasContent)
+        .phOnAppActivation {
+            runtime?.emit(PluginEvent(name: PluginEvent.appFocus))
+        }
         #if os(Linux)
         .task(id: props) {
             guard let old = appliedProps, old != props else { return }
             applyProps(from: old, to: props)
         }
         #else
-        .preference(key: PluginSectionContentKey.self, value: hasContent)
         .onChange(of: props) { old, props in
             applyProps(from: old, to: props)
-        }
-        .phOnAppActivation {
-            runtime?.emit(PluginEvent(name: PluginEvent.appFocus))
         }
         #endif
     }

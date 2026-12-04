@@ -157,6 +157,12 @@ package final class ClaudeSessionRunner {
 
     package var activeTurnID: String?
     package var isTurnActive = false
+    /// Whether this process was launched with `--prompt-suggestions`, and when.
+    package var launchedWithPromptSuggestions = false
+    package var launchedAt = Date.distantPast
+    /// Keeps a finished turn's process reading until Claude Code reports its next-prompt
+    /// suggestion, which comes about a second after the result; then the process stops.
+    package var promptSuggestionLinger: Task<Void, Never>?
     package var pendingQuestion: PendingQuestion?
     package var pendingUserInputRequest: ConversationUserInputRequest?
     package var wasInterrupted = false

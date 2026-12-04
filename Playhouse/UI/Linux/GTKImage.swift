@@ -63,5 +63,12 @@ package struct PHGtkPicture: GtkWidgetRepresentable {
         gtk_picture_set_can_shrink(picture, 1)
         gtk_widget_set_overflow(widget.widgetPointer, GTK_OVERFLOW_HIDDEN)
     }
+
+    /// The space it is offered, as SwiftUI's resizable image takes its frame: GTK's natural size
+    /// is the picture's pixel size, which left a small picture at that size inside a larger frame.
+    package func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
+        func finite(_ value: Double?) -> Double? { value.flatMap { $0.isFinite ? $0 : nil } }
+        return ViewSize(finite(proposal.width) ?? image.size.width, finite(proposal.height) ?? image.size.height)
+    }
 }
 #endif

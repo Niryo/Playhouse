@@ -517,6 +517,8 @@ def main(argv=None, bus=None):
     args.add_argument("--contains", help="Match only an element whose text contains this.")
     args.add_argument("--role", help="With --all, match only elements of this AT-SPI role (\"progress bar\").")
     args.add_argument("--inside", help="Search only inside the first visible element with this identifier.")
+    args.add_argument("--each", action="append", help="Print, as one object keyed by identifier, the first visible match of each "
+                      "--each identifier, from one read of the tree (a page's many checks without a read each).")
     operation = args.add_mutually_exclusive_group()
     operation.add_argument("--capture")
     operation.add_argument("--read-visible", action="store_true")
@@ -541,6 +543,15 @@ def main(argv=None, bus=None):
                 # identifier) reads far fewer nodes than the whole window.
                 start = find_element(tree, start, options.inside)
             if start and options.capture and not options.id and capture(options.pid, options.capture):
+                return
+            if start and options.each:
+                found = {}
+                for node in tree.descendants(start, showing_only=True):
+                    for identifier in options.each:
+                        if identifier not in found and matches_id(node, identifier) and visible(node):
+                            found[identifier] = node
+                print(json.dumps({identifier: describe(tree, found[identifier], options.pid) if identifier in found else None
+                                  for identifier in options.each}))
                 return
             if start and options.id and options.all:
                 print(json.dumps([describe(tree, node, options.pid) for node in find_elements(tree, start, options.id, options.contains)
@@ -579,7 +590,7 @@ def main(argv=None, bus=None):
         raise SystemExit(f"No visible control {options.id} for PID {options.pid}")
     if options.capture:
         raise SystemExit(f"No visible window for PID {options.pid}")
-    print("[]" if options.all else "null")
+    print("[]" if options.all else ("{}" if options.each else "null"))
 
 
 PROFILE = os.environ.get("PLAYHOUSE_LINUX_UI_PROFILE") == "1"

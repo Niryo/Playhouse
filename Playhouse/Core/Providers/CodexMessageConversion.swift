@@ -22,7 +22,7 @@ extension CodexAppServerClient {
             guard !text.isEmpty || !images.isEmpty else { return nil }
             return ConversationMessage(id: itemID, role: .user, text: text, imageDataURLs: images, turnID: entry["turnId"] as? String, provider: .codex, createdAt: messageTimestamp(entry: entry, item: item))
         case "agentMessage", "plan":
-            let text = LeakedTurnOutcome.visibleText(item["text"] as? String ?? "")
+            let text = LeakedTurnOutcome.visibleText(PromptSuggestions.visibleText(item["text"] as? String ?? ""))
             let questions = type == "agentMessage" && item["delivery"] as? String == "async"
                 ? asyncQuestions(from: item) : nil
             guard !text.isEmpty || questions != nil else { return nil }

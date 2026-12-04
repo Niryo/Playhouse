@@ -246,19 +246,23 @@ package struct PHGtkSymbol: PHView {
     package var body: some PHView {
         let pixels = Int(exactly: size.rounded()).map { max(1, min($0, 1024)) } ?? 13
         let rgba = GTKAtomAppearance.color(color).resolve(in: environment)
-        return NativeSymbol()
-            .inspect(.afterUpdate) { widget in
-                guard let image = (widget as? Gtk.Fixed)?.children.first as? Gtk.Image else { return }
-                image.iconName = name.iconThemeName
-                image.pixelSize = pixels
-                image.css.set(property: .foregroundColor(Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity)))
-            }
+        return NativeSymbol(iconName: name.iconThemeName, pixels: pixels, color: Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity))
             .frame(width: Double(pixels), height: Double(pixels))
     }
 
+    /// Styled on every update, from the view's latest value, so a change (an icon turning
+    /// orange) reaches the image.
     private struct NativeSymbol: GtkWidgetRepresentable {
+        let iconName: String
+        let pixels: Int
+        let color: Gtk.Color
+
         func makeGtkWidget(context: Context) -> Gtk.Image { Gtk.Image() }
-        func updateGtkWidget(_ gtkWidget: Gtk.Image, context: Context) {}
+        func updateGtkWidget(_ image: Gtk.Image, context: Context) {
+            image.iconName = iconName
+            image.pixelSize = pixels
+            image.css.set(property: .foregroundColor(color))
+        }
     }
 }
 #endif
