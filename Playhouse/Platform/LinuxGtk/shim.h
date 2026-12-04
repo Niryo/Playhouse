@@ -1182,3 +1182,107 @@ static inline void playhouse_gtk_add_window_shortcut(GtkWidget *widget, guint ke
 static inline void playhouse_gtk_accessibility_checked(GtkWidget *widget, int checked) {
     gtk_accessible_update_state(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_STATE_CHECKED, checked ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
 }
+
+/// Escape anywhere in the window while `anchor` is mapped: the key controller sits on the window
+/// (a capture-phase controller on a widget sees keys only while the focus is inside it, and the
+/// monitor's own widget takes no room and never holds the focus), added on map, removed on unmap.
+typedef void (*playhouse_escape_fn)(void *context);
+
+typedef struct {
+    void *context;
+    playhouse_escape_fn escaped;
+    playhouse_release_fn release;
+    GtkEventController *controller;
+    GtkWidget *root;
+} PlayhouseEscapeMonitor;
+
+static gboolean playhouse_escape_monitor_key(GtkEventControllerKey *controller, guint keyval, guint keycode, GdkModifierType state, gpointer data) {
+    PlayhouseEscapeMonitor *monitor = data;
+    if (keyval != GDK_KEY_Escape) return FALSE;
+    monitor->escaped(monitor->context);
+    // Taken, as macOS's monitor takes it: Escape doesn't also reach the focused control.
+    return TRUE;
+}
+
+static void playhouse_escape_monitor_detach(PlayhouseEscapeMonitor *monitor) {
+    if (monitor->controller && monitor->root) {
+        gtk_widget_remove_controller(monitor->root, monitor->controller);
+        g_object_remove_weak_pointer(G_OBJECT(monitor->root), (gpointer *)&monitor->root);
+    }
+    monitor->controller = NULL;
+    monitor->root = NULL;
+}
+
+static void playhouse_escape_monitor_mapped(GtkWidget *anchor, gpointer data) {
+    PlayhouseEscapeMonitor *monitor = data;
+    playhouse_escape_monitor_detach(monitor);
+    GtkRoot *root = gtk_widget_get_root(anchor);
+    if (!root) return;
+    monitor->root = GTK_WIDGET(root);
+    g_object_add_weak_pointer(G_OBJECT(monitor->root), (gpointer *)&monitor->root);
+    monitor->controller = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(monitor->controller, GTK_PHASE_CAPTURE);
+    g_signal_connect(monitor->controller, "key-pressed", G_CALLBACK(playhouse_escape_monitor_key), monitor);
+    gtk_widget_add_controller(monitor->root, monitor->controller);
+}
+
+static void playhouse_escape_monitor_unmapped(GtkWidget *anchor, gpointer data) {
+    playhouse_escape_monitor_detach(data);
+}
+
+static void playhouse_escape_monitor_free(gpointer data, GClosure *closure) {
+    PlayhouseEscapeMonitor *monitor = data;
+    playhouse_escape_monitor_detach(monitor);
+    if (monitor->release) monitor->release(monitor->context);
+    g_free(monitor);
+}
+
+static inline void playhouse_gtk_escape_monitor(GtkWidget *anchor, void *context, playhouse_escape_fn escaped, playhouse_release_fn release) {
+    PlayhouseEscapeMonitor *monitor = g_new0(PlayhouseEscapeMonitor, 1);
+    monitor->context = context;
+    monitor->escaped = escaped;
+    monitor->release = release;
+    g_signal_connect(anchor, "map", G_CALLBACK(playhouse_escape_monitor_mapped), monitor);
+    g_signal_connect_data(anchor, "unmap", G_CALLBACK(playhouse_escape_monitor_unmapped), monitor, playhouse_escape_monitor_free, 0);
+    if (gtk_widget_get_mapped(anchor)) playhouse_escape_monitor_mapped(anchor, monitor);
+}
+
+/// Calls `changed` with 1 as the pointer enters `widget` (or one of its children) and 0 as it
+/// leaves, as SwiftCrossUI's `onHover` does without wrapping the widget in a hover target of its
+/// own; `release` frees `context` with the controller.
+typedef void (*playhouse_hover_fn)(void *context, int inside);
+
+typedef struct {
+    void *context;
+    playhouse_hover_fn changed;
+    playhouse_release_fn release;
+} PlayhouseHoverHandler;
+
+static void playhouse_hover_handler_free(gpointer data) {
+    PlayhouseHoverHandler *handler = data;
+    handler->release(handler->context);
+    g_free(handler);
+}
+
+static void playhouse_hover_entered(GtkEventControllerMotion *controller, double x, double y, gpointer data) {
+    PlayhouseHoverHandler *handler = data;
+    handler->changed(handler->context, 1);
+}
+
+static void playhouse_hover_left(GtkEventControllerMotion *controller, gpointer data) {
+    PlayhouseHoverHandler *handler = data;
+    handler->changed(handler->context, 0);
+}
+
+static inline void playhouse_gtk_add_hover_handler(GtkWidget *widget, void *context, playhouse_hover_fn changed,
+                                                   playhouse_release_fn release) {
+    GtkEventController *controller = gtk_event_controller_motion_new();
+    PlayhouseHoverHandler *handler = g_new0(PlayhouseHoverHandler, 1);
+    handler->context = context;
+    handler->changed = changed;
+    handler->release = release;
+    g_object_set_data_full(G_OBJECT(controller), "playhouse-hover-handler", handler, playhouse_hover_handler_free);
+    g_signal_connect(controller, "enter", G_CALLBACK(playhouse_hover_entered), handler);
+    g_signal_connect(controller, "leave", G_CALLBACK(playhouse_hover_left), handler);
+    gtk_widget_add_controller(widget, controller);
+}

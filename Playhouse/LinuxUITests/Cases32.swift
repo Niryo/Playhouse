@@ -51,8 +51,29 @@ extension LinuxUIFixture {
         try assert(try waitFor("pill-picker").bounds == pickerFrame, "The outline doesn't move or resize the PillPicker.")
         try attach("Highlight Native Atoms on: PillPicker page")
 
+        // One read finds the sidebar row and one per poll the page's title: with every atom
+        // outlined a read takes seconds, and the loop visits every atom's page.
+        let window = try windowBounds()
+        func showAtomPage(_ atom: String) throws {
+            let rowID = "plugin-catalog-atom-\(atom)"
+            var clicked = false
+            for _ in 0..<20 {
+                let row = try queryEach([rowID])[rowID]
+                if let row, row.top >= window[1] + 60, row.bottom <= window[1] + window[3] - 4 {
+                    try click(row)
+                    clicked = true
+                    break
+                }
+                // The wheel over a row still on screen: the sidebar's first rows scroll away.
+                let anchor = try unwrap(try queryAll("plugin-catalog-atom-*").first { $0.width > 0 && $0.top >= window[1] + 60 }, "a catalog sidebar row on screen")
+                try scroll(over: anchor, clicks: row.map { $0.top < window[1] + 60 } == true ? -5 : 5)
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            try assert(clicked, "The catalog's sidebar shows \(atom).")
+            try waitUntil(timeout: .seconds(10), "The catalog shows the \(atom) page.") { try self.queryEach(["plugin-catalog-title"])["plugin-catalog-title"]?.text == atom }
+        }
         for atom in atoms {
-            try openCatalogAtomPage(atom)
+            try showAtomPage(atom)
             let role = containers.contains(atom) ? "container" : "leaf"
             let opposite = containers.contains(atom) ? "leaf" : "container"
             var pageOutlines: [AccessibleElement] = []
@@ -396,7 +417,7 @@ extension LinuxUIFixture {
         try assert(js("conversation-plan-button")?.value == "Off", "Plan stays off.")
         try assert(showsText(jsSide, "Message…"), "Leaving goal entry restores the message placeholder.")
         try press(jsSide, "conversation-provider-menu")
-        try click(popupMenuItem("Codex"))
+        try click(pluginsMenuRow("Codex"))
         try waitUntil(timeout: .seconds(5), "Choosing Codex ran onMenu and changed the provider's title.") {
             pluginText(js(lastJS)) == "Last: provider codex" && js("conversation-provider-menu")?.name == "Provider: Codex"
         }
@@ -447,17 +468,34 @@ extension LinuxUIFixture {
         func native(_ id: String) -> AccessibleElement? { (try? query("native-\(id)")) ?? nil }
         func jsElement(_ id: String, timeout: Duration = .seconds(10)) throws -> AccessibleElement { try waitFor(id, timeout: timeout) }
         func nativeElement(_ id: String, timeout: Duration = .seconds(10)) throws -> AccessibleElement { try waitFor("native-\(id)", timeout: timeout) }
-        func same(_ id: String) throws {
-            let a = try jsElement(id), b = try nativeElement(id)
-            try assert(abs(a.width - b.width) <= 1, "\(id) has the same width in both: \(a.width) vs \(b.width)")
-            try assert(abs(a.height - b.height) <= 1, "\(id) has the same height in both: \(a.height) vs \(b.height)")
+        // One accessibility read of this page takes seconds, so checks that need no new state read
+        // the elements they compare at once.
+        func snapshot(_ ids: [String]) throws -> [String: AccessibleElement] {
+            try queryEach(ids).filter { $0.value.width > 0 }
         }
+        func same(_ ids: [String]) throws {
+            let both = ids + ids.map { "native-\($0)" }
+            var shown = try snapshot(both)
+            if both.contains(where: { shown[$0] == nil }) {
+                for id in ids { _ = try jsElement(id); _ = try nativeElement(id) }
+                shown = try snapshot(both)
+            }
+            for id in ids {
+                let a = try unwrap(shown[id], id), b = try unwrap(shown["native-\(id)"], "native-\(id)")
+                try assert(abs(a.width - b.width) <= 1, "\(id) has the same width in both: \(a.width) vs \(b.width)")
+                try assert(abs(a.height - b.height) <= 1, "\(id) has the same height in both: \(a.height) vs \(b.height)")
+            }
+        }
+        func same(_ id: String) throws { try same([id]) }
         // The pages are as wide as the modal (403 points) and 520 tall, the native one below the
         // JavaScript one, and the catalog page scrolls down (and across, when the window is narrow).
         @discardableResult func reveal(_ id: String) throws -> AccessibleElement {
             for _ in 0..<24 {
-                let page = try waitFor("plugin-catalog-scroll"), across = try waitFor("plugin-catalog-skills-page-scroll")
-                let element = try waitFor(id)
+                let parts = [id, "plugin-catalog-scroll", "plugin-catalog-skills-page-scroll"]
+                var shown = try snapshot(parts)
+                if shown[id] == nil { _ = try waitFor(id); shown = try snapshot(parts) }
+                let page = try unwrap(shown["plugin-catalog-scroll"], "catalog scroll"), across = try unwrap(shown["plugin-catalog-skills-page-scroll"], "page scroll")
+                guard let element = shown[id] else { continue }
                 let fits = element.midY > page.top + 10 && element.midY < page.bottom - 10 && element.midX > across.left + 10 && element.midX < across.right - 10
                 if fits { return element }
                 // The wheel near the page's right edge, beside the 403-point pages: over a page's
@@ -490,33 +528,33 @@ extension LinuxUIFixture {
         // Read the initial layout of both cards once, before any test action moves or changes them.
         _ = try jsElement("skills-collapse-builtin")
         _ = try nativeElement("skills-collapse-builtin")
-        try same("open-skills-button")
-        try assert(js("open-skills-button")?.name == "Skills" && native("open-skills-button")?.name == "Skills", "The Skills buttons are labelled Skills.")
-        for identifier in ["skills-page", "skills-back-button", "skills-title", "skills-kind-picker", "skills-tab-picker", "skills-search", "new-skill-button",
-                           "skills-provider-timing", "skills-repo-section-login-app", "skill-row-release-notes", "skill-row-review-login", "skill-row-broken-skill",
-                           "skill-name-release-notes", "skill-provider-release-notes-both", "skill-actions-release-notes",
-                           "skill-conflict-review-login", "skill-fix-review-login", "skill-invalid-broken-skill",
-                           "skill-fix-broken-skill", "skills-repo-section-docs-site", "skills-empty-docs-site", "skills-collapse-repo", "skills-collapse-builtin"] {
-            try same(identifier)
-        }
-        try assert(js("skills-title")?.name == "Skills, Rules & MCP" && native("skills-title")?.name == "Skills, Rules & MCP", "The header's icon names the page.")
-        try assert(abs((js("skills-page")?.width ?? 0) - 403) <= 1, "Each page is as wide as the modal, 403 points: \(js("skills-page")?.width ?? 0)")
-        for anchor in ["repo", "global", "builtin"] {
-            try same("skills-anchor-\(anchor)")
-            try same("skills-group-\(anchor)")
-        }
-        try assert(js("skills-tab-picker")?.name == "Jump to", "The anchors are labelled Jump to.")
-        try assert(js("skills-anchor-global")?.name == "Global", "The Global anchor is labelled Global.")
+        let anchors = ["repo", "global", "builtin"]
+        try same(["open-skills-button", "skills-page", "skills-back-button", "skills-title", "skills-kind-picker", "skills-tab-picker", "skills-search", "new-skill-button",
+                  "skills-provider-timing", "skills-repo-section-login-app", "skill-row-release-notes", "skill-row-review-login", "skill-row-broken-skill",
+                  "skill-name-release-notes", "skill-provider-release-notes-both", "skill-actions-release-notes",
+                  "skill-conflict-review-login", "skill-fix-review-login", "skill-invalid-broken-skill",
+                  "skill-fix-broken-skill", "skills-repo-section-docs-site", "skills-empty-docs-site", "skills-collapse-repo", "skills-collapse-builtin"]
+                 + anchors.flatMap { ["skills-anchor-\($0)", "skills-group-\($0)"] })
+        let initialIDs = ["open-skills-button", "skills-title", "skills-page", "skills-tab-picker", "skills-anchor-global", "skills-collapse-repo",
+                          "skills-group-repo", "skills-group-global", "skills-group-builtin", "skills-back-button", "skills-kind-picker",
+                          "skills-search", "new-skill-button", "skills-collapse-builtin", "skill-row-simplify"]
+        let initial = try snapshot(initialIDs + initialIDs.map { "native-\($0)" })
+        func shown(_ id: String) throws -> AccessibleElement { try unwrap(initial[id], id) }
+        try assert(initial["open-skills-button"]?.name == "Skills" && initial["native-open-skills-button"]?.name == "Skills", "The Skills buttons are labelled Skills.")
+        try assert(initial["skills-title"]?.name == "Skills, Rules & MCP" && initial["native-skills-title"]?.name == "Skills, Rules & MCP", "The header's icon names the page.")
+        try assert(abs((initial["skills-page"]?.width ?? 0) - 403) <= 1, "Each page is as wide as the modal, 403 points: \(initial["skills-page"]?.width ?? 0)")
+        try assert(initial["skills-tab-picker"]?.name == "Jump to", "The anchors are labelled Jump to.")
+        try assert(initial["skills-anchor-global"]?.name == "Global", "The Global anchor is labelled Global.")
         for prefix in ["", "native-"] {
-            let repo = try waitFor("\(prefix)skills-group-repo"), global = try waitFor("\(prefix)skills-group-global"), builtin = try waitFor("\(prefix)skills-group-builtin")
+            let repo = try shown("\(prefix)skills-group-repo"), global = try shown("\(prefix)skills-group-global"), builtin = try shown("\(prefix)skills-group-builtin")
             try assert(repo.top < global.top, "Repo comes before Global in the one list.")
             try assert(global.top < builtin.top, "Global comes before Built-in in the one list.")
         }
-        try assert(abs((js("skills-title")?.width ?? 0) - 26) <= 1, "The header shows the page's icon, not its title: \(js("skills-title")?.width ?? 0)")
+        try assert(abs((initial["skills-title"]?.width ?? 0) - 26) <= 1, "The header shows the page's icon, not its title: \(initial["skills-title"]?.width ?? 0)")
         for prefix in ["", "native-"] {
-            let close = try waitFor("\(prefix)skills-back-button"), title = try waitFor("\(prefix)skills-title"), kinds = try waitFor("\(prefix)skills-kind-picker")
-            let anchors = try waitFor("\(prefix)skills-tab-picker"), search = try waitFor("\(prefix)skills-search"), newSkill = try waitFor("\(prefix)new-skill-button")
-            let page = try waitFor("\(prefix)skills-page")
+            let close = try shown("\(prefix)skills-back-button"), title = try shown("\(prefix)skills-title"), kinds = try shown("\(prefix)skills-kind-picker")
+            let anchors = try shown("\(prefix)skills-tab-picker"), search = try shown("\(prefix)skills-search"), newSkill = try shown("\(prefix)new-skill-button")
+            let page = try shown("\(prefix)skills-page")
             try assert(abs(kinds.midY - title.midY) <= 4, "The Skills | Rules | MCP tabs sit in the header, in the title's place.")
             try assert(kinds.left >= title.right, "The tabs follow the header's icon.")
             try assert(kinds.right <= close.left, "The close button stays at the header's end.")
@@ -528,14 +566,14 @@ extension LinuxUIFixture {
             try assert(Double(search.width) > Double(page.width) * 0.4, "The search fills its row.")
             try assert(newSkill.right <= page.right, "New Skill fits inside the card.")
         }
-        try assert(try waitFor("skills-page").bottom <= nativeElement("skills-page").top, "The JavaScript page sits above the native one.")
+        try assert(try shown("skills-page").bottom <= shown("native-skills-page").top, "The JavaScript page sits above the native one.")
         try assert(try queryInside("skills-kind-picker").contains { $0.label == "Skills" && $0.selected }, "The page opens on Skills.")
         // Built-in starts collapsed; its header expands it on each side.
         for prefix in ["", "native-"] {
-            try assert(try waitFor("\(prefix)skills-collapse-builtin").value == "Collapsed", "Built-in starts collapsed.")
-            try assert(try query("\(prefix)skill-row-simplify") == nil, "A collapsed group hides its skills.")
+            try assert(try shown("\(prefix)skills-collapse-builtin").value == "Collapsed", "Built-in starts collapsed.")
+            try assert(initial["\(prefix)skill-row-simplify"] == nil, "A collapsed group hides its skills.")
         }
-        try assert(js("skills-collapse-repo")?.value == "Expanded", "Repo starts expanded.")
+        try assert(initial["skills-collapse-repo"]?.value == "Expanded", "Repo starts expanded.")
         // A section's info icon explains it in a hover hint once the pointer rests on it.
         try assert(try query("skills-intro-repo-hint") == nil, "The intro stays hidden until the pointer rests on its icon.")
         let intro = try reveal("skills-intro-repo")
@@ -557,7 +595,7 @@ extension LinuxUIFixture {
         try assert(try rowBadge("skill-provider-simplify-claude")?.label == "Claude only", "A Claude-only skill shows the Claude logo.")
         try assert(try rowBadge("skill-provider-skill-creator-codex")?.label == "Codex only", "A Codex-only skill shows the Codex logo.")
         try assert(try rowBadge("skill-provider-release-notes-both")?.label == "Claude and Codex", "A skill both agents use shows the green check.")
-        for identifier in ["skill-provider-simplify-claude", "skill-provider-skill-creator-codex"] { try same(identifier) }
+        try same(["skill-provider-simplify-claude", "skill-provider-skill-creator-codex"])
         try reveal("skills-group-builtin")
         try attach("Built-in expanded: the Claude and Codex logos", elementID: "skills-group-builtin")
         for prefix in ["", "native-"] {
@@ -567,11 +605,14 @@ extension LinuxUIFixture {
         try assert(try query("skill-description-release-notes") == nil, "The details stay hidden until the pointer rests on the row.")
         try assert(pluginText(try hint("skill-description-release-notes", row: "skill-row-release-notes")) == "Draft release notes from the merged pull requests.", "The hint shows the description.")
         try assert(pluginText(try hint("skill-location-release-notes", row: "skill-row-release-notes")) == ".agents/skills", "The hint shows the location.")
+        let rowParts = try snapshot(["", "native-"].flatMap { prefix in
+            ["skill-provider-release-notes-both", "skill-provider-release-notes-claude", "skill-provider-review-login-both", "skill-name-review-login", "skill-conflict-review-login"].map { prefix + $0 }
+        })
         for prefix in ["", "native-"] {
-            try assert(try !queryInside("\(prefix)skill-row-release-notes", id: "\(prefix)skill-provider-release-notes-both").isEmpty, "The row carries one provider icon.")
-            try assert(try queryInside("\(prefix)skill-row-release-notes", id: "\(prefix)skill-provider-release-notes-claude").isEmpty, "No separate Claude badge.")
-            let badge = try waitFor("\(prefix)skill-provider-review-login-both"), name = try waitFor("\(prefix)skill-name-review-login")
-            let conflict = try waitFor("\(prefix)skill-conflict-review-login")
+            try assert(rowParts["\(prefix)skill-provider-release-notes-both"] != nil, "The row carries one provider icon.")
+            try assert(rowParts["\(prefix)skill-provider-release-notes-claude"] == nil, "No separate Claude badge.")
+            let badge = try unwrap(rowParts["\(prefix)skill-provider-review-login-both"]), name = try unwrap(rowParts["\(prefix)skill-name-review-login"])
+            let conflict = try unwrap(rowParts["\(prefix)skill-conflict-review-login"])
             try assert(badge.right < name.left, "\(prefix)The provider icon leads the skill's name.")
             try assert(conflict.left > name.right, "\(prefix)The warning stays right of the name.")
         }
@@ -628,7 +669,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Both lists scroll Global to the same place.") {
             try abs(offset("native-skills-group-global", in: "native-skills-list") - offset("skills-group-global", in: "skills-list")) < 2
         }
-        for identifier in ["skill-row-shared-notes", "skill-row-quiet-skill", "skill-actions-quiet-skill"] { try same(identifier) }
+        try same(["skill-row-shared-notes", "skill-row-quiet-skill", "skill-actions-quiet-skill"])
         try click(reveal("skills-anchor-repo"))
         try waitUntil(timeout: .seconds(5), "The Repo anchor ran its handler.") { pluginText(js(lastAction)) == "Last: jump repo" }
         try click(reveal("native-skills-anchor-repo"))
@@ -671,23 +712,30 @@ extension LinuxUIFixture {
         try press(reveal("skill-row-release-notes"), duration: 1.0)
         try waitUntil(timeout: .seconds(5), "A press and hold ran onLongPress.") { pluginText(js(lastAction)) == "Last: select release-notes" }
         _ = try waitFor("skills-selection-count", timeout: .seconds(5))
-        try assert(pluginText(js("skills-selection-count")) == "1 selected", "Selecting shows 1 selected.")
-        try assert(js("skill-select-release-notes")?.name == "Selected", "The pressed skill's checkbox is checked.")
-        try assert(js("skill-select-review-login")?.name == "Not selected", "Another skill's checkbox is not.")
-        try assert(js("skill-actions-release-notes") == nil, "Selecting hides a row's own controls.")
-        try assert(js("skills-search") == nil, "Selecting replaces the search with the selection's actions.")
-        try assert(js("skills-fix-selected") != nil && js("skills-delete-selected") != nil && js("skills-selection-done") != nil, "The selection's actions show.")
-        let done = try waitFor("skills-selection-done"), count = try waitFor("skills-selection-count"), page = try waitFor("skills-page")
-        try assert(done.top >= (try waitFor("skills-kind-picker")).bottom, "While selecting, the actions replace the search on its row below the header.")
+        let selecting = try snapshot(["skills-selection-count", "skill-select-release-notes", "skill-select-review-login", "skill-actions-release-notes",
+                                      "skills-search", "skills-fix-selected", "skills-delete-selected", "skills-selection-done", "skills-page",
+                                      "skills-kind-picker", "skills-tab-picker", "native-skill-actions-release-notes"])
+        func selected(_ id: String) throws -> AccessibleElement { try unwrap(selecting[id], id) }
+        try assert(pluginText(selecting["skills-selection-count"]) == "1 selected", "Selecting shows 1 selected.")
+        try assert(selecting["skill-select-release-notes"]?.name == "Selected", "The pressed skill's checkbox is checked.")
+        try assert(selecting["skill-select-review-login"]?.name == "Not selected", "Another skill's checkbox is not.")
+        try assert(selecting["skill-actions-release-notes"] == nil, "Selecting hides a row's own controls.")
+        try assert(selecting["skills-search"] == nil, "Selecting replaces the search with the selection's actions.")
+        try assert(selecting["skills-fix-selected"] != nil && selecting["skills-delete-selected"] != nil && selecting["skills-selection-done"] != nil, "The selection's actions show.")
+        let done = try selected("skills-selection-done"), count = try selected("skills-selection-count"), page = try selected("skills-page")
+        try assert(done.top >= (try selected("skills-kind-picker")).bottom, "While selecting, the actions replace the search on its row below the header.")
         try assert(abs(done.midY - count.midY) <= 4, "The selection's count and actions share one row.")
-        try assert(done.bottom <= (try waitFor("skills-tab-picker")).top, "The anchors stay on their own row below the selection's actions.")
+        try assert(done.bottom <= (try selected("skills-tab-picker")).top, "The anchors stay on their own row below the selection's actions.")
         try assert(count.left >= page.left && done.right <= page.right, "The selection's row fits the narrow card.")
-        try assert(js("skills-fix-selected")?.enabled == false, "Nothing selected is broken, so nothing can be fixed.")
+        try assert(selecting["skills-fix-selected"]?.enabled == false, "Nothing selected is broken, so nothing can be fixed.")
         // The button's label is its Label atom's text, or the text inside it.
         func readsFix(_ id: String) -> Bool { accessibleLabelOrValue(of: (try? query(id)) ?? nil) == "Fix" || ((try? queryInside(id)) ?? []).contains { $0.label == "Fix" } }
         try assert(readsFix("skills-fix-selected"), "The selection's fix button reads Fix, short enough for the narrow modal.")
-        try assert(try queryInside("skills-kind-picker").allSatisfy { !$0.enabled || $0.id == "skills-kind-picker" } , "The kind picker is locked while selecting.")
-        try assert(native("skill-actions-release-notes") != nil, "The native page isn't selecting.")
+        // Each option is its widest element by name: GTK keeps a disabled option's label sensitive.
+        let options = Dictionary(grouping: try queryInside("skills-kind-picker").filter { $0.id != "skills-kind-picker" && !$0.name.isEmpty }, by: \.name)
+            .compactMap { $0.value.max { $0.width * $0.height < $1.width * $1.height } }
+        try assert(!options.isEmpty && options.allSatisfy { !$0.enabled }, "The kind picker is locked while selecting: \(options.map { "\($0.name) \($0.enabled)" })")
+        try assert(selecting["native-skill-actions-release-notes"] != nil, "The native page isn't selecting.")
         try attach("Skills page: selecting in JavaScript")
         // While selecting, the row's text area is part of the row, so a click on the row's middle lands on it.
         try click(reveal("skill-row-review-login"))
@@ -700,11 +748,10 @@ extension LinuxUIFixture {
         try press(reveal("native-skill-text-release-notes"), duration: 1.0)
         _ = try waitFor("native-skills-selection-count", timeout: .seconds(5))
         try assert(readsFix("native-skills-fix-selected"), "The native selection's fix button reads Fix too.")
-        for identifier in ["skills-selection-count", "skills-fix-selected", "skills-delete-selected", "skills-selection-done"] { try same(identifier) }
+        try same(["skills-selection-count", "skills-fix-selected", "skills-delete-selected", "skills-selection-done"])
         try click(reveal("skills-anchor-repo"))
         _ = try waitFor("skill-select-release-notes", timeout: .seconds(5))
-        try same("skill-row-release-notes")
-        try same("skill-select-release-notes")
+        try same(["skill-row-release-notes", "skill-select-release-notes"])
         try click(reveal("skills-selection-done"))
         try waitUntil(timeout: .seconds(5), "Done ends selecting.") { js("skills-selection-count") == nil && pluginText(js(lastAction)) == "Last: done selecting" }
         _ = try waitFor("skill-actions-release-notes", timeout: .seconds(5))
@@ -1218,7 +1265,7 @@ extension LinuxUIFixture {
         try click(placeholder)
         try click(waitFor("plugin-creation-name", timeout: .seconds(10)))
         try type("Usage")
-        try click(waitFor("plugin-creation-continue"))
+        try clickPluginCreationContinue()
         _ = try waitFor("plugin-creation-preview", timeout: .seconds(15))
         try assert(try query("plugin-creation-presentation") == nil, "A section never asks how it opens.")
         _ = try waitFor("plugin-detail-placement", timeout: .seconds(15))
@@ -1425,8 +1472,8 @@ extension LinuxUIFixture {
         try attach("/plugin offers Create Plugin and the user's plugins")
         try attach("/plugin list with edit, delete and settings", elementID: "slash-menu")
         try clickSlashRow("slash-delete-plugin-slash-doomed")
-        _ = try waitForAlert(title: "Delete the plugin Slash Doomed?", timeout: .seconds(5))
-        try dismissAlert("Delete")
+        try waitForNativeDialog("Delete the plugin Slash Doomed?")
+        try pressNativeDialogButton("Delete", closing: "Delete the plugin Slash Doomed?")
         try waitUntil(timeout: .seconds(10), "Confirming deletes the plugin.") { try !self.installedPluginIDs().contains("slash-doomed") }
         try assert(!FileManager.default.fileExists(atPath: pluginsFolder.appendingPathComponent("slash-doomed").path), "Its folder is gone.")
         try waitUntil(timeout: .seconds(5), "Delete removes the typed command: \(composerText())") { self.composerText().isEmpty }
@@ -1745,9 +1792,11 @@ extension LinuxUIFixture {
         func reads(_ event: String, taskID: String) throws -> [[String: Any]] {
             try diagnosticEvents().filter { $0["event"] as? String == event && $0["taskID"] as? String == taskID.uppercased() }
         }
+        /// Whether two decoded JSON values are equal, compared as their sorted-key JSON.
         func same(_ a: Any?, _ b: Any?) -> Bool {
             guard let a, let b else { return a == nil && b == nil }
-            return (a as AnyObject).isEqual(b)
+            func json(_ value: Any) -> Data? { try? JSONSerialization.data(withJSONObject: [value], options: [.sortedKeys]) }
+            return json(a) != nil && json(a) == json(b)
         }
         /// Rows of the conversation store, each column as text.
         func conversationRows(_ sql: String) throws -> [[String?]] {
@@ -1874,11 +1923,13 @@ extension LinuxUIFixture {
                   let view = (try? query("conversation-scroll-view")) ?? nil else { return false }
             return image.bottom > view.top && image.top < view.bottom
         }
+        // The fixture's turns hold many replies, so each step scrolls a screenful's worth.
         func scrollUp(until id: String) throws {
-            for _ in 0..<60 {
+            let view = try waitFor("conversation-scroll-view")
+            for _ in 0..<40 {
                 guard !isVisible(id) else { break }
-                try scroll(over: waitFor("conversation-scroll-view"), clicks: -4)
-                _ = try? waitUntil(timeout: .seconds(1)) { isVisible(id) }
+                try scroll(over: view, clicks: -8)
+                Thread.sleep(forTimeInterval: 0.3)
             }
         }
         try assert(imageReadsSinceOpen().isEmpty, "No image data is read while the reader stays on the latest turn.")

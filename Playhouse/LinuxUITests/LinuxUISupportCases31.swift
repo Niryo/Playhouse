@@ -10,15 +10,18 @@ extension LinuxUIFixture {
             try click(waitFor("plugins-menu"))
             try click(waitFor("open-plugin-catalog"))
         }
-        _ = try waitFor("plugin-catalog-atom-*", timeout: .seconds(15))
-        // A row below the sidebar's end is in the tree but off screen: scroll until it is inside the window.
         let window = try windowBounds()
-        func onScreen() throws -> Bool {
-            guard let row = try query(rowID) else { return false }
-            return row.top >= window[1] + 60 && row.bottom <= window[1] + window[3] - 4
+        // The sidebar's rows on screen: a row scrolled past the sidebar's top has no bounds.
+        func visibleRow() throws -> AccessibleElement? {
+            try queryAll("plugin-catalog-atom-*").first { $0.width > 0 && $0.top >= window[1] + 60 }
         }
-        for _ in 0..<20 where try !onScreen() {
-            try scroll(over: waitFor("plugin-catalog-atom-*"), clicks: 5)
+        try waitUntil(timeout: .seconds(15), "The Plugin Catalog's sidebar shows.") { try visibleRow() != nil }
+        // A row past either end of the sidebar is in the tree but off screen: scroll until it is inside the window.
+        for _ in 0..<20 {
+            let row = try query(rowID)
+            if let row, row.width > 0, row.top >= window[1] + 60, row.bottom <= window[1] + window[3] - 4 { break }
+            let up = row.map { $0.width == 0 || $0.top < window[1] + 60 } ?? false
+            try scroll(over: unwrap(try visibleRow(), "a catalog sidebar row on screen"), clicks: up ? -5 : 5)
             Thread.sleep(forTimeInterval: 0.2)
         }
         try click(waitFor(rowID))
@@ -136,7 +139,8 @@ extension LinuxUIFixture {
     func pluginsMenuRow(_ title: String, timeout: Duration = .seconds(5)) throws -> AccessibleElement {
         var found: AccessibleElement?
         try waitUntil(timeout: timeout, "The open Plugins menu should offer \(title).") {
-            found = try queryAll("name:\(title)").last { $0.width > 0 }
+            // The row itself, not the label inside it, which GTK keeps sensitive in a disabled row.
+            found = try queryAll("name:\(title)").filter { $0.width > 0 }.max { $0.width * $0.height < $1.width * $1.height }
             return found != nil
         }
         return try unwrap(found, title)
@@ -168,10 +172,13 @@ extension LinuxUIFixture {
         try dismissAlert(button)
     }
 
-    /// Plugins ▸ `title`, as the macOS `clickPluginsMenuItem`.
+    /// Plugins ▸ `title`, as the macOS `clickPluginsMenuItem`. The pointer then leaves the
+    /// closed menu's place, as a person's does: until it moves, GTK keeps the closed menu's row
+    /// under it, which takes the next click there and reads at the place of what was clicked.
     func clickPluginsMenuItem(_ title: String) throws {
         try openPluginsMenu()
         try click(pluginsMenuRow(title))
+        try movePointerOutsideWindow()
     }
 
     /// Opens the plugin submenu titled `title` in the Plugins menu and waits for its `item` row.
@@ -298,8 +305,15 @@ final class LinuxPluginFetchServer {
 
     /// How many requests reached `path`.
     func requests(to path: String) -> Int {
-        guard let url = URL(string: base + "/requests"), let data = try? Data(contentsOf: url),
-              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return -1 }
+        // Foundation on Linux reads no http URL without FoundationNetworking, so Python fetches it.
+        let reader = Process(), output = Pipe()
+        reader.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        reader.arguments = ["-c", "import sys, urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1], timeout=5).read().decode())", base + "/requests"]
+        reader.standardOutput = output
+        guard (try? reader.run()) != nil else { return -1 }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        reader.waitUntilExit()
+        guard reader.terminationStatus == 0, let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return -1 }
         return entries.filter { $0["path"] as? String == path }.count
     }
 
@@ -326,5 +340,30 @@ extension LinuxUIFixture {
         let points = String(decoding: try JSONEncoder().encode(fractions), as: UTF8.self)
         let output = try command("/usr/bin/python3", ["-c", script] + element.bounds.map(String.init) + [points])
         return try unwrap(try JSONSerialization.jsonObject(with: output) as? [[Int]], "pixels")
+    }
+}
+
+extension LinuxUIFixture {
+    /// Waits for the native confirmation dialog (`Platform.services.confirmAlert`, GTK's alert
+    /// dialog, as macOS's NSAlert) showing `title`, and returns whether it also shows `message`.
+    @discardableResult
+    func waitForNativeDialog(_ title: String, message: String? = nil, timeout: Duration = .seconds(10)) throws -> Bool {
+        try waitUntil(timeout: timeout, "The dialog \(title.debugDescription) shows.") { self.textShown(title) }
+        return message.map(textShown) ?? true
+    }
+
+    /// Presses the open native dialog's button `title` and waits for the dialog to close.
+    func pressNativeDialogButton(_ title: String, closing dialogTitle: String) throws {
+        try click(pluginsMenuRow(title))
+        try waitUntil(timeout: .seconds(10), "The dialog \(dialogTitle.debugDescription) closes.") { !self.textShown(dialogTitle) }
+    }
+
+    /// Clicks the plugin setup's Continue once the typed name has enabled it. The pointer rests on
+    /// the button first, as a person's does, since a click that lands as the pointer arrives can
+    /// be lost.
+    func clickPluginCreationContinue() throws {
+        try hover(waitFor("plugin-creation-continue", matching: { $0.enabled }))
+        Thread.sleep(forTimeInterval: 0.3)
+        try click(waitFor("plugin-creation-continue", matching: { $0.enabled }))
     }
 }

@@ -890,7 +890,10 @@ package struct ComposerMentionMenu: PHView {
             common: AtomCommon(
                 testID: "mention-item-\(item.handle)", label: "@" + item.handle,
                 value: "\(item.kind.title): \(item.title)" + (item.detail.isEmpty ? "" : " — \(item.detail)"),
-                help: item.detail.isEmpty ? "@" + item.handle : "@\(item.handle) · \(item.detail)"
+                help: item.detail.isEmpty ? "@" + item.handle : "@\(item.handle) · \(item.detail)",
+                // The row's width: its surface fills the menu (GTK lays a plain button out at
+                // its label's ideal width otherwise).
+                fillWidth: true
             ),
             action: { select(item) }
         ) {
@@ -988,7 +991,8 @@ package struct ComposerSlashMenu: PHView {
             props: ButtonProps(disabled: !entry.enabled, selected: selected),
             common: AtomCommon(
                 testID: "slash-command-\(entry.name)", label: "/" + entry.name,
-                value: entry.enabled ? entry.detail : entry.disabledReason, help: entry.disabledReason ?? entry.detail
+                value: entry.enabled ? entry.detail : entry.disabledReason, help: entry.disabledReason ?? entry.detail,
+                fillWidth: true
             ),
             action: { actions.choose(index) }
         ) {

@@ -437,7 +437,35 @@
     "test_plugin_presentation_atoms_open_modal_page_and_side_panel",
     "test_plugin_renderer_commits_minimal_ops_and_runs_handlers",
     "test_plugin_composite_props_and_new_atoms",
-    "test_codex_app_server_that_never_listens_is_replaced_once"
+    "test_codex_app_server_that_never_listens_is_replaced_once",
+    "test_plugin_done_archive_renders_from_atoms_like_native",
+    "test_plugin_token_stats_renders_from_atoms_like_native",
+    "test_plugin_add_mode_toggles_and_shows_placeholders",
+    "test_plugin_enable_disable_and_builtins",
+    "test_plugin_install_refresh_and_delete",
+    "test_plugin_draft_versions_and_restore",
+    "test_plugin_unsaved_discard_removes_plugin_and_menu_lists_it",
+    "test_plugin_authoring_task_starts_with_placement_and_skill",
+    "test_plugin_authoring_codex_instructions_resume",
+    "test_plugin_editor_reattaches_after_daemon_restart",
+    "test_plugin_edit_opens_editor_mid_turn",
+    "test_plugin_editor_opens_long_conversation_with_loader",
+    "test_plugin_surfaces_receive_context_and_host_access",
+    "test_plugin_fetch_reaches_the_network",
+    "test_plugin_image_atom_loads_caches_and_falls_back",
+    "test_plugin_task_card_placement_events_and_throttle",
+    "test_debug_highlight_native_atoms_outlines_atoms",
+    "test_plugin_repository_chips_renders_from_atoms_like_native",
+    "test_plugin_composer_renders_from_atoms_like_native",
+    "test_plugin_skills_page_renders_from_atoms_like_native",
+    "test_codex_stop_during_turn_launch_stops_before_agent_starts",
+    "test_claude_stop_during_turn_launch_interrupts_once_started",
+    "test_claude_steer_during_turn_launch_reaches_started_turn",
+    "test_plugin_sidebar_bottom_sections_and_agents_context",
+    "test_slash_commands_menu_lists_commands_and_items",
+    "test_headless_plugin_exposes_slash_commands",
+    "test_conversation_history_defers_earlier_images",
+    "test_standalone_chat_reply_shows_turn_token_usage"
   ],
   "installed": [
     "test_update_rejects_tampered_release"
@@ -452,6 +480,8 @@
     "test_standalone_chat_claude_fallback_classifier",
     "test_standalone_chat_page_sessions_isolate_context",
     "test_stop_kills_reattached_agent",
-    "test_untracked_agent_process_is_stopped_on_startup"
+    "test_untracked_agent_process_is_stopped_on_startup",
+    "test_codex_steer_during_turn_launch_reaches_started_turn",
+    "test_codex_stop_reaches_message_waiting_behind_stopping_turn"
   ]
 }

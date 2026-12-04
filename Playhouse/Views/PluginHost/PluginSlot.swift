@@ -130,6 +130,16 @@ private struct PluginEntryButton: PHView {
                 newTask(schedule)
             }
         }
+        #if os(Linux)
+        // An X11 popover stays above every window, so it would cover the window's alert; macOS's
+        // alert can close the popover behind it too.
+        popoverActions.alert = actions.alert.map { alert in
+            { title, message in
+                isPopoverPresented = false
+                alert(title, message)
+            }
+        }
+        #endif
         return popoverActions
     }
 }

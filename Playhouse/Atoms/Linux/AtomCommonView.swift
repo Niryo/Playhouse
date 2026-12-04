@@ -45,8 +45,11 @@ extension PHView {
         if let priority = common.layoutPriority { view = PHAnyView(view.layoutPriority(priority)) }
         if common.passThrough == true { view = PHAnyView(view.phPassesPointerThrough()) }
         #if DEBUG
-        // Debug ▸ Highlight Native Atoms outlines the atom, as macOS's AtomCommonModifier does.
-        view = PHAnyView(view.atomHighlight(atom))
+        // Debug ▸ Highlight Native Atoms outlines the atom, as macOS's AtomCommonModifier does. A
+        // leaf, like macOS's atoms, gets its outline only while the item is on, so atoms cost
+        // nothing extra while it is off. A container keeps its (empty) outline layer, because the
+        // board and the pages sit inside containers and must keep their state when it is turned on.
+        if atom.isContainer || AtomHighlight.isEnabled { view = PHAnyView(view.atomHighlight(atom)) }
         #endif
         return view
     }

@@ -36,6 +36,11 @@ extension PHView {
 #if DEBUG
 package enum AtomHighlight {
     package static let defaultsKey = "highlightNativeAtoms"
+
+    #if os(Linux)
+    /// Whether the item is on; a body that reads it is updated when it changes.
+    package static var isEnabled: Bool { PHAppStorage(wrappedValue: false, defaultsKey).wrappedValue }
+    #endif
 }
 
 private struct HighlightNativeAtomsKey: PHEnvironmentKey {
@@ -96,11 +101,17 @@ private struct AtomHighlightGtkOverlay: PHViewModifier {
     let atom: AtomType
     let enabled: Bool
     @PHState private var hovering = false
+    @PHState private var hover = PHWidgetHover()
 
     func body(content: Content) -> some PHView {
         let color: PHColor = atom.isContainer ? .orange : .green
-        // One overlay, empty while off, keeps the cost of an atom low when nothing is outlined.
-        content
+        hover.changed = { inside in
+            if hovering != (enabled && inside) { hovering = enabled && inside }
+        }
+        // One overlay, empty while off, and the pointer tracked on the atom's own widget rather
+        // than a hover target around it: a container keeps this while nothing is outlined.
+        return content
+            .phTrackHover(hover)
             .overlay(alignment: .topLeading) {
                 if enabled {
                     PHZStack(alignment: .topLeading) {
@@ -120,9 +131,6 @@ private struct AtomHighlightGtkOverlay: PHViewModifier {
                     }
                     .phPassesPointerThrough()
                 }
-            }
-            .phOnHover { inside in
-                if hovering != (enabled && inside) { hovering = enabled && inside }
             }
     }
 }

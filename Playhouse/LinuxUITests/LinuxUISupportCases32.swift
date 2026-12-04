@@ -98,8 +98,20 @@ extension LinuxUIFixture {
             .map { String(($0.id ?? "").dropFirst("slash-command-".count)) }
     }
 
-    /// Clicks a row of the floating command menu once it shows.
+    /// Clicks a row of the floating command menu once it shows and has stopped moving: typing
+    /// narrows the menu, which lays its rows out again, and a click meanwhile is lost.
     func clickSlashRow(_ id: String) throws {
-        try click(waitFor(id, timeout: .seconds(10)))
+        _ = try waitFor(id, timeout: .seconds(10))
+        // Over the row first, as a person's pointer is, so GTK has moved its hover to the row.
+        try hover(waitForStableFrame(id))
+        Thread.sleep(forTimeInterval: 0.3)
+        try click(waitForStableFrame(id))
+    }
+
+    /// The first visible element of each identifier, from one read of the window's tree (a page
+    /// whose every read takes seconds checks many elements at once). An absent one is left out.
+    func queryEach(_ ids: [String]) throws -> [String: AccessibleElement] {
+        let data = try command("/usr/bin/python3", ["\(scripts)/accessible-window.py", String(app.processIdentifier)] + ids.flatMap { ["--each", $0] })
+        return try JSONDecoder().decode([String: AccessibleElement?].self, from: data).compactMapValues { $0 }
     }
 }

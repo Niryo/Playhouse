@@ -10,9 +10,7 @@ package struct AtomIcon: PHView {
         #if os(Linux)
         if let asset = props.asset, let image = PHGtkAssetIcon(asset: asset, width: common.width ?? props.size, height: common.height ?? props.size,
                                                                 original: props.original == true, color: props.color) {
-            // The representable keeps the image it first drew, so a new tint (a mode turning
-            // orange) draws a new one.
-            image.id(props.color ?? "").atomCommon(common, atom: .icon)
+            image.atomCommon(common, atom: .icon)
         } else {
             PHGtkSymbol(name: props.name.map(PHIcon.init(named:)) ?? .questionmark, size: props.size, color: props.color)
                 .atomCommon(common, atom: .icon)

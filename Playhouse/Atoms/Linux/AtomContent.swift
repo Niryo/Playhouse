@@ -28,6 +28,8 @@ package struct AtomImage: PHView {
         }
         .frame(width: width, height: height)
         .cornerRadius(Int((props.circle == true ? min(width ?? 0, height ?? 0) / 2 : props.cornerRadius ?? 0).rounded()))
+        // As on macOS, an Image without a label is decorative.
+        .accessibilityHidden(common.label == nil)
         .atomCommon(common, atom: .image)
         .task(id: source) {
             guard let source, AtomImageLoader.shared.cached(source) == nil else { return }

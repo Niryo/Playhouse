@@ -250,7 +250,8 @@ extension LinuxUIFixture {
         try attach("Add Plugin mode on the board: the bar and the sidebar's Add here")
         try attach("Add Plugin mode: the task card's Add here", elementID: "task-card-\(modeTaskID)")
 
-        try click(waitFor("plugin-mode-close"))
+        try click(waitForStableFrame("plugin-mode-close"))
+        try waitUntil(timeout: .seconds(10), "The bar's Close turns the mode off.") { try !self.pluginMode() }
         try waitForAbsence("plugin-mode-banner")
         try waitForAbsence("plugin-add-here-mainSidebar")
         try waitForAbsence("plugin-add-here-taskItem")
@@ -560,9 +561,9 @@ extension LinuxUIFixture {
         try keys("Escape")
 
         try click(openPluginSubmenu("Hello Board — Main sidebar", showing: "Delete…"))
-        _ = try waitForAlert(title: "Delete the plugin Hello Board?")
+        try waitForNativeDialog("Delete the plugin Hello Board?")
         try attach("Deleting a plugin asks for confirmation")
-        try dismissAlert("Delete")
+        try pressNativeDialogButton("Delete", closing: "Delete the plugin Hello Board?")
         try waitForAbsence("plugin-entry-hello-board", timeout: .seconds(10))
         try assert(!FileManager.default.fileExists(atPath: pluginsFolder.appendingPathComponent("hello-board").path), "Deleting removes its folder.")
         try assert(try !installedPluginIDs().contains("hello-board"), "The CLI no longer lists it.")
@@ -585,7 +586,10 @@ extension LinuxUIFixture {
         try cli(["plugin", "refresh"])
         try click(openPluginSubmenu("Versioned — Main sidebar", showing: "Edit…"))
         _ = try waitFor("plugin-creation-preview", timeout: .seconds(15))
-        func button(_ title: String) -> AccessibleElement? { ((try? queryAll("name:\(title)")) ?? []).last { $0.width > 0 && $0.id?.isEmpty != false } }
+        // The button itself, not its label: GTK keeps a disabled button's label sensitive.
+        func button(_ title: String) -> AccessibleElement? {
+            ((try? queryAll("name:\(title)")) ?? []).filter { $0.width > 0 && $0.id?.isEmpty != false }.max { $0.width * $0.height < $1.width * $1.height }
+        }
         func expectPublishable(_ publishable: Bool, _ message: String) throws {
             try waitUntil(timeout: .seconds(10), message) {
                 guard let publish = button("Publish") else { return false }
@@ -698,7 +702,7 @@ extension LinuxUIFixture {
         try click(waitForStableFrame("plugin-add-here-mainSidebar", timeout: .seconds(15)))
         try click(waitFor("plugin-creation-name", timeout: .seconds(10)))
         try type("Blamos")
-        try click(waitFor("plugin-creation-continue"))
+        try clickPluginCreationContinue()
         try click(waitFor("plugin-creation-start", timeout: .seconds(5)))
         let preview = try waitFor("plugin-creation-preview", timeout: .seconds(15))
         var emptyPreview: AccessibleElement?
@@ -747,8 +751,8 @@ extension LinuxUIFixture {
         try FileManager.default.createDirectory(at: drafts.appendingPathComponent(secondID), withIntermediateDirectories: true)
         try "draft".write(to: drafts.appendingPathComponent(secondID).appendingPathComponent("index.js"), atomically: true, encoding: .utf8)
         try click(openPluginSubmenu("Second — Main sidebar (Unsaved)", showing: "Delete…"))
-        try assert(try waitForAlertMessage(timeout: .seconds(5)) == "It was never saved. Its draft and editor conversation are removed.", "The confirmation explains the delete.")
-        try dismissAlert("Delete")
+        try assert(try waitForNativeDialog("Delete the plugin Second?", message: "It was never saved. Its draft and editor conversation are removed."), "The confirmation explains the delete.")
+        try pressNativeDialogButton("Delete", closing: "Delete the plugin Second?")
         try waitUntil(timeout: .seconds(10), "The deleted plugin's conversation is removed.") { (try? sessions())?.contains(secondID) == false }
         try assert(!FileManager.default.fileExists(atPath: drafts.appendingPathComponent(secondID).path), "Its draft is removed.")
         try openPluginsMenu()
@@ -785,12 +789,12 @@ extension LinuxUIFixture {
         let name = try waitFor("plugin-creation-name", timeout: .seconds(10))
         try assert(try query("plugin-creation-preview") == nil && query("message-composer") == nil, "Setup shows no editor yet.")
         let window = try windowBounds()
-        try assert(abs(name.midX - (window[0] + window[2] / 2)) <= 35, "The name field is centered in the window.")
+        try assert(abs(name.midX - (window[0] + window[2] / 2)) <= 35, "The name field is centered in the window: \(name.bounds) in \(window)")
         try assert(try waitFor("plugin-creation-continue").enabled == false, "Continue waits for a name.")
         try attach("Plugin creation name")
         try click(name)
         try type("Timer")
-        try click(waitFor("plugin-creation-continue"))
+        try clickPluginCreationContinue()
         _ = try waitFor("plugin-creation-presentation", timeout: .seconds(5))
         try assert(try query("plugin-creation-preview") == nil && query("message-composer") == nil, "Setup still shows no editor.")
         try selectSkillsTab("Modal", picker: "plugin-creation-presentation")
@@ -799,11 +803,12 @@ extension LinuxUIFixture {
         _ = try waitFor("plugin-creation-preview", timeout: .seconds(15))
         var editorTitle: AccessibleElement?
         try waitUntil(timeout: .seconds(10), "The editor title appears.") {
-            editorTitle = try queryAll("*", containing: "Plugin editor").first { $0.label == "Plugin editor" && $0.width > 0 }
+            // The title's own text: a container holding it can carry the same label.
+            editorTitle = try queryAll("*", containing: "Plugin editor").filter { $0.label == "Plugin editor" && $0.width > 0 }.min { $0.width < $1.width }
             return editorTitle != nil
         }
         let editorBackButton = try waitFor("back-to-board-button")
-        try assert((editorTitle?.left ?? 0) > editorBackButton.right, "The title sits to the right of the back button.")
+        try assert((editorTitle?.left ?? 0) > editorBackButton.right, "The title sits to the right of the back button: \(editorTitle?.bounds ?? []) vs \(editorBackButton.bounds)")
         try assert(abs((editorTitle?.midY ?? 0) - editorBackButton.midY) <= 8, "The title shares the back button's header row.")
         try attach("Plugin editor full app")
         try attachRegionScreenshot([try unwrap(editorTitle)], named: "Plugin editor title")
@@ -890,7 +895,7 @@ extension LinuxUIFixture {
         try click(waitForStableFrame("plugin-add-here-composerActions", timeout: .seconds(10)))
         try click(waitFor("plugin-creation-name", timeout: .seconds(10)))
         try type("Composer plugin")
-        try click(waitFor("plugin-creation-continue"))
+        try clickPluginCreationContinue()
         try click(waitFor("plugin-creation-start", timeout: .seconds(5)))
         _ = try waitFor("plugin-creation-preview", timeout: .seconds(15))
         let composerTask = try unwrap(try sessions().first { $0["title"] as? String == "Composer plugin" })
@@ -963,15 +968,17 @@ extension LinuxUIFixture {
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: pluginsFolder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: pluginsFolder.path) }
         try click(openPluginSubmenu("Installed editor — Main sidebar", showing: "Delete…"))
-        _ = try waitFor("alert", timeout: .seconds(5))
-        try dismissAlert("Delete")
-        _ = try waitFor("alert", timeout: .seconds(10))
-        try dismissAlert("OK")
+        try waitForNativeDialog("Delete the plugin Installed editor?")
+        try pressNativeDialogButton("Delete", closing: "Delete the plugin Installed editor?")
+        // The failure's native alert, titled with the error, and its OK.
+        let failureOK = try pluginsMenuRow("OK", timeout: .seconds(10))
+        try click(failureOK)
+        try waitUntil(timeout: .seconds(10), "The failure alert closes.") { !self.pluginsMenuOffers("OK") }
         try assert(try sessions().contains { $0["authoredPluginID"] as? String == "installed-editor" }, "A failed folder removal keeps the editor.")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: pluginsFolder.path)
         try click(openPluginSubmenu("Installed editor — Main sidebar", showing: "Delete…"))
-        _ = try waitFor("alert", timeout: .seconds(5))
-        try dismissAlert("Delete")
+        try waitForNativeDialog("Delete the plugin Installed editor?")
+        try pressNativeDialogButton("Delete", closing: "Delete the plugin Installed editor?")
         try waitUntil(timeout: .seconds(10), "Deleting removes the editor session.") {
             (try? sessions().contains { $0["authoredPluginID"] as? String == "installed-editor" }) == false
         }
@@ -1113,7 +1120,7 @@ extension LinuxUIFixture {
         try settlePluginsMenu()
         try clickPluginEdit("Busy editor — Main sidebar")
         _ = try waitFor("plugin-creation-preview", timeout: .seconds(5))
-        _ = try waitFor("pause-response-button", timeout: .seconds(5))
+        try waitUntil(timeout: .seconds(5), "The reopened editor offers Stop for its running turn.") { try self.query("pause-response-button") != nil }
         // The reopened editor follows the running turn: what it streams next shows live.
         try waitUntil(timeout: .seconds(10), "The reopened editor subscribes to its running turn.") {
             ((try? diagnosticEvents()) ?? []).contains {
@@ -1151,8 +1158,8 @@ extension LinuxUIFixture {
         try assert(try Data(contentsOf: draftScript) == Data(contentsOf: pluginsFolder.appendingPathComponent("busy-editor/index.js")), "Discard resets the saved plugin's draft.")
         try assert(try editorIDs() == [editorID], "Discarding a saved plugin's draft keeps its editor.")
         try click(openPluginSubmenu("Busy editor — Main sidebar", showing: "Delete…"))
-        _ = try waitFor("alert", timeout: .seconds(5))
-        try dismissAlert("Delete")
+        try waitForNativeDialog("Delete the plugin Busy editor?")
+        try pressNativeDialogButton("Delete", closing: "Delete the plugin Busy editor?")
         try waitForAbsence("plugin-creation-preview", timeout: .seconds(10))
         try waitUntil(timeout: .seconds(10), "Deleting the plugin removes its editor conversation.") { (try? editorIDs().isEmpty) == true }
     }
@@ -1291,11 +1298,11 @@ extension LinuxUIFixture {
         try assert(partText(popoverID, "plugin-task") == "Plugin context task", "The popover reads its task.")
         try waitUntil(timeout: .seconds(5), "The plugin sees the draft.") { partText(popoverID, "plugin-draft") == "make this loud" }
         try assert(partText(popoverID, "plugin-selection") == "loud", "The plugin sees the selected text: \(partText(popoverID, "plugin-selection"))")
+        try attach("A composer plugin's popover showing the draft and the selected text")
         // GTK's popover draws its arrow and border above the content (macOS's 13-point chrome).
         let popoverTitle = try assertSurfaceChrome(popoverID, name: "Context Composer", inset: 16, headerFrame: popoverFrame, headerChromeTop: popover.top - popoverFrame[1], "popover")
         try assert(popoverTitle.height < 21, "A popover's header uses the smaller 15-point title: \(popoverTitle.bounds)")
         let popoverHeaderHeight = popoverTitle.height
-        try attach("A composer plugin's popover showing the draft and the selected text")
         try attach("A popover plugin's compact header over its padded atoms", elementID: popoverID)
         try click(unwrap(part(popoverID, "plugin-upper")))
         try waitUntil(timeout: .seconds(10), "replaceSelection replaces the selected text in the composer.") { textOf("message-composer") == "make this LOUD" }
@@ -1572,11 +1579,12 @@ extension LinuxUIFixture {
         try attach("A task card plugin's ui.alert")
         try dismissAlertButton("OK")
         try waitForAbsence("alert", timeout: .seconds(5))
-        // The board's alert can close the popover behind it; reopened, the plugin renders afresh.
-        let popoverStayed = try query("button-task") != nil
-        if !popoverStayed { try click(waitForStableFrame("plugin-entry-card-button")) }
+        // The board's alert can close the popover behind it; on GTK, where a popover stays above
+        // every window, the popover always closes first. Reopened, the plugin renders afresh.
+        try assert(try query("button-task") == nil, "The card plugin's popover closed for the alert, which it would otherwise cover.")
+        try click(waitForStableFrame("plugin-entry-card-button"))
         try waitUntil(timeout: .seconds(5), pluginText(try? query("button-result"))) {
-            try query("button-task") != nil && pluginText(try query("button-result")) == (popoverStayed ? "alert: ok" : "idle")
+            try query("button-task") != nil && pluginText(try query("button-result")) == "idle"
         }
 
         // ui.moveTask moves the card's task as dragging it does; the move to Review reaches the
