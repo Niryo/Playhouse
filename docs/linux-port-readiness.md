@@ -88,7 +88,7 @@ The Docker test runs the installed packages in a disposable desktop session and 
 
 The app and the bridge daemon share `Playhouse-v3.sqlite`. On macOS `StoreChangeSignal` posts a Darwin notification. On Linux it watches the store directory for database, WAL, and post-commit marker changes using inotify. In both cases, the receiver reconciles against the committed store revision.
 
-**SwiftData recovery.** On opening a profile, Playhouse recovers tasks and chats from eligible SwiftData stores beside the GRDB database. Existing records and deletions take precedence. Each completed filename is recorded with the imported rows. See the [release audit and recovery fixtures](../Playhouse/BridgeTests/Fixtures/swiftdata-recovery/README.md).
+**No SwiftData import.** Playhouse no longer reads the SwiftData stores of earlier releases (`Playhouse-v2.store`, `Playhouse.store`). A data directory with no `Playhouse-v3.sqlite` starts with an empty store, and any SwiftData files beside it are never read, changed or deleted. The bridge case `test_legacy_swiftdata_store_is_left_untouched` covers this.
 
 ### PlatformServices
 
