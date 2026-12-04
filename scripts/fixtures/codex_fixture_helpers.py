@@ -664,9 +664,15 @@ def handle_account_request(runtime, message):
         state_path.write_text(runtime.json.dumps({"loggedIn": False, "email": None, "used": [0, 0]}), encoding="utf-8")
         reply({})
     elif method == "account/login/start":
+        login = {"type": "chatgpt", "authUrl": "https://example.invalid/codex-login", "loginId": "fixture-login"}
+        if runtime.Path(str(runtime.sys.argv[0]) + ".account-login-error").exists():
+            reply(login)
+            runtime.write({"jsonrpc": "2.0", "method": "account/login/completed",
+                   "params": {"success": False, "loginId": login["loginId"], "error": "fixture-codex-oauth-secret"}})
+            return
         state = {"loggedIn": True, "email": "codex-second@example.com", "used": [7, 20]}
         state_path.write_text(runtime.json.dumps(state), encoding="utf-8")
-        reply({"type": "chatgpt", "authUrl": "https://example.invalid/codex-login", "loginId": "fixture-login"})
+        reply(login)
         runtime.write({"jsonrpc": "2.0", "method": "account/login/completed",
                "params": {"success": True, "loginId": "fixture-login", "error": None}})
         runtime.write({"jsonrpc": "2.0", "method": "account/rateLimits/updated",

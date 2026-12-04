@@ -187,7 +187,15 @@ extension CodexAppServerClient {
             if let snapshot = params["rateLimits"] as? [String: Any] {
                 AgentUsageStore.shared(scope: runtimeScope).recordCodexUpdate(snapshot)
             }
-        case "account/login/completed", "account/updated":
+        case "account/login/completed":
+            let store = AgentUsageStore.shared(scope: runtimeScope)
+            store.setLoginInProgress(.codex, false)
+            // The app-server error can contain OAuth URLs or account information.
+            let failure = params["success"] as? Bool == false
+                ? "Codex could not complete browser sign-in. Retry or run `codex login` in Terminal." : nil
+            store.setAuthError(.codex, failure)
+            Task { await refreshAgentUsage() }
+        case "account/updated":
             Task { await refreshAgentUsage() }
         case "turn/diff/updated":
             guard let context, let diff = params["diff"] as? String, !diff.isEmpty else { return }

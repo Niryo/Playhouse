@@ -80,12 +80,19 @@ extension CodexAppServerClient {
     package func startAccountLogin() async throws -> String {
         let workspace = try ConversationWorkspaceContext(roots: [URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)])
         try await ensureInitialized(workspace: workspace)
-        let response = try await request(method: "account/login/start", params: ["type": "chatgpt"])
-        guard let url = response["authUrl"] as? String, !url.isEmpty else {
-            throw ClientError.protocolFailure("Codex did not return a sign-in URL.")
+        let store = AgentUsageStore.shared(scope: runtimeScope)
+        store.setAuthError(.codex, nil)
+        store.setLoginInProgress(.codex, true)
+        do {
+            let response = try await request(method: "account/login/start", params: ["type": "chatgpt"])
+            guard let url = response["authUrl"] as? String, !url.isEmpty else {
+                throw ClientError.protocolFailure("Codex did not return a sign-in URL.")
+            }
+            return url
+        } catch {
+            store.setLoginInProgress(.codex, false)
+            throw error
         }
-        AgentUsageStore.shared(scope: runtimeScope).setLoginInProgress(.codex, true)
-        return url
     }
 
     package func logoutAccount() async throws {

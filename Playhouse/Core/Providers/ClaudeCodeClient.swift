@@ -131,6 +131,7 @@ package final class ClaudeCodeClient: ConversationProviderClient {
     }
     package static let fixtureMarker = (name: ".playhouse-claude-fixture-owner", value: "Playhouse test owns this Claude Code protocol fixture (v1).\n")
     package var loginProcess: Process?
+    package var accountSwitchInProgress = false
     package let configDirectoryOverride: String?
     package let persistsSessions: Bool
     /// This instance's own resolved data directory, fixed at construction time

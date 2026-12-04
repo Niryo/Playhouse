@@ -187,13 +187,13 @@ package struct AgentsInfoModel: Codable, Equatable {
     package var id: String
     package var title: String
     package var agents: [Agent]
-    package var errorMessage: String?
+    package var errors: [String: String]?
 
-    package init(id: String, title: String, agents: [Agent], errorMessage: String? = nil) {
+    package init(id: String, title: String, agents: [Agent], errors: [String: String]? = nil) {
         self.id = id
         self.title = title
         self.agents = agents
-        self.errorMessage = errorMessage
+        self.errors = errors
     }
 }
 
@@ -206,11 +206,16 @@ extension AgentsInfoModel {
         }
     }
 
-    package init(report: AgentUsageReport?, runningProviders: [ConversationProvider: Int], errorMessage: String?, now: Date) {
+    package init(report: AgentUsageReport?, runningProviders: [ConversationProvider: Int], errors: [String: String], now: Date) {
         id = "agents-info"
         title = "Agents info"
-        self.errorMessage = errorMessage
-        agents = Self.visibleProviders(report).compactMap { usage in
+        let visible = Self.visibleProviders(report)
+        var providerErrors = errors
+        for usage in visible where providerErrors[usage.provider] == nil {
+            providerErrors[usage.provider] = usage.authError
+        }
+        self.errors = providerErrors
+        agents = visible.compactMap { usage in
             guard let provider = ConversationProvider(rawValue: usage.provider) else { return nil }
             return Self.agent(provider: provider, usage: usage, hasRunningTask: (runningProviders[provider] ?? 0) > 0, now: now)
         }
@@ -317,15 +322,15 @@ package struct AgentsInfoSection: PHView {
         PHForEach(model.agents, id: \.provider) { agent in
             block(agent)
         }
-        if let message = model.errorMessage {
-            AtomText(props: TextProps(text: message, size: 9, color: "red", lineLimit: 3), common: AtomCommon(testID: "\(id)-error"))
-        }
     }
 
     private func block(_ agent: AgentsInfoModel.Agent) -> some PHView {
         let prefix = "\(id)-\(agent.provider)"
         return AtomPanel(props: PanelProps(spacing: 4), common: AtomCommon(testID: prefix, fillWidth: true, padding: 8)) {
             header(agent)
+            if let message = model.errors?[agent.provider] {
+                AtomText(props: TextProps(text: message, size: 10, color: "red"), common: AtomCommon(testID: "\(prefix)-error"))
+            }
             if agent.signedOut {
                 AtomStack(props: StackProps(axis: "v", spacing: 4, align: "leading")) {
                     if agent.loginPending {
