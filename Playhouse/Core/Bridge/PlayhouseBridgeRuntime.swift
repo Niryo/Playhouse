@@ -68,7 +68,7 @@ package final class PlayhouseBridgeRuntime {
             #endif
             let preferences: UserDefaults
             #if DEBUG
-            if let suite = request.defaultsSuite, let isolated = UserDefaults(suiteName: suite) {
+            if let suite = request.defaultsSuite, let isolated = WorkspaceSettings.testSuite(named: suite) {
                 preferences = isolated
             } else {
                 let applicationIdentifier = Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String

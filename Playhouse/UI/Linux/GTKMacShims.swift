@@ -91,21 +91,31 @@ package struct PHSheetOutsideClickDismissal: SwiftCrossUI.View {
 /// Calls `onEscape` when Escape is pressed in the view's window.
 package struct PHEscapeKeyMonitor: SwiftCrossUI.View {
     private let onEscape: () -> Void
+    @State private var handler = EscapeHandler()
 
     package init(windowScoped: Bool = false, onEscape: @escaping () -> Void) {
         self.onEscape = onEscape
     }
 
     package var body: some SwiftCrossUI.View {
-        inspectedNode(SwiftCrossUI.Color.clear) { widget in
-            let controller = Gtk.EventControllerKey()
-            gtk_event_controller_set_propagation_phase(controller.opaquePointer, GTK_PHASE_CAPTURE)
-            let onEscape = onEscape
-            controller.keyPressed = { _, keyval, _, _ in
-                if keyval == UInt32(GDK_KEY_Escape) { onEscape() }
-            }
-            widget.addEventController(controller)
+        // The latest closure answers, though the monitor is installed once.
+        handler.onEscape = onEscape
+        let handler = handler
+        return inspectedNode(SwiftCrossUI.Color.clear) { widget in
+            // On the window while this view shows: the monitor takes no room, so a controller
+            // on its own widget would never see a key (GTK sends keys along the focus's path).
+            playhouse_gtk_escape_monitor(widget.widgetPointer, Unmanaged.passRetained(handler).toOpaque(), { context in
+                guard let context else { return }
+                let handler = Unmanaged<EscapeHandler>.fromOpaque(context).takeUnretainedValue()
+                MainActor.assumeIsolated { handler.onEscape?() }
+            }, { context in
+                if let context { Unmanaged<EscapeHandler>.fromOpaque(context).release() }
+            })
         }
+    }
+
+    private final class EscapeHandler {
+        var onEscape: (() -> Void)?
     }
 }
 

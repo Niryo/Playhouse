@@ -20,13 +20,14 @@ package struct AtomModalHeader: PHView {
             if let icon {
                 AtomIcon(props: IconProps(name: icon, size: titleSize - 1, weight: "semibold", color: "accent"), common: AtomCommon(minWidth: titleSize + 5, minHeight: titleSize + 5))
             }
-            AtomStack(props: StackProps(spacing: 3, align: "leading")) {
+            // The title fills the row up to the close button, 8 points short of it, so it wraps
+            // only when it must (GTK shared the room between the title and a spacer beside it).
+            AtomStack(props: StackProps(spacing: 3, align: "leading"), common: AtomCommon(fillWidth: true, frameAlign: "leading", paddingTrailing: 8)) {
                 AtomText(props: TextProps(text: title, size: titleSize, weight: "semibold", design: "rounded", lineLimit: 2), common: AtomCommon(testID: "\(idPrefix)-title"))
                 if let subtitle {
                     AtomText(props: TextProps(text: subtitle, size: 12, color: "secondary", lineLimit: 2))
                 }
             }
-            AtomSpacer(props: SpacerProps(minLength: 8))
             if let onClose {
                 AtomButton(props: ButtonProps(emphasis: 5), common: AtomCommon(testID: "\(idPrefix)-close", label: "Close \(title)", help: "Close"), action: onClose) {
                     AtomIcon(props: IconProps(name: PHIcon.xmark.name, size: 11, weight: "semibold", color: "secondary"), common: AtomCommon(width: 20, height: titleSize + 5))

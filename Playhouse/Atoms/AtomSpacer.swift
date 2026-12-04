@@ -8,6 +8,7 @@ package struct AtomSpacer: PHView {
     package var body: some PHView {
         #if os(Linux)
         PHSpacer(minLength: props.minLength.map { atomInset($0) })
+            .atomHighlight(.spacer)
         #else
         PHSpacer(minLength: props.minLength.map { CGFloat($0) })
             .atomHighlight(.spacer)

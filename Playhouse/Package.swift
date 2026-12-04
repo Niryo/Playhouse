@@ -109,7 +109,7 @@ products += [
 
 #if os(Linux)
 packageDependencies += [
-    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "1b6040274ec160ba3ae76a3275bc2e8a27fb8de1"),
+    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "6e44617c6a4aed7190cc24d29429aa49a73d3594"),
 ]
 targets += [
     .target(
@@ -129,7 +129,7 @@ targets += [
         sources: [
             "AtomButton.swift", "AtomDivider.swift", "AtomIcon.swift", "AtomLabel.swift", "AtomPanel.swift",
             "AtomRegistry.swift", "AtomSpacer.swift", "AtomSpinner.swift", "AtomStack.swift", "AtomText.swift", "AtomTextField.swift",
-            "AtomModalHeader.swift", "Linux/AtomDatePicker.swift", "Linux/AtomPressArea.swift", "Linux/AtomCard.swift", "Linux/AtomChoiceBar.swift", "Linux/AtomCommonView.swift", "Linux/AtomMenu.swift",
+            "AtomHighlight.swift", "AtomModalHeader.swift", "Linux/AtomDatePicker.swift", "Linux/AtomPressArea.swift", "Linux/AtomCard.swift", "Linux/AtomChoiceBar.swift", "Linux/AtomCommonView.swift", "Linux/AtomMenu.swift",
             "Linux/AtomScroll.swift", "Linux/AtomToggle.swift", "Linux/AtomPresentation.swift", "Linux/AtomContent.swift", "Linux/AtomInputs.swift", "Linux/AtomStyle.swift", "NativeViews.swift", "ComposerControls.swift", "DiffEditorPresentation.swift", "MarkdownBlocks.swift", "MarkdownText.swift", "AtomMarkdown.swift", "AtomImageLoader.swift",
         ]
     ),
