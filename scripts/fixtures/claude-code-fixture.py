@@ -791,13 +791,29 @@ def auth_command(arguments):
     state_path = Path(str(sys.argv[0]) + ".auth-state")
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {
         "loggedIn": True, "authMethod": "claude.ai", "email": "claude-fixture@example.com", "subscriptionType": "max"}
+    if Path(str(sys.argv[0]) + ".auth-require-home").exists() and Path.cwd() != Path.home().resolve():
+        return 1
     if arguments[:1] == ["status"]:
         if Path(str(sys.argv[0]) + ".auth-status-error").exists():
             return 1
         print(json.dumps(state))
-    elif arguments[:1] == ["logout"]:
+        return 0 if state["loggedIn"] else 1
+    if arguments[:1] == ["logout"]:
+        if Path(str(sys.argv[0]) + ".auth-logout-error").exists():
+            print("Network error (fixture-private@example.com)", file=sys.stderr)
+            return 2
         state_path.write_text(json.dumps({"loggedIn": False}), encoding="utf-8")
     elif arguments[:1] == ["login"]:
+        browser_error = Path(str(sys.argv[0]) + ".auth-browser-error")
+        if browser_error.exists():
+            # A browser helper can hold both process pipes after the CLI exits.
+            subprocess.Popen([sys.executable, "-c",
+                "import pathlib, sys, time\n"
+                "for _ in range(300):\n"
+                "    if not pathlib.Path(sys.argv[1]).exists(): break\n"
+                "    time.sleep(0.1)\n", str(browser_error)], stdin=subprocess.DEVNULL)
+            print("Failed to open browser: https://example.invalid/?code=fixture-oauth-secret", file=sys.stderr)
+            return 1
         state_path.write_text(json.dumps({
             "loggedIn": True, "authMethod": "claude.ai", "email": "claude-second@example.com", "subscriptionType": "pro"}), encoding="utf-8")
     return 0

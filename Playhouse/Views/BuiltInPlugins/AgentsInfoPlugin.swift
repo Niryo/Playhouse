@@ -13,7 +13,7 @@ import PlayhouseUI
 package struct AgentsInfoPlugin: PHView {
     package let host: PluginHost
     package let props: [String: PluginValue]
-    @PHState private var errorMessage: String?
+    @PHState private var errors: [String: String] = [:]
     @PHState private var now = Date()
 
     private var agents: [String: PluginValue] { props["agents"]?.object ?? [:] }
@@ -37,7 +37,7 @@ package struct AgentsInfoPlugin: PHView {
         AtomStack(props: StackProps(spacing: 6, align: "leading"), common: AtomCommon(fillWidth: true)) {
             if hasAgents {
                 AgentsInfoSection(
-                    model: AgentsInfoModel(report: report, runningProviders: runningProviders, errorMessage: errorMessage, now: now),
+                    model: AgentsInfoModel(report: report, runningProviders: runningProviders, errors: errors, now: now),
                     actions: AgentsInfoActions(
                         login: { provider in Task { await login(provider) } },
                         switchAccount: { provider in Task { await switchAccount(provider) } }
@@ -87,14 +87,14 @@ package struct AgentsInfoPlugin: PHView {
     }
 
     private func run(_ command: String, provider: String) async {
-        errorMessage = nil
+        errors[provider] = nil
         do {
             let result = try await host.bridge(command, ["provider": .string(provider)], as: LoginResult.self)
             if let url = result.loginURL {
                 try await host.call("ui", "openURL", ["url": .string(url)])
             }
         } catch {
-            errorMessage = (error as? PluginHostError)?.message ?? error.localizedDescription
+            errors[provider] = (error as? PluginHostError)?.message ?? error.localizedDescription
         }
         await refresh()
     }

@@ -9,22 +9,41 @@ extension ClaudeCodeClient {
         let store = AgentUsageStore.shared(scope: runtimeScope)
         store.setInstalled(.claude, isInstalled)
         guard isInstalled else { return }
-        guard let output = await runAuthCommand(["auth", "status", "--json"]),
-              let status = try? JSONSerialization.jsonObject(with: output.data) as? [String: Any],
-              let loggedIn = status["loggedIn"] as? Bool else {
-            // Status and usage are independent provider operations. Preserve the
-            // known identity when status fails and try reading usage anyway.
+        guard let status = try? await readAccountStatus() else {
+            // Keep the last known identity when status fails and read usage independently.
             await readPlanUsage()
             return
         }
-        let subscription = (status["subscriptionType"] as? String).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        recordAccountStatus(status, in: store)
+        if status.loggedIn { await readPlanUsage() }
+    }
+
+    private struct AccountStatus: Decodable {
+        let loggedIn: Bool
+        let email: String?
+        let authMethod: String?
+        let subscriptionType: String?
+    }
+
+    private func readAccountStatus() async throws -> AccountStatus {
+        let process = try makeAuthProcess(["auth", "status", "--json"])
+        let result = try await Self.runAuthCommand(process, action: .status)
+        // Claude Code exits 1 for a valid signed-out status.
+        if let status = try? JSONDecoder().decode(AccountStatus.self, from: result.output),
+           result.exited, result.code == 0 || (result.code == 1 && !status.loggedIn) {
+            return status
+        }
+        try result.check(.status)
+        throw AuthFailure("Claude Code returned an invalid account status. Try `claude auth status --json` in Terminal.")
+    }
+
+    private func recordAccountStatus(_ status: AccountStatus, in store: AgentUsageStore) {
         store.setAuth(
             .claude,
-            loggedIn: loggedIn,
-            account: (status["email"] as? String) ?? (status["authMethod"] as? String),
-            plan: subscription
+            loggedIn: status.loggedIn,
+            account: status.email ?? status.authMethod,
+            plan: status.subscriptionType.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         )
-        if loggedIn { await readPlanUsage() }
     }
 
     /// Reads the plan's usage with Claude Code's `get_usage` control request, in
@@ -70,69 +89,187 @@ extension ClaudeCodeClient {
         }
     }
 
-    /// Starts `claude auth login`, which opens the browser itself and exits once
-    /// the sign-in finishes; the block refreshes then.
+    /// Claude opens the browser itself and exits when the sign-in finishes.
     package func startAccountLogin() throws {
-        guard loginProcess?.isRunning != true else { return }
-        let process = try makeAuthProcess(["auth", "login"])
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        guard !accountSwitchInProgress else { return }
+        try beginAccountLogin()
+    }
+
+    package func switchAccount() async throws {
+        guard !accountSwitchInProgress, loginProcess == nil else { return }
+        accountSwitchInProgress = true
+        defer { accountSwitchInProgress = false }
         let store = AgentUsageStore.shared(scope: runtimeScope)
-        process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in
-                self?.loginProcess = nil
+        store.setAuthError(.claude, nil)
+        try await logoutAccount()
+        try beginAccountLogin()
+    }
+
+    private func beginAccountLogin() throws {
+        guard loginProcess == nil else { return }
+        let process = try makeAuthProcess(["auth", "login"])
+        loginProcess = process
+        let store = AgentUsageStore.shared(scope: runtimeScope)
+        store.setAuthError(.claude, nil)
+        store.setLoginInProgress(.claude, true)
+        // This task inherits the initiating bridge request's environment and diagnostics scope.
+        Task { @MainActor in
+            defer {
+                loginProcess = nil
                 store.setLoginInProgress(.claude, false)
-                await self?.refreshAgentUsage()
+            }
+            do {
+                let result = try await Self.runAuthCommand(process, action: .login)
+                try result.check(.login)
+                let status = try await readAccountStatus()
+                recordAccountStatus(status, in: store)
+                guard status.loggedIn else {
+                    throw AuthFailure("Claude Code finished sign-in without an active account. Try `claude auth login` in Terminal.")
+                }
+                await readPlanUsage()
+            } catch {
+                let message = error.localizedDescription
+                store.setAuthError(.claude, message)
+                PlayhouseDiagnostics.record("claude.auth.login_failed", fields: ["reason": message])
             }
         }
-        try process.run()
-        loginProcess = process
-        store.setLoginInProgress(.claude, true)
     }
 
-    /// Signs out through the CLI. The state shown afterwards is read back from
-    /// `claude auth status`, so a logout that failed is reported, not assumed.
-    package func logoutAccount() async throws {
-        guard await runAuthCommand(["auth", "logout"]) != nil else {
-            throw ClientError.protocolFailure("Claude Code could not sign out.")
+    private func logoutAccount() async throws {
+        let store = AgentUsageStore.shared(scope: runtimeScope)
+        if let status = try? await readAccountStatus(), !status.loggedIn {
+            recordAccountStatus(status, in: store)
+            return
         }
-        await refreshAgentUsage()
+        let process = try makeAuthProcess(["auth", "logout"])
+        let result = try await Self.runAuthCommand(process, action: .logout)
+        try result.check(.logout)
+        let status = try await readAccountStatus()
+        recordAccountStatus(status, in: store)
+        guard !status.loggedIn else {
+            throw AuthFailure("Claude Code still reports an active account after sign-out. Check `claude auth status --json` in Terminal.")
+        }
     }
 
-    package func makeAuthProcess(_ arguments: [String]) throws -> Process {
+    private func makeAuthProcess(_ arguments: [String]) throws -> Process {
         guard let executable = executablePath else { throw ClientError.cliNotFound }
         let command = ConversationProviderFixture.launchCommand(executable: executable, arguments: arguments)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: command.executable)
         process.arguments = command.arguments
-        var environment = PlayhouseProcessEnvironment.current
-        environment["PATH"] = Self.expandedSearchPath(environment["PATH"])
-        environment["HOME"] = environment["HOME"] ?? NSHomeDirectory()
-        ConversationProcessEnvironment.forwardPlayhouseBridgeEnvironment(&environment, dataDirectoryOverride: dataDirectoryOverride)
-        if let configDirectoryOverride { environment["CLAUDE_CONFIG_DIR"] = configDirectoryOverride }
-        process.environment = environment
+        // A long-lived daemon can outlive the task worktree it started in.
+        process.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        process.environment = Self.childEnvironment(
+            dataDirectoryOverride: dataDirectoryOverride, configDirectoryOverride: configDirectoryOverride
+        )
+        process.standardInput = FileHandle.nullDevice
         return process
     }
 
-    /// Runs a short `claude` command and returns its output, or nil if it could
-    /// not start, failed, or did not finish within `timeout`.
-    package func runAuthCommand(_ arguments: [String], timeout: TimeInterval = 20) async -> (data: Data, status: Int32)? {
-        guard let process = try? makeAuthProcess(arguments) else { return nil }
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                do { try process.run() } catch { continuation.resume(returning: nil); return }
-                let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
-                let data = output.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                timer.cancel()
-                continuation.resume(returning: process.terminationStatus == 0 ? (data, process.terminationStatus) : nil)
+    private enum AuthAction: String {
+        case status, login, logout
+
+        var operation: String {
+            switch self {
+            case .status: "read account status"
+            case .login: "sign in"
+            case .logout: "sign out"
             }
+        }
+
+        var command: String { self == .status ? "status --json" : rawValue }
+        var timeout: TimeInterval { self == .login ? 300 : 20 }
+    }
+
+    private struct AuthFailure: LocalizedError {
+        let errorDescription: String?
+
+        init(_ message: String) { errorDescription = message }
+    }
+
+    private struct AuthResult: Sendable {
+        let output: Data
+        let errorOutput: Data
+        let code: Int32
+        let exited: Bool
+
+        func check(_ action: AuthAction) throws {
+            guard !exited || code != 0 else { return }
+            // The CLI can print OAuth URLs and account details. Use process output only
+            // to classify failures, and publish fixed messages and numeric codes.
+            let detail = String(decoding: errorOutput + output, as: UTF8.self).lowercased()
+            let reason: String
+            if detail.contains("failed to open browser") || detail.contains("could not open the browser") {
+                reason = "The browser could not be opened."
+            } else if detail.contains("network") || detail.contains("econnrefused") || detail.contains("enotfound") {
+                reason = "Check your network connection."
+            } else {
+                reason = exited ? "Claude Code exited with status \(code)." : "Claude Code stopped with signal \(code)."
+            }
+            throw AuthFailure("Claude Code could not \(action.operation). \(reason) Try `claude auth \(action.command)` in Terminal.")
+        }
+    }
+
+    private nonisolated static func runAuthCommand(
+        _ process: Process, action: AuthAction
+    ) async throws -> AuthResult {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(with: Result { try collectAuthOutput(process, action: action) })
+            }
+        }
+    }
+
+    private nonisolated static func collectAuthOutput(_ process: Process, action: AuthAction) throws -> AuthResult {
+        let stdout = Pipe()
+        let stderr = Pipe()
+        let output = stdout.fileHandleForReading
+        let errors = stderr.fileHandleForReading
+        defer {
+            try? output.close()
+            try? errors.close()
+        }
+        for handle in [output, errors] {
+            guard POSIX.fcntl(handle.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else {
+                throw ClientError.processStart("Couldn't prepare output capture for `claude auth \(action.command)`.")
+            }
+        }
+        process.standardOutput = stdout
+        process.standardError = stderr
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        do { try process.run() } catch {
+            throw ClientError.processStart("Unable to \(action.operation) (system error \((error as NSError).code)). Check that `claude` runs in Terminal.")
+        }
+        var data = Data()
+        var errorData = Data()
+        let deadline = DispatchTime.now() + action.timeout
+        // Drain both pipes without awaiting EOF. A browser helper can inherit
+        // a write end and live longer than the auth command itself.
+        while true {
+            let didExit = finished.wait(timeout: min(deadline, .now() + .milliseconds(25))) == .success
+            drainAuthOutput(output, into: &data)
+            drainAuthOutput(errors, into: &errorData)
+            if didExit {
+                return AuthResult(
+                    output: data, errorOutput: errorData,
+                    code: process.terminationStatus, exited: process.terminationReason == .exit
+                )
+            }
+            if DispatchTime.now() >= deadline {
+                if process.isRunning { process.terminate() }
+                throw AuthFailure("Claude Code timed out trying to \(action.operation). Try `claude auth \(action.command)` in Terminal.")
+            }
+        }
+    }
+
+    private nonisolated static func drainAuthOutput(_ handle: FileHandle, into output: inout Data) {
+        let limit = 65_536
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        for _ in 0..<(limit / buffer.count) {
+            let read = buffer.withUnsafeMutableBytes { POSIX.read(handle.fileDescriptor, $0.baseAddress, $0.count) }
+            guard read > 0 else { return }
+            output.append(contentsOf: buffer.prefix(min(read, limit - output.count)))
         }
     }
 }

@@ -19,6 +19,7 @@ package final class AgentUsageStore {
     }
 
     private var states: [String: AgentProviderUsage] = [:]
+    private var authErrors: [ConversationProvider: String] = [:]
     private var persistenceURL: URL?
     private var subscribers: [UUID: AsyncStream<AgentUsageReport>.Continuation] = [:]
 
@@ -45,8 +46,7 @@ package final class AgentUsageStore {
               let saved = try? JSONDecoder().decode([String: AgentProviderUsage].self, from: data) else { return }
         for (provider, state) in saved where states[provider] == nil { states[provider] = state }
         // A window that subscribed before this load sees the saved state too.
-        let current = report()
-        for subscriber in subscribers.values { subscriber.yield(current) }
+        publish()
     }
 
     package func state(_ provider: ConversationProvider) -> AgentProviderUsage {
@@ -60,6 +60,10 @@ package final class AgentUsageStore {
         guard state != before else { return }
         states[provider.rawValue] = state
         persist()
+        publish()
+    }
+
+    private func publish() {
         guard !subscribers.isEmpty else { return }
         let current = report()
         for subscriber in subscribers.values { subscriber.yield(current) }
@@ -76,6 +80,13 @@ package final class AgentUsageStore {
 
     package func setLoginInProgress(_ provider: ConversationProvider, _ inProgress: Bool) {
         update(provider) { $0.loginInProgress = inProgress }
+    }
+
+    /// Operation errors describe the current daemon session only.
+    package func setAuthError(_ provider: ConversationProvider, _ message: String?) {
+        guard authErrors[provider] != message else { return }
+        authErrors[provider] = message
+        publish()
     }
 
     /// Records the login state. A different account, or none, drops the old
@@ -180,6 +191,7 @@ package final class AgentUsageStore {
         let providers = ConversationProvider.allCases.map { provider -> AgentProviderUsage in
             var state = self.state(provider)
             state.snapshot = state.snapshot?.effective(now: seconds)
+            state.authError = authErrors[provider]
             return state
         }
         return AgentUsageReport(providers: providers, generatedAt: seconds)
@@ -226,7 +238,9 @@ package enum AgentUsageService {
         let store = AgentUsageStore.shared(scope: clients.codex.runtimeScope)
         switch provider {
         case .codex: try await clients.codex.logoutAccount()
-        case .claude: try await clients.claude.logoutAccount()
+        case .claude:
+            try await clients.claude.switchAccount()
+            return nil
         case .opencode: try await clients.opencode.logoutAccount()
         }
         store.clearUsage(provider)

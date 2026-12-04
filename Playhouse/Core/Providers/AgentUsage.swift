@@ -101,6 +101,7 @@ package struct AgentProviderUsage: Codable, Equatable {
     package var snapshot: AgentUsageSnapshot?
     /// A login the user started has not finished yet.
     package var loginInProgress = false
+    package var authError: String?
 
     package init(provider: String, installed: Bool = true, loggedIn: Bool? = nil, account: String? = nil, plan: String? = nil, snapshot: AgentUsageSnapshot? = nil, loginInProgress: Bool = false) {
         self.provider = provider
