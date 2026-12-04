@@ -167,6 +167,22 @@ package struct ConversationWorkspaceContext {
     /// sandbox, checks every tool call in a hook that runs before the user's own allow rules.
     /// MCP tools stay available on both providers, as Codex's sandbox does not cover them.
     package var isReadOnly = false
+    /// Set for a one-shot helper turn, such as naming a task, whose whole context is this
+    /// system prompt and its message: the provider's own system prompt, rule files, skills,
+    /// MCP servers, plugins, hooks and tools are left out, as far as each provider allows
+    /// (see `CodexAppServerClient.bareHelperThreadConfig`). See `bareHelper(systemPrompt:)`.
+    package private(set) var bareSystemPrompt: String?
+
+    /// This workspace for a bare helper turn: what a turn's launch adds is dropped, and the
+    /// providers launch with `systemPrompt` as everything besides the message.
+    package func bareHelper(systemPrompt: String) -> ConversationWorkspaceContext {
+        var bare = self
+        bare.skillBridge = nil
+        bare.ruleBridge = nil
+        bare.mcpBridge = nil
+        bare.bareSystemPrompt = systemPrompt
+        return bare
+    }
 
     /// One Codex thread config joining what skills and MCP servers each need.
     package var codexThreadConfig: [String: Any]? {

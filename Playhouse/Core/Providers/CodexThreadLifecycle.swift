@@ -66,6 +66,28 @@ extension CodexAppServerClient {
         return try await readMessages(threadID: threadID)
     }
 
+    /// What a bare helper thread turns off besides Codex's base instructions, which its
+    /// system prompt replaces: AGENTS.md project docs, the skills list, the permission,
+    /// environment and collaboration-mode instructions, and the tools and features
+    /// that bring their own instructions. Codex keeps its multi-agent instructions and tools
+    /// and the user's own `~/.codex/AGENTS.md` whatever a thread's config says, and still starts
+    /// the MCP servers its own config.toml names, though their tools stay out of the context.
+    package nonisolated static var bareHelperThreadConfig: [String: Any] {
+        [
+            "project_doc_max_bytes": 0,
+            "include_permissions_instructions": false,
+            "include_apps_instructions": false,
+            "include_environment_context": false,
+            "include_collaboration_mode_instructions": false,
+            "web_search": "disabled",
+            "skills": ["include_instructions": false],
+            "features": Dictionary(uniqueKeysWithValues: [
+                "multi_agent", "apps", "plugins", "shell_tool", "unified_exec", "image_generation", "goals",
+                "hooks", "skill_search", "tool_suggest", "sleep_tool", "browser_use", "computer_use", "memories"
+            ].map { ($0, false) })
+        ]
+    }
+
     package func startThread(
         workspace: ConversationWorkspaceContext,
         modelID: String = CodexAppServerClient.modelID,
@@ -87,11 +109,18 @@ extension CodexAppServerClient {
                 "selectedCapabilityRoots": [],
                 "runtimeWorkspaceRoots": workspace.roots.map(\.path)
             ]
-        if let developerInstructions {
+        // A bare thread's system prompt is its whole context, as on Claude Code.
+        if let developerInstructions, workspace.bareSystemPrompt == nil {
             params["developerInstructions"] = developerInstructions
         }
-        try await applySkillBridge(workspace)
-        if let config = workspace.codexThreadConfig { params["config"] = config }
+        if let bareSystemPrompt = workspace.bareSystemPrompt {
+            params["baseInstructions"] = bareSystemPrompt
+            params["sandbox"] = "read-only"
+            params["config"] = Self.bareHelperThreadConfig
+        } else {
+            try await applySkillBridge(workspace)
+            if let config = workspace.codexThreadConfig { params["config"] = config }
+        }
         let response = try await request(method: "thread/start", params: params)
 
         guard let thread = response["thread"] as? [String: Any],
