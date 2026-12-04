@@ -33,8 +33,11 @@ package enum TaskThreadDeveloperInstructions {
         pluginName: String? = nil,
         pluginPresentation: String? = nil,
         pluginsDirectory: String? = nil,
-        isOptimizedContext: Bool = false
+        isOptimizedContext: Bool = false,
+        provider: ConversationProvider? = nil
     ) -> String {
+        // Plugin editors get no suggestions; tasks and the chat get the rule their provider needs.
+        let suggestionRule = isPluginEditor ? nil : PromptSuggestions.instructionRule(for: provider)
         let executable = cliExecutableURL().path
         let quotedExecutable = "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let id = taskID.uuidString
@@ -75,7 +78,7 @@ package enum TaskThreadDeveloperInstructions {
               Write your final reply to the user after close-turn returns. That reply is the last thing in the turn: never end a turn on a tool call.
               Playhouse shows the page title to the user as a separator in the transcript, so never write the page name, "Page: ...", or any other page bookkeeping into your visible answer.
             - If you skip close-turn, Playhouse sends you one automatic reminder, which the user can see. Answer it by running close-turn for your previous reply, without repeating that reply.
-            - \(noVisibleOutputNoticeRule)
+            - \(noVisibleOutputNoticeRule)\(suggestionRule.map { "\n- " + $0 } ?? "")
             """
         }
         let progress = CLICommandCatalog.invocation("task progress publish", executable: quotedExecutable)
@@ -111,7 +114,7 @@ package enum TaskThreadDeveloperInstructions {
         Use completed only when all requested work is finished and no user decision or response is needed; Playhouse moves the task to Review. Use waiting-response when you need the user to answer, choose between options, provide missing information, or take another action before you can continue. Use blocked, with --reason "<what blocks the work>", when you cannot continue and no answer from the user would unblock it by itself (for example a required service is down or a credential is missing); Playhouse moves the task to Blocked and shows the reason. There is no outcome for unfinished work: do not report one, keep working instead. The outcome call must be your final CLI action for the turn, made only after every command you still need has finished. A process you deliberately leave running (a dev server, say) does not hold the task open once you report an outcome.
         Write your user-visible final reply after the outcome call returns. That reply is the last thing in the turn: never end a turn on a tool call.
         If a turn ends without a stopping outcome while a command it started is still running, Playhouse treats that command as required work: it keeps the task In Progress, waits for the command outside the model, and sends you its exit status and output in one private turn. If a turn ends without an outcome and nothing is running, Playhouse sends one private recovery prompt: continue the remaining work in that turn or report a stopping outcome. If that turn also ends without one, Playhouse marks the task Blocked.
-        \(noVisibleOutputNoticeRule)
+        \(noVisibleOutputNoticeRule)\(suggestionRule.map { "\n" + $0 } ?? "")
         """
     }
 
@@ -214,6 +217,7 @@ package enum SystemPromptKind: String, CaseIterable, Sendable {
     case greenFix = "green"
     case mergeConflicts = "merge-conflicts"
     case taskTitle = "task-title"
+    case promptSuggestion = "prompt-suggestion"
 
     package var title: String {
         switch self {
@@ -221,6 +225,7 @@ package enum SystemPromptKind: String, CaseIterable, Sendable {
         case .greenFix: "Green / autopilot fix"
         case .mergeConflicts: "Merge conflict resolution"
         case .taskTitle: "Task title"
+        case .promptSuggestion: "Next prompt suggestion"
         }
     }
 
@@ -235,6 +240,8 @@ package enum SystemPromptKind: String, CaseIterable, Sendable {
             "How the agent resolves merge conflicts: in Green and Merge modes, and when Playhouse syncs a task's branch with its pull request. Playhouse adds the Git steps around it."
         case .taskTitle:
             "Used to name a new task. Playhouse adds the task's request after it."
+        case .promptSuggestion:
+            "The whole system prompt of the small call that suggests a next prompt when the agent didn't suggest one itself. Its only input is the agent's last message."
         }
     }
 
@@ -252,6 +259,8 @@ package enum SystemPromptKind: String, CaseIterable, Sendable {
             "Resolve every Git merge conflict. Preserve the intended changes from both sides and inspect the resulting files."
         case .taskTitle:
             "Write a concise task title of at most 8 words for this request. Return only the title:"
+        case .promptSuggestion:
+            "You predict what a user will most likely send next to their AI coding agent, given the agent's last message. Write it in the user's voice as one short message of at most 12 words, such as a follow-up request or an answer to the agent's question. Reply with only that message, or NONE when no follow-up makes sense."
         }
     }
 }

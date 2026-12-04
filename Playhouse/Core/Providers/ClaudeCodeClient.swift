@@ -702,6 +702,7 @@ package final class ClaudeCodeClient: ConversationProviderClient {
 
     /// Before an idle daemon exits: a run left after its turn ended has nothing more to do.
     package static func stopRunsBeforeExit() async {
+        for runner in Array(ClaudeSessionRunner.lingeringRunners.values) { runner.endPromptSuggestionLinger() }
         for client in allSharedPrimaryClients {
             for runner in client.runners.values where !runner.isTurnActive { runner.shutdown() }
         }
@@ -861,6 +862,20 @@ package final class ClaudeCodeClient: ConversationProviderClient {
 
     package func makeAuxiliaryClient() -> ConversationProviderClient {
         ClaudeCodeClient(executableOverride: executableOverrideSetting, configDirectoryOverride: configDirectoryOverride, persistsSessions: false)
+    }
+
+    /// One turn launched with the minimal profile (`ConversationWorkspaceContext.minimalSystemPrompt`)
+    /// in an empty folder, so no CLAUDE.md is found either.
+    /// Runs on a helper client of its own, so the call never shares this client's conversations.
+    package func runMinimalPrompt(systemPrompt: String, input: String, modelID: String) async throws -> String {
+        let helper = ClaudeCodeClient(executableOverride: executableOverrideSetting, configDirectoryOverride: configDirectoryOverride, persistsSessions: false)
+        defer { helper.shutdown() }
+        var workspace = try ConversationWorkspaceContext(roots: [], rootlessDirectory: PromptSuggestions.emptyWorkingDirectory())
+        workspace.minimalSystemPrompt = systemPrompt
+        let threadID = try await helper.startThread(workspace: workspace, modelID: modelID, developerInstructions: nil)
+        var answer = ""
+        try await helper.sendMessage(input, mode: .code, modelID: modelID, threadID: threadID, workspace: workspace, onFinalMessage: { answer = $0 })
+        return answer
     }
 
     // MARK: - Per-conversation turn results

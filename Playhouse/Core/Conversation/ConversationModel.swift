@@ -373,12 +373,27 @@ package protocol ConversationProviderClient: AnyObject {
     func shutdown()
     /// A separate client for one-shot helper turns such as title generation.
     func makeAuxiliaryClient() -> ConversationProviderClient
+    /// Answers `input` with `systemPrompt` as the provider's whole system prompt, and nothing
+    /// else loaded: no built-in prompt, skills, rules, MCP servers, project instructions or
+    /// tools. Each provider runs it where its helper work belongs (Claude Code in a process of
+    /// its own, Codex on an ephemeral thread of its shared app-server) and leaves nothing running.
+    func runMinimalPrompt(systemPrompt: String, input: String, modelID: String) async throws -> String
     /// Whether an error means this provider can't run here at all (not
     /// installed, can't start, or not signed in), rather than a failed turn.
     func isProviderUnavailable(_ error: Error) -> Bool
 }
 
+/// A provider that can't run a minimal prompt (`ConversationProviderClient.runMinimalPrompt`).
+package struct MinimalPromptUnsupported: LocalizedError {
+    package let provider: ConversationProvider
+    package var errorDescription: String? { "\(provider.displayName) can't run a minimal prompt." }
+}
+
 extension ConversationProviderClient {
+    package func runMinimalPrompt(systemPrompt: String, input: String, modelID: String) async throws -> String {
+        throw MinimalPromptUnsupported(provider: provider)
+    }
+
     // A provider that keeps its turn open through its own background work has none between turns.
     package func takeBackgroundWork(threadID: String, known: [ProviderBackgroundJob]) async -> ProviderBackgroundWork { ProviderBackgroundWork() }
     package func waitForBackgroundJobs(threadID: String, timeout: TimeInterval, shouldStop: @escaping () -> Bool) async -> ProviderBackgroundWaitEnd { .finished }

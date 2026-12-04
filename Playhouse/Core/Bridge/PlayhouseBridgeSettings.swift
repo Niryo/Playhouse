@@ -14,6 +14,7 @@ extension PlayhouseBridgeRuntime {
                 "tokenUsageColorMax": .integer(manager.tokenUsageColorMax),
                 "cpuUsageColorMax": .integer(manager.cpuUsageColorMax),
                 "statusSounds": .boolean(manager.statusSoundsEnabled),
+                "promptSuggestions": .boolean(manager.promptSuggestionsEnabled),
                 "autoCompaction": Self.autoCompactionValue(manager.contextCompaction)
             ])
         case "settings.set-auto-compaction":
@@ -48,6 +49,12 @@ extension PlayhouseBridgeRuntime {
             }
             manager.setStatusSoundsEnabled(enabled)
             return .object(["statusSounds": .boolean(manager.statusSoundsEnabled)])
+        case "settings.set-prompt-suggestions":
+            guard let enabled = request.arguments["enabled"]?.bool else {
+                throw BridgeCommandError(code: "invalid_argument", message: "Give enabled as true or false.")
+            }
+            manager.setPromptSuggestionsEnabled(enabled)
+            return .object(["promptSuggestions": .boolean(manager.promptSuggestionsEnabled)])
         case "settings.set-default-provider":
             try manager.setDefaultConversationProvider(request.requiredString("provider"))
             return .object(["defaultProvider": .string(manager.defaultConversationProvider.rawValue)])

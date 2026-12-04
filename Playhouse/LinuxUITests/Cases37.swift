@@ -212,8 +212,230 @@ extension LinuxUIFixture {
     }
 }
 
+// MARK: - Suggested next prompts
+
+extension LinuxUIFixture {
+    static let nativePromptSuggestion = "Run the fixture tests next"
+    static let inlinePromptSuggestion = "Add a regression test for this"
+    static let generatedPromptSuggestion = "Show me the generated diff"
+    static let promptSuggestionDraft37 = "My own follow-up"
+    static let promptSuggestionComment37 = "Unsent note"
+
+    /// Creates a task on `provider`, opens it, and sends `message` from the composer.
+    func openTaskAndSend37(title: String, provider: String, message: String, environment: [String: String]) throws -> String {
+        let taskID = try createTask(title)
+        _ = try cli(["conversation", "provider", taskID, "set", provider, "--keep-default"], extraEnvironment: environment)
+        try openTask(named: title)
+        try sendFromComposer(message)
+        return taskID
+    }
+
+    func storedPromptSuggestion37(_ taskID: String) -> [String: Any]? {
+        (try? runCLI(["conversation", "suggestion", taskID]))?["result"] as? [String: Any]
+    }
+
+    /// The chip once it shows `text`, after the turn that suggested it ended.
+    @discardableResult
+    func waitForPromptSuggestionChip37(_ text: String, timeout: Duration = .seconds(40)) throws -> AccessibleElement {
+        try waitFor("prompt-suggestion-chip", timeout: timeout) { $0.label.contains(text) || $0.name.contains(text) }
+    }
+
+    func historyTexts37(_ taskID: String) throws -> [String] {
+        ((try cli(["conversation", "history", taskID]))["messages"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+    }
+
+    // case-contract: test_prompt_suggestion_claude_native | A Claude task's turn launches Claude Code with --prompt-suggestions, and the prompt_suggestion Claude Code reports a moment after the turn's result becomes the task's suggested next prompt, with source native and the finished turn's ID, without any fallback call. `conversation suggestion --send` sends exactly that text as the next user message through the normal send path, and the next turn's own suggestion replaces it under the new turn's ID. A draft and an unsent comment saved before `--send` stay the task's saved prompt and pending comment and are not sent with the suggestion, and a typed `conversation send` replaces the suggestion it answered with its own turn's. In the visible UI the suggestion shows as a chip above the composer once the turn ends and stays while the user types and leaves an unsent comment; clicking it sends only the suggestion as the user's message and leaves the typed text in the composer and the comment unsent, the chip is gone while that turn runs, and sending the typed text afterwards sends the comment with it and clears the next chip too.
+    func test_prompt_suggestion_claude_native() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-suggestions")
+        let executable = URL(fileURLWithPath: environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] ?? "")
+        try launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend37(title: "Claude suggestion", provider: "claude", message: "Tell me a very short dog story.", environment: environment)
+        try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "native", "The chip shows Claude's own suggestion.")
+        try attach("Claude's suggested next prompt above the composer")
+        try attach("Suggested next prompt chip", elementID: "prompt-suggestion-chip")
+
+        // The chip stays while the user types, and clicking it sends only the suggestion.
+        try replaceText(in: waitFor("message-composer"), with: Self.promptSuggestionDraft37)
+        Thread.sleep(forTimeInterval: 1)
+        try waitForPromptSuggestionChip37(Self.nativePromptSuggestion, timeout: .seconds(5))
+        try attach("The chip stays above the user's typed text")
+
+        // An unsent comment on the answer waits for the typed send too.
+        _ = try waitFor("assistant-message-*", timeout: .seconds(10))
+        let answer = try queryAll("assistant-message-*").last
+        try click(try unwrap(answer, "The agent's answer shows."))
+        try keys("ctrl+a")
+        try addCommentFromSelection(Self.promptSuggestionComment37)
+        try waitUntil(timeout: .seconds(10), "The comment is saved as unsent.") {
+            (try? self.taskRecord(id: taskID)?["pendingCommentCount"] as? Int) == 1
+        }
+        try assert(try query("prompt-suggestion-chip") != nil, "The chip stays while a comment is unsent.")
+        try attach("The chip stays with typed text and an unsent comment")
+        // The comment's row in the composer moved the chip up; click it where it is now.
+        let movedChip = try waitForPromptSuggestionChip37(Self.nativePromptSuggestion, timeout: .seconds(5))
+
+        let promptsBefore = fixtureHistoryTurns(executable).count
+        // The fixture holds the sent turn as it starts, so the chip is checked while that turn runs.
+        FileManager.default.createFile(atPath: executable.path + ".launch-pause", contents: Data())
+        defer { try? FileManager.default.removeItem(atPath: executable.path + ".launch-pause") }
+        try click(movedChip)
+        try waitUntil(timeout: .seconds(15), "The sent turn starts.") { FileManager.default.fileExists(atPath: executable.path + ".launch-ready") }
+        try waitForAbsence("prompt-suggestion-chip", timeout: .seconds(5))
+        Thread.sleep(forTimeInterval: 1)
+        try assert(try query("prompt-suggestion-chip") == nil, "No chip shows while the sent turn runs.")
+        try assert(try waitFor("message-composer").label == Self.promptSuggestionDraft37, "The typed text stays in the composer.")
+        try attach("The suggestion's turn runs with the typed text still in the composer")
+        try? FileManager.default.removeItem(atPath: executable.path + ".launch-pause")
+        FileManager.default.createFile(atPath: executable.path + ".launch-release", contents: Data())
+        try waitUntil(timeout: .seconds(30), "Clicking the chip sends the suggestion to Claude.") {
+            fixtureHistoryTurns(executable).dropFirst(promptsBefore).contains { ($0["userText"] as? String ?? "").hasSuffix(Self.nativePromptSuggestion) }
+        }
+        try assert(!fixtureHistoryTurns(executable).dropFirst(promptsBefore).contains { ($0["userText"] as? String ?? "").contains(Self.promptSuggestionDraft37) },
+                   "The typed text is not sent with the suggestion.")
+        try assert(!fixtureHistoryTurns(executable).dropFirst(promptsBefore).contains {
+            let text = $0["userText"] as? String ?? ""
+            return text.contains(Self.promptSuggestionComment37) || text.contains("playhouse-comment-context")
+        }, "The unsent comment is not sent with the suggestion.")
+        try assert(try taskRecord(id: taskID)?["pendingCommentCount"] as? Int == 1, "The comment stays unsent after the suggestion goes.")
+        try waitUntil(timeout: .seconds(30), "The suggestion is the user's next message in the transcript.") {
+            try historyTexts37(taskID).contains(Self.nativePromptSuggestion)
+        }
+        _ = try waitFor("user-message-*", containing: Self.nativePromptSuggestion, timeout: .seconds(15))
+        try attach("The suggestion sent as the user's message")
+
+        // The suggestion's turn suggests again; sending the typed text clears that chip too.
+        try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
+        try assert(try waitFor("message-composer").label == Self.promptSuggestionDraft37, "The typed text is still in the composer.")
+        for marker in [".launch-ready", ".launch-release"] { try? FileManager.default.removeItem(atPath: executable.path + marker) }
+        FileManager.default.createFile(atPath: executable.path + ".launch-pause", contents: Data())
+        try click(waitFor("send-message-button"))
+        try waitUntil(timeout: .seconds(15), "The typed turn starts.") { FileManager.default.fileExists(atPath: executable.path + ".launch-ready") }
+        try waitForAbsence("prompt-suggestion-chip", timeout: .seconds(5))
+        try assert(try waitFor("message-composer").label.isEmpty, "The typed text is sent from the composer.")
+        try attach("No chip while the typed message's turn runs")
+        try? FileManager.default.removeItem(atPath: executable.path + ".launch-pause")
+        FileManager.default.createFile(atPath: executable.path + ".launch-release", contents: Data())
+        try waitUntil(timeout: .seconds(30), "The typed send carries the comment the suggestion left unsent.") {
+            fixtureHistoryTurns(executable).contains {
+                let text = $0["userText"] as? String ?? ""
+                return text.contains(Self.promptSuggestionDraft37) && text.contains(Self.promptSuggestionComment37)
+            }
+        }
+        try waitUntil(timeout: .seconds(10), "The typed send sends the comment.") {
+            (try? self.taskRecord(id: taskID)?["pendingCommentCount"] as? Int) == 0
+        }
+    }
+
+    // case-contract: test_prompt_suggestion_codex_inline | A Codex task's instructions ask the agent to end its final answer with a <next-prompt> tag; the tag is removed from the answer the transcript stores and shows and is held back from the streamed text, and its text becomes the task's suggestion with source inline, without any fallback call. In the visible UI the answer shows without the tag and the suggestion shows as a chip above the empty composer.
+    func test_prompt_suggestion_codex_inline() throws {
+        let executable = try installCodexFixtureExecutable(named: "codex-fixture-ui-inline-suggestion-unique-turns-success")
+        let environment = ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": executable.path]
+        try launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend37(title: "Codex suggestion", provider: "codex", message: "Summarize the workspace.", environment: environment)
+        try waitForPromptSuggestionChip37(Self.inlinePromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "inline", "The suggestion came from the answer's tag.")
+        _ = try waitFor("assistant-message-*", timeout: .seconds(15))
+        for hidden in ["<next-prompt>", "</next-prompt>", Self.inlinePromptSuggestion] {
+            try assert(try historyTexts37(taskID).allSatisfy { !$0.contains(hidden) }, "The stored answer leaves out the suggestion line (\(hidden)).")
+            try assert(try queryAll("assistant-message-*", containing: hidden).isEmpty, "The shown answer leaves out the suggestion line (\(hidden)).")
+        }
+        try attach("Codex answer without its tag and the inline suggestion chip")
+        try attach("Codex inline suggestion chip", elementID: "prompt-suggestion-chip")
+    }
+
+    // case-contract: test_prompt_suggestion_generated_fallback_minimal_context | When a turn ends without its provider's own suggestion (a Codex answer with no tag, a Claude turn with no prompt_suggestion), Playhouse asks the provider's cheapest model once, and its answer becomes the suggestion with source generated. The call sends only the prompt-suggestion system prompt (a changed prompt-suggestion prompt is what it sends) and the agent's last message: on Codex an ephemeral, read-only thread in an empty folder whose base instructions are that prompt, on Codex's small model with no developer instructions, low effort, and project docs, skill and app instructions, MCP servers, web search and the multi-agent, app and plugin features turned off; on Claude Code a run on Haiku whose --system-prompt replaces Claude Code's own, with no tools, slash commands, setting sources or MCP servers, no appended instructions, settings or added folders, in an empty folder. The suggestion persists across a daemon restart. In the visible UI the generated suggestion shows as a chip above the composer.
+    func test_prompt_suggestion_generated_fallback_minimal_context() throws {
+        let executable = try installCodexFixtureExecutable(named: "codex-fixture-ui-generated-suggestion-unique-turns-success")
+        let environment = ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": executable.path]
+        FileManager.default.createFile(atPath: executable.path + ".no-inline", contents: Data())
+        try launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend37(title: "Generated suggestion", provider: "codex", message: "Summarize the workspace.", environment: environment)
+        try waitForPromptSuggestionChip37(Self.generatedPromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "generated", "Playhouse generated the suggestion.")
+        let calls = ((try? String(contentsOfFile: executable.path + ".minimal-calls", encoding: .utf8)) ?? "")
+            .split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        try assert(calls.count == 1, "One minimal call generated the suggestion: \(calls)")
+        let start = calls.first?["threadStart"] as? [String: Any] ?? [:]
+        try assert(start["baseInstructions"] is String, "Playhouse's prompt replaces Codex's own.")
+        try assert(start["developerInstructions"] == nil || start["developerInstructions"] is NSNull, "No task instructions reach the call.")
+        try attach("Playhouse-generated suggestion above the composer")
+        try attach("Generated suggestion chip", elementID: "prompt-suggestion-chip")
+    }
+
+    /// Scrolls Settings' General form until `id` lies inside its visible part.
+    private func settingsControl37(_ id: String) throws -> AccessibleElement {
+        let form = try waitFor("workspace-settings-general-form", timeout: .seconds(10))
+        func inside(_ element: AccessibleElement) -> Bool { element.top >= form.top && element.bottom <= form.bottom }
+        var target = try waitFor(id, timeout: .seconds(10))
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(form.midX), String(form.midY)])
+        for _ in 0..<40 {
+            guard !inside(target) else { break }
+            _ = try command("/usr/bin/xdotool", ["click", target.top < form.top ? "4" : "5"])
+            Thread.sleep(forTimeInterval: 0.15)
+            target = try waitFor(id)
+        }
+        try assert(inside(target), "\(id) should scroll into the Settings form's visible part: \(target.bounds) in \(form.bounds)")
+        return target
+    }
+
+    // case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn).
+    func test_prompt_suggestion_disabled_dismiss_and_failures() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-suggestions-off")
+        try launchApp(defaultParent: fixture.parent.path)
+        func storedSetting() -> Bool? { (try? cli(["settings", "get"]))?["promptSuggestions"] as? Bool }
+        try assert(storedSetting() == true, "Suggestions are on by default.")
+        let taskID = try openTaskAndSend37(title: "Dismissed suggestion", provider: "claude", message: "Tell me a very short dog story.", environment: environment)
+        try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
+        _ = try waitFor("prompt-suggestion-send-icon")
+        try assert(!exists("prompt-suggestion-dismiss"), "The chip has no dismiss button: clicking it sends.")
+        try attach("Suggestion chip with its send arrow", elementID: "prompt-suggestion-chip")
+        _ = try cli(["conversation", "suggestion", taskID, "--dismiss"])
+        try waitForAbsence("prompt-suggestion-chip", timeout: .seconds(10))
+        try waitUntil(timeout: .seconds(10), "Dismissing clears the stored suggestion.") { storedPromptSuggestion37(taskID) == nil }
+        try assertCLIError(try runCLI(["conversation", "suggestion", taskID, "--send"], expectedStatus: 1), code: "no_suggestion")
+
+        try click(waitFor("open-workspace-settings"))
+        let toggle = try settingsControl37("prompt-suggestions-toggle")
+        try assert(toggle.checked == true, "The toggle shows suggestions on.")
+        let bounds = toggle.bounds
+        try command("/usr/bin/xdotool", ["mousemove", "--sync", String(bounds[0] + bounds[2] / 4), String(bounds[1] + bounds[3] / 2), "click", "1"])
+        try waitUntil(timeout: .seconds(10), "The toggle turns suggestions off in the settings the CLI reads.") { storedSetting() == false }
+        try attach("Workspace Settings with suggested next prompts turned off")
+        try attach("Suggested next prompt toggle turned off", elementID: "prompt-suggestions-toggle")
+        try click(waitFor("close-workspace-settings"))
+
+        try sendFromComposer("Another short story.")
+        try waitUntil(timeout: .seconds(60), "The turn ends.") {
+            try historyTexts37(taskID).contains("Another short story.")
+                && ["Review", "Waiting Response"].contains(try taskRecord(id: taskID)?["status"] as? String ?? "")
+        }
+        Thread.sleep(forTimeInterval: 3)
+        try assert(try query("prompt-suggestion-chip") == nil, "No chip shows while suggestions are off.")
+        try assert(storedPromptSuggestion37(taskID) == nil, "Nothing is stored while suggestions are off.")
+        try attach("No suggestion chip while suggestions are off")
+
+        // Back on through the same toggle: the next turn's suggestion shows again.
+        try click(waitFor("open-workspace-settings"))
+        let reopened = try settingsControl37("prompt-suggestions-toggle")
+        try assert(reopened.checked == false, "The toggle reopens showing suggestions off.")
+        let onBounds = reopened.bounds
+        try command("/usr/bin/xdotool", ["mousemove", "--sync", String(onBounds[0] + onBounds[2] * 3 / 4), String(onBounds[1] + onBounds[3] / 2), "click", "1"])
+        try waitUntil(timeout: .seconds(10), "The toggle turns suggestions back on in the settings the CLI reads.") { storedSetting() == true }
+        try attach("Suggested next prompt toggle turned back on", elementID: "prompt-suggestions-toggle")
+        try click(waitFor("close-workspace-settings"))
+        try sendFromComposer("One more story.")
+        try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
+        try attach("The chip returns after turning suggestions back on", elementID: "prompt-suggestion-chip")
+    }
+}
+
 extension LinuxUIFixture {
     static let cases37: [String: LinuxUICase] = [
+        "test_prompt_suggestion_claude_native": { try $0.test_prompt_suggestion_claude_native() },
+        "test_prompt_suggestion_codex_inline": { try $0.test_prompt_suggestion_codex_inline() },
+        "test_prompt_suggestion_generated_fallback_minimal_context": { try $0.test_prompt_suggestion_generated_fallback_minimal_context() },
+        "test_prompt_suggestion_disabled_dismiss_and_failures": { try $0.test_prompt_suggestion_disabled_dismiss_and_failures() },
         "test_claude_usage_limit_auto_continues": { try $0.test_claude_usage_limit_auto_continues() },
         "test_codex_usage_limit_auto_continues": { try $0.test_codex_usage_limit_auto_continues() },
         "test_opencode_usage_limit_auto_continues": { try $0.test_opencode_usage_limit_auto_continues() },

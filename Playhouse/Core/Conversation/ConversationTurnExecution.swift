@@ -285,7 +285,9 @@ extension ConversationManager {
             let roots = Self.launchRoots(task)
                 .filter { !pendingSources.contains($0) }
                 .map { URL(fileURLWithPath: $0, isDirectory: true) }
-            workspace = try launchWorkspace(for: task, roots: roots, message: normalizedText, excludedRoots: pendingSources)
+            var turnWorkspace = try launchWorkspace(for: task, roots: roots, message: normalizedText, excludedRoots: pendingSources)
+            turnWorkspace.requestsPromptSuggestions = PromptSuggestions.requestsNative(provider: provider, task: task)
+            workspace = turnWorkspace
             try ConversationTurnLaunch.checkStop(taskID)
             if touchesComposer, !normalizedText.isEmpty {
                 _ = try await tasks.savePrompt(taskID, prompt: typedText, status: .inProgress, submitted: true)
@@ -389,7 +391,8 @@ extension ConversationManager {
                     pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
                     pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
                     pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
-                    isOptimizedContext: task.conversationContextMode == .optimized
+                    isOptimizedContext: task.conversationContextMode == .optimized,
+                    provider: provider
                 )
             }
             var threadID: String
@@ -564,7 +567,8 @@ extension ConversationManager {
                         pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
                         pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
                         pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
-                        isOptimizedContext: task.conversationContextMode == .optimized
+                        isOptimizedContext: task.conversationContextMode == .optimized,
+                        provider: provider
                     )
                     if provider == .claude {
                         compactedBeforeTurn = await runAutomaticCompaction(
@@ -658,7 +662,8 @@ extension ConversationManager {
                 pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
                 pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
                 pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
-                isOptimizedContext: task.conversationContextMode == .optimized
+                isOptimizedContext: task.conversationContextMode == .optimized,
+                provider: provider
             )
             try await client.sendMessage(
                 sendsClaudeGoalCommand ? normalizedText : ConversationHandoff.prompt(normalizedText, context: turnContext),

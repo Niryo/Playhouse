@@ -321,10 +321,17 @@ extension ConversationManager {
         let approvalNotice = "\(provider.displayName) requested an approval. Playhouse denied it because approval prompts are disabled."
         // `recordedID` names the progress item a final answer settles, when the provider had
         // to record the answer before its turn could end; the final takes that item's place.
+        // The answer's trailing next-prompt tag (`PromptSuggestions`) is never shown, and the
+        // latest answer's tag is the turn's inline suggestion.
+        let suggestionDeltas = PromptSuggestions.DeltaFilter()
         let recordFinal: (String, String?) -> Void = { answer, recordedID in
-            let split = LeakedTurnOutcome.split(answer)
+            suggestionDeltas.reset()
+            let inline = PromptSuggestions.extractInline(from: answer)
+            PromptSuggestions.noteInline(taskID: taskID, suggestion: inline.suggestion)
+            let split = LeakedTurnOutcome.split(inline.visible)
             if split.taskID == taskID { recording.leakedOutcome = split.outcome }
             let message = split.text
+            PromptSuggestions.noteAnswer(taskID: taskID, turnID: localTurnID, text: message)
             // An answer that was only the echo still replaces the streamed text.
             if !message.isEmpty {
                 recording.finalMessageCount += 1
@@ -339,7 +346,9 @@ extension ConversationManager {
         }
         return ConversationTurnCallbacks(
             onDelta: { delta in
-                onUpdate(ConversationUpdate(type: "text_delta", text: delta))
+                let visible = suggestionDeltas.filter(delta)
+                guard !visible.isEmpty else { return }
+                onUpdate(ConversationUpdate(type: "text_delta", text: visible))
             },
             onFinalMessage: { answer in recordFinal(answer, nil) },
             onActivity: { activity in
@@ -450,11 +459,12 @@ extension ConversationManager {
                 onUpdate(ConversationUpdate(type: "steered_message", message: message, imageDataURLs: images))
             },
             onProgressMessage: { message in
+                suggestionDeltas.reset()
                 var message = message
                 // Progress is recorded without a leaked outcome block, as an answer is, whichever
                 // of the live and backfill paths records it first.
                 if message.role == .assistant {
-                    let split = LeakedTurnOutcome.split(message.text)
+                    let split = LeakedTurnOutcome.split(PromptSuggestions.visibleText(message.text))
                     if split.taskID == taskID { recording.leakedOutcome = split.outcome }
                     message.text = split.text
                     // Progress that was only the echo leaves nothing to show.
@@ -551,7 +561,7 @@ extension ConversationManager {
                 var turn = transcript.turns[index]
                 for var message in history.messages {
                     // An answer is recorded without a leaked outcome block, as the live path records it.
-                    if message.role == .assistant { message.text = LeakedTurnOutcome.split(message.text).text }
+                    if message.role == .assistant { message.text = LeakedTurnOutcome.split(PromptSuggestions.visibleText(message.text)).text }
                     let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty, !turn.messages.contains(where: {
                         $0.id == message.id || ($0.role == message.role && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == text)

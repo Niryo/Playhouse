@@ -41,6 +41,16 @@ extension PlayhouseBridgeRuntime {
                 historyMessageLimit: try request.optionalHistoryLimit()
             )
             return try Self.value(history)
+        case "conversation.suggestion.send":
+            let conversations = ConversationManager(
+                tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages
+            )
+            let history = try await conversations.sendPromptSuggestion(taskID: request.requiredUUID("taskID")) { update in
+                if let payload = try? Self.value(update) {
+                    eventHandler(BridgeEvent(requestID: request.id, type: update.type, payload: payload))
+                }
+            }
+            return try Self.value(history)
         case "chat.bubble.send":
             let conversations = ConversationManager(
                 tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages

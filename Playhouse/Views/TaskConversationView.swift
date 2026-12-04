@@ -340,6 +340,8 @@ package struct TaskConversationView: PHView {
     /// Sends of this window still saving their prompt, before the daemon has them.
     @PHState package var sendsAwaitingDispatch = 0
     @PHState package var queuedMessages: [QueuedConversationMessage] = []
+    /// The next prompt suggested after the latest turn, shown as a chip above the composer.
+    @PHState package var promptSuggestion: PromptSuggestion?
     /// A `.dispatching` follow-up is claimed for delivery: either reserved for a
     /// steer, or sent as its own turn and kept in the store until that whole turn
     /// ends. Only the others are still waiting for the user.
@@ -981,6 +983,7 @@ package struct TaskConversationView: PHView {
             // window only through history.
             guard !isReadOnly else { return }
             refreshQueuedMessages()
+            refreshPromptSuggestion()
             // A page decision can land after the turn ended; only a revision announces it.
             // Mid-turn revisions are progress, and turn end refreshes pages anyway, so the
             // store is only reread while no turn runs.

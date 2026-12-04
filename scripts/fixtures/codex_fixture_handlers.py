@@ -232,6 +232,9 @@ def run_reattach_server(runtime):
             thread_id = params.get("threadId") or str(runtime.uuid.uuid4())
             thread = threads.setdefault(thread_id, {"items": [], "turns": []})
             thread["instructions"] = params.get("developerInstructions") or thread.get("instructions")
+            # Playhouse's minimal one-shot call (a suggested next prompt) answers at once.
+            if params.get("baseInstructions") is not None:
+                thread["minimal"] = True
             if method == "thread/resume":
                 log("reattach-resumes", {"threadId": thread_id, "excludeTurns": params.get("excludeTurns")})
             reply({"thread": {"id": thread_id, "turns": []}, "model": params.get("model", "gpt-6-luna")})
@@ -252,6 +255,12 @@ def run_reattach_server(runtime):
             reply({"turn": {"id": turn_id, "status": "inProgress"}})
             runtime.write({"jsonrpc": "2.0", "method": "turn/started", "params": {
                 "threadId": thread_id, "turn": {"id": turn_id, "status": "inProgress"}}})
+            if thread.get("minimal"):
+                runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {
+                    "id": f"item_{turn_id}_answer", "type": "agentMessage", "text": "Show me the generated diff"}}})
+                active[thread_id] = {"turn": turn_id}
+                complete(thread_id)
+                return
             if text.startswith("Write a concise task title") or "outcome nudge" in text.lower():
                 emit_message(thread_id, turn_id, f"item_{turn_id}_answer", "Reattach fixture task")
                 active[thread_id] = {"turn": turn_id, "reporting": None if text.startswith("Write") else report_outcome(thread_id)}

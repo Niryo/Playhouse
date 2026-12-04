@@ -9,6 +9,12 @@ extension ClaudeSessionRunner {
         workspace: ConversationWorkspaceContext,
         developerInstructions: String?
     ) async throws -> [String: Any] {
+        // The session's previous turn may still be waiting for its suggestion, on this runner or
+        // on the one its client let go of.
+        endPromptSuggestionLinger()
+        Self.lingeringRunners[sessionID]?.endPromptSuggestionLinger()
+        launchedWithPromptSuggestions = workspace.requestsPromptSuggestions && workspace.minimalSystemPrompt == nil
+        launchedAt = .now
         var arguments = [
             "-p",
             "--input-format", "stream-json",
@@ -26,11 +32,23 @@ extension ClaudeSessionRunner {
         } else {
             arguments += [resume ? "--resume" : "--session-id", sessionID]
         }
+        if let minimalSystemPrompt = workspace.minimalSystemPrompt {
+            // Playhouse's own one-shot call: its prompt replaces Claude Code's, with no tools,
+            // skills, commands, settings files, MCP servers or added folders.
+            arguments += [
+                "--system-prompt", minimalSystemPrompt, "--tools", "", "--disable-slash-commands",
+                "--strict-mcp-config", "--setting-sources", "", "--exclude-dynamic-system-prompt-sections"
+            ]
+            if modelID != ClaudeCodeClient.defaultModelID { arguments += ["--model", modelID] }
+            if !persistsSessions { arguments.append("--no-session-persistence") }
+            return try await start(arguments: arguments, resume: resume, mode: mode, effort: effort, workingDirectory: workspace.cwd)
+        }
         if workspace.isReadOnly {
             arguments += ["--disallowedTools", ClaudeSessionRunner.readOnlyDeniedTools.joined(separator: ",")]
         }
         if modelID != ClaudeCodeClient.defaultModelID { arguments += ["--model", modelID] }
         if !persistsSessions { arguments.append("--no-session-persistence") }
+        arguments += PromptSuggestions.claudeLaunchFlags(workspace)
         for root in workspace.roots.dropFirst() { arguments += ["--add-dir", root.path] }
         // Skills from the Agent Skills folders reach Claude Code through a
         // Playhouse wrapper laid out as `.claude/skills`, and disabled skills are
@@ -61,9 +79,6 @@ extension ClaudeSessionRunner {
         }
         arguments += ["--append-system-prompt", systemPrompt]
 
-        var environment = ClaudeCodeClient.childEnvironment(dataDirectoryOverride: owner?.dataDirectoryOverride ?? nil, configDirectoryOverride: configDirectoryOverride)
-        if let effort { environment["CLAUDE_CODE_EFFORT_LEVEL"] = effort.rawValue }
-
         // Claude Code finds a session to resume under its working folder. A rootless task's
         // folder follows the repository root setting (and was the home folder in earlier
         // builds), so its resumed or forked session keeps the folder Claude Code recorded for it.
@@ -75,6 +90,19 @@ extension ClaudeSessionRunner {
                 )
             } ?? workspace.cwd
             : workspace.cwd
+        return try await start(arguments: arguments, resume: resume, mode: mode, effort: effort, workingDirectory: workingDirectory)
+    }
+
+    /// Starts Claude Code with `arguments` in `workingDirectory` and initializes its session.
+    private func start(
+        arguments: [String],
+        resume: Bool,
+        mode: ConversationMode,
+        effort: ConversationEffort?,
+        workingDirectory: URL
+    ) async throws -> [String: Any] {
+        var environment = ClaudeCodeClient.childEnvironment(dataDirectoryOverride: owner?.dataDirectoryOverride ?? nil, configDirectoryOverride: configDirectoryOverride)
+        if let effort { environment["CLAUDE_CODE_EFFORT_LEVEL"] = effort.rawValue }
 
         if let runsDirectory {
             let command = ConversationProviderFixture.launchCommand(executable: executable, arguments: arguments)

@@ -588,8 +588,10 @@ extension TaskConversationView {
         // A send that fails or stops before it starts gives the composer back what the user typed,
         // not the handoff it was sent with.
         let restorableDraft = startsImplementation ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : freeformText
-        let pendingAnnotations = unsentAnnotations
         let usesComposerDraft = overrideText == nil
+        // A one-click message (a suggestion, Continue, a goal resume) sends only its own text;
+        // the unsent comments wait for the user's next typed send, as the draft does.
+        let pendingAnnotations = usesComposerDraft ? unsentAnnotations : []
         // An empty Goal still goes to the bridge, which explains the length rule.
         guard (!freeformText.isEmpty || (usesComposerDraft && (!pendingImages.isEmpty || isEnteringGoal)) || !pendingAnnotations.isEmpty), !isResponding, !isLoadingHistory, hasLoadedConversation, userInputRequest == nil else { return }
         let annotationPrompt: String
@@ -701,6 +703,8 @@ extension TaskConversationView {
         errorMessage = nil
         actionNotice = nil
         activities = []
+        // Any send, typed or a clicked suggestion, answers the suggested next prompt.
+        promptSuggestion = nil
         isPreparingSubmittedMessage = true
         let statusBeforeSubmission = task.status
         sendsInFlight += 1

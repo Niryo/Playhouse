@@ -286,7 +286,8 @@ extension ConversationManager {
             pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
             pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
             pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
-            isOptimizedContext: task.conversationContextMode == .optimized
+            isOptimizedContext: task.conversationContextMode == .optimized,
+            provider: .codex
         )
         Task { @MainActor in
             do {

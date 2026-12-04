@@ -5,6 +5,43 @@ extension CodexAppServerClient {
         CodexAppServerClient(codexExecutableOverride: codexExecutableOverrideSetting)
     }
 
+    /// What a minimal prompt's thread turns off, beyond the base instructions it replaces:
+    /// project instructions, the skill and app lists, the permission and environment notes,
+    /// web search, MCP servers, and the app, plugin, multi-agent and shell tools. Codex 0.173
+    /// still adds its global ~/.codex/AGENTS.md and a few core tools, which no thread setting
+    /// turns off.
+    package static let minimalPromptConfig: [String: Any] = [
+        "project_doc_max_bytes": 0,
+        "include_permissions_instructions": false,
+        "include_environment_context": false,
+        "include_apps_instructions": false,
+        "include_collaboration_mode_instructions": false,
+        "web_search": "disabled",
+        "mcp_servers": [String: Any](),
+        "skills": ["include_instructions": false],
+        "features": [
+            "apps": false, "plugins": false, "multi_agent": false, "skill_search": false,
+            "goals": false, "shell_tool": false, "unified_exec": false, "code_mode_host": false,
+        ],
+    ]
+
+    /// One turn on an ephemeral, read-only thread of the shared app-server (as a plugin's agent
+    /// run), in an empty folder, with `systemPrompt` as its base instructions and no developer
+    /// instructions. The app-server unloads the thread once its turn completes.
+    package func runMinimalPrompt(systemPrompt: String, input: String, modelID: String) async throws -> String {
+        let workspace = try ConversationWorkspaceContext(roots: [], rootlessDirectory: PromptSuggestions.emptyWorkingDirectory())
+        let turn = try await startPlainTurn(
+            prompt: input, modelID: modelID, outputSchema: nil, workspace: workspace,
+            effort: .low, baseInstructions: systemPrompt, config: Self.minimalPromptConfig
+        )
+        defer { plainTurns[turn.threadID] = nil }
+        let outcome = await turn.result()
+        guard outcome.status == "completed" else {
+            throw ClientError.protocolFailure(outcome.error ?? "Codex couldn't finish the minimal prompt.")
+        }
+        return outcome.text ?? ""
+    }
+
     package func isProviderUnavailable(_ error: Error) -> Bool {
         switch error as? ClientError {
         case .cliNotFound, .processStart, .authentication: true
