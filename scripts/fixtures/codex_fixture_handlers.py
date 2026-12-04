@@ -149,8 +149,13 @@ def run_reattach_server(runtime):
     buffer = b""
 
     def save_threads():
-        # Like Codex's rollout files: a later server process reads what an earlier one wrote.
-        threads_path.write_text(runtime.json.dumps(threads), encoding="utf-8")
+        # Like Codex's rollout files: a later server process reads what an earlier one wrote. An
+        # ephemeral thread (a minimal call) is never saved, as in Codex, and the file is replaced
+        # whole, so a server killed mid-write never leaves the next one a truncated file.
+        saved = {thread_id: thread for thread_id, thread in threads.items() if not thread.get("minimal")}
+        partial = runtime.Path(f"{threads_path}.partial-{runtime.os.getpid()}")
+        partial.write_text(runtime.json.dumps(saved), encoding="utf-8")
+        runtime.os.replace(partial, threads_path)
 
     threads = {}
     if threads_path.is_file():
