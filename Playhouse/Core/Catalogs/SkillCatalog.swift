@@ -12,15 +12,15 @@ import Foundation
 /// the CLI reach it through the same bridge commands.
 @MainActor
 package final class SkillCatalogManager {
-    package static let disabledSkillsKey = "disabledSkillIDs"
+    package nonisolated static let disabledSkillsKey = "disabledSkillIDs"
     private static let bridgeMarker = ".playhouse-skill-bridge"
     private static let bridgeMarkerContents = "Playhouse owns this skill bridge folder (v1).\n"
     /// Wrappers unused this long are removed; any newer one may still back a loaded Codex thread.
     private static let bridgeRetention: TimeInterval = 14 * 24 * 60 * 60
 
     private let environment: SkillEnvironment
-    private let preferences: UserDefaults
-    private let fileManager = FileManager.default
+    nonisolated(unsafe) private let preferences: UserDefaults
+    nonisolated(unsafe) private let fileManager = FileManager.default
 
     package init(environment: SkillEnvironment, preferences: UserDefaults) {
         self.environment = environment

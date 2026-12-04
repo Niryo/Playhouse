@@ -91,11 +91,11 @@ package enum McpJSONFile {
 /// CLI reach it through the same bridge commands.
 @MainActor
 package final class McpCatalogManager {
-    package static let disabledServersKey = "disabledMcpServerIDs"
+    package nonisolated static let disabledServersKey = "disabledMcpServerIDs"
 
     private let environment: SkillEnvironment
-    private let preferences: UserDefaults
-    private let fileManager = FileManager.default
+    nonisolated(unsafe) private let preferences: UserDefaults
+    nonisolated(unsafe) private let fileManager = FileManager.default
 
     package init(environment: SkillEnvironment, preferences: UserDefaults) {
         self.environment = environment
