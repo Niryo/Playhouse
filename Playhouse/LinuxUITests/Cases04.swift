@@ -626,6 +626,8 @@ extension LinuxUIFixture {
         _ = try runCLI(["settings", "reset-prompt", "green"])
         _ = try runCLI(["settings", "reset-prompt", "merge-conflicts"])
         try waitUntil(timeout: .seconds(20), "Rerunning checks after the fix show blue.") { (try? self.query(prLinkID))??.value == "pending" }
+        try attach("After the fix turn the card shows the rerunning checks in blue")
+        try attach("After the fix turn the card shows the rerunning checks in blue (card)", elementID: "task-card-\(taskID)")
         try setPullRequest("803=unmerged\n803.checks=failure\n803.threads=0\n")
         try driveFixTurn { prompt in
             try assert(prompt.contains("failing checks: fixture-ci"), prompt)

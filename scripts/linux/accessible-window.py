@@ -7,8 +7,12 @@ together and are answered together. GTK answers on the app's main loop, between 
 read that made its 10,000 calls one at a time waited for the loop each time: 15 to 25 seconds
 during a turn. Batched, a read waits a handful of times."""
 import argparse
+import ast
+import contextlib
+import io
 import json
 import os
+import sys
 import re
 import subprocess
 import time
@@ -48,6 +52,8 @@ class Bus:
         address = session.call_sync(
             "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None,
             GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None).unpack()[0]
+        self.batches = self.calls = 0
+        self.tree_seconds = 0.0
         self.connection = Gio.DBusConnection.new_for_address_sync(
             address,
             Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
@@ -55,18 +61,24 @@ class Bus:
 
     def call_all(self, calls):
         """Sends every call at once and returns their unpacked results in order: None for a call
-        that failed (an accessible that went away while the tree was read)."""
+        that failed (an accessible that went away while the tree was read). A call may name the
+        function that decodes its reply, in place of the generic (and slow) `unpack`."""
+        self.batches += 1
+        self.calls += len(calls)
         results = [None] * len(calls)
         pending = [len(calls)]
+        decoders = [call[5] if len(call) > 5 else GLib.Variant.unpack for call in calls]
 
         def finished(connection, result, index):
             try:
-                results[index] = connection.call_finish(result).unpack()
+                results[index] = decoders[index](connection.call_finish(result))
             except GLib.Error:
                 pass
-            pending[0] -= 1
+            finally:
+                # Counted even when a decoder fails, or the wait below would never end.
+                pending[0] -= 1
 
-        for index, (bus_name, path, interface, method, parameters) in enumerate(calls):
+        for index, (bus_name, path, interface, method, parameters, *_) in enumerate(calls):
             self.connection.call(bus_name, path, interface, method, parameters, None,
                                  Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None, finished, index)
         context = GLib.MainContext.default()
@@ -104,6 +116,24 @@ class Node:
             return "invalid"
 
 
+# A read asks every accessible for its identifier: one request, built once.
+ACCESSIBLE_ID = GLib.Variant("(ss)", (ACCESSIBLE, "AccessibleId"))
+
+
+def decode_string_property(reply):
+    """A string property's `Get` reply, as `(value,)`, without the generic unpack."""
+    return (reply.get_child_value(0).get_variant().get_string(),)
+
+
+def decode_cache(reply):
+    """GTK's cache reply, the whole realized tree. Unpacking it builds a Python object for each
+    of its tens of thousands of values; parsing its printed form gives the same values faster."""
+    try:
+        return ast.literal_eval(reply.print_(False))
+    except Exception:  # A form literal_eval can't read: the slow way gives the same values.
+        return reply.unpack()
+
+
 def packed_states(words):
     return sum(word << (32 * index) for index, word in enumerate(words))
 
@@ -115,7 +145,8 @@ class Tree:
         self.bus = bus
         self.bus_name = bus_name
         self.nodes = {}
-        items = self.call_all([(CACHE_PATH, "org.a11y.atspi.Cache", "GetItems", None)])[0]
+        started = time.monotonic()
+        items = self.call_all([(CACHE_PATH, "org.a11y.atspi.Cache", "GetItems", None, decode_cache)])[0]
         cached_children = {}
         for ref, _, parent, index, child_count, interfaces, name, role, description, states in (items or ([],))[0]:
             if ref[0] != bus_name:
@@ -145,6 +176,7 @@ class Tree:
             if [index for index, _ in children] == list(range(node.child_count)):
                 node.children = [child for _, child in children]
         self.read(list(self.nodes.values()))
+        self.bus.tree_seconds += time.monotonic() - started
 
     def call_all(self, calls):
         return self.bus.call_all([(self.bus_name, *call) for call in calls])
@@ -172,8 +204,7 @@ class Tree:
                         (node.path, "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (ACCESSIBLE,))),
                     ]
                 elif node is not self.root:
-                    calls.append((node.path, "org.freedesktop.DBus.Properties", "Get",
-                                  GLib.Variant("(ss)", (ACCESSIBLE, "AccessibleId"))))
+                    calls.append((node.path, "org.freedesktop.DBus.Properties", "Get", ACCESSIBLE_ID, decode_string_property))
                 if is_listed:
                     calls.append((node.path, ACCESSIBLE, "GetChildren", None))
             results = iter(self.call_all(calls))
@@ -479,7 +510,7 @@ def capture_element(tree, node, pid, output):
     return True
 
 
-def main():
+def main(argv=None, bus=None):
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("pid", type=int)
     args.add_argument("--id")
@@ -493,10 +524,10 @@ def main():
     operation.add_argument("--wait-absent", action="store_true")
     operation.add_argument("--tree", action="store_true", help="Print the element's subtree: roles, ids and states.")
     operation.add_argument("--all", action="store_true", help="Print every visible match, in tree order.")
-    options = args.parse_args()
+    options = args.parse_args(argv)
     if not options.id and (options.read_visible or options.activate or options.wait_absent):
         args.error("Reading or activating a visible control requires --id.")
-    bus = Bus()
+    bus = bus or Bus()
     # Allow fresh processes and windows to appear without guessing a startup delay.
     required = options.capture or options.read_visible or options.activate or options.wait_absent
     deadline = time.monotonic() + (20 if required else 0.25)
@@ -551,5 +582,47 @@ def main():
     print("[]" if options.all else "null")
 
 
+PROFILE = os.environ.get("PLAYHOUSE_LINUX_UI_PROFILE") == "1"
+
+
+def serve():
+    """Answers requests until standard input closes, so a test reads the tree without starting
+    Python, importing GTK's bindings and connecting to the accessibility bus for every read.
+    Each request is a JSON list of the arguments `main` takes; each answer is one JSON line
+    with the exit status and what the read printed, as running the script with them would."""
+    bus = None
+    for line in sys.stdin:
+        output, errors, status = io.StringIO(), io.StringIO(), 0
+        started, arguments = time.monotonic(), []
+        try:
+            if bus is None or bus.connection.is_closed():
+                bus = Bus()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                arguments = json.loads(line)
+                bus.batches = bus.calls = 0
+                bus.tree_seconds = 0.0
+                main(arguments, bus)
+        except SystemExit as exit:
+            if isinstance(exit.code, str):
+                errors.write(exit.code + "\n")
+                status = 1
+            else:
+                status = exit.code or 0
+        except Exception as error:  # Report it as a failed read; the next request starts afresh.
+            errors.write(f"{type(error).__name__}: {error}\n")
+            status = 1
+            bus = None
+        if PROFILE and bus is not None:
+            # With PLAYHOUSE_LINUX_UI_PROFILE=1, how many D-Bus batches (each a wait for the app)
+            # and calls each read took, beside the runner's PROFILE line for it.
+            print(f"PROFILE-READ {time.monotonic() - started:.3f}s ended={time.time():.1f} tree={bus.tree_seconds:.3f}s batches={bus.batches} calls={bus.calls} "
+                  + " ".join(arguments[:3]), file=sys.stderr, flush=True)
+        sys.stdout.write(json.dumps({"status": status, "stdout": output.getvalue(), "stderr": errors.getvalue()}) + "\n")
+        sys.stdout.flush()
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--serve"]:
+        serve()
+    else:
+        main()
