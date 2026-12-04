@@ -358,12 +358,14 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "The dialog \(dialogTitle.debugDescription) closes.") { !self.textShown(dialogTitle) }
     }
 
-    /// Clicks the plugin setup's Continue once the typed name has enabled it. The pointer rests on
-    /// the button first, as a person's does, since a click that lands as the pointer arrives can
-    /// be lost.
+    /// Clicks the plugin setup's Continue once the typed name has enabled it and the setup has
+    /// settled: leaving Add Plugin mode takes its bar away a moment later, which moves the setup up
+    /// under the pointer. The pointer rests on the button first, as a person's does.
     func clickPluginCreationContinue() throws {
-        try hover(waitFor("plugin-creation-continue", matching: { $0.enabled }))
+        try waitUntil(timeout: .seconds(2), "Add here leaves Add Plugin mode in the window at once.") { try self.query("plugin-mode-banner") == nil }
+        _ = try waitFor("plugin-creation-continue", matching: { $0.enabled })
+        try hover(waitForStableFrame("plugin-creation-continue"))
         Thread.sleep(forTimeInterval: 0.3)
-        try click(waitFor("plugin-creation-continue", matching: { $0.enabled }))
+        try click(waitForStableFrame("plugin-creation-continue"))
     }
 }
