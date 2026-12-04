@@ -773,7 +773,7 @@ extension LinuxUIFixture {
         try assert(realPath28(worktree["worktreePath"] as? String ?? "") != realPath28(sourceWorktree), "The fixing task has its own worktree.")
     }
 
-    // case-contract: test_rules_bridge_claude_launch_follows_shared_rules | A Claude turn follows the rules Claude Code does not read itself: after the task instructions, its appended system prompt carries ~/.agents/AGENTS.md with its @import of another file expanded inline, Codex's global AGENTS.md, and the AGENTS.md of the task's other repository, plus a pointer naming the globs and file of that repository's path-scoped rule; rules Claude reads itself, such as Claude's global CLAUDE.md and the working repository's CLAUDE.md and AGENTS.md, are not repeated. Because the working repository has both AGENTS.md and CLAUDE.md, --settings tells Claude Code to read both, and a rule turned off on the page is excluded for that run with claudeMdExcludes, without writing to the repository or Claude's settings. The resumed second turn carries the same rules, and turning the rule back on drops the exclusion.
+    // case-contract: test_rules_bridge_claude_launch_follows_shared_rules | A Claude turn follows the rules Claude Code does not read itself: after the task instructions, its appended system prompt carries ~/.agents/AGENTS.md with its @import of another file expanded inline, Codex's global AGENTS.md, and the AGENTS.md of the task's other repository, plus a pointer naming the globs and file of that repository's path-scoped rule; rules Claude reads itself, such as Claude's global CLAUDE.md and the working repository's CLAUDE.md and AGENTS.md, are not repeated. Because the working repository has both AGENTS.md and CLAUDE.md, --settings tells Claude Code to read both, and a rule turned off on the page is excluded for that run with claudeMdExcludes, without writing to the repository or Claude's settings. The resumed second turn carries the same rules, and turning the rule back on drops the exclusion. An untitled task's title turn is bare: its message is only the title prompt and the request, and Claude Code launches with Playhouse's one-line system prompt in place of its own (--system-prompt), no setting sources, MCP servers, slash commands or tools, in default permission mode, with no --append-system-prompt, --settings, --add-dir or --mcp-config and none of the shared rules, while that task's own turn still carries them.
     func test_rules_bridge_claude_launch_follows_shared_rules() throws {
         let repository = try makeSkillRepository("rules-claude-repo", skills: [
             "AGENTS.md": "# Repo agents\nRepo AGENTS text.\n",
@@ -848,9 +848,52 @@ extension LinuxUIFixture {
         try assert(resumed[try unwrap(resumed.firstIndex(of: "--append-system-prompt")) + 1].contains("Shared global text."), "A resumed turn carries the same rules.")
         let resumedSettings = try unwrap(try JSONSerialization.jsonObject(with: Data(resumed[try unwrap(resumed.firstIndex(of: "--settings")) + 1].utf8)) as? [String: Any])
         try assert(resumedSettings["claudeMdExcludes"] == nil, "Turning the rule back on drops the exclusion.")
+
+        // An untitled task's title turn is bare: only a one-line system prompt, the title prompt and the request.
+        try waitUntil(timeout: .seconds(30), "The second turn should settle before the next task.") {
+            (try? self.taskRecord(id: taskID)?["status"] as? String).map { $0 != "In Progress" } == true
+        }
+        try click(waitFor("back-to-board-button"))
+        // A task with explicit roots names itself from its launch workspace, which carries the shared rules.
+        let untitled = try cli([
+            "task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.",
+            "--root", repository.path, "--root", extra.path, "--provider", "claude",
+        ])
+        let untitledID = try unwrap(untitled["id"] as? String)
+        try openTask(named: "Untitled task")
+        try sendFromComposer("Name this task.")
+        try waitUntil(timeout: .seconds(20), "The untitled task is named by its title turn.") {
+            (try? self.taskRecord(id: untitledID)?["title"] as? String) == "Generated Claude title"
+        }
+        var turns: [[String: Any]] = []
+        try waitUntil(timeout: .seconds(20), "The task's own message reaches Claude.") {
+            turns = self.claudeTurns(historyURL)
+            return turns.contains { $0["userText"] as? String == "Name this task." }
+        }
+        let titleTurn = try unwrap(turns.last { ($0["userText"] as? String)?.hasPrefix("Write a concise task title") == true }, "title turn")
+        try assert(titleTurn["userText"] as? String == "Write a concise task title of at most 8 words for this request. Return only the title:\n\nName this task.",
+                   "The title turn's message is only the title prompt and the request.")
+        let titleArguments = try unwrap(titleTurn["arguments"] as? [String], "title turn arguments")
+        func value(_ flag: String) -> String? {
+            titleArguments.firstIndex(of: flag).flatMap { titleArguments.indices.contains($0 + 1) ? titleArguments[$0 + 1] : nil }
+        }
+        try assert(value("--system-prompt") == "Follow the instruction in the user's message.", "Playhouse's one-line system prompt replaces Claude Code's own.")
+        try assert(value("--setting-sources") == "", "No setting sources load.")
+        try assert(value("--tools") == "", "No tools load.")
+        try assert(value("--permission-mode") == "default", "Plan mode would add its own instructions.")
+        for flag in ["--strict-mcp-config", "--disable-slash-commands"] { try assert(titleArguments.contains(flag), "The title turn passes \(flag).") }
+        for flag in ["--append-system-prompt", "--settings", "--add-dir", "--mcp-config"] {
+            try assert(!titleArguments.contains(flag), "The title turn carries no \(flag).")
+        }
+        for text in ["Shared global text.", "Imported text.", "Codex global text.", "Extra repo agents text.", "# Rules Playhouse shares with you"] {
+            try assert(!titleArguments.contains { $0.contains(text) }, "\(text) stays out of the title turn.")
+        }
+        let named = try unwrap(turns.last { $0["userText"] as? String == "Name this task." }?["arguments"] as? [String], "task turn arguments")
+        try assert(named[try unwrap(named.firstIndex(of: "--append-system-prompt")) + 1].contains("Shared global text."),
+                   "The task's own turn still follows the rules.")
     }
 
-    // case-contract: test_rules_bridge_codex_thread_follows_claude_rules | A Codex turn follows the rules Codex does not read itself: after the task instructions, the thread starts with developer instructions carrying ~/.agents/AGENTS.md, Claude's global CLAUDE.md, and the working repository's CLAUDE.md and always-on .claude/rules files, with CLAUDE.md's @AGENTS.md import left out because Codex already reads that file, and each path-scoped rule as a pointer naming its globs and file rather than its text. The working repository's AGENTS.md and Codex's global AGENTS.md are not repeated, a rule turned off on the page is left out, and Codex's config.toml is not written. A thread resumed on a fresh app-server gets the same rules.
+    // case-contract: test_rules_bridge_codex_thread_follows_claude_rules | A Codex turn follows the rules Codex does not read itself: after the task instructions, the thread starts with developer instructions carrying ~/.agents/AGENTS.md, Claude's global CLAUDE.md, and the working repository's CLAUDE.md and always-on .claude/rules files, with CLAUDE.md's @AGENTS.md import left out because Codex already reads that file, and each path-scoped rule as a pointer naming its globs and file rather than its text. The working repository's AGENTS.md and Codex's global AGENTS.md are not repeated, a rule turned off on the page is left out, and Codex's config.toml is not written. A thread resumed on a fresh app-server gets the same rules. An untitled task's title thread is bare: Codex starts it with Playhouse's one-line system prompt as its base instructions, none of the shared rules or any developer instructions, a read-only sandbox, and a config that turns off AGENTS.md project docs, the skills list, the permission, apps, environment and collaboration-mode instructions, and the shell, exec, multi-agent, apps, plugins and hooks features, with no MCP servers passed, while that task's own thread still carries the rules.
     func test_rules_bridge_codex_thread_follows_claude_rules() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let historyURL = URL(fileURLWithPath: try unwrap(codexFixtureExecutable) + ".history")
@@ -919,6 +962,59 @@ extension LinuxUIFixture {
         let resumedStart = try unwrap(resumed.range(of: "# Rules Playhouse shares with you"))
         try assert(String(resumed[resumedStart.lowerBound...]) == String(instructions[rulesStart.lowerBound...]), "The resumed thread gets the same rules.")
         try answerQuestionIfAsked()
+
+        // An untitled task's title thread is bare: a one-line system prompt in place of Codex's base
+        // instructions, none of these rules, and AGENTS.md, skills and tools turned off.
+        try waitUntil(timeout: .seconds(30), "The second turn should settle before the next task.") {
+            (try? self.taskRecord(id: taskID)?["status"] as? String).map { $0 != "In Progress" } == true
+        }
+        // A `-title-` fixture gives each app-server process its own thread ID, as Codex does, since
+        // the title thread runs in its own process beside the task's.
+        let titleFixture = dataDirectory.appendingPathComponent("codex-fixture-rules-title-success")
+        try copyFixtureFile(at: fixture.root.appendingPathComponent("codex-fixture-ui"), to: titleFixture)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: titleFixture.path)
+        try Data("Playhouse test owns this Codex protocol fixture (v1).\n".utf8).write(to: dataDirectory.appendingPathComponent(".playhouse-codex-fixture-owner"))
+        let threadStartsURL = URL(fileURLWithPath: titleFixture.path + ".thread-starts")
+        func threadStarts() -> [[String: Any]] {
+            ((try? String(contentsOf: threadStartsURL, encoding: .utf8)) ?? "").split(separator: "\n")
+                .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        }
+        let startsBefore = threadStarts().count
+        try click(waitFor("back-to-board-button"))
+        // A task with explicit roots names itself from its launch workspace, which carries the shared rules.
+        let untitled = try cli([
+            "task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.", "--root", repository.path,
+        ])
+        let untitledID = try unwrap(untitled["id"] as? String)
+        _ = try cli(["conversation", "send", untitledID, "--message", "Name this task."],
+                    extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": titleFixture.path])
+        try waitUntil(timeout: .seconds(20), "The untitled task is named by its title thread.") {
+            (try? self.taskRecord(id: untitledID)?["title"] as? String) == "Generated fixture title"
+        }
+        // The task's own thread starts after its title, so wait for it past the earlier tasks' threads.
+        var starts: [[String: Any]] = []
+        try waitUntil(timeout: .seconds(20), "The untitled task starts its own thread.") {
+            starts = Array(threadStarts().dropFirst(startsBefore))
+            return starts.contains { $0["baseInstructions"] is NSNull }
+        }
+        let barePrompt = "Follow the instruction in the user's message."
+        let titleThread = try unwrap(starts.last { $0["baseInstructions"] as? String == barePrompt }, "The title thread starts with the bare system prompt.")
+        try assert(titleThread["developerInstructions"] is NSNull, "No Playhouse instructions or shared rules reach the title thread.")
+        try assert(titleThread["sandbox"] as? String == "read-only", "The title thread is read-only.")
+        let titleConfig = try unwrap(titleThread["config"] as? [String: Any], "title thread config")
+        try assert(titleConfig["project_doc_max_bytes"] as? Int == 0, "AGENTS.md project docs are off.")
+        try assert((titleConfig["skills"] as? [String: Any])?["include_instructions"] as? Bool == false, "The skills list is off.")
+        try assert(titleConfig["mcp_servers"] == nil, "No MCP servers are passed.")
+        for key in ["include_permissions_instructions", "include_apps_instructions", "include_environment_context", "include_collaboration_mode_instructions"] {
+            try assert(titleConfig[key] as? Bool == false, "\(key) is off.")
+        }
+        let titleFeatures = try unwrap(titleConfig["features"] as? [String: Any], "title thread features")
+        for feature in ["shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks"] {
+            try assert(titleFeatures[feature] as? Bool == false, "The \(feature) feature is off.")
+        }
+        let taskThread = try unwrap(starts.last { $0["baseInstructions"] is NSNull }, "task thread start")
+        try assert((taskThread["developerInstructions"] as? String)?.contains("Shared global text for Codex.") == true,
+                   "The task's own thread still follows the rules.")
     }
 }
 

@@ -765,7 +765,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(realPath(turn["cwd"] as? String ?? ""), realPath(worktree["worktreePath"] as? String ?? ""), "The turn runs in the fixing task's worktree.")
         XCTAssertNotEqual(realPath(worktree["worktreePath"] as? String ?? ""), realPath(sourceWorktree))
     }
-    // case-contract: test_rules_bridge_claude_launch_follows_shared_rules | A Claude turn follows the rules Claude Code does not read itself: after the task instructions, its appended system prompt carries ~/.agents/AGENTS.md with its @import of another file expanded inline, Codex's global AGENTS.md, and the AGENTS.md of the task's other repository, plus a pointer naming the globs and file of that repository's path-scoped rule; rules Claude reads itself, such as Claude's global CLAUDE.md and the working repository's CLAUDE.md and AGENTS.md, are not repeated. Because the working repository has both AGENTS.md and CLAUDE.md, --settings tells Claude Code to read both, and a rule turned off on the page is excluded for that run with claudeMdExcludes, without writing to the repository or Claude's settings. The resumed second turn carries the same rules, and turning the rule back on drops the exclusion.
+    // case-contract: test_rules_bridge_claude_launch_follows_shared_rules | A Claude turn follows the rules Claude Code does not read itself: after the task instructions, its appended system prompt carries ~/.agents/AGENTS.md with its @import of another file expanded inline, Codex's global AGENTS.md, and the AGENTS.md of the task's other repository, plus a pointer naming the globs and file of that repository's path-scoped rule; rules Claude reads itself, such as Claude's global CLAUDE.md and the working repository's CLAUDE.md and AGENTS.md, are not repeated. Because the working repository has both AGENTS.md and CLAUDE.md, --settings tells Claude Code to read both, and a rule turned off on the page is excluded for that run with claudeMdExcludes, without writing to the repository or Claude's settings. The resumed second turn carries the same rules, and turning the rule back on drops the exclusion. An untitled task's title turn is bare: its message is only the title prompt and the request, and Claude Code launches with Playhouse's one-line system prompt in place of its own (--system-prompt), no setting sources, MCP servers, slash commands or tools, in default permission mode, with no --append-system-prompt, --settings, --add-dir or --mcp-config and none of the shared rules, while that task's own turn still carries them.
     func test_rules_bridge_claude_launch_follows_shared_rules() throws {
         let repository = try makeSkillRepository("rules-claude-repo", skills: [
             "AGENTS.md": "# Repo agents\nRepo AGENTS text.\n",
@@ -841,8 +841,52 @@ extension PlayhouseUITests {
         XCTAssertTrue(resumed[try XCTUnwrap(resumed.firstIndex(of: "--append-system-prompt")) + 1].contains("Shared global text."), "A resumed turn carries the same rules.")
         let resumedSettings = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(resumed[try XCTUnwrap(resumed.firstIndex(of: "--settings")) + 1].utf8)) as? [String: Any])
         XCTAssertNil(resumedSettings["claudeMdExcludes"], "Turning the rule back on drops the exclusion.")
+
+        // An untitled task's title turn is bare: only a one-line system prompt, the title prompt and the request.
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String).map { $0 != "In Progress" } == true }, timeout: 30),
+                      "The second turn should settle before the next task.")
+        element("back-to-board-button").click()
+        // A task with explicit roots names itself from its launch workspace, which carries the shared rules.
+        let untitled = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.",
+            "--root", repository.path, "--root", extra.path, "--provider", "claude",
+        ])["result"] as? [String: Any])
+        let untitledID = try XCTUnwrap(untitled["id"] as? String)
+        openTask(named: "Untitled task")
+        XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 10))
+        composer.click()
+        composer.typeText("Name this task.")
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: untitledID)?["title"] as? String) == "Generated Claude title" }, timeout: 20),
+                      "The untitled task is named by its title turn.")
+        var turns: [[String: Any]] = []
+        XCTAssertTrue(waitUntil({
+            turns = self.claudeTurns(historyURL)
+            return turns.contains { $0["userText"] as? String == "Name this task." }
+        }, timeout: 20))
+        let titleTurn = try XCTUnwrap(turns.last { ($0["userText"] as? String)?.hasPrefix("Write a concise task title") == true })
+        XCTAssertEqual(titleTurn["userText"] as? String, "Write a concise task title of at most 8 words for this request. Return only the title:\n\nName this task.",
+                       "The title turn's message is only the title prompt and the request.")
+        let titleArguments = try XCTUnwrap(titleTurn["arguments"] as? [String])
+        func value(_ flag: String) -> String? {
+            titleArguments.firstIndex(of: flag).flatMap { titleArguments.indices.contains($0 + 1) ? titleArguments[$0 + 1] : nil }
+        }
+        XCTAssertEqual(value("--system-prompt"), "Follow the instruction in the user's message.", "Playhouse's one-line system prompt replaces Claude Code's own.")
+        XCTAssertEqual(value("--setting-sources"), "")
+        XCTAssertEqual(value("--tools"), "")
+        XCTAssertEqual(value("--permission-mode"), "default", "Plan mode would add its own instructions.")
+        for flag in ["--strict-mcp-config", "--disable-slash-commands"] { XCTAssertTrue(titleArguments.contains(flag), flag) }
+        for flag in ["--append-system-prompt", "--settings", "--add-dir", "--mcp-config"] {
+            XCTAssertFalse(titleArguments.contains(flag), "The title turn carries no \(flag).")
+        }
+        for text in ["Shared global text.", "Imported text.", "Codex global text.", "Extra repo agents text.", "# Rules Playhouse shares with you"] {
+            XCTAssertFalse(titleArguments.contains { $0.contains(text) }, "\(text) stays out of the title turn.")
+        }
+        let named = try XCTUnwrap(turns.last { $0["userText"] as? String == "Name this task." }?["arguments"] as? [String])
+        XCTAssertTrue(named[try XCTUnwrap(named.firstIndex(of: "--append-system-prompt")) + 1].contains("Shared global text."),
+                      "The task's own turn still follows the rules.")
     }
-    // case-contract: test_rules_bridge_codex_thread_follows_claude_rules | A Codex turn follows the rules Codex does not read itself: after the task instructions, the thread starts with developer instructions carrying ~/.agents/AGENTS.md, Claude's global CLAUDE.md, and the working repository's CLAUDE.md and always-on .claude/rules files, with CLAUDE.md's @AGENTS.md import left out because Codex already reads that file, and each path-scoped rule as a pointer naming its globs and file rather than its text. The working repository's AGENTS.md and Codex's global AGENTS.md are not repeated, a rule turned off on the page is left out, and Codex's config.toml is not written. A thread resumed on a fresh app-server gets the same rules.
+    // case-contract: test_rules_bridge_codex_thread_follows_claude_rules | A Codex turn follows the rules Codex does not read itself: after the task instructions, the thread starts with developer instructions carrying ~/.agents/AGENTS.md, Claude's global CLAUDE.md, and the working repository's CLAUDE.md and always-on .claude/rules files, with CLAUDE.md's @AGENTS.md import left out because Codex already reads that file, and each path-scoped rule as a pointer naming its globs and file rather than its text. The working repository's AGENTS.md and Codex's global AGENTS.md are not repeated, a rule turned off on the page is left out, and Codex's config.toml is not written. A thread resumed on a fresh app-server gets the same rules. An untitled task's title thread is bare: Codex starts it with Playhouse's one-line system prompt as its base instructions, none of the shared rules or any developer instructions, a read-only sandbox, and a config that turns off AGENTS.md project docs, the skills list, the permission, apps, environment and collaboration-mode instructions, and the shell, exec, multi-agent, apps, plugins and hooks features, with no MCP servers passed, while that task's own thread still carries the rules.
     func test_rules_bridge_codex_thread_follows_claude_rules() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let historyURL = URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".history")
@@ -920,5 +964,58 @@ extension PlayhouseUITests {
         let resumedStart = try XCTUnwrap(resumed.range(of: "# Rules Playhouse shares with you"))
         XCTAssertEqual(String(resumed[resumedStart.lowerBound...]), String(instructions[rulesStart.lowerBound...]), "The resumed thread gets the same rules.")
         answerQuestionIfAsked()
+
+        // An untitled task's title thread is bare: a one-line system prompt in place of Codex's base
+        // instructions, none of these rules, and AGENTS.md, skills and tools turned off.
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String).map { $0 != "In Progress" } == true }, timeout: 30),
+                      "The second turn should settle before the next task.")
+        // A `-title-` fixture gives each app-server process its own thread ID, as Codex does, since
+        // the title thread runs in its own process beside the task's.
+        let titleFixture = dataDirectory.appendingPathComponent("codex-fixture-rules-title-success")
+        try copyFixtureFile(at: WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui"), to: titleFixture)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: titleFixture.path)
+        try Data("Playhouse test owns this Codex protocol fixture (v1).\n".utf8).write(to: dataDirectory.appendingPathComponent(".playhouse-codex-fixture-owner"))
+        let threadStartsURL = URL(fileURLWithPath: titleFixture.path + ".thread-starts")
+        func threadStarts() -> [[String: Any]] {
+            ((try? String(contentsOf: threadStartsURL, encoding: .utf8)) ?? "").split(separator: "\n")
+                .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        }
+        let startsBefore = threadStarts().count
+        element("back-to-board-button").click()
+        // A task with explicit roots names itself from its launch workspace, which carries the shared rules.
+        let untitled = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.", "--root", repository.path,
+        ])["result"] as? [String: Any])
+        let untitledID = try XCTUnwrap(untitled["id"] as? String)
+        _ = try runCLI(["conversation", "send", untitledID, "--message", "Name this task."],
+                       extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": titleFixture.path])
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: untitledID)?["title"] as? String) == "Generated fixture title" }, timeout: 20),
+                      "The untitled task is named by its title thread.")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "Generated fixture title")).firstMatch.waitToExist(timeout: 10),
+                      "The generated title appears on the board.")
+        // The task's own thread starts after its title, so wait for it past the earlier tasks' threads.
+        var starts: [[String: Any]] = []
+        XCTAssertTrue(waitUntil({
+            starts = Array(threadStarts().dropFirst(startsBefore))
+            return starts.contains { $0["baseInstructions"] is NSNull }
+        }, timeout: 20), "The untitled task starts its own thread.")
+        let barePrompt = "Follow the instruction in the user's message."
+        let titleThread = try XCTUnwrap(starts.last { $0["baseInstructions"] as? String == barePrompt }, "The title thread starts with the bare system prompt.")
+        XCTAssertTrue(titleThread["developerInstructions"] is NSNull, "No Playhouse instructions or shared rules reach the title thread.")
+        XCTAssertEqual(titleThread["sandbox"] as? String, "read-only")
+        let titleConfig = try XCTUnwrap(titleThread["config"] as? [String: Any])
+        XCTAssertEqual(titleConfig["project_doc_max_bytes"] as? Int, 0)
+        XCTAssertEqual((titleConfig["skills"] as? [String: Any])?["include_instructions"] as? Bool, false)
+        XCTAssertNil(titleConfig["mcp_servers"])
+        for key in ["include_permissions_instructions", "include_apps_instructions", "include_environment_context", "include_collaboration_mode_instructions"] {
+            XCTAssertEqual(titleConfig[key] as? Bool, false, key)
+        }
+        let titleFeatures = try XCTUnwrap(titleConfig["features"] as? [String: Any])
+        for feature in ["shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks"] {
+            XCTAssertEqual(titleFeatures[feature] as? Bool, false, feature)
+        }
+        let taskThread = try XCTUnwrap(starts.last { $0["baseInstructions"] is NSNull })
+        XCTAssertTrue((taskThread["developerInstructions"] as? String)?.contains("Shared global text for Codex.") == true,
+                      "The task's own thread still follows the rules.")
     }
 }

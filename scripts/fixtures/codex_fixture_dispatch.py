@@ -22,6 +22,15 @@ def handle_message(runtime, _session_state, message):
                 "threadId": params.get("threadId"),
                 "text": "\n".join(item.get("text", "") for item in params.get("input", []) if item.get("type") == "text"),
             }) + "\n")
+    # Each new thread's instructions, sandbox and config, so a test can tell what a helper
+    # thread (a task title's) brought into its context. Appended, not kept in `.history`:
+    # a helper runs in its own app-server process, which would overwrite that file.
+    if message.get("method") == "thread/start":
+        params = message.get("params", {})
+        with open(str(runtime.sys.argv[0]) + ".thread-starts", "a", encoding="utf-8") as log:
+            log.write(runtime.json.dumps({
+                key: params.get(key) for key in ("baseInstructions", "developerInstructions", "sandbox", "config")
+            }) + "\n")
 
 
 

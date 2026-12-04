@@ -148,12 +148,16 @@ package enum TaskPreferenceKeys {
 /// Generates a short task title with a one-shot helper turn. Clients are tried
 /// in order, moving to the next only when a provider is unavailable (not
 /// installed, can't start, or not signed in), so a working provider's empty
-/// answer still falls back to the prompt rather than to another model.
+/// answer still falls back to the prompt rather than to another model. The turn is
+/// bare: the model sees only `systemPrompt` and the title prompt with the request.
 @MainActor
 package struct ConversationTitleGenerator {
+    package static let systemPrompt = "Follow the instruction in the user's message."
+
     package let clients: [ConversationProviderClient]
 
     package func generateTitle(from prompt: String, workspace: ConversationWorkspaceContext, taskID: UUID) async -> (title: String, provider: ConversationProvider)? {
+        let workspace = workspace.bareHelper(systemPrompt: Self.systemPrompt)
         for client in clients {
             switch await attempt(client, prompt: prompt, workspace: workspace, taskID: taskID) {
             case .generated(let title): return (title, client.provider)
