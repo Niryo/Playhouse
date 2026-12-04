@@ -1074,6 +1074,11 @@ extension PlayhouseCLI {
                     throw CLIError.usage("Use: playhouse settings set-status-sounds <on|off>")
                 }
                 return BridgeRequest(command: "settings.set-status-sounds", arguments: ["enabled": .boolean(rest[1] == "on")])
+            case "set-prompt-suggestions":
+                guard rest.count == 2, rest[1] == "on" || rest[1] == "off" else {
+                    throw CLIError.usage("Use: playhouse settings set-prompt-suggestions <on|off>")
+                }
+                return BridgeRequest(command: "settings.set-prompt-suggestions", arguments: ["enabled": .boolean(rest[1] == "on")])
             case "set-auto-compaction":
                 let usage = "Use: playhouse settings set-auto-compaction [--enabled <true|false>] [--idle-minutes <minutes>] [--minimum <tokens>]"
                 let flags = try parseFlags(Array(rest.dropFirst()), valueFlags: ["--enabled", "--idle-minutes", "--minimum"])
@@ -1093,7 +1098,7 @@ extension PlayhouseCLI {
                 guard rest.count == 1 else { throw CLIError.usage("Use: playhouse settings prompts") }
                 return BridgeRequest(command: "settings.prompts")
             case "set-prompt":
-                let usage = "Use: playhouse settings set-prompt <pr-description|green|merge-conflicts|task-title> (--text <text> | --file <path>)"
+                let usage = "Use: playhouse settings set-prompt <pr-description|green|merge-conflicts|task-title|prompt-suggestion> (--text <text> | --file <path>)"
                 guard rest.count >= 2, !rest[1].hasPrefix("--") else { throw CLIError.usage(usage) }
                 let flags = try parseFlags(Array(rest.dropFirst(2)), valueFlags: ["--text", "--file"])
                 guard (flags["--text"] == nil) != (flags["--file"] == nil) else { throw CLIError.usage(usage) }
@@ -1106,7 +1111,7 @@ extension PlayhouseCLI {
                 }
                 return BridgeRequest(command: "settings.set-prompt", arguments: ["prompt": .string(rest[1]), "text": .string(text)])
             case "reset-prompt":
-                guard rest.count == 2 else { throw CLIError.usage("Use: playhouse settings reset-prompt <pr-description|green|merge-conflicts|task-title>") }
+                guard rest.count == 2 else { throw CLIError.usage("Use: playhouse settings reset-prompt <pr-description|green|merge-conflicts|task-title|prompt-suggestion>") }
                 return BridgeRequest(command: "settings.reset-prompt", arguments: ["prompt": .string(rest[1])])
             case "set-parent":
                 guard rest.count == 2 else { throw CLIError.usage("Use: playhouse settings set-parent <path>") }
@@ -1193,6 +1198,13 @@ extension PlayhouseCLI {
                     ])
                 }
                 throw CLIError.usage("Use: playhouse conversation context-mode <task-id> [set <full|optimized>]")
+            case "suggestion":
+                switch Array(tail.dropFirst()) {
+                case []: return BridgeRequest(command: "conversation.suggestion", arguments: ["taskID": .string(id)])
+                case ["--send"]: return BridgeRequest(command: "conversation.suggestion.send", arguments: ["taskID": .string(id)])
+                case ["--dismiss"]: return BridgeRequest(command: "conversation.suggestion.dismiss", arguments: ["taskID": .string(id)])
+                default: throw CLIError.usage("Use: playhouse conversation suggestion <task-id> [--send | --dismiss]")
+                }
             case "outline":
                 guard tail.count == 1 else { throw CLIError.usage("Use: playhouse conversation outline <task-id>") }
                 return BridgeRequest(command: "conversation.outline", arguments: ["taskID": .string(id)])

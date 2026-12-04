@@ -5,6 +5,24 @@ extension CodexAppServerClient {
         CodexAppServerClient(codexExecutableOverride: codexExecutableOverrideSetting)
     }
 
+    /// One turn on an ephemeral, read-only thread of the shared app-server (as a plugin's agent
+    /// run), in an empty folder, with `systemPrompt` as its base instructions, no developer
+    /// instructions and a bare helper thread's config (`bareHelperThreadConfig`). The app-server
+    /// unloads the thread once its turn completes.
+    package func runMinimalPrompt(systemPrompt: String, input: String, modelID: String) async throws -> String {
+        let workspace = try ConversationWorkspaceContext(roots: [], rootlessDirectory: PromptSuggestions.emptyWorkingDirectory())
+        let turn = try await startPlainTurn(
+            prompt: input, modelID: modelID, outputSchema: nil, workspace: workspace,
+            effort: .low, baseInstructions: systemPrompt, config: Self.bareHelperThreadConfig
+        )
+        defer { plainTurns[turn.threadID] = nil }
+        let outcome = await turn.result()
+        guard outcome.status == "completed" else {
+            throw ClientError.protocolFailure(outcome.error ?? "Codex couldn't finish the minimal prompt.")
+        }
+        return outcome.text ?? ""
+    }
+
     package func isProviderUnavailable(_ error: Error) -> Bool {
         switch error as? ClientError {
         case .cliNotFound, .processStart, .authentication: true

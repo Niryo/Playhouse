@@ -24,7 +24,7 @@ extension LinuxUIFixture {
         }
     }
 
-    // case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends the objective's /goal command again and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. While the /goal clear that finishes a pause or a clear of an active goal runs, the session lists no running turn and the window offers neither Stop nor Continue. A message sent while that /goal clear runs waits for it and then runs as the next turn. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
+    // case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends only the objective's /goal command again, leaving an unsent comment pending in the composer, and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. While the /goal clear that finishes a pause or a clear of an active goal runs, the session lists no running turn and the window offers neither Stop nor Continue. A message sent while that /goal clear runs waits for it and then runs as the next turn. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt.
     func test_claude_goal_runs_native_goal_command() throws {
         var environment = try installClaudeFixture(named: "claude-fixture-ui-goal")
         let claudeConfig = dataDirectory.appendingPathComponent("claude-config").path
@@ -191,10 +191,24 @@ extension LinuxUIFixture {
         }
         try assert(try query("continue-response-button") == nil, "A reopened paused goal resumes from its row, not as a stopped response.")
 
-        // Resuming sends the objective's /goal command again, and the goal completes.
+        // Resuming sends only the objective's /goal command again, never an unsent comment, and the goal completes.
+        // The latest answer is the one the reopened transcript shows.
+        try click(try unwrap(try queryAll("assistant-message-*").max { $0.top < $1.top }, "The goal's answer can be commented on."))
+        try keys("ctrl+a")
+        try addCommentFromSelection("Unsent note before resuming")
+        try waitUntil(timeout: .seconds(10), "The comment is saved as unsent.") {
+            (try? self.taskRecord(id: goalTaskID)?["pendingCommentCount"] as? Int) == 1
+        }
         try click(waitFor("goal-pause-resume-button"))
-        try waitUntil(timeout: .seconds(30), "Resuming sends the goal's command again.") {
+        try waitUntil(timeout: .seconds(30), "Resuming sends the goal's command again, without the unsent comment.") {
             try goalCommands().filter { $0 == second }.count == 2 && noTurnIsRunning()
+        }
+        try assert(try taskRecord(id: goalTaskID)?["pendingCommentCount"] as? Int == 1, "The comment stays unsent after resuming.")
+        _ = try waitFor("pending-comment-count", timeout: .seconds(5))
+        try attach("Resumed Claude goal with the comment still unsent")
+        try click(waitFor("discard-pending-comments-button"))
+        try waitUntil(timeout: .seconds(10), "Discarding clears the comment.") {
+            (try? self.taskRecord(id: goalTaskID)?["pendingCommentCount"] as? Int) == 0
         }
         // The first achievement may have scrolled out of the lazy transcript; both stay recorded.
         try waitUntil(timeout: .seconds(15), "The resumed goal's achievement follows its own answer.") {

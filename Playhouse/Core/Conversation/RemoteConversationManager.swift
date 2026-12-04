@@ -50,6 +50,7 @@ package struct RemoteConversationManager {
     package func queuedMessages(taskID: UUID) throws -> [QueuedConversationMessage] { try store.queuedMessages(taskID: taskID) }
     package func savedUserInputRequest(taskID: UUID) throws -> ConversationUserInputRequest? { try store.savedUserInputRequest(taskID: taskID) }
     package func answeredAsyncQuestionIDs(taskID: UUID) throws -> [String] { try store.answeredAsyncQuestionIDs(taskID: taskID) }
+    package func promptSuggestion(taskID: UUID) async -> PromptSuggestion? { await store.promptSuggestionInBackground(taskID: taskID) }
     package func queueMessage(taskID: UUID, text: String, imageDataURLs: [String] = []) throws -> QueuedConversationMessage {
         try store.queueMessage(taskID: taskID, text: text, imageDataURLs: imageDataURLs)
     }

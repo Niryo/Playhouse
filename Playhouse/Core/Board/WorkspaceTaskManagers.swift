@@ -154,6 +154,13 @@ package final class WorkspaceSettingsManager {
         PlayhouseDiagnostics.record("settings.write.succeeded", fields: ["setting": "statusSounds", "value": String(enabled)])
     }
 
+    package var promptSuggestionsEnabled: Bool { WorkspaceSettings.promptSuggestionsEnabled(in: defaults) }
+
+    package func setPromptSuggestionsEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: WorkspaceSettings.promptSuggestionsEnabledKey)
+        PlayhouseDiagnostics.record("settings.write.succeeded", fields: ["setting": "promptSuggestions", "value": String(enabled)])
+    }
+
     /// The token total a task's usage dot reaches full red at. Everything below
     /// shades from green through orange toward it.
     package var tokenUsageColorMax: Int {

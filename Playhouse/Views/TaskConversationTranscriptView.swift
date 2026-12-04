@@ -607,6 +607,7 @@ extension TaskConversationView {
                 queuedFollowUpList
             }
             newChatPageControl
+            promptSuggestionChip
 
             AtomOverlay(props: OverlayProps(align: "top", group: false)) {
                 ComposerView(model: composerModel, actions: composerActions, header: {

@@ -188,6 +188,10 @@
     "test_plugin_task_item_renders_from_atoms_like_native",
     "test_plugin_token_stats_renders_from_atoms_like_native",
     "test_plugin_unsaved_discard_removes_plugin_and_menu_lists_it",
+    "test_prompt_suggestion_claude_native",
+    "test_prompt_suggestion_codex_inline",
+    "test_prompt_suggestion_disabled_dismiss_and_failures",
+    "test_prompt_suggestion_generated_fallback_minimal_context",
     "test_provider_install_from_composer",
     "test_pull_request_mode_chosen_in_review_opens_pull_request",
     "test_repository_suggestions_skip_nested_repositories_and_symlinks",
@@ -465,7 +469,11 @@
     "test_slash_commands_menu_lists_commands_and_items",
     "test_headless_plugin_exposes_slash_commands",
     "test_conversation_history_defers_earlier_images",
-    "test_standalone_chat_reply_shows_turn_token_usage"
+    "test_standalone_chat_reply_shows_turn_token_usage",
+    "test_prompt_suggestion_claude_native",
+    "test_prompt_suggestion_codex_inline",
+    "test_prompt_suggestion_generated_fallback_minimal_context",
+    "test_prompt_suggestion_disabled_dismiss_and_failures"
   ],
   "installed": [
     "test_update_rejects_tampered_release"

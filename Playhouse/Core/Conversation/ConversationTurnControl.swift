@@ -572,6 +572,8 @@ extension ConversationManager {
                 defer { ConversationTurnLaunch.end(taskID) }
                 ownsTurnReservation = true
                 ConversationTurnLaunch.sendStoppedWaiting(taskID, ownsTurn: true)
+                // What was suggested after the previous turn no longer follows the conversation.
+                self.clearPromptSuggestion(taskID: taskID, turnStarting: true)
                 // A send that waited behind a turn its task's deletion stopped hands the
                 // reservation straight to the delete.
                 try TaskDeletion.checkNotDeleting(taskID)
@@ -692,6 +694,8 @@ extension ConversationManager {
             }
             throw error
         }
+        // Resolved in the background; a queued follow-up sent next makes it stale.
+        resolvePromptSuggestion(taskID: taskID)
         if !Self.dispatchingQueuedTaskIDs.contains(taskID) {
             await dispatchQueuedMessages(taskID: taskID, mode: mode, modelID: modelID, onUpdate: onUpdate, onUserInput: onUserInput)
         }

@@ -53,6 +53,8 @@ extension TaskConversationView {
         defer {
             isLoadingHistory = false
             hasLoadedConversation = true
+            // Once the conversation is shown.
+            refreshPromptSuggestion()
         }
 
         // Read alongside the history rather than after it: awaiting it once the messages are
@@ -571,6 +573,22 @@ extension TaskConversationView {
     package func refreshQueuedMessages() {
         queuedMessages = (try? conversationManager.queuedMessages(taskID: task.id)) ?? []
         answeredAsyncQuestionIDs = Set((try? conversationManager.answeredAsyncQuestionIDs(taskID: task.id)) ?? [])
+    }
+
+    /// The daemon stores a turn's suggestion after the turn ends and raises the revision. Read
+    /// off the main actor, and only between turns: a turn clears it as it starts.
+    package func refreshPromptSuggestion() {
+        guard !isReadOnly else { return }
+        guard !providerTurnIsActive else {
+            if promptSuggestion != nil { promptSuggestion = nil }
+            return
+        }
+        let taskID = task.id
+        Task { @MainActor in
+            let suggestion = await conversationManager.promptSuggestion(taskID: taskID)
+            guard task.id == taskID, !providerTurnIsActive, suggestion != promptSuggestion else { return }
+            promptSuggestion = suggestion
+        }
     }
 
     package func refreshChatPageStatus() {

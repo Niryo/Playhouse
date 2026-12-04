@@ -100,6 +100,13 @@ package enum WorkspaceSettings {
     package static func statusSoundsEnabled(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: statusSoundsEnabledKey) as? Bool ?? true
     }
+
+    /// Whether Playhouse suggests a next prompt after each turn (`PromptSuggestions`). On by default.
+    package static let promptSuggestionsEnabledKey = "promptSuggestionsEnabled"
+
+    package static func promptSuggestionsEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: promptSuggestionsEnabledKey) as? Bool ?? true
+    }
     /// The Optimized context choice last made in any board task's composer (full or
     /// optimized), which every new board task starts with. Unset until first chosen.
     package static let conversationContextModeKey = "conversationContextMode"
@@ -195,6 +202,9 @@ package struct ConversationWorkspaceContext {
     /// sandbox, checks every tool call in a hook that runs before the user's own allow rules.
     /// MCP tools stay available on both providers, as Codex's sandbox does not cover them.
     package var isReadOnly = false
+    /// Whether the turn's provider is launched asking for its own next-prompt suggestions
+    /// (`PromptSuggestions.requestsNative`). Only a task or chat turn's own launch sets it.
+    package var requestsPromptSuggestions = false
     /// Set for a one-shot helper turn, such as naming a task, whose whole context is this
     /// system prompt and its message: the provider's own system prompt, rule files, skills,
     /// MCP servers, plugins, hooks and tools are left out, as far as each provider allows

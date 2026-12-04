@@ -149,8 +149,13 @@ def run_reattach_server(runtime):
     buffer = b""
 
     def save_threads():
-        # Like Codex's rollout files: a later server process reads what an earlier one wrote.
-        threads_path.write_text(runtime.json.dumps(threads), encoding="utf-8")
+        # Like Codex's rollout files: a later server process reads what an earlier one wrote. An
+        # ephemeral thread (a minimal call) is never saved, as in Codex, and the file is replaced
+        # whole, so a server killed mid-write never leaves the next one a truncated file.
+        saved = {thread_id: thread for thread_id, thread in threads.items() if not thread.get("minimal")}
+        partial = runtime.Path(f"{threads_path}.partial-{runtime.os.getpid()}")
+        partial.write_text(runtime.json.dumps(saved), encoding="utf-8")
+        runtime.os.replace(partial, threads_path)
 
     threads = {}
     if threads_path.is_file():
@@ -232,6 +237,10 @@ def run_reattach_server(runtime):
             thread_id = params.get("threadId") or str(runtime.uuid.uuid4())
             thread = threads.setdefault(thread_id, {"items": [], "turns": []})
             thread["instructions"] = params.get("developerInstructions") or thread.get("instructions")
+            # Playhouse's minimal one-shot call (a suggested next prompt) answers at once. It runs on
+            # an ephemeral thread; the bare task-title thread also has base instructions but isn't.
+            if params.get("baseInstructions") is not None and params.get("ephemeral") is True:
+                thread["minimal"] = True
             if method == "thread/resume":
                 log("reattach-resumes", {"threadId": thread_id, "excludeTurns": params.get("excludeTurns")})
             reply({"thread": {"id": thread_id, "turns": []}, "model": params.get("model", "gpt-6-luna")})
@@ -252,6 +261,12 @@ def run_reattach_server(runtime):
             reply({"turn": {"id": turn_id, "status": "inProgress"}})
             runtime.write({"jsonrpc": "2.0", "method": "turn/started", "params": {
                 "threadId": thread_id, "turn": {"id": turn_id, "status": "inProgress"}}})
+            if thread.get("minimal"):
+                runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {
+                    "id": f"item_{turn_id}_answer", "type": "agentMessage", "text": "Show me the generated diff"}}})
+                active[thread_id] = {"turn": turn_id}
+                complete(thread_id)
+                return
             if text.startswith("Write a concise task title") or "outcome nudge" in text.lower():
                 emit_message(thread_id, turn_id, f"item_{turn_id}_answer", "Reattach fixture task")
                 active[thread_id] = {"turn": turn_id, "reporting": None if text.startswith("Write") else report_outcome(thread_id)}

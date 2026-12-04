@@ -10,7 +10,14 @@ Files beside the executable, as the Claude Code fixture's:
   <executable>.agent-fail       makes an agent turn fail
   <executable>.agent-output     the agent's answer, a JSON value sent as the final message's text
   <executable>.unsubscribed     each ephemeral thread released with thread/unsubscribe
+  <executable>.minimal-calls    each minimal prompt (an ephemeral thread with baseInstructions):
+                                {threadStart, prompt, model, effort, cwd}
+  <executable>.suggestion-fail  makes a minimal prompt's turn fail
 """
+
+# The fallback suggestion Playhouse's minimal call gets back.
+MINIMAL_PROMPT_SUGGESTION = "Show me the generated diff"
+_minimal = {}  # thread id -> its thread/start params
 
 import threading
 
@@ -49,6 +56,8 @@ def handle(runtime, message):
         _locked_writes(runtime)
         thread_id = "ephemeral-" + str(runtime.uuid.uuid4())
         _ephemeral.add(thread_id)
+        if params.get("baseInstructions") is not None:
+            _minimal[thread_id] = params
         _log(runtime, ".ephemeral-threads", {"threadId": thread_id, "model": params.get("model"),
                                              "sandbox": params.get("sandbox"), "cwd": params.get("cwd")})
         runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {
@@ -83,6 +92,21 @@ def handle(runtime, message):
         thread_id = params["threadId"]
         turn_id = "turn-" + str(runtime.uuid.uuid4())
         prompt = "\n".join(item.get("text", "") for item in params.get("input", []) if item.get("type") == "text")
+        if thread_id in _minimal:
+            _log(runtime, ".minimal-calls", {"threadStart": _minimal[thread_id], "prompt": prompt, "model": params.get("model"),
+                                             "effort": params.get("effort"), "cwd": params.get("cwd")})
+            runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
+            runtime.write({"jsonrpc": "2.0", "method": "turn/started", "params": {
+                "threadId": thread_id, "turn": {"id": turn_id, "status": "inProgress"}}})
+            if runtime.Path(_base(runtime) + ".suggestion-fail").exists():
+                turn = {"id": turn_id, "status": "failed", "error": {"message": "The fixture failed the minimal call on purpose."}}
+            else:
+                runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+                    "threadId": thread_id, "turnId": turn_id,
+                    "item": {"type": "agentMessage", "id": "item-" + turn_id, "text": MINIMAL_PROMPT_SUGGESTION}}})
+                turn = {"id": turn_id, "status": "completed"}
+            runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": turn}})
+            return True
         _log(runtime, ".agent-runs", {"prompt": prompt, "model": params.get("model"), "outputSchema": params.get("outputSchema"),
                                       "cwd": params.get("cwd"), "sandbox": (params.get("sandboxPolicy") or {}).get("type"),
                                       "approvalPolicy": params.get("approvalPolicy"), "threadId": thread_id, "pid": runtime.os.getpid()})
