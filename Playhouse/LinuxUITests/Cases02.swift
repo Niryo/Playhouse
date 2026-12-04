@@ -139,95 +139,36 @@ extension LinuxUIFixture {
         _ = try waitFor("board-title", timeout: .seconds(5))
     }
 
-    // case-contract: test_legacy_swiftdata_store_is_left_untouched | An unsupported or corrupt legacy file leaves the current board writable and the source unchanged, records no successful import, and can be replaced by a supported store for automatic recovery on restart.
+    // case-contract: test_legacy_swiftdata_store_is_left_untouched | A data directory holding only SwiftData stores of earlier releases (Playhouse-v2.store with its WAL and the older Playhouse.store) opens as an empty GRDB task store: CLI/XPC reads list no tasks, a new task saves to Playhouse-v3.sqlite, the SwiftData files stay byte-for-byte unchanged and no import snapshot is written; the visible app opens such a directory on an empty board and saves a new task there.
     func test_legacy_swiftdata_store_is_left_untouched() throws {
-        let source = dataDirectory.appendingPathComponent("Playhouse-v2.store")
-        let original = Data("Invalid legacy database".utf8)
-        try original.write(to: source)
+        let legacyFiles: [(URL, Data)] = [
+            (dataDirectory.appendingPathComponent("Playhouse-v2.store"), Data("SwiftData store of an earlier release".utf8)),
+            (dataDirectory.appendingPathComponent("Playhouse-v2.store-wal"), Data("Its write-ahead log".utf8)),
+            (dataDirectory.appendingPathComponent("Playhouse.store"), Data("The older SwiftData store".utf8)),
+        ]
+        for (url, contents) in legacyFiles { try contents.write(to: url) }
         try launchApp(defaultParent: fixture.parent.path)
-        try assert(try recoverySQL("SELECT count(*) FROM store_meta WHERE key GLOB 'swiftDataRecovery:*'") == "0",
-                   "The invalid source must have no completion record")
+        let listed = try unwrap(try cli(["task", "list"])["tasks"] as? [[String: Any]], "task list returns tasks")
+        try assert(listed.isEmpty, "A directory holding only SwiftData stores opens with no tasks.")
+        try assert(FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent("Playhouse-v3.sqlite").path),
+                   "The GRDB store is created")
+        _ = try waitFor("board-title", timeout: .seconds(5))
+        try assert(try queryAll("task-card-*").isEmpty, "The visible board shows no task cards.")
+        try attach("empty-board-beside-swiftdata-stores")
         try openNewTaskConversation()
         try chooseRepositorySuggestion("primary")
-        try saveNewTaskPromptAndReturnToBoard("First GRDB task", prompt: "Current task")
-        try assertTaskVisible("First GRDB task", inColumn: "Backlog")
-        try assert(try Data(contentsOf: source) == original, "The original file stays unchanged")
-        terminateApp()
-        try FileManager.default.removeItem(at: source)
-        try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent("v014.store"), to: source)
-        try relaunchApp()
-        try assertTaskVisible("Plain task", inColumn: "Backlog")
-        try assertTaskVisible("First GRDB task", inColumn: "Backlog")
-        try assert(try recoverySQL("SELECT count(*) FROM store_meta WHERE key GLOB 'swiftDataRecovery:*'") == "1",
-                   "The retry succeeds")
-        try attach("recovered-after-retry")
-    }
-
-    // case-contract: test_task_store_recovers_direct_swiftdata_upgrades | Each shipped SwiftData schema and the older task-only schema recover directly on startup without updater metadata, preserving stable task IDs and stored task and chat data. The visible board opens with the recovered tasks.
-    func test_task_store_recovers_direct_swiftdata_upgrades() throws {
-        for name in ["v010.store", "v012.store", "v014.store", "pre-v2.store"] {
-            let directory = dataDirectory.appendingPathComponent(name, isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-            let environment = ["PLAYHOUSE_DATA_DIRECTORY": directory.path]
-            if name == "v012.store" {
-                try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
-                terminateApp()
-                try assert(try recoverySQL("SELECT count(*) FROM board_tasks", in: directory) == "0", "Empty GRDB board")
-                try FileManager.default.removeItem(at: directory.appendingPathComponent("task-lifecycle-v2-reset"))
-            }
-            let older = name == "pre-v2.store"
-            try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent(name),
-                                             to: directory.appendingPathComponent(older ? "Playhouse.store" : "Playhouse-v2.store"))
-            try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
-            let id = older ? "948A506B-0AE6-47E4-A99E-EAE60CDDDAFB" : "84F158A4-1F82-4FEC-9AED-4797553722C8"
-            let column = try waitFor("column-backlog")
-            let card = try waitFor("task-card-\(id)")
-            try assert(card.midX >= column.left && card.midX <= column.right, "The recovered task appears in Backlog")
-            try assert(try recoverySQL("SELECT count(*) FROM board_tasks WHERE id = '\(id)'", in: directory) == "1",
-                       "The recovered task keeps its ID")
-            try attach("direct-upgrade-\(name)")
-            terminateApp()
+        try saveNewTaskPromptAndReturnToBoard("First GRDB task", prompt: "Saved to the new store")
+        let tasks = try unwrap(try cli(["task", "list"])["tasks"] as? [[String: Any]], "task list returns tasks")
+        try assert(tasks.compactMap { $0["title"] as? String } == ["First GRDB task"], "The new task is saved: \(tasks)")
+        try attach("new-task-on-grdb-board")
+        try openTask(named: "First GRDB task")
+        _ = try waitFor("message-composer") { $0.label == "Saved to the new store" }
+        for (url, contents) in legacyFiles {
+            try assert(try Data(contentsOf: url) == contents, "\(url.lastPathComponent) stays as it was.")
         }
-    }
-
-    // case-contract: test_task_store_merges_legacy_sources_on_upgrade | An existing GRDB board keeps its new and overlapping tasks while importing committed WAL rows and tasks from both legacy filenames in priority order. Completed sources and the historical import record prevent replay, including after a recovered task is deleted. The visible board shows the merged tasks across relaunch.
-    func test_task_store_merges_legacy_sources_on_upgrade() throws {
-        try cli(["task", "create", "--title", "Post-upgrade task", "--prompt", "Keep me"])
-        let overlap = try cli(["task", "create", "--title", "Current repository task", "--prompt", "Keep my edits"])
-        let id = try unwrap(overlap["id"] as? String, "Current task ID")
-        _ = try recoverySQL("UPDATE board_tasks SET id = 'C80A51AE-E6F3-4990-A049-043060FB750D' WHERE id = '\(id)'")
-        for filename in ["Playhouse-v2.store", "Playhouse-v2.store-wal"] {
-            try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent("wal/\(filename)"),
-                                             to: dataDirectory.appendingPathComponent(filename))
-        }
-        try FileManager.default.copyItem(at: recoveryFixtures.appendingPathComponent("pre-v2.store"),
-                                         to: dataDirectory.appendingPathComponent("Playhouse.store"))
-        try launchApp(defaultParent: fixture.parent.path)
-        for title in ["Post-upgrade task", "Current repository task", "Task recovered from WAL", "Legacy pending prompt store"] {
-            try assertTaskVisible(title, inColumn: "Backlog")
-        }
-        try attach("merged-board")
-        let recoveredID = "84F158A4-1F82-4FEC-9AED-4797553722C8"
-        try cli(["task", "delete", recoveredID])
-        try relaunchApp()
-        try assertTaskVisible("Post-upgrade task", inColumn: "Backlog")
-        try assertTaskVisible("Legacy pending prompt store", inColumn: "Backlog")
-        try assert(try recoverySQL("SELECT count(*) FROM board_tasks WHERE id = '\(recoveredID)'") == "0",
-                   "The deleted task does not return")
-        try assert(try query("task-card-\(recoveredID)") == nil, "The deleted card remains absent")
-        try attach("board-after-deletion-and-relaunch")
-    }
-
-    private var recoveryFixtures: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("BridgeTests/Fixtures/swiftdata-recovery", isDirectory: true)
-    }
-
-    private func recoverySQL(_ statement: String, in directory: URL? = nil) throws -> String {
-        String(decoding: try command("/usr/bin/python3", [
-            "-c", "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print(*db.execute(sys.argv[2]).fetchone() or []); db.commit()",
-            (directory ?? dataDirectory).appendingPathComponent("Playhouse-v3.sqlite").path, statement,
-        ]), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        try assert(!(try FileManager.default.contentsOfDirectory(atPath: dataDirectory.path).contains {
+            $0.hasPrefix(".store-migration-") || $0.hasPrefix(".swiftdata-")
+        }), "No import snapshot is written")
     }
 
     // case-contract: test_test_bundle_rejects_unisolated_data_directory | A test-built Playhouse service rejects a data directory outside the temporary test area and a linked store inside it before creating or opening either store; the visible app remains on its isolated board and can still read its tasks.
@@ -560,8 +501,6 @@ extension LinuxUIFixture {
         "test_task_creation_serializes_repository_branch_reservations": { try $0.test_task_creation_serializes_repository_branch_reservations() },
         "test_persistence_store_open_failure_records_detailed_error": { try $0.test_persistence_store_open_failure_records_detailed_error() },
         "test_persistence_read_failure_records_detailed_error": { try $0.test_persistence_read_failure_records_detailed_error() },
-        "test_task_store_recovers_direct_swiftdata_upgrades": { try $0.test_task_store_recovers_direct_swiftdata_upgrades() },
-        "test_task_store_merges_legacy_sources_on_upgrade": { try $0.test_task_store_merges_legacy_sources_on_upgrade() },
         "test_legacy_swiftdata_store_is_left_untouched": { try $0.test_legacy_swiftdata_store_is_left_untouched() },
         "test_test_bundle_rejects_unisolated_data_directory": { try $0.test_test_bundle_rejects_unisolated_data_directory() },
         "test_task_store_serializes_cross_process_writes": { try $0.test_task_store_serializes_cross_process_writes() },

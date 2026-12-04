@@ -1,154 +1,33 @@
 from test_bridge_support import *
 from test_bridge_support import __file__
 
-RECOVERY_FIXTURES = CONTRACT_PATH.parent / "Fixtures/swiftdata-recovery"
-RECOVERY_PLAIN_ID = "84F158A4-1F82-4FEC-9AED-4797553722C8"
-RECOVERY_REPO_ID = "C80A51AE-E6F3-4990-A049-043060FB750D"
-
-
 class BridgeTestCases04:
-    # case-contract: test_legacy_swiftdata_store_is_left_untouched | An unsupported or corrupt legacy file leaves the current board writable and the source unchanged, records no successful import, and can be replaced by a supported store for automatic recovery on restart.
+    # case-contract: test_legacy_swiftdata_store_is_left_untouched | A data directory holding only SwiftData stores of earlier releases (Playhouse-v2.store with its WAL and the older Playhouse.store) opens as an empty GRDB task store: CLI/XPC reads list no tasks, a new task saves to Playhouse-v3.sqlite, the SwiftData files stay byte-for-byte unchanged and no import snapshot is written; the visible app opens such a directory on an empty board and saves a new task there.
     def test_legacy_swiftdata_store_is_left_untouched(self):
-        directory = self.data_directory / "retry"
-        directory.mkdir()
-        source = directory / "Playhouse-v2.store"
-        # Valid SQLite, but not a task store. It must not receive a completion record.
-        with sqlite3.connect(source) as db:
-            db.execute("CREATE TABLE unknown (id BLOB)")
-        original = source.read_bytes()
-        environment = {"PLAYHOUSE_DATA_DIRECTORY": str(directory)}
-        self.assertEqual(self.recovery_tasks(environment), {})
-        self.assertEqual(self.recovery_markers(directory), [])
-        created = self.assert_success(self.call_cli("task", "create", "--title", "First GRDB task",
-                                                    "--prompt", "Current task", extra_environment=environment)[0])
-        self.assertEqual(source.read_bytes(), original)
-        shutil.copyfile(RECOVERY_FIXTURES / "v014.store", source)
-        # Fail after previous rows have already been inserted in the transaction.
-        with sqlite3.connect(source) as db:
-            db.execute("UPDATE ZBOARDTASK SET ZID = X'01' WHERE Z_PK = (SELECT max(Z_PK) FROM ZBOARDTASK)")
-        self.kill_daemon(environment)
-        self.assertEqual(self.recovery_tasks(environment), {created["id"]: "First GRDB task"})
-        self.assertEqual(self.recovery_markers(directory), [])
-        failures = [event for event in self.jsonl(directory / "Diagnostics.jsonl")
-                    if event.get("event") == "persistence.store.swiftdata_recovery.failed"]
-        self.assertEqual([event["phase"] for event in failures], ["validate-schema", "import-records"])
-        for event in failures:
-            self.assertEqual(event["source"], "Playhouse-v2.store")
-            self.assertIn("retries on restart", event["action"])
-            self.assertNotIn("Plain task", json.dumps(event))
-        shutil.copyfile(RECOVERY_FIXTURES / "v014.store", source)
-        # A lower-priority unsupported source must not roll back the valid preferred store.
-        older = directory / "Playhouse.store"
-        older.write_bytes(original)
-        self.kill_daemon(environment)
-        tasks = self.recovery_tasks(environment)
-        self.assertEqual(tasks[created["id"]], "First GRDB task")
-        self.assertEqual(tasks[RECOVERY_PLAIN_ID], "Plain task")
-        self.assertEqual(self.recovery_markers(directory), ["swiftDataRecovery:Playhouse-v2.store"])
-
-    # case-contract: test_task_store_recovers_direct_swiftdata_upgrades | Each shipped SwiftData schema and the older task-only schema recover directly on startup without updater metadata, preserving stable task IDs and stored task and chat data. The visible board opens with the recovered tasks.
-    def test_task_store_recovers_direct_swiftdata_upgrades(self):
-        for name in ("v010.store", "v012.store", "v014.store", "pre-v2.store"):
-            with self.subTest(schema=name):
-                directory = self.data_directory / name
-                directory.mkdir()
-                environment = {"PLAYHOUSE_DATA_DIRECTORY": str(directory)}
-                current = directory / TASK_STORE_FILE
-                if name == "v012.store":
-                    # Simulate an empty destination from 0.2.0, followed by a new process.
-                    self.assertEqual(self.recovery_tasks(environment), {})
-                    self.kill_daemon(environment)
-                    (directory / "task-lifecycle-v2-reset").unlink()
-                source = directory / ("Playhouse.store" if name == "pre-v2.store" else "Playhouse-v2.store")
-                shutil.copyfile(RECOVERY_FIXTURES / name, source)
-                original = source.read_bytes()
-                tasks = self.recovery_tasks(environment)
-                self.assertEqual(source.read_bytes(), original)
-                with sqlite3.connect(source) as legacy, sqlite3.connect(current) as db:
-                    self.assertGreaterEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
-                    expected = {str(uuid.UUID(bytes=row_id)).upper(): title for row_id, title in
-                                legacy.execute("SELECT ZID, ZTITLE FROM ZBOARDTASK")}
-                    self.assertEqual(tasks, {row_id: title for row_id, title in expected.items() if title != "Weekly check"})
-                    self.assertEqual(dict(db.execute("SELECT id, title FROM board_tasks")), expected)
-                    if name == "pre-v2.store":
-                        continue
-                    for legacy_table, current_table in (("ZBOARDTASK", "board_tasks"), ("ZSTANDALONECHAT", "standalone_chats")):
-                        columns = {column[1] for column in legacy.execute(f"PRAGMA table_info({legacy_table})")}
-                        mapping = [("ZID", "id"), ("ZSAVEDPROMPT", "savedPrompt"), ("ZCODEXTHREADID", "codexThreadID"),
-                                   ("ZCLAUDESESSIONID", "claudeSessionID"), ("ZOPENCODESESSIONID", "openCodeSessionID")]
-                        mapping += ([("ZREPOSITORYWORKTREESDATA", "repositoryWorktreesData")] if legacy_table == "ZBOARDTASK"
-                                    else [("ZPARALLELOFCHATID", "parallelOfChatID")])
-                        mapping = [(old, new) for old, new in mapping if old in columns]
-                        source_columns = ", ".join(f"hex({old})" if old in ("ZID", "ZPARALLELOFCHATID") else old for old, _ in mapping)
-                        current_columns = ", ".join(f"coalesce(replace({new}, '-', ''), '')" if new in ("id", "parallelOfChatID")
-                                                    else new for _, new in mapping)
-                        self.assertEqual(legacy.execute(f"SELECT {source_columns} FROM {legacy_table} ORDER BY 1").fetchall(),
-                                         db.execute(f"SELECT {current_columns} FROM {current_table} ORDER BY 1").fetchall())
-
-    # case-contract: test_task_store_merges_legacy_sources_on_upgrade | An existing GRDB board keeps its new and overlapping tasks while importing committed WAL rows and tasks from both legacy filenames in priority order. Completed sources and the historical import record prevent replay, including after a recovered task is deleted. The visible board shows the merged tasks across relaunch.
-    def test_task_store_merges_legacy_sources_on_upgrade(self):
-        environment = {"PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory)}
-        current = self.data_directory / TASK_STORE_FILE
-        created = self.assert_success(self.call_cli("task", "create", "--title", "Post-upgrade task", "--prompt", "Keep me")[0])
-        overlap = self.assert_success(self.call_cli("task", "create", "--title", "Current repository task", "--prompt", "Keep my edits")[0])
-        self.kill_daemon(environment)
-        with sqlite3.connect(current) as db:
-            db.execute("UPDATE board_tasks SET id = ? WHERE id = ?", (RECOVERY_REPO_ID, overlap["id"]))
-            # Exercise the current schema upgrade alongside legacy recovery.
-            db.execute("ALTER TABLE board_tasks DROP COLUMN openCodeSessionID")
-            db.execute("PRAGMA user_version = 1")
-        for file in (RECOVERY_FIXTURES / "wal").iterdir():
-            shutil.copyfile(file, self.data_directory / file.name)
-        older = self.data_directory / "Playhouse.store"
-        shutil.copyfile(RECOVERY_FIXTURES / "pre-v2.store", older)
-        with sqlite3.connect(older) as db:
-            db.execute("INSERT INTO ZBOARDTASK (Z_PK, Z_ENT, Z_OPT, ZID, ZTITLE, ZSTATUSRAWVALUE, ZCREATEDAT) "
-                       "SELECT 100, Z_ENT, 1, ?, 'Stale duplicate', ZSTATUSRAWVALUE, ZCREATEDAT FROM ZBOARDTASK",
-                       (uuid.UUID(RECOVERY_PLAIN_ID).bytes,))
-        originals = {name: (self.data_directory / name).read_bytes() for name in
-                     ("Playhouse-v2.store", "Playhouse-v2.store-wal", "Playhouse.store")}
-        tasks = self.recovery_tasks(environment)
-        self.assertEqual(tasks[RECOVERY_REPO_ID], "Current repository task")
-        self.assertEqual(tasks[created["id"]], "Post-upgrade task")
-        self.assertEqual(tasks[RECOVERY_PLAIN_ID], "Task recovered from WAL")
-        self.assertIn("Legacy pending prompt store", tasks.values())
-        with sqlite3.connect(current) as db:
-            self.assertEqual(db.execute("SELECT openCodeSessionID FROM board_tasks WHERE title = 'Task in Done'").fetchone(),
-                             ("opencode-fixture",))
-        self.assertEqual(self.recovery_markers(self.data_directory),
-                         ["swiftDataRecovery:Playhouse-v2.store", "swiftDataRecovery:Playhouse.store"])
-        self.assert_success(self.call_cli("task", "delete", RECOVERY_PLAIN_ID)[0])
-        # Remove the tombstone to exercise the completion check independently.
-        self.kill_daemon(environment)
-        with sqlite3.connect(current) as db:
-            db.execute("DELETE FROM deleted_models WHERE id = ?", (RECOVERY_PLAIN_ID,))
-        del tasks[RECOVERY_PLAIN_ID]
-        self.assertEqual(self.recovery_tasks(environment), tasks)
-        for name, original in originals.items():
-            self.assertEqual((self.data_directory / name).read_bytes(), original)
-
-        # Simulate a build that completed just v2 before the importer was removed.
-        directory = self.data_directory / "historical-import"
-        directory.mkdir()
-        historical_env = {"PLAYHOUSE_DATA_DIRECTORY": str(directory)}
-        self.assertEqual(self.recovery_tasks(historical_env), {})
-        self.kill_daemon(historical_env)
-        with sqlite3.connect(directory / TASK_STORE_FILE) as db:
-            db.execute("INSERT INTO store_meta (key, value) VALUES ('migratedFromSwiftData', 'Playhouse-v2.store')")
-        shutil.copyfile(RECOVERY_FIXTURES / "v014.store", directory / "Playhouse-v2.store")
-        shutil.copyfile(RECOVERY_FIXTURES / "pre-v2.store", directory / "Playhouse.store")
-        self.assertEqual(list(self.recovery_tasks(historical_env).values()), ["Legacy pending prompt store"])
-        self.assertEqual(self.recovery_markers(directory), ["swiftDataRecovery:Playhouse.store"])
-
-    def recovery_tasks(self, environment):
-        records = self.assert_success(self.call_cli("task", "list", extra_environment=environment)[0])["tasks"]
-        return {task["id"]: task["title"] for task in records}
-
-    def recovery_markers(self, directory):
-        with sqlite3.connect(directory / TASK_STORE_FILE) as db:
-            return [row[0] for row in db.execute(
-                "SELECT key FROM store_meta WHERE key GLOB 'swiftDataRecovery:*' ORDER BY key")]
-
+        legacy = self.data_directory / "swiftdata-only"
+        legacy.mkdir()
+        legacy_files = {
+            legacy / "Playhouse-v2.store": b"SwiftData store of an earlier release",
+            legacy / "Playhouse-v2.store-wal": b"Its write-ahead log",
+            legacy / "Playhouse.store": b"The older SwiftData store",
+        }
+        for path, contents in legacy_files.items():
+            path.write_bytes(contents)
+        environment = {"PLAYHOUSE_DATA_DIRECTORY": str(legacy)}
+        self.assertEqual(self.assert_success(self.call_cli("task", "list", extra_environment=environment)[0])["tasks"], [])
+        self.assertTrue((legacy / TASK_STORE_FILE).is_file(), "The directory gets a new, empty GRDB task store.")
+        created = self.assert_success(self.call_cli(
+            "task", "create", "--title", "First GRDB task", "--prompt", "Fixture task description.", "--root", self.primary,
+            extra_environment=environment,
+        )[0])
+        tasks = self.assert_success(self.call_cli("task", "list", extra_environment=environment)[0])["tasks"]
+        self.assertEqual([(task["id"], task["title"]) for task in tasks], [(created["id"], "First GRDB task")])
+        with sqlite3.connect(f"file:{legacy / TASK_STORE_FILE}?mode=ro", uri=True) as database:
+            self.assertEqual(database.execute("SELECT title FROM board_tasks").fetchall(), [("First GRDB task",)])
+        for path, contents in legacy_files.items():
+            self.assertEqual(path.read_bytes(), contents, f"{path.name} stays as it was.")
+        self.assertFalse([path.name for path in legacy.iterdir() if path.name.startswith((".store-migration-", ".swiftdata-"))])
+        self.assertEqual(self.assert_success(self.call_cli("task", "list")[0])["tasks"], [], "The case's own board is a separate store.")
     # case-contract: test_test_bundle_rejects_unisolated_data_directory | A test-built Playhouse service rejects a data directory outside the temporary test area and a linked store inside it before creating or opening either store; the visible app remains on its isolated board and can still read its tasks.
     def test_test_bundle_rejects_unisolated_data_directory(self):
         unsafe = Path.home() / "Library" / "Caches" / f"Playhouse-bridge-guard-{uuid.uuid4()}"

@@ -8,8 +8,7 @@ import PlayhouseUI
 @main
 struct PlayhouseApp: App {
     @NSApplicationDelegateAdaptor(PlayhouseApplicationDelegate.self) private var applicationDelegate
-    @State private var modelContainer: PlayhouseModelContainer?
-    @State private var storeOpeningError: String?
+    private let modelContainer: PlayhouseModelContainer
     private let appPreferences: UserDefaults
     // Held, not observed: each change of an object the app observes rebuilds the scene's menu
     // bar, closing a submenu open under the pointer, and these change on every runtime and CPU
@@ -72,22 +71,19 @@ struct PlayhouseApp: App {
         #else
         appPreferences = .standard
         #endif
+
+        do {
+            modelContainer = try PlayhouseStore.makeContainer(
+                dataDirectory: ProcessInfo.processInfo.environment["PLAYHOUSE_DATA_DIRECTORY"]
+            )
+        } catch {
+            fatalError("Couldn't open the Playhouse task store: \(error.localizedDescription)")
+        }
     }
 
     var body: some Scene {
         Window(windowTitle, id: "main") {
-            Group {
-                if let modelContainer {
-                    mainWindowContent(modelContainer)
-                } else if let storeOpeningError {
-                    ContentUnavailableView("Couldn't open the Playhouse task store",
-                                           systemImage: "externaldrive.badge.exclamationmark",
-                                           description: Text(storeOpeningError))
-                } else {
-                    ProgressView("Preparing Playhouse…")
-                }
-            }
-            .task { await openStore() }
+            mainWindowContent
         }
         .defaultSize(width: 1280, height: 820)
         .windowResizability(.contentSize)
@@ -104,9 +100,7 @@ struct PlayhouseApp: App {
             }
             CommandMenu("Plugins") { PluginsMenuContent(registry: pluginRegistry) }
             CommandMenu("Debug") {
-                if let modelContainer {
-                    DebugConversationImportMenu(modelContainer: modelContainer) // DEBUG-IMPORT:
-                }
+                DebugConversationImportMenu(modelContainer: modelContainer) // DEBUG-IMPORT:
                 #if DEBUG
                 AtomHighlightMenuItem()
                     .defaultAppStorage(appPreferences)
@@ -128,17 +122,7 @@ struct PlayhouseApp: App {
         }
     }
 
-    private func openStore() async {
-        guard modelContainer == nil, storeOpeningError == nil else { return }
-        let dataDirectory = ProcessInfo.processInfo.environment["PLAYHOUSE_DATA_DIRECTORY"]
-        do {
-            modelContainer = try await PlayhouseStore.makeContainer(dataDirectory: dataDirectory)
-        } catch {
-            storeOpeningError = error.localizedDescription
-        }
-    }
-
-    private func mainWindowContent(_ modelContainer: PlayhouseModelContainer) -> some View {
+    private var mainWindowContent: some View {
         MainWindowView()
             .modelContainer(modelContainer)
             .environment(conversationRuntime)
