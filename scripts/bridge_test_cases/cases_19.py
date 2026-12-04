@@ -431,7 +431,7 @@ class BridgeTestCases19:
         self.assertFalse(started["hasUnsentDraft"])
         self.assertSamePath(turns[0]["cwd"], started["repositoryWorktrees"][0]["worktreePath"])
         self.assertNotEqual(os.path.realpath(started["repositoryWorktrees"][0]["worktreePath"]), os.path.realpath(source_worktree))
-    # case-contract: test_rules_bridge_claude_launch_follows_shared_rules | A Claude turn follows the rules Claude Code does not read itself: after the task instructions, its appended system prompt carries ~/.agents/AGENTS.md with its @import of another file expanded inline, Codex's global AGENTS.md, and the AGENTS.md of the task's other repository, plus a pointer naming the globs and file of that repository's path-scoped rule; rules Claude reads itself, such as Claude's global CLAUDE.md and the working repository's CLAUDE.md and AGENTS.md, are not repeated. Because the working repository has both AGENTS.md and CLAUDE.md, --settings tells Claude Code to read both, and a rule turned off on the page is excluded for that run with claudeMdExcludes, without writing to the repository or Claude's settings. The resumed second turn carries the same rules, and turning the rule back on drops the exclusion.
+    # case-contract: test_rules_bridge_claude_launch_follows_shared_rules | A Claude turn follows the rules Claude Code does not read itself: after the task instructions, its appended system prompt carries ~/.agents/AGENTS.md with its @import of another file expanded inline, Codex's global AGENTS.md, and the AGENTS.md of the task's other repository, plus a pointer naming the globs and file of that repository's path-scoped rule; rules Claude reads itself, such as Claude's global CLAUDE.md and the working repository's CLAUDE.md and AGENTS.md, are not repeated. Because the working repository has both AGENTS.md and CLAUDE.md, --settings tells Claude Code to read both, and a rule turned off on the page is excluded for that run with claudeMdExcludes, without writing to the repository or Claude's settings. The resumed second turn carries the same rules, and turning the rule back on drops the exclusion. An untitled task's title turn is bare: its message is only the title prompt and the request, and Claude Code launches with Playhouse's one-line system prompt in place of its own (--system-prompt), no setting sources, MCP servers, slash commands or tools, in default permission mode, with no --append-system-prompt, --settings, --add-dir or --mcp-config and none of the shared rules, while that task's own turn still carries them.
     def test_rules_bridge_claude_launch_follows_shared_rules(self):
         repository = self.make_skill_repository("rules-claude-repo", {
             "AGENTS.md": "# Repo agents\nRepo AGENTS text.\n",
@@ -491,7 +491,34 @@ class BridgeTestCases19:
         resumed = second["arguments"]
         self.assertIn("Shared global text.", resumed[resumed.index("--append-system-prompt") + 1], "A resumed turn carries the same rules.")
         self.assertNotIn("claudeMdExcludes", json.loads(resumed[resumed.index("--settings") + 1]), "Turning the rule back on drops the exclusion.")
-    # case-contract: test_rules_bridge_codex_thread_follows_claude_rules | A Codex turn follows the rules Codex does not read itself: after the task instructions, the thread starts with developer instructions carrying ~/.agents/AGENTS.md, Claude's global CLAUDE.md, and the working repository's CLAUDE.md and always-on .claude/rules files, with CLAUDE.md's @AGENTS.md import left out because Codex already reads that file, and each path-scoped rule as a pointer naming its globs and file rather than its text. The working repository's AGENTS.md and Codex's global AGENTS.md are not repeated, a rule turned off on the page is left out, and Codex's config.toml is not written. A thread resumed on a fresh app-server gets the same rules.
+
+        # An untitled task's title turn is bare: only a one-line system prompt, the title prompt and the request.
+        # A task with explicit roots names itself from its launch workspace, which carries the shared rules.
+        untitled = self.assert_success(self.call_cli(
+            "task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.",
+            "--root", str(repository), "--root", str(extra), "--provider", "claude",
+        )[0])
+        self.assert_success(self.call_cli("conversation", "send", untitled["id"], "--message", "Name this task.", extra_environment=environment)[0])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", untitled["id"])[0])["title"], "Generated Claude title")
+        turns = json.loads(history_path.read_text(encoding="utf-8"))["turns"]
+        title_turn = [turn for turn in turns if (turn.get("userText") or "").startswith("Write a concise task title")][-1]
+        self.assertEqual(title_turn["userText"], "Write a concise task title of at most 8 words for this request. Return only the title:\n\nName this task.",
+                         "The title turn's message is only the title prompt and the request.")
+        title_arguments = title_turn["arguments"]
+        self.assertEqual(title_arguments[title_arguments.index("--system-prompt") + 1], "Follow the instruction in the user's message.",
+                         "Playhouse's one-line system prompt replaces Claude Code's own.")
+        for flag in ("--setting-sources", "--tools"):
+            self.assertEqual(title_arguments[title_arguments.index(flag) + 1], "", f"The title turn passes an empty {flag}.")
+        for flag in ("--strict-mcp-config", "--disable-slash-commands"):
+            self.assertIn(flag, title_arguments)
+        for flag in ("--append-system-prompt", "--settings", "--add-dir", "--mcp-config"):
+            self.assertNotIn(flag, title_arguments, f"The title turn carries no {flag}.")
+        self.assertEqual(title_arguments[title_arguments.index("--permission-mode") + 1], "default", "Plan mode would add its own instructions.")
+        for text in ["Shared global text.", "Imported text.", "Codex global text.", "Extra repo agents text.", "# Rules Playhouse shares with you"]:
+            self.assertFalse(any(text in argument for argument in title_arguments), f"{text} stays out of the title turn.")
+        named = [turn for turn in turns if turn.get("userText") == "Name this task."][-1]["arguments"]
+        self.assertIn("Shared global text.", named[named.index("--append-system-prompt") + 1], "The task's own turn still follows the rules.")
+    # case-contract: test_rules_bridge_codex_thread_follows_claude_rules | A Codex turn follows the rules Codex does not read itself: after the task instructions, the thread starts with developer instructions carrying ~/.agents/AGENTS.md, Claude's global CLAUDE.md, and the working repository's CLAUDE.md and always-on .claude/rules files, with CLAUDE.md's @AGENTS.md import left out because Codex already reads that file, and each path-scoped rule as a pointer naming its globs and file rather than its text. The working repository's AGENTS.md and Codex's global AGENTS.md are not repeated, a rule turned off on the page is left out, and Codex's config.toml is not written. A thread resumed on a fresh app-server gets the same rules. An untitled task's title thread is bare: Codex starts it with Playhouse's one-line system prompt as its base instructions, none of the shared rules or any developer instructions, a read-only sandbox, and a config that turns off AGENTS.md project docs, the skills list, the permission, apps, environment and collaboration-mode instructions, and the shell, exec, multi-agent, apps, plugins and hooks features, with no MCP servers passed, while that task's own thread still carries the rules.
     def test_rules_bridge_codex_thread_follows_claude_rules(self):
         repository = self.make_skill_repository("rules-codex-repo", {
             "AGENTS.md": "Repo AGENTS text for Codex.\n",
@@ -530,6 +557,39 @@ class BridgeTestCases19:
         rules_section = instructions[instructions.index("# Rules Playhouse shares with you"):]
         resumed = history["threadResumeDeveloperInstructions"][-1]
         self.assertEqual(resumed[resumed.index("# Rules Playhouse shares with you"):], rules_section, "The resumed thread gets the same rules.")
+
+        # An untitled task's title thread is bare: a one-line system prompt in place of Codex's base
+        # instructions, none of these rules, and AGENTS.md, skills and tools turned off.
+        # A task with explicit roots names itself from its launch workspace, which carries the shared rules.
+        untitled = self.assert_success(self.call_cli(
+            "task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.", "--root", str(repository),
+        )[0])
+        # A `-title-` fixture gives each app-server process its own thread ID, as Codex does, since
+        # the title thread runs in its own process beside the task's.
+        title_fixture = self.data_directory / "codex-fixture-rules-title-success"
+        copy_file(Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py", title_fixture)
+        title_fixture.chmod(0o755)
+        self.assert_success(self.call_cli(
+            "conversation", "send", untitled["id"], "--message", "Name this task.",
+            extra_environment={"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(title_fixture)},
+        )[0])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", untitled["id"])[0])["title"], "Generated fixture title")
+        starts = [json.loads(line) for line in Path(str(title_fixture) + ".thread-starts").read_text(encoding="utf-8").splitlines() if line.strip()]
+        bare_prompt = "Follow the instruction in the user's message."
+        title_thread = [start for start in starts if start.get("baseInstructions") == bare_prompt][-1]
+        self.assertIsNone(title_thread["developerInstructions"], "No Playhouse instructions or shared rules reach the title thread.")
+        self.assertEqual(title_thread["sandbox"], "read-only")
+        config = title_thread["config"]
+        self.assertEqual(config["project_doc_max_bytes"], 0)
+        self.assertEqual(config["skills"], {"include_instructions": False})
+        self.assertNotIn("mcp_servers", config)
+        for key in ("include_permissions_instructions", "include_apps_instructions", "include_environment_context",
+                    "include_collaboration_mode_instructions"):
+            self.assertIs(config[key], False, key)
+        for feature in ("shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks"):
+            self.assertIs(config["features"][feature], False, feature)
+        task_thread = [start for start in starts if start.get("baseInstructions") is None][-1]
+        self.assertIn("Shared global text for Codex.", task_thread["developerInstructions"], "The task's own thread still follows the rules.")
     # case-contract: test_mcp_catalog_lists_repo_global_and_managed_servers | The Skills page, titled Skills, Rules & MCP, switches to its MCP list with a Skills | Rules | MCP picker. MCP lists, in one sectioned list whose Repo, Global and Managed anchors scroll it to their sections, each task repository's servers from its worktree's .mcp.json and .codex/config.toml (keyed by the source repository and the server's name), the user's global servers from Claude Code's ~/.claude.json and Codex's config.toml, and the organization's managed-mcp.json. Each server row shows only its name led by one icon for the agents that start it in Playhouse sessions (the Claude logo for Claude only, the Codex logo for Codex only, a green check for every agent, and an outlined check naming the agents for some, such as Codex and OpenCode, which Playhouse passes nothing and which uses only the skills, rules and MCP servers it finds itself in the task's working folder and home folder), without hovering, and its other details show in a hint left of the row while the pointer rests on it, which carries no provider icon: each server shows its command or URL and only the names of its environment variables and headers, never their values, and names the agents that start it on their own and the ones Playhouse passes it to: a .mcp.json server is Claude's own and passed to Codex, a server defined the same way in both global files is one entry both CLIs start, a server only one CLI defines is passed to the other, an SSE server or one with a working folder reaches only the agent that can run it with the reason shown, a server Codex's config.toml turns off reaches neither, a server written inline in config.toml is listed but not editable, two global definitions that differ are flagged as a conflict, and the managed server is Claude's only and read-only. A repository without servers shows an empty state and an unreadable configuration file is reported. Reading a server returns its full definition, and an unknown server is not_found.
     def test_mcp_catalog_lists_repo_global_and_managed_servers(self):
         working = self.make_skill_repository("mcp-catalog-repo", {

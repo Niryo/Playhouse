@@ -78,6 +78,11 @@ package final class AtomImageLoader {
     }
 
     private nonisolated static func data(at url: URL, session: URLSession) async -> Data? {
+        // A file is read directly: Linux's URLSession serves no file URL.
+        if url.isFileURL {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return data.count <= maxBytes ? data : nil
+        }
         do {
             let (data, response) = try await session.data(from: url)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }

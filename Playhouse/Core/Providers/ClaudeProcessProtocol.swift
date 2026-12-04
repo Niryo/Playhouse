@@ -9,11 +9,12 @@ extension ClaudeSessionRunner {
         workspace: ConversationWorkspaceContext,
         developerInstructions: String?
     ) async throws -> [String: Any] {
+        let bareSystemPrompt = workspace.bareSystemPrompt
         // The session's previous turn may still be waiting for its suggestion, on this runner or
         // on the one its client let go of.
         endPromptSuggestionLinger()
         Self.lingeringRunners[sessionID]?.endPromptSuggestionLinger()
-        launchedWithPromptSuggestions = workspace.requestsPromptSuggestions && workspace.minimalSystemPrompt == nil
+        launchedWithPromptSuggestions = workspace.requestsPromptSuggestions && bareSystemPrompt == nil
         launchedAt = .now
         var arguments = [
             "-p",
@@ -23,7 +24,8 @@ extension ClaudeSessionRunner {
             "--include-partial-messages",
             "--forward-subagent-text",
             "--permission-prompt-tool", "stdio",
-            "--permission-mode", mode == .plan ? "plan" : "default"
+            // Plan mode adds its own instructions, and a bare turn has no tools to hold back.
+            "--permission-mode", mode == .plan && bareSystemPrompt == nil ? "plan" : "default"
         ]
         let forkSource = resume ? nil : owner?.forkSourceSessionID(for: sessionID)
         if let source = forkSource {
@@ -32,52 +34,13 @@ extension ClaudeSessionRunner {
         } else {
             arguments += [resume ? "--resume" : "--session-id", sessionID]
         }
-        if let minimalSystemPrompt = workspace.minimalSystemPrompt {
-            // Playhouse's own one-shot call: its prompt replaces Claude Code's, with no tools,
-            // skills, commands, settings files, MCP servers or added folders.
-            arguments += [
-                "--system-prompt", minimalSystemPrompt, "--tools", "", "--disable-slash-commands",
-                "--strict-mcp-config", "--setting-sources", "", "--exclude-dynamic-system-prompt-sections"
-            ]
-            if modelID != ClaudeCodeClient.defaultModelID { arguments += ["--model", modelID] }
-            if !persistsSessions { arguments.append("--no-session-persistence") }
-            return try await start(arguments: arguments, resume: resume, mode: mode, effort: effort, workingDirectory: workspace.cwd)
-        }
-        if workspace.isReadOnly {
-            arguments += ["--disallowedTools", ClaudeSessionRunner.readOnlyDeniedTools.joined(separator: ",")]
-        }
         if modelID != ClaudeCodeClient.defaultModelID { arguments += ["--model", modelID] }
         if !persistsSessions { arguments.append("--no-session-persistence") }
-        arguments += PromptSuggestions.claudeLaunchFlags(workspace)
-        for root in workspace.roots.dropFirst() { arguments += ["--add-dir", root.path] }
-        // Skills from the Agent Skills folders reach Claude Code through a
-        // Playhouse wrapper laid out as `.claude/skills`, and disabled skills are
-        // turned off for this run only, so the user's settings stay untouched.
-        if let bridge = workspace.skillBridge {
-            for directory in bridge.claudeAddDirectories { arguments += ["--add-dir", directory] }
+        if let bareSystemPrompt {
+            arguments += Self.bareHelperArguments(systemPrompt: bareSystemPrompt)
+        } else {
+            arguments += taskArguments(workspace: workspace, developerInstructions: developerInstructions)
         }
-        // Turned-off rule files are excluded the same way, AGENTS.md is read
-        // alongside a CLAUDE.md, and the working repository's .mcp.json servers
-        // are started or skipped, so they all share one --settings value.
-        var settings = RuleBridgeLaunch.claudeSettingsJSON(skills: workspace.skillBridge, rules: workspace.ruleBridge, mcp: workspace.mcpBridge)
-        if workspace.isReadOnly { settings = ClaudeSessionRunner.readOnlySettings(settings) }
-        if let settings {
-            arguments += ["--settings", settings]
-        }
-        // MCP servers Claude Code doesn't read itself, such as Codex's own or
-        // another task repository's, are added for this run only.
-        if let servers = workspace.mcpBridge?.claudeMcpConfig { arguments += ["--mcp-config", servers] }
-        // Background Bash and Agent/Task calls report through Claude Code's task
-        // events and keep the turn open, so Claude may end its response while
-        // they run instead of blocking on a wait it cannot satisfy. Only a process
-        // detached with `&` or `nohup` is invisible to Claude Code and Playhouse.
-        var systemPrompt = ClaudeCodeClient.executionInstruction
-        // Rule files Claude Code does not load itself, such as ~/.agents/AGENTS.md
-        // or Codex's global AGENTS.md, follow the task's instructions.
-        if let instructions = RuleBridgeLaunch.combined(developerInstructions, workspace.ruleBridge?.claudeInstructions) {
-            systemPrompt += "\n\n" + instructions
-        }
-        arguments += ["--append-system-prompt", systemPrompt]
 
         // Claude Code finds a session to resume under its working folder. A rootless task's
         // folder follows the repository root setting (and was the home folder in earlier
@@ -213,6 +176,59 @@ extension ClaudeSessionRunner {
             "environmentNames": environment.keys.sorted().joined(separator: ",")
         ]))
         return try await controlRequest(["subtype": "initialize"])
+    }
+
+    /// A bare helper turn's context is `systemPrompt` and its message: it replaces Claude
+    /// Code's own system prompt, and no settings files (so no CLAUDE.md, skills, plugins or
+    /// hooks), MCP servers, slash commands or tools load, and the per-machine sections Claude
+    /// Code adds to a system prompt (working folder, git status) are left out too.
+    package nonisolated static func bareHelperArguments(systemPrompt: String) -> [String] {
+        [
+            "--system-prompt", systemPrompt,
+            "--setting-sources", "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--tools", "",
+            "--exclude-dynamic-system-prompt-sections"
+        ]
+    }
+
+    private func taskArguments(workspace: ConversationWorkspaceContext, developerInstructions: String?) -> [String] {
+        var arguments: [String] = []
+        if workspace.isReadOnly {
+            arguments += ["--disallowedTools", ClaudeSessionRunner.readOnlyDeniedTools.joined(separator: ",")]
+        }
+        arguments += PromptSuggestions.claudeLaunchFlags(workspace)
+        for root in workspace.roots.dropFirst() { arguments += ["--add-dir", root.path] }
+        // Skills from the Agent Skills folders reach Claude Code through a
+        // Playhouse wrapper laid out as `.claude/skills`, and disabled skills are
+        // turned off for this run only, so the user's settings stay untouched.
+        if let bridge = workspace.skillBridge {
+            for directory in bridge.claudeAddDirectories { arguments += ["--add-dir", directory] }
+        }
+        // Turned-off rule files are excluded the same way, AGENTS.md is read
+        // alongside a CLAUDE.md, and the working repository's .mcp.json servers
+        // are started or skipped, so they all share one --settings value.
+        var settings = RuleBridgeLaunch.claudeSettingsJSON(skills: workspace.skillBridge, rules: workspace.ruleBridge, mcp: workspace.mcpBridge)
+        if workspace.isReadOnly { settings = ClaudeSessionRunner.readOnlySettings(settings) }
+        if let settings {
+            arguments += ["--settings", settings]
+        }
+        // MCP servers Claude Code doesn't read itself, such as Codex's own or
+        // another task repository's, are added for this run only.
+        if let servers = workspace.mcpBridge?.claudeMcpConfig { arguments += ["--mcp-config", servers] }
+        // Background Bash and Agent/Task calls report through Claude Code's task
+        // events and keep the turn open, so Claude may end its response while
+        // they run instead of blocking on a wait it cannot satisfy. Only a process
+        // detached with `&` or `nohup` is invisible to Claude Code and Playhouse.
+        var systemPrompt = ClaudeCodeClient.executionInstruction
+        // Rule files Claude Code does not load itself, such as ~/.agents/AGENTS.md
+        // or Codex's global AGENTS.md, follow the task's instructions.
+        if let instructions = RuleBridgeLaunch.combined(developerInstructions, workspace.ruleBridge?.claudeInstructions) {
+            systemPrompt += "\n\n" + instructions
+        }
+        arguments += ["--append-system-prompt", systemPrompt]
+        return arguments
     }
 
     package func controlRequest(_ request: [String: Any]) async throws -> [String: Any] {

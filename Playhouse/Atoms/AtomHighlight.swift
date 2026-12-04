@@ -36,6 +36,11 @@ extension PHView {
 #if DEBUG
 package enum AtomHighlight {
     package static let defaultsKey = "highlightNativeAtoms"
+
+    #if os(Linux)
+    /// Whether the item is on; a body that reads it is updated when it changes.
+    package static var isEnabled: Bool { PHAppStorage(wrappedValue: false, defaultsKey).wrappedValue }
+    #endif
 }
 
 private struct HighlightNativeAtomsKey: PHEnvironmentKey {
@@ -74,14 +79,62 @@ private struct AtomHighlightModifier: PHViewModifier {
 
     @PHViewBuilder
     func body(content: Content) -> some PHView {
+        #if os(Linux)
+        // The GTK window's board and pages sit inside atoms, so the content keeps its place while
+        // the flag changes, and with it the state below it (an open task, the catalog's page).
+        content.modifier(AtomHighlightGtkOverlay(atom: atom, enabled: enabled))
+        #else
         if enabled {
             content.modifier(AtomHighlightOverlay(atom: atom))
         } else {
             content
         }
+        #endif
     }
 }
 
+#if os(Linux)
+/// `AtomHighlightOverlay` for GTK, drawn only while `enabled`. GTK names no generic container,
+/// so the outline carries the atom's type as its accessible value instead of its label, and the
+/// outline and the type label let the pointer through to the atom.
+private struct AtomHighlightGtkOverlay: PHViewModifier {
+    let atom: AtomType
+    let enabled: Bool
+    @PHState private var hovering = false
+    @PHState private var hover = PHWidgetHover()
+
+    func body(content: Content) -> some PHView {
+        let color: PHColor = atom.isContainer ? .orange : .green
+        hover.changed = { inside in
+            if hovering != (enabled && inside) { hovering = enabled && inside }
+        }
+        // One overlay, empty while off, and the pointer tracked on the atom's own widget rather
+        // than a hover target around it: a container keeps this while nothing is outlined.
+        return content
+            .phTrackHover(hover)
+            .overlay(alignment: .topLeading) {
+                if enabled {
+                    PHZStack(alignment: .topLeading) {
+                        PHRectangle()
+                            .strokeBorder(color.opacity(0.8), lineWidth: 1)
+                            .accessibilityValue(atom.rawValue)
+                            .accessibilityIdentifier(atom.isContainer ? "atom-highlight-container" : "atom-highlight-leaf")
+                        if hovering {
+                            PHText(atom.rawValue)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 3)
+                                .background(color, in: PHRoundedRectangle(cornerRadius: 2))
+                                .fixedSize()
+                                .accessibilityIdentifier("atom-hover-label")
+                        }
+                    }
+                    .phPassesPointerThrough()
+                }
+            }
+    }
+}
+#else
 /// Containers are orange and leaves green, so a composite built from atoms
 /// reads apart from a native view holding a single atom. The outline also
 /// names the atom and its role to accessibility (Accessibility Inspector, UI
@@ -120,4 +173,5 @@ private struct AtomHighlightOverlay: PHViewModifier {
             .phOnHover { hovering = $0 }
     }
 }
+#endif
 #endif

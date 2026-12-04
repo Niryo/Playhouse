@@ -158,7 +158,9 @@ extension LinuxUIFixture {
         holdGoal()
         try submitGoal(second)
         try waitForWorkingGoal(second)
-        _ = try waitFor("active-goal-progress-row", timeout: .seconds(10))
+        // A working goal's row counts its seconds, so two reads of it never match while reads take a
+        // second or more: wait for it to show rather than for it to hold still.
+        try waitUntil(timeout: .seconds(10), "The working goal's row shows.") { (try self.query("active-goal-progress-row"))?.width ?? 0 > 0 }
         try waitUntil(timeout: .seconds(10), "Unexpected goal title: \(goalTitle())") {
             goalTitle().contains("Pursuing goal") && goalTitle().contains(second)
         }

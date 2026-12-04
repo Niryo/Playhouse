@@ -60,6 +60,25 @@ package enum WorkspaceSettings {
         }
     }
 
+    /// A test launch's suite, one instance per name as the app's own preferences are. Each
+    /// instance keeps its own copy in memory, so with a new one on every read a window kept
+    /// showing a setting a manager had just changed through another (Add Plugin mode, for seconds).
+    private static let testSuites = TestSuites()
+
+    private final class TestSuites: @unchecked Sendable {
+        private let lock = NSLock()
+        private var suites: [String: UserDefaults] = [:]
+
+        func named(_ name: String) -> UserDefaults? {
+            lock.lock()
+            defer { lock.unlock() }
+            if let suite = suites[name] { return suite }
+            let suite = WriteThroughDefaults(suiteName: name)
+            suites[name] = suite
+            return suite
+        }
+    }
+
     /// Whether two preference snapshots hold the same values. Linux Foundation's `NSDictionary`
     /// compares the Swift values it boxes by identity, so it never finds two snapshots equal.
     package static func samePreferences(_ lhs: Any, _ rhs: Any) -> Bool {
@@ -113,14 +132,23 @@ package enum WorkspaceSettings {
     /// PR saved as their own, before Manual became the default.
     package static let existingTaskPullRequestModesPinnedKey = "existingTaskPullRequestModesPinned"
 
+    #if DEBUG
+    /// A test launch's preferences suite. On Linux it is one instance per name, so the daemon's
+    /// store for a request and the managers that read `preferencesStore` share one copy of it.
+    package static func testSuite(named name: String) -> UserDefaults? {
+        #if os(Linux)
+        testSuites.named(name)
+        #else
+        UserDefaults(suiteName: name)
+        #endif
+    }
+    #endif
+
     package static var preferencesStore: UserDefaults {
         #if DEBUG
-        if let suiteName = PlayhouseProcessEnvironment.current["PLAYHOUSE_E2E_DEFAULTS_SUITE"] {
-            #if os(Linux)
-            if let suite = WriteThroughDefaults(suiteName: suiteName) { return suite }
-            #else
-            if let suite = UserDefaults(suiteName: suiteName) { return suite }
-            #endif
+        if let suiteName = PlayhouseProcessEnvironment.current["PLAYHOUSE_E2E_DEFAULTS_SUITE"],
+           let suite = testSuite(named: suiteName) {
+            return suite
         }
         #endif
         return applicationPreferences
@@ -177,9 +205,22 @@ package struct ConversationWorkspaceContext {
     /// Whether the turn's provider is launched asking for its own next-prompt suggestions
     /// (`PromptSuggestions.requestsNative`). Only a task or chat turn's own launch sets it.
     package var requestsPromptSuggestions = false
-    /// Set for Playhouse's minimal one-shot calls: the whole system prompt the provider runs
-    /// with, which then loads no built-in prompt, skills, rules, MCP servers or tools.
-    package var minimalSystemPrompt: String?
+    /// Set for a one-shot helper turn, such as naming a task, whose whole context is this
+    /// system prompt and its message: the provider's own system prompt, rule files, skills,
+    /// MCP servers, plugins, hooks and tools are left out, as far as each provider allows
+    /// (see `CodexAppServerClient.bareHelperThreadConfig`). See `bareHelper(systemPrompt:)`.
+    package private(set) var bareSystemPrompt: String?
+
+    /// This workspace for a bare helper turn: what a turn's launch adds is dropped, and the
+    /// providers launch with `systemPrompt` as everything besides the message.
+    package func bareHelper(systemPrompt: String) -> ConversationWorkspaceContext {
+        var bare = self
+        bare.skillBridge = nil
+        bare.ruleBridge = nil
+        bare.mcpBridge = nil
+        bare.bareSystemPrompt = systemPrompt
+        return bare
+    }
 
     /// One Codex thread config joining what skills and MCP servers each need.
     package var codexThreadConfig: [String: Any]? {

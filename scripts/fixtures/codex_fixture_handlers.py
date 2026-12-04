@@ -232,8 +232,9 @@ def run_reattach_server(runtime):
             thread_id = params.get("threadId") or str(runtime.uuid.uuid4())
             thread = threads.setdefault(thread_id, {"items": [], "turns": []})
             thread["instructions"] = params.get("developerInstructions") or thread.get("instructions")
-            # Playhouse's minimal one-shot call (a suggested next prompt) answers at once.
-            if params.get("baseInstructions") is not None:
+            # Playhouse's minimal one-shot call (a suggested next prompt) answers at once. It runs on
+            # an ephemeral thread; the bare task-title thread also has base instructions but isn't.
+            if params.get("baseInstructions") is not None and params.get("ephemeral") is True:
                 thread["minimal"] = True
             if method == "thread/resume":
                 log("reattach-resumes", {"threadId": thread_id, "excludeTurns": params.get("excludeTurns")})

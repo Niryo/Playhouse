@@ -897,6 +897,8 @@ def run_plugin_agent():
 
 # The next prompt a Claude Code turn launched with --prompt-suggestions reports after its result.
 NATIVE_PROMPT_SUGGESTION = "Run the fixture tests next"
+# The system prompt of Playhouse's bare task-title turn (`ConversationTitleGenerator.systemPrompt`).
+TITLE_SYSTEM_PROMPT = "Follow the instruction in the user's message."
 # The fallback suggestion Playhouse's minimal call gets back.
 MINIMAL_PROMPT_SUGGESTION = "Show me the generated diff"
 
@@ -950,7 +952,9 @@ def main():
         return run_plugin_agent()
     if "-reattach" in Path(sys.argv[0]).name and "-p" in sys.argv:
         return run_reattach_turn()
-    if argument("--system-prompt") is not None:
+    # Every bare helper turn replaces the system prompt; the task-title turn (with Playhouse's
+    # one-line prompt) still runs as an ordinary fixture turn, so its title and history stay.
+    if argument("--system-prompt") not in (None, TITLE_SYSTEM_PROMPT):
         return run_minimal_prompt()
     history_path = Path(str(sys.argv[0]) + ".history")
     instructions = argument("--append-system-prompt") or ""

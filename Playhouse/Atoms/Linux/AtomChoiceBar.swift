@@ -14,6 +14,13 @@ package struct AtomChoiceBar: PHView {
     }
 
     package var body: some PHView {
+        // The atom's own outline for Debug ▸ Highlight Native Atoms: it is composed of other
+        // atoms, which outline only themselves.
+        unhighlighted.atomHighlight(.choiceBar)
+    }
+
+    @PHViewBuilder
+    private var unhighlighted: some PHView {
         AtomStack(
             props: StackProps(axis: "h", spacing: 2, group: true, fill: "primary", fillOpacity: 0.06, cornerRadius: 7),
             common: surface

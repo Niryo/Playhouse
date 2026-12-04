@@ -864,14 +864,14 @@ package final class ClaudeCodeClient: ConversationProviderClient {
         ClaudeCodeClient(executableOverride: executableOverrideSetting, configDirectoryOverride: configDirectoryOverride, persistsSessions: false)
     }
 
-    /// One turn launched with the minimal profile (`ConversationWorkspaceContext.minimalSystemPrompt`)
-    /// in an empty folder, so no CLAUDE.md is found either.
+    /// One bare helper turn (`ConversationWorkspaceContext.bareHelper(systemPrompt:)`) in an
+    /// empty folder, so no CLAUDE.md is found either.
     /// Runs on a helper client of its own, so the call never shares this client's conversations.
     package func runMinimalPrompt(systemPrompt: String, input: String, modelID: String) async throws -> String {
         let helper = ClaudeCodeClient(executableOverride: executableOverrideSetting, configDirectoryOverride: configDirectoryOverride, persistsSessions: false)
         defer { helper.shutdown() }
-        var workspace = try ConversationWorkspaceContext(roots: [], rootlessDirectory: PromptSuggestions.emptyWorkingDirectory())
-        workspace.minimalSystemPrompt = systemPrompt
+        let workspace = try ConversationWorkspaceContext(roots: [], rootlessDirectory: PromptSuggestions.emptyWorkingDirectory())
+            .bareHelper(systemPrompt: systemPrompt)
         let threadID = try await helper.startThread(workspace: workspace, modelID: modelID, developerInstructions: nil)
         var answer = ""
         try await helper.sendMessage(input, mode: .code, modelID: modelID, threadID: threadID, workspace: workspace, onFinalMessage: { answer = $0 })

@@ -14,6 +14,13 @@ package struct AtomToggle: PHView {
     }
 
     package var body: some PHView {
+        // The atom's own outline for Debug ▸ Highlight Native Atoms: it is composed of other
+        // atoms, which outline only themselves.
+        unhighlighted.atomHighlight(.toggle)
+    }
+
+    @PHViewBuilder
+    private var unhighlighted: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 8), common: layout) {
             if props.showsLabel == true, let label = common.label {
                 AtomText(props: TextProps(text: label))

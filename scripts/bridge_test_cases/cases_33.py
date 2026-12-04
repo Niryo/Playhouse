@@ -96,7 +96,7 @@ class BridgeTestCases33:
         self.assertTrue(any(message["role"] == "assistant" for message in history["messages"]), history)
         self.assertEqual(self.minimal_calls(executable), [], "An inline suggestion needs no fallback call.")
 
-    # case-contract: test_prompt_suggestion_generated_fallback_minimal_context | When a turn ends without its provider's own suggestion (a Codex answer with no tag, a Claude turn with no prompt_suggestion), Playhouse asks the provider's cheapest model once, and its answer becomes the suggestion with source generated. The call sends only the prompt-suggestion system prompt (a changed prompt-suggestion prompt is what it sends) and the agent's last message: on Codex an ephemeral, read-only thread in an empty folder whose base instructions are that prompt, on Codex's small model with no developer instructions, low effort, and project docs, skill and app instructions, MCP servers, web search and the multi-agent, app and plugin features turned off; on Claude Code a run on Haiku whose --system-prompt replaces Claude Code's own, with no tools, slash commands, setting sources or MCP servers, no appended instructions, settings or added folders, in an empty folder. The suggestion persists across a daemon restart. In the visible UI the generated suggestion shows as a chip above the composer.
+    # case-contract: test_prompt_suggestion_generated_fallback_minimal_context | When a turn ends without its provider's own suggestion (a Codex answer with no tag, a Claude turn with no prompt_suggestion), Playhouse asks the provider's cheapest model once, and its answer becomes the suggestion with source generated. The call sends only the prompt-suggestion system prompt (a changed prompt-suggestion prompt is what it sends) and the agent's last message: on Codex an ephemeral, read-only thread in an empty folder whose base instructions are that prompt, on Codex's small model with no developer instructions, low effort, and the bare helper config an untitled task's title thread also uses: project docs, skill and app instructions, web search and the multi-agent, app, plugin and shell features turned off; on Claude Code a run on Haiku whose --system-prompt replaces Claude Code's own, with no tools, slash commands, setting sources or MCP servers, no appended instructions, settings or added folders, in an empty folder. The suggestion persists across a daemon restart. In the visible UI the generated suggestion shows as a chip above the composer.
     def test_prompt_suggestion_generated_fallback_minimal_context(self):
         codex_environment = self.install_codex_fixture("codex-fixture-generated-suggestion-unique-turns-success")
         codex = codex_environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"]
@@ -123,7 +123,8 @@ class BridgeTestCases33:
         config = start["config"]
         self.assertEqual(config["project_doc_max_bytes"], 0, config)
         self.assertEqual(config["skills"], {"include_instructions": False}, config)
-        self.assertEqual(config["mcp_servers"], {}, config)
+        for feature in ("shell_tool", "unified_exec", "hooks"):
+            self.assertFalse(config["features"][feature], feature)
         self.assertEqual(config["web_search"], "disabled", config)
         for feature in ("apps", "plugins", "multi_agent"):
             self.assertFalse(config["features"][feature], feature)
