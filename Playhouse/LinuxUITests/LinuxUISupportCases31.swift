@@ -131,6 +131,9 @@ extension LinuxUIFixture {
     /// Opens the app bar's Plugins menu (macOS's menu bar Plugins menu), closing an open one first.
     func openPluginsMenu() throws {
         if try query("open-plugin-catalog") != nil { try keys("Escape"); try waitForAbsence("open-plugin-catalog", timeout: .seconds(3)) }
+        // The pointer arrives at the button fresh, as a person's does: with it still on the button
+        // after Escape closed the menu, GTK under load took the next press for the closed menu.
+        try movePointerOutsideWindow()
         try click(waitFor("plugins-menu"))
         _ = try waitFor("open-plugin-catalog", timeout: .seconds(5))
     }

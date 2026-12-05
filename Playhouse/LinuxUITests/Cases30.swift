@@ -275,6 +275,9 @@ extension LinuxUIFixture {
         }
         try keys("Escape")
         try waitForAbsence("conversation-repository-branch-value", timeout: .seconds(5))
+        // The pointer leaves the spot where the closed popover was first: under load GTK took the
+        // next press for the closed popover, and the remove button showed its tooltip but never acted.
+        try moveMouseAway()
         try click(waitFor("remove-conversation-repository-primary-auto 3"))
         try waitUntil(timeout: .seconds(10), "Removing the third chip removes only that worktree.") {
             (try? self.worktreeRecords30(repeatedID).compactMap { $0["branch"] as? String }) == ["auto", "repeated-second-ui"]
