@@ -121,6 +121,17 @@ package enum CLICommandCatalog {
         command("task title", "<task-id> --prompt <text>", "Generate a task title from a prompt.", internalUse),
         command("task reconcile", "<task-id>", "Reconcile a task's stored turn state with its provider.", internalUse),
 
+        command("epic list", "[--all]", "List the Backlog's epics with their tasks and progress; --all includes epics marked done.", board),
+        command("epic get|show", "<epic-id>", "Show one epic: its tasks, their statuses, and how many are waiting, in progress and done.", board),
+        command("epic create", "--title <title> [--task <task-id>...]", "Create an epic in the Backlog, optionally grouping tasks into it.", board),
+        command("epic rename", "<epic-id> --title <title>", "Rename an epic.", board),
+        command("epic add", "<epic-id> --task <task-id> [--task <task-id>...]", "Add tasks to an epic, taking each out of any other epic.", board),
+        command("epic remove", "<epic-id> --task <task-id> [--task <task-id>...]", "Take tasks out of an epic; they stay on the board as ordinary tasks.", board),
+        command("epic expand|collapse", "<epic-id>", "Open or close an epic on the Backlog.", board),
+        command("epic done", "<epic-id>", "Mark an epic done once all its tasks are done, which takes it off the Backlog.", board),
+        command("epic reopen", "<epic-id>", "Return an epic marked done to the Backlog.", board),
+        command("epic delete", "<epic-id> [--delete-tasks]", "Delete an epic, keeping its tasks as ordinary tasks; --delete-tasks deletes them too.", chat),
+
         command("task progress publish", "<task-id> --type <planning|searching|building|running|testing|reviewing|writing|committing> [--detail <text>]",
                 "Show what the task's agent is doing on its card.", task),
         command("task progress custom", "<task-id> --label <label> [--detail <text>]", "Show a custom progress label on the task's card.", task),

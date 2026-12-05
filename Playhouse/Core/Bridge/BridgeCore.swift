@@ -536,6 +536,8 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     /// The name and presentation a plugin editor was set up with; the empty conversation shows them.
     package let pluginAuthoringName: String?
     package let pluginAuthoringPresentation: String?
+    /// The epic the task belongs to, if any.
+    package var epicID: UUID? = nil
 
     /// Accepts any conversation owner: a board task, or the standalone chat, which reports
     /// empty workspace roots and worktrees because it has none.
@@ -544,6 +546,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         schedule = boardTask.flatMap(TaskScheduleRecord.init(task:))
         scheduleSourceTaskID = boardTask?.scheduleSourceTaskID
         limitContinueAt = boardTask?.limitContinueAt
+        epicID = boardTask?.epicID
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement
         authoredPluginID = (task as? StandaloneChat)?.authoredPluginID
         pluginAuthoringName = (task as? StandaloneChat)?.pluginAuthoringName

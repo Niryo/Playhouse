@@ -510,6 +510,13 @@ package final class PlayhouseBridgeRuntime {
                     try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
                     result = .object(["deleted": .boolean(true)])
                 }
+            case "epic.list", "epic.get", "epic.create", "epic.rename", "epic.add", "epic.remove",
+                 "epic.expand", "epic.collapse", "epic.done", "epic.reopen", "epic.delete":
+                result = try await epicOperation(request, taskManager: taskManager) { taskID in
+                    let clients = conversationClients()
+                    let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
+                    try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
+                }
             case "task.delete.requires-confirmation":
                 let requiresConfirmation = try await taskManager.deleteRequiresConfirmation(request.requiredUUID("taskID"))
                 result = .object(["requiresConfirmation": .boolean(requiresConfirmation)])
@@ -1297,7 +1304,7 @@ package final class PlayhouseBridgeRuntime {
             #if os(Linux)
             // The user-session timer runs only while an active schedule exists, so recheck it after
             // anything that can add, pause or remove one, including deleting or archiving its task.
-            if request.command.hasPrefix("schedule.") || request.command == "task.delete" || request.command == "task.move" {
+            if request.command.hasPrefix("schedule.") || request.command == "task.delete" || request.command == "task.move" || request.command == "epic.delete" {
                 SchedulerAgent.syncInstalledStore(container.storeURL, tasks: taskManager)
             }
             #endif

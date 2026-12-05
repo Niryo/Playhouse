@@ -44,7 +44,8 @@ package struct KanbanColumnModel: Codable, Equatable {
     package var tint: String?
     package var empty: Empty?
 
-    package init(status: TaskStatus, taskCount: Int, idPrefix: String = "") {
+    /// `hasEpics`: the Backlog holds epics, which aren't counted as tasks but keep it from being empty.
+    package init(status: TaskStatus, taskCount: Int, hasEpics: Bool = false, idPrefix: String = "") {
         self.idPrefix = idPrefix
         key = status.accessibilityKey
         title = status.rawValue.uppercased()
@@ -58,7 +59,7 @@ package struct KanbanColumnModel: Codable, Equatable {
         addHelp = status == .backlog ? "Add task to Backlog" : nil
         notice = status == .blocked ? "Waiting for user intervention" : nil
         tint = status == .waitingResponse ? accent : nil
-        empty = taskCount > 0 ? nil : Empty(
+        empty = taskCount > 0 || hasEpics ? nil : Empty(
             icon: status == .done ? PHIcon.checkmarkCircle.name : "tray",
             title: "No tasks yet",
             hint: status == .backlog ? "Create a task to get started" : "Drop a task here",

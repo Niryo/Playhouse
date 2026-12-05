@@ -115,6 +115,9 @@
     "test_done_task_accepts_follow_up_conversation",
     "test_done_task_follow_up_reopen_failure_keeps_task_done",
     "test_done_task_follow_up_setup_failure_restores_draft",
+    "test_epic_colors_are_distinct_and_recycled",
+    "test_epic_delete_keeps_or_deletes_its_tasks",
+    "test_epic_groups_backlog_tasks_and_reports_progress",
     "test_external_git_edits_and_commit_refresh_workspace_changes",
     "test_green_mode_fixes_pull_request_conflicts_with_custom_prompts",
     "test_headless_plugin_exposes_slash_commands",
@@ -473,7 +476,10 @@
     "test_prompt_suggestion_claude_native",
     "test_prompt_suggestion_codex_inline",
     "test_prompt_suggestion_generated_fallback_minimal_context",
-    "test_prompt_suggestion_disabled_dismiss_and_failures"
+    "test_prompt_suggestion_disabled_dismiss_and_failures",
+    "test_epic_colors_are_distinct_and_recycled",
+    "test_epic_delete_keeps_or_deletes_its_tasks",
+    "test_epic_groups_backlog_tasks_and_reports_progress"
   ],
   "installed": [
     "test_update_rejects_tampered_release"

@@ -158,6 +158,11 @@ xcrun swiftc -parse-as-library -swift-version 5 -O \
   "${repository_root}/scripts/task-store-seeding.swift" \
   "${repository_root}/scripts/seed-task-pr-link.swift" \
   -o "${task_pr_seeder}"
+task_status_seeder="${fixture_root}/seed-task-status"
+xcrun swiftc -parse-as-library -swift-version 5 -O \
+  "${repository_root}/scripts/task-store-seeding.swift" \
+  "${repository_root}/scripts/seed-task-status.swift" \
+  -o "${task_status_seeder}"
 legacy_chat_seeder="${fixture_root}/seed-legacy-standalone-chat-task"
 xcrun swiftc -parse-as-library -swift-version 5 -O \
   "${repository_root}/scripts/task-store-seeding.swift" \

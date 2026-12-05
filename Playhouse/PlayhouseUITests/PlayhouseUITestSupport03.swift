@@ -490,6 +490,23 @@ extension PlayhouseUITests {
         XCTAssertEqual(seed.terminationStatus, 0, "The isolated task record should be seeded: \(seedText)")
         XCTAssertTrue(seedText.contains("Seeded linked PR #\(number)"), seedText)
     }
+    /// Puts tasks in a board column directly, as a finished turn would, with the precompiled
+    /// `seed-task-status` seeder.
+    func seedTaskStatus(_ status: String, taskIDs: [String]) throws {
+        let seeder = WorkspaceFixture.root.appendingPathComponent("seed-task-status")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: seeder.path), "The precompiled task-status seeder should be executable.")
+        let seed = Process()
+        seed.executableURL = seeder
+        seed.arguments = [dataDirectory.path, status] + taskIDs
+        let seedOutput = Pipe()
+        seed.standardOutput = seedOutput
+        seed.standardError = seedOutput
+        try seed.run()
+        seed.waitUntilExit()
+        let seedText = String(data: seedOutput.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        XCTAssertEqual(seed.terminationStatus, 0, "The isolated task statuses should be seeded: \(seedText)")
+        XCTAssertTrue(seedText.contains("as \(status)"), seedText)
+    }
     func clearTaskProviderSession(taskID: String) throws {
         let seeder = WorkspaceFixture.root.appendingPathComponent("seed-task-pr-link")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: seeder.path), "The precompiled task-store fixture seeder should be executable.")

@@ -634,6 +634,12 @@ package struct RemoteConversationManager {
         try await daemon.call("task.delete", ["taskID": id(taskID)])
     }
 
+    /// Deletes an epic in the daemon, which also deletes its tasks when `deleteTasks`, stopping
+    /// their agents the way `task delete` does.
+    package func deleteEpic(epicID: UUID, deleteTasks: Bool) async throws {
+        try await daemon.call("epic.delete", ["epicID": id(epicID), "deleteTasks": .boolean(deleteTasks)])
+    }
+
     /// Starts one run of a schedule now. The turn runs in the daemon.
     package func runScheduleNow(taskID: UUID) async throws -> ScheduledRunOutcome {
         try await daemon.call("schedule.run-now", ["taskID": id(taskID)]).decoded(ScheduledRunOutcome.self)

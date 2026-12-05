@@ -757,6 +757,23 @@ extension LinuxUIFixture {
         return executable
     }
 
+    /// Puts tasks in a board column directly, as a finished turn would, as the macOS `seedTaskStatus`.
+    func seedTaskStatus(_ status: String, taskIDs: [String]) throws {
+        let executable = dataDirectory.appendingPathComponent("seed-task-status").path
+        if !FileManager.default.isExecutableFile(atPath: executable) {
+            let repository = URL(fileURLWithPath: scripts).deletingLastPathComponent().deletingLastPathComponent()
+            try command("/usr/bin/env", [
+                "swiftc", "-parse-as-library", "-swift-version", "5", "-O",
+                "-I", repository.appendingPathComponent("Vendor/GRDB.swift/Sources/GRDBSQLite").path,
+                repository.appendingPathComponent("scripts/task-store-seeding.swift").path,
+                repository.appendingPathComponent("scripts/seed-task-status.swift").path,
+                "-o", executable,
+            ])
+        }
+        let output = String(decoding: try command(executable, [dataDirectory.path, status] + taskIDs), as: UTF8.self)
+        try assert(output.contains("as \(status)"), output)
+    }
+
     func seedTaskPullRequest(taskID: String, number: Int, url: String, repositoryIndex: Int = 0) throws {
         var arguments = [dataDirectory.path, taskID, String(number), url]
         if repositoryIndex > 0 { arguments.append(String(repositoryIndex)) }

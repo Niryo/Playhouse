@@ -521,13 +521,13 @@ package final class ModelQuery<Model: PersistentModel> {
 }
 
 package enum ModelStoreSchema {
-    package static let tables = [BoardTask.tableName, StandaloneChat.tableName]
+    package static let tables = [BoardTask.tableName, StandaloneChat.tableName, BoardEpic.tableName]
     /// Bump when a persisted property is added, so existing stores gain its column. A store
     /// already at this version is used as it is: a column missing from it is an error that
     /// reads report, never something papered over.
     /// `ModelStoreTests.testTheSchemaVersionMatchesThePersistedColumns` fails until the
     /// version and its recorded column list there are updated together.
-    package static let version = 2
+    package static let version = 4
 
     package static func migrate(_ db: Database) throws {
         guard try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0 < version else { return }
@@ -544,6 +544,7 @@ package enum ModelStoreSchema {
         switch table {
         case BoardTask.tableName: columnList(BoardTask.self)
         case StandaloneChat.tableName: columnList(StandaloneChat.self)
+        case BoardEpic.tableName: columnList(BoardEpic.self)
         default: preconditionFailure("\(table) is not a table of the model store.")
         }
     }
@@ -559,8 +560,10 @@ package enum ModelStoreSchema {
             """)
         try prepareTable(BoardTask.self, db)
         try prepareTable(StandaloneChat.self, db)
+        try prepareTable(BoardEpic.self, db)
         try db.execute(sql: """
             CREATE INDEX IF NOT EXISTS board_tasks_by_status ON board_tasks(statusRawValue, createdAt);
+            CREATE INDEX IF NOT EXISTS board_tasks_by_epic ON board_tasks(epicID);
             CREATE INDEX IF NOT EXISTS standalone_chats_by_parallel ON standalone_chats(parallelOfChatID);
             """)
     }

@@ -420,4 +420,326 @@ extension PlayhouseUITests {
         let returned = waitForPromptSuggestionChip(Self.nativePromptSuggestion)
         attachElementScreenshot(returned, named: "The chip returns after turning suggestions back on")
     }
+
+    // MARK: Epics
+
+    /// The result of a CLI call that must succeed.
+    func epicCLI(_ arguments: [String]) throws -> [String: Any] {
+        try XCTUnwrap(try runCLI(arguments)["result"] as? [String: Any], "CLI \(arguments) returned no object.")
+    }
+
+    // case-contract: test_epic_groups_backlog_tasks_and_reports_progress | An epic groups board tasks under a title and can be renamed (in the window from its right-click menu): tasks join it at creation or later, a task added to another epic leaves its first one, and removed tasks stay on the board as ordinary tasks; every task record names its epic. The epic counts its tasks as waiting (Backlog), in progress (In Progress, Waiting Response, Review or Blocked) and done, keeps started and done tasks as members with their statuses (in the window its in progress and done counts list those titles, and a title opens its task), and saves whether it is open across fresh CLI reads. It can be marked done only once every task is done, which takes it off the epic list (epic list --all still shows it); a task of it leaving Done, a task added to it, or reopening it returns it to the list. Blank titles, unknown epics, removing a task that isn't a member, and marking an unfinished or empty epic done are rejected without changing anything.
+    func test_epic_groups_backlog_tasks_and_reports_progress() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        launchApp(defaultParent: fixture.parent.path)
+        let titles = ["Design welcome screen", "Add sample repository picker", "Write first-run tips", "Audit onboarding flow"]
+        for title in titles { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
+        let ids = try titles.map { try taskID(named: $0) }
+        let cards = ids.map { element("task-card-\($0.uppercased())") }
+        assertCLIError(try runCLI(["epic", "create", "--title", " "], expectedStatus: 2), code: "invalid_argument")
+        let epic = try epicCLI(["epic", "create", "--title", "Onboarding", "--task", ids[0], "--task", ids[1], "--task", ids[2]])
+        let epicID = try XCTUnwrap(epic["id"] as? String)
+        let epicTasks = element("epic-tasks-\(epicID)")
+        func isInsideEpic(_ index: Int) -> Bool { epicTasks.exists && epicTasks.descendants(matching: .any)["task-card-\(ids[index].uppercased())"].exists }
+
+        // Closed, the epic is just its title: its tasks' cards and its progress header stay inside it.
+        let backlog = element("column-backlog")
+        let toggle = element("epic-toggle-\(epicID)")
+        XCTAssertTrue(element("epic-\(epicID)").waitToExist(timeout: 10), "The epic should appear in the Backlog.")
+        XCTAssertEqual(toggle.label, "Onboarding, 3 tasks", "The header names the epic and counts its tasks.")
+        XCTAssertEqual(element("epic-card-\(epicID)").label, "Onboarding", "The closed epic's card is named by its title.")
+        let waiting = element("epic-waiting-\(epicID)")
+        let started = element("epic-started-\(epicID)")
+        let done = element("epic-done-\(epicID)")
+        XCTAssertFalse(element("epic-progress-\(epicID)").exists, "A closed epic shows no progress header.")
+        XCTAssertFalse(waiting.exists, "The counts are inside the open epic only.")
+        XCTAssertFalse(element("epic-actions-\(epicID)").exists, "The epic has no actions button; its menu is the right-click menu.")
+        let tileTexts = element("epic-\(epicID)").descendants(matching: .staticText).allElementsBoundByIndex.map { accessibleLabelOrValue(of: $0) }
+        XCTAssertFalse(tileTexts.contains { $0 == "EPIC" || $0.hasSuffix("tasks") }, "The closed tile shows no EPIC label and no task counter: \(tileTexts).")
+        for card in cards.prefix(3) { XCTAssertFalse(card.exists, "A closed epic hides its waiting tasks.") }
+        XCTAssertTrue(backlog.buttons[titles[3]].waitToExist(timeout: 5), "A task outside the epic stays a Backlog card.")
+
+        // Renamed from its right-click menu, like any card.
+        element("epic-card-\(epicID)").rightClick()
+        let renameItem = app.menuItems.matching(identifier: "rename-epic-menu-item-\(epicID)").firstMatch
+        XCTAssertTrue(renameItem.waitToExist(timeout: 5), "The epic's right-click menu offers Rename Epic.")
+        renameItem.click()
+        let renameField = element("rename-task-title-field")
+        XCTAssertTrue(renameField.waitToExist(timeout: 5))
+        renameField.click()
+        renameField.typeKey("a", modifierFlags: .command)
+        renameField.typeText("Onboarding revamp")
+        element("save-task-rename-button").click()
+        XCTAssertTrue(waitUntil({ toggle.label == "Onboarding revamp, 3 tasks" }, timeout: 5), "The renamed title shows on the epic.")
+        XCTAssertEqual(try epicCLI(["epic", "get", epicID])["title"] as? String, "Onboarding revamp")
+
+        try seedTaskStatus("In Progress", taskIDs: [ids[0]])
+        try seedTaskStatus("Blocked", taskIDs: [ids[1]])
+        assertTaskVisible(titles[0], inColumn: "In Progress")
+        assertTaskVisible(titles[1], inColumn: "Blocked")
+        let blockedTag = element("task-epic-tag-\(ids[1].uppercased())")
+        XCTAssertTrue(blockedTag.waitToExist(timeout: 5), "A started task of an epic carries the epic's tag in its column, Blocked too.")
+        XCTAssertEqual(blockedTag.label, "Epic: Onboarding revamp", "The tag names the epic by its current title.")
+        XCTAssertFalse(element("epic-mark-done-\(epicID)").exists, "An unfinished epic can't be marked done.")
+        assertCLIError(try runCLI(["epic", "done", epicID], expectedStatus: 1), code: "invalid_transition")
+        attachScreenshot(named: "Closed epic")
+        attachScreenshot(named: "Closed epic close-up", around: [element("epic-\(epicID)")])
+
+        // The header opens the epic, and the choice is saved: its progress header counts the
+        // started tasks as in progress, over its waiting task's card.
+        toggle.click()
+        XCTAssertTrue(waitUntil({ isInsideEpic(2) }, timeout: 5), "Opening the epic shows its waiting task inside it.")
+        XCTAssertEqual(toggle.value as? String, "Expanded")
+        XCTAssertTrue(waitUntil({ (try? self.epicCLI(["epic", "get", epicID]))?["isExpanded"] as? Bool == true }, timeout: 5), "Opening the epic is saved.")
+        XCTAssertTrue(element("epic-progress-\(epicID)").exists, "The open epic heads its tasks with its progress.")
+        XCTAssertFalse(element("task-epic-tag-\(ids[2].uppercased())").exists, "A card inside its own epic carries no epic tag.")
+        XCTAssertTrue(waitUntil({ started.label == "2 in progress" && waiting.label == "1 waiting" && done.label == "0 done" }, timeout: 10),
+                      "The epic counts its started tasks as in progress: \(waiting.label), \(started.label), \(done.label).")
+        XCTAssertFalse(done.isEnabled, "With no done task there is nothing to list.")
+        attachScreenshot(named: "Open epic with its progress header and waiting task")
+        attachScreenshot(named: "Open epic close-up", around: [element("epic-\(epicID)")])
+
+        // Waiting closes the open epic, and that is saved too; the header opens it again.
+        waiting.click()
+        XCTAssertTrue(waitUntil({ !cards[2].exists && !epicTasks.exists && !waiting.exists }, timeout: 5), "Waiting closes the open epic.")
+        XCTAssertTrue(waitUntil({ (try? self.epicCLI(["epic", "get", epicID]))?["isExpanded"] as? Bool == false }, timeout: 5))
+        toggle.click()
+        XCTAssertTrue(waitUntil({ isInsideEpic(2) }, timeout: 5))
+
+        // In progress lists the started tasks' titles, and a title opens its task.
+        started.click()
+        XCTAssertTrue(element("epic-list-started").waitToExist(timeout: 5), "In progress opens the list of started tasks.")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("epic-list-title")) == "In progress" }, timeout: 5), "The list is titled In progress.")
+        XCTAssertTrue(element("epic-list-row-\(ids[0].uppercased())").exists)
+        XCTAssertTrue(element("epic-list-row-\(ids[1].uppercased())").exists)
+        XCTAssertFalse(element("epic-list-row-\(ids[2].uppercased())").exists, "A waiting task isn't in progress.")
+        attachScreenshot(named: "In progress list modal")
+        element("epic-list-close").click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-list-started").exists }, timeout: 5))
+        started.click()
+        element("epic-list-row-\(ids[1].uppercased())").click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-list-started").exists }, timeout: 5), "Opening a task closes the list.")
+        XCTAssertTrue(waitUntil({ accessibleLabelOrValue(of: self.element("task-view-title")) == titles[1] }, timeout: 10), "A title in the list opens its task.")
+        element("back-to-board-button").click()
+        XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
+
+        // Move to Epic: into another epic, which takes the task out of this one; out of an epic; into a new epic.
+        let other = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Polish"])["id"] as? String)
+        XCTAssertTrue(element("epic-\(other)").waitToExist(timeout: 5))
+        cards[2].rightClick()
+        element("move-task-to-epic-menu-item").click()
+        XCTAssertTrue(element("epic-picker").waitToExist(timeout: 5), "Move to Epic opens the epic picker.")
+        XCTAssertFalse(element("epic-picker-choice-\(epicID)").isEnabled, "The task's own epic can't be chosen again.")
+        attachScreenshot(named: "Move to Epic picker")
+        // The sheet's scroll view reports its rows unhittable to XCUI, so click the row's centre.
+        element("epic-picker-choice-\(other)").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: ids[2]))?["epicID"] as? String == other }, timeout: 5), "Choosing another epic moves the task into it.")
+        XCTAssertTrue(waitUntil({ self.element("epic-toggle-\(epicID)").label == "Onboarding revamp, 2 tasks" && self.element("epic-toggle-\(other)").label == "Polish, 1 task" }, timeout: 5),
+                      "The task leaves its first epic for the new one.")
+        XCTAssertFalse(isInsideEpic(2), "The moved task is no longer inside its first epic.")
+        XCTAssertFalse(cards[2].exists, "The moved task is inside the closed second epic, not loose in the Backlog.")
+        _ = try epicCLI(["epic", "add", epicID, "--task", ids[2], "--task", ids[3]])
+        XCTAssertTrue(waitUntil({ isInsideEpic(3) && isInsideEpic(2) }, timeout: 5))
+        cards[3].rightClick()
+        element("move-task-to-epic-menu-item").click()
+        XCTAssertTrue(element("epic-picker-remove").waitToExist(timeout: 5), "A task in an epic can be taken out of it.")
+        element("epic-picker-remove").click()
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: ids[3]))?["epicID"] == nil }, timeout: 5), "Remove from Epic takes the task out.")
+        XCTAssertTrue(waitUntil({ !isInsideEpic(3) && cards[3].exists && self.element("epic-toggle-\(epicID)").label == "Onboarding revamp, 3 tasks" }, timeout: 5),
+                      "The removed task is a loose Backlog card again.")
+        assertCLIError(try runCLI(["epic", "remove", epicID, "--task", ids[3]], expectedStatus: 2), code: "invalid_argument")
+        assertCLIError(try runCLI(["epic", "get", UUID().uuidString], expectedStatus: 3), code: "not_found")
+        assertCLIError(try runCLI(["epic", "done", other], expectedStatus: 1), code: "invalid_transition")
+        cards[3].rightClick()
+        element("move-task-to-epic-menu-item").click()
+        let newTitle = element("epic-picker-new-title")
+        XCTAssertTrue(newTitle.waitToExist(timeout: 5))
+        newTitle.click()
+        newTitle.typeText("Side project")
+        element("epic-picker-create").click()
+        var sideProject: [String: Any]?
+        XCTAssertTrue(waitUntil({
+            sideProject = (try? self.runCLI(["epic", "list"])["result"] as? [[String: Any]])?.first { $0["title"] as? String == "Side project" }
+            return sideProject != nil
+        }, timeout: 5), "Create makes a new epic with the task in it.")
+        let created = try XCTUnwrap(sideProject)
+        XCTAssertEqual((created["tasks"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [ids[3]])
+        XCTAssertTrue(element("epic-\(try XCTUnwrap(created["id"] as? String))").waitToExist(timeout: 5), "The new epic appears in the Backlog.")
+        XCTAssertTrue(waitUntil({ !cards[3].exists }, timeout: 5), "The task is inside the closed new epic, not loose in the Backlog.")
+
+        // Every task done: the green check marks the epic done, which takes it off the Backlog.
+        try seedTaskStatus("Done", taskIDs: Array(ids.prefix(3)))
+        let markDone = element("epic-mark-done-\(epicID)")
+        XCTAssertTrue(markDone.waitToExist(timeout: 10), "A finished epic shows the green check.")
+        XCTAssertEqual(accessibleLabelOrValue(of: element("epic-finished-\(epicID)")), "All 3 tasks done")
+        done.click()
+        XCTAssertTrue(element("epic-list-done").waitToExist(timeout: 5), "Done lists the done tasks.")
+        for id in ids.prefix(3) { XCTAssertTrue(element("epic-list-row-\(id.uppercased())").exists) }
+        attachScreenshot(named: "Done list modal")
+        element("epic-list-close").click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-list-done").exists }, timeout: 5))
+        attachScreenshot(named: "Finished epic with the green check", around: [element("epic-\(epicID)")])
+        toggle.click()
+        XCTAssertTrue(waitUntil({ !epicTasks.exists && (toggle.value as? String) == "Collapsed" }, timeout: 5), "The header closes the epic.")
+        XCTAssertTrue(markDone.exists, "The closed finished epic still shows the green check.")
+        XCTAssertTrue(waitUntil({ (try? self.epicCLI(["epic", "get", epicID]))?["isExpanded"] as? Bool == false }, timeout: 5), "Closing the epic from its header is saved.")
+        markDone.click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-\(epicID)").exists }, timeout: 5), "A done epic leaves the Backlog.")
+        XCTAssertNotNil(try epicCLI(["epic", "get", epicID])["completedAt"], "Marking the epic done is saved.")
+        assertCLIError(try runCLI(["epic", "done", epicID], expectedStatus: 1), code: "invalid_transition")
+        XCTAssertEqual((try runCLI(["epic", "list", "--all"])["result"] as? [[String: Any]])?.contains { $0["id"] as? String == epicID }, true)
+
+        // A follow-up on a done task brings the epic back; finishing the task again shows the
+        // check, and the epic stays until it is marked done again.
+        element("done-archive-button").click()
+        let archived = element("done-archive-task-\(ids[1].uppercased())")
+        XCTAssertTrue(archived.waitToExist(timeout: 10))
+        archived.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: titles[1], prompt: "One more fix.")
+        element("back-to-board-button").click()
+        XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
+        XCTAssertTrue(element("epic-\(epicID)").waitToExist(timeout: 10), "A task leaving Done returns its epic to the Backlog.")
+        XCTAssertNil(try epicCLI(["epic", "get", epicID])["completedAt"])
+        XCTAssertEqual(toggle.value as? String, "Collapsed", "The returning epic is closed, as it was left.")
+        toggle.click()
+        XCTAssertTrue(waitUntil({ started.label == "1 in progress" && done.label == "2 done" }, timeout: 10), "The reopened task counts as in progress.")
+        moveTaskToDone(taskID: ids[1].uppercased())
+        XCTAssertTrue(markDone.waitToExist(timeout: 10), "Finishing the task again shows the check instead of marking the epic done by itself.")
+        XCTAssertNil(try epicCLI(["epic", "get", epicID])["completedAt"])
+        markDone.click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-\(epicID)").exists }, timeout: 5))
+        _ = try epicCLI(["epic", "reopen", epicID])
+        XCTAssertTrue(element("epic-\(epicID)").waitToExist(timeout: 10), "A reopened epic returns to the Backlog.")
+    }
+
+    // case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 20 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
+    func test_epic_colors_are_distinct_and_recycled() throws {
+        launchApp(defaultParent: fixture.parent.path)
+        let titles = ["Colored task one", "Colored task two", "Colored task three"]
+        for title in titles { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
+        let ids = try titles.map { try taskID(named: $0) }
+        var epics = [
+            try epicCLI(["epic", "create", "--title", "Epic 1", "--task", ids[0]]),
+            try epicCLI(["epic", "create", "--title", "Epic 2", "--task", ids[1]]),
+        ]
+        for index in 3...20 { epics.append(try epicCLI(["epic", "create", "--title", "Epic \(index)"])) }
+        XCTAssertEqual(epics.compactMap { $0["colorIndex"] as? Int }, Array(0..<20), "Each new epic takes the next color.")
+        let colors = epics.compactMap { $0["color"] as? String }
+        XCTAssertEqual(Set(colors).count, 20, "The Backlog's epics all have different colors.")
+        let epicIDs = try epics.map { try XCTUnwrap($0["id"] as? String) }
+        func epicColor(_ index: Int) -> String? { element("epic-card-\(epicIDs[index])").value as? String }
+
+        // The window tints each epic in its own color, and tags its started task with it.
+        for index in 0..<3 {
+            XCTAssertTrue(element("epic-\(epicIDs[index])").waitToExist(timeout: 10))
+            XCTAssertTrue(waitUntil({ epicColor(index) == colors[index] }, timeout: 5), "Epic \(index + 1) shows its color: \(epicColor(index) ?? "none").")
+        }
+        try seedTaskStatus("In Progress", taskIDs: [ids[0]])
+        assertTaskVisible(titles[0], inColumn: "In Progress")
+        let firstTag = element("task-epic-tag-\(ids[0].uppercased())")
+        XCTAssertTrue(firstTag.waitToExist(timeout: 10), "A started task of an epic carries the epic's tag.")
+        // macOS exposes no value on the tag (not a control), so the tag's color is its epic's
+        // card value, which the tag reads from the same epic.
+        XCTAssertEqual(firstTag.label, "Epic: Epic 1")
+        attachScreenshot(named: "Epics in their own colors, and an In Progress task tagged with its epic")
+        attachScreenshot(named: "Epic colors close-up", around: [element("epic-\(epicIDs[0])"), element("epic-\(epicIDs[1])"), element("task-card-\(ids[0].uppercased())")])
+
+        // Marking Epic 2 done with its check frees its color, which the next new epic takes.
+        try seedTaskStatus("Done", taskIDs: [ids[1]])
+        let markDone = element("epic-mark-done-\(epicIDs[1])")
+        XCTAssertTrue(markDone.waitToExist(timeout: 10))
+        markDone.click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-\(epicIDs[1])").exists }, timeout: 5), "The done epic leaves the Backlog.")
+        XCTAssertTrue(waitUntil({ (try? self.epicCLI(["epic", "get", epicIDs[1]]))?["completedAt"] != nil }, timeout: 20), "Marking the epic done is saved.")
+        let recycled = try epicCLI(["epic", "create", "--title", "Recycled", "--task", ids[2]])
+        XCTAssertEqual(recycled["colorIndex"] as? Int, 1, "A done epic's color goes to the next new epic.")
+        try seedTaskStatus("In Progress", taskIDs: [ids[2]])
+        let recycledTag = element("task-epic-tag-\(ids[2].uppercased())")
+        XCTAssertTrue(recycledTag.waitToExist(timeout: 10))
+        XCTAssertEqual(recycledTag.label, "Epic: Recycled")
+        let recycledCard = element("epic-card-\(try XCTUnwrap(recycled["id"] as? String))")
+        XCTAssertTrue(waitUntil({ recycledCard.value as? String == colors[1] }, timeout: 5), "The new epic shows the recycled color.")
+        XCTAssertFalse(element("empty-state-backlog").exists, "A Backlog of epics with no waiting task isn't empty.")
+
+        // Epic 2 returns while Recycled holds its color, so it moves to the next free one: Epic 6's, deleted.
+        _ = try epicCLI(["epic", "delete", epicIDs[5]])
+        XCTAssertEqual(try epicCLI(["epic", "reopen", epicIDs[1]])["colorIndex"] as? Int, 5)
+        XCTAssertTrue(element("epic-\(epicIDs[1])").waitToExist(timeout: 10), "The reopened epic returns to the Backlog.")
+        XCTAssertTrue(waitUntil({ epicColor(1) == colors[5] }, timeout: 5), "A returning epic whose color was taken shows the next free color.")
+        let listed = try XCTUnwrap(try runCLI(["epic", "list"])["result"] as? [[String: Any]])
+        XCTAssertEqual(Set(listed.compactMap { $0["color"] as? String }).count, 20, "The Backlog's epics still all differ.")
+
+        // Epic 1 returns with its own color while nobody took it.
+        try seedTaskStatus("Done", taskIDs: [ids[0]])
+        let markFirstDone = element("epic-mark-done-\(epicIDs[0])")
+        XCTAssertTrue(markFirstDone.waitToExist(timeout: 10))
+        markFirstDone.click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-\(epicIDs[0])").exists }, timeout: 5))
+        XCTAssertTrue(waitUntil({ (try? self.epicCLI(["epic", "get", epicIDs[0]]))?["completedAt"] != nil }, timeout: 20), "Marking the epic done is saved.")
+        XCTAssertEqual(try epicCLI(["epic", "reopen", epicIDs[0]])["colorIndex"] as? Int, 0)
+        XCTAssertTrue(element("epic-\(epicIDs[0])").waitToExist(timeout: 10))
+        XCTAssertTrue(waitUntil({ epicColor(0) == colors[0] }, timeout: 5), "A returning epic keeps its free color.")
+
+        // Every color is taken, so a new epic repeats the one after the newest epic's (Recycled's).
+        XCTAssertEqual(try epicCLI(["epic", "create", "--title", "Crowded"])["colorIndex"] as? Int, 2)
+    }
+
+    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its tasks deletes every member, started and done ones too, through the task delete path, so fresh CLI reads no longer find them, while tasks outside the epic stay. Deleting an unknown epic is rejected.
+    func test_epic_delete_keeps_or_deletes_its_tasks() throws {
+        launchApp(defaultParent: fixture.parent.path)
+        let keptTitles = ["Kept task one", "Kept task two"]
+        let doomedTitles = ["Doomed task one", "Doomed task two", "Doomed task three"]
+        for title in keptTitles + doomedTitles + ["Bystander task"] { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
+        let kept = try keptTitles.map { try taskID(named: $0) }
+        let doomed = try doomedTitles.map { try taskID(named: $0) }
+        let keeping = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Keep my tasks", "--task", kept[0], "--task", kept[1]])["id"] as? String)
+        let deleting = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Delete my tasks", "--task", doomed[0], "--task", doomed[1], "--task", doomed[2]])["id"] as? String)
+        try seedTaskStatus("Review", taskIDs: [doomed[1]])
+        try seedTaskStatus("Done", taskIDs: [doomed[2]])
+        XCTAssertTrue(element("epic-\(deleting)").waitToExist(timeout: 10))
+        element("epic-toggle-\(deleting)").click()
+        XCTAssertTrue(waitUntil({ self.element("epic-done-\(deleting)").label == "1 done" }, timeout: 10), "The done member still counts in its epic.")
+        element("epic-toggle-\(deleting)").click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-tasks-\(deleting)").exists }, timeout: 5), "The epic closes again, so its card's right-click is the epic's.")
+        assertTaskVisible(doomedTitles[1], inColumn: "Review")
+        assertCLIError(try runCLI(["epic", "delete", UUID().uuidString], expectedStatus: 3), code: "not_found")
+
+        func openDelete(_ epicID: String) {
+            element("epic-card-\(epicID)").rightClick()
+            let item = app.menuItems.matching(identifier: "delete-epic-menu-item-\(epicID)").firstMatch
+            XCTAssertTrue(item.waitToExist(timeout: 5), "The epic's right-click menu offers Delete Epic.")
+            item.click()
+        }
+
+        // Cancel leaves everything as it was.
+        XCTAssertTrue(element("epic-\(keeping)").waitToExist(timeout: 10))
+        openDelete(keeping)
+        XCTAssertTrue(element("confirm-delete-epic-keep-tasks-button").waitToExist(timeout: 5), "Deleting an epic asks what to do with its tasks.")
+        XCTAssertTrue(element("confirm-delete-epic-and-tasks-button").exists)
+        attachScreenshot(named: "Delete epic asks whether to keep its tasks")
+        element("cancel-delete-epic-button").click()
+        XCTAssertTrue(element("epic-\(keeping)").exists)
+        XCTAssertNotNil(try epicCLI(["epic", "get", keeping])["id"])
+
+        // Keep Tasks: the epic goes and its tasks are ordinary Backlog cards.
+        openDelete(keeping)
+        element("confirm-delete-epic-keep-tasks-button").click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-\(keeping)").exists }, timeout: 10), "The deleted epic leaves the Backlog.")
+        for (id, title) in zip(kept, keptTitles) {
+            assertTaskVisible(title, inColumn: "Backlog")
+            XCTAssertNil(try taskRecord(id: id)?["epicID"], "A kept task has no epic.")
+        }
+        assertCLIError(try runCLI(["epic", "get", keeping], expectedStatus: 3), code: "not_found")
+
+        // Delete Epic and Its Tasks: the epic and every member go, the started and done ones too.
+        openDelete(deleting)
+        element("confirm-delete-epic-and-tasks-button").click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-\(deleting)").exists }, timeout: 10))
+        XCTAssertTrue(waitUntil({ !self.element("task-card-\(doomed[1].uppercased())").exists }, timeout: 15), "The deleted started task leaves its column.")
+        for id in doomed {
+            assertCLIError(try runCLI(["task", "get", id], expectedStatus: 3), code: "not_found")
+        }
+        assertTaskVisible("Bystander task", inColumn: "Backlog")
+        attachScreenshot(named: "Backlog after deleting both epics")
+    }
 }

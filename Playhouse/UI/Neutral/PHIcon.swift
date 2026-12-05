@@ -84,6 +84,7 @@ public enum PHIcon: Hashable, Sendable {
     case serverRack
     case sidebarLeft
     case sparkle
+    case squareStack3dUpFill
     case sparkles
     case squareAndPencil
     case squareDashed
@@ -190,6 +191,7 @@ public enum PHIcon: Hashable, Sendable {
         "server.rack": .serverRack,
         "sidebar.left": .sidebarLeft,
         "sparkle": .sparkle,
+        "square.stack.3d.up.fill": .squareStack3dUpFill,
         "sparkles": .sparkles,
         "square.and.pencil": .squareAndPencil,
         "square.dashed": .squareDashed,
@@ -295,6 +297,7 @@ public enum PHIcon: Hashable, Sendable {
         case .serverRack: "server.rack"
         case .sidebarLeft: "sidebar.left"
         case .sparkle: "sparkle"
+        case .squareStack3dUpFill: "square.stack.3d.up.fill"
         case .sparkles: "sparkles"
         case .squareAndPencil: "square.and.pencil"
         case .squareDashed: "square.dashed"
@@ -396,6 +399,7 @@ public enum PHIcon: Hashable, Sendable {
         case .serverRack: "network-server-symbolic"
         case .sidebarLeft: "sidebar-show-symbolic"
         case .sparkle, .sparkles: "starred-symbolic"
+        case .squareStack3dUpFill: "view-paged-symbolic"
         case .squareAndPencil: "document-edit-symbolic"
         case .squareDashed: "selection-mode-symbolic"
         case .squareDashedInsetFilled: "selection-mode-symbolic"

@@ -107,8 +107,8 @@ package struct AtomPillPicker: PHView {
 
 /// The task item's surface. Its content sits in front of one big button that
 /// owns the card chrome, so a click anywhere the content lets through (atoms
-/// with `passThrough`) presses the card. `common.testID`, `label` and `hint`
-/// describe that button; the card itself is an accessibility container.
+/// with `passThrough`) presses the card. `common.testID`, `label`, `value` and
+/// `hint` describe that button; the card itself is an accessibility container.
 package struct AtomCard<Content: PHView>: PHView {
     package var props = CardProps()
     package var common = AtomCommon()
@@ -135,6 +135,7 @@ package struct AtomCard<Content: PHView>: PHView {
                 .plainButtonHoverPointer()
                 .buttonStyle(.plain) // no-tooltip: clicking a card obviously opens it; VoiceOver gets the hint.
                 .accessibilityLabel(common.label ?? "")
+                .modifier(Applied(when: common.value != nil) { $0.accessibilityValue(common.value ?? "") })
                 .accessibilityHint(common.hint ?? "")
                 .accessibilityIdentifier(common.testID ?? "")
             }

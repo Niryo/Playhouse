@@ -26,7 +26,7 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String]) = (2, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String]) = (4, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
@@ -39,7 +39,7 @@ final class ModelStoreTests: XCTestCase {
             "pullRequestAutopilotLastFixSignature", "legacyStandaloneChatMarker", "scheduleKindRawValue", "scheduledAt",
             "scheduleRecurrenceData", "scheduledPrompt", "scheduledImageDataURLsData", "scheduledModeRawValue",
             "scheduledModelID", "schedulePaused", "lastScheduledRunAt", "lastScheduledRunTaskID", "scheduleSourceTaskID",
-            "limitContinueAt", "limitContinueLifecycleRevision",
+            "limitContinueAt", "limitContinueLifecycleRevision", "epicID",
         ], [
             "id", "title", "createdAt", "authoredPluginID", "pluginPlacement", "pluginAuthoringName",
             "pluginAuthoringPresentation", "pluginContextFolder", "parallelOfChatID", "parallelAnchorTurnID", "parallelPrompt",
@@ -50,16 +50,20 @@ final class ModelStoreTests: XCTestCase {
             "draftImageDataURLsData", "pendingAnnotationsData", "sideChatsData", "conversationActivityDurationsData",
             "answeredAsyncQuestionIDsData", "totalInputTokens", "totalOutputTokens", "totalCacheReadTokens",
             "totalCacheCreationTokens", "callUsageSnapshotsData",
+        ], [
+            "id", "title", "createdAt", "isExpanded", "completedAt", "colorIndex",
         ])
         let current = (
             ModelStoreSchema.version,
             BoardTask.persistedProperties.map(\.name),
-            StandaloneChat.persistedProperties.map(\.name)
+            StandaloneChat.persistedProperties.map(\.name),
+            BoardEpic.persistedProperties.map(\.name)
         )
         let message = "The persisted columns changed: bump ModelStoreSchema.version and record the new columns here."
         XCTAssertEqual(current.0, recorded.version, message)
         XCTAssertEqual(Set(current.1), Set(recorded.boardTasks), message)
         XCTAssertEqual(Set(current.2), Set(recorded.standaloneChats), message)
+        XCTAssertEqual(Set(current.3), Set(recorded.boardEpics), message)
     }
 
     #if os(Linux)

@@ -253,6 +253,9 @@ package final class BoardTask: PersistentModel {
     /// fires only while the task is still Blocked by that failure (the same lifecycle revision).
     package var limitContinueAt: Date?
     package var limitContinueLifecycleRevision: Int?
+    /// The epic (`BoardEpic`) the task belongs to, if any. It stays set when the task starts
+    /// and finishes, so the epic can count its started and done members.
+    package var epicID: UUID?
 
     package var workspaceRootPaths: [String] {
         get {
@@ -370,6 +373,7 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("scheduleSourceTaskID", \.scheduleSourceTaskID),
         PersistedProperty("limitContinueAt", \.limitContinueAt),
         PersistedProperty("limitContinueLifecycleRevision", \.limitContinueLifecycleRevision),
+        PersistedProperty("epicID", \.epicID),
     ]
 
     package required init(storedID: UUID) {
