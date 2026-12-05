@@ -609,7 +609,9 @@ package final class UpdateManager {
                     state.available = nil
                     state.stagedVersion = nil
                     #if os(Linux)
+                    // Both staged packages are spent: the installed one and the rollback copy.
                     LinuxPackageRelease.discard(version: record.fromVersion, stateDirectory: stateDirectory)
+                    LinuxPackageRelease.discard(version: record.toVersion, stateDirectory: stateDirectory)
                     #endif
                 }
                 #if os(Linux)

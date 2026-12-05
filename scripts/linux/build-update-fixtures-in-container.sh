@@ -62,7 +62,9 @@ Path(sys.argv[1]).write_text(json.dumps(manifest) + "\n", encoding="utf-8")
 PY
 }
 
-for version in 0.1.10 0.1.11 0.1.12; do
+# 0.1.12 installs an app that cannot start (a rollback); 0.1.13's preinst fails, so APT never
+# replaces the installed files.
+for version in 0.1.10 0.1.11 0.1.12 0.1.13; do
   destination="/fixtures/public/releases/download/v$version"
   mkdir -p "$destination"
   archive="$destination/playhouse_${version}_arm64.deb"
@@ -74,6 +76,10 @@ for version in 0.1.10 0.1.11 0.1.12; do
     sed -i -E "s/^Version: .*/Version: $version/" "$tree/DEBIAN/control"
     sed -i -E "s/0[.]1[.]10/$version/g" "$tree/usr/lib/playhouse/release.json"
     if [[ "$version" == 0.1.12 ]]; then chmod 644 "$tree/usr/lib/playhouse/playhouse"; fi
+    if [[ "$version" == 0.1.13 ]]; then
+      printf '#!/bin/sh\necho "This fixture package cannot be installed." >&2\nexit 1\n' >"$tree/DEBIAN/preinst"
+      chmod 755 "$tree/DEBIAN/preinst"
+    fi
     dpkg-deb --build --root-owner-group "$tree" "$archive"
     rm -rf -- "$tree"
   fi
@@ -94,3 +100,16 @@ release["minimumSystemVersion"] = "99.04"
 payload.write_text(json.dumps(release) + "\n")
 PY
 sign_manifest /fixtures/public/incompatible-linux-release.json
+
+# The last payload again (0.1.13), built for another architecture.
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+payload = Path("/fixture-keys/payload.json")
+release = json.loads(payload.read_text())
+release["minimumSystemVersion"] = "26.04"
+release["architecture"] = "amd64"
+payload.write_text(json.dumps(release) + "\n")
+PY
+sign_manifest /fixtures/public/other-architecture-linux-release.json

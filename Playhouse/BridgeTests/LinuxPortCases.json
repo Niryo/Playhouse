@@ -308,7 +308,8 @@
     "test_untracked_agent_process_is_stopped_on_startup",
     "test_usage_limit_continue_skips_unblocked_task",
     "test_waiting_and_blocked_tasks_move_directly_to_review_and_done",
-    "test_waiting_response_task_moves_to_review_manually"
+    "test_waiting_response_task_moves_to_review_manually",
+    "test_codex_async_question_skipped_after_later_message"
   ],
   "ui": [
     "test_agents_info_shows_provider_usage_and_accounts",
@@ -488,10 +489,25 @@
     "test_opencode_missing_session_and_unavailable_provider",
     "test_opencode_turn_survives_daemon_restart",
     "test_opencode_token_map_reads_session_messages",
-    "test_plugin_agent_run_opencode_json_schema"
+    "test_plugin_agent_run_opencode_json_schema",
+    "test_plugin_mcp_call_warm_session_and_allowlist",
+    "test_provider_install_from_composer",
+    "test_plugin_agent_run_finishes_and_recovers",
+    "test_plugin_mcp_call_codex",
+    "test_plugin_service_events_targeting_and_state",
+    "test_plugin_agent_run_codex"
   ],
   "installed": [
-    "test_update_rejects_tampered_release"
+    "test_update_rejects_tampered_release",
+    "test_update_check_offers_signed_release_on_release_builds",
+    "test_update_download_reports_progress_and_cancels",
+    "test_update_install_replaces_app_cli_and_daemon",
+    "test_update_notice_keeps_notes_from_older_installer",
+    "test_update_install_rolls_back_broken_release",
+    "test_update_waits_for_running_agents_before_installing",
+    "test_update_installs_over_its_own_app_and_daemon",
+    "test_update_restart_now_keeps_claude_turn_running",
+    "test_update_restart_now_keeps_codex_turn_running"
   ],
   "pending": [
     "test_agent_died_without_result_is_marked_interrupted",

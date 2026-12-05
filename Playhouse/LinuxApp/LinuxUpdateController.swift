@@ -120,6 +120,12 @@ final class LinuxUpdateController {
             if !quietly { error = nil }
         } catch {
             if !quietly { self.error = error.localizedDescription }
+            // A failed check or download changes the phase (a manual check's failure keeps the
+            // offer); show what the daemon now reports.
+            if command != "update.status", let current = try? await client.call("update.status"),
+               let decoded = try? current.decoded(UpdateStatus.self) {
+                status = decoded
+            }
         }
     }
 }

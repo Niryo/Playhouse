@@ -110,6 +110,34 @@ extension PlayhouseCLI {
             } catch let error as ReleaseVerificationError {
                 return .failure(request, code: error.code, message: error.message)
             }
+        #elseif os(Linux)
+        case ("update", "verify-bundle"):
+            // The installed package's folder is Linux's bundle: its files must be the package's own.
+            // A package replaces the installation through APT, so there is no bundle to replace.
+            let flags = try parseFlags(tail, valueFlags: ["--bundle", "--version"])
+            guard let bundle = flags["--bundle"]?.first else {
+                throw CLIError.usage("Use: playhouse update verify-bundle --bundle <installation folder> [--version <x.y.z>]")
+            }
+            let request = BridgeRequest(command: "update.verify-bundle")
+            do {
+                let build = try LinuxPackageRelease.verifyInstallation(
+                    at: URL(fileURLWithPath: bundle, isDirectory: true), expectedVersion: flags["--version"]?.first
+                )
+                return .success(request, result: .object([
+                    "bundleIdentifier": .string(PlayhouseAppIdentity.applicationIdentifier),
+                    "version": .string(build.version),
+                    "build": .string(build.build),
+                    "certificateSHA256": .null
+                ]))
+            } catch let error as ReleaseVerificationError {
+                return .failure(request, code: error.code, message: error.message)
+            }
+        case ("update", "apply"):
+            return .failure(
+                BridgeRequest(command: "update.apply"),
+                code: "update_unavailable",
+                message: "App bundle updates require macOS."
+            )
         #else
         case ("update", "apply"), ("update", "verify-bundle"):
             return .failure(
