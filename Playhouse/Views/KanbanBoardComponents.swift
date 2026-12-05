@@ -107,9 +107,53 @@ private struct DoneDrawerDropDelegate: PHDropDelegate {
     }
 }
 
+/// An epic as the Backlog shows it: its waiting tasks (those the board search matches) and how
+/// all its tasks split between waiting, started and done.
+package struct BacklogEpic: Identifiable {
+    package let epic: BoardEpic
+    package let waiting: [BoardTask]
+    package let progress: EpicProgress
+
+    package var id: UUID { epic.id }
+
+    package init(epic: BoardEpic, waiting: [BoardTask], progress: EpicProgress) {
+        self.epic = epic
+        self.waiting = waiting
+        self.progress = progress
+    }
+}
+
+/// What the Backlog's epics, and the Move to Epic… item on every card, do on the board.
+package struct EpicBoardActions {
+    package var toggle: (BoardEpic) -> Void = { _ in }
+    package var showList: (BoardEpic, EpicTaskList) -> Void = { _, _ in }
+    package var markDone: (BoardEpic) -> Void = { _ in }
+    package var rename: (BoardEpic) -> Void = { _ in }
+    package var delete: (BoardEpic) -> Void = { _ in }
+    package var moveTask: (BoardTask) -> Void = { _ in }
+
+    package init(
+        toggle: @escaping (BoardEpic) -> Void = { _ in }, showList: @escaping (BoardEpic, EpicTaskList) -> Void = { _, _ in },
+        markDone: @escaping (BoardEpic) -> Void = { _ in }, rename: @escaping (BoardEpic) -> Void = { _ in },
+        delete: @escaping (BoardEpic) -> Void = { _ in }, moveTask: @escaping (BoardTask) -> Void = { _ in }
+    ) {
+        self.toggle = toggle
+        self.showList = showList
+        self.markDone = markDone
+        self.rename = rename
+        self.delete = delete
+        self.moveTask = moveTask
+    }
+}
+
 package struct KanbanColumnView: PHView {
     package let status: TaskStatus
     package let tasks: [BoardTask]
+    /// The Backlog's epics, shown above its other tasks.
+    package var epics: [BacklogEpic] = []
+    /// Every epic's name and color, by epic, for its tasks' cards.
+    package var epicTags: [UUID: TaskItemModel.EpicTag] = [:]
+    package var epicActions = EpicBoardActions()
     package let onMoveTask: (UUID, TaskStatus) -> Void
     /// What the cards' plugins (`PluginPlacement.taskItem`) can do on the board.
     package let pluginActions: PluginUIActions
@@ -137,10 +181,13 @@ package struct KanbanColumnView: PHView {
     private var columnContent: some PHView {
         AtomOverlay(props: OverlayProps(group: false)) {
             KanbanColumnSection(
-                model: KanbanColumnModel(status: status, taskCount: tasks.count),
+                model: KanbanColumnModel(status: status, taskCount: tasks.count + epics.reduce(0) { $0 + $1.waiting.count }, hasEpics: !epics.isEmpty),
                 minHeight: Double(minHeight),
                 onAdd: onAddTask
             ) {
+                PHForEach(epics) { item in
+                    epicView(item)
+                }
                 PHForEach(tasks) { task in
                     draggableTaskCard(task)
                 }
@@ -194,10 +241,35 @@ package struct KanbanColumnView: PHView {
         }
     }
 
+    private func epicView(_ item: BacklogEpic) -> some PHView {
+        let epic = item.epic
+        return EpicItemView(
+            model: EpicItemModel(id: epic.id.uuidString, title: epic.title, progress: item.progress, isExpanded: epic.isExpanded, color: epic.color),
+            actions: EpicItemActions(
+                toggle: { epicActions.toggle(epic) },
+                showList: { epicActions.showList(epic, $0) },
+                markDone: { epicActions.markDone(epic) },
+                menu: { id in
+                    switch id {
+                    case "rename": epicActions.rename(epic)
+                    case "delete": epicActions.delete(epic)
+                    default: break
+                    }
+                }
+            )
+        ) {
+            PHForEach(item.waiting) { task in
+                draggableTaskCard(task, insideEpic: true)
+            }
+        }
+    }
+
+    /// A task card; one in an epic carries the epic's tag, except inside the epic itself.
     @PHViewBuilder
-    private func draggableTaskCard(_ task: BoardTask) -> some PHView {
+    private func draggableTaskCard(_ task: BoardTask, insideEpic: Bool = false) -> some PHView {
         let card = TaskCardView(
             task: task,
+            epicTag: insideEpic ? nil : task.epicID.flatMap { epicTags[$0] },
             onOpen: { onOpenTask(task) },
             onRename: { onRenameTask(task) },
             onDelete: { onDeleteTask(task) },
@@ -206,7 +278,8 @@ package struct KanbanColumnView: PHView {
             onOpenPlugin: { onOpenPlugin($0, task) },
             onAddPlugin: onAddPlugin,
             onMoveToDone: TaskStatus.manualDoneSources.contains(task.status) ? { onMoveTask(task.id, .done) } : nil,
-            onMoveToReview: TaskStatus.manualReviewSources.contains(task.status) ? { onMoveTask(task.id, .review) } : nil
+            onMoveToReview: TaskStatus.manualReviewSources.contains(task.status) ? { onMoveTask(task.id, .review) } : nil,
+            onMoveToEpic: { epicActions.moveTask(task) }
         )
         if TaskStatus.manualDoneSources.contains(task.status) {
             card.onDrag {
@@ -218,9 +291,12 @@ package struct KanbanColumnView: PHView {
         }
     }
 
-    package init(status: TaskStatus, tasks: [BoardTask], onMoveTask: @escaping (UUID, TaskStatus) -> Void, pluginActions: PluginUIActions, onOpenPlugin: @escaping (PluginRecord, BoardTask) -> Void, onAddPlugin: @escaping (PluginPlacement) -> Void, onAddTask: @escaping () -> Void, onOpenTask: @escaping (BoardTask) -> Void, onRenameTask: @escaping (BoardTask) -> Void, onDeleteTask: @escaping (BoardTask) -> Void, onShowTaskTokenStats: @escaping (BoardTask) -> Void, draggedTaskID: PHBinding<UUID?>, acceptsDraggedTask: Bool, minHeight: CGFloat) {
+    package init(status: TaskStatus, tasks: [BoardTask], epics: [BacklogEpic] = [], epicTags: [UUID: TaskItemModel.EpicTag] = [:], epicActions: EpicBoardActions = EpicBoardActions(), onMoveTask: @escaping (UUID, TaskStatus) -> Void, pluginActions: PluginUIActions, onOpenPlugin: @escaping (PluginRecord, BoardTask) -> Void, onAddPlugin: @escaping (PluginPlacement) -> Void, onAddTask: @escaping () -> Void, onOpenTask: @escaping (BoardTask) -> Void, onRenameTask: @escaping (BoardTask) -> Void, onDeleteTask: @escaping (BoardTask) -> Void, onShowTaskTokenStats: @escaping (BoardTask) -> Void, draggedTaskID: PHBinding<UUID?>, acceptsDraggedTask: Bool, minHeight: CGFloat) {
         self.status = status
         self.tasks = tasks
+        self.epics = epics
+        self.epicTags = epicTags
+        self.epicActions = epicActions
         self.onMoveTask = onMoveTask
         self.pluginActions = pluginActions
         self.onOpenPlugin = onOpenPlugin
@@ -265,6 +341,7 @@ private struct TaskCardView: PHView {
     private var cpuUsageColorMax = WorkspaceSettings.defaultCPUUsageColorMax
     @PHEnvironment(TaskCPUUsageModel.self) private var cpuUsageModel
     let task: BoardTask
+    let epicTag: TaskItemModel.EpicTag?
     let onOpen: () -> Void
     let onRename: () -> Void
     let onDelete: () -> Void
@@ -274,6 +351,7 @@ private struct TaskCardView: PHView {
     let onAddPlugin: (PluginPlacement) -> Void
     let onMoveToDone: (() -> Void)?
     let onMoveToReview: (() -> Void)?
+    let onMoveToEpic: () -> Void
 
     var body: some PHView {
         TaskItemView(model: model, actions: TaskItemActions(
@@ -282,6 +360,7 @@ private struct TaskCardView: PHView {
                 switch id {
                 case "done": onMoveToDone?()
                 case "review": onMoveToReview?()
+                case "epic": onMoveToEpic()
                 case "rename": onRename()
                 case "stats": onShowTokenStats()
                 case "delete": onDelete()
@@ -297,7 +376,7 @@ private struct TaskCardView: PHView {
     /// For Codex the CPU share is the task's working-directory share of the
     /// shared app-server (see `TaskCPUUsageSnapshot`); `nil` with no running turn or sample yet.
     private var model: TaskItemModel {
-        TaskItemModel(
+        var model = TaskItemModel(
             task: task,
             cpuPercent: cpuUsageModel.percent(threadID: task.activeConversationID),
             cpuUsageColorMax: cpuUsageColorMax,
@@ -305,6 +384,9 @@ private struct TaskCardView: PHView {
             canMoveToDone: onMoveToDone != nil,
             canMoveToReview: onMoveToReview != nil
         )
+        model.canMoveToEpic = true
+        model.epic = epicTag
+        return model
     }
 }
 

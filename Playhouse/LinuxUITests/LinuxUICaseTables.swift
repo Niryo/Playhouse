@@ -4,6 +4,7 @@ extension LinuxUIFixture {
     /// One table per file of cases. A new file of cases adds its table here.
     static let caseTables: [[String: LinuxUICase]] = [
         casesCatalog,
+        casesEpics,
         casesNewTask,
         casesSchedules,
         casesStatusSounds,

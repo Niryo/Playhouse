@@ -103,6 +103,7 @@ from bridge_test_cases.cases_30 import BridgeTestCases30
 from bridge_test_cases.cases_31 import BridgeTestCases31
 from bridge_test_cases.cases_32 import BridgeTestCases32
 from bridge_test_cases.cases_33 import BridgeTestCases33
+from bridge_test_cases.cases_34 import BridgeTestCases34
 
 # The variable each provider's fixture executable is passed in.
 PROVIDER_EXECUTABLE_VARIABLES = {
@@ -111,7 +112,7 @@ PROVIDER_EXECUTABLE_VARIABLES = {
     "opencode": "PLAYHOUSE_E2E_OPENCODE_EXECUTABLE",
 }
 
-class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases03, BridgeTestCases04, BridgeTestCases05, BridgeTestCases06, BridgeTestCases07, BridgeTestCases08, BridgeTestCases09, BridgeTestCases10, BridgeTestCases11, BridgeTestCases12, BridgeTestCases13, BridgeTestCases14, BridgeTestCases15, BridgeTestCases16, BridgeTestCases17, BridgeTestCases18, BridgeTestCases19, BridgeTestCases20, BridgeTestCases21, BridgeTestCases22, BridgeTestCases23, BridgeTestCases24, BridgeTestCases25, BridgeTestCases26, BridgeTestCases27, BridgeTestCases28, BridgeTestCases29, BridgeTestCases30, BridgeTestCases31, BridgeTestCases32, BridgeTestCases33, BridgeTestHelpers01, BridgeTestHelpers02, unittest.TestCase):
+class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases03, BridgeTestCases04, BridgeTestCases05, BridgeTestCases06, BridgeTestCases07, BridgeTestCases08, BridgeTestCases09, BridgeTestCases10, BridgeTestCases11, BridgeTestCases12, BridgeTestCases13, BridgeTestCases14, BridgeTestCases15, BridgeTestCases16, BridgeTestCases17, BridgeTestCases18, BridgeTestCases19, BridgeTestCases20, BridgeTestCases21, BridgeTestCases22, BridgeTestCases23, BridgeTestCases24, BridgeTestCases25, BridgeTestCases26, BridgeTestCases27, BridgeTestCases28, BridgeTestCases29, BridgeTestCases30, BridgeTestCases31, BridgeTestCases32, BridgeTestCases33, BridgeTestCases34, BridgeTestHelpers01, BridgeTestHelpers02, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cli = arguments.cli.absolute()

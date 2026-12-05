@@ -800,6 +800,7 @@ package final class BoardTaskManager {
         PlayhouseDiagnostics.record("persistence.write.started", fields: fields)
         // The board tasks this save moves between columns, published once it's saved.
         let moved = modelContext.changedModelsArray.compactMap { $0 as? BoardTask }.filter { $0.statusBeforeSave != nil }
+        reopenEpics(ofTasksLeavingDone: moved)
         defer {
             // Published only when the save succeeded (nothing is left to save).
             if !modelContext.hasChanges {

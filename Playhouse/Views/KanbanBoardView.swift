@@ -218,6 +218,15 @@ package struct KanbanBoardView: PHView {
     /// Board cards. Recurring schedule templates aren't board tasks; the Scheduled Tasks popover
     /// lists them, and each of their runs appears here as its own task.
     package var tasks: [BoardTask] { allTasks.filter { !$0.isRecurringScheduleTemplate && !deletingTaskIDs.contains($0.id) } }
+    /// Every epic, oldest first; `openEpics(members:)` are those still on the Backlog.
+    @PHState package var epicsQuery = ModelQuery<BoardEpic>(ModelFetch(sortBy: [("createdAt", true)]))
+    /// Every task in an epic, done ones too, so an epic can count its started and done tasks.
+    @PHState package var epicMembersQuery = ModelQuery<BoardTask>(ModelFetch(.isNotNull("epicID"), sortBy: [("createdAt", false)]))
+    @PHState package var epicShowingList: EpicListTarget?
+    @PHState package var epicBeingRenamed: BoardEpic?
+    @PHState package var epicBeingDeleted: BoardEpic?
+    @PHState package var isShowingEpicDeleteConfirmation = false
+    @PHState package var taskMovingToEpic: BoardTask?
     /// Every scheduled task, soonest first, as `schedule.list` lists them for
     /// the main sidebar's `props.schedules`.
     @PHState private var scheduledTasksQuery = ModelQuery<BoardTask>(ModelFetch(.isNotNull("scheduleKindRawValue")))
@@ -430,6 +439,56 @@ package struct KanbanBoardView: PHView {
                     self.taskBeingRenamed = nil
                 }
             }
+        }
+        .sheet(isPresented: PHBinding(
+            get: { epicBeingRenamed != nil },
+            set: { if !$0 { epicBeingRenamed = nil } }
+        )) {
+            if let epicBeingRenamed {
+                RenameTaskSheet(title: epicBeingRenamed.title, dialogTitle: "Rename epic", placeholder: "Epic title") { title in
+                    let epicID = epicBeingRenamed.id
+                    runEpicOperation { try await $0.renameEpic(epicID, title: title) }
+                    self.epicBeingRenamed = nil
+                }
+            }
+        }
+        .atomModal(ModalProps(isPresented: epicShowingList != nil, inset: 22), onDismiss: { epicShowingList = nil }) {
+            if let epicShowingList {
+                epicListSheet(epicShowingList)
+            }
+        }
+        .atomModal(ModalProps(isPresented: taskMovingToEpic != nil, inset: 22), onDismiss: { taskMovingToEpic = nil }) {
+            if let taskMovingToEpic {
+                epicPickerSheet(taskMovingToEpic)
+            }
+        }
+        .confirmationDialog(
+            "Delete this epic?",
+            isPresented: $isShowingEpicDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            PHButton("Keep Tasks") {
+                guard let epicBeingDeleted else { return }
+                deleteEpic(epicBeingDeleted, deleteTasks: false)
+            }
+            .buttonHoverPointer()
+            .nativeHelp("Delete the epic and keep its tasks on the board")
+            .accessibilityIdentifier("confirm-delete-epic-keep-tasks-button")
+            PHButton("Delete Epic and Its Tasks", role: .destructive) {
+                guard let epicBeingDeleted else { return }
+                deleteEpic(epicBeingDeleted, deleteTasks: true)
+            }
+            .buttonHoverPointer()
+            .nativeHelp("Delete the epic and all its tasks")
+            .accessibilityIdentifier("confirm-delete-epic-and-tasks-button")
+            PHButton("Cancel", role: .cancel) {
+                epicBeingDeleted = nil
+            }
+            .buttonHoverPointer()
+            .nativeHelp("Cancel epic deletion")
+            .accessibilityIdentifier("cancel-delete-epic-button")
+        } message: {
+            PHText("Keep its tasks as ordinary tasks, or delete them too: deleting a task also deletes its conversation and working folders, and stops its agent if it is running.")
         }
         .atomModal(ModalProps(isPresented: taskShowingTokenStats != nil, inset: 0), onDismiss: { taskShowingTokenStats = nil }) {
             if let taskShowingTokenStats {
@@ -873,11 +932,17 @@ package struct KanbanBoardView: PHView {
     }
 
     private func kanbanColumnView(_ status: TaskStatus, minHeight: CGFloat) -> some PHView {
-        KanbanColumnView(
+        let search = boardSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groupedEpicIDs = status == .backlog ? openEpicIDs : []
+        return KanbanColumnView(
             status: status,
             tasks: tasks.filter { task in
-                task.status == status && (boardSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || task.title.localizedCaseInsensitiveContains(boardSearchText.trimmingCharacters(in: .whitespacesAndNewlines)))
+                task.status == status && (search.isEmpty || task.title.localizedCaseInsensitiveContains(search))
+                    && !(task.epicID.map(groupedEpicIDs.contains) ?? false)
             },
+            epics: status == .backlog ? backlogEpics(search: search) : [],
+            epicTags: epicTags,
+            epicActions: epicBoardActions,
             onMoveTask: { id, status in moveTask(id: id, to: status) },
             pluginActions: taskItemPluginActions,
             onOpenPlugin: { plugin, task in

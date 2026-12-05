@@ -565,6 +565,51 @@ extension PlayhouseCLI {
             default:
                 throw CLIError.unknownCommand(args)
             }
+        case "epic":
+            guard let operation = rest.first else { throw CLIError.usage("Missing epic operation.") }
+            let tail = Array(rest.dropFirst())
+            func epicID(_ usage: String) throws -> String {
+                guard let id = tail.first, !id.hasPrefix("--") else { throw CLIError.usage(usage) }
+                return id
+            }
+            switch operation {
+            case "list":
+                guard tail.isEmpty || tail == ["--all"] else { throw CLIError.usage("Use: playhouse epic list [--all]") }
+                return BridgeRequest(command: "epic.list", arguments: ["includeDone": .boolean(!tail.isEmpty)])
+            case "get", "show":
+                guard tail.count == 1 else { throw CLIError.usage("Use: playhouse epic get <epic-id>") }
+                return BridgeRequest(command: "epic.get", arguments: ["epicID": .string(tail[0])])
+            case "create":
+                let flags = try parseFlags(tail, valueFlags: ["--title", "--task"])
+                let title = try requiredFlag("--title", flags: flags).first!
+                return BridgeRequest(command: "epic.create", arguments: [
+                    "title": .string(title), "taskIDs": .array((flags["--task"] ?? []).map(BridgeValue.string))
+                ])
+            case "rename":
+                let id = try epicID("Use: playhouse epic rename <epic-id> --title <title>")
+                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--title"])
+                return BridgeRequest(command: "epic.rename", arguments: [
+                    "epicID": .string(id), "title": .string(try requiredFlag("--title", flags: flags).first!)
+                ])
+            case "add", "remove":
+                let id = try epicID("Use: playhouse epic \(operation) <epic-id> --task <task-id> [--task <task-id>...]")
+                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--task"])
+                return BridgeRequest(command: "epic.\(operation)", arguments: [
+                    "epicID": .string(id), "taskIDs": .array(try requiredFlag("--task", flags: flags).map(BridgeValue.string))
+                ])
+            case "expand", "collapse", "done", "reopen":
+                guard tail.count == 1 else { throw CLIError.usage("Use: playhouse epic \(operation) <epic-id>") }
+                return BridgeRequest(command: "epic.\(operation)", arguments: ["epicID": .string(tail[0])])
+            case "delete":
+                let id = try epicID("Use: playhouse epic delete <epic-id> [--delete-tasks]")
+                let options = Array(tail.dropFirst())
+                guard options.isEmpty || options == ["--delete-tasks"] else {
+                    throw CLIError.usage("epic delete accepts only --delete-tasks after the epic ID.")
+                }
+                return BridgeRequest(command: "epic.delete", arguments: ["epicID": .string(id), "deleteTasks": .boolean(!options.isEmpty)])
+            default:
+                throw CLIError.unknownCommand(args)
+            }
         case "workspace":
             if rest == ["repos", "list"] {
                 return BridgeRequest(command: "workspace.repositories.list")

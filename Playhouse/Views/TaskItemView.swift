@@ -62,6 +62,21 @@ package struct TaskItemModel: Codable, Equatable {
     package var hasPluginRow: Bool
     package var canMoveToDone: Bool
     package var canMoveToReview: Bool
+    /// Shows Move to Epic… in the card's menu.
+    package var canMoveToEpic = false
+    /// The epic the task belongs to, tagged on the card in the epic's color wherever the card is.
+    package var epic: EpicTag?
+
+    /// An epic's name and color (#RRGGBB) as its tasks' cards show them.
+    package struct EpicTag: Codable, Equatable {
+        package var title: String
+        package var color: String
+
+        package init(title: String, color: String) {
+            self.title = title
+            self.color = color
+        }
+    }
 
     package func workingDuration(at date: Date) -> String {
         let active = workingSince.map { max(0, date.timeIntervalSince1970 - $0) } ?? 0
@@ -148,7 +163,7 @@ extension TaskItemModel {
     }
 }
 
-/// What a card's controls do. Menu ids: done, review, rename, stats, delete.
+/// What a card's controls do. Menu ids: done, review, epic, rename, stats, delete.
 package struct TaskItemActions {
     package var open: () -> Void = {}
     package var menu: (String) -> Void = { _ in }
@@ -163,7 +178,7 @@ package struct TaskItemActions {
 
 /// The board's task item, composed only of plugin atoms (Plugins/Atoms), so a
 /// plugin building the same item from the same atoms looks identical.
-/// Rows, top to bottom: the title, the live progress report, the schedule,
+/// Rows, top to bottom: the epic's tag (a task in an epic), the title, the live progress report, the schedule,
 /// the status message, the time with the token counter, then the row of
 /// task card plugins (`PluginPlacement.taskItem`) on the right, among them
 /// the built-in pull request controls and mode pill.
@@ -180,6 +195,15 @@ package struct TaskItemView: PHView {
             AtomStack(props: StackProps(axis: "v", spacing: 10, align: "leading")) {
                 // Every row but the token counter and the plugin row
                 // lets clicks through to the card.
+                if let epic = model.epic {
+                    AtomStack(
+                        props: StackProps(axis: "h", spacing: 5, align: "center", fill: epic.color, fillOpacity: 0.16, capsule: true, stroke: epic.color, strokeOpacity: 0.35, summary: true),
+                        common: AtomCommon(testID: "task-epic-tag-\(id)", label: "Epic: \(epic.title)", value: epic.color, paddingX: 8, paddingY: 3, passThrough: true)
+                    ) {
+                        AtomIcon(props: IconProps(name: PHIcon.squareStack3dUpFill.name, size: 9, weight: "semibold", color: epic.color))
+                        AtomText(props: TextProps(text: epic.title, size: 10, weight: "semibold", color: epic.color, lineLimit: 1))
+                    }
+                }
                 AtomStack(props: StackProps(axis: "h", spacing: 6), common: AtomCommon(testID: "task-title-\(id)", passThrough: true)) {
                     if model.titleSpinner { AtomSpinner() }
                     AtomText(props: TextProps(text: model.title, size: 13, weight: "semibold", color: "text", tracking: 0.35, lineSpacing: 2, wrap: true))
@@ -230,6 +254,7 @@ package struct TaskItemView: PHView {
         var menu: [CardProps.MenuItem] = []
         if model.canMoveToDone { menu.append(.init(id: "done", title: "Move to Done", icon: PHIcon.checkmarkCircle.name, testID: "move-task-to-done-menu-item")) }
         if model.canMoveToReview { menu.append(.init(id: "review", title: "Move to Review", icon: PHIcon.eye.name, testID: "move-task-to-review-menu-item")) }
+        if model.canMoveToEpic { menu.append(.init(id: "epic", title: "Move to Epic…", icon: PHIcon.squareStack3dUpFill.name, testID: "move-task-to-epic-menu-item")) }
         menu.append(.init(id: "rename", title: "Rename…", icon: PHIcon.pencil.name, testID: "rename-task-menu-item"))
         menu.append(.init(id: "stats", title: "Token Stats…", icon: PHIcon.chartBar.name, testID: "token-stats-task-menu-item"))
         menu.append(.init(id: "delete", title: "Delete Task", icon: PHIcon.trash.name, destructive: true, testID: "delete-task-menu-item"))
