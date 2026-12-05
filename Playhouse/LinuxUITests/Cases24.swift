@@ -170,7 +170,10 @@ extension LinuxUIFixture {
         try attach("Over 1000 changed files shows a notice instead of the list")
 
         try FileManager.default.removeItem(at: generated.appendingPathComponent("file-1000.txt"))
-        _ = try waitFor("workspace-changes-list", timeout: .seconds(15))
+        // GTK builds all 1000 rows at once (it ignores the list's `lazy`). In a debug build beside
+        // another case, reads during the build run into their 30-second D-Bus timeout, and each read
+        // of the finished tree takes 15 to 40 seconds; the list needs two matching reads.
+        _ = try waitFor("workspace-changes-list", timeout: .seconds(180))
         try waitForAbsence("workspace-changes-too-many", timeout: .seconds(10))
         let underLimit = try runCLI(["task", "changes", "list", taskID])["result"] as? [String: Any]
         try assert(changePaths(underLimit).count == 1000, "At the limit every file is listed: \(changePaths(underLimit).count)")

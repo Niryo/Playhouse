@@ -624,15 +624,26 @@ extension LinuxUIFixture {
         let earlierManifests = codexManifestPaths()
         let (allStalled, allSockets) = try useStallingFixture("codex-fixture-single-server-stall-listen-always-success")
         _ = try runCLI(["task", "create", "--title", "Codex server that never listens", "--prompt", "Fixture task description.", "--repo", fixture.primary.path, "--provider", "codex"])
-        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        // The window reads Codex usage once at launch, through the same app-server launch, and the
+        // daemon reads it again every 30 seconds. When the launch read had given up before the send
+        // (the slower debug build opens the task later), the send started a pair of its own and the
+        // case counted four. The periodic read waits out the case, and the send is counted from after
+        // the launch read, which also starts one replacement and no more.
+        try launchApp(defaultParent: fixture.parent.path,
+                      environmentOverrides: environment.merging(["PLAYHOUSE_E2E_USAGE_REFRESH_SECONDS": "3600"]) { $1 })
+        try waitUntil(timeout: .seconds(40), "The launch usage read starts one replacement and stops both.") {
+            let launched = allSockets()
+            return launched.count == 2 && launched.allSatisfy { !isRunning($0) }
+        }
+        let launchServers = allSockets()
         try openTask(named: "Codex server that never listens")
         try send("Never reaches a server.")
         let error = try waitFor("codex-chat-error", timeout: .seconds(40))
         let errorText = error.label + (error.value ?? "")
         try assert(errorText.contains("never started listening"), errorText)
-        let failedServers = allSockets()
+        let failedServers = allSockets().filter { !launchServers.contains($0) }
         try assert(failedServers.count == 2, "Playhouse starts one replacement and no more: \(failedServers)")
-        try assert(allStalled() == failedServers, "Neither server ever listened.")
+        try assert(allStalled() == launchServers + failedServers, "Neither server ever listened.")
         for pid in failedServers {
             try waitUntil(timeout: .seconds(10), "Every server that never listened is stopped.") { !isRunning(pid) }
         }
