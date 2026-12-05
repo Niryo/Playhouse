@@ -1,12 +1,12 @@
 ---
 name: nightly-tests-improver
-description: Improve Playhouse's visible UI tests in Tart and measure and reduce headless CLI/XPC suite runtime during the nightly round. Diagnose failures and flakiness, verify speedups and coverage, and report results.
+description: Improve Playhouse's macOS UI tests in Tart and measure and reduce macOS headless CLI/XPC suite runtime during the nightly round. Diagnose failures and flakiness, verify speedups and coverage, and report results.
 ---
 
-# Nightly tests improver
+# macOS nightly tests improver
 
 Use this skill when explicitly invoked (for example from a nightly schedule). One
-invocation is one improvement round. It checks the UI and CLI/XPC suites for
+invocation is one improvement round. It checks the macOS UI and CLI/XPC suites for
 regressions, looks for measurable speedups, reviews every change, and ends with a
 scoped commit pushed to the current branch's upstream. Explicit invocation of this
 skill is authorization for that path-scoped `git add`, `git commit`, and `git push`,
