@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
@@ -23,11 +24,12 @@ package struct PullRequestsPlugin: PHView {
     package let host: PluginHost
     package let props: [String: PluginValue]
 
-    @PHState private var probedStates: [PullRequestReviewState]?
-    /// Each task's last probe, so a card rebuilt (on the way back to the
-    /// board) keeps its colours while it probes again;
-    /// a JavaScript plugin keeps the same in its saved state.
-    private static var lastProbed: [String: [PullRequestReviewState]] = [:]
+    /// Each task's last probe, shared by every card showing the task, so a card rebuilt (on the
+    /// way back to the board) keeps its colours while it probes again. A card is also rebuilt
+    /// when its task moves to another column, and a probe or poll its earlier copy started can
+    /// finish after that: the card on screen observes the result and shows it.
+    /// A JavaScript plugin keeps the same in its saved state.
+    private static var probes: [String: PullRequestProbe] = [:]
     @PHState private var isCreating = false
     @PHState private var isSyncing = false
     /// Each local/remote head pairing is synced once, so a repository the sync
@@ -60,11 +62,17 @@ package struct PullRequestsPlugin: PHView {
         )
     }
 
-    private var states: [PullRequestReviewState]? { probedStates ?? Self.lastProbed[taskID] }
+    private var states: [PullRequestReviewState]? { Self.probe(of: taskID).states }
 
     private func remember(_ states: [PullRequestReviewState]?) {
-        probedStates = states
-        Self.lastProbed[taskID] = states
+        Self.probe(of: taskID).states = states
+    }
+
+    private static func probe(of taskID: String) -> PullRequestProbe {
+        if let probe = probes[taskID] { return probe }
+        let probe = PullRequestProbe()
+        probes[taskID] = probe
+        return probe
     }
 
     private var linked: [PullRequestLink] { repositories.compactMap { Self.link($0, $0["pullRequest"]?.object) } }
@@ -345,4 +353,10 @@ package struct PullRequestsPlugin: PHView {
         self.host = host
         self.props = props
     }
+}
+
+/// One task's last pull request probe (see `PullRequestsPlugin.probes`).
+@MainActor @Observable
+private final class PullRequestProbe {
+    var states: [PullRequestReviewState]?
 }

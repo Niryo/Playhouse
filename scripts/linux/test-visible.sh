@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Bash reads a script while it runs it, and the source is mounted live, so an edit to this file
+# during a run would have the rest of the run execute from shifted offsets. Run from a copy; the
+# copy deletes itself at once and bash keeps reading the open file.
+if [[ -z "${PLAYHOUSE_VISIBLE_RUNNING_COPY:-}" ]]; then
+  copy="$(mktemp /tmp/playhouse-test-visible.XXXXXX)"
+  cp "$0" "$copy"
+  PLAYHOUSE_VISIBLE_RUNNING_COPY=1 exec bash "$copy" "$@"
+fi
+rm -f "$0"
+unset PLAYHOUSE_VISIBLE_RUNNING_COPY
+
 scratch=(--scratch-path "$1" --force-resolved-versions -Xswiftc -DPLAYHOUSE_LINUX_BRIDGE_TESTS)
 shift
 if [[ -n "${PLAYHOUSE_LINUX_UI_PREBUILT:-}" ]]; then
@@ -67,7 +78,10 @@ for case in "${selected[@]}"; do
   export GTK_A11Y=atspi
   export GDK_BACKEND=x11
   export GSK_RENDERER=cairo
-  mkdir -m 700 "$XDG_RUNTIME_DIR"
+  # Temporary files the app and its libraries leave behind (GTK's image loader, the daemon's
+  # fallback diagnostics) go in the case's folder, which is removed when the case ends.
+  export TMPDIR="$case_root/tmp"
+  mkdir -m 700 "$XDG_RUNTIME_DIR" "$TMPDIR"
   mkdir -m 700 "$PLAYHOUSE_DATA_DIRECTORY"
   export PLAYHOUSE_E2E_DEFAULTS_SUITE="$PLAYHOUSE_DATA_DIRECTORY/preferences"
   python3 /src/scripts/prepare-e2e-fixture.py --fixture-root "$case_root/fixtures"
@@ -97,12 +111,12 @@ for case in "${selected[@]}"; do
   as_user=(setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env env)
   for variable in PLAYHOUSE_DATA_DIRECTORY PLAYHOUSE_E2E_DEFAULTS_SUITE \
       PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE \
-      PLAYHOUSE_BRIDGE_SERVICE_NAME XDG_RUNTIME_DIR XDG_CONFIG_HOME \
-      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE PLAYHOUSE_GTK_DUMP; do
+      PLAYHOUSE_BRIDGE_SERVICE_NAME XDG_RUNTIME_DIR XDG_CONFIG_HOME TMPDIR \
+      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE PLAYHOUSE_GTK_DUMP PLAYHOUSE_LINUX_UI_PROFILE; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
   "${as_user[@]}" xvfb-run -a -s '-screen 0 1920x1200x24' dbus-run-session -- bash -euo pipefail -c '
-    openbox >/dev/null 2>&1 &
+    openbox >"$6/openbox.log" 2>&1 &
     manager=$!
     audio=false
     cleanup() {
@@ -121,8 +135,12 @@ for case in "${selected[@]}"; do
       pactl get-default-sink >/dev/null
     fi
     # Openbox can take several seconds to claim the display when two cases start at once.
-    timeout 30s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
-      [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''
+    # On a host busy with other VMs it has taken longer than 30 seconds.
+    if ! timeout 90s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
+      [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''; then
+      printf "Openbox did not claim the display within 90 seconds; its output is in openbox.log.\n" >&2
+      exit 1
+    fi
     # Cases that check every page of the Plugin Catalog read a large accessibility tree many times.
     limit=900s
     if [[ "$1" == test_debug_highlight_native_atoms_outlines_atoms ||
@@ -176,6 +194,10 @@ for case in "${selected[@]}"; do
         kill -KILL "${pid%/environ}" 2>/dev/null || true
       fi
     done' _ "$PLAYHOUSE_DATA_DIRECTORY" "$case" || true
+  # A failed case's diagnostics go with its artifacts; the rest of its folder is removed.
+  if [[ " ${failed[*]-} " == *" $case "* ]]; then
+    cp "$PLAYHOUSE_DATA_DIRECTORY"/Diagnostics.jsonl* "/ui-results/$pattern/" 2>/dev/null || true
+  fi
   for attempt in 1 2 3 4 5; do
     rm -rf "$case_root" 2>/dev/null && break
     sleep 1

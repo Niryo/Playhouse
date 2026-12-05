@@ -14,6 +14,7 @@ start)
   dev_ensure_container; dev_check_disk
   docker exec -e N="$N" -e SNAPSHOT="/tmp/phsandbox$N/bin" "$dev_container" bash -c 'rm -rf /tmp/phsandbox$N'
   docker exec -e N="$N" -e SNAPSHOT="/tmp/phsandbox$N/bin" "$dev_container" bash -c "$dev_build_snapshot_script"'
+    mkdir -p "$SNAPSHOT"; cp -a "$app/." "$SNAPSHOT/"; dev_unlock
     d=/tmp/phsandbox$N
     mkdir -m 700 $d/data $d/runtime
     python3 /src/scripts/prepare-e2e-fixture.py --fixture-root $d/fixtures >/dev/null

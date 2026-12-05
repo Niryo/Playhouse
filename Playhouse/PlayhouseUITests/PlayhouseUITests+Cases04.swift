@@ -656,6 +656,8 @@ extension PlayhouseUITests {
         _ = try runCLI(["settings", "reset-prompt", "green"])
         _ = try runCLI(["settings", "reset-prompt", "merge-conflicts"])
         XCTAssertTrue(waitUntil({ (prLink.value as? String) == "pending" }, timeout: 20), "Rerunning checks after the fix show blue.")
+        attachAppWindowScreenshot(named: "After the fix turn the card shows the rerunning checks in blue")
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "After the fix turn the card shows the rerunning checks in blue (card)")
         try setPullRequest("803=unmerged\n803.checks=failure\n803.threads=0\n")
         try driveFixTurn { prompt in
             XCTAssertTrue(prompt.contains("failing checks: fixture-ci"), prompt)

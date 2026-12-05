@@ -6,13 +6,23 @@ playhouse_docker_label=com.playhouse=1
 # Builds image $1 from the Dockerfile directory $2 (extra docker build arguments follow), then
 # deletes the image the build replaced and any other untagged Playhouse image. Without this,
 # every Dockerfile change leaves the previous multi-gigabyte image behind as an untagged one.
+#
+# The image records the base image its Dockerfile starts FROM, and when a rebuild moves to another
+# base, the previous base (several gigabytes for the Swift image) is removed too, unless an image
+# or container still uses it. Worktrees on branches with different bases share the image name,
+# so switching between them pulls each base again.
 playhouse_docker_build() {
-  local image="$1" context="$2" previous
+  local image="$1" context="$2" previous base previous_base
   shift 2
   previous="$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)"
-  docker build --label "$playhouse_docker_label" "$@" -t "$image" "$context"
+  previous_base="$(docker image inspect -f '{{index .Config.Labels "com.playhouse.base"}}' "$image" 2>/dev/null || true)"
+  base="$(awk 'toupper($1) == "FROM" { print $2; exit }' "$context/Dockerfile")"
+  docker build --label "$playhouse_docker_label" --label "com.playhouse.base=$base" "$@" -t "$image" "$context"
   if [[ -n "$previous" && "$previous" != "$(docker image inspect -f '{{.Id}}' "$image")" ]]; then
     docker image rm "$previous" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$previous_base" && "$previous_base" != "$base" ]]; then
+    docker image rm "$previous_base" >/dev/null 2>&1 || true
   fi
   docker image prune -f --filter "label=$playhouse_docker_label" >/dev/null 2>&1 || true
 }

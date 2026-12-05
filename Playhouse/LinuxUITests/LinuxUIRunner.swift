@@ -74,6 +74,8 @@ final class LinuxUIFixture {
     let dataDirectory: URL
     let artifacts: URL
     let preferencesSuiteName: String
+    /// When the case started, for the times PLAYHOUSE_LINUX_UI_PROFILE logs.
+    private let created = ContinuousClock.now
 
     /// The provider executables the app, its daemon and every CLI call use, as in the macOS
     /// suite: each case starts on the plain Codex fixture and no Claude or OpenCode, and a case
@@ -229,6 +231,15 @@ final class LinuxUIFixture {
     @discardableResult
     func command(_ executable: String, _ arguments: [String], status: Int32? = 0,
                  environment: [String: String]? = nil, input: Data? = nil) throws -> Data {
+        var arguments = arguments
+        // `xdotool mousemove --sync` waits for the pointer to move, and when it already rests at
+        // the target nothing moves: xdotool waits about 15 seconds before giving up. A move to
+        // where the pointer already is, including past a screen edge it already rests on, drops
+        // --sync, since there is nothing to wait for.
+        if executable == "/usr/bin/xdotool", arguments.count >= 4, arguments[0] == "mousemove", arguments[1] == "--sync",
+           try pointerLocation() == clampedToScreen(arguments[2], arguments[3]) {
+            arguments.remove(at: 1)
+        }
         let process = Process()
         let output = Pipe()
         let errors = Pipe()
@@ -239,27 +250,79 @@ final class LinuxUIFixture {
         if let environment { process.environment = environment }
         let stdin = Pipe()
         if input != nil { process.standardInput = stdin }
-        try process.run()
-        if let input {
-            stdin.fileHandleForWriting.write(input)
-            try stdin.fileHandleForWriting.close()
+        let started = ContinuousClock.now
+        // PLAYHOUSE_LINUX_UI_PROFILE=1 logs each command's duration, to find what makes a case slow.
+        defer {
+            if Self.profiles {
+                let elapsed = (ContinuousClock.now - started).components
+                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                let name = executable.split(separator: "/").last.map(String.init) ?? executable
+                let since = (started - created).components
+                let at = Double(since.seconds) + Double(since.attoseconds) / 1e18
+                print(String(format: "PROFILE %.3fs at %.3f ", seconds, at) + ([name] + arguments.prefix(4)).joined(separator: " "))
+            }
         }
-        // Drain standard error while reading standard output, so neither pipe fills and blocks.
-        final class Box: @unchecked Sendable { var data = Data() }
-        let errorBox = Box()
-        let drained = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            errorBox.data = errors.fileHandleForReading.readDataToEndOfFile()
-            drained.signal()
+        let terminationStatus: Int32
+        let data: Data
+        let errorData: Data
+        if executable == "/usr/bin/python3", environment == nil, input == nil,
+           arguments.first == "\(scripts)/accessible-window.py" {
+            (terminationStatus, data, errorData) = try accessibilityReader.read(Array(arguments.dropFirst()))
+        } else {
+            try process.run()
+            if let input {
+                stdin.fileHandleForWriting.write(input)
+                try stdin.fileHandleForWriting.close()
+            }
+            // Drain standard error while reading standard output, so neither pipe fills and blocks.
+            final class Box: @unchecked Sendable { var data = Data() }
+            let errorBox = Box()
+            let drained = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                errorBox.data = errors.fileHandleForReading.readDataToEndOfFile()
+                drained.signal()
+            }
+            data = output.fileHandleForReading.readDataToEndOfFile()
+            drained.wait()
+            errorData = errorBox.data
+            process.waitUntilExit()
+            terminationStatus = process.terminationStatus
         }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        drained.wait()
-        let errorData = errorBox.data
-        process.waitUntilExit()
-        if let status, process.terminationStatus != status {
-            throw LinuxUITestFailure(message: "\(executable) \(arguments) exited \(process.terminationStatus), expected \(status): \(String(decoding: data, as: UTF8.self)) \(String(decoding: errorData, as: UTF8.self))")
+        if let status, terminationStatus != status {
+            throw LinuxUITestFailure(message: "\(executable) \(arguments) exited \(terminationStatus), expected \(status): \(String(decoding: data, as: UTF8.self)) \(String(decoding: errorData, as: UTF8.self))")
         }
         return data
+    }
+
+    /// Reads the accessibility tree for every `accessible-window.py` run the case makes.
+    private lazy var accessibilityReader = LinuxAccessibilityReader(script: "\(scripts)/accessible-window.py")
+
+    private static let profiles = ProcessInfo.processInfo.environment["PLAYHOUSE_LINUX_UI_PROFILE"] == "1"
+
+    /// The screen's size, read once.
+    private lazy var screenSize: (Int, Int)? = {
+        let words = (try? command("/usr/bin/xdotool", ["getdisplaygeometry"])).map {
+            String(decoding: $0, as: UTF8.self).split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+        } ?? []
+        return words.count == 2 ? (words[0], words[1]) : nil
+    }()
+
+    /// Where the pointer lands for a move to `x`, `y`: X keeps it on the screen, so a move past
+    /// an edge stops at it (and a second such move doesn't move it).
+    private func clampedToScreen(_ x: String, _ y: String) -> [String] {
+        guard let (width, height) = screenSize, let x = Int(x), let y = Int(y) else { return [x, y] }
+        return [String(min(max(x, 0), width - 1)), String(min(max(y, 0), height - 1))]
+    }
+
+    /// The pointer's screen position, as the strings xdotool takes.
+    private func pointerLocation() throws -> [String] {
+        let location = String(decoding: try command("/usr/bin/xdotool", ["getmouselocation", "--shell"]), as: UTF8.self)
+        var values: [String: String] = [:]
+        for line in location.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2 { values[String(parts[0])] = String(parts[1]) }
+        }
+        return [values["X"] ?? "", values["Y"] ?? ""]
     }
 
     @discardableResult
@@ -576,6 +639,77 @@ final class LinuxUIFixture {
     func assert(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
         if try !condition() { throw LinuxUITestFailure(message: message) }
     }
+}
+
+/// One `accessible-window.py --serve` process that answers a case's accessibility reads. A case
+/// reads the tree hundreds of times, and starting Python, importing GTK's bindings and connecting
+/// to the accessibility bus for each read cost more than a read itself on a loaded host.
+final class LinuxAccessibilityReader {
+    private let script: String
+    private var process: Process?
+    private var requests: FileHandle?
+    private var answers: FileHandle?
+    private var buffered = Data()
+    /// Reads share one pipe, so a read from another thread (a case's background CLI work) waits.
+    private let lock = NSLock()
+
+    init(script: String) { self.script = script }
+
+    /// Runs the script with `arguments`, as `python3 script arguments...` would: its exit status,
+    /// standard output and standard error.
+    func read(_ arguments: [String]) throws -> (Int32, Data, Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        if process?.isRunning != true { try start() }
+        guard let requests, let answers else { throw LinuxUITestFailure(message: "The accessibility reader did not start") }
+        do {
+            try requests.write(contentsOf: try JSONEncoder().encode(arguments) + Data("\n".utf8))
+            while !buffered.contains(UInt8(ascii: "\n")) {
+                let chunk = answers.availableData
+                guard !chunk.isEmpty else { throw LinuxUITestFailure(message: "The accessibility reader exited") }
+                buffered.append(chunk)
+            }
+        } catch {
+            stop()
+            throw error
+        }
+        let end = buffered.firstIndex(of: UInt8(ascii: "\n"))!
+        let line = buffered[..<end]
+        buffered = Data(buffered[buffered.index(after: end)...])
+        struct Answer: Decodable { let status: Int32; let stdout: String; let stderr: String }
+        let answer = try JSONDecoder().decode(Answer.self, from: line)
+        return (answer.status, Data(answer.stdout.utf8), Data(answer.stderr.utf8))
+    }
+
+    private func start() throws {
+        stop()
+        // A reader that died fails the write to it, instead of the signal ending the runner. The
+        // CLI and daemon the runner starts ignore SIGPIPE themselves already.
+        signal(SIGPIPE, SIG_IGN)
+        let process = Process()
+        let requests = Pipe()
+        let answers = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [script, "--serve"]
+        process.standardInput = requests
+        process.standardOutput = answers
+        try process.run()
+        self.process = process
+        self.requests = requests.fileHandleForWriting
+        self.answers = answers.fileHandleForReading
+    }
+
+    /// Closing its input ends the reader; the runner exiting closes it too.
+    private func stop() {
+        try? requests?.close()
+        process?.waitUntilExit()
+        process = nil
+        requests = nil
+        answers = nil
+        buffered = Data()
+    }
+
+    deinit { stop() }
 }
 
 final class LinuxTaskOperationLockBarrier {
