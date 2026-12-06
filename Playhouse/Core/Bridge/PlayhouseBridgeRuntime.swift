@@ -410,6 +410,9 @@ package final class PlayhouseBridgeRuntime {
                         allowUnmergedPullRequests: request.arguments["allowUnmergedPullRequests"]?.bool ?? false,
                         allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false
                     ))
+                    // A task finished: start the tasks that were waiting only for it and others already Done.
+                    let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                    _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies()
                 }
             case "task.pr.autopilot", "task.pr.create", "task.pr.link", "task.pr.unlink",
                  "task.pr.conflicts", "task.pr.status", "task.pr.resolve", "task.pr.sync":
@@ -515,6 +518,8 @@ package final class PlayhouseBridgeRuntime {
                     let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
                     try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
                     result = .object(["deleted": .boolean(true)])
+                    // The deleted task may have been the last unfinished dependency of others.
+                    _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies()
                 }
             case "epic.list", "epic.get", "epic.create", "epic.rename", "epic.add", "epic.remove",
                  "epic.expand", "epic.collapse", "epic.done", "epic.reopen", "epic.delete":
@@ -522,6 +527,10 @@ package final class PlayhouseBridgeRuntime {
                     let clients = conversationClients()
                     let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
                     try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
+                }
+            case "task.dependency.list", "task.dependency.add", "task.dependency.remove", "task.dependency.start-ready":
+                result = try await dependencyOperation(request, taskManager: taskManager) {
+                    TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
                 }
             case "label.list", "label.get", "label.create", "label.rename", "label.add", "label.remove", "label.delete":
                 result = try await labelOperation(request, taskManager: taskManager)

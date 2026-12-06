@@ -425,6 +425,7 @@ package final class BoardTaskManager {
             let openCodeSessionID = task.openCodeSessionID
             let storeDirectory = modelContext.storeURL.deletingLastPathComponent()
             try deleteLabelsLeftEmpty(byDeleting: task)
+            try removeFromDependents(byDeleting: task)
             modelContext.delete(task)
             try await saveTaskContext(taskID: taskID)
             try? conversationTranscriptStore().remove(taskID)
