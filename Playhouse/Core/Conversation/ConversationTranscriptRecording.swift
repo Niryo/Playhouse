@@ -90,13 +90,17 @@ extension ConversationManager {
         }
     }
 
-    package func recordTurnActivity(taskID: UUID, turnID: String, provider: ConversationProvider = .claude, _ activity: ConversationActivity) {
+    /// Returns the message the recorded call follows, so the stream can place it where the
+    /// stored transcript does.
+    @discardableResult
+    package func recordTurnActivity(taskID: UUID, turnID: String, provider: ConversationProvider = .claude, _ activity: ConversationActivity) -> String? {
         // Loads only the turns this update can touch: its own turn, wherever an
         // activity with the same background task lives, and wherever that
         // activity's background agent report already sits.
         var selection = ConversationTranscriptStore.TurnSelection(turnIDs: [turnID])
         selection.backgroundTaskID = activity.backgroundTaskID
         selection.messageIDs = [ConversationTranscriptStore.backgroundAgentReportMessagePrefix + activity.id]
+        var recordedAnchor: String?
         do {
             try transcripts.mutate(taskID, turns: selection) { transcript in
                 // A background Agent/Task call can still be running (or get a terminal
@@ -124,6 +128,7 @@ extension ConversationManager {
                             backgroundTaskSummary: activity.backgroundTaskSummary ?? existing.backgroundTaskSummary
                         ).preservingTimelineFields(of: existing).preservingTimelineFields(of: activity)
                         transcript.turns[turnIndex].activities[existingIndex] = updatedActivity
+                        recordedAnchor = updatedActivity.afterMessageID
                         let reportTurnIndex = transcript.turns.lastIndex(where: { $0.id == turnID }) ?? turnIndex
                         let reportTurnID = transcript.turns[reportTurnIndex].id
                         Self.upsertBackgroundAgentReport(
@@ -159,6 +164,7 @@ extension ConversationManager {
                     }
                     transcript.turns[index].activities.append(activity)
                 }
+                recordedAnchor = activity.afterMessageID
                 let targetTurnID = transcript.turns[index].id
                 Self.upsertBackgroundAgentReport(activity: activity, transcript: &transcript, turnID: targetTurnID, provider: provider)
             }
@@ -167,6 +173,7 @@ extension ConversationManager {
             fields["taskID"] = taskID.uuidString
             PlayhouseDiagnostics.record("conversation.transcript.write_failed", fields: fields)
         }
+        return recordedAnchor
     }
 
     package func debugImportRecordClaudeMessage(taskID: UUID, turnID: String, modelID: String?, _ message: ConversationMessage) { recordTurnMessage(taskID: taskID, turnID: turnID, modelID: modelID, message) } // DEBUG-IMPORT:
@@ -274,6 +281,9 @@ extension ConversationManager {
         /// once its second has passed unless a newer write superseded it, so the store,
         /// the only record of the turn, never misses an activity's last state.
         package var heldActivities: [String: ConversationActivity] = [:]
+        /// The message each recorded call follows, which its streamed updates carry so a
+        /// window places the call where the stored transcript does.
+        package var activityAnchors: [String: String] = [:]
         /// The files this turn changed so far; each reported diff replaces its files' chunks.
         package var turnDiff: ConversationTurnDiff?
 
@@ -354,7 +364,9 @@ extension ConversationManager {
             onActivity: { activity in
                 switch recording.activityWrite(activity) {
                 case .now:
-                    self.recordTurnActivity(taskID: taskID, turnID: localTurnID, provider: provider, activity)
+                    if let anchor = self.recordTurnActivity(taskID: taskID, turnID: localTurnID, provider: provider, activity) {
+                        recording.activityAnchors[activity.id] = anchor
+                    }
                 case .holdUntil(let deadline):
                     Task { @MainActor in
                         try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
@@ -381,7 +393,13 @@ extension ConversationManager {
                         )
                     }
                 }
-                streamTurnUpdate(ConversationUpdate(type: "activity", activity: activity))
+                // A call's first update is always written, so every streamed update knows the
+                // message it follows and the window can show it below that message.
+                var streamed = activity
+                if streamed.isTimelineToolCall, streamed.afterMessageID == nil {
+                    streamed.afterMessageID = recording.activityAnchors[activity.id]
+                }
+                streamTurnUpdate(ConversationUpdate(type: "activity", activity: streamed))
             },
             onDiff: { diff in
                 // A Playhouse reminder continues the turn it nudges, so its changes add to

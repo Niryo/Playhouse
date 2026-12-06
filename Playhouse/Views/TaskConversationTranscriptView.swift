@@ -302,18 +302,33 @@ extension TaskConversationView {
         activities.filter { $0.isSubagent && $0.isActive }
     }
 
-    /// Earlier turns' tool calls, keyed by the message each followed. The latest turn shows its
-    /// calls in Working for instead, and folds them into Worked for once it finishes.
+    /// Tool calls shown in the timeline, keyed by the message each followed. Earlier turns show
+    /// every call after its message. The latest turn keeps the calls made before its first reply
+    /// in Working for, which sits above that reply, and shows each later call after the reply or
+    /// steer it followed, so a call never renders above a message written before it. Once the
+    /// turn finishes and its progress folds into Worked for, its calls fold in with it.
     package var inlineToolCalls: (byMessageID: [String: [ConversationActivity]], ids: Set<String>) {
-        guard !timelineActivities.isEmpty else { return ([:], []) }
-        var turnByMessageID: [String: String] = [:]
-        for message in messages { if let turnID = message.turnID { turnByMessageID[message.id] = turnID } }
-        let latestTurnID = latestConversationTurnID
         var byMessageID: [String: [ConversationActivity]] = [:]
         var ids = Set<String>()
-        for activity in timelineActivities where activity.isTimelineToolCall {
-            guard let anchor = activity.afterMessageID, let turnID = turnByMessageID[anchor],
-                  turnID != latestTurnID, ids.insert(activity.id).inserted else { continue }
+        let latestTurnID = latestConversationTurnID
+        if !timelineActivities.isEmpty {
+            var turnByMessageID: [String: String] = [:]
+            for message in messages { if let turnID = message.turnID { turnByMessageID[message.id] = turnID } }
+            for activity in timelineActivities where activity.isTimelineToolCall {
+                guard let anchor = activity.afterMessageID, let turnID = turnByMessageID[anchor],
+                      turnID != latestTurnID, ids.insert(activity.id).inserted else { continue }
+                byMessageID[anchor, default: []].append(activity)
+            }
+        }
+        // The running operation keeps its own row at the bottom of the turn.
+        let latestCalls = activities.filter { $0.isTimelineToolCall && $0.afterMessageID != nil && $0.id != activeProcess?.id }
+        guard !latestCalls.isEmpty, let disclosureAnchorID = activityDisclosureAnchorID else { return (byMessageID, ids) }
+        let shown = conversationMessages
+        guard let disclosureIndex = shown.firstIndex(where: { $0.id == disclosureAnchorID }) else { return (byMessageID, ids) }
+        let anchorsBelowDisclosure = Set(shown[disclosureIndex...].map(\.id))
+        for activity in latestCalls {
+            guard let anchor = activity.afterMessageID, anchorsBelowDisclosure.contains(anchor),
+                  ids.insert(activity.id).inserted else { continue }
             byMessageID[anchor, default: []].append(activity)
         }
         return (byMessageID, ids)
@@ -360,8 +375,9 @@ extension TaskConversationView {
 
     @PHViewBuilder
     package var activityList: some PHView {
+        let inlineIDs = inlineToolCalls.ids
         let activeIDsOutside = Set(activeSubagents.map(\.id) + [activeProcess?.id].compactMap { $0 })
-            .union(inlineToolCalls.ids)
+            .union(inlineIDs)
         let expandedActivities = activities.filter {
             !$0.isSubagent && !$0.isContextCompaction && !activeIDsOutside.contains($0.id)
                 && !(task.isStandaloneChat && $0.recalledChatPageID != nil)
@@ -369,7 +385,7 @@ extension TaskConversationView {
         let completedAgentActivities = activities.filter { $0.isSubagent && !$0.isActive }
         if isDisplayingActiveResponse && progressMessages.isEmpty && expandedActivities.isEmpty
             && completedAgentActivities.isEmpty && activeProcess == nil && activeSubagents.isEmpty
-            && liveChatPageRecalls.isEmpty {
+            && liveChatPageRecalls.isEmpty && inlineIDs.isEmpty {
             thinkingRow
         } else {
             activityDisclosure(expandedActivities: expandedActivities, completedAgentActivities: completedAgentActivities)

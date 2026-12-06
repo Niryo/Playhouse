@@ -378,7 +378,12 @@ extension TaskConversationView {
             hasher.combine(transcriptImageDataURLs(for: message).count)
             hasher.combine(message.imagesDeferred == true && deferredMessageImages[Self.deferredImageKey(message)] == nil)
             hasher.combine(message.asyncQuestions != nil)
-            hasher.combine(context.inlineTools[message.id]?.count ?? 0)
+            // A live call of the latest turn still changes after it joins its message's rows.
+            for tool in context.inlineTools[message.id] ?? [] {
+                hasher.combine(tool.id)
+                hasher.combine(tool.status)
+                hasher.combine(tool.output?.utf16.count ?? 0)
+            }
             hasher.combine(context.boundariesByAnchorID[message.id]?.count ?? 0)
             hasher.combine(context.goalEntriesByAnchorID[message.id]?.count ?? 0)
             hasher.combine(context.parallelPlaceholdersByMessageID[message.id]?.count ?? 0)

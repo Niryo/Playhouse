@@ -699,6 +699,33 @@ class BridgeTestCases11:
             ("item_timeline_status", "item_timeline_list", "item_timeline_fail", "item_timeline_mcp"),
             ("in /tmp/playhouse-fixture", "in /tmp/playhouse-fixture"),
         )
+    # case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. While the turn runs, the visible conversation shows each call right after the message written before it, below that message and above the next one, in the order the calls ran, each settling to Completed in place; a call made after a progress message is never listed above it in Working for. Once the turn finishes, the calls leave the transcript and fold into Worked for with the turn's progress, which lists each of them.
+    def test_claude_running_turn_shows_tool_calls_after_their_messages(self):
+        environment = self.install_claude_fixture("claude-fixture-timeline-tools")
+        call_ids = ("toolu_timeline_status", "toolu_timeline_list", "toolu_timeline_fail", "toolu_timeline_mcp")
+        task_id = self.create_task("Running turn tool calls", provider="claude")["id"]
+        sent, events = self.call_cli("conversation", "send", task_id, "--message", "Please show-tool-calls-inline.",
+                                     extra_environment=environment)
+        self.assert_success(sent)
+        streamed = {}
+        for event in events:
+            activity = event.get("payload", {}).get("activity", {})
+            if event["type"] == "activity" and activity.get("id") in call_ids:
+                streamed.setdefault(activity["id"], set()).add(activity.get("afterMessageID"))
+        history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=environment)[0])
+        message_ids = {message["text"]: message["id"] for message in history["messages"]}
+        intro = message_ids.get("I'll check the repository status first.")
+        middle = message_ids.get("The status is clean. Next I'll list the files and run the check.")
+        self.assertTrue(intro and middle, f"The commentary on either side of the first call should be messages: {list(message_ids)}")
+        expected = {call_ids[0]: intro, **{call_id: middle for call_id in call_ids[1:]}}
+        # The turn is still the latest, so its calls are its Worked for activities, and each one
+        # names the message it followed, which is where a window shows it while the turn runs.
+        latest = {activity["id"]: activity.get("afterMessageID") for activity in history["activities"] if activity["id"] in call_ids}
+        self.assertEqual(latest, expected, "History read while the turn is the latest should place each call after its message.")
+        self.assertEqual(streamed, {call_id: {anchor} for call_id, anchor in expected.items()},
+                         "Every streamed update of a call should carry the message it follows.")
+        self.assertTrue(all(activity["status"] in ("completed", "failed") for activity in history["activities"] if activity["id"] in call_ids),
+                        "Each call should settle once the turn finishes.")
     # case-contract: test_conversation_rejects_invalid_image_attachments | Malformed image data is rejected with a visible composer error and an invalid_argument bridge response, without creating conversation history or advancing task status.
     def test_conversation_rejects_invalid_image_attachments(self):
         task_id = self.create_task(title="Invalid image conversation")["id"]

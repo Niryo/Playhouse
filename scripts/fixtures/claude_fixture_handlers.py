@@ -495,6 +495,17 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         runtime.text("msg_timeline_middle", "The status is clean. Next I'll list the files and run the check.")
         tool_call("toolu_timeline_list", "Bash", {"command": "ls -1 -- . # lists every fixture file so the collapsed row can show how a long command is cut to a single line with an ellipsis instead of wrapping across the transcript\necho fixture-listing-done", "description": "List fixture files"},
                   "README.md\nfixture-one.txt\nfixture-two.txt\nfixture-three.txt\nfixture-four.txt")
+        # With `<fixture>.timeline-tools-pause` present, the turn holds here, after a call that
+        # followed its second message, until `.timeline-tools-release` appears, so a test can
+        # look at where the running turn shows its calls.
+        if runtime.Path(str(runtime.sys.argv[0]) + ".timeline-tools-pause").exists():
+            runtime.Path(str(runtime.sys.argv[0]) + ".timeline-tools-ready").write_text("Calls are listed.\n", encoding="utf-8")
+            release = runtime.Path(str(runtime.sys.argv[0]) + ".timeline-tools-release")
+            deadline = runtime.time.monotonic() + 60
+            while not release.exists() and runtime.time.monotonic() < deadline:
+                runtime.time.sleep(0.01)
+            if not release.exists():
+                raise TimeoutError("Timed out waiting for the timeline tools test.")
         tool_call("toolu_timeline_fail", "Bash", {"command": "exit 3", "description": "Run the failing check"},
                   "Exit code 3", is_error=True)
         tool_call("toolu_timeline_mcp", "mcp__fixture__lookup", {"query": "timeline-private-argument"},
