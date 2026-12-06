@@ -13,17 +13,33 @@ function keyed(element, index) {
   return element && React.cloneElement(element, { key: element.key != null ? element.key : String(index) });
 }
 
+// A pull request's link inside its chip, right of the name: the merge icon
+// colored by its state (green open, purple merged, grey closed) and its number.
+function PullRequestLink(props) {
+  var link = props.link, color = link.state === "merged" ? "purple" : link.state === "closed" ? "secondary" : "green";
+  return h(Link, {
+    url: link.url, testID: props.prefix + "task-header-pr-link-" + link.number, label: "Pull request #" + link.number, value: link.state,
+    help: "Open pull request #" + link.number + " of " + link.repository + " on GitHub · " + link.state
+  }, h(Stack, { axis: "h", spacing: 4, paddingY: 7, paddingLeading: 1, paddingTrailing: 7 },
+    h(Icon, { name: "arrow.triangle.merge", size: 11, weight: "semibold", color: color }),
+    h(Text, { size: 13, weight: "semibold", design: "monospaced", color: "primary", lineLimit: 1 }, "#" + link.number)));
+}
+
 function Chip(props) {
   var model = props.model, chip = props.chip, on = props.on, prefix = model.prefix, name = chip.name;
+  var row = [h(Button, {
+    key: "settings", disabled: model.readOnly, testID: prefix + "conversation-repository-badge-" + name,
+    help: "Edit repository settings for " + name, padding: 7, paddingX: 5.5, onPress: function () { on.edit(chip.key || chip.path); }
+  }, h(Stack, { axis: "h", spacing: 6 },
+    h(Icon, { name: "arrow.triangle.branch", size: 11, weight: "semibold", color: model.accent }),
+    h(Text, { size: 13, weight: "semibold", color: "primary", lineLimit: 1 }, chip.branch ? chip.path.split("/").pop() : name),
+    chip.branch ? h(Text, { size: 11, color: "secondary", lineLimit: 1, truncation: "middle" }, chip.branch) : null))];
+  (chip.pullRequests || []).forEach(function (link) { row.push(h(PullRequestLink, { key: link.url, link: link, prefix: prefix })); });
   return h(Overlay, { align: "topTrailing", offsetX: 6, offsetY: -6 },
-    h(Button, {
-      disabled: model.readOnly, testID: prefix + "conversation-repository-badge-" + name,
-      help: "Edit repository settings for " + name, onPress: function () { on.edit(chip.key || chip.path); }
-    }, h(Panel, { fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14, padding: 7, paddingX: 5.5 },
-      h(Stack, { axis: "h", spacing: 6 },
-        h(Icon, { name: "arrow.triangle.branch", size: 11, weight: "semibold", color: model.accent }),
-        h(Text, { size: 13, weight: "semibold", color: "primary", lineLimit: 1 }, chip.branch ? chip.path.split("/").pop() : name),
-        chip.branch ? h(Text, { size: 11, color: "secondary", lineLimit: 1, truncation: "middle" }, chip.branch) : null))),
+    h(Panel, {
+      fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14, padding: 0,
+      testID: prefix + "conversation-repository-chip-" + name
+    }, h(Stack, { axis: "h", spacing: 0 }, row)),
     model.readOnly ? null : h(Button, {
       testID: prefix + "remove-conversation-repository-" + name, label: "Remove " + name,
       help: "Remove " + name + " from this task", onPress: function () { on.remove(chip.key || chip.path); }

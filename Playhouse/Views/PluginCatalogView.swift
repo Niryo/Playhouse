@@ -530,10 +530,10 @@ private struct RepositoryChipsComparison: PHView {
             if let page = catalogPage("RepositoryChips"),
                let sample = catalogValue("RepositoryChips", { try Self.sample(page.props) }) {
                 comparisonRow {
-                    comparisonColumn("JavaScript (React → atoms)", width: 360, testID: "plugin-catalog-js-repository-chips") {
+                    comparisonColumn("JavaScript (React → atoms)", width: 420, testID: "plugin-catalog-js-repository-chips") {
                         PluginSurface(source: page.source, name: "RepositoryChips.js", props: page.props)
                     }
-                    comparisonColumn("Native SwiftUI (atoms)", width: 360, testID: "plugin-catalog-native-repository-chips") {
+                    comparisonColumn("Native SwiftUI (atoms)", width: 420, testID: "plugin-catalog-native-repository-chips") {
                         NativeRepositoryChipsDemo(sample: sample)
                     }
                 }

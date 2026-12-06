@@ -4,7 +4,15 @@
     "chips": [
       {
         "name": "backend",
-        "path": "/Users/demo/git/backend"
+        "path": "/Users/demo/git/backend",
+        "pullRequests": [
+          {
+            "number": 425,
+            "url": "https://github.com/demo/backend/pull/425",
+            "repository": "backend",
+            "state": "open"
+          }
+        ]
       },
       {
         "name": "Playhouse-second-line",

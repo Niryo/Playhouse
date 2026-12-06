@@ -308,7 +308,8 @@ extension TaskConversationView {
 
     package var conversationHeader: some PHView {
         let backLabel = task.isParallelChatBubble ? "Back to the bubble" : "Back to Kanban board"
-        let pullRequestLinks = PullRequestLinkModel.links(current: task.repositoryWorktrees, past: (task as? BoardTask)?.pastRepositoryWorktrees ?? [])
+        // Each pull request is linked in its repository chip; these lost their repository.
+        let pullRequestLinks = RepositoryChipsModel.unplacedPullRequests(records: task.repositoryWorktrees, past: pastRepositoryWorktrees)
         return AtomStack(
             props: StackProps(axis: "h", spacing: 12, fill: "window", fillOpacity: 0.96),
             common: AtomCommon(fillWidth: true, paddingX: 26, paddingY: 15)
@@ -360,11 +361,15 @@ extension TaskConversationView {
         }
     }
 
+    private var pastRepositoryWorktrees: [RepositoryWorktreeRecord] {
+        (task as? BoardTask)?.pastRepositoryWorktrees ?? []
+    }
+
     package var repositoryBadges: some PHView {
         let suggestedRepositoryPaths = suggestedRepositories.map(\.path)
         let attachedRepositoryPaths = task.repositoryWorktrees.map(\.repositoryPath)
         return RepositoryChipsView(
-            model: RepositoryChipsModel(records: task.repositoryWorktrees, readOnly: isReadOnly),
+            model: RepositoryChipsModel(records: task.repositoryWorktrees, past: pastRepositoryWorktrees, readOnly: isReadOnly),
             actions: RepositoryChipsActions(
                 edit: { key in
                     guard let repository = task.repositoryWorktrees.record(chipKey: key) else { return }

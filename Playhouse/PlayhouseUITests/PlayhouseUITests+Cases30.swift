@@ -1510,7 +1510,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Done archive lists every pull request of the task")
     }
 
-    // case-contract: test_task_pr_link_registers_pull_request_for_worktree_branch | `task pr link <task-id> --worktree <path> --url <pr-url>` reads the pull request from GitHub and records it on that worktree when its head branch is the worktree's checked-out branch, so `task get` and `task pr status` list it. A pull request for another branch is rejected with an error naming both branches, an invalid URL and a pull request GitHub can't find are rejected, and each failure leaves the task unchanged. With one worktree of the repository `--repo` selects it; a pull request GitHub later closes is recorded as closed on the next read, and the worktree's chip settings in the task header show it as #N · closed, linking to it; the task header also lists every linked pull request beside the repository chips as a #N link valued its recorded state, before the chips on their row; the earlier pull request comes first. Linking again replaces the link and keeps the earlier pull request listed with the task's past pull requests, and the header then links both, the new one valued open and the earlier one closed. A worktree switched by hand to a branch that can't be a task branch (the repository's default branch) keeps its recorded branch and pull request on a read, and linking that branch's pull request is rejected. Linking is rejected on a Done task.
+    // case-contract: test_task_pr_link_registers_pull_request_for_worktree_branch | `task pr link <task-id> --worktree <path> --url <pr-url>` reads the pull request from GitHub and records it on that worktree when its head branch is the worktree's checked-out branch, so `task get` and `task pr status` list it. A pull request for another branch is rejected with an error naming both branches, an invalid URL and a pull request GitHub can't find are rejected, and each failure leaves the task unchanged. With one worktree of the repository `--repo` selects it; a pull request GitHub later closes is recorded as closed on the next read, and the worktree's chip settings in the task header show it as #N · closed, linking to it; the task header links every pull request inside its repository's chip, right of the repository name, as a #N link valued its recorded state, and no separate pull request link stands outside the chips; the earlier pull request comes first. Linking again replaces the link and keeps the earlier pull request listed with the task's past pull requests, and the header then links both in that worktree's chip (the retired record keeps the worktree's path), the new one valued open and the earlier one closed. A worktree switched by hand to a branch that can't be a task branch (the repository's default branch) keeps its recorded branch and pull request on a read, and linking that branch's pull request is rejected. Linking is rejected on a Done task.
     func test_task_pr_link_registers_pull_request_for_worktree_branch() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -1564,15 +1564,18 @@ extension PlayhouseUITests {
         openTask(named: "Link pull requests UI")
         let badge = element("conversation-repository-badge-primary")
         XCTAssertTrue(badge.waitToExist(timeout: 10), app.debugDescription)
-        // The header itself links the pull request beside the repository chips.
+        // The repository chip itself links the pull request, right of the repository name.
+        let chip = element("conversation-repository-chip-primary")
         let headerLink621 = app.links["task-header-pr-link-621"]
         XCTAssertTrue(headerLink621.waitToExist(timeout: 10), app.debugDescription)
-        XCTAssertEqual(headerLink621.value as? String, "closed", "The header's link reads the recorded state.")
+        XCTAssertEqual(headerLink621.value as? String, "closed", "The chip's link reads the recorded state.")
         XCTAssertEqual(headerLink621.label, "Pull request #621", "The link names its pull request.")
-        XCTAssertLessThanOrEqual(headerLink621.frame.maxX, badge.frame.minX, "The link sits before the repository chips.")
-        XCTAssertLessThan(abs(headerLink621.frame.midY - badge.frame.midY), 4, "The link shares the chips' row.")
-        attachScreenshot(named: "Task header links its closed pull request")
-        attachScreenshot(named: "The header's closed pull request link beside the repository chip", around: [headerLink621, badge])
+        XCTAssertGreaterThanOrEqual(headerLink621.frame.minX, badge.frame.maxX - 1, "The link sits right of the repository name.")
+        XCTAssertTrue(chip.frame.insetBy(dx: -1, dy: -1).contains(headerLink621.frame), "The link sits inside the repository chip.")
+        XCTAssertTrue(chip.frame.insetBy(dx: -1, dy: -1).contains(badge.frame), "The chip holds its name too.")
+        XCTAssertEqual(app.links.matching(identifier: "task-header-pr-link-621").count, 1, "No separate link stands outside the chip.")
+        attachScreenshot(named: "Task header links its closed pull request inside the repository chip")
+        attachElementScreenshot(chip, named: "The repository chip with its closed pull request link")
         badge.click()
         // A recorded URL makes the row a link to the pull request on GitHub.
         let headerPullRequest = app.links["conversation-repository-pull-request"]
@@ -1597,7 +1600,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(link623.waitToExist(timeout: 15), app.debugDescription)
         XCTAssertTrue(link621.exists, "The earlier linked PR stays on the card.")
         attachScreenshot(named: "Relinked pull request beside the earlier one")
-        // The header links the relinked PR beside the earlier, closed one.
+        // The chip links the relinked PR beside the earlier, closed one.
         openTask(named: "Link pull requests UI")
         let headerLink623 = app.links["task-header-pr-link-623"]
         XCTAssertTrue(headerLink623.waitToExist(timeout: 10), app.debugDescription)
@@ -1605,11 +1608,14 @@ extension PlayhouseUITests {
         let earlierHeaderLink = app.links["task-header-pr-link-621"]
         XCTAssertEqual(earlierHeaderLink.value as? String, "closed", "The earlier PR stays linked in the header.")
         XCTAssertEqual(headerLink623.label, "Pull request #623", "The link names its pull request.")
-        XCTAssertLessThan(earlierHeaderLink.frame.maxX, headerLink623.frame.minX, "The earlier PR comes first.")
+        XCTAssertLessThanOrEqual(earlierHeaderLink.frame.maxX, headerLink623.frame.minX + 1, "The earlier PR comes first.")
         let relinkedBadge = element("conversation-repository-badge-primary")
-        XCTAssertLessThanOrEqual(headerLink623.frame.maxX, relinkedBadge.frame.minX)
-        attachScreenshot(named: "Task header links the relinked and earlier pull requests")
-        attachScreenshot(named: "The header's open and closed pull request links beside the repository chip", around: [earlierHeaderLink, headerLink623, relinkedBadge])
+        let relinkedChip = element("conversation-repository-chip-primary")
+        XCTAssertGreaterThanOrEqual(earlierHeaderLink.frame.minX, relinkedBadge.frame.maxX - 1, "Both links sit right of the repository name.")
+        XCTAssertTrue(relinkedChip.frame.insetBy(dx: -1, dy: -1).contains(headerLink623.frame), "The relinked PR sits in the worktree's chip.")
+        XCTAssertTrue(relinkedChip.frame.insetBy(dx: -1, dy: -1).contains(earlierHeaderLink.frame), "The earlier PR stays in the same chip.")
+        attachScreenshot(named: "Task header links the relinked and earlier pull requests inside the repository chip")
+        attachElementScreenshot(relinkedChip, named: "The repository chip with its open and closed pull request links")
         element("back-to-board-button").click()
 
         // A worktree switched to a branch that can't be a task branch (the default branch) keeps its record.

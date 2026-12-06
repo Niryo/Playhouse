@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_merged_task_renew_opens_fresh_worktree_and_new_pr | `task repository renew` starts follow-up Git work after a pull request merged. It is rejected while the repository has no linked pull request, while the linked pull request is unmerged, and while the merged worktree has uncommitted changes, leaving the task unchanged. A merged PR status read persists that it merged, and the next turn is told the merged branch is finished and to renew before Git changes. Renewing from inside the agent's turn retires the record with its merged PR to the task's past repositories, keeps the merged branch, removes the old worktree once that turn ends, and creates a fresh worktree on a new suffixed branch based on the merge target as just fetched from the remote, so it holds the merged commits even when the local target is stale. A new pull request then opens from the fresh worktree, and the card shows the merged PR in purple beside the new one; once the task is Done, the archive row lists both, and a pull request status read of the Done task, whose worktree was removed, lists only its recorded pull requests, the retired one marked past, without probing instead of failing. A Done task renews too: a follow-up to it returns it to In Progress before its turn starts, and `task repository renew` on a Done task does the same, each with a fresh worktree for every repository whose worktree was removed (a past link only for records that had a pull request); that turn's completed outcome moves it to Review, keeping both merged PRs on fresh reads.
+    // case-contract: test_merged_task_renew_opens_fresh_worktree_and_new_pr | `task repository renew` starts follow-up Git work after a pull request merged. It is rejected while the repository has no linked pull request, while the linked pull request is unmerged, and while the merged worktree has uncommitted changes, leaving the task unchanged. A merged PR status read persists that it merged, and the next turn is told the merged branch is finished and to renew before Git changes. Renewing from inside the agent's turn retires the record with its merged PR to the task's past repositories, keeps the merged branch, removes the old worktree once that turn ends, and creates a fresh worktree on a new suffixed branch based on the merge target as just fetched from the remote, so it holds the merged commits even when the local target is stale. A new pull request then opens from the fresh worktree, and the card shows the merged PR in purple beside the new one; the task header links both, merged first, inside the repository's chip right of its name, though the merged one's worktree was removed; once the task is Done, the archive row lists both, and a pull request status read of the Done task, whose worktree was removed, lists only its recorded pull requests, the retired one marked past, without probing instead of failing. A Done task renews too: a follow-up to it returns it to In Progress before its turn starts, and `task repository renew` on a Done task does the same, each with a fresh worktree for every repository whose worktree was removed (a past link only for records that had a pull request); that turn's completed outcome moves it to Review, keeping both merged PRs on fresh reads.
     func test_merged_task_renew_opens_fresh_worktree_and_new_pr() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -116,6 +116,22 @@ extension PlayhouseUITests {
             .map { $0.replacingOccurrences(of: "/private/tmp/", with: "/tmp/") }
         XCTAssertEqual(createTargets, [freshWorktree.resolvingSymlinksInPath().path.replacingOccurrences(of: "/private/tmp/", with: "/tmp/")])
         attachScreenshot(named: "Merged PR in purple beside the new PR")
+        // The task header links both in the repository's chip: the merged PR held a removed worktree, so it joins the fresh one's.
+        openTask(named: "Renew merged work UI")
+        let renewedChip = element("conversation-repository-chip-primary")
+        let renewedBadge = element("conversation-repository-badge-primary")
+        let headerMerged = app.links["task-header-pr-link-123"]
+        let headerNew = app.links["task-header-pr-link-501"]
+        XCTAssertTrue(headerMerged.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertTrue(headerNew.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertEqual(headerMerged.value as? String, "merged")
+        XCTAssertEqual(headerNew.value as? String, "open")
+        XCTAssertGreaterThanOrEqual(headerMerged.frame.minX, renewedBadge.frame.maxX - 1, "The PRs sit right of the repository name.")
+        XCTAssertLessThanOrEqual(headerMerged.frame.maxX, headerNew.frame.minX + 1, "The merged PR comes first.")
+        XCTAssertTrue(renewedChip.frame.insetBy(dx: -1, dy: -1).contains(headerMerged.frame), "The merged PR sits in the repository's chip.")
+        XCTAssertTrue(renewedChip.frame.insetBy(dx: -1, dy: -1).contains(headerNew.frame), "The new PR sits in the same chip.")
+        attachElementScreenshot(renewedChip, named: "The renewed repository's chip links its merged and new pull requests")
+        element("back-to-board-button").click()
 
         try "123=merged\n501=merged\n".write(to: stateURL, atomically: true, encoding: .utf8)
         XCTAssertEqual((try runCLI(["task", "move", taskID, "Done"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])?["status"] as? String, "Done")
