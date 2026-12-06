@@ -10,14 +10,17 @@ package struct BoardLabelRecord: Codable, Equatable, Identifiable, Sendable {
     package let color: String
     /// The tagged tasks, in the shape `epic get` lists an epic's.
     package let tasks: [EpicTaskRecord]
+    /// True when taking the label off its last task deleted it; absent otherwise.
+    package let deleted: Bool?
 
-    package init(label: BoardLabel, tasks: [BoardTask]) {
+    package init(label: BoardLabel, tasks: [BoardTask], deleted: Bool = false) {
         id = label.id
         name = label.name
         createdAt = label.createdAt
         colorIndex = LabelPalette.slot(label.colorIndex)
         color = label.color
         self.tasks = tasks.map { EpicTaskRecord(id: $0.id, title: $0.title, status: $0.status.rawValue) }
+        self.deleted = deleted ? true : nil
     }
 }
 
@@ -77,6 +80,7 @@ extension BoardTaskManager {
     }
 
     /// Takes the label off tasks. Naming a task without the label is rejected without changing anything.
+    /// Taking it off its last task deletes the label, so the board keeps no empty labels.
     @discardableResult
     package func removeTasks(_ taskIDs: [UUID], fromLabel id: UUID) async throws -> BoardLabelRecord {
         guard !taskIDs.isEmpty else { throw BridgeCommandError(code: "invalid_argument", message: "Name at least one task to take the label off.") }
@@ -85,10 +89,30 @@ extension BoardTaskManager {
         if let outsider = tasks.first(where: { !$0.labelIDs.contains(id) }) {
             throw BridgeCommandError(code: "invalid_argument", message: "Task \(outsider.id) doesn't have the label '\(label.name)'.")
         }
+        let isLeftEmpty = try isLeftEmpty(id, without: Set(tasks.map(\.id)))
         for task in tasks { task.labelIDs.removeAll { $0 == id } }
+        if isLeftEmpty { modelContext.delete(label) }
         try await saveTaskContext()
-        PlayhouseDiagnostics.record("label.tasks.removed", fields: ["labelID": id.uuidString, "taskCount": String(tasks.count)])
-        return try record(for: label)
+        PlayhouseDiagnostics.record("label.tasks.removed", fields: ["labelID": id.uuidString, "taskCount": String(tasks.count), "labelDeleted": String(isLeftEmpty)])
+        return BoardLabelRecord(label: label, tasks: isLeftEmpty ? [] : try labeledTasks()[id] ?? [], deleted: isLeftEmpty)
+    }
+
+    /// Deletes each of the task's labels that no other task carries, as the task itself is
+    /// deleted, so the board keeps no empty labels. The caller saves.
+    package func deleteLabelsLeftEmpty(byDeleting task: BoardTask) throws {
+        for id in task.labelIDs {
+            guard try isLeftEmpty(id, without: [task.id]),
+                  let label = try modelContext.fetch(ModelFetch<BoardLabel>(.equals("id", id), limit: 1)).first else { continue }
+            modelContext.delete(label)
+            PlayhouseDiagnostics.record("label.delete.left_empty", fields: ["labelID": id.uuidString, "taskID": task.id.uuidString])
+        }
+    }
+
+    /// Whether no task but `taskIDs` carries the label. A recurring schedule that keeps it counts,
+    /// so a task scheduled to recur gets its labels back when it returns to the board.
+    private func isLeftEmpty(_ id: UUID, without taskIDs: Set<UUID>) throws -> Bool {
+        try modelContext.fetch(ModelFetch<BoardTask>(.isNotNull("labelIDsData")))
+            .allSatisfy { taskIDs.contains($0.id) || !$0.labelIDs.contains(id) }
     }
 
     /// Deletes the label and takes it off every task; the tasks themselves stay.

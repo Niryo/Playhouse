@@ -115,7 +115,7 @@ extension KanbanBoardView {
         }
     }
 
-    /// Move to Epic: the open epics to choose from, a new epic, or out of the task's own.
+    /// Add to Epic: the open epics to choose from, a new epic, or out of the task's own.
     package func epicPickerSheet(_ task: BoardTask) -> some PHView {
         let members = epicMembers
         return EpicPickerSheet(

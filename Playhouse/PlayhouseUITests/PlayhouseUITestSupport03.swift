@@ -25,7 +25,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(card.waitToExist(timeout: 5))
         card.rightClick()
         let deleteAction = element("delete-task-menu-item")
-        XCTAssertTrue(deleteAction.waitToExist(timeout: 5), "The task context menu should offer Delete Task.")
+        XCTAssertTrue(deleteAction.waitToExist(timeout: 5), "The task context menu should offer Delete.")
         deleteAction.click()
     }
     func assertOrderedRoots(_ paths: [String], file: StaticString = #filePath, line: UInt = #line) {

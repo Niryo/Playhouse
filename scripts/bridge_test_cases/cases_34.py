@@ -176,7 +176,7 @@ class BridgeTestCases34:
     def label(self, label_id):
         return self.assert_success(self.call_cli("label", "get", label_id)[0])
 
-    # case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels… in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
+    # case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
     def test_task_labels_tag_cards_beside_their_epic(self):
         labeled = self.create_task("Labeled task")["id"]
         other = self.create_task("Other task")["id"]
@@ -226,8 +226,14 @@ class BridgeTestCases34:
         self.assertEqual([task["id"] for task in removed["tasks"]], [other], "Taking a label off one task leaves it on the others.")
         self.assertEqual(self.label_ids(labeled), [bug["id"]])
         self.assertEqual([task["id"] for task in self.label(frontend["id"])["tasks"]], [other], "label get follows the change.")
+        self.assertNotIn("deleted", removed, "A label left on other tasks stays.")
+        emptied = self.assert_success(self.call_cli("label", "remove", frontend["id"], "--task", other)[0])
+        self.assertEqual((emptied["tasks"], emptied.get("deleted")), ([], True), "Taking a label off its last task deletes it.")
+        self.assertEqual(self.label_ids(other), [])
+        self.assert_failure(self.call_cli("label", "get", frontend["id"], expected_status=3)[0], "not_found")
+        self.assertEqual([label["name"] for label in self.assert_success(self.call_cli("label", "list")[0])], ["Bug"], "The board keeps no empty label.")
 
-    # case-contract: test_labels_keep_board_wide_colors_and_names | Each new label takes the next of the label palette's colors, so labels differ until the palette runs out and then repeat in order, and a label keeps its color across fresh reads. Renaming a label renames it on every task it tags and keeps its color; renaming it to another label's name is rejected. Deleting a label takes it off every task it tagged, leaving the tasks and their other labels, and the window's cards follow each change; deleting an unknown label is rejected.
+    # case-contract: test_labels_keep_board_wide_colors_and_names | Each new label takes the next of the label palette's colors, so labels differ until the palette runs out and then repeat in order, and a label keeps its color across fresh reads. Renaming a label renames it on every task it tags and keeps its color; renaming it to another label's name is rejected. Deleting a label takes it off every task it tagged, leaving the tasks and their other labels, and the window's cards follow each change; deleting an unknown label is rejected. Deleting a task deletes the labels no other task carries and leaves the ones it shares.
     def test_labels_keep_board_wide_colors_and_names(self):
         palette_size = 10
         first, second = (self.create_task(f"Tagged task {index}")["id"] for index in (1, 2))
@@ -258,3 +264,11 @@ class BridgeTestCases34:
         self.assertEqual(self.assert_success(self.call_cli("task", "get", second)[0])["title"], "Tagged task 2", "Deleting a label keeps its tasks.")
         self.assertNotIn(labels[0]["id"], [label["id"] for label in self.assert_success(self.call_cli("label", "list")[0])])
         self.assert_failure(self.call_cli("label", "delete", labels[0]["id"], expected_status=3)[0], "not_found")
+
+        shared = labels[2]["id"]
+        self.assert_success(self.call_cli("label", "add", shared, "--task", first, "--task", second)[0])
+        self.assertTrue(self.assert_success(self.call_cli("task", "delete", first)[0])["deleted"])
+        remaining = {label["id"]: label for label in self.assert_success(self.call_cli("label", "list")[0])}
+        self.assertNotIn(labels[1]["id"], remaining, "Deleting a task deletes the labels no other task carries.")
+        self.assertEqual([task["id"] for task in remaining[shared]["tasks"]], [second], "A label the task shared stays on the others.")
+        self.assertEqual(self.label_ids(second), [shared])

@@ -358,7 +358,7 @@ extension LinuxUIFixture {
         return Set(values.keys)
     }
 
-    /// Opens the card's context menu and chooses Delete Task, as the macOS helper.
+    /// Opens the card's context menu and chooses Delete, as the macOS helper.
     fileprivate func deleteTaskFromContextMenu(_ title: String) throws {
         let id = try taskID(named: title)
         try rightClick(waitFor("task-card-\(id)", timeout: .seconds(5)))

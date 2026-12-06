@@ -123,7 +123,7 @@ package struct BacklogEpic: Identifiable {
     }
 }
 
-/// What the Backlog's epics, and the Move to Epic… item on every card, do on the board.
+/// What the Backlog's epics, and the Add to Epic item on every card, do on the board.
 package struct EpicBoardActions {
     package var toggle: (BoardEpic) -> Void = { _ in }
     package var showList: (BoardEpic, EpicTaskList) -> Void = { _, _ in }
@@ -168,7 +168,7 @@ package struct KanbanColumnView: PHView {
     package let onRenameTask: (BoardTask) -> Void
     package let onDeleteTask: (BoardTask) -> Void
     package let onShowTaskTokenStats: (BoardTask) -> Void
-    /// The card's Labels… item was chosen.
+    /// The card's Labels item was chosen.
     package var onEditTaskLabels: (BoardTask) -> Void = { _ in }
     @PHBinding package var draggedTaskID: UUID?
     /// True while a card this column can receive is being dragged.

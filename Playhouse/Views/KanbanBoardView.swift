@@ -222,9 +222,9 @@ package struct KanbanBoardView: PHView {
     @PHState package var epicsQuery = ModelQuery<BoardEpic>(ModelFetch(sortBy: [("createdAt", true)]))
     /// Every task in an epic, done ones too, so an epic can count its started and done tasks.
     @PHState package var epicMembersQuery = ModelQuery<BoardTask>(ModelFetch(.isNotNull("epicID"), sortBy: [("createdAt", false)]))
-    /// Every board label, for the cards' tags and the Labels… picker.
+    /// Every board label, for the cards' tags and the Labels picker.
     @PHState package var labelsQuery = ModelQuery<BoardLabel>(ModelFetch())
-    /// Every labeled task, so the Labels… picker can count each label's tasks.
+    /// Every labeled task, so the Labels picker can count each label's tasks.
     @PHState package var labeledTasksQuery = ModelQuery<BoardTask>(ModelFetch(.isNotNull("labelIDsData")))
     @PHState package var epicShowingList: EpicListTarget?
     @PHState package var epicBeingRenamed: BoardEpic?

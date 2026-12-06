@@ -541,14 +541,15 @@ extension PlayhouseUITests {
         element("back-to-board-button").click()
         XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
 
-        // Move to Epic: into another epic, which takes the task out of this one; out of an epic; into a new epic.
+        // Add to Epic: into another epic, which takes the task out of this one; out of an epic; into a new epic.
         let other = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Polish"])["id"] as? String)
         XCTAssertTrue(element("epic-\(other)").waitToExist(timeout: 5))
         cards[2].rightClick()
         element("move-task-to-epic-menu-item").click()
-        XCTAssertTrue(element("epic-picker").waitToExist(timeout: 5), "Move to Epic opens the epic picker.")
+        XCTAssertTrue(element("epic-picker").waitToExist(timeout: 5), "Add to Epic opens the epic picker.")
+        XCTAssertEqual(accessibleLabelOrValue(of: element("epic-picker-title")), "Add to Epic", "The picker is titled Add to Epic.")
         XCTAssertFalse(element("epic-picker-choice-\(epicID)").isEnabled, "The task's own epic can't be chosen again.")
-        attachScreenshot(named: "Move to Epic picker")
+        attachScreenshot(named: "Add to Epic picker")
         // The sheet's scroll view reports its rows unhittable to XCUI, so click the row's centre.
         element("epic-picker-choice-\(other)").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: ids[2]))?["epicID"] as? String == other }, timeout: 5), "Choosing another epic moves the task into it.")
@@ -785,7 +786,7 @@ extension PlayhouseUITests {
         return max(abs(lhs.red - rhs.red), abs(lhs.green - rhs.green), abs(lhs.blue - rhs.blue))
     }
 
-    // case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels… in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
+    // case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
     func test_task_labels_tag_cards_beside_their_epic() throws {
         launchApp(defaultParent: fixture.parent.path)
         for title in ["Labeled task", "Other task", "Plain task"] { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
@@ -803,10 +804,20 @@ extension PlayhouseUITests {
         XCTAssertTrue(epicTag.waitToExist(timeout: 10))
         XCTAssertEqual(labelIDs(labeled), [], "A task starts with no labels.")
 
-        // On a board with no labels, Labels… creates the first from its field, by Create and by Return.
+        // The card's menu names its items without ellipses.
         card.rightClick()
+        let menuTitles = ["move-task-to-epic-menu-item": "Add to Epic", "edit-task-labels-menu-item": "Labels", "rename-task-menu-item": "Rename", "token-stats-task-menu-item": "Token Stats", "delete-task-menu-item": "Delete"]
+        for (id, title) in menuTitles {
+            let item = element(id)
+            XCTAssertTrue(item.waitToExist(timeout: 5), "The card's menu offers \(title).")
+            XCTAssertEqual(item.title.isEmpty ? item.label : item.title, title)
+        }
+        XCTAssertFalse(app.menus.firstMatch.menuItems.allElementsBoundByIndex.contains { ($0.title.isEmpty ? $0.label : $0.title).hasSuffix("…") }, "No menu item ends in an ellipsis.")
+        attachElementScreenshot(app.menus.firstMatch, named: "Task card menu without ellipses")
+
+        // On a board with no labels, Labels creates the first from its field, by Create and by Return.
         element("edit-task-labels-menu-item").click()
-        XCTAssertTrue(element("task-labels").waitToExist(timeout: 5), "Labels… opens the labels sheet.")
+        XCTAssertTrue(element("task-labels").waitToExist(timeout: 5), "Labels opens the labels sheet.")
         XCTAssertTrue(element("task-labels-empty").exists, "A board with no labels says so.")
         let create = element("task-labels-create")
         XCTAssertFalse(create.isEnabled, "An empty name can't be created.")
@@ -822,9 +833,9 @@ extension PlayhouseUITests {
         field.click()
         field.typeText("frontend\r")
         XCTAssertTrue(waitUntil({ labelID("frontend") != nil && labelIDs(labeled) == [tests, labelID("frontend")!] }, timeout: 5), "Return creates the label after the others: \(labelIDs(labeled) ?? [])")
-        let frontend = try XCTUnwrap(labelID("frontend"))
+        var frontend = try XCTUnwrap(labelID("frontend"))
         let testsChoice = element("task-labels-choice-\(tests)")
-        let frontendChoice = element("task-labels-choice-\(frontend)")
+        var frontendChoice = element("task-labels-choice-\(frontend)")
         XCTAssertTrue(frontendChoice.waitToExist(timeout: 5), "The sheet lists every board label.")
         XCTAssertEqual(testsChoice.label, "tests")
         XCTAssertEqual(testsChoice.value as? String, "On, 1 task", "A label on the task is checked, with its task count.")
@@ -838,21 +849,28 @@ extension PlayhouseUITests {
         field.typeKey(.delete, modifierFlags: [])
         attachScreenshot(named: "Labels sheet with two labels on the task")
 
-        // A label's row takes it off the task, and puts it back.
+        // A label's row takes it off the task; off its last task, the label is deleted and leaves the sheet.
         frontendChoice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         XCTAssertTrue(waitUntil({ labelIDs(labeled) == [tests] }, timeout: 5), "A checked row takes the label off: \(labelIDs(labeled) ?? [])")
-        XCTAssertTrue(waitUntil({ frontendChoice.value as? String == "Off, 0 tasks" }, timeout: 5), "The row unchecks and recounts: \(frontendChoice.value as? String ?? "none")")
-        frontendChoice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-        XCTAssertTrue(waitUntil({ labelIDs(labeled) == [tests, frontend] }, timeout: 5), "An unchecked row puts the label on: \(labelIDs(labeled) ?? [])")
+        XCTAssertTrue(waitUntil({ !frontendChoice.exists && self.labelsByName()["frontend"] == nil }, timeout: 5), "A label off its last task is deleted.")
+        XCTAssertEqual(Array(labelsByName().keys), ["tests"], "The board keeps no empty label.")
+        XCTAssertTrue(waitUntil({ !self.element("task-label-tag-\(labeled.uppercased())-1").exists }, timeout: 5), "The deleted label leaves the card.")
+        attachScreenshot(named: "Labels sheet after taking a label off its last task")
+        field.click()
+        field.typeText("frontend\r")
+        XCTAssertTrue(waitUntil({ labelID("frontend") != nil && labelIDs(labeled) == [tests, labelID("frontend")!] }, timeout: 5), "The label is made again: \(labelIDs(labeled) ?? [])")
+        frontend = try XCTUnwrap(labelID("frontend"))
+        frontendChoice = element("task-labels-choice-\(frontend)")
+        XCTAssertTrue(frontendChoice.waitToExist(timeout: 5))
         element("task-labels-close").click()
         XCTAssertTrue(waitUntil({ !self.element("task-labels").exists }, timeout: 5))
 
-        // Another task's Labels… offers the board's labels, so one label goes on any task.
+        // Another task's Labels offers the board's labels, so one label goes on any task.
         let otherCard = element("task-card-\(other.uppercased())")
         XCTAssertTrue(otherCard.waitToExist(timeout: 5))
         otherCard.rightClick()
         element("edit-task-labels-menu-item").click()
-        XCTAssertTrue(testsChoice.waitToExist(timeout: 5), "Labels… lists the labels other tasks made.")
+        XCTAssertTrue(testsChoice.waitToExist(timeout: 5), "Labels lists the labels other tasks made.")
         XCTAssertEqual(testsChoice.value as? String, "Off, 1 task", "A label the task lacks is unchecked, with the other tasks it tags counted.")
         attachScreenshot(named: "Labels sheet offering the board's labels to another task")
         testsChoice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
@@ -899,7 +917,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(labelIDs(plain), [frontend])
     }
 
-    // case-contract: test_labels_keep_board_wide_colors_and_names | Each new label takes the next of the label palette's colors, so labels differ until the palette runs out and then repeat in order, and a label keeps its color across fresh reads. Renaming a label renames it on every task it tags and keeps its color; renaming it to another label's name is rejected. Deleting a label takes it off every task it tagged, leaving the tasks and their other labels, and the window's cards follow each change; deleting an unknown label is rejected.
+    // case-contract: test_labels_keep_board_wide_colors_and_names | Each new label takes the next of the label palette's colors, so labels differ until the palette runs out and then repeat in order, and a label keeps its color across fresh reads. Renaming a label renames it on every task it tags and keeps its color; renaming it to another label's name is rejected. Deleting a label takes it off every task it tagged, leaving the tasks and their other labels, and the window's cards follow each change; deleting an unknown label is rejected. Deleting a task deletes the labels no other task carries and leaves the ones it shares.
     func test_labels_keep_board_wide_colors_and_names() throws {
         launchApp(defaultParent: fixture.parent.path)
         for title in ["Tagged task 1", "Tagged task 2"] { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
@@ -953,6 +971,17 @@ extension PlayhouseUITests {
         XCTAssertEqual(labelIDs(second), [])
         assertTaskVisible("Tagged task 2", inColumn: "Backlog")
         assertCLIError(try runCLI(["label", "delete", ids[0]], expectedStatus: 3), code: "not_found")
+
+        // Deleting a task deletes the labels only it carried and keeps the ones it shared.
+        _ = try epicCLI(["label", "add", ids[2], "--task", first, "--task", second])
+        let secondShared = element("task-label-tag-\(second.uppercased())-0")
+        XCTAssertTrue(waitUntil({ secondShared.label == "Label: Label 3" }, timeout: 5))
+        XCTAssertEqual(try epicCLI(["task", "delete", first])["deleted"] as? Bool, true)
+        XCTAssertTrue(waitUntil({ !self.element("task-card-\(first.uppercased())").exists }, timeout: 10), "The deleted task leaves the board.")
+        XCTAssertNil(labelsByName()["docs"], "Deleting a task deletes the labels no other task carries.")
+        XCTAssertEqual(((labelsByName()["Label 3"]?["tasks"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }, [second], "A label the task shared stays on the others.")
+        XCTAssertEqual(secondShared.label, "Label: Label 3", "The other card keeps the shared label.")
+        XCTAssertEqual(labelIDs(second), [ids[2]])
     }
 
     /// A bare repository standing in for a GitHub repository: `main` and each of `branches`

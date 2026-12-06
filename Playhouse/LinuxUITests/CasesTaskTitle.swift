@@ -8,7 +8,7 @@ extension LinuxUIFixture {
         let card = try waitFor("task-card-\(id)") { $0.name == "Before rename" }
         let barrier = try LinuxTaskOperationLockBarrier(fixture: self, taskID: id)
         try click(card, button: 3)
-        let rename = try waitFor("rename-task-menu-item") { $0.name == "Rename…" }
+        let rename = try waitFor("rename-task-menu-item") { $0.name == "Rename" }
         try attach("rename-task-context-menu")
         try attach("rename-task-context-menu-detail", elementID: "rename-task-menu-item")
         try click(rename)

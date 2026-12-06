@@ -8,7 +8,7 @@ function Demo() {
       testID: "card-demo", label: "Demo card", hint: "Press the card", fillWidth: true,
       meter: 0.6, meterLabel: "CPU 60%", meterTestID: "card-meter",
       menu: [
-        { id: "rename", title: "Rename…", icon: "pencil" },
+        { id: "rename", title: "Rename", icon: "pencil" },
         { id: "delete", title: "Delete", icon: "trash", destructive: true }
       ],
       onPress: function () { pressed[1](pressed[0] + 1); },
