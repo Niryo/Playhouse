@@ -13,9 +13,9 @@ package struct EpicItemModel: Equatable {
     /// The epic's own color from `EpicPalette`, as #RRGGBB, which its tasks' cards share.
     package var color: String
     /// Started tasks' color.
-    package static let startedColor = "#3B82F6"
+    package static let startedColor = EpicProgress.startedColor
     /// Done tasks' color, and a finished epic's.
-    package static let doneColor = "#22C55E"
+    package static let doneColor = EpicProgress.doneColor
 
     package var countText: String { progress.total == 1 ? "1 task" : "\(progress.total) tasks" }
     package var doneFraction: Double { progress.total == 0 ? 0 : Double(progress.done) / Double(progress.total) }
