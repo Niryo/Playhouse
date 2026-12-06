@@ -64,6 +64,11 @@ jobs:
         env:
           PLAYHOUSE_LINUX_IMAGE: playhouse-linux-dev
         run: scripts/test-linux-core.sh --atoms "${RUNNER_TEMP}/playhouse-linux-atoms"
+      - name: Summarize atom pixel parity
+        if: ${{ always() }}
+        run: |
+          report="${RUNNER_TEMP}/playhouse-linux-atoms/comparison/report.md"
+          if [[ -f "$report" ]]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Upload atom captures and comparisons
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

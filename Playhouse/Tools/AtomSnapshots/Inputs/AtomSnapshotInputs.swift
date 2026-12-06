@@ -10,6 +10,7 @@ package struct AtomSnapshotInputs: Decodable {
         package var atom: String?
         package var common: AtomCommon?
         package var nodeIDs: [String]?
+        package var events: [Event]?
         package var hosted: Bool?
         package var theme: String
         package var scale: Int32
@@ -19,8 +20,17 @@ package struct AtomSnapshotInputs: Decodable {
         package var isValid: Bool {
             id.range(of: #"^[a-z0-9]+(?:[._-][a-z0-9]+)*$"#, options: .regularExpression) != nil &&
                 [1, 2].contains(scale) && (1...2048).contains(width) && (1...2048).contains(height) &&
-                ["light", "dark"].contains(theme) && ((page == nil) != (atom == nil))
+                ["light", "dark"].contains(theme) && ((page == nil) != (atom == nil)) &&
+                (events == nil || page != nil)
         }
+    }
+
+    /// An event sent to a Catalog element before the capture, to show a state the
+    /// page reaches only through interaction (an open page, a collapsed section).
+    package struct Event: Decodable, Sendable {
+        package var testID: String
+        package var event: String
+        package var value: String?
     }
 
     package static func load(path: String) throws -> Self {
@@ -33,16 +43,23 @@ package struct AtomSnapshotInputs: Decodable {
     }
 
     @MainActor
-    package static func catalogNodes(pageName: String, nodeIDs: [String]?, resources: URL)
+    package static func catalogNodes(_ fixture: Fixture, pageName: String, resources: URL)
         throws -> (runtime: PluginRuntime, nodes: [PluginNode]) {
         let page = try PluginRenderCommand.catalogPage(pageName, resources: resources)
         let runtime = try PluginRuntime(source: page.source, sourceName: pageName + ".js",
                                         props: page.props, resources: resources, timers: .manual)
-        let roots = runtime.tree.root.children
-        guard runtime.errors.isEmpty, !roots.isEmpty else {
+        guard runtime.errors.isEmpty, !runtime.tree.root.children.isEmpty else {
             throw AtomSnapshotError(message: "Catalog page \(pageName) did not render: \(runtime.errors.joined(separator: ", ")).")
         }
-        let nodes = try nodeIDs.map { ids in
+        for event in fixture.events ?? [] {
+            guard let node = findNode(event.testID, in: runtime.tree.root.children),
+                  runtime.dispatch(nodeID: node.id, event: event.event, value: event.value.map(PluginValue.string)),
+                  runtime.errors.isEmpty else {
+                throw AtomSnapshotError(message: "Catalog page \(pageName) did not take \(event.event) on \(event.testID).")
+            }
+        }
+        let roots = runtime.tree.root.children
+        let nodes = try fixture.nodeIDs.map { ids in
             try ids.map { id in
                 guard let node = findNode(id, in: roots) else {
                     throw AtomSnapshotError(message: "Catalog page \(pageName) has no element named \(id).")

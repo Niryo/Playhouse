@@ -93,11 +93,19 @@ targets += [
         dependencies: ["PlayhouseAtoms"],
         path: "Views"
     ),
+    // The tool draws the atoms' native text views with the app's own AppKit implementations,
+    // which belong to the Xcode app target rather than to a package target.
     .executableTarget(
         name: "MacAtomSnapshots",
-        dependencies: ["PlayhouseAtoms", "PlayhouseCore", "AtomSnapshotInputs"],
-        path: "Tools/AtomSnapshots",
-        sources: ["MacAtomSnapshots.swift"]
+        dependencies: ["PlayhouseAtoms", "PlayhouseCore", "PlayhouseViews", "AtomSnapshotInputs"],
+        path: ".",
+        sources: [
+            "Tools/AtomSnapshots/MacAtomSnapshots.swift",
+            "App/NativeViews/MacTextNativeViews.swift",
+            "App/NativeViews/NativeChatEditor.swift",
+            "App/NativeViews/NativeText.swift",
+            "App/NativeViews/NativeTextEditor.swift",
+        ]
     ),
 ]
 products += [
@@ -143,10 +151,21 @@ targets += [
         dependencies: ["PlayhouseCore"],
         path: "Tools/LinuxPackageInstaller"
     ),
+    // The GTK views behind NativeViews.factory, shared by the app and the atom snapshot tool.
+    .target(
+        name: "PlayhouseLinuxNativeViews",
+        dependencies: [
+            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse", "CVtePlayhouse",
+            .product(name: "Gtk", package: "swift-cross-ui"),
+            .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
+            .product(name: "GtkBackend", package: "swift-cross-ui"),
+        ],
+        path: "LinuxNativeViews"
+    ),
     .executableTarget(
         name: "PlayhouseLinux",
         dependencies: [
-            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse", "CVtePlayhouse",
+            "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "PlayhouseLinuxNativeViews", "CGtkPlayhouse", "CVtePlayhouse",
             .product(name: "Gtk", package: "swift-cross-ui"),
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
@@ -173,7 +192,7 @@ targets += [
     .executableTarget(
         name: "LinuxAtomSnapshots",
         dependencies: [
-            "AtomSnapshotInputs", "PlayhouseAtoms", "PlayhouseCore", "PlayhouseUI", "PlayhouseGtkCapture",
+            "AtomSnapshotInputs", "PlayhouseAtoms", "PlayhouseCore", "PlayhouseUI", "PlayhouseGtkCapture", "PlayhouseLinuxNativeViews",
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
         ],

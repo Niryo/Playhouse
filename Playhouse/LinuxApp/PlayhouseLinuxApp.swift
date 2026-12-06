@@ -4,6 +4,7 @@ import Glibc
 import GtkBackend
 import PlayhouseCore
 import PlayhouseAtoms
+import PlayhouseLinuxNativeViews
 import PlayhouseUI
 import PlayhouseViews
 import SwiftCrossUI

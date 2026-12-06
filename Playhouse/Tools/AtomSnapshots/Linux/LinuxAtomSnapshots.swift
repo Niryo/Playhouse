@@ -4,6 +4,7 @@ import GtkBackend
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseGtkCapture
+import PlayhouseLinuxNativeViews
 import PlayhouseUI
 import SwiftCrossUI
 
@@ -62,7 +63,7 @@ enum LinuxAtomSnapshots {
         let catalog: (runtime: PluginRuntime, nodes: [PluginNode])?
         if let page = fixture.page {
             let resources = URL(fileURLWithPath: arguments[2], isDirectory: true)
-            let result = try AtomSnapshotInputs.catalogNodes(pageName: page, nodeIDs: fixture.nodeIDs, resources: resources)
+            let result = try AtomSnapshotInputs.catalogNodes(fixture, pageName: page, resources: resources)
             let unsupported = AtomRegistry.unsupportedTypes(in: result.nodes)
             guard unsupported.isEmpty else {
                 throw AtomSnapshotError(message: "Fixture \(fixture.id) includes unsupported GTK atoms: \(unsupported.sorted().joined(separator: ", ")).")
@@ -74,6 +75,8 @@ enum LinuxAtomSnapshots {
             }
             catalog = nil
         }
+        // The app's GTK text views, so an Editor, Markdown prose or a StepSlider draws as in the app.
+        NativeViews.factory = LinuxNativeViews()
         configuration = CaptureArguments(fixture: fixture, output: arguments[3], catalog: catalog)
         AtomCapture.main()
     }
