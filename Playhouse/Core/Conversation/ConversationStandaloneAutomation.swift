@@ -212,7 +212,8 @@ extension ConversationManager {
             PullRequestAutopilotOutcome(action: action, states: states, taskStatus: try tasks.taskModel(taskID).status.rawValue, reason: reason)
         }
         guard task.status == .review else { return try outcome("inactive", reason: "Autopilot acts only on tasks in Review.") }
-        guard task.repositoryWorktrees.contains(where: { !$0.isPending && $0.pullRequestNumber != nil && !$0.isPullRequestClosed }) else {
+        guard task.repositoryWorktrees.contains(where: { !$0.isPending && $0.pullRequestNumber != nil && !$0.isPullRequestClosed })
+                || task.linkedPullRequests.contains(where: { !$0.isPullRequestClosed }) else {
             var result = try outcome("inactive", reason: "This task has no linked pull request yet.")
             result.noPullRequest = true
             return result
@@ -225,7 +226,7 @@ extension ConversationManager {
         guard try !tasks.hasConversationTurnReservation(taskID) else {
             return try outcome("inactive", reason: "A conversation turn is running for this task.")
         }
-        let states = try await tasks.reviewPullRequests(task, includeReviewThreads: true)
+        var states = try await tasks.reviewPullRequests(task, includeReviewThreads: true)
         onStatus(states)
         switch BoardTaskManager.assessPullRequestAutopilot(states) {
         case .merged:
@@ -241,6 +242,11 @@ extension ConversationManager {
             }
             guard await confirm("merge") else {
                 return try outcome("inactive", states, reason: "Merge is no longer wanted for this task.")
+            }
+            if states.contains(where: { $0.linkOnly == true && !$0.merged }) {
+                if let reason = try await checkOutLinkOnlyPullRequests(taskID) { return try outcome("stalled", states, reason: reason) }
+                states = try await tasks.reviewPullRequests(try tasks.taskModel(taskID), includeReviewThreads: true)
+                guard BoardTaskManager.assessPullRequestAutopilot(states) == .green else { return try outcome("pending", states) }
             }
             switch try await tasks.mergeGreenPullRequests(taskID, states: states) {
             case .skipped:
@@ -261,6 +267,14 @@ extension ConversationManager {
             }
             guard await confirm("fix") else {
                 return try outcome("inactive", states, reason: "Fixing is no longer wanted for this task.")
+            }
+            // A red pull request linked by URL alone gets a worktree to push from first;
+            // a green one stays linked by URL.
+            let red = Set(states.filter { $0.linkOnly == true && !$0.merged && ($0.health == .red || ($0.unresolvedReviewThreads ?? 0) > 0) }.compactMap(\.url))
+            if !red.isEmpty {
+                if let reason = try await checkOutLinkOnlyPullRequests(taskID, urls: red) { return try outcome("stalled", states, reason: reason) }
+                states = try await tasks.reviewPullRequests(try tasks.taskModel(taskID), includeReviewThreads: true)
+                onStatus(states)
             }
             let signature = BoardTaskManager.pullRequestAutopilotSignature(states)
             switch try await tasks.claimPullRequestAutopilotFix(taskID, signature: signature) {
@@ -284,6 +298,22 @@ extension ConversationManager {
                 }
                 return try outcome("fixed", states)
             }
+        }
+    }
+
+    /// Checks out every open pull request the task links by URL alone, so a fix or merge
+    /// can change it: its repository is found or cloned under the repository suggestions
+    /// folder and a worktree checks out its head branch. Nil when that worked; otherwise
+    /// the reason, recorded on the pull request, and the task moves to Waiting Response with it.
+    private func checkOutLinkOnlyPullRequests(_ taskID: UUID, urls: Set<String>? = nil) async throws -> String? {
+        do {
+            try await tasks.checkOutLinkedPullRequests(taskID, settings: settingsManager, urls: urls)
+            return nil
+        } catch {
+            let reason = (error as? BridgeCommandError)?.message ?? error.localizedDescription
+            _ = try await tasks.setLifecycleStatus(taskID, to: .waitingResponse, message: reason)
+            PlayhouseDiagnostics.record("task.pr.autopilot.stalled", fields: ["taskID": taskID.uuidString, "reason": "link-only-checkout"])
+            return reason
         }
     }
 

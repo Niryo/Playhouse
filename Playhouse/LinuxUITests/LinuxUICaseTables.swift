@@ -5,6 +5,7 @@ extension LinuxUIFixture {
     static let caseTables: [[String: LinuxUICase]] = [
         casesCatalog,
         casesEpics,
+        casesLinkedPullRequests,
         casesNewTask,
         casesSchedules,
         casesStatusSounds,

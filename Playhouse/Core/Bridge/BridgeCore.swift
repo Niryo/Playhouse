@@ -521,6 +521,8 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     package let repositoryWorktrees: [RepositoryWorktreeRecord]
     /// Records retired by `task repository renew`; their merged PRs stay on the card.
     package let pastRepositoryWorktrees: [RepositoryWorktreeRecord]
+    /// Pull requests linked by URL alone, which no worktree of the task holds.
+    package var linkedPullRequests: [LinkedPullRequestRecord] = []
     package let contextFolders: [String]
     package let draftImageDataURLs: [String]?
     /// Present for a scheduled task (one-time or a recurring template).
@@ -572,6 +574,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         workspaceRoots = task.workspaceRootPaths
         repositoryWorktrees = task.repositoryWorktrees
         pastRepositoryWorktrees = boardTask?.pastRepositoryWorktrees ?? []
+        linkedPullRequests = boardTask?.linkedPullRequests ?? []
         contextFolders = task.contextFolderPaths
         draftImageDataURLs = includeDraftImages ? task.draftImageDataURLs : nil
     }
@@ -608,6 +611,12 @@ extension PluginTaskContext {
                 Self.pullRequest(record).map {
                     .init(repositoryPath: record.repositoryPath, worktreePath: record.worktreePath, branch: record.branch, pullRequest: $0)
                 }
+            },
+            linkedPullRequests: ((task as? BoardTask)?.linkedPullRequests ?? []).map { record in
+                .init(
+                    repositoryPath: record.repository, branch: record.headRefName ?? "",
+                    pullRequest: PullRequest(number: record.number, url: record.url, merged: record.isPullRequestMerged, closed: record.isPullRequestClosed && !record.isPullRequestMerged)
+                )
             },
             scheduleSourceTaskID: (task as? BoardTask)?.scheduleSourceTaskID?.uuidString
         )

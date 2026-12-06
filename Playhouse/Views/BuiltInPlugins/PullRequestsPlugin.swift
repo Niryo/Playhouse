@@ -75,7 +75,12 @@ package struct PullRequestsPlugin: PHView {
         return probe
     }
 
-    private var linked: [PullRequestLink] { repositories.compactMap { Self.link($0, $0["pullRequest"]?.object) } }
+    /// Pull requests linked by URL alone, with no worktree; probed and shown like the rest.
+    private var linkOnly: [PullRequestLink] {
+        (props["linkedPullRequests"]?.array ?? []).compactMap { $0.object.flatMap { Self.link($0, $0) } }
+    }
+    private var worktreeLinked: [PullRequestLink] { repositories.compactMap { Self.link($0, $0["pullRequest"]?.object) } }
+    private var linked: [PullRequestLink] { worktreeLinked + linkOnly }
     /// Linked pull requests still open or merged; a closed one shows grey and is never acted on.
     private var active: [PullRequestLink] { linked.filter { !$0.closed } }
     private var pastLinks: [PullRequestLink] {
@@ -150,14 +155,16 @@ package struct PullRequestsPlugin: PHView {
     /// card (merged ones in purple), ahead of the current ones.
     @PHViewBuilder
     private var links: some PHView {
-        let current = status != TaskStatus.backlog.rawValue && !repositories.isEmpty ? linked : []
+        // A pull request linked by URL alone shows whatever the task's repositories.
+        let current = (status != TaskStatus.backlog.rawValue && !repositories.isEmpty ? worktreeLinked : []) + linkOnly
         PHForEach(Array((pastLinks + current).enumerated()), id: \.offset) { index, link in
             let health = link.closed ? nil : index < pastLinks.count ? (link.merged ? PullRequestHealth.merged : nil) : health(of: link)
             AtomLink(
                 props: LinkProps(url: link.url, emphasis: 5),
                 common: AtomCommon(
                     testID: "task-pr-link-\(taskID)-\(link.number)", value: link.closed ? "closed" : health?.rawValue ?? "unknown",
-                    help: displayName(link) + (link.closed ? " · closed" : health.map { " · \(Self.healthDescription($0))" } ?? ""),
+                    help: displayName(link) + (link.closed ? " · closed" : health.map { " · \(Self.healthDescription($0))" } ?? "")
+                        + (problem(of: link).map { " · \($0)" } ?? ""),
                     minWidth: 30, minHeight: 30
                 )
             ) {
@@ -219,6 +226,12 @@ package struct PullRequestsPlugin: PHView {
         return states?.first { $0.number == link.number && $0.worktreePath == link.worktreePath }?.health
             ?? states?.first { $0.number == link.number && $0.repositoryPath == link.repositoryPath }?.health
             ?? states?.first { $0.number == link.number }?.health
+    }
+
+    /// Why autopilot couldn't check out a pull request linked by URL alone, as last probed.
+    private func problem(of link: PullRequestLink) -> String? {
+        guard link.worktreePath.isEmpty else { return nil }
+        return states?.first { $0.linkOnly == true && $0.url == link.url }?.problem
     }
 
     package static func healthColor(_ health: PullRequestHealth?) -> String {

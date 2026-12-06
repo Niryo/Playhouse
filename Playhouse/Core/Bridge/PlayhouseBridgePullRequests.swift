@@ -47,9 +47,17 @@ extension PlayhouseBridgeRuntime {
         case "task.pr.link":
             let taskID = try request.requiredUUID("taskID")
             defer { PullRequestStatusCache.invalidate(request, taskID: taskID) }
+            // Without a worktree selector, the pull request is linked by its URL alone.
+            if request.arguments["repositoryPath"]?.string == nil, request.arguments["worktreePath"]?.string == nil {
+                return try Self.value(await taskManager.linkPullRequest(taskID, url: request.requiredString("url")))
+            }
             return try Self.value(await taskManager.linkPullRequest(
                 taskID, worktree: Self.worktreeSelector(request), url: request.requiredString("url")
             ))
+        case "task.pr.unlink":
+            let taskID = try request.requiredUUID("taskID")
+            defer { PullRequestStatusCache.invalidate(request, taskID: taskID) }
+            return try Self.value(await taskManager.unlinkPullRequest(taskID, url: request.requiredString("url")))
         case "task.pr.conflicts":
             return .object(["repositories": .array(try await taskManager.pullRequestConflictRepositories(request.requiredUUID("taskID")).map(BridgeValue.string))])
         case "task.pr.status":

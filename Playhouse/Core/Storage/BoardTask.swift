@@ -196,6 +196,9 @@ package final class BoardTask: PersistentModel {
     /// Repository worktree records retired by `task repository renew` after their pull
     /// request merged. They keep the merged PR link on the card; their worktrees are gone.
     package var pastRepositoryWorktreesData: Data?
+    /// Pull requests linked by URL alone (`LinkedPullRequestRecord`), which no worktree of
+    /// the task has checked out. One moves onto a worktree once the task has one on its branch.
+    package var linkedPullRequestsData: Data?
     package var contextFolderPathsData: Data?
     package var draftImageDataURLsData: Data?
     /// Review comments the user has written but not sent, encoded as JSON. Optional so tasks
@@ -277,6 +280,11 @@ package final class BoardTask: PersistentModel {
         set { pastRepositoryWorktreesData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
     }
 
+    package var linkedPullRequests: [LinkedPullRequestRecord] {
+        get { guard let linkedPullRequestsData else { return [] }; return (try? JSONDecoder().decode([LinkedPullRequestRecord].self, from: linkedPullRequestsData)) ?? [] }
+        set { linkedPullRequestsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
+
     package var contextFolderPaths: [String] {
         get { guard let contextFolderPathsData else { return workspaceRootPaths }; return (try? JSONDecoder().decode([String].self, from: contextFolderPathsData)) ?? [] }
         set { contextFolderPathsData = try? JSONEncoder().encode(newValue) }
@@ -342,6 +350,7 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("workspaceRootPathsData", \.workspaceRootPathsData),
         PersistedProperty("repositoryWorktreesData", \.repositoryWorktreesData),
         PersistedProperty("pastRepositoryWorktreesData", \.pastRepositoryWorktreesData),
+        PersistedProperty("linkedPullRequestsData", \.linkedPullRequestsData),
         PersistedProperty("contextFolderPathsData", \.contextFolderPathsData),
         PersistedProperty("draftImageDataURLsData", \.draftImageDataURLsData),
         PersistedProperty("pendingAnnotationsData", \.pendingAnnotationsData),
@@ -502,6 +511,79 @@ package struct RepositoryWorktreeSpec: Codable, Equatable, Sendable {
         self.branch = branch
         self.branchFrom = branchFrom
         self.mergeTarget = mergeTarget
+    }
+}
+
+/// A pull request linked to a task by its URL alone (`task pr link --url`), with no
+/// worktree of the task on its branch. GitHub is read for it by URL, so it needs no
+/// local checkout. When the task gets a worktree of its repository on its head branch,
+/// the pull request moves onto that worktree's record and this one is dropped.
+package struct LinkedPullRequestRecord: Codable, Equatable, Sendable {
+    package var url: String
+    package var number: Int
+    /// The repository the pull request is opened in, as "owner/name", read from its URL.
+    package var repository: String
+    package var headRefName: String?
+    package var baseRefName: String?
+    /// The head branch lives in another repository (a fork), which autopilot doesn't check out.
+    package var isCrossRepository: Bool
+    package var isPullRequestMerged: Bool
+    package var isPullRequestClosed: Bool
+    /// Why autopilot last couldn't check the pull request out, shown with it; cleared
+    /// once a checkout succeeds.
+    package var autopilotProblem: String?
+
+    package init(
+        url: String, number: Int, repository: String, headRefName: String?, baseRefName: String?,
+        isCrossRepository: Bool = false, isPullRequestMerged: Bool = false, isPullRequestClosed: Bool = false,
+        autopilotProblem: String? = nil
+    ) {
+        self.url = url
+        self.number = number
+        self.repository = repository
+        self.headRefName = headRefName
+        self.baseRefName = baseRefName
+        self.isCrossRepository = isCrossRepository
+        self.isPullRequestMerged = isPullRequestMerged
+        self.isPullRequestClosed = isPullRequestClosed
+        self.autopilotProblem = autopilotProblem
+    }
+
+    /// Open, merged or closed, as the card shows it.
+    package var pullRequestState: String {
+        isPullRequestMerged ? "merged" : (isPullRequestClosed ? "closed" : "open")
+    }
+
+    /// Still open on GitHub, so worth probing and acting on.
+    package var isOpen: Bool { !isPullRequestMerged && !isPullRequestClosed }
+
+    /// The repository ("owner/name") and number of a GitHub pull request URL such as
+    /// https://github.com/owner/name/pull/12, or nil for anything else.
+    package static func parse(url: String) -> (repository: String, number: Int)? {
+        guard let components = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["https", "http"].contains(components.scheme?.lowercased() ?? ""), components.host?.isEmpty == false else { return nil }
+        let parts = components.path.split(separator: "/").map(String.init)
+        guard parts.count >= 4, parts[2] == "pull", let number = Int(parts[3]), number > 0,
+              !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return ("\(parts[0])/\(parts[1])", number)
+    }
+
+    /// The "owner/name" a Git remote URL points at on GitHub (https, ssh or scp-like
+    /// `git@host:owner/name.git`), lowercased for comparison; nil for a local path.
+    package static func repository(ofRemoteURL remote: String) -> String? {
+        var text = remote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if let components = URLComponents(string: text), let scheme = components.scheme, scheme != "file", components.host?.isEmpty == false {
+            text = components.path
+        } else if let colon = text.firstIndex(of: ":"), text[..<colon].contains("@") || text[..<colon].contains(".") {
+            text = String(text[text.index(after: colon)...])
+        } else {
+            return nil
+        }
+        if text.hasSuffix(".git") { text.removeLast(4) }
+        let parts = text.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        return "\(parts[parts.count - 2])/\(parts[parts.count - 1])".lowercased()
     }
 }
 

@@ -760,4 +760,309 @@ extension PlayhouseUITests {
         assertTaskVisible("Bystander task", inColumn: "Backlog")
         attachScreenshot(named: "Backlog after deleting both epics")
     }
+
+
+    /// A bare repository standing in for a GitHub repository: `main` and each of `branches`
+    /// one commit ahead of it, as open pull requests' heads.
+    func makeGitHubRemote(_ name: String, branches: [String]) throws -> URL {
+        let seed = dataDirectory.appendingPathComponent("\(name)-seed", isDirectory: true)
+        try FileManager.default.createDirectory(at: seed, withIntermediateDirectories: true)
+        let identity = ["-c", "user.email=playhouse-ui-test@example.invalid", "-c", "user.name=Playhouse UI Test"]
+        _ = try runGitOutput(seed, ["init", "-q", "--initial-branch=main"])
+        try "\(name) baseline.\n".write(to: seed.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        _ = try runGitOutput(seed, ["add", "README.md"])
+        _ = try runGitOutput(seed, identity + ["commit", "-q", "-m", "Baseline"])
+        for branch in branches {
+            _ = try runGitOutput(seed, ["checkout", "-q", "-b", branch, "main"])
+            try "\(branch) change.\n".write(to: seed.appendingPathComponent("\(branch).txt"), atomically: true, encoding: .utf8)
+            _ = try runGitOutput(seed, ["add", "\(branch).txt"])
+            _ = try runGitOutput(seed, identity + ["commit", "-q", "-m", "Work on \(branch)"])
+        }
+        _ = try runGitOutput(seed, ["checkout", "-q", "main"])
+        let bare = dataDirectory.appendingPathComponent("\(name).git", isDirectory: true)
+        _ = try runGitOutput(dataDirectory, ["clone", "-q", "--bare", seed.path, bare.path])
+        return bare
+    }
+
+    /// A local clone whose origin reads as https://github.com/<repository>.git, as a real
+    /// clone's does, while fetches and pushes go to the bare repository.
+    func cloneAsGitHub(_ bare: URL, to destination: URL, repository: String) throws {
+        _ = try runGitOutput(dataDirectory, ["clone", "-q", bare.path, destination.path])
+        _ = try runGitOutput(destination, ["remote", "set-url", "origin", "https://github.com/\(repository).git"])
+        _ = try runGitOutput(destination, ["config", "url.\(bare.path).insteadOf", "https://github.com/\(repository).git"])
+    }
+
+    func linkedPullRequestNumbers(_ taskID: String) throws -> [Int] {
+        ((try taskRecord(id: taskID)?["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }
+    }
+
+    // case-contract: test_task_pr_link_by_url_without_worktree | `task pr link <task-id> --url <pr-url>` with no `--worktree` or `--repo` links any GitHub pull request to the task by its URL alone, reading it from GitHub without a checkout, and `task get` lists it under linkedPullRequests with its repository (owner/name), number and head branch while no worktree holds it; a URL that isn't a GitHub pull request is rejected as invalid_argument and one GitHub can't find fails, each leaving the task unchanged, and linking the same URL again keeps one record. `task pr status` lists it as linkOnly with its checks and health read from GitHub by URL (red for failing checks), and one GitHub reports closed is listed closed; `task pr conflicts` names a conflicting one as owner/name#N. The task card shows it as a #N link valued by that health, and the task header links it beside the repository chips. `task repository add-worktree --existing-branch <branch>` checks out the branch origin already has, tracking it, with no new branch, and the link-only pull request of that repository and branch moves onto the new worktree so one record remains, after which the header links it inside that worktree's chip; linking a pull request whose repository and branch match a worktree the task already has attaches it to that worktree at once. `task pr unlink` removes a link-only pull request and refuses one a worktree holds. Moving the task to Done is refused while a link-only pull request is unmerged, naming it, and `--allow-unmerged` moves it to Done.
+    func test_task_pr_link_by_url_without_worktree() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"]))
+        let detectLogURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_DETECT_LOG"]))
+        let bare = try makeGitHubRemote("linked-remote", branches: ["feature-731", "feature-735"])
+        let local = dataDirectory.appendingPathComponent("linked-local", isDirectory: true)
+        try cloneAsGitHub(bare, to: local, repository: "playhouse-test/linked")
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: ghEnvironment)
+        let created = try XCTUnwrap(try runCLI(["task", "create", "--title", "Link by URL UI", "--prompt", "Fixture task description."])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(created["id"] as? String)
+        openTask(named: "Link by URL UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Link by URL UI")
+        element("back-to-board-button").click()
+        let base = "https://github.com/playhouse-test/linked/pull/"
+        let states = "head.feature-731=731\n731.checks=failure\nhead.gone-branch=732\n732.closed=true\nhead.feature-735=735\nhead.elsewhere=736\n"
+        try states.write(to: stateURL, atomically: true, encoding: .utf8)
+        let link = ["task", "pr", "link", taskID, "--url"]
+
+        assertCLIError(try runCLI(link + ["https://github.com/playhouse-test/linked/issues/731"], expectedStatus: 2, extraEnvironment: ghEnvironment), code: "invalid_argument")
+        let missing = try runCLI(link + [base + "799"], expectedStatus: 1, extraEnvironment: ghEnvironment)
+        XCTAssertEqual(missing["ok"] as? Bool, false)
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [], "Failed links change nothing.")
+
+        let linked = try XCTUnwrap(try runCLI(link + [base + "731"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        XCTAssertEqual((linked["repositoryWorktrees"] as? [Any])?.count, 0, "A URL-only link needs no worktree.")
+        let record = try XCTUnwrap((linked["linkedPullRequests"] as? [[String: Any]])?.first)
+        XCTAssertEqual(record["repository"] as? String, "playhouse-test/linked")
+        XCTAssertEqual(record["number"] as? Int, 731)
+        XCTAssertEqual(record["headRefName"] as? String, "feature-731")
+        XCTAssertTrue(((try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? "").contains("\tpr view \(base)731 --json"), "The pull request is read from GitHub by its URL.")
+        _ = try runCLI(link + [base + "731"], extraEnvironment: ghEnvironment)
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [731], "Linking the same URL again keeps one record.")
+        _ = try runCLI(link + [base + "732"], extraEnvironment: ghEnvironment)
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [731, 732])
+
+        let status = try XCTUnwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]])
+        let open = try XCTUnwrap(status.first { $0["number"] as? Int == 731 })
+        XCTAssertEqual(open["linkOnly"] as? Bool, true)
+        XCTAssertEqual(open["worktreePath"] as? String, "")
+        XCTAssertEqual(open["repositoryPath"] as? String, "playhouse-test/linked")
+        XCTAssertEqual(open["branch"] as? String, "feature-731")
+        XCTAssertEqual(open["health"] as? String, "red")
+        XCTAssertEqual(open["failingChecks"] as? [String], ["fixture-ci"])
+        XCTAssertEqual(status.first { $0["number"] as? Int == 732 }?["closed"] as? Bool, true, "A closed link-only pull request is listed closed.")
+        try (states + "731=conflicting\n").write(to: stateURL, atomically: true, encoding: .utf8)
+        let conflicts = try XCTUnwrap(try runCLI(["task", "pr", "conflicts", taskID], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        XCTAssertEqual(conflicts["repositories"] as? [String], ["playhouse-test/linked#731"])
+        try states.write(to: stateURL, atomically: true, encoding: .utf8)
+
+        // The card shows the link-only pull request, valued by the checks GitHub reports.
+        let cardLink = app.links["task-pr-link-\(taskID)-731"]
+        XCTAssertTrue(cardLink.waitToExist(timeout: 15), app.debugDescription)
+        XCTAssertTrue(waitUntil({ cardLink.value as? String == "red" }, timeout: 20), "Failing checks colour the link-only pull request red: \(String(describing: cardLink.value))")
+        revealOnBoard(cardLink)
+        attachScreenshot(named: "Link-only pull request on the card")
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "The card's link-only pull request, red for failing checks")
+
+        // The header links it beside the repository chips, since no worktree holds it.
+        openTask(named: "Link by URL UI")
+        let headerLink = app.links["task-header-pr-link-731"]
+        XCTAssertTrue(headerLink.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertEqual(headerLink.value as? String, "open")
+        XCTAssertFalse(element("conversation-repository-chip-linked-local").exists, "No worktree holds it yet.")
+        attachScreenshot(named: "Task header links the link-only pull request")
+        attachElementScreenshot(headerLink, named: "The header's link-only pull request link")
+
+        // A worktree added by hand on the pull request's existing branch takes it over.
+        let added = try XCTUnwrap(try runCLI([
+            "task", "repository", "add-worktree", taskID, "--repo", local.path, "--existing-branch", "feature-731",
+        ], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        let worktree = try XCTUnwrap((added["repositoryWorktrees"] as? [[String: Any]])?.first)
+        XCTAssertEqual(worktree["branch"] as? String, "feature-731")
+        XCTAssertEqual(worktree["pullRequestNumber"] as? Int, 731)
+        XCTAssertEqual(worktree["pullRequestURL"] as? String, base + "731")
+        XCTAssertEqual(((added["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }, [732], "The attached pull request has one record.")
+        let worktreeURL = URL(fileURLWithPath: try XCTUnwrap(worktree["worktreePath"] as? String))
+        XCTAssertEqual(try runGitOutput(worktreeURL, "branch", "--show-current"), "feature-731", "No new branch is made.")
+        XCTAssertEqual(try runGitOutput(worktreeURL, "rev-parse", "HEAD"), try runGitOutput(bare, "rev-parse", "refs/heads/feature-731"), "The worktree is origin's branch.")
+        XCTAssertEqual(try runGitOutput(worktreeURL, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/feature-731")
+        let chip = element("conversation-repository-chip-linked-local")
+        XCTAssertTrue(chip.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitUntil({ chip.frame.insetBy(dx: -1, dy: -1).contains(headerLink.frame) }, timeout: 10), "The header now links the pull request inside the worktree's chip.")
+        XCTAssertEqual(app.links.matching(identifier: "task-header-pr-link-731").count, 1, "One record, one link.")
+        attachScreenshot(named: "The attached pull request moves into the worktree's chip")
+        attachElementScreenshot(chip, named: "The worktree's chip links the attached pull request")
+        element("back-to-board-button").click()
+
+        // A pull request whose branch a worktree already has attaches to it at once.
+        let withWorktree = try XCTUnwrap(try runCLI([
+            "task", "repository", "add-worktree", taskID, "--repo", local.path, "--existing-branch", "feature-735",
+        ], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        XCTAssertNil((withWorktree["repositoryWorktrees"] as? [[String: Any]])?[1]["pullRequestNumber"] as? Int)
+        let attached = try XCTUnwrap(try runCLI(link + [base + "735"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        XCTAssertEqual((attached["repositoryWorktrees"] as? [[String: Any]])?[1]["pullRequestNumber"] as? Int, 735)
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [732])
+
+        assertCLIError(try runCLI(["task", "pr", "unlink", taskID, "--url", base + "731"], expectedStatus: 2), code: "invalid_argument")
+        assertCLIError(try runCLI(["task", "pr", "unlink", taskID, "--url", base + "798"], expectedStatus: 3), code: "not_found")
+        _ = try runCLI(["task", "pr", "unlink", taskID, "--url", base + "732"])
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [], "Unlinking persists.")
+
+        // An unmerged link-only pull request holds Done back like any other.
+        _ = try runCLI(link + [base + "736"], extraEnvironment: ghEnvironment)
+        try (states + "731=merged\n735=merged\n").write(to: stateURL, atomically: true, encoding: .utf8)
+        let refused = try runCLI(["task", "move", taskID, "Done"], expectedStatus: 1, extraEnvironment: ghEnvironment)
+        assertCLIError(refused, code: "invalid_transition")
+        XCTAssertTrue(cliErrorMessage(refused).contains("#736"), cliErrorMessage(refused))
+        XCTAssertFalse(cliErrorMessage(refused).contains("#731"), cliErrorMessage(refused))
+        let done = try XCTUnwrap(try runCLI(["task", "move", taskID, "Done", "--allow-unmerged"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        XCTAssertEqual(done["status"] as? String, "Done")
+        XCTAssertEqual(((done["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }, [736], "The Done task keeps its link-only pull request listed.")
+    }
+
+    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone.
+    func test_task_pr_autopilot_checks_out_link_only_pull_request() throws {
+        let executable = try makeCodexFixture(emptyQuestions: false)
+        codexFixtureExecutable = executable.path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"]))
+        let detectLogURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_DETECT_LOG"]))
+        let holdRelease = URL(fileURLWithPath: executable.path + ".hold-release")
+        let turnActive = URL(fileURLWithPath: executable.path + ".turn-active")
+        let turnRelease = URL(fileURLWithPath: executable.path + ".turn-release")
+        defer {
+            try? "Release the fixture turn.\n".write(to: turnRelease, atomically: true, encoding: .utf8)
+            try? FileManager.default.removeItem(at: holdRelease)
+        }
+        let suggestions = dataDirectory.appendingPathComponent("suggestions", isDirectory: true)
+        try FileManager.default.createDirectory(at: suggestions, withIntermediateDirectories: true)
+        let clonedRemote = try makeGitHubRemote("autopilot-remote", branches: ["pr-741"])
+        let localRemote = try makeGitHubRemote("existing-remote", branches: ["pr-744"])
+        let existing = suggestions.appendingPathComponent("existing-clone", isDirectory: true)
+        try cloneAsGitHub(localRemote, to: existing, repository: "playhouse-test/existing")
+        launchApp(defaultParent: suggestions.path, environmentOverrides: ghEnvironment)
+        let created = try XCTUnwrap(try runCLI(["task", "create", "--title", "Autopilot link-only UI", "--prompt", "Fixture task description."])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(created["id"] as? String)
+        openTask(named: "Autopilot link-only UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Autopilot link-only UI")
+        let link = ["task", "pr", "link", taskID, "--url"]
+        func autopilot() throws -> [String: Any] {
+            try XCTUnwrap(try runCLI(["task", "pr", "autopilot", taskID], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        }
+        func clones() -> [String] {
+            ((try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? "").components(separatedBy: "\n").filter { $0.hasPrefix("clone\t") }
+        }
+        /// Runs one autopilot pass whose fix turn the fixture holds, checks the task while it
+        /// runs, then completes the turn and returns the pass's result.
+        func heldAutopilotPass(whileHeld: () throws -> Void) throws -> [String: Any] {
+            try Data().write(to: holdRelease, options: .atomic)
+            defer { try? FileManager.default.removeItem(at: holdRelease) }
+            var result: [String: Any]?
+            let finished = DispatchGroup()
+            DispatchQueue.global().async(group: finished) {
+                result = (try? self.runCLI(["task", "pr", "autopilot", taskID], extraEnvironment: ghEnvironment))?["result"] as? [String: Any]
+            }
+            XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: turnActive.path) }, timeout: 60), "Autopilot should send a fix turn.")
+            try whileHeld()
+            _ = try runCLI(["task", "outcome", taskID, "completed"])
+            try "Release the fixture turn.\n".write(to: turnRelease, atomically: true, encoding: .utf8)
+            XCTAssertEqual(finished.wait(timeout: .now() + 60), .success)
+            XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: turnActive.path) }, timeout: 10))
+            return try XCTUnwrap(result)
+        }
+
+        // A merged link-only pull request is shown merged and left alone.
+        try "head.finished=743\n743=merged\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        let mergedURL = "https://github.com/playhouse-test/autopilot/pull/743"
+        let mergedTask = try XCTUnwrap(try runCLI(link + [mergedURL], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        XCTAssertEqual((mergedTask["linkedPullRequests"] as? [[String: Any]])?.first?["isPullRequestMerged"] as? Bool, true)
+        XCTAssertEqual(try autopilot()["action"] as? String, "merged")
+        XCTAssertEqual(try worktreeRecords(taskID).count, 0, "A merged pull request is never checked out.")
+        let mergedLink = app.links["task-header-pr-link-743"]
+        XCTAssertTrue(mergedLink.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitUntil({ mergedLink.value as? String == "merged" }, timeout: 10), "The header shows the link-only pull request merged: \(String(describing: mergedLink.value))")
+        attachElementScreenshot(mergedLink, named: "A merged link-only pull request in the header")
+        _ = try runCLI(["task", "pr", "unlink", taskID, "--url", mergedURL])
+
+        // A fork's head branch is in another repository: autopilot doesn't check it out.
+        try "head.fork-feature=742\n742.fork=true\n742.checks=failure\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        let forkURL = "https://github.com/playhouse-test/autopilot/pull/742"
+        let forkTask = try XCTUnwrap(try runCLI(link + [forkURL], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
+        XCTAssertEqual((forkTask["linkedPullRequests"] as? [[String: Any]])?.first?["isCrossRepository"] as? Bool, true)
+        let stalled = try autopilot()
+        XCTAssertEqual(stalled["action"] as? String, "stalled")
+        XCTAssertTrue((stalled["reason"] as? String ?? "").contains("fork"), String(describing: stalled["reason"]))
+        let stalledTask = try XCTUnwrap(try taskRecord(id: taskID))
+        XCTAssertEqual(stalledTask["status"] as? String, "Waiting Response")
+        XCTAssertEqual(try worktreeRecords(taskID).count, 0)
+        XCTAssertTrue(((stalledTask["linkedPullRequests"] as? [[String: Any]])?.first?["autopilotProblem"] as? String ?? "").contains("fork"), "The problem is recorded on the pull request.")
+        let forkStatus = try XCTUnwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]])
+        XCTAssertTrue((forkStatus.first?["problem"] as? String ?? "").contains("fork"))
+        XCTAssertEqual(clones(), [])
+        let statusMessage = element("task-status-message")
+        XCTAssertTrue(waitUntil({ statusMessage.exists && "\(statusMessage.label) \(statusMessage.value as? String ?? "")".contains("fork") }, timeout: 15), "The task header shows why autopilot stopped: \(app.debugDescription)")
+        attachScreenshot(named: "Autopilot stops at a fork's pull request and says why")
+        attachElementScreenshot(statusMessage, named: "The header's reason names the fork")
+        _ = try runCLI(["task", "pr", "unlink", taskID, "--url", forkURL])
+
+        // A repository the clone can't reach stalls the same way, with GitHub's error.
+        let clonedURL = "https://github.com/playhouse-test/autopilot/pull/741"
+        let states = "head.pr-741=741\n741.checks=failure\n741.base=main\n741.remote=\(clonedRemote.path)\n"
+        try states.write(to: stateURL, atomically: true, encoding: .utf8)
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Autopilot link-only UI")
+        _ = try runCLI(link + [clonedURL], extraEnvironment: ghEnvironment)
+        let unreachable = try autopilot()
+        XCTAssertEqual(unreachable["action"] as? String, "stalled")
+        XCTAssertTrue((unreachable["reason"] as? String ?? "").contains("Could not resolve to a Repository"), String(describing: unreachable["reason"]))
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [741], "It stays linked by URL.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: suggestions.appendingPathComponent("autopilot").path))
+
+        // With access, autopilot clones the repository into the suggestions folder and
+        // checks out the pull request's existing branch before its fix turn.
+        let cloneLine = "clone.playhouse-test/autopilot=\(clonedRemote.path)\n"
+        try (states + cloneLine).write(to: stateURL, atomically: true, encoding: .utf8)
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Autopilot link-only UI")
+        let clone = suggestions.appendingPathComponent("autopilot", isDirectory: true)
+        var during: [String: Any] = [:]
+        let fixed = try heldAutopilotPass {
+            during = try XCTUnwrap(try self.taskRecord(id: taskID))
+            try (states.replacingOccurrences(of: "741.checks=failure", with: "741.checks=pending") + cloneLine).write(to: stateURL, atomically: true, encoding: .utf8)
+            // The pull request now sits in the cloned worktree's chip.
+            let chip = self.element("conversation-repository-chip-autopilot")
+            XCTAssertTrue(chip.waitToExist(timeout: 15), self.app.debugDescription)
+            let headerLink = self.app.links["task-header-pr-link-741"]
+            XCTAssertTrue(headerLink.waitToExist(timeout: 10), self.app.debugDescription)
+            XCTAssertTrue(self.waitUntil({ chip.frame.insetBy(dx: -1, dy: -1).contains(headerLink.frame) }, timeout: 10), "The pull request moved into the cloned worktree's chip.")
+            self.attachScreenshot(named: "Autopilot checked out the link-only pull request and is fixing it")
+            self.attachElementScreenshot(chip, named: "The cloned worktree's chip links the pull request")
+        }
+        XCTAssertEqual(fixed["action"] as? String, "fixed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.appendingPathComponent(".git").path), "The missing repository is cloned into the suggestions folder.")
+        let cloned = clones().map { $0.components(separatedBy: "\t") }
+        // The unreachable attempt before it is logged too, at the same destination.
+        XCTAssertEqual(cloned.map { $0[1] }, ["playhouse-test/autopilot", "playhouse-test/autopilot"])
+        XCTAssertEqual(cloned.map { URL(fileURLWithPath: $0[2]).resolvingSymlinksInPath().path }, Array(repeating: clone.resolvingSymlinksInPath().path, count: 2))
+        XCTAssertEqual(during["status"] as? String, "In Progress")
+        XCTAssertEqual(((during["linkedPullRequests"] as? [[String: Any]]) ?? []).count, 0, "The pull request moved onto the worktree.")
+        let record = try XCTUnwrap((during["repositoryWorktrees"] as? [[String: Any]])?.first)
+        XCTAssertEqual((record["repositoryPath"] as? String).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }, clone.resolvingSymlinksInPath().path)
+        XCTAssertEqual(record["branch"] as? String, "pr-741")
+        XCTAssertEqual(record["pullRequestNumber"] as? Int, 741)
+        XCTAssertEqual(record["mergeTarget"] as? String, "main")
+        let worktreePath = try XCTUnwrap(record["worktreePath"] as? String)
+        XCTAssertTrue((during["workspaceRoots"] as? [String] ?? []).contains(worktreePath))
+        let worktreeURL = URL(fileURLWithPath: worktreePath)
+        XCTAssertEqual(try runGitOutput(worktreeURL, "branch", "--show-current"), "pr-741", "The existing branch is checked out, not a new one.")
+        XCTAssertEqual(try runGitOutput(worktreeURL, "rev-parse", "HEAD"), try runGitOutput(clonedRemote, "rev-parse", "refs/heads/pr-741"))
+        XCTAssertEqual(try runGitOutput(worktreeURL, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/pr-741")
+        let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        let prompt = try XCTUnwrap((history["messages"] as? [[String: Any]])?.last(where: { $0["role"] as? String == "user" })?["text"] as? String)
+        XCTAssertTrue(prompt.hasPrefix("Playhouse autopilot:"), prompt)
+        XCTAssertTrue(prompt.contains("#741"), prompt)
+
+        // A repository already under the suggestions folder is found by its origin, not cloned.
+        try (states.replacingOccurrences(of: "741.checks=failure", with: "741.checks=success") + cloneLine
+            + "head.pr-744=744\n744.checks=failure\n744.remote=\(localRemote.path)\nhead.fork-green=745\n745.fork=true\n745.checks=success\n").write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(link + ["https://github.com/playhouse-test/existing/pull/744"], extraEnvironment: ghEnvironment)
+        // A green fork's pull request beside it is left linked by URL and doesn't stop the fix.
+        _ = try runCLI(link + ["https://github.com/playhouse-test/autopilot/pull/745"], extraEnvironment: ghEnvironment)
+        let found = try heldAutopilotPass {}
+        XCTAssertEqual(found["action"] as? String, "fixed")
+        XCTAssertEqual(clones().count, 2, "The repository found locally isn't cloned.")
+        let second = try XCTUnwrap(try worktreeRecords(taskID).first { $0["pullRequestNumber"] as? Int == 744 })
+        XCTAssertEqual((second["repositoryPath"] as? String).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }, existing.resolvingSymlinksInPath().path)
+        XCTAssertEqual(second["branch"] as? String, "pr-744")
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [745], "The green fork's pull request stays linked by URL.")
+    }
 }

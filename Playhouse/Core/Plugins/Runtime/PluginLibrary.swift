@@ -46,9 +46,9 @@ package enum PluginPlacement: String, CaseIterable, Codable, Sendable {
         case .mainSidebar:
             "Standalone (no task): `plugin`, `app`, and `schedules` ({tasks, needsLoginItemsApproval}): `tasks` is what `schedule.list` returns (every scheduled task, one-time and recurring, soonest first; each task's `schedule` holds {kind, scheduledAt, summary, prompt, paused, lastRunTaskID, …}), kept live as schedules change; `needsLoginItemsApproval` says macOS is waiting for the user to allow Playhouse in Login Items, which scheduled runs need while the app is closed (`ui.openLoginItems` opens that setting). `ui.newTask({schedule: \"recurring\" or \"once\"})` opens a new task with its schedule picker up."
         case .conversationSidebar, .conversationToolbar:
-            "`plugin`, `app`, `task` ({id, title, status, provider, isStandaloneChat, scheduleSourceTaskID}), `repositories` ([{repositoryPath, worktreePath, branch, isPending, awaitsPullRequest, pullRequest: {number, url, merged, closed, state} or null}], one per worktree; a repository may have several, each on its own branch), `pastPullRequests` ([{repositoryPath, worktreePath, branch, number, url, merged, closed, state}], from worktrees the task has removed or switched to another branch) and `contextFolders` ([path])."
+            "`plugin`, `app`, `task` ({id, title, status, provider, isStandaloneChat, scheduleSourceTaskID}), `repositories` ([{repositoryPath, worktreePath, branch, isPending, awaitsPullRequest, pullRequest: {number, url, merged, closed, state} or null}], one per worktree; a repository may have several, each on its own branch), `pastPullRequests` ([{repositoryPath, worktreePath, branch, number, url, merged, closed, state}], from worktrees the task has removed or switched to another branch), `linkedPullRequests` ([{repositoryPath, branch, number, url, merged, closed, state}], linked by URL alone with no worktree: repositoryPath is the GitHub repository \"owner/name\" and branch its head branch) and `contextFolders` ([path])."
         case .taskItem:
-            "The same `plugin`, `app`, `task`, `repositories`, `pastPullRequests` and `contextFolders` as the conversation placements, for the card's task. The card is small: show an icon or a short label, and listen with `Playhouse.on(\"task.statusChanged\", …)` and `Playhouse.on(\"app.focus\", …)` for when to refresh what it shows."
+            "The same `plugin`, `app`, `task`, `repositories`, `pastPullRequests`, `linkedPullRequests` and `contextFolders` as the conversation placements, for the card's task. The card is small: show an icon or a short label, and listen with `Playhouse.on(\"task.statusChanged\", …)` and `Playhouse.on(\"app.focus\", …)` for when to refresh what it shows."
         case .composerActions:
             "`plugin`, `app`, `task`, `repositories`, `contextFolders`, and `composer` ({draft, selection: {location, length, text}}), the composer's current draft and the text selected in it."
         case .mainSidebarBottom:
@@ -375,10 +375,13 @@ package struct PluginTaskContext: Sendable {
     package var repositories: [Repository]
     package var contextFolders: [String]
     package var pastPullRequests: [PastPullRequest] = []
+    /// Pull requests linked by URL alone, which no worktree holds: `repositoryPath` is
+    /// their GitHub repository ("owner/name") and `branch` their head branch.
+    package var linkedPullRequests: [PastPullRequest] = []
     /// The recurring schedule this task is a run of, if any.
     package var scheduleSourceTaskID: String?
 
-    package init(id: String, title: String, status: String, provider: String, isStandaloneChat: Bool, repositories: [Repository], contextFolders: [String], pastPullRequests: [PastPullRequest] = [], scheduleSourceTaskID: String? = nil) {
+    package init(id: String, title: String, status: String, provider: String, isStandaloneChat: Bool, repositories: [Repository], contextFolders: [String], pastPullRequests: [PastPullRequest] = [], linkedPullRequests: [PastPullRequest] = [], scheduleSourceTaskID: String? = nil) {
         self.id = id
         self.title = title
         self.status = status
@@ -387,6 +390,7 @@ package struct PluginTaskContext: Sendable {
         self.repositories = repositories
         self.contextFolders = contextFolders
         self.pastPullRequests = pastPullRequests
+        self.linkedPullRequests = linkedPullRequests
         self.scheduleSourceTaskID = scheduleSourceTaskID
     }
 }
@@ -529,6 +533,12 @@ package enum PluginContext {
                 var value = pullRequestValue($0.pullRequest).object ?? [:]
                 value["repositoryPath"] = .string($0.repositoryPath)
                 value["worktreePath"] = .string($0.worktreePath)
+                value["branch"] = .string($0.branch)
+                return .object(value)
+            })
+            props["linkedPullRequests"] = .array(task.linkedPullRequests.map {
+                var value = pullRequestValue($0.pullRequest).object ?? [:]
+                value["repositoryPath"] = .string($0.repositoryPath)
                 value["branch"] = .string($0.branch)
                 return .object(value)
             })

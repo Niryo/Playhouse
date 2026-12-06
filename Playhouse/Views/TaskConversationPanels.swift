@@ -308,8 +308,10 @@ extension TaskConversationView {
 
     package var conversationHeader: some PHView {
         let backLabel = task.isParallelChatBubble ? "Back to the bubble" : "Back to Kanban board"
-        // Each pull request is linked in its repository chip; these lost their repository.
+        // Each pull request is linked in its repository chip; these lost their repository,
+        // or were linked by URL alone with no worktree.
         let pullRequestLinks = RepositoryChipsModel.unplacedPullRequests(records: task.repositoryWorktrees, past: pastRepositoryWorktrees)
+            + PullRequestLinkModel.links(linkOnly: (task as? BoardTask)?.linkedPullRequests ?? [])
         return AtomStack(
             props: StackProps(axis: "h", spacing: 12, fill: "window", fillOpacity: 0.96),
             common: AtomCommon(fillWidth: true, paddingX: 26, paddingY: 15)

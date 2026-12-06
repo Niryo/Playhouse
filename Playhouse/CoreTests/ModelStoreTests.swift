@@ -26,12 +26,12 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String]) = (4, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String]) = (5, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
             "conversationModelIDsData", "savedPrompt", "pendingSubmittedPrompt", "hasUnsentDraft", "draftEditedAt",
-            "workspaceRootPathsData", "repositoryWorktreesData", "pastRepositoryWorktreesData", "contextFolderPathsData",
+            "workspaceRootPathsData", "repositoryWorktreesData", "pastRepositoryWorktreesData", "linkedPullRequestsData", "contextFolderPathsData",
             "draftImageDataURLsData", "pendingAnnotationsData", "sideChatsData", "conversationActivityDurationsData",
             "answeredAsyncQuestionIDsData", "viewedWorkspaceChangesData", "totalInputTokens", "totalOutputTokens",
             "totalCacheReadTokens", "totalCacheCreationTokens", "callUsageSnapshotsData", "autoCreatePullRequestOnReview",

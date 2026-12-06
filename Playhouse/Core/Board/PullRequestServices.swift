@@ -37,6 +37,20 @@ package enum GitHubPullRequestManager {
         }
     }
 
+    /// A pull request as `gh pr view <url>` reports it for a link by URL alone: also its
+    /// base branch and whether its head lives in another repository (a fork).
+    package struct LinkedPullRequestDetails: Decodable, Sendable {
+        package let number: Int
+        package let url: String
+        package let state: String
+        package let headRefName: String?
+        package let baseRefName: String?
+        package let isCrossRepository: Bool?
+
+        package var isMerged: Bool { state.uppercased() == "MERGED" }
+        package var isClosed: Bool { state.uppercased() == "CLOSED" }
+    }
+
     private struct PullRequestReviewResponse: Decodable {
         let mergedAt: String?
         let mergeable: String?
@@ -120,7 +134,7 @@ package enum GitHubPullRequestManager {
             headRecentlyCommitted: localHeadCommittedAt.map { Date().timeIntervalSince($0) < checksRegistrationGrace } ?? false
         )
         let unresolvedThreads = includeReviewThreads && response.mergedAt == nil
-            ? try unresolvedReviewThreadCount(record, number: number, executable: executable)
+            ? try unresolvedReviewThreadCount(url: record.pullRequestURL, number: number, directory: record.worktreePath, executable: executable)
             : nil
         return PullRequestReviewState(
             repositoryPath: record.repositoryPath, worktreePath: record.worktreePath, branch: record.branch,
@@ -131,6 +145,52 @@ package enum GitHubPullRequestManager {
             unresolvedReviewThreads: unresolvedThreads,
             closed: response.state == "CLOSED"
         )
+    }
+
+    /// Where `gh` runs for a pull request read by URL alone: no checkout is needed, and
+    /// none is a repository `gh` could mistake for the pull request's.
+    package static var checkoutFreeDirectory: String { FileManager.default.temporaryDirectory.path }
+
+    /// The review state of a pull request linked by URL alone, read from GitHub by URL.
+    /// With no local checkout, the local head is GitHub's, so nothing reads as unpushed.
+    package static func reviewState(linked record: LinkedPullRequestRecord, executable: String, includeReviewThreads: Bool = false) throws -> PullRequestReviewState {
+        let directory = checkoutFreeDirectory
+        let result = try run(executable, ["pr", "view", record.url, "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state"], directory: directory)
+        let response = try JSONDecoder().decode(PullRequestReviewResponse.self, from: Data(result.utf8))
+        let checks = summarizeChecks(response.statusCheckRollup ?? [], headRecentlyCommitted: false)
+        let unresolvedThreads = includeReviewThreads && response.mergedAt == nil && response.state != "CLOSED"
+            ? try unresolvedReviewThreadCount(url: record.url, number: record.number, directory: directory, executable: executable)
+            : nil
+        var state = PullRequestReviewState(
+            repositoryPath: record.repository, worktreePath: "", branch: record.headRefName ?? "",
+            url: record.url, number: record.number,
+            merged: response.mergedAt != nil, mergeable: response.mergeable ?? "UNKNOWN",
+            headRefOid: response.headRefOid, localHeadOid: response.headRefOid,
+            checks: checks.state, failingChecks: checks.failing,
+            unresolvedReviewThreads: unresolvedThreads,
+            closed: response.state == "CLOSED"
+        )
+        state.linkOnly = true
+        state.problem = record.autopilotProblem
+        return state
+    }
+
+    /// The pull request at `url`, read by URL alone for `task pr link --url`.
+    package static func viewLinked(url: String, executable: String) throws -> LinkedPullRequestDetails {
+        let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName,baseRefName,isCrossRepository"], directory: checkoutFreeDirectory)
+        return try JSONDecoder().decode(LinkedPullRequestDetails.self, from: Data(result.utf8))
+    }
+
+    package static func isMerged(linked record: LinkedPullRequestRecord, executable: String) throws -> Bool {
+        let result = try run(executable, ["pr", "view", record.url, "--json", "mergedAt"], directory: checkoutFreeDirectory)
+        return try JSONDecoder().decode(PullRequestState.self, from: Data(result.utf8)).mergedAt != nil
+    }
+
+    /// Clones the GitHub repository ("owner/name") into `destination` with `gh repo clone`,
+    /// which uses the protocol and credentials `gh` is set up with.
+    package static func clone(repository: String, into destination: String, executable: String) throws {
+        let parent = URL(fileURLWithPath: destination).deletingLastPathComponent().path
+        _ = try run(executable, ["repo", "clone", repository, destination], directory: parent)
     }
 
     /// A rerun adds a rollup entry beside the old one; GitHub's badge counts only the
@@ -171,8 +231,8 @@ package enum GitHubPullRequestManager {
 
     /// Unresolved review threads are the PR comments that can be replied to and
     /// resolved; GitHub exposes them only through GraphQL.
-    private static func unresolvedReviewThreadCount(_ record: RepositoryWorktreeRecord, number: Int, executable: String) throws -> Int {
-        guard let url = record.pullRequestURL.flatMap(URL.init(string:)) else {
+    private static func unresolvedReviewThreadCount(url pullRequestURL: String?, number: Int, directory: String, executable: String) throws -> Int {
+        guard let url = pullRequestURL.flatMap(URL.init(string:)) else {
             throw BridgeCommandError(code: "operation_failed", message: "Pull request #\(number) has no URL to read its review threads from.")
         }
         let components = url.pathComponents.filter { $0 != "/" }
@@ -183,7 +243,7 @@ package enum GitHubPullRequestManager {
         let result = try run(executable, [
             "api", "graphql", "-f", "query=\(query)",
             "-f", "owner=\(components[0])", "-f", "name=\(components[1])", "-F", "number=\(number)"
-        ], directory: record.worktreePath)
+        ], directory: directory)
         let response = try JSONDecoder().decode(ReviewThreadsResponse.self, from: Data(result.utf8))
         guard let threads = response.data?.repository?.pullRequest?.reviewThreads.nodes else {
             throw BridgeCommandError(code: "operation_failed", message: "GitHub didn't return the review threads of pull request #\(number).")
@@ -357,6 +417,12 @@ package struct PullRequestReviewState: Codable, Sendable {
     /// worktree the task retired (renew); such entries are read from the task's
     /// records, not probed, and nothing acts on them.
     package var past: Bool? = nil
+    /// Set for a pull request linked by URL alone, which no worktree of the task has
+    /// checked out: `repositoryPath` is then its GitHub repository ("owner/name"),
+    /// `worktreePath` is empty and `branch` is its head branch.
+    package var linkOnly: Bool? = nil
+    /// Why autopilot couldn't check a link-only pull request out (`linkOnly`), if it tried and failed.
+    package var problem: String? = nil
 
     package init(
         repositoryPath: String, worktreePath: String, branch: String, url: String?, number: Int, merged: Bool, mergeable: String, headRefOid: String?, localHeadOid: String?,
@@ -483,6 +549,34 @@ package struct PlayhousePullRequestService {
         await recordStarted("view", executable: executable)
         return try await PlayhouseBackgroundOperation.run {
             try GitHubPullRequestManager.view(url: url, record: record, executable: executable)
+        }
+    }
+
+    package func viewLinked(url: String, executable: String) async throws -> GitHubPullRequestManager.LinkedPullRequestDetails {
+        await recordStarted("viewLinked", executable: executable)
+        return try await PlayhouseBackgroundOperation.run {
+            try GitHubPullRequestManager.viewLinked(url: url, executable: executable)
+        }
+    }
+
+    package func reviewState(linked record: LinkedPullRequestRecord, executable: String, includeReviewThreads: Bool = false) async throws -> PullRequestReviewState {
+        await recordStarted("reviewStateLinked", executable: executable)
+        return try await PlayhouseBackgroundOperation.run {
+            try GitHubPullRequestManager.reviewState(linked: record, executable: executable, includeReviewThreads: includeReviewThreads)
+        }
+    }
+
+    package func isMerged(linked record: LinkedPullRequestRecord, executable: String) async throws -> Bool {
+        await recordStarted("isMergedLinked", executable: executable)
+        return try await PlayhouseBackgroundOperation.run {
+            try GitHubPullRequestManager.isMerged(linked: record, executable: executable)
+        }
+    }
+
+    package func clone(repository: String, into destination: String, executable: String) async throws {
+        await recordStarted("clone", executable: executable)
+        try await PlayhouseBackgroundOperation.run {
+            try GitHubPullRequestManager.clone(repository: repository, into: destination, executable: executable)
         }
     }
 
