@@ -1275,8 +1275,17 @@ extension PlayhouseUITests {
         if found() { return (true, true) }
         let scrollView = element("conversation-scroll-view")
         func position() -> Double? { transcriptScrollPosition() }
-        guard position() != nil else { return (found(), false) }
-        let reachedTop = scrollTranscriptToTop()
+        // Reveal before asking whether the transcript overflows: one that just opened shows its
+        // newest turn before its scroller exists, and the reveal's wheel steps reach older rows
+        // with or without one. Once every row is revealed, no scroller means all are in view.
+        var reachedTop = scrollTranscriptToTop()
+        if position() == nil {
+            if waitUntil(found, timeout: 0.5) { return (true, true) }
+            // A scroll view not laid out yet has no scroller either, and nothing in view.
+            guard position() != nil else { return (false, reachedTop && scrollView.frame.height > 0) }
+            // A scroller laid out only now means the transcript overflows after all: scan it from its top.
+            reachedTop = scrollTranscriptToTop()
+        }
         let step = -max(100, scrollView.frame.height * 0.6)
         for _ in 0..<400 {
             // Rows near the viewport are realized a moment after a scroll lands.

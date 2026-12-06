@@ -330,8 +330,10 @@ class BridgeTestCases16:
                 "conversation", "send", task_id, "--message", "Say hello.", extra_environment=environment
             )[0])
 
-        # A window follows the usage store's changes as providers push them.
-        watcher = self.start_cli("usage", "get", "--watch", extra_environment=environment, binary_output=True)
+        # A window follows the usage store's changes as providers push them. Its periodic
+        # refresh runs every 3 seconds instead of 30, as in the paired UI case.
+        watcher = self.start_cli("usage", "get", "--watch", binary_output=True,
+                                 extra_environment={**environment, "PLAYHOUSE_E2E_USAGE_REFRESH_SECONDS": "3"})
         self.addCleanup(watcher.kill)
         self.read_watcher_snapshot(watcher, lambda report: True, event_type="usage_state")
         # Usage changed by another client has no push on this connection. The open

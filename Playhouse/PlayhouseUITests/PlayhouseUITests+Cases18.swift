@@ -61,12 +61,21 @@ extension PlayhouseUITests {
         }
         /// Coarse steps until `target` is rendered, which it is well before it reaches the
         /// viewport, so a step cannot carry past it; then into view, then steps shorter than the
-        /// 160-point band below the viewport's top, so the seek cannot carry it past that band.
+        /// 160-point band below the viewport's top, toward the band from whichever side `target`
+        /// is on: rows above it still settling their heights can carry it past the band in one
+        /// step, and a seek that kept its direction would then scroll it away for good.
         func bringNearTop(_ target: XCUIElement, coarse: CGFloat) {
             scrollTranscript(by: coarse, until: { target.exists }, limit: 40, settle: 0.2)
             bringIntoTranscriptViewport(target, scrollView: scrollView)
-            let fine: CGFloat = coarse < 0 ? -100 : 100
-            scrollTranscript(by: fine, until: { isVisible(target) && topInViewport(target) < 160 && topInViewport(target) >= 0 }, limit: 20, settle: 0.2)
+            func nearTop() -> Bool { isVisible(target) && topInViewport(target) < 160 && topInViewport(target) >= 0 }
+            var aboveBand = false
+            for _ in 0..<20 {
+                guard !nearTop() else { break }
+                // A row carried far past the band stops rendering; it lies on the side it was last seen.
+                if let frame = renderedFrame(target) { aboveBand = frame.minY < scrollView.frame.minY }
+                scrollView.scroll(byDeltaX: 0, deltaY: aboveBand ? 100 : -100)
+                _ = waitUntil(nearTop, timeout: 0.2)
+            }
         }
         XCTAssertTrue(waitUntil({ scrollView.value as? String == "Showing latest 2 of 120 messages" }, timeout: 20), "Reopening should render only the latest turn.")
         // A short scroll reveals the first older messages; long upward scrolls then each land on

@@ -885,10 +885,9 @@ class BridgeTestCases13:
             self.assertEqual(grdb.returncode, 0, grdb.stderr)
             grdb_module = grdb.stdout.strip().splitlines()[-1]
             command.extend(["-I", grdb_module, "-I", str(root / "Vendor/GRDB.swift/Sources/GRDBSQLite"), "-L", grdb_module, "-lGRDB"])
-            command.extend(sorted(str(path) for path in (root / "Playhouse/Core").rglob("*.swift")))
-            command.extend([str(root / "Playhouse/Tools/BridgeTestProbes/CodexQuestionOwnership.swift"), "-o", str(probe)])
-            compiled = subprocess.run(command, capture_output=True, text=True, timeout=180)
-            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            sources = sorted((root / "Playhouse/Core").rglob("*.swift"))
+            sources.append(root / "Playhouse/Tools/BridgeTestProbes/CodexQuestionOwnership.swift")
+            self.compile_swift_cached(command, sources, probe, timeout=180)
         environment = os.environ.copy()
         environment.update({"PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory),
                             "PLAYHOUSE_E2E_WORKTREE_DIRECTORY": str(self.worktree_directory),

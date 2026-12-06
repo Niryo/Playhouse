@@ -236,6 +236,21 @@ extension PlayhouseUITests {
         (try? runCLI(["conversation", "suggestion", taskID]))?["result"] as? [String: Any]
     }
 
+    /// Pixels drawn in the accent (blue) color in the trailing quarter of a capture's interior,
+    /// clear of its border.
+    func trailingAccentPixels(_ image: NSImage) -> Int {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0 }
+        let bitmap = NSBitmapImageRep(cgImage: cg)
+        let width = bitmap.pixelsWide, height = bitmap.pixelsHigh
+        var count = 0
+        for x in (width * 7 / 10)..<(width * 95 / 100) {
+            for y in (height / 5)..<(height * 4 / 5) {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                if color.blueComponent - color.redComponent > 0.3 { count += 1 }
+            }
+        }
+        return count
+    }
     /// The chip once it shows `text`, after the turn that suggested it ended.
     func waitForPromptSuggestionChip(_ text: String, timeout: TimeInterval = 40) -> XCUIElement {
         let chip = element("prompt-suggestion-chip")
@@ -373,7 +388,10 @@ extension PlayhouseUITests {
         XCTAssertEqual(storedSetting(), true, "Suggestions are on by default.")
         let taskID = try openTaskAndSend(title: "Dismissed suggestion", provider: "claude", message: "Tell me a very short dog story.")
         let chip = waitForPromptSuggestionChip(Self.nativePromptSuggestion)
-        XCTAssertTrue(element("prompt-suggestion-send-icon").waitToExist(timeout: 5), "The chip ends in a send arrow.")
+        // The chip is one labeled button, which macOS exposes without its children, so the
+        // arrow is checked where it is drawn: the only accent-colored mark at the chip's end
+        // (its text is primary and its fill and border are faint accent tints).
+        XCTAssertTrue(waitUntil({ self.trailingAccentPixels(chip.screenshot().image) > 10 }, timeout: 5), "The chip ends in a send arrow.")
         XCTAssertFalse(element("prompt-suggestion-dismiss").exists, "The chip has no dismiss button: clicking it sends.")
         attachElementScreenshot(chip, named: "Suggestion chip with its send arrow")
         _ = try runCLI(["conversation", "suggestion", taskID, "--dismiss"])

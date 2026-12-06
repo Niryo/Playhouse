@@ -950,12 +950,14 @@ def main():
         return auth_command(sys.argv[2:])
     if argument("--output-format") == "json":
         return run_plugin_agent()
-    if "-reattach" in Path(sys.argv[0]).name and "-p" in sys.argv:
-        return run_reattach_turn()
     # Every bare helper turn replaces the system prompt; the task-title turn (with Playhouse's
     # one-line prompt) still runs as an ordinary fixture turn, so its title and history stay.
+    # A bare helper is answered here even on the reattach fixture: the suggested next prompt
+    # Playhouse asks for after a chat turn must not join the held turns that watch its markers.
     if argument("--system-prompt") not in (None, TITLE_SYSTEM_PROMPT):
         return run_minimal_prompt()
+    if "-reattach" in Path(sys.argv[0]).name and "-p" in sys.argv:
+        return run_reattach_turn()
     history_path = Path(str(sys.argv[0]) + ".history")
     instructions = argument("--append-system-prompt") or ""
     turn = {
