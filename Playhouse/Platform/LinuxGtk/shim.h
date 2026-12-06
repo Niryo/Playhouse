@@ -984,6 +984,66 @@ static inline void playhouse_gtk_set_default_button(void *button, int enabled) {
     g_object_set_data(object, "playhouse-default-controller", controller);
 }
 
+/// Every button holding the cancel role, so Escape can pick one when a window maps several.
+/// Each object file that calls `playhouse_gtk_set_cancel_button` gets its own copy of this static,
+/// so only `PHGtkButton.applyShortcut` (GTKAtomControls.swift) may call it.
+static GPtrArray *playhouse_cancel_buttons = NULL;
+
+static void playhouse_cancel_button_gone(gpointer data, GObject *gone) {
+    if (playhouse_cancel_buttons) g_ptr_array_remove(playhouse_cancel_buttons, gone);
+}
+
+static int playhouse_widget_depth(GtkWidget *widget) {
+    int depth = 0;
+    for (GtkWidget *parent = gtk_widget_get_parent(widget); parent; parent = gtk_widget_get_parent(parent)) depth++;
+    return depth;
+}
+
+static gboolean playhouse_cancel_button_escape(GtkWidget *widget, GVariant *args, gpointer data) {
+    GtkWidget *button = data;
+    if (!gtk_widget_get_mapped(button) || !gtk_widget_is_sensitive(button)) return FALSE;
+    // On Linux a page (Settings, the Plugin Catalog) shares the main window with what it embeds,
+    // so several cancel buttons can be mapped at once: the most deeply nested one, the innermost
+    // view's close, takes Escape, as the page's own window would on macOS.
+    GtkRoot *root = gtk_widget_get_root(button);
+    GtkWidget *chosen = button;
+    int chosenDepth = playhouse_widget_depth(button);
+    for (guint index = 0; playhouse_cancel_buttons && index < playhouse_cancel_buttons->len; index++) {
+        GtkWidget *other = g_ptr_array_index(playhouse_cancel_buttons, index);
+        if (other == button || gtk_widget_get_root(other) != root) continue;
+        if (!gtk_widget_get_mapped(other) || !gtk_widget_is_sensitive(other)) continue;
+        int depth = playhouse_widget_depth(other);
+        if (depth > chosenDepth) { chosen = other; chosenDepth = depth; }
+    }
+    return gtk_widget_activate(chosen);
+}
+
+/// Makes `button` its window's cancel button, as SwiftUI's `.cancelAction`: Escape activates it
+/// from anywhere in its window. It runs after the focused control, so a control or popover that
+/// takes Escape itself keeps it. 0 removes the role.
+static inline void playhouse_gtk_set_cancel_button(void *button, int enabled) {
+    GObject *object = G_OBJECT(button);
+    GtkEventController *existing = g_object_get_data(object, "playhouse-cancel-controller");
+    if ((existing != NULL) == (enabled != 0)) return;
+    if (!playhouse_cancel_buttons) playhouse_cancel_buttons = g_ptr_array_new();
+    if (existing) {
+        gtk_widget_remove_controller(GTK_WIDGET(button), existing);
+        g_object_set_data(object, "playhouse-cancel-controller", NULL);
+        g_ptr_array_remove(playhouse_cancel_buttons, button);
+        g_object_weak_unref(object, playhouse_cancel_button_gone, NULL);
+        return;
+    }
+    g_ptr_array_add(playhouse_cancel_buttons, button);
+    g_object_weak_ref(object, playhouse_cancel_button_gone, NULL);
+    GtkShortcut *shortcut = gtk_shortcut_new(gtk_keyval_trigger_new(GDK_KEY_Escape, 0),
+                                             gtk_callback_action_new(playhouse_cancel_button_escape, button, NULL));
+    GtkEventController *controller = gtk_shortcut_controller_new();
+    gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
+    gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
+    gtk_widget_add_controller(GTK_WIDGET(button), controller);
+    g_object_set_data(object, "playhouse-cancel-controller", controller);
+}
+
 /// SwiftUI's onAppear for a row of a lazy stack: `appeared` runs each time `widget` comes into
 /// its scroll view's visible area (or, outside a scroll view, each time it is mapped), rather
 /// than when it is created. `release` frees `context` when the widget goes away.

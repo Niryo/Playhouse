@@ -479,7 +479,16 @@
     "test_prompt_suggestion_disabled_dismiss_and_failures",
     "test_epic_colors_are_distinct_and_recycled",
     "test_epic_delete_keeps_or_deletes_its_tasks",
-    "test_epic_groups_backlog_tasks_and_reports_progress"
+    "test_epic_groups_backlog_tasks_and_reports_progress",
+    "test_opencode_turn_runs_tools_and_resumes_session",
+    "test_opencode_tasks_share_one_server_with_native_discovery",
+    "test_opencode_catalog_marks_what_opencode_cannot_use",
+    "test_opencode_answers_questions_and_side_chat_stays_read_only",
+    "test_opencode_steer_and_stop_running_turn",
+    "test_opencode_missing_session_and_unavailable_provider",
+    "test_opencode_turn_survives_daemon_restart",
+    "test_opencode_token_map_reads_session_messages",
+    "test_plugin_agent_run_opencode_json_schema"
   ],
   "installed": [
     "test_update_rejects_tampered_release"
