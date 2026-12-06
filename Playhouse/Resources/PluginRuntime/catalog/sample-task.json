@@ -15,7 +15,8 @@
     "cpu": { "fraction": 0.35, "label": "CPU 35%" },
     "hasPluginRow": false,
     "canMoveToDone": true,
-    "canMoveToReview": false
+    "canMoveToReview": false,
+    "canMoveToEpic": false
   },
   "blockedStatusMessage": "Blocked: 2 checks failing"
 }
