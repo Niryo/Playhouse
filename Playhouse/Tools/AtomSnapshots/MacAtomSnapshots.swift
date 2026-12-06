@@ -17,6 +17,7 @@ enum MacAtomSnapshots {
         let resources = URL(fileURLWithPath: arguments[1], isDirectory: true)
         let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
         let fixtures = try AtomSnapshotInputs.load(path: arguments[0]).fixtures
+        NativeViews.factory = SnapshotNativeViews()
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for fixture in fixtures {
             try capture(fixture, resources: resources, output: output)
@@ -33,7 +34,7 @@ enum MacAtomSnapshots {
         if fixture.atom == "Divider" {
             atom = AnyView(AtomDivider(common: fixture.common ?? AtomCommon()))
         } else if let page = fixture.page {
-            atom = try catalogContent(page, nodeIDs: fixture.nodeIDs, resources: resources)
+            atom = try catalogContent(page, fixture: fixture, resources: resources)
         } else {
             throw AtomSnapshotError(message: "Unsupported atom in fixture \(fixture.id).")
         }
@@ -77,6 +78,8 @@ enum MacAtomSnapshots {
         window.appearance = NSAppearance(named: fixture.theme == "dark" ? .darkAqua : .aqua)
         window.orderBack(nil)
         defer { window.close() }
+        // Let work the atoms start on appearing finish first: an Image's picture loads asynchronously.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         hosting.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         guard let bitmap = NSBitmapImageRep(
@@ -91,12 +94,29 @@ enum MacAtomSnapshots {
     }
 
     @MainActor
-    private static func catalogContent(_ pageName: String, nodeIDs: [String]?, resources: URL) throws -> AnyView {
-        let (runtime, nodes) = try AtomSnapshotInputs.catalogNodes(pageName: pageName, nodeIDs: nodeIDs, resources: resources)
+    private static func catalogContent(_ pageName: String, fixture: AtomSnapshotInputs.Fixture, resources: URL) throws -> AnyView {
+        let (runtime, nodes) = try AtomSnapshotInputs.catalogNodes(fixture, pageName: pageName, resources: resources)
         return AnyView(VStack(alignment: .leading, spacing: 10) {
             ForEach(nodes) { node in
                 PluginNodeView(node: node, events: runtime)
             }
         })
     }
+}
+
+/// The app's AppKit text views, so an Editor, Markdown prose or a StepSlider draws as in the app.
+/// The terminal, diff and Settings section are not atoms and draw nothing here.
+@MainActor
+private struct SnapshotNativeViews: MacTextNativeViews {
+    func makeTerminalSession() -> any NativeTerminalSession { NoTerminalSession() }
+    func terminalPanel(_ panel: PHNativeTerminalPanel) -> AnyView { AnyView(EmptyView()) }
+    func diffEditor(_ editor: PHNativeDiffEditor) -> AnyView { AnyView(EmptyView()) }
+    func resetDiffEditor() {}
+    func settingsSection() -> AnyView { AnyView(EmptyView()) }
+}
+
+@MainActor
+private final class NoTerminalSession: NativeTerminalSession {
+    func startIfNeeded(taskID: UUID, workspaceManager: WorkspaceManager) {}
+    func terminate() {}
 }

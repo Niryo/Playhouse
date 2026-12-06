@@ -49,14 +49,14 @@ PlayhouseUI pins `https://github.com/Niryo/swift-cross-ui` (branch `playhouse-po
 
 ## Product code you are likely to touch
 
-- `Playhouse/UI/Linux/*` (the GTK shims for SwiftUI members), `Playhouse/Atoms/Linux/*`, `Playhouse/LinuxApp/*`, `Playhouse/Platform/LinuxGtk/shim.h` and `scripts/linux/*`.
+- `Playhouse/UI/Linux/*` (the GTK shims for SwiftUI members), `Playhouse/Atoms/Linux/*`, `Playhouse/LinuxApp/*`, `Playhouse/LinuxNativeViews/*` (the GTK text views, terminal and diff behind `NativeViews.factory`), `Playhouse/Platform/LinuxGtk/shim.h` and `scripts/linux/*`.
 - The macOS app also compiles the shared code (`Views`, `Atoms`, `Core`), so prefer a fix in the Linux shim. If you change shared code, keep macOS behavior identical. Run `scripts/check-module-boundaries.py` and `scripts/check-atom-composites.py`, and run the affected macOS cases.
 
 ## Known pitfalls
 
 - A SwiftCrossUI composite's `body` is flattened into its node's children. A `.inspect(.onCreate)` returned straight from `body` never runs; use `inspectedNode(content) { widget in ... }` (see `GTKDragDrop.swift`).
 - `shim.h` is static inline. The dev scripts touch the Swift files that import it when it changes.
-- `Platform/LinuxVte/shim.h` (the terminal's VTE helpers) is static inline too, but the dev scripts don't track it: after changing it, touch `LinuxApp/LinuxTerminalPanel.swift`.
+- `Platform/LinuxVte/shim.h` (the terminal's VTE helpers) is static inline too, but the dev scripts don't track it: after changing it, touch `LinuxNativeViews/LinuxTerminalPanel.swift`.
 - A view's own state change inside a sheet re-lays out the sheet from its root (the fork's `relayOutSheet`). Before that fix such a change never showed, because the sheet is laid out at an unspecified proposal; a sheet whose controls seem to do nothing is worth checking against this first.
 - An `onGeometryChange` only reports a finite size: a layout probe can offer an unbounded one, and a width fed back into a frame then grew past what GTK can take (a crash in `setSizeRequest`).
 - SwiftCrossUI's focus state doesn't learn that a GTK entry lost the keyboard, so nothing can commit an edit when focus leaves a field. A number field (`AtomTextField(value:format:)`) commits on Return, and the Settings compaction fields commit on Return or on a focus change made through their own focus state.

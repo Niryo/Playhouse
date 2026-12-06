@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,41 @@ class AtomSnapshotComparisonTests(unittest.TestCase):
         self.manifest.write_text(json.dumps({"fixtures": [preview, gated]}), encoding="utf-8")
         valid = subprocess.run(command, capture_output=True, text=True, timeout=10, check=True)
         self.assertEqual(valid.stdout.splitlines(), [gated["id"]])
+
+    def test_report_lists_every_fixture_sorted_by_difference(self):
+        self.write_shape(self.candidate, offset=1)
+        (self.reference / "same.png").write_bytes((self.reference / "divider.light.1x.png").read_bytes())
+        (self.candidate / "same.png").write_bytes((self.reference / "divider.light.1x.png").read_bytes())
+        (self.reference / "missing.png").write_bytes((self.reference / "divider.light.1x.png").read_bytes())
+        fixtures = [{"id": name, "comparison": "advisory", "reason": "Calibration", "platforms": ["macos", "linux"]}
+                    for name in ("same", "divider.light.1x", "missing")]
+        self.manifest.write_text(json.dumps({"fixtures": fixtures}), encoding="utf-8")
+        subprocess.run([
+            sys.executable, str(Path(__file__).with_name("compare.py")), "--manifest", str(self.manifest),
+            "--reference", str(self.reference), "--candidate", str(self.candidate), "--output", str(self.output),
+        ], capture_output=True, text=True, timeout=10)
+        markdown = (self.output / "report.md").read_text(encoding="utf-8")
+        ranked = re.findall(r"^\| \d+ \| `([^`]+)`", markdown, re.MULTILINE)
+        self.assertEqual(ranked, ["missing", "divider.light.1x", "same"])
+        self.assertIn("3 fixtures: 1 failed, 1 advisory, 1 passed.", markdown)
+        page = (self.output / "report.html").read_text(encoding="utf-8")
+        self.assertLess(page.index("<code>missing</code>"), page.index("<code>divider.light.1x</code>"))
+        self.assertIn('src="divider.light.1x/diff.png"', page)
+
+
+class CatalogManifestTests(unittest.TestCase):
+    def test_every_registry_atom_has_light_and_dark_fixtures(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "Playhouse/Core/Plugins/Runtime/AtomProps.swift").read_text(encoding="utf-8")
+        registry = source[source.index("package enum AtomType"):]
+        atoms = set(re.findall(r'case \w+ = "(\w+)"', registry[:registry.index("}")]))
+        self.assertGreaterEqual(len(atoms), 30)
+        manifest = json.loads((Path(__file__).with_name("catalog-fixtures.json")).read_text(encoding="utf-8"))
+        themes = {}
+        for fixture in manifest["fixtures"]:
+            themes.setdefault(fixture.get("page") or fixture.get("atom"), set()).add(fixture["theme"])
+            self.assertTrue((Path(__file__).with_name("macos") / f"{fixture['id']}.png").is_file(), fixture["id"])
+        self.assertEqual({atom for atom in atoms if themes.get(atom) != {"light", "dark"}}, set())
 
 
 if __name__ == "__main__":

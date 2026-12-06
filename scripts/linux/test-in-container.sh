@@ -24,9 +24,12 @@ if [[ "$mode" == atoms ]]; then
   manifest=/src/scripts/atom-snapshots/catalog-fixtures.json
   mkdir -p /atom-results/linux
   fixtures="$(python3 /src/scripts/atom-snapshots/compare.py --manifest "$manifest" --list-linux)"
+  # A fixture that fails to capture has no PNG, so the comparison reports it
+  # as failed; the rest are still captured and compared.
   while IFS= read -r fixture; do
-    xvfb-run -a dbus-run-session -- env GSK_RENDERER=cairo \
-      timeout 15s "$snapshot" "$manifest" "$fixture" /work/Playhouse/Resources/PluginRuntime "/atom-results/linux/$fixture.png"
+    xvfb-run -a dbus-run-session -- env GSK_RENDERER=cairo TZ=UTC \
+      timeout 15s "$snapshot" "$manifest" "$fixture" /work/Playhouse/Resources/PluginRuntime "/atom-results/linux/$fixture.png" ||
+      printf 'Could not capture %s on Linux.\n' "$fixture" >&2
   done <<< "$fixtures"
   exec python3 /src/scripts/atom-snapshots/compare.py \
     --manifest "$manifest" --reference /src/scripts/atom-snapshots/macos \

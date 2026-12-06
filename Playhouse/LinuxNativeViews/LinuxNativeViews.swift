@@ -11,30 +11,32 @@ import PlayhouseUI
 /// skill/rule editors, and selectable GtkLabels drawing rich text as Pango markup for the
 /// transcript and code blocks. The macOS app installs `MacNativeViews` instead.
 @MainActor
-struct LinuxNativeViews: NativeViewFactory {
-    func chatEditor(_ editor: PHNativeChatEditor) -> PHAnyView { PHAnyView(LinuxChatEditorHost(editor: editor)) }
+package struct LinuxNativeViews: NativeViewFactory {
+    package init() {}
 
-    func effortSlider(_ slider: PHNativeEffortSlider) -> PHAnyView {
+    package func chatEditor(_ editor: PHNativeChatEditor) -> PHAnyView { PHAnyView(LinuxChatEditorHost(editor: editor)) }
+
+    package func effortSlider(_ slider: PHNativeEffortSlider) -> PHAnyView {
         PHAnyView(PHGtkStepSlider(count: slider.choices.count, index: slider.choices.firstIndex(of: slider.selection) ?? 0,
                                   common: AtomCommon(), onChange: { index in
             if slider.choices.indices.contains(index) { slider.selection = slider.choices[index] }
         }))
     }
 
-    func selectableText(_ text: PHNativeSelectableText) -> PHAnyView { PHAnyView(LinuxRichLabel(text: text)) }
+    package func selectableText(_ text: PHNativeSelectableText) -> PHAnyView { PHAnyView(LinuxRichLabel(text: text)) }
 
-    func codeBlockText(_ text: PHNativeCodeBlockText) -> PHAnyView {
+    package func codeBlockText(_ text: PHNativeCodeBlockText) -> PHAnyView {
         PHAnyView(LinuxRichLabel(text: PHNativeSelectableText(
             text: text.attributedText.string, highlightedRanges: [], onSelection: { _, _, _ in },
             formattedText: text.attributedText, font: .monospacedSystemFont(ofSize: 12)
         )))
     }
 
-    func textEditor(_ editor: PHNativeTextEditor) -> PHAnyView { PHAnyView(LinuxPlainTextEditor(editor: editor)) }
+    package func textEditor(_ editor: PHNativeTextEditor) -> PHAnyView { PHAnyView(LinuxPlainTextEditor(editor: editor)) }
 
-    func makeTerminalSession() -> any NativeTerminalSession { LinuxTerminalSession() }
+    package func makeTerminalSession() -> any NativeTerminalSession { LinuxTerminalSession() }
 
-    func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView {
+    package func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView {
         guard let session = panel.session as? LinuxTerminalSession else { return PHAnyView(PHEmptyView()) }
         let workspaceManager = panel.workspaceManager
         return PHAnyView(LinuxTaskTerminalPanel(
@@ -45,11 +47,11 @@ struct LinuxNativeViews: NativeViewFactory {
         ))
     }
 
-    func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(LinuxDiffText(editor: editor)) }
+    package func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(LinuxDiffText(editor: editor)) }
 
-    func resetDiffEditor() {}
+    package func resetDiffEditor() {}
 
-    func settingsSection() -> PHAnyView { PHAnyView(PHEmptyView()) }
+    package func settingsSection() -> PHAnyView { PHAnyView(PHEmptyView()) }
 }
 
 // MARK: - Text conversion
