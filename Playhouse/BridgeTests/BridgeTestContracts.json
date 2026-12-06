@@ -1326,5 +1326,17 @@
   {
     "id": "test_task_dependencies_reject_cycles_and_can_be_removed",
     "expectation": "A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the window's header drops the removed link, and a task with no dependencies shows no Depends on:. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts."
+  },
+  {
+    "id": "test_task_done_and_delete_remove_worktrees_in_background",
+    "expectation": "Moving a reviewed task whose worktree holds a large ignored node_modules folder to Done answers without waiting for its files: before the move returns, the worktree folder is renamed aside into the worktree root's pending-deletion folder and pruned from Git, so its path is gone, `git worktree list` no longer lists it and its branch can be checked out again, while reading the task, its conversation history and its pull request status answer at once. Its files are deleted in the background, which is recorded with its duration, and the renamed folder is gone once that finishes. Deleting a task removes its worktree the same way. A background deletion that fails is recorded with its error and duration and neither fails nor undoes the move; its renamed folder stays in the pending-deletion folder, and a later daemon deletes it in the background, recording a recovery sweep. In the window the task shows in Done as soon as it is dropped there."
+  },
+  {
+    "id": "test_task_done_removes_orphaned_worktree",
+    "expectation": "A task whose worktree Git no longer knows (its admin entry under the repository's .git/worktrees is gone, as a removal Git half finished leaves it, so every Git command in the folder fails) still moves to Done without confirmation: the move records the worktree as orphaned instead of failing on git status, renames it aside and deletes it in the background, so its folder is gone afterwards and Git doesn't list it. Deleting a task whose worktree is orphaned the same way succeeds and removes the folder. In the window, dropping the orphaned task on Done moves it to Done with no error alert."
+  },
+  {
+    "id": "test_task_pr_status_survives_missing_worktree",
+    "expectation": "A task in Review whose linked pull request's worktree Git lost track of, and later whose worktree folder was deleted by hand, still reads its pull request: `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link while the folder is missing and no pull request alert appears; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again."
   }
 ]

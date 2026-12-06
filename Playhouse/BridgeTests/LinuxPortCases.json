@@ -319,7 +319,10 @@
     "test_waiting_response_task_moves_to_review_manually",
     "test_codex_async_question_skipped_after_later_message",
     "test_task_pr_link_by_url_without_worktree",
-    "test_task_pr_autopilot_checks_out_link_only_pull_request"
+    "test_task_pr_autopilot_checks_out_link_only_pull_request",
+    "test_task_done_and_delete_remove_worktrees_in_background",
+    "test_task_done_removes_orphaned_worktree",
+    "test_task_pr_status_survives_missing_worktree"
   ],
   "ui": [
     "test_agents_info_shows_provider_usage_and_accounts",
@@ -515,7 +518,10 @@
     "test_plugin_service_events_targeting_and_state",
     "test_plugin_agent_run_codex",
     "test_task_pr_link_by_url_without_worktree",
-    "test_task_pr_autopilot_checks_out_link_only_pull_request"
+    "test_task_pr_autopilot_checks_out_link_only_pull_request",
+    "test_task_done_and_delete_remove_worktrees_in_background",
+    "test_task_done_removes_orphaned_worktree",
+    "test_task_pr_status_survives_missing_worktree"
   ],
   "installed": [
     "test_update_rejects_tampered_release",

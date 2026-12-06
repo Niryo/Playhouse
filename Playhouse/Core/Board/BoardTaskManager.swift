@@ -417,7 +417,8 @@ package final class BoardTaskManager {
                 guard !worktree.isPending else { continue }
                 fields["worktreePath"] = worktree.worktreePath
                 PlayhouseDiagnostics.record("task.delete.worktree_removal_started", fields: fields)
-                try await worktreeService.removeAfterConfirmation(worktree)
+                // Renamed aside and unregistered now; its files are deleted in the background.
+                try await worktreeService.detachForDeletion(worktree, root: worktreeRoot)
                 PlayhouseDiagnostics.record("task.delete.worktree_removal_succeeded", fields: fields)
             }
             phase = "store-save"
@@ -579,7 +580,7 @@ package final class BoardTaskManager {
         let task = try requireTask(id)
         var dirtyWorktree = false
         for record in task.repositoryWorktrees where !record.isPending {
-            if try await worktreeService.hasChanges(record) {
+            if try await worktreeService.hasChangesBeforeRemoval(record, root: worktreeRoot) {
                 dirtyWorktree = true
                 break
             }

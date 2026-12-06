@@ -13,6 +13,7 @@ extension LinuxUIFixture {
         casesTaskTitle,
         casesTranscript,
         casesWatchedTurn,
+        casesWorktreeRemoval,
         cases01,
         cases02,
         cases03,

@@ -1,150 +1,209 @@
-"""Task sequencing: tasks that wait for other tasks and start by themselves once those are Done."""
 from test_bridge_support import *
 from test_bridge_support import __file__
 
-
 class BridgeTestCases36:
-    def dependencies(self, task_id):
-        return self.assert_success(self.call_cli("task", "dependency", "list", task_id)[0])
+    def create_ignored_dependencies_repository(self, name):
+        """A repository whose `node_modules` is ignored, as a JavaScript project's is."""
+        repository = self.data_directory / name
+        repository.mkdir()
+        self.run_git(repository, "init", "--initial-branch=main")
+        self.run_git(repository, "config", "user.name", "Playhouse Test")
+        self.run_git(repository, "config", "user.email", "playhouse-test@example.invalid")
+        (repository / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+        (repository / "README.md").write_text("background removal fixture\n", encoding="utf-8")
+        self.run_git(repository, "add", ".gitignore", "README.md")
+        self.run_git(repository, "commit", "-m", "Baseline")
+        return repository
 
-    def dependency_ids(self, task_id):
-        return self.assert_success(self.call_cli("task", "get", task_id)[0])["dependencyIDs"]
+    def fill_dependencies(self, worktree, count=2000):
+        """A large ignored folder like the `node_modules` an agent installs."""
+        for index in range(count):
+            package = worktree / "node_modules" / f"package-{index // 100}"
+            package.mkdir(parents=True, exist_ok=True)
+            (package / f"file-{index}.js").write_text("module.exports = 1;\n", encoding="utf-8")
 
-    # Auto-start sends through the shared ConversationManager.send, the same path a one-time
-    # schedule uses, so one representative provider (Claude) covers it.
-    # case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, the task header shows Depends on: beside the task's status with a link per dependency in its status's color, and a link opens that task. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency.
-    def test_task_dependencies_start_the_task_once_all_are_done(self):
-        environment = self.install_claude_fixture("claude-fixture-dependencies")
-        executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
-        first = self.create_task("First step", provider="claude")["id"]
-        second = self.create_task("Second step", provider="claude")["id"]
-        waiting = self.create_task("Waiting step", provider="claude")["id"]
-        self.assertEqual(self.dependency_ids(waiting), [], "A task starts with no dependencies.")
+    def pending_deletions(self):
+        directory = self.worktree_directory / ".pending-deletion"
+        return sorted(directory.iterdir()) if directory.is_dir() else []
 
-        added = self.assert_success(self.call_cli(
-            "task", "dependency", "add", waiting, "--on", first, "--on", second, extra_environment=environment
+    def listed_worktrees(self, repository):
+        return [
+            line[len("worktree "):] for line in self.run_git(repository, "worktree", "list", "--porcelain").splitlines()
+            if line.startswith("worktree ")
+        ]
+
+    def assert_branch_free(self, repository, branch):
+        """A branch git still thinks is checked out can't be checked out again."""
+        checkout = self.data_directory / f"branch-check-{uuid.uuid4().hex[:8]}"
+        self.run_git(repository, "worktree", "add", str(checkout), branch)
+        self.run_git(repository, "worktree", "remove", str(checkout))
+
+    def install_removal_gh_fixture(self):
+        gh_directory = self.data_directory / "removal-gh"
+        gh_directory.mkdir()
+        gh = gh_directory / "gh"
+        copy_file(Path(__file__).resolve().parent / "fixtures" / "gh-fixture.sh", gh)
+        gh.chmod(0o755)
+        gh_state = gh_directory / "state"
+        gh_state.write_text("", encoding="utf-8")
+        return gh_state, {
+            "PATH": f"{gh_directory}:{os.environ.get('PATH', '')}",
+            "PLAYHOUSE_E2E_GH_STATE_PATH": str(gh_state),
+            "PLAYHOUSE_E2E_GH_CALL_LOG": str(gh_directory / "calls"),
+            "PLAYHOUSE_E2E_GH_CREATE_LOG": str(gh_directory / "create-calls"),
+            "PLAYHOUSE_E2E_GH_DETECT_LOG": str(gh_directory / "detect-calls"),
+        }
+
+    def removal_events(self, event, path):
+        return [item for item in self.diagnostic_events() if item.get("event") == event and item.get("pendingDeletionPath") == str(path)]
+
+    # case-contract: test_task_done_and_delete_remove_worktrees_in_background | Moving a reviewed task whose worktree holds a large ignored node_modules folder to Done answers without waiting for its files: before the move returns, the worktree folder is renamed aside into the worktree root's pending-deletion folder and pruned from Git, so its path is gone, `git worktree list` no longer lists it and its branch can be checked out again, while reading the task, its conversation history and its pull request status answer at once. Its files are deleted in the background, which is recorded with its duration, and the renamed folder is gone once that finishes. Deleting a task removes its worktree the same way. A background deletion that fails is recorded with its error and duration and neither fails nor undoes the move; its renamed folder stays in the pending-deletion folder, and a later daemon deletes it in the background, recording a recovery sweep. In the window the task shows in Done as soon as it is dropped there.
+    def test_task_done_and_delete_remove_worktrees_in_background(self):
+        repository = self.create_ignored_dependencies_repository("background-removal-repository")
+        task = self.create_repo_task("Background Done removal", [str(repository)], materialize=True)
+        record = task["repositoryWorktrees"][0]
+        worktree = Path(record["worktreePath"])
+        self.fill_dependencies(worktree)
+        self.assertEqual(self.run_git(worktree, "status", "--porcelain").strip(), "", "The dependencies are ignored, so Done needs no confirmation.")
+        held = {"PLAYHOUSE_E2E_WORKTREE_DELETE_DELAY_SECONDS": "8"}
+
+        started = time.monotonic()
+        done = self.assert_success(self.call_cli("task", "move", task["id"], "Done", extra_environment=held)[0])
+        self.assertLess(time.monotonic() - started, 5, "Done must not wait for the worktree's files to be deleted.")
+        self.assertEqual(done["status"], "Done")
+        self.assertFalse(worktree.exists(), "The worktree folder is renamed aside before the move answers.")
+        pending = self.pending_deletions()
+        self.assertEqual(len(pending), 1, "The renamed worktree waits in the pending-deletion folder.")
+        self.assertTrue((pending[0] / "node_modules").is_dir(), "Its files are still being deleted after the move answered.")
+        self.assertNotIn(str(worktree), self.listed_worktrees(repository), "Git no longer lists the removed worktree.")
+        self.assert_branch_free(repository, record["branch"])
+        self.assertTrue(self.branch_exists(repository, record["branch"]), "Done keeps the task branch.")
+        # Nothing about the task waits for the deletion.
+        _, gh_environment = self.install_removal_gh_fixture()
+        started = time.monotonic()
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["status"], "Done")
+        self.assert_success(self.call_cli("conversation", "history", task["id"])[0])
+        self.assert_success(self.call_cli("task", "pr", "status", task["id"], extra_environment=gh_environment)[0])
+        self.assertLess(time.monotonic() - started, 6, "Reading the task, its history and its pull requests must not wait for the deletion.")
+        self.assertTrue(pending[0].exists(), "The deletion is still held back while the task is read.")
+        self.wait_for(lambda: not pending[0].exists(), "The background deletion removes the renamed worktree.", timeout=40)
+        succeeded = self.wait_for(lambda: self.removal_events("worktree.removal.delete_succeeded", pending[0]),
+                                  "The finished deletion is recorded.")
+        self.assertIn("durationMilliseconds", succeeded[0])
+        self.assertEqual(succeeded[0]["reason"], "removal")
+        events = [item.get("event") for item in self.diagnostic_events() if item.get("worktreePath") == str(worktree)]
+        for expected in ["worktree.removal.watchman", "worktree.removal.renamed", "worktree.removal.unregistered"]:
+            self.assertIn(expected, events, f"Each removal step is recorded: {expected}")
+        unregistered = next(item for item in self.diagnostic_events()
+                            if item.get("event") == "worktree.removal.unregistered" and item.get("worktreePath") == str(worktree))
+        self.assertEqual(unregistered["method"], "admin-entry", "Only the removed worktree's own Git entry is dropped.")
+
+        # Deleting a task removes its worktree the same way.
+        deleted = self.create_repo_task("Background delete removal", [str(repository)], materialize=True)
+        deleted_worktree = Path(deleted["repositoryWorktrees"][0]["worktreePath"])
+        self.fill_dependencies(deleted_worktree, count=300)
+        started = time.monotonic()
+        self.assertTrue(self.assert_success(self.call_cli("task", "delete", deleted["id"], extra_environment=held)[0])["deleted"])
+        self.assertLess(time.monotonic() - started, 5, "Deleting a task must not wait for its worktree's files.")
+        self.assertFalse(deleted_worktree.exists())
+        self.assertNotIn(str(deleted_worktree), self.listed_worktrees(repository))
+        self.assert_branch_free(repository, deleted["repositoryWorktrees"][0]["branch"])
+        pending = self.pending_deletions()
+        self.assertEqual(len(pending), 1)
+        self.wait_for(lambda: not pending[0].exists(), "The deleted task's worktree is deleted in the background.", timeout=40)
+
+        # A background deletion that fails is recorded and fails nothing; the folder stays until
+        # a later daemon's sweep deletes it.
+        restart = {
+            "PLAYHOUSE_BRIDGE_SERVICE_NAME": f"{arguments.service_name}.removal-{uuid.uuid4().hex[:8]}",
+            "PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(self.data_directory / "codex-fixture"),
+        }
+        failing = self.create_repo_task("Failed removal", [str(repository)], materialize=True)
+        failing_worktree = Path(failing["repositoryWorktrees"][0]["worktreePath"])
+        self.fill_dependencies(failing_worktree, count=300)
+        moved = self.assert_success(self.call_cli(
+            "task", "move", failing["id"], "Done", extra_environment={**restart, "PLAYHOUSE_E2E_WORKTREE_DELETE_DELAY_SECONDS": "4"}
         )[0])
-        self.assertEqual([task["id"] for task in added["dependencies"]], [first, second])
-        self.assertEqual([task["status"] for task in added["dependencies"]], ["Backlog", "Backlog"])
-        self.assertTrue(added["waiting"])
-        self.assertEqual(added["startedTaskIDs"], [])
-        self.assert_success(self.call_cli("task", "dependency", "add", waiting, "--on", first, extra_environment=environment)[0])
-        self.assertEqual(self.dependency_ids(waiting), [first, second], "Adding a dependency the task has is skipped; the order stays.")
-        listed = {task["id"]: task for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
-        self.assertEqual(listed[waiting]["dependencyIDs"], [first, second], "task list carries the dependencies too.")
-        self.assertEqual(listed[first]["dependencyIDs"], [])
-        self.assertEqual([task["id"] for task in self.dependencies(first)["dependents"]], [waiting], "A task lists the tasks that wait for it.")
-        self.assertIsNone(self.assert_success(self.call_cli("task", "get", waiting)[0]).get("dependenciesMetAt"))
+        self.assertEqual(moved["status"], "Done")
+        leftover = self.pending_deletions()
+        self.assertEqual(len(leftover), 1)
+        # A folder that can't leave the pending-deletion folder can't be deleted.
+        pending_directory = self.worktree_directory / ".pending-deletion"
+        pending_directory.chmod(0o555)
+        try:
+            failed = self.wait_for(lambda: self.removal_events("worktree.removal.delete_failed", leftover[0]),
+                                   "The failed deletion is recorded.", timeout=40)
+            self.assertIn("durationMilliseconds", failed[0])
+            self.assertIn("errorDescription", failed[0])
+        finally:
+            pending_directory.chmod(0o755)
+        self.assertTrue(leftover[0].exists(), "A failed deletion leaves the renamed folder for the sweep.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", failing["id"])[0])["status"], "Done",
+                         "A failed background deletion doesn't undo the move.")
+        self.kill_daemon(restart)
+        self.assert_success(self.call_cli("status", extra_environment=restart)[0])
+        self.wait_for(lambda: not leftover[0].exists(), "The next daemon's sweep deletes the leftover folder.", timeout=40)
+        self.wait_for(lambda: any(item.get("event") == "worktree.removal.sweep_started" for item in self.diagnostic_events()),
+                      "The recovery sweep is recorded.")
+        recovered = self.wait_for(lambda: self.removal_events("worktree.removal.delete_succeeded", leftover[0]),
+                                  "The recovered deletion is recorded.")
+        self.assertEqual(recovered[0]["reason"], "recovery")
+        self.assertEqual(self.pending_deletions(), [])
 
-        self.seed_task_status("Review", first, second)
-        self.assertEqual(self.assert_success(self.call_cli("task", "move", first, "Done", extra_environment=environment)[0])["status"], "Done")
-        state = self.dependencies(waiting)
-        self.assertEqual([task["status"] for task in state["dependencies"]], ["Done", "Review"], "dependency list reports each dependency's status.")
-        self.assertTrue(state["waiting"], "One unfinished dependency keeps the task waiting.")
-        self.assertEqual(self.assert_success(self.call_cli("task", "get", waiting)[0])["status"], "Backlog")
-        self.assertEqual(self.fixture_user_prompts(executable), [], "No turn starts while a dependency is unfinished.")
+    # case-contract: test_task_done_removes_orphaned_worktree | A task whose worktree Git no longer knows (its admin entry under the repository's .git/worktrees is gone, as a removal Git half finished leaves it, so every Git command in the folder fails) still moves to Done without confirmation: the move records the worktree as orphaned instead of failing on git status, renames it aside and deletes it in the background, so its folder is gone afterwards and Git doesn't list it. Deleting a task whose worktree is orphaned the same way succeeds and removes the folder. In the window, dropping the orphaned task on Done moves it to Done with no error alert.
+    def test_task_done_removes_orphaned_worktree(self):
+        def orphan(worktree):
+            admin = (self.run_git(worktree, "rev-parse", "--git-dir").strip())
+            shutil.rmtree(admin)
+            broken = subprocess.run(["git", "-C", str(worktree), "status"], capture_output=True, text=True)
+            self.assertNotEqual(broken.returncode, 0, "Git can no longer read the orphaned worktree.")
 
-        self.assert_success(self.call_cli("task", "move", second, "Done", extra_environment=environment)[0])
-        finished = self.wait_for_task_status(waiting, {"Review", "Waiting Response"})
-        self.assertIn("Fixture task description.", self.fixture_user_prompts(executable), "The task starts with its saved description.")
-        self.assertIsNotNone(finished.get("dependenciesMetAt"), "The task records when its dependencies were met.")
-        self.assertEqual(finished["dependencyIDs"], [first, second], "A started task keeps its dependencies listed.")
-        self.assertFalse(self.dependencies(waiting)["waiting"])
-        again = self.assert_success(self.call_cli("task", "dependency", "start-ready", extra_environment=environment)[0])
-        self.assertEqual(again["startedTaskIDs"], [], "A task starts after its dependencies once.")
-        self.assertEqual(self.fixture_user_prompts(executable).count("Fixture task description."), 1)
+        task = self.create_repo_task("Orphaned Done", [str(self.primary)], materialize=True)
+        worktree = Path(task["repositoryWorktrees"][0]["worktreePath"])
+        orphan(worktree)
+        done = self.assert_success(self.call_cli("task", "move", task["id"], "Done")[0])
+        self.assertEqual(done["status"], "Done")
+        self.assertFalse(worktree.exists(), "The orphaned worktree's folder is taken away.")
+        self.assertNotIn(str(worktree), self.listed_worktrees(self.primary))
+        events = self.diagnostic_events()
+        self.assertTrue(any(item.get("event") == "worktree.check_changes.orphaned" and item.get("worktreePath") == str(worktree) for item in events),
+                        "The change check records the orphaned worktree instead of failing.")
+        self.assertTrue(any(item.get("event") == "worktree.removal.orphaned" and item.get("worktreePath") == str(worktree) for item in events))
+        self.wait_for(lambda: self.pending_deletions() == [], "The orphaned folder is deleted in the background.", timeout=40)
 
-        # The agents can reach the API: their help lists it and the started turn's instructions name it.
-        help_environment = {**os.environ, "PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory), "PLAYHOUSE_BRIDGE_SERVICE_NAME": arguments.service_name}
-        for audience in ("task", "chat"):
-            help_text = subprocess.run([str(self.cli), "help", "--for", audience], capture_output=True, text=True, timeout=30, env=help_environment).stdout
-            for line in ["playhouse task dependency add <task-id> --on <task-id> [--on <task-id>...]",
-                         "playhouse task dependency remove <task-id> --on <task-id> [--on <task-id>...]",
-                         "playhouse task dependency list <task-id>"]:
-                self.assertIn(line, help_text, f"The {audience} agent's help lists {line}.")
-            self.assertNotIn("dependency start-ready", help_text, "start-ready is internal.")
-        history = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))
-        started_turn = next(turn for turn in history["turns"] if turn.get("userText") == "Fixture task description.")
-        instructions = started_turn["arguments"][started_turn["arguments"].index("--append-system-prompt") + 1]
-        self.assertIn("task dependency", instructions, "The task agent's instructions tell it tasks can be sequenced.")
+        deleted = self.create_repo_task("Orphaned delete", [str(self.primary)], materialize=True)
+        deleted_worktree = Path(deleted["repositoryWorktrees"][0]["worktreePath"])
+        orphan(deleted_worktree)
+        self.assertTrue(self.assert_success(self.call_cli("task", "delete-check", deleted["id"])[0])["requiresConfirmation"],
+                        "A task with a conversation still asks before it is deleted.")
+        self.assertTrue(self.assert_success(self.call_cli("task", "delete", deleted["id"])[0])["deleted"])
+        self.assertFalse(deleted_worktree.exists())
+        self.wait_for(lambda: self.pending_deletions() == [], "The orphaned folder of the deleted task is deleted.", timeout=40)
 
-        late = self.create_task("Late step", provider="claude")["id"]
-        started = self.assert_success(self.call_cli("task", "dependency", "add", late, "--on", first, extra_environment=environment)[0])
-        self.assertEqual(started["startedTaskIDs"], [late], "A task whose dependencies are all Done already starts at once.")
-        self.wait_for_task_status(late, {"Review", "Waiting Response"})
+    # case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree Git lost track of, and later whose worktree folder was deleted by hand, still reads its pull request: `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link while the folder is missing and no pull request alert appears; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
+    def test_task_pr_status_survives_missing_worktree(self):
+        gh_state, gh_environment = self.install_removal_gh_fixture()
+        task = self.create_repo_task("Missing worktree PR", [str(self.primary)], materialize=True)
+        record = task["repositoryWorktrees"][0]
+        worktree = Path(record["worktreePath"])
+        url = "https://github.com/playhouse-test/fixture/pull/641"
+        gh_state.write_text(f"head.{record['branch']}=641\n", encoding="utf-8")
+        self.assert_success(self.call_cli("task", "pr", "link", task["id"], "--worktree", str(worktree), "--url", url, extra_environment=gh_environment)[0])
 
-    # case-contract: test_task_dependencies_reject_cycles_and_can_be_removed | A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the window's header drops the removed link, and a task with no dependencies shows no Depends on:. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts.
-    def test_task_dependencies_reject_cycles_and_can_be_removed(self):
-        environment = self.install_claude_fixture("claude-fixture-dependency-removal")
-        executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
-        base = self.create_task("Base step", provider="claude")["id"]
-        middle = self.create_task("Middle step", provider="claude")["id"]
-        top = self.create_task("Top step", provider="claude")["id"]
-        self.assert_success(self.call_cli("task", "dependency", "add", middle, "--on", base)[0])
-        self.assert_success(self.call_cli("task", "dependency", "add", top, "--on", middle, "--on", base)[0])
+        def status():
+            states = self.assert_success(self.call_cli("task", "pr", "status", task["id"], extra_environment=gh_environment)[0])
+            return [(item["number"], item["worktreePath"], item["url"]) for item in states]
 
-        self.assert_failure(self.call_cli("task", "dependency", "add", base, "--on", base, expected_status=2)[0], "invalid_argument")
-        cycle, _ = self.call_cli("task", "dependency", "add", base, "--on", top, expected_status=2)
-        self.assert_failure(cycle, "invalid_argument")
-        self.assertIn(top, cycle["error"]["message"], "A cycle names the task that already depends on it.")
-        # A cycle only a path through other tasks reveals: C waits for B, B for A.
-        chain_a, chain_b, chain_c = (self.create_task(f"Chain {name}", provider="claude")["id"] for name in "ABC")
-        self.assert_success(self.call_cli("task", "dependency", "add", chain_b, "--on", chain_a)[0])
-        self.assert_success(self.call_cli("task", "dependency", "add", chain_c, "--on", chain_b)[0])
-        indirect, _ = self.call_cli("task", "dependency", "add", chain_a, "--on", chain_c, expected_status=2)
-        self.assert_failure(indirect, "invalid_argument")
-        self.assertEqual(self.dependency_ids(chain_a), [], "An indirect cycle is rejected without changing anything.")
-        self.assert_failure(self.call_cli("task", "dependency", "add", base, "--on", str(uuid.uuid4()), expected_status=3)[0], "not_found")
-        self.assert_failure(self.call_cli("task", "dependency", "add", str(uuid.uuid4()), "--on", base, expected_status=3)[0], "not_found")
-        self.assert_failure(self.call_cli("task", "dependency", "add", base, expected_status=2)[0], "invalid_argument")
-        self.assert_failure(self.call_cli("task", "dependency", "remove", top, expected_status=2)[0], "invalid_argument")
-        lacking, _ = self.call_cli("task", "dependency", "remove", middle, "--on", top, expected_status=2)
-        self.assert_failure(lacking, "invalid_argument")
-        self.assertEqual(self.dependency_ids(base), [], "Rejected changes add nothing.")
-        self.assertEqual(self.dependency_ids(middle), [base])
-        self.assertEqual(self.dependency_ids(top), [middle, base])
+        # Git loses track of the worktree: its admin entry is gone.
+        shutil.rmtree(self.run_git(worktree, "rev-parse", "--git-dir").strip())
+        self.assertEqual(status(), [(641, str(worktree), url)], "A worktree Git can't read doesn't fail the pull request read.")
+        # The folder is then deleted by hand.
+        shutil.rmtree(worktree)
+        self.assertEqual(status(), [(641, str(worktree), url)], "A missing worktree folder doesn't fail the pull request read.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["status"], "Review")
 
-        removed = self.assert_success(self.call_cli("task", "dependency", "remove", top, "--on", middle)[0])
-        self.assertEqual([task["id"] for task in removed["dependencies"]], [base], "Removing one dependency keeps the rest.")
-        self.assertEqual(self.dependency_ids(top), [base])
-        self.assertEqual(self.dependencies(middle)["dependents"], [], "The removed dependency no longer lists the task.")
-
-        # Deleting a dependency takes it off its dependents.
-        self.assert_success(self.call_cli("task", "dependency", "add", top, "--on", middle)[0])
-        doomed = self.create_task("Doomed step", provider="claude")["id"]
-        self.assert_success(self.call_cli("task", "dependency", "add", top, "--on", doomed)[0])
-        self.assert_success(self.call_cli("task", "delete", doomed)[0])
-        self.assertEqual(self.dependency_ids(top), [base, middle], "A deleted task leaves the tasks that depended on it.")
-
-        # Removing the last unfinished dependency starts the task once the rest are Done.
-        self.seed_task_status("Review", base)
-        self.assert_success(self.call_cli("task", "move", base, "Done", extra_environment=environment)[0])
-        started = self.wait_for_task_status(middle, {"Review", "Waiting Response"})
-        self.assertIsNotNone(started.get("dependenciesMetAt"), "Middle waited only for Base, so Base's Done started it.")
-        self.assertEqual(self.assert_success(self.call_cli("task", "get", top)[0])["status"], "Backlog", "Top still waits for Middle, which isn't Done.")
-        self.assertIsNone(self.assert_success(self.call_cli("task", "get", top)[0]).get("dependenciesMetAt"))
-        released = self.assert_success(self.call_cli("task", "dependency", "remove", top, "--on", middle, extra_environment=environment)[0])
-        self.assertEqual(released["startedTaskIDs"], [top], "Removing the last unfinished dependency starts the task.")
-        self.wait_for_task_status(top, {"Review", "Waiting Response"})
-
-        # Deleting a task's last unfinished dependency starts it once the rest are Done.
-        released = self.create_task("Released step", provider="claude")["id"]
-        dropped = self.create_task("Dropped step", provider="claude")["id"]
-        self.assert_success(self.call_cli("task", "dependency", "add", released, "--on", base, "--on", dropped, extra_environment=environment)[0])
-        self.assertEqual(self.assert_success(self.call_cli("task", "get", released)[0])["status"], "Backlog", "Dropped step isn't Done yet.")
-        prompts_before_delete = self.fixture_user_prompts(executable).count("Fixture task description.")
-        self.assert_success(self.call_cli("task", "delete", dropped, extra_environment=environment)[0])
-        started_after_delete = self.wait_for_task_status(released, {"Review", "Waiting Response"})
-        self.assertEqual(started_after_delete["dependencyIDs"], [base], "The deleted task leaves the dependent's list.")
-        self.assertIsNotNone(started_after_delete.get("dependenciesMetAt"))
-        self.assertEqual(self.fixture_user_prompts(executable).count("Fixture task description."), prompts_before_delete + 1, "Deleting the last unfinished dependency starts the task.")
-
-        # A task with no description has nothing to start with.
-        blank = self.create_task("Blank step", provider="claude")["id"]
-        self.assert_success(self.call_cli("task", "prompt", blank, "--text", "")[0])
-        prompts_before = self.fixture_user_prompts(executable).count("Fixture task description.")
-        self.assert_success(self.call_cli("task", "dependency", "add", blank, "--on", base, extra_environment=environment)[0])
-        blocked = self.assert_success(self.call_cli("task", "get", blank)[0])
-        self.assertEqual(blocked["status"], "Blocked", "A task with no description can't start by itself.")
-        self.assertIn("no description", blocked["statusMessage"])
-        self.assertEqual(self.fixture_user_prompts(executable).count("Fixture task description."), prompts_before, "No turn starts for it.")
+        gh_state.write_text(f"head.{record['branch']}=641\n641=merged\n", encoding="utf-8")
+        done = self.assert_success(self.call_cli("task", "move", task["id"], "Done", extra_environment=gh_environment)[0])
+        self.assertEqual(done["status"], "Done", "The merge is confirmed without the worktree folder.")
+        self.assertTrue(done["repositoryWorktrees"][0]["isPullRequestMerged"])
+        self.assertNotIn(str(worktree), self.listed_worktrees(self.primary))

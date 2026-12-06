@@ -473,15 +473,201 @@ package enum PlayhouseWorktreeManager {
         return result.status == 0
     }
 
-    package static func removeAfterConfirmation(_ record: RepositoryWorktreeRecord) throws {
-        guard record.createdByPlayhouse,
-              FileManager.default.fileExists(atPath: record.worktreePath) else { return }
-        _ = try git(record.repositoryPath, ["worktree", "remove", "--force", record.worktreePath])
-    }
-
     package static func remove(_ record: RepositoryWorktreeRecord) throws {
         try preflightRemoval(record)
         _ = try git(record.repositoryPath, ["worktree", "remove", record.worktreePath])
+    }
+
+    // MARK: Removal in the background
+
+    /// Where removed task worktrees wait, renamed aside, for their files to be deleted.
+    /// It sits inside the worktree root, so moving a worktree here is a rename on one volume.
+    package static func pendingDeletionDirectory(root: URL) -> URL {
+        root.appendingPathComponent(".pending-deletion", isDirectory: true)
+    }
+
+    /// Whether git can still read the worktree at `path`: it has a `.git` folder, or a
+    /// `.git` file whose admin entry (`.git/worktrees/<name>`) still exists.
+    package static func hasWorkingGitLink(_ path: String) -> Bool {
+        let link = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(".git")
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: link.path, isDirectory: &isDirectory) else { return false }
+        if isDirectory.boolValue { return true }
+        return adminEntry(path).map { FileManager.default.fileExists(atPath: $0) } ?? false
+    }
+
+    /// The admin entry (`.git/worktrees/<name>`) a linked worktree's `.git` file names, whether
+    /// or not it still exists.
+    private static func adminEntry(_ path: String) -> String? {
+        let link = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(".git")
+        guard let text = try? String(contentsOf: link, encoding: .utf8),
+              let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix("gitdir:") else { return nil }
+        let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+        return target.hasPrefix("/") ? target : URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(target).standardizedFileURL.path
+    }
+
+    /// A worktree Playhouse made under `root` whose repository is still there but no longer
+    /// knows it (a removal git half finished, say). Git can't read its changes, so there is
+    /// nothing to keep: it is removed like any other. A worktree whose whole repository is
+    /// missing isn't one: restoring the repository brings it back.
+    package static func isOrphaned(_ record: RepositoryWorktreeRecord, root: URL) -> Bool {
+        guard record.createdByPlayhouse, !record.isPending,
+              isDirectory(record.worktreePath), isDirectory(record.repositoryPath),
+              isInside(record.worktreePath, root) else { return false }
+        return !hasWorkingGitLink(record.worktreePath)
+    }
+
+    /// Takes a worktree Playhouse made out of the way at once, so a Done move or delete never
+    /// waits for its files: stops watchman watching it, renames it into the pending-deletion
+    /// folder and drops git's entry for it, which frees its branch. Returns the renamed
+    /// folder, whose files the caller deletes in the background, or nil when nothing is left
+    /// to delete. Throws, leaving the worktree where it was, when git can't read it and it
+    /// isn't an orphan (its repository is missing).
+    /// Each step is added to `events`, which the caller records on the main actor.
+    package static func detachForDeletion(
+        _ record: RepositoryWorktreeRecord,
+        root: URL,
+        events: inout [PlayhouseDiagnosticEvent]
+    ) throws -> String? {
+        guard record.createdByPlayhouse, !record.isPending else { return nil }
+        let path = record.worktreePath
+        let fields = ["repositoryPath": record.repositoryPath, "worktreePath": path, "branch": record.branch]
+        guard isDirectory(path) else {
+            // Already gone: only git's stale entry for it, if any, is left.
+            unregister(record, adminEntry: nil, fields: fields, events: &events)
+            return nil
+        }
+        let orphaned = isOrphaned(record, root: root)
+        if orphaned {
+            events.append(PlayhouseDiagnosticEvent("worktree.removal.orphaned", fields))
+        } else if !hasWorkingGitLink(path) {
+            throw BridgeCommandError(
+                code: "operation_failed",
+                message: "Git can't read the worktree because its repository \(record.repositoryPath) is missing. Restore the repository and try again."
+            )
+        }
+
+        let admin = adminEntry(path)
+        var started = DispatchTime.now().uptimeNanoseconds
+        let watchman = unwatch(path)
+        events.append(PlayhouseDiagnosticEvent("worktree.removal.watchman", fields.merging([
+            "result": watchman, "durationMilliseconds": elapsedMilliseconds(since: started)
+        ]) { _, new in new }))
+
+        let destination = pendingDeletionDirectory(root: root)
+            .appendingPathComponent("\(UUID().uuidString)-\(URL(fileURLWithPath: path).lastPathComponent.prefix(80))")
+        started = DispatchTime.now().uptimeNanoseconds
+        do {
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try POSIX.rename(path, destination.path)
+        } catch {
+            events.append(PlayhouseDiagnosticEvent("worktree.removal.rename_failed", fields.merging(["error": "\(error)"]) { _, new in new }))
+            // A worktree on another volume can't be renamed here; git removes it in place, as before.
+            guard !orphaned else { throw error }
+            started = DispatchTime.now().uptimeNanoseconds
+            _ = try git(record.repositoryPath, ["worktree", "remove", "--force", path])
+            events.append(PlayhouseDiagnosticEvent("worktree.removal.removed_in_place", fields.merging([
+                "durationMilliseconds": elapsedMilliseconds(since: started)
+            ]) { _, new in new }))
+            return nil
+        }
+        events.append(PlayhouseDiagnosticEvent("worktree.removal.renamed", fields.merging([
+            "pendingDeletionPath": destination.path, "durationMilliseconds": elapsedMilliseconds(since: started)
+        ]) { _, new in new }))
+        unregister(record, adminEntry: admin, fields: fields, events: &events)
+        return destination.path
+    }
+
+    /// Deletes a folder in the pending-deletion directory, making read-only folders
+    /// (which some package caches leave) writable when a first attempt fails.
+    package static func deletePendingFolder(_ path: String) throws {
+        do {
+            try FileManager.default.removeItem(atPath: path)
+        } catch where FileManager.default.fileExists(atPath: path) {
+            _ = try? PlayhouseProcessRunner.run(executable: "/bin/chmod", arguments: ["-R", "u+w", path])
+            try FileManager.default.removeItem(atPath: path)
+        }
+    }
+
+    /// The folders a removal left in the pending-deletion directory.
+    package static func pendingDeletions(root: URL) -> [String] {
+        let directory = pendingDeletionDirectory(root: root)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            .map { directory.appendingPathComponent($0).path }
+    }
+
+    /// Drops git's entry for the removed worktree, which frees its branch. With the worktree's
+    /// admin entry known, only that entry goes, as `git worktree prune` removes it; otherwise
+    /// prune drops the entries of every worktree whose folder is gone. A failure leaves only a
+    /// stale entry the next prune removes, so it is recorded.
+    private static func unregister(
+        _ record: RepositoryWorktreeRecord,
+        adminEntry admin: String?,
+        fields: [String: String],
+        events: inout [PlayhouseDiagnosticEvent]
+    ) {
+        guard isDirectory(record.repositoryPath) else { return }
+        let started = DispatchTime.now().uptimeNanoseconds
+        var result = fields
+        if let admin, URL(fileURLWithPath: admin).deletingLastPathComponent().lastPathComponent == "worktrees", isDirectory(admin) {
+            result["method"] = "admin-entry"
+            do {
+                try FileManager.default.removeItem(atPath: admin)
+                result["status"] = "0"
+            } catch {
+                result["error"] = "\(error)"
+            }
+        } else {
+            result["method"] = "prune"
+            do {
+                let prune = try git(record.repositoryPath, ["worktree", "prune"], allowFailure: true)
+                result["status"] = String(prune.status)
+                if prune.status != 0 { result["error"] = prune.error }
+            } catch {
+                result["error"] = "\(error)"
+            }
+        }
+        result["durationMilliseconds"] = elapsedMilliseconds(since: started)
+        events.append(PlayhouseDiagnosticEvent(result["status"] == "0" ? "worktree.removal.unregistered" : "worktree.removal.unregister_failed", result))
+    }
+
+    /// Asks a running watchman to stop watching `path`, so it doesn't keep writing cookie files
+    /// into the folder or hold a stale watch. Never starts watchman, and gives up after a moment.
+    private static func unwatch(_ path: String) -> String {
+        let candidates = (PlayhouseProcessEnvironment.current["PATH"] ?? "").split(separator: ":").map {
+            URL(fileURLWithPath: String($0)).appendingPathComponent("watchman").path
+        } + ["/opt/homebrew/bin/watchman", "/usr/local/bin/watchman"]
+        guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return "not-installed" }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["--no-spawn", "--no-pretty", "watch-del", path]
+        process.environment = PlayhouseProcessEnvironment.current
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        do { try process.run() } catch { return "failed" }
+        guard exited.wait(timeout: .now() + 2) == .success else {
+            process.terminate()
+            return "timed-out"
+        }
+        return process.terminationStatus == 0 ? "unwatched" : "not-watched"
+    }
+
+    private static func isDirectory(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    private static func isInside(_ path: String, _ root: URL) -> Bool {
+        let paths = [URL(fileURLWithPath: path).standardizedFileURL.path, URL(fileURLWithPath: path).resolvingSymlinksInPath().path]
+        let roots = [root.standardizedFileURL.path, root.resolvingSymlinksInPath().path]
+        return paths.contains { candidate in roots.contains { candidate.hasPrefix($0 + "/") } }
+    }
+
+    private static func elapsedMilliseconds(since start: UInt64) -> String {
+        String((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
     }
 
     private struct ExistingWorktree { let path: String; let branch: String? }
@@ -954,12 +1140,40 @@ package struct PlayhouseWorktreeService {
         }
     }
 
-    package func removeAfterConfirmation(_ record: RepositoryWorktreeRecord) async throws {
-        try await perform("worktree.remove_after_confirmation", record: record) {
-            try await PlayhouseBackgroundOperation.run {
-                try PlayhouseWorktreeManager.removeAfterConfirmation(record)
+    /// Whether removing the worktree would discard changes. A missing worktree and an
+    /// orphaned one (`PlayhouseWorktreeManager.isOrphaned`) hold none git can read, so
+    /// neither blocks a Done move or delete.
+    package func hasChangesBeforeRemoval(_ record: RepositoryWorktreeRecord, root: URL) async throws -> Bool {
+        try await perform("worktree.check_changes", record: record) {
+            let orphaned = try await PlayhouseBackgroundOperation.run {
+                PlayhouseWorktreeManager.isOrphaned(record, root: root)
+            }
+            guard !orphaned else {
+                PlayhouseDiagnostics.record("worktree.check_changes.orphaned", fields: [
+                    "repositoryPath": record.repositoryPath, "worktreePath": record.worktreePath, "branch": record.branch
+                ])
+                return false
+            }
+            return try await PlayhouseBackgroundOperation.run {
+                guard FileManager.default.fileExists(atPath: record.worktreePath) else { return false }
+                return try PlayhouseWorktreeManager.hasChanges(record)
             }
         }
+    }
+
+    /// Takes the worktree out of the way at once (`PlayhouseWorktreeManager.detachForDeletion`)
+    /// and deletes its files in the background, so nothing waits for them.
+    package func detachForDeletion(_ record: RepositoryWorktreeRecord, root: URL) async throws {
+        let pending = try await perform("worktree.detach", record: record, fields: ["managedRoot": root.path]) {
+            let (outcome, events) = try await PlayhouseBackgroundOperation.run { () -> (Result<String?, any Error>, [PlayhouseDiagnosticEvent]) in
+                var events: [PlayhouseDiagnosticEvent] = []
+                let outcome = Result { try PlayhouseWorktreeManager.detachForDeletion(record, root: root, events: &events) }
+                return (outcome, events)
+            }
+            for event in events { PlayhouseDiagnostics.record(event.name, fields: event.fields) }
+            return try outcome.get()
+        }
+        if let pending { PlayhouseWorktreeDisposal.deleteInBackground(pending, reason: "removal") }
     }
 
     package func commitChanges(_ record: RepositoryWorktreeRecord, message: String) async throws {
@@ -1039,5 +1253,79 @@ package struct RemoteBranchSyncState: Sendable {
         self.remoteBranchExists = remoteBranchExists
         self.aheadCount = aheadCount
         self.behindCount = behindCount
+    }
+}
+
+/// One diagnostics event gathered off the main actor, recorded on it afterwards.
+package struct PlayhouseDiagnosticEvent: Sendable {
+    package let name: String
+    package let fields: [String: String]
+
+    package init(_ name: String, _ fields: [String: String]) {
+        self.name = name
+        self.fields = fields
+    }
+}
+
+/// Deletes the folders removed worktrees were renamed to (see
+/// `PlayhouseWorktreeManager.detachForDeletion`), off the main actor and outside every task
+/// and repository lock. A folder whose deletion fails, or is cut short because the process
+/// quit, stays in the pending-deletion directory, and the next process's sweep deletes it.
+@MainActor
+package enum PlayhouseWorktreeDisposal {
+    private static var deleting: Set<String> = []
+    private static var sweptRoots: Set<String> = []
+
+    package static func deleteInBackground(_ path: String, reason: String) {
+        guard deleting.insert(path).inserted else { return }
+        BridgeBackgroundWork.start(countsAsWorkForUpdate: false) {
+            await delete(path, reason: reason)
+            deleting.remove(path)
+        }
+    }
+
+    /// Once per process and worktree root, deletes what earlier removals left in its
+    /// pending-deletion directory. Costs a set lookup on every later request.
+    package static func sweepOnce(root: URL) {
+        let key = root.standardizedFileURL.path
+        guard sweptRoots.insert(key).inserted else { return }
+        BridgeBackgroundWork.start(countsAsWorkForUpdate: false) {
+            let found = (try? await PlayhouseBackgroundOperation.run(priority: .background) {
+                PlayhouseWorktreeManager.pendingDeletions(root: root)
+            }) ?? []
+            let leftovers = found.filter { deleting.insert($0).inserted }
+            guard !leftovers.isEmpty else { return }
+            PlayhouseDiagnostics.record("worktree.removal.sweep_started", fields: [
+                "managedRoot": key, "count": String(leftovers.count)
+            ])
+            for path in leftovers {
+                await delete(path, reason: "recovery")
+                deleting.remove(path)
+            }
+        }
+    }
+
+    private static func delete(_ path: String, reason: String) async {
+        let fields = ["pendingDeletionPath": path, "reason": reason]
+        PlayhouseDiagnostics.record("worktree.removal.delete_started", fields: fields)
+        let started = DispatchTime.now().uptimeNanoseconds
+        var result = fields
+        do {
+            try await PlayhouseBackgroundOperation.run(priority: .background) {
+                #if DEBUG
+                // Tests hold the deletion back to see that nothing waits for it.
+                if let delay = PlayhouseProcessEnvironment.current["PLAYHOUSE_E2E_WORKTREE_DELETE_DELAY_SECONDS"].flatMap(TimeInterval.init), delay > 0 {
+                    Thread.sleep(forTimeInterval: delay)
+                }
+                #endif
+                try PlayhouseWorktreeManager.deletePendingFolder(path)
+            }
+            result["durationMilliseconds"] = String((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
+            PlayhouseDiagnostics.record("worktree.removal.delete_succeeded", fields: result)
+        } catch {
+            result.merge(PlayhouseDiagnostics.errorFields(error)) { _, new in new }
+            result["durationMilliseconds"] = String((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
+            PlayhouseDiagnostics.record("worktree.removal.delete_failed", fields: result)
+        }
     }
 }
