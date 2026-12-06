@@ -222,11 +222,16 @@ package struct KanbanBoardView: PHView {
     @PHState package var epicsQuery = ModelQuery<BoardEpic>(ModelFetch(sortBy: [("createdAt", true)]))
     /// Every task in an epic, done ones too, so an epic can count its started and done tasks.
     @PHState package var epicMembersQuery = ModelQuery<BoardTask>(ModelFetch(.isNotNull("epicID"), sortBy: [("createdAt", false)]))
+    /// Every board label, for the cards' tags and the Labels… picker.
+    @PHState package var labelsQuery = ModelQuery<BoardLabel>(ModelFetch())
+    /// Every labeled task, so the Labels… picker can count each label's tasks.
+    @PHState package var labeledTasksQuery = ModelQuery<BoardTask>(ModelFetch(.isNotNull("labelIDsData")))
     @PHState package var epicShowingList: EpicListTarget?
     @PHState package var epicBeingRenamed: BoardEpic?
     @PHState package var epicBeingDeleted: BoardEpic?
     @PHState package var isShowingEpicDeleteConfirmation = false
     @PHState package var taskMovingToEpic: BoardTask?
+    @PHState package var taskEditingLabels: BoardTask?
     /// Every scheduled task, soonest first, as `schedule.list` lists them for
     /// the main sidebar's `props.schedules`.
     @PHState private var scheduledTasksQuery = ModelQuery<BoardTask>(ModelFetch(.isNotNull("scheduleKindRawValue")))
@@ -460,6 +465,11 @@ package struct KanbanBoardView: PHView {
         .atomModal(ModalProps(isPresented: taskMovingToEpic != nil, inset: 22), onDismiss: { taskMovingToEpic = nil }) {
             if let taskMovingToEpic {
                 epicPickerSheet(taskMovingToEpic)
+            }
+        }
+        .atomModal(ModalProps(isPresented: taskEditingLabels != nil, inset: 22), onDismiss: { taskEditingLabels = nil }) {
+            if let taskEditingLabels {
+                taskLabelsSheet(taskEditingLabels)
             }
         }
         .confirmationDialog(
@@ -942,6 +952,7 @@ package struct KanbanBoardView: PHView {
             },
             epics: status == .backlog ? backlogEpics(search: search) : [],
             epicTags: epicTags,
+            labelTags: labelTags,
             epicActions: epicBoardActions,
             onMoveTask: { id, status in moveTask(id: id, to: status) },
             pluginActions: taskItemPluginActions,
@@ -958,6 +969,7 @@ package struct KanbanBoardView: PHView {
                 isShowingDeleteConfirmation = true
             },
             onShowTaskTokenStats: { taskShowingTokenStats = TokenStatsTarget(id: $0.id, title: $0.title) },
+            onEditTaskLabels: { taskEditingLabels = $0 },
             draggedTaskID: $draggedTaskID,
             acceptsDraggedTask: status == .review && draggedTaskStatus.map(TaskStatus.manualReviewSources.contains) ?? false,
             minHeight: minHeight

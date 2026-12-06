@@ -91,6 +91,7 @@ public enum PHIcon: Hashable, Sendable {
     case squareDashedInsetFilled
     case squareOnSquare
     case stopFill
+    case tagFill
     case terminal
     case textBubble
     case textLineFirstAndArrowtriangleForward
@@ -198,6 +199,7 @@ public enum PHIcon: Hashable, Sendable {
         "square.dashed.inset.filled": .squareDashedInsetFilled,
         "square.on.square": .squareOnSquare,
         "stop.fill": .stopFill,
+        "tag.fill": .tagFill,
         "terminal": .terminal,
         "text.bubble": .textBubble,
         "text.line.first.and.arrowtriangle.forward": .textLineFirstAndArrowtriangleForward,
@@ -304,6 +306,7 @@ public enum PHIcon: Hashable, Sendable {
         case .squareDashedInsetFilled: "square.dashed.inset.filled"
         case .squareOnSquare: "square.on.square"
         case .stopFill: "stop.fill"
+        case .tagFill: "tag.fill"
         case .terminal: "terminal"
         case .textBubble: "text.bubble"
         case .textLineFirstAndArrowtriangleForward: "text.line.first.and.arrowtriangle.forward"
@@ -405,6 +408,7 @@ public enum PHIcon: Hashable, Sendable {
         case .squareDashedInsetFilled: "selection-mode-symbolic"
         case .squareOnSquare: "edit-copy-symbolic"
         case .stopFill: "media-playback-stop-symbolic"
+        case .tagFill: "bookmark-new-symbolic"
         case .terminal: "utilities-terminal-symbolic"
         case .textBubble: "chat-message-new-symbolic"
         case .textLineFirstAndArrowtriangleForward: "format-indent-more-symbolic"

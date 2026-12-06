@@ -523,6 +523,8 @@ package final class PlayhouseBridgeRuntime {
                     let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
                     try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
                 }
+            case "label.list", "label.get", "label.create", "label.rename", "label.add", "label.remove", "label.delete":
+                result = try await labelOperation(request, taskManager: taskManager)
             case "task.delete.requires-confirmation":
                 let requiresConfirmation = try await taskManager.deleteRequiresConfirmation(request.requiredUUID("taskID"))
                 result = .object(["requiresConfirmation": .boolean(requiresConfirmation)])

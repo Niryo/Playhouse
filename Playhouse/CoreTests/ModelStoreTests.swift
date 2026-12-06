@@ -26,7 +26,7 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String]) = (5, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (6, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
@@ -39,7 +39,7 @@ final class ModelStoreTests: XCTestCase {
             "pullRequestAutopilotLastFixSignature", "legacyStandaloneChatMarker", "scheduleKindRawValue", "scheduledAt",
             "scheduleRecurrenceData", "scheduledPrompt", "scheduledImageDataURLsData", "scheduledModeRawValue",
             "scheduledModelID", "schedulePaused", "lastScheduledRunAt", "lastScheduledRunTaskID", "scheduleSourceTaskID",
-            "limitContinueAt", "limitContinueLifecycleRevision", "epicID",
+            "limitContinueAt", "limitContinueLifecycleRevision", "epicID", "labelIDsData",
         ], [
             "id", "title", "createdAt", "authoredPluginID", "pluginPlacement", "pluginAuthoringName",
             "pluginAuthoringPresentation", "pluginContextFolder", "parallelOfChatID", "parallelAnchorTurnID", "parallelPrompt",
@@ -52,18 +52,22 @@ final class ModelStoreTests: XCTestCase {
             "totalCacheCreationTokens", "callUsageSnapshotsData",
         ], [
             "id", "title", "createdAt", "isExpanded", "completedAt", "colorIndex",
+        ], [
+            "id", "name", "createdAt", "colorIndex",
         ])
         let current = (
             ModelStoreSchema.version,
             BoardTask.persistedProperties.map(\.name),
             StandaloneChat.persistedProperties.map(\.name),
-            BoardEpic.persistedProperties.map(\.name)
+            BoardEpic.persistedProperties.map(\.name),
+            BoardLabel.persistedProperties.map(\.name)
         )
         let message = "The persisted columns changed: bump ModelStoreSchema.version and record the new columns here."
         XCTAssertEqual(current.0, recorded.version, message)
         XCTAssertEqual(Set(current.1), Set(recorded.boardTasks), message)
         XCTAssertEqual(Set(current.2), Set(recorded.standaloneChats), message)
         XCTAssertEqual(Set(current.3), Set(recorded.boardEpics), message)
+        XCTAssertEqual(Set(current.4), Set(recorded.boardLabels), message)
     }
 
     #if os(Linux)
@@ -241,11 +245,22 @@ final class ModelStoreTests: XCTestCase {
             try context.save()
             try container.pool.write { db in
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN limitContinueAt")
+                try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN labelIDsData")
+                try db.execute(sql: "DROP TABLE board_labels")
                 try db.execute(sql: "PRAGMA user_version = \(ModelStoreSchema.version - 1)")
             }
         }
         let container = try PlayhouseModelContainer(storeURL: storeURL)
-        let tasks = try PlayhouseModelContext(container: container).fetch(ModelFetch<BoardTask>())
+        let context = PlayhouseModelContext(container: container)
+        let tasks = try context.fetch(ModelFetch<BoardTask>())
         XCTAssertEqual(tasks.map(\.title), ["Older store"])
+        // A store from before labels gains their table and the tasks' column.
+        let label = BoardLabel(name: "tests")
+        context.insert(label)
+        tasks[0].labelIDs = [label.id]
+        try context.save()
+        let reopened = PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL))
+        XCTAssertEqual(try reopened.fetch(ModelFetch<BoardLabel>()).map(\.name), ["tests"])
+        XCTAssertEqual(try reopened.fetch(ModelFetch<BoardTask>()).first?.labelIDs, [label.id])
     }
 }

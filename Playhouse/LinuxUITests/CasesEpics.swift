@@ -292,6 +292,168 @@ extension LinuxUIFixture {
         _ = try waitFor("task-card-\(bystander)")
         try attach("backlog-after-epic-deletes")
     }
+    /// The board's labels by name, from `label list`.
+    func labelsByName() throws -> [String: [String: Any]] {
+        let labels = try cliEnvelope(["label", "list"])["result"] as? [[String: Any]] ?? []
+        return Dictionary(labels.compactMap { label in (label["name"] as? String).map { ($0, label) } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func labelIDs(_ id: String) throws -> [String]? { try cli(["task", "get", id])["labelIDs"] as? [String] }
+
+    func errorCode(_ arguments: [String], status: Int32) throws -> String? {
+        (try cliEnvelope(arguments, status: status)["error"] as? [String: Any])?["code"] as? String
+    }
+
+    // case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels… in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
+    func test_task_labels_tag_cards_beside_their_epic() throws {
+        try launchApp()
+        let labeled = try createTask("Labeled task")
+        let other = try createTask("Other task")
+        let plain = try createTask("Plain task")
+        func labelID(_ name: String) throws -> String? { try labelsByName()[name]?["id"] as? String }
+        _ = try cli(["epic", "create", "--title", "Label epic", "--task", labeled])
+        // A started task of the epic carries the epic's tag on its card.
+        try seedTaskStatus("In Progress", taskIDs: [labeled])
+        _ = try revealOnBoard("task-card-\(labeled)")
+        _ = try waitFor("task-epic-tag-\(labeled)", timeout: .seconds(10)) { $0.name == "Epic: Label epic" }
+        try assert(try labelIDs(labeled) == [], "A task starts with no labels")
+
+        // On a board with no labels, Labels… creates the first from its field, by Create and by Return.
+        try click(waitFor("task-card-\(labeled)"), button: 3)
+        try click(waitFor("edit-task-labels-menu-item"))
+        _ = try waitFor("task-labels")
+        _ = try waitFor("task-labels-empty")
+        try assert(!(try waitFor("task-labels-create")).enabled, "An empty name can't be created")
+        try replaceText(in: waitFor("task-labels-new-label"), with: "   ")
+        _ = try waitFor("task-labels-new-label") { $0.text == "   " }
+        try assert(!(try waitFor("task-labels-create")).enabled, "A blank name can't be created")
+        try replaceText(in: waitFor("task-labels-new-label"), with: "tests")
+        try click(waitFor("task-labels-create") { $0.enabled })
+        try waitUntil(timeout: .seconds(5), "Create makes the label on the task") {
+            guard let id = try labelID("tests") else { return false }
+            return try labelIDs(labeled) == [id]
+        }
+        let tests = try labelID("tests")!
+        try replaceText(in: waitFor("task-labels-new-label"), with: "frontend")
+        try keys("Return")
+        try waitUntil(timeout: .seconds(5), "Return creates the label after the others") {
+            guard let id = try labelID("frontend") else { return false }
+            return try labelIDs(labeled) == [tests, id]
+        }
+        let frontend = try labelID("frontend")!
+        _ = try waitFor("task-labels-choice-\(tests)") { $0.name == "tests" && $0.value == "On, 1 task" }
+        _ = try waitFor("task-labels-choice-\(frontend)") { $0.name == "frontend" && $0.value == "On, 1 task" }
+        try replaceText(in: waitFor("task-labels-new-label"), with: "TESTS")
+        _ = try waitFor("task-labels-new-label") { $0.text == "TESTS" }
+        try assert(!(try waitFor("task-labels-create")).enabled, "A label's name can't be created twice, in any letter case")
+        try replaceText(in: waitFor("task-labels-new-label"), with: String(repeating: "x", count: 41))
+        _ = try waitFor("task-labels-new-label") { $0.text?.count == 41 }
+        try assert(!(try waitFor("task-labels-create")).enabled, "An overlong name can't be created")
+        try replaceText(in: waitFor("task-labels-new-label"), with: "")
+        try attach("task-labels-sheet")
+
+        // A label's row takes it off the task, and puts it back.
+        try click(waitFor("task-labels-choice-\(frontend)"))
+        try waitUntil(timeout: .seconds(5), "A checked row takes the label off") { try labelIDs(labeled) == [tests] }
+        _ = try waitFor("task-labels-choice-\(frontend)") { $0.value == "Off, 0 tasks" }
+        try click(waitFor("task-labels-choice-\(frontend)"))
+        try waitUntil(timeout: .seconds(5), "An unchecked row puts the label on") { try labelIDs(labeled) == [tests, frontend] }
+        try click(waitFor("task-labels-close"))
+        try waitForAbsence("task-labels")
+
+        // Another task's Labels… offers the board's labels, so one label goes on any task.
+        try click(revealOnBoard("task-card-\(other)"), button: 3)
+        try click(waitFor("edit-task-labels-menu-item"))
+        _ = try waitFor("task-labels-choice-\(tests)") { $0.value == "Off, 1 task" }
+        try attach("task-labels-sheet-other-task")
+        try click(waitFor("task-labels-choice-\(tests)"))
+        try waitUntil(timeout: .seconds(5), "Choosing a label puts it on the task") { try labelIDs(other) == [tests] }
+        _ = try waitFor("task-labels-choice-\(tests)", timeout: .seconds(5)) { $0.value == "On, 2 tasks" }
+        try assert(Set((try cli(["label", "get", tests])["tasks"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }) == Set([labeled, other]), "label get lists the label's tasks")
+        try click(waitFor("task-labels-close"))
+        try waitForAbsence("task-labels")
+
+        // The card tags each label on the epic tag's row, to its right, in the label's color.
+        let colors = try labelsByName().mapValues { $0["color"] as? String }
+        _ = try revealOnBoard("task-card-\(labeled)")
+        let epicTag = try waitFor("task-epic-tag-\(labeled)")
+        let first = try waitFor("task-label-tag-\(labeled)-0", timeout: .seconds(5)) { $0.name == "Label: tests" && $0.value == colors["tests"]! }
+        let second = try waitFor("task-label-tag-\(labeled)-1") { $0.name == "Label: frontend" && $0.value == colors["frontend"]! }
+        try assert(first.value != second.value, "Different labels have different colors")
+        try assert(abs(first.midY - epicTag.midY) <= 3, "A label sits on the epic tag's row: \(first.bounds) vs \(epicTag.bounds)")
+        try assert(first.left >= epicTag.right - 1, "A label sits to the right of the epic's tag: \(first.bounds) vs \(epicTag.bounds)")
+        try assert(second.left >= first.right - 1, "Labels follow in the order they were added: \(second.bounds) vs \(first.bounds)")
+        try attach("task-labels-card", elementID: "task-card-\(labeled)")
+        _ = try revealOnBoard("task-card-\(other)")
+        let otherLabel = try waitFor("task-label-tag-\(other)-0", timeout: .seconds(5)) { $0.name == "Label: tests" && $0.value == colors["tests"]! }
+        try assert(try query("task-epic-tag-\(other)") == nil, "A task with no epic shows its labels on their own")
+        let otherTitle = try waitFor("task-title-\(other)")
+        try assert(otherLabel.bottom <= otherTitle.top + 1, "The labels' row sits above the title: \(otherLabel.bounds) vs \(otherTitle.bounds)")
+        try attach("task-label-without-epic", elementID: "task-card-\(other)")
+
+        // A label added from the CLI reaches the card.
+        _ = try cli(["label", "add", frontend, "--task", plain])
+        _ = try revealOnBoard("task-card-\(plain)")
+        _ = try waitFor("task-label-tag-\(plain)-0", timeout: .seconds(10)) { $0.name == "Label: frontend" }
+
+        // Rejected changes leave the labels as they were.
+        try assert(try errorCode(["label", "create", "--name", " "], status: 2) == "invalid_argument", "A blank name is rejected")
+        try assert(try errorCode(["label", "create", "--name", String(repeating: "x", count: 41)], status: 2) == "invalid_argument", "An overlong name is rejected")
+        try assert(try errorCode(["label", "create", "--name", "Tests", "--task", plain], status: 2) == "invalid_argument", "A duplicate name is rejected")
+        try assert(try errorCode(["label", "remove", tests, "--task", plain], status: 2) == "invalid_argument", "Taking off a label the task lacks is rejected")
+        try assert(try errorCode(["label", "add", UUID().uuidString, "--task", plain], status: 3) == "not_found", "An unknown label is rejected")
+        try assert(try errorCode(["label", "add", tests, "--task", UUID().uuidString], status: 3) == "not_found", "An unknown task is rejected")
+        try assert(try labelsByName().count == 2, "Rejected creates add no label")
+        try assert(try labelIDs(labeled) == [tests, frontend], "Rejected changes leave the labels as they were")
+        try assert(try labelIDs(plain) == [frontend], "Labels belong to their own task")
+    }
+
+    // case-contract: test_labels_keep_board_wide_colors_and_names | Each new label takes the next of the label palette's colors, so labels differ until the palette runs out and then repeat in order, and a label keeps its color across fresh reads. Renaming a label renames it on every task it tags and keeps its color; renaming it to another label's name is rejected. Deleting a label takes it off every task it tagged, leaving the tasks and their other labels, and the window's cards follow each change; deleting an unknown label is rejected.
+    func test_labels_keep_board_wide_colors_and_names() throws {
+        try launchApp()
+        let first = try createTask("Tagged task 1")
+        let second = try createTask("Tagged task 2")
+        var labels = [try cli(["label", "create", "--name", "tests", "--task", first, "--task", second])]
+        labels.append(try cli(["label", "create", "--name", "docs", "--task", first]))
+        for index in 3...10 { labels.append(try cli(["label", "create", "--name", "Label \(index)"])) }
+        try assert(labels.compactMap { $0["colorIndex"] as? Int } == Array(0..<10), "Each new label takes the next color")
+        let colors = labels.compactMap { $0["color"] as? String }
+        try assert(Set(colors).count == 10, "Labels all differ until the palette runs out")
+        let repeated = try cli(["label", "create", "--name", "Label 11"])
+        try assert(repeated["colorIndex"] as? Int == 0 && repeated["color"] as? String == colors[0], "With every color taken, colors repeat in order")
+        let ids = labels.compactMap { $0["id"] as? String }
+        try assert(try cli(["label", "get", ids[0]])["color"] as? String == colors[0], "A label keeps its color across fresh reads")
+
+        // Both cards tag the tests label in one color; the docs label has its own.
+        _ = try revealOnBoard("task-card-\(first)")
+        _ = try waitFor("task-label-tag-\(first)-0", timeout: .seconds(10)) { $0.name == "Label: tests" && $0.value == colors[0] }
+        _ = try waitFor("task-label-tag-\(first)-1") { $0.name == "Label: docs" && $0.value == colors[1] }
+        _ = try revealOnBoard("task-card-\(second)")
+        _ = try waitFor("task-label-tag-\(second)-0", timeout: .seconds(10)) { $0.name == "Label: tests" && $0.value == colors[0] }
+        try attach("labels-shared-color", elementID: "task-card-\(second)")
+
+        // Renaming renames the label on every card and keeps its color.
+        let renamed = try cli(["label", "rename", ids[0], "--name", " unit tests "])
+        try assert(renamed["name"] as? String == "unit tests" && renamed["color"] as? String == colors[0], "Renaming keeps the label's color")
+        _ = try waitFor("task-label-tag-\(second)-0", timeout: .seconds(5)) { $0.name == "Label: unit tests" && $0.value == colors[0] }
+        _ = try revealOnBoard("task-card-\(first)")
+        _ = try waitFor("task-label-tag-\(first)-0", timeout: .seconds(5)) { $0.name == "Label: unit tests" && $0.value == colors[0] }
+        try attach("labels-renamed", elementID: "task-card-\(first)")
+        try assert(try errorCode(["label", "rename", ids[0], "--name", "DOCS"], status: 2) == "invalid_argument", "Another label's name is rejected")
+        try assert(try cli(["label", "get", ids[0]])["name"] as? String == "unit tests", "A rejected rename leaves the name")
+
+        // Deleting the label takes it off every card, leaving the tasks and their other labels.
+        let deleted = try cli(["label", "delete", ids[0]])
+        try assert(Set(deleted["untaggedTaskIDs"] as? [String] ?? []) == Set([first, second]), "Deleting reports the untagged tasks")
+        _ = try waitFor("task-label-tag-\(first)-0", timeout: .seconds(5)) { $0.name == "Label: docs" && $0.value == colors[1] }
+        try waitForAbsence("task-label-tag-\(first)-1")
+        try attach("labels-after-delete", elementID: "task-card-\(first)")
+        _ = try revealOnBoard("task-card-\(second)")
+        try waitForAbsence("task-label-tag-\(second)-0")
+        try assert(try labelIDs(first) == [ids[1]], "Deleting a label leaves the task's other labels")
+        try assert(try labelIDs(second) == [], "Deleting a label takes it off the task")
+        try assert(try errorCode(["label", "delete", ids[0]], status: 3) == "not_found", "An unknown label is rejected")
+    }
 }
 
 extension LinuxUIFixture {
@@ -299,5 +461,7 @@ extension LinuxUIFixture {
         "test_epic_groups_backlog_tasks_and_reports_progress": { try $0.test_epic_groups_backlog_tasks_and_reports_progress() },
         "test_epic_colors_are_distinct_and_recycled": { try $0.test_epic_colors_are_distinct_and_recycled() },
         "test_epic_delete_keeps_or_deletes_its_tasks": { try $0.test_epic_delete_keeps_or_deletes_its_tasks() },
+        "test_task_labels_tag_cards_beside_their_epic": { try $0.test_task_labels_tag_cards_beside_their_epic() },
+        "test_labels_keep_board_wide_colors_and_names": { try $0.test_labels_keep_board_wide_colors_and_names() },
     ]
 }

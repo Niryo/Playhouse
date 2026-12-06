@@ -132,6 +132,14 @@ package enum CLICommandCatalog {
         command("epic reopen", "<epic-id>", "Return an epic marked done to the Backlog.", board),
         command("epic delete", "<epic-id> [--delete-tasks]", "Delete an epic, keeping its tasks as ordinary tasks; --delete-tasks deletes them too.", chat),
 
+        command("label list", "", "List the board's labels by name, each with its color and the tasks it tags.", board),
+        command("label get|show", "<label-id>", "Show one label: its name, its color and the tasks it tags.", board),
+        command("label create", "--name <name> [--task <task-id>...]", "Create a label in its own color, optionally tagging tasks with it.", board),
+        command("label rename", "<label-id> --name <name>", "Rename a label on every task it tags.", board),
+        command("label add", "<label-id> --task <task-id> [--task <task-id>...]", "Tag tasks with a label, shown on their cards beside their epic.", board),
+        command("label remove", "<label-id> --task <task-id> [--task <task-id>...]", "Take a label off tasks.", board),
+        command("label delete", "<label-id>", "Delete a label, taking it off every task; the tasks stay.", board),
+
         command("task progress publish", "<task-id> --type <planning|searching|building|running|testing|reviewing|writing|committing> [--detail <text>]",
                 "Show what the task's agent is doing on its card.", task),
         command("task progress custom", "<task-id> --label <label> [--detail <text>]", "Show a custom progress label on the task's card.", task),

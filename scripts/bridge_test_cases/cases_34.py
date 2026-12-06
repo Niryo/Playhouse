@@ -1,4 +1,4 @@
-"""Epics: Backlog groups of related tasks, their progress, marking them done, and deleting them."""
+"""Epics: Backlog groups of related tasks, their progress, marking them done, and deleting them; and board labels, tagged beside them."""
 from test_bridge_support import *
 from test_bridge_support import __file__
 
@@ -169,3 +169,92 @@ class BridgeTestCases34:
         listed = {task["id"] for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
         self.assertTrue({bystander, *kept} <= listed, "Tasks outside the deleted epic stay on the board.")
         self.assertEqual(self.assert_success(self.call_cli("epic", "list", "--all")[0]), [])
+
+    def label_ids(self, task_id):
+        return self.assert_success(self.call_cli("task", "get", task_id)[0])["labelIDs"]
+
+    def label(self, label_id):
+        return self.assert_success(self.call_cli("label", "get", label_id)[0])
+
+    # case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels… in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
+    def test_task_labels_tag_cards_beside_their_epic(self):
+        labeled = self.create_task("Labeled task")["id"]
+        other = self.create_task("Other task")["id"]
+        plain = self.create_task("Plain task")["id"]
+        self.assert_success(self.call_cli("epic", "create", "--title", "Label epic", "--task", labeled)[0])
+        self.assertEqual(self.label_ids(labeled), [], "A task starts with no labels.")
+        self.assertEqual(self.assert_success(self.call_cli("label", "list")[0]), [], "The board starts with no labels.")
+
+        bug = self.assert_success(self.call_cli("label", "create", "--name", "  Bug ", "--task", labeled)[0])
+        self.assertEqual(bug["name"], "Bug", "A label's name is trimmed.")
+        self.assertEqual([task["id"] for task in bug["tasks"]], [labeled], "label create can put the label on tasks.")
+        frontend = self.assert_success(self.call_cli("label", "create", "--name", "frontend")[0])
+        self.assertEqual(frontend["tasks"], [], "A label can start on no task.")
+        self.assertNotEqual(frontend["color"], bug["color"], "Each label has its own color.")
+
+        added = self.assert_success(self.call_cli("label", "add", frontend["id"], "--task", labeled, "--task", other)[0])
+        self.assertEqual({task["id"] for task in added["tasks"]}, {labeled, other}, "One label goes on any task.")
+        self.assertEqual(added["color"], frontend["color"], "Tagging tasks keeps the label's color.")
+        self.assertEqual({task["id"] for task in self.label(frontend["id"])["tasks"]}, {labeled, other}, "label get lists the label's tasks.")
+        self.assertEqual(self.label_ids(labeled), [bug["id"], frontend["id"]], "A task keeps its labels in the order they were added.")
+        self.assert_success(self.call_cli("label", "add", bug["id"], "--task", labeled)[0])
+        self.assertEqual(self.label_ids(labeled), [bug["id"], frontend["id"]], "Adding a label the task has is skipped.")
+        self.assertEqual(self.label_ids(other), [frontend["id"]], "Labels are saved across fresh CLI reads.")
+        listed = {task["id"]: task for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
+        self.assertEqual(listed[labeled]["labelIDs"], [bug["id"], frontend["id"]])
+        self.assertEqual(listed[plain]["labelIDs"], [])
+        self.assertIsNotNone(listed[labeled].get("epicID"), "Labels sit beside the task's epic, not in place of it.")
+        labels = self.assert_success(self.call_cli("label", "list")[0])
+        self.assertEqual([label["name"] for label in labels], ["Bug", "frontend"], "label list orders labels by name.")
+        self.assertEqual([len(label["tasks"]) for label in labels], [1, 2])
+
+        self.assert_failure(self.call_cli("label", "create", "--name", "  ", expected_status=2)[0], "invalid_argument")
+        self.assert_failure(self.call_cli("label", "create", "--name", "x" * 41, expected_status=2)[0], "invalid_argument")
+        duplicate, _ = self.call_cli("label", "create", "--name", "BUG", "--task", plain, expected_status=2)
+        self.assert_failure(duplicate, "invalid_argument")
+        self.assertIn("Bug", duplicate["error"]["message"], "A duplicate name names the label it clashes with.")
+        lacking, _ = self.call_cli("label", "remove", bug["id"], "--task", labeled, "--task", other, expected_status=2)
+        self.assert_failure(lacking, "invalid_argument")
+        self.assertIn(other, lacking["error"]["message"])
+        self.assert_failure(self.call_cli("label", "add", str(uuid.uuid4()), "--task", plain, expected_status=3)[0], "not_found")
+        self.assert_failure(self.call_cli("label", "add", bug["id"], "--task", str(uuid.uuid4()), expected_status=3)[0], "not_found")
+        self.assertEqual(len(self.assert_success(self.call_cli("label", "list")[0])), 2, "Rejected creates add no label.")
+        self.assertEqual(self.label_ids(labeled), [bug["id"], frontend["id"]], "Rejected changes leave the labels as they were.")
+        self.assertEqual(self.label_ids(plain), [])
+
+        removed = self.assert_success(self.call_cli("label", "remove", frontend["id"], "--task", labeled)[0])
+        self.assertEqual([task["id"] for task in removed["tasks"]], [other], "Taking a label off one task leaves it on the others.")
+        self.assertEqual(self.label_ids(labeled), [bug["id"]])
+        self.assertEqual([task["id"] for task in self.label(frontend["id"])["tasks"]], [other], "label get follows the change.")
+
+    # case-contract: test_labels_keep_board_wide_colors_and_names | Each new label takes the next of the label palette's colors, so labels differ until the palette runs out and then repeat in order, and a label keeps its color across fresh reads. Renaming a label renames it on every task it tags and keeps its color; renaming it to another label's name is rejected. Deleting a label takes it off every task it tagged, leaving the tasks and their other labels, and the window's cards follow each change; deleting an unknown label is rejected.
+    def test_labels_keep_board_wide_colors_and_names(self):
+        palette_size = 10
+        first, second = (self.create_task(f"Tagged task {index}")["id"] for index in (1, 2))
+        labels = [self.assert_success(self.call_cli("label", "create", "--name", "tests", "--task", first, "--task", second)[0])]
+        labels.append(self.assert_success(self.call_cli("label", "create", "--name", "docs", "--task", first)[0]))
+        for index in range(3, palette_size + 1):
+            labels.append(self.assert_success(self.call_cli("label", "create", "--name", f"Label {index}")[0]))
+        self.assertEqual([label["colorIndex"] for label in labels], list(range(palette_size)), "Each new label takes the next color.")
+        colors = [label["color"] for label in labels]
+        self.assertEqual(len(set(colors)), palette_size, "Labels all differ until the palette runs out.")
+        for color in colors:
+            self.assertRegex(color, r"^#[0-9A-F]{6}$")
+        repeated = self.assert_success(self.call_cli("label", "create", "--name", "Label 11")[0])
+        self.assertEqual((repeated["colorIndex"], repeated["color"]), (0, colors[0]), "With every color taken, colors repeat in order.")
+        self.assertEqual(self.label(labels[0]["id"])["color"], colors[0], "A label keeps its color across fresh reads.")
+
+        renamed = self.assert_success(self.call_cli("label", "rename", labels[0]["id"], "--name", " unit tests ")[0])
+        self.assertEqual((renamed["name"], renamed["color"]), ("unit tests", colors[0]), "Renaming keeps the label's color.")
+        self.assertEqual({task["id"] for task in renamed["tasks"]}, {first, second}, "Renaming keeps the label on its tasks.")
+        self.assert_failure(self.call_cli("label", "rename", labels[0]["id"], "--name", "DOCS", expected_status=2)[0], "invalid_argument")
+        self.assertEqual(self.label(labels[0]["id"])["name"], "unit tests", "A rejected rename leaves the name.")
+        self.assert_success(self.call_cli("label", "rename", labels[1]["id"], "--name", "Docs")[0])
+
+        deleted = self.assert_success(self.call_cli("label", "delete", labels[0]["id"])[0])
+        self.assertEqual(set(deleted["untaggedTaskIDs"]), {first, second})
+        self.assertEqual(self.label_ids(first), [labels[1]["id"]], "Deleting a label leaves the task's other labels.")
+        self.assertEqual(self.label_ids(second), [])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", second)[0])["title"], "Tagged task 2", "Deleting a label keeps its tasks.")
+        self.assertNotIn(labels[0]["id"], [label["id"] for label in self.assert_success(self.call_cli("label", "list")[0])])
+        self.assert_failure(self.call_cli("label", "delete", labels[0]["id"], expected_status=3)[0], "not_found")
