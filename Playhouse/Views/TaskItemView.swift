@@ -62,11 +62,11 @@ package struct TaskItemModel: Codable, Equatable {
     package var hasPluginRow: Bool
     package var canMoveToDone: Bool
     package var canMoveToReview: Bool
-    /// Shows Move to Epic… in the card's menu.
+    /// Shows Add to Epic in the card's menu.
     package var canMoveToEpic = false
     /// The epic the task belongs to, tagged on the card in the epic's color wherever the card is.
     package var epic: EpicTag?
-    /// Shows Labels… in the card's menu.
+    /// Shows Labels in the card's menu.
     package var canEditLabels = false
     /// The task's labels, each with its name and color as every card with the label shows it,
     /// tagged on the card's top row after its epic's tag.
@@ -265,11 +265,11 @@ package struct TaskItemView: PHView {
         var menu: [CardProps.MenuItem] = []
         if model.canMoveToDone { menu.append(.init(id: "done", title: "Move to Done", icon: PHIcon.checkmarkCircle.name, testID: "move-task-to-done-menu-item")) }
         if model.canMoveToReview { menu.append(.init(id: "review", title: "Move to Review", icon: PHIcon.eye.name, testID: "move-task-to-review-menu-item")) }
-        if model.canMoveToEpic { menu.append(.init(id: "epic", title: "Move to Epic…", icon: PHIcon.squareStack3dUpFill.name, testID: "move-task-to-epic-menu-item")) }
-        if model.canEditLabels { menu.append(.init(id: "labels", title: "Labels…", icon: PHIcon.tagFill.name, testID: "edit-task-labels-menu-item")) }
-        menu.append(.init(id: "rename", title: "Rename…", icon: PHIcon.pencil.name, testID: "rename-task-menu-item"))
-        menu.append(.init(id: "stats", title: "Token Stats…", icon: PHIcon.chartBar.name, testID: "token-stats-task-menu-item"))
-        menu.append(.init(id: "delete", title: "Delete Task", icon: PHIcon.trash.name, destructive: true, testID: "delete-task-menu-item"))
+        if model.canMoveToEpic { menu.append(.init(id: "epic", title: "Add to Epic", icon: PHIcon.squareStack3dUpFill.name, testID: "move-task-to-epic-menu-item")) }
+        if model.canEditLabels { menu.append(.init(id: "labels", title: "Labels", icon: PHIcon.tagFill.name, testID: "edit-task-labels-menu-item")) }
+        menu.append(.init(id: "rename", title: "Rename", icon: PHIcon.pencil.name, testID: "rename-task-menu-item"))
+        menu.append(.init(id: "stats", title: "Token Stats", icon: PHIcon.chartBar.name, testID: "token-stats-task-menu-item"))
+        menu.append(.init(id: "delete", title: "Delete", icon: PHIcon.trash.name, destructive: true, testID: "delete-task-menu-item"))
         return CardProps(menu: menu, meter: model.cpu?.fraction, meterLabel: model.cpu?.label, meterTestID: "task-cpu-usage-bar-\(id)")
     }
 

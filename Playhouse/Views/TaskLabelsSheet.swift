@@ -44,7 +44,7 @@ package struct TaskTag: PHView {
     }
 }
 
-/// Labels…: every board label, each a toggle that puts it on the task or takes it off, and a field
+/// Labels: every board label, each a toggle that puts it on the task or takes it off, and a field
 /// that creates a new label on the task. It stays open, so several labels can be changed in a row.
 package struct TaskLabelsSheet: PHView {
     package struct Choice: Equatable {
@@ -147,7 +147,7 @@ extension KanbanBoardView {
         Dictionary(uniqueKeysWithValues: labelsQuery.results(in: modelContext).map { ($0.id, TaskItemModel.LabelTag(name: $0.name, color: $0.color)) })
     }
 
-    /// Labels…: every board label by name, those on the task checked, changed in the board's own
+    /// Labels: every board label by name, those on the task checked, changed in the board's own
     /// store as each is toggled or created.
     package func taskLabelsSheet(_ task: BoardTask) -> some PHView {
         var counts: [UUID: Int] = [:]

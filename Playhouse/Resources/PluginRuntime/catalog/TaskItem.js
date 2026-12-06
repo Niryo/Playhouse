@@ -34,9 +34,9 @@ function menuItems(task) {
   var items = [];
   if (task.canMoveToDone) items.push({ id: "done", title: "Move to Done", icon: "checkmark.circle", testID: "move-task-to-done-menu-item" });
   if (task.canMoveToReview) items.push({ id: "review", title: "Move to Review", icon: "eye", testID: "move-task-to-review-menu-item" });
-  items.push({ id: "rename", title: "Rename…", icon: "pencil", testID: "rename-task-menu-item" });
-  items.push({ id: "stats", title: "Token Stats…", icon: "chart.bar", testID: "token-stats-task-menu-item" });
-  items.push({ id: "delete", title: "Delete Task", icon: "trash", destructive: true, testID: "delete-task-menu-item" });
+  items.push({ id: "rename", title: "Rename", icon: "pencil", testID: "rename-task-menu-item" });
+  items.push({ id: "stats", title: "Token Stats", icon: "chart.bar", testID: "token-stats-task-menu-item" });
+  items.push({ id: "delete", title: "Delete", icon: "trash", destructive: true, testID: "delete-task-menu-item" });
   return items;
 }
 

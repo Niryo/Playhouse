@@ -263,7 +263,7 @@ package struct EpicTaskListSheet: PHView {
     }
 }
 
-/// Move to Epic: puts a task into one of the Backlog's epics, into a new one, or out of its own.
+/// Add to Epic: puts a task into one of the Backlog's epics, into a new one, or out of its own.
 package struct EpicPickerSheet: PHView {
     package struct Choice: Equatable {
         package var id: UUID
@@ -292,7 +292,7 @@ package struct EpicPickerSheet: PHView {
 
     package var body: some PHView {
         AtomStack(props: StackProps(axis: "v", spacing: 14, align: "leading", group: true), common: AtomCommon(testID: "epic-picker", width: 380)) {
-            AtomModalHeader(title: "Move to Epic", subtitle: taskTitle, icon: PHIcon.squareStack3dUpFill.name, idPrefix: "epic-picker", onClose: onCancel)
+            AtomModalHeader(title: "Add to Epic", subtitle: taskTitle, icon: PHIcon.squareStack3dUpFill.name, idPrefix: "epic-picker", onClose: onCancel)
             if epics.isEmpty {
                 AtomText(props: TextProps(text: "There are no epics yet. Name one to create it with this task.", size: 12, color: "secondary", wrap: true))
             } else {

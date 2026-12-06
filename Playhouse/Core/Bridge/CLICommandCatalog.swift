@@ -137,7 +137,7 @@ package enum CLICommandCatalog {
         command("label create", "--name <name> [--task <task-id>...]", "Create a label in its own color, optionally tagging tasks with it.", board),
         command("label rename", "<label-id> --name <name>", "Rename a label on every task it tags.", board),
         command("label add", "<label-id> --task <task-id> [--task <task-id>...]", "Tag tasks with a label, shown on their cards beside their epic.", board),
-        command("label remove", "<label-id> --task <task-id> [--task <task-id>...]", "Take a label off tasks.", board),
+        command("label remove", "<label-id> --task <task-id> [--task <task-id>...]", "Take a label off tasks; off its last task, the label is deleted.", board),
         command("label delete", "<label-id>", "Delete a label, taking it off every task; the tasks stay.", board),
 
         command("task progress publish", "<task-id> --type <planning|searching|building|running|testing|reviewing|writing|committing> [--detail <text>]",
