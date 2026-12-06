@@ -638,6 +638,44 @@ extension PlayhouseCLI {
             default:
                 throw CLIError.unknownCommand(args)
             }
+        case "label":
+            guard let operation = rest.first else { throw CLIError.usage("Missing label operation.") }
+            let tail = Array(rest.dropFirst())
+            func labelID(_ usage: String) throws -> String {
+                guard let id = tail.first, !id.hasPrefix("--") else { throw CLIError.usage(usage) }
+                return id
+            }
+            switch operation {
+            case "list":
+                guard tail.isEmpty else { throw CLIError.usage("Use: playhouse label list") }
+                return BridgeRequest(command: "label.list")
+            case "get", "show":
+                guard tail.count == 1 else { throw CLIError.usage("Use: playhouse label get <label-id>") }
+                return BridgeRequest(command: "label.get", arguments: ["labelID": .string(tail[0])])
+            case "create":
+                let flags = try parseFlags(tail, valueFlags: ["--name", "--task"])
+                return BridgeRequest(command: "label.create", arguments: [
+                    "name": .string(try requiredFlag("--name", flags: flags).first!),
+                    "taskIDs": .array((flags["--task"] ?? []).map(BridgeValue.string)),
+                ])
+            case "rename":
+                let id = try labelID("Use: playhouse label rename <label-id> --name <name>")
+                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--name"])
+                return BridgeRequest(command: "label.rename", arguments: [
+                    "labelID": .string(id), "name": .string(try requiredFlag("--name", flags: flags).first!)
+                ])
+            case "add", "remove":
+                let id = try labelID("Use: playhouse label \(operation) <label-id> --task <task-id> [--task <task-id>...]")
+                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--task"])
+                return BridgeRequest(command: "label.\(operation)", arguments: [
+                    "labelID": .string(id), "taskIDs": .array(try requiredFlag("--task", flags: flags).map(BridgeValue.string))
+                ])
+            case "delete":
+                guard tail.count == 1 else { throw CLIError.usage("Use: playhouse label delete <label-id>") }
+                return BridgeRequest(command: "label.delete", arguments: ["labelID": .string(tail[0])])
+            default:
+                throw CLIError.unknownCommand(args)
+            }
         case "workspace":
             if rest == ["repos", "list"] {
                 return BridgeRequest(command: "workspace.repositories.list")

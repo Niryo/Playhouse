@@ -16,7 +16,9 @@
     "hasPluginRow": false,
     "canMoveToDone": true,
     "canMoveToReview": false,
-    "canMoveToEpic": false
+    "canMoveToEpic": false,
+    "canEditLabels": false,
+    "labels": []
   },
   "blockedStatusMessage": "Blocked: 2 checks failing"
 }

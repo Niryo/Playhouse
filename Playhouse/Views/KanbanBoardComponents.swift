@@ -153,6 +153,8 @@ package struct KanbanColumnView: PHView {
     package var epics: [BacklogEpic] = []
     /// Every epic's name and color, by epic, for its tasks' cards.
     package var epicTags: [UUID: TaskItemModel.EpicTag] = [:]
+    /// Every board label's name and color, by label, for the cards of the tasks it tags.
+    package var labelTags: [UUID: TaskItemModel.LabelTag] = [:]
     package var epicActions = EpicBoardActions()
     package let onMoveTask: (UUID, TaskStatus) -> Void
     /// What the cards' plugins (`PluginPlacement.taskItem`) can do on the board.
@@ -166,6 +168,8 @@ package struct KanbanColumnView: PHView {
     package let onRenameTask: (BoardTask) -> Void
     package let onDeleteTask: (BoardTask) -> Void
     package let onShowTaskTokenStats: (BoardTask) -> Void
+    /// The card's Labels… item was chosen.
+    package var onEditTaskLabels: (BoardTask) -> Void = { _ in }
     @PHBinding package var draggedTaskID: UUID?
     /// True while a card this column can receive is being dragged.
     package let acceptsDraggedTask: Bool
@@ -270,6 +274,7 @@ package struct KanbanColumnView: PHView {
         let card = TaskCardView(
             task: task,
             epicTag: insideEpic ? nil : task.epicID.flatMap { epicTags[$0] },
+            labelTags: task.labelIDs.compactMap { labelTags[$0] },
             onOpen: { onOpenTask(task) },
             onRename: { onRenameTask(task) },
             onDelete: { onDeleteTask(task) },
@@ -279,7 +284,8 @@ package struct KanbanColumnView: PHView {
             onAddPlugin: onAddPlugin,
             onMoveToDone: TaskStatus.manualDoneSources.contains(task.status) ? { onMoveTask(task.id, .done) } : nil,
             onMoveToReview: TaskStatus.manualReviewSources.contains(task.status) ? { onMoveTask(task.id, .review) } : nil,
-            onMoveToEpic: { epicActions.moveTask(task) }
+            onMoveToEpic: { epicActions.moveTask(task) },
+            onEditLabels: { onEditTaskLabels(task) }
         )
         if TaskStatus.manualDoneSources.contains(task.status) {
             card.onDrag {
@@ -291,11 +297,12 @@ package struct KanbanColumnView: PHView {
         }
     }
 
-    package init(status: TaskStatus, tasks: [BoardTask], epics: [BacklogEpic] = [], epicTags: [UUID: TaskItemModel.EpicTag] = [:], epicActions: EpicBoardActions = EpicBoardActions(), onMoveTask: @escaping (UUID, TaskStatus) -> Void, pluginActions: PluginUIActions, onOpenPlugin: @escaping (PluginRecord, BoardTask) -> Void, onAddPlugin: @escaping (PluginPlacement) -> Void, onAddTask: @escaping () -> Void, onOpenTask: @escaping (BoardTask) -> Void, onRenameTask: @escaping (BoardTask) -> Void, onDeleteTask: @escaping (BoardTask) -> Void, onShowTaskTokenStats: @escaping (BoardTask) -> Void, draggedTaskID: PHBinding<UUID?>, acceptsDraggedTask: Bool, minHeight: CGFloat) {
+    package init(status: TaskStatus, tasks: [BoardTask], epics: [BacklogEpic] = [], epicTags: [UUID: TaskItemModel.EpicTag] = [:], labelTags: [UUID: TaskItemModel.LabelTag] = [:], epicActions: EpicBoardActions = EpicBoardActions(), onMoveTask: @escaping (UUID, TaskStatus) -> Void, pluginActions: PluginUIActions, onOpenPlugin: @escaping (PluginRecord, BoardTask) -> Void, onAddPlugin: @escaping (PluginPlacement) -> Void, onAddTask: @escaping () -> Void, onOpenTask: @escaping (BoardTask) -> Void, onRenameTask: @escaping (BoardTask) -> Void, onDeleteTask: @escaping (BoardTask) -> Void, onShowTaskTokenStats: @escaping (BoardTask) -> Void, onEditTaskLabels: @escaping (BoardTask) -> Void = { _ in }, draggedTaskID: PHBinding<UUID?>, acceptsDraggedTask: Bool, minHeight: CGFloat) {
         self.status = status
         self.tasks = tasks
         self.epics = epics
         self.epicTags = epicTags
+        self.labelTags = labelTags
         self.epicActions = epicActions
         self.onMoveTask = onMoveTask
         self.pluginActions = pluginActions
@@ -306,6 +313,7 @@ package struct KanbanColumnView: PHView {
         self.onRenameTask = onRenameTask
         self.onDeleteTask = onDeleteTask
         self.onShowTaskTokenStats = onShowTaskTokenStats
+        self.onEditTaskLabels = onEditTaskLabels
         _draggedTaskID = draggedTaskID
         self.acceptsDraggedTask = acceptsDraggedTask
         self.minHeight = minHeight
@@ -342,6 +350,7 @@ private struct TaskCardView: PHView {
     @PHEnvironment(TaskCPUUsageModel.self) private var cpuUsageModel
     let task: BoardTask
     let epicTag: TaskItemModel.EpicTag?
+    let labelTags: [TaskItemModel.LabelTag]
     let onOpen: () -> Void
     let onRename: () -> Void
     let onDelete: () -> Void
@@ -352,6 +361,7 @@ private struct TaskCardView: PHView {
     let onMoveToDone: (() -> Void)?
     let onMoveToReview: (() -> Void)?
     let onMoveToEpic: () -> Void
+    let onEditLabels: () -> Void
 
     var body: some PHView {
         TaskItemView(model: model, actions: TaskItemActions(
@@ -361,6 +371,7 @@ private struct TaskCardView: PHView {
                 case "done": onMoveToDone?()
                 case "review": onMoveToReview?()
                 case "epic": onMoveToEpic()
+                case "labels": onEditLabels()
                 case "rename": onRename()
                 case "stats": onShowTokenStats()
                 case "delete": onDelete()
@@ -385,7 +396,9 @@ private struct TaskCardView: PHView {
             canMoveToReview: onMoveToReview != nil
         )
         model.canMoveToEpic = true
+        model.canEditLabels = true
         model.epic = epicTag
+        model.labels = labelTags
         return model
     }
 }

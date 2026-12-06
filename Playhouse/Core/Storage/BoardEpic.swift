@@ -63,14 +63,27 @@ package enum EpicPalette {
     /// The palette position a stored index shows: epics saved under a longer palette hold indices
     /// past its end, which wrap.
     package static func slot(_ index: Int) -> Int {
-        ((index % colors.count) + colors.count) % colors.count
+        PaletteSlots.slot(index, count: colors.count)
     }
 
-    /// The first color after `last` that no index in `taken` holds, wrapping around; with every
-    /// color taken, the one after `last`.
     package static func next(after last: Int?, taken: Set<Int>) -> Int {
-        let start = last.map { (slot($0) + 1) % colors.count } ?? 0
-        return (0..<colors.count).map { (start + $0) % colors.count }.first { !taken.contains($0) } ?? start
+        PaletteSlots.next(after: last, taken: taken, count: colors.count)
+    }
+}
+
+/// How epics and labels pick their palette colors.
+package enum PaletteSlots {
+    /// The palette position a stored index shows: an index saved under a longer palette, past its
+    /// end, wraps.
+    package static func slot(_ index: Int, count: Int) -> Int {
+        ((index % count) + count) % count
+    }
+
+    /// The first slot after `last` that `taken` doesn't hold, wrapping around; with every slot
+    /// taken, the one after `last`.
+    package static func next(after last: Int?, taken: Set<Int>, count: Int) -> Int {
+        let start = last.map { (slot($0, count: count) + 1) % count } ?? 0
+        return (0..<count).map { (start + $0) % count }.first { !taken.contains($0) } ?? start
     }
 }
 

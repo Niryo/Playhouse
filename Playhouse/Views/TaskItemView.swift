@@ -66,6 +66,11 @@ package struct TaskItemModel: Codable, Equatable {
     package var canMoveToEpic = false
     /// The epic the task belongs to, tagged on the card in the epic's color wherever the card is.
     package var epic: EpicTag?
+    /// Shows Labels… in the card's menu.
+    package var canEditLabels = false
+    /// The task's labels, each with its name and color as every card with the label shows it,
+    /// tagged on the card's top row after its epic's tag.
+    package var labels: [LabelTag] = []
 
     /// An epic's name and color (#RRGGBB) as its tasks' cards show them.
     package struct EpicTag: Codable, Equatable {
@@ -74,6 +79,17 @@ package struct TaskItemModel: Codable, Equatable {
 
         package init(title: String, color: String) {
             self.title = title
+            self.color = color
+        }
+    }
+
+    /// A board label's name and color (#RRGGBB) as the cards of the tasks it tags show them.
+    package struct LabelTag: Codable, Equatable {
+        package var name: String
+        package var color: String
+
+        package init(name: String, color: String) {
+            self.name = name
             self.color = color
         }
     }
@@ -163,7 +179,7 @@ extension TaskItemModel {
     }
 }
 
-/// What a card's controls do. Menu ids: done, review, epic, rename, stats, delete.
+/// What a card's controls do. Menu ids: done, review, epic, labels, rename, stats, delete.
 package struct TaskItemActions {
     package var open: () -> Void = {}
     package var menu: (String) -> Void = { _ in }
@@ -178,7 +194,7 @@ package struct TaskItemActions {
 
 /// The board's task item, composed only of plugin atoms (Plugins/Atoms), so a
 /// plugin building the same item from the same atoms looks identical.
-/// Rows, top to bottom: the epic's tag (a task in an epic), the title, the live progress report, the schedule,
+/// Rows, top to bottom: the tags (the epic's, then the task's labels), the title, the live progress report, the schedule,
 /// the status message, the time with the token counter, then the row of
 /// task card plugins (`PluginPlacement.taskItem`) on the right, among them
 /// the built-in pull request controls and mode pill.
@@ -195,14 +211,8 @@ package struct TaskItemView: PHView {
             AtomStack(props: StackProps(axis: "v", spacing: 10, align: "leading")) {
                 // Every row but the token counter and the plugin row
                 // lets clicks through to the card.
-                if let epic = model.epic {
-                    AtomStack(
-                        props: StackProps(axis: "h", spacing: 5, align: "center", fill: epic.color, fillOpacity: 0.16, capsule: true, stroke: epic.color, strokeOpacity: 0.35, summary: true),
-                        common: AtomCommon(testID: "task-epic-tag-\(id)", label: "Epic: \(epic.title)", value: epic.color, paddingX: 8, paddingY: 3, passThrough: true)
-                    ) {
-                        AtomIcon(props: IconProps(name: PHIcon.squareStack3dUpFill.name, size: 9, weight: "semibold", color: epic.color))
-                        AtomText(props: TextProps(text: epic.title, size: 10, weight: "semibold", color: epic.color, lineLimit: 1))
-                    }
+                if model.epic != nil || !model.labels.isEmpty {
+                    tagRow
                 }
                 AtomStack(props: StackProps(axis: "h", spacing: 6), common: AtomCommon(testID: "task-title-\(id)", passThrough: true)) {
                     if model.titleSpinner { AtomSpinner() }
@@ -255,10 +265,24 @@ package struct TaskItemView: PHView {
         if model.canMoveToDone { menu.append(.init(id: "done", title: "Move to Done", icon: PHIcon.checkmarkCircle.name, testID: "move-task-to-done-menu-item")) }
         if model.canMoveToReview { menu.append(.init(id: "review", title: "Move to Review", icon: PHIcon.eye.name, testID: "move-task-to-review-menu-item")) }
         if model.canMoveToEpic { menu.append(.init(id: "epic", title: "Move to Epic…", icon: PHIcon.squareStack3dUpFill.name, testID: "move-task-to-epic-menu-item")) }
+        if model.canEditLabels { menu.append(.init(id: "labels", title: "Labels…", icon: PHIcon.tagFill.name, testID: "edit-task-labels-menu-item")) }
         menu.append(.init(id: "rename", title: "Rename…", icon: PHIcon.pencil.name, testID: "rename-task-menu-item"))
         menu.append(.init(id: "stats", title: "Token Stats…", icon: PHIcon.chartBar.name, testID: "token-stats-task-menu-item"))
         menu.append(.init(id: "delete", title: "Delete Task", icon: PHIcon.trash.name, destructive: true, testID: "delete-task-menu-item"))
         return CardProps(menu: menu, meter: model.cpu?.fraction, meterLabel: model.cpu?.label, meterTestID: "task-cpu-usage-bar-\(id)")
+    }
+
+    /// One row of tags: the epic's, then each label's, each in its own color.
+    private var tagRow: some PHView {
+        // No testID here: a container's identifier would replace its tags' own on macOS.
+        AtomStack(props: StackProps(axis: "h", spacing: 5, align: "center"), common: AtomCommon(passThrough: true)) {
+            if let epic = model.epic {
+                TaskTag(epic: epic, testID: "task-epic-tag-\(id)")
+            }
+            PHForEach(Array(model.labels.enumerated()), id: \.offset) { index, label in
+                TaskTag(label: label, testID: "task-label-tag-\(id)-\(index)")
+            }
+        }
     }
 
     private var timeRow: some PHView {

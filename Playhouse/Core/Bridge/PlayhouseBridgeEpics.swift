@@ -56,7 +56,8 @@ extension PlayhouseBridgeRuntime {
         return id
     }
 
-    private static func taskIDs(_ request: BridgeRequest, required: Bool) throws -> [UUID] {
+    /// The request's `taskIDs`, each a task UUID; epic and label commands name tasks this way.
+    static func taskIDs(_ request: BridgeRequest, required: Bool) throws -> [UUID] {
         let values = required ? try request.requiredStrings("taskIDs") : (request.arguments["taskIDs"]?.strings ?? [])
         return try values.map { value in
             guard let id = UUID(uuidString: value) else {

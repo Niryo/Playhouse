@@ -256,6 +256,14 @@ package final class BoardTask: PersistentModel {
     /// The epic (`BoardEpic`) the task belongs to, if any. It stays set when the task starts
     /// and finishes, so the epic can count its started and done members.
     package var epicID: UUID?
+    /// The IDs of the task's labels (`BoardLabel`), in the order they were added, as JSON; see `labelIDs`.
+    package var labelIDsData: Data?
+
+    /// The board labels the task is tagged with, shown on its card after its epic's tag.
+    package var labelIDs: [UUID] {
+        get { guard let labelIDsData else { return [] }; return (try? JSONDecoder().decode([UUID].self, from: labelIDsData)) ?? [] }
+        set { labelIDsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
 
     package var workspaceRootPaths: [String] {
         get {
@@ -374,6 +382,7 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("limitContinueAt", \.limitContinueAt),
         PersistedProperty("limitContinueLifecycleRevision", \.limitContinueLifecycleRevision),
         PersistedProperty("epicID", \.epicID),
+        PersistedProperty("labelIDsData", \.labelIDsData),
     ]
 
     package required init(storedID: UUID) {
