@@ -494,6 +494,8 @@
     "test_opencode_missing_session_and_unavailable_provider",
     "test_opencode_turn_survives_daemon_restart",
     "test_opencode_turn_held_elsewhere_at_restart_is_followed_later",
+    "test_claude_turn_held_elsewhere_at_restart_is_followed_later",
+    "test_codex_turn_held_elsewhere_at_restart_is_followed_later",
     "test_opencode_token_map_reads_session_messages",
     "test_plugin_agent_run_opencode_json_schema",
     "test_plugin_mcp_call_warm_session_and_allowlist",
