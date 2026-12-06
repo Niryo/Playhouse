@@ -249,6 +249,81 @@ extension PlayhouseUITests {
             summaries: ["in /tmp/playhouse-fixture", "in /tmp/playhouse-fixture"]
         )
     }
+    // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. While the turn runs, the visible conversation shows each call right after the message written before it, below that message and above the next one, in the order the calls ran, each settling to Completed in place; a call made after a progress message is never listed above it in Working for. Once the turn finishes, the calls leave the transcript and fold into Worked for with the turn's progress, which lists each of them.
+    func test_claude_running_turn_shows_tool_calls_after_their_messages() throws {
+        let executable = dataDirectory.appendingPathComponent("claude-fixture-timeline-tools")
+        try copyFixtureFile(at: WorkspaceFixture.root.appendingPathComponent("claude-fixture-ui"), to: executable)
+        claudeFixtureExecutable = executable.path
+        try Data("Playhouse test owns this Claude Code protocol fixture (v1).\n".utf8)
+            .write(to: dataDirectory.appendingPathComponent(".playhouse-claude-fixture-owner"))
+        // The fixture holds its turn after the call that followed its second message.
+        let ready = URL(fileURLWithPath: executable.path + ".timeline-tools-ready")
+        let release = URL(fileURLWithPath: executable.path + ".timeline-tools-release")
+        try "hold\n".write(toFile: executable.path + ".timeline-tools-pause", atomically: true, encoding: .utf8)
+        defer { try? "release\n".write(to: release, atomically: true, encoding: .utf8) }
+        let callIDs = ["toolu_timeline_status", "toolu_timeline_list", "toolu_timeline_fail", "toolu_timeline_mcp"]
+        let title = "Running turn tool calls"
+        launchApp(defaultParent: fixture.parent.path)
+        _ = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude"])
+        let taskID = try taskID(named: title)
+        openTask(named: title)
+        let composer = element("message-composer")
+        XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 10))
+        composer.click()
+        composer.typeText("Please show-tool-calls-inline.")
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready.path) }, timeout: 30),
+                      "The fixture should hold its turn after listing the files.")
+
+        func visibleText(_ text: String) -> XCUIElement {
+            app.groups.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        }
+        let scrollView = element("conversation-scroll-view")
+        let intro = visibleText("I'll check the repository status first.")
+        let middle = visibleText("The status is clean. Next I'll list the files and run the check.")
+        let statusRow = element("conversation-tool-call-\(callIDs[0])")
+        let listRow = element("conversation-tool-call-\(callIDs[1])")
+        XCTAssertTrue(listRow.waitToExist(timeout: 10), "A running turn's call should show after the message it followed.")
+        XCTAssertTrue(statusRow.exists && intro.exists && middle.exists, "The running turn's messages and its first call should be shown.")
+        // Each call joined its message's rows while it ran and settles there.
+        for row in [statusRow, listRow] {
+            XCTAssertTrue(waitUntil({ row.label.contains("Completed") }, timeout: 10), "The call should settle to Completed in place: \(row.label)")
+        }
+        XCTAssertTrue(scrollFullyIntoView(listRow, in: scrollView))
+        XCTAssertLessThan(intro.frame.minY, statusRow.frame.minY, "The first call should render below the message written before it.")
+        XCTAssertLessThan(statusRow.frame.minY, middle.frame.minY, "The first call should render above the next message.")
+        XCTAssertLessThan(middle.frame.minY, listRow.frame.minY,
+                          "A call made after a progress message should render below it, not above it in Working for.")
+        let disclosure = element("codex-activity-disclosure")
+        XCTAssertEqual(disclosure.value as? String, "Expanded, down chevron", "Working for stays open while the turn runs.")
+        for id in callIDs.prefix(2) {
+            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "codex-activity-row-\(id)").firstMatch.exists,
+                           "A call shown after its message should not also be listed in Working for: \(id)")
+        }
+        attachScreenshot(named: "Running turn shows each call after its message")
+        attachScreenshot(named: "Running turn's calls between its messages", around: [intro, middle, listRow])
+
+        try "release\n".write(to: release, atomically: true, encoding: .utf8)
+        XCTAssertTrue(waitUntil({
+            let history = (try? self.runCLI(["conversation", "history", taskID]))?["result"] as? [String: Any]
+            let messages = history?["messages"] as? [[String: Any]] ?? []
+            let runtime = (try? self.runCLI(["conversation", "runtime"]))?["result"] as? [String: Any]
+            let task = (try? self.runCLI(["task", "get", taskID]))?["result"] as? [String: Any]
+            guard let session = task?["claudeSessionID"] as? String else { return false }
+            return messages.contains { $0["phase"] as? String == "final_answer" }
+                && !(runtime?["activeThreadIDs"] as? [String] ?? []).contains(session)
+        }, timeout: 40), "The fixture turn should finish with an answer.")
+        // The finished turn folds its progress, and the calls with it, into Worked for.
+        XCTAssertTrue(waitUntil({ callIDs.allSatisfy { !self.element("conversation-tool-call-\($0)").exists } }, timeout: 10),
+                      "Once the turn finishes, its calls leave the transcript.")
+        XCTAssertTrue(expandLatestWorkedFor(), "The finished turn should offer its Worked for list.")
+        let details = element("codex-activity-details")
+        for id in callIDs {
+            XCTAssertTrue(details.descendants(matching: .any).matching(identifier: "codex-activity-row-\(id)").firstMatch.waitToExist(timeout: 5),
+                          "Worked for should list the finished turn's call \(id).")
+        }
+        attachScreenshot(named: "Finished turn folds its calls into Worked for")
+    }
     // case-contract: test_conversation_rejects_invalid_image_attachments | Malformed image data is rejected with a visible composer error and an invalid_argument bridge response, without creating conversation history or advancing task status.
     func test_conversation_rejects_invalid_image_attachments() throws {
         launchApp(defaultParent: fixture.parent.path)

@@ -493,8 +493,10 @@ extension PlayhouseUITests {
                     && !turnIsActive()
             }, timeout: 40), "The \(display) fixture turn \(index + 1) should finish with an answer.")
             if index == 0 {
-                XCTAssertFalse(element("conversation-tool-call-\(callIDs[0])").waitToExist(timeout: 2),
-                               "While its turn is the latest, a call stays in Worked for instead of rendering inline.")
+                // While the turn ran, each call showed after its message; the window folds them
+                // into Worked for with the turn's progress once it applies the finished turn.
+                XCTAssertTrue(waitUntil({ callIDs.allSatisfy { !self.element("conversation-tool-call-\($0)").exists } }, timeout: 10),
+                              "While its turn is the latest, a call stays in Worked for instead of rendering inline.")
             }
         }
 
