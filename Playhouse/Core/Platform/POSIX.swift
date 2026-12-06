@@ -170,6 +170,17 @@ package enum POSIX {
         return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     }
 
+    /// Renames `source` to `destination` in one step. Unlike `FileManager.moveItem`, it never
+    /// falls back to copying: across volumes it fails with EXDEV.
+    package static func rename(_ source: String, _ destination: String) throws {
+        #if canImport(Darwin)
+        let result = Darwin.rename(source, destination)
+        #else
+        let result = Glibc.rename(source, destination)
+        #endif
+        guard result == 0 else { throw posixError() }
+    }
+
     /// Exchanges two paths atomically. False when this platform can't, or either is missing.
     package static func swapFiles(_ source: String, _ destination: String) -> Bool {
         #if canImport(Darwin)
