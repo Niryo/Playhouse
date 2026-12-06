@@ -334,7 +334,12 @@ extension LinuxUIFixture {
             }
         }
         func clickInstalledPluginAction(_ action: String, pluginRow: String) throws {
-            try click(openPluginSubmenu(pluginRow, showing: action))
+            // The pointer rests on the action before the press, as a person's does: under load, a
+            // press synthesized in the instant the pointer entered the just-opened submenu's row
+            // never reached it (Enable after a relaunch wrote no setting).
+            try hover(openPluginSubmenu(pluginRow, showing: action))
+            Thread.sleep(forTimeInterval: 0.2)
+            try click(pluginsMenuRow(action))
         }
         let initial = try unwrap((try runCLI(["plugin", "list"])["result"] as? [String: Any])?["plugins"] as? [[String: Any]])
         try assert(initial.map { $0["id"] as? String } == ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands"],
@@ -700,6 +705,11 @@ extension LinuxUIFixture {
         let drafts = pluginsFolder.appendingPathComponent(".drafts/plugins")
         try cli(["plugin", "mode", "--on"])
         try click(waitForStableFrame("plugin-add-here-mainSidebar", timeout: .seconds(15)))
+        // Add here leaves Add Plugin mode in the update it makes, not at the window's next settings
+        // reconciliation seconds later (Linux Foundation posts no change notification for a write).
+        try waitUntil(timeout: .seconds(1), "Add here takes the Add Plugin mode bar away at once.") { try self.query("plugin-mode-banner") == nil }
+        _ = try waitFor("plugin-creation-name", timeout: .seconds(10))
+        try attach("Plugin setup without the Add Plugin mode bar")
         try click(waitFor("plugin-creation-name", timeout: .seconds(10)))
         try type("Blamos")
         try clickPluginCreationContinue()

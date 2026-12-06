@@ -115,7 +115,7 @@ for case in "${selected[@]}"; do
       GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE PLAYHOUSE_GTK_DUMP PLAYHOUSE_LINUX_UI_PROFILE; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
-  "${as_user[@]}" xvfb-run -a -s '-screen 0 1920x1200x24' dbus-run-session -- bash -euo pipefail -c '
+  "${as_user[@]}" xvfb-run -a -e "/ui-results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24' dbus-run-session -- bash -euo pipefail -c '
     openbox >"$6/openbox.log" 2>&1 &
     manager=$!
     audio=false
@@ -135,12 +135,26 @@ for case in "${selected[@]}"; do
       pactl get-default-sink >/dev/null
     fi
     # Openbox can take several seconds to claim the display when two cases start at once.
-    # On a host busy with other VMs it has taken longer than 30 seconds.
-    if ! timeout 90s bash -c '\''until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" &&
-      [[ "$wmctrl_ready" == *"window id #"* ]]; do sleep 0.05; done'\''; then
-      printf "Openbox did not claim the display within 90 seconds; its output is in openbox.log.\n" >&2
-      exit 1
-    fi
+    # On a host busy with other VMs it has taken longer than 30 seconds. Under that load it has
+    # also exited at once, unable to open the display xvfb-run had just reported ready; it is
+    # started again then, logging whether the X server answers, so the cause stays on record.
+    restarts=0
+    deadline=$((SECONDS + 90))
+    until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" && [[ "$wmctrl_ready" == *"window id #"* ]]; do
+      if (( SECONDS >= deadline )); then
+        printf "Openbox did not claim the display within 90 seconds (%s restarts); openbox.log:\n" "$restarts" >&2
+        cat "$6/openbox.log" "$6/xvfb.log" >&2 2>/dev/null || true
+        exit 1
+      fi
+      if ! kill -0 "$manager" 2>/dev/null && (( restarts < 3 )); then
+        restarts=$((restarts + 1))
+        { printf "Openbox exited before claiming %s; restart %s. xdpyinfo: " "$DISPLAY" "$restarts"
+          xdpyinfo >/dev/null 2>&1 && echo reachable || echo unreachable; } >>"$6/openbox.log"
+        openbox >>"$6/openbox.log" 2>&1 &
+        manager=$!
+      fi
+      sleep 0.05
+    done
     # Cases that check every page of the Plugin Catalog read a large accessibility tree many times.
     limit=900s
     if [[ "$1" == test_debug_highlight_native_atoms_outlines_atoms ||

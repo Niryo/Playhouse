@@ -47,16 +47,21 @@ package enum WorkspaceSettings {
     /// Preferences that go to disk as each is set. Linux Foundation otherwise keeps a write in
     /// this process until something synchronizes, and the daemon, which reads the file, would
     /// not see a setting the window just changed. `synchronize` merges by key, so it keeps
-    /// what another process wrote to other keys.
+    /// what another process wrote to other keys. Linux Foundation posts no change notification
+    /// for a write either, so defaults observers would see one made outside a view's own storage
+    /// (Add here leaving Add Plugin mode through the settings manager) only at the next
+    /// reconciliation, seconds later; each write posts it.
     private final class WriteThroughDefaults: UserDefaults {
         override func set(_ value: Any?, forKey defaultName: String) {
             super.set(value, forKey: defaultName)
             _ = synchronize()
+            NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: self)
         }
 
         override func removeObject(forKey defaultName: String) {
             super.removeObject(forKey: defaultName)
             _ = synchronize()
+            NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: self)
         }
     }
 
