@@ -32,6 +32,15 @@ repeat_in_updater() {
   test "$(python3 "$work/accessible-window.py" "$first_app" --id update-action --read-visible)" = 'Update to 0.1.11'
   activate update-action
   poll 25 visible_error "$1"
+  # The failed download keeps the release offered behind an Update failed button that retries it.
+  poll 15 retry_offered
+  python3 "$work/accessible-window.py" "$first_app" --id update-action --wait-absent
+}
+retry_offered() {
+  python3 "$work/accessible-window.py" "$first_app" --id update-retry | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d and d["name"]=="Update failed" and "Click to try again." in (d["help"] or ""),d'
 }
 
 assert_uninstalled() {
@@ -69,7 +78,7 @@ printf x >>"$archive"
 assert_failure download 'size|length'
 repeat_in_updater 'size|length'
 assert_uninstalled
-capture_state "$first_app" oversized-package update-error
+capture_state "$first_app" oversized-package update-retry
 
 printf 'Tamper 3/3: changed byte at the signed size\n'
 cp "$keep" "$archive"
@@ -86,6 +95,6 @@ PY
 assert_failure download 'signed SHA-256|checksum'
 repeat_in_updater 'signed SHA-256|checksum'
 assert_uninstalled
-capture_state "$first_app" changed-digest update-error
+capture_state "$first_app" changed-digest update-retry
 cp "$keep" "$archive"
 printf 'Linux installed 1/1: test_update_rejects_tampered_release passed.\n'

@@ -24,20 +24,27 @@ struct LinuxUpdateStatusBar: PHView {
                     AtomText(props: TextProps(text: "Installing update…", size: 12), common: AtomCommon(testID: "update-installing"))
                 case "waiting":
                     AtomText(props: TextProps(text: waitingReason(status), size: 12), common: AtomCommon(testID: "update-waiting"))
-                    updateButton("Restart Now", id: "update-restart-now") { await updates.install(whenIdle: false) }
+                    updateButton("Restart Now", id: "update-restart-now", help: restartNowHelp) { await updates.install(whenIdle: false) }
                 case "ready":
                     updateButton("Restart When Idle", id: "update-install") { await updates.install(whenIdle: true) }
-                    updateButton("Restart Now", id: "update-restart-now") { await updates.install(whenIdle: false) }
+                    updateButton("Restart Now", id: "update-restart-now", help: restartNowHelp) { await updates.install(whenIdle: false) }
                 case "downloading":
                     let percent = Int((status.progress ?? 0) * 100)
                     AtomText(props: TextProps(text: "Downloading update… \(percent)%", size: 12), common: AtomCommon(testID: "update-progress"))
                     updateButton("Cancel Download", id: "update-cancel-download") { await updates.cancel() }
                 case "available":
                     if let release = status.available {
-                        let help = release.publishedDay.map { "Playhouse \(release.version) was published \($0)." }
-                        updateButton("Update to \(release.version)", id: "update-action", help: help,
+                        updateButton("Update to \(release.version)", id: "update-action", help: offerHelp(release),
                                      disabled: updates.isUpdating) { await updates.update() }
                     }
+                    // A manual check stays at hand while a release is offered, as the macOS app menu's item.
+                    updateButton("Check for Updates", id: "update-check-now") { await updates.check() }
+                case "failed" where status.available != nil:
+                    // A failed download or check keeps the release offered; clicking downloads it again.
+                    updateButton("Update failed", id: "update-retry",
+                                 help: [updates.error ?? status.error, "Click to try again."].compactMap { $0 }.joined(separator: "\n"),
+                                 disabled: updates.isUpdating) { await updates.update() }
+                    updateButton("Check for Updates", id: "update-check-now") { await updates.check() }
                 default:
                     updateButton("Check for Updates", id: "update-check-now") { await updates.check() }
                 }
@@ -71,6 +78,15 @@ struct LinuxUpdateStatusBar: PHView {
             }
             await updates.dismissNotice()
         }
+    }
+
+    private let restartNowHelp = "Restart into the update now; running agents keep working."
+
+    /// The offer's tooltip names the release, its day and its notes, as the macOS Update button's.
+    private func offerHelp(_ release: ReleaseInfo) -> String {
+        let name = release.publishedDay.map { "Playhouse \(release.version) was published \($0)." } ?? "Playhouse \(release.version)"
+        let notes = release.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return notes.isEmpty ? name : "\(name)\n\(notes)"
     }
 
     private func waitingReason(_ status: UpdateStatus) -> String {
