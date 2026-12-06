@@ -15,7 +15,8 @@ import PlayhouseUI
 ///   saw), and one whose local branch and pull request have diverged is
 ///   synced with `task.pr.sync`; conflicts show as a red link, which the
 ///   Green and Merge modes fix;
-/// - failures show as an alert (`Playhouse.ui.alert`).
+/// - failures show as an alert (`Playhouse.ui.alert`); a probe failing the same way
+///   again doesn't repeat it.
 /// It probes when it appears, when the task moves (`task.statusChanged`) and
 /// when the app comes to the front (`app.focus`), through the shared
 /// `PluginThrottle` (`Playhouse.throttle`), and again a few minutes later
@@ -308,6 +309,7 @@ package struct PullRequestsPlugin: PHView {
         do {
             let probed = try await host.bridge("task.pr.status", ["taskID": .string(taskID), "shared": .bool(true)], as: [PullRequestReviewState].self)
             guard taskID == self.taskID else { return }
+            Self.probe(of: taskID).alertedFailure = nil
             // An empty answer is a store that hasn't caught up yet; keep the colours.
             if !probed.isEmpty { remember(probed) }
             if isInReview { syncIfNeeded(probed) }
@@ -317,6 +319,10 @@ package struct PullRequestsPlugin: PHView {
             // Review when the task moved to Done is answered by the daemon, whose status read
             // reports no state for a Done task whose worktrees are gone.
             guard taskID == self.taskID, isInReview else { return }
+            // A probe that keeps failing the same way alerts once, not on every refresh.
+            let message = PullRequestModePlugin.message(error)
+            guard Self.probe(of: taskID).alertedFailure != message else { return }
+            Self.probe(of: taskID).alertedFailure = message
             await alert(error)
         }
     }
@@ -372,4 +378,6 @@ package struct PullRequestsPlugin: PHView {
 @MainActor @Observable
 private final class PullRequestProbe {
     var states: [PullRequestReviewState]?
+    /// The failure the last alert showed, until a probe succeeds again.
+    var alertedFailure: String?
 }

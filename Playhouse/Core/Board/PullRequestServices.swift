@@ -114,11 +114,15 @@ package enum GitHubPullRequestManager {
         guard let number = record.pullRequestNumber else {
             throw BridgeCommandError(code: "invalid_transition", message: "This repository has no linked pull request.")
         }
-        let result = try run(executable, ["pr", "view", String(number), "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state"], directory: record.worktreePath)
+        let directory = ghDirectory(for: record)
+        let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state"], directory: directory)
         let response = try JSONDecoder().decode(PullRequestReviewResponse.self, from: Data(result.utf8))
         let localHead: String?
         var localHeadCommittedAt: Date?
-        if response.headRefOid != nil {
+        if directory != record.worktreePath {
+            // No readable checkout: nothing local can be unpushed, as for a pull request linked by URL alone.
+            localHead = response.headRefOid
+        } else if response.headRefOid != nil {
             let git = try PlayhouseProcessRunner.run(executable: "/usr/bin/git", arguments: ["log", "-1", "--format=%H%n%ct", "HEAD"], directory: record.worktreePath)
             guard git.status == 0 else {
                 throw BridgeCommandError(code: "operation_failed", message: "Couldn't inspect the local head for pull request #\(number).")
@@ -134,7 +138,7 @@ package enum GitHubPullRequestManager {
             headRecentlyCommitted: localHeadCommittedAt.map { Date().timeIntervalSince($0) < checksRegistrationGrace } ?? false
         )
         let unresolvedThreads = includeReviewThreads && response.mergedAt == nil
-            ? try unresolvedReviewThreadCount(url: record.pullRequestURL, number: number, directory: record.worktreePath, executable: executable)
+            ? try unresolvedReviewThreadCount(url: record.pullRequestURL, number: number, directory: directory, executable: executable)
             : nil
         return PullRequestReviewState(
             repositoryPath: record.repositoryPath, worktreePath: record.worktreePath, branch: record.branch,
@@ -262,7 +266,7 @@ package enum GitHubPullRequestManager {
     }
 
     package static func findOpen(_ record: RepositoryWorktreeRecord, executable: String) throws -> PullRequest? {
-        let result = try run(executable, ["pr", "list", "--head", record.branch, "--state", "open", "--json", "number,url,baseRefName", "--limit", "1"], directory: record.worktreePath)
+        let result = try run(executable, ["pr", "list", "--head", record.branch, "--state", "open", "--json", "number,url,baseRefName", "--limit", "1"], directory: ghDirectory(for: record))
         guard let pullRequest = try JSONDecoder().decode([PullRequest].self, from: Data(result.utf8)).first else {
             return nil
         }
@@ -286,7 +290,7 @@ package enum GitHubPullRequestManager {
     /// The pull request GitHub has for `branch` in any state: an open one first, then a
     /// merged one, then the most recent closed one. Nil when the branch has none.
     package static func find(branch: String, record: RepositoryWorktreeRecord, executable: String) throws -> PullRequestDetails? {
-        let result = try run(executable, ["pr", "list", "--head", branch, "--state", "all", "--json", "number,url,state,headRefName", "--limit", "20"], directory: record.worktreePath)
+        let result = try run(executable, ["pr", "list", "--head", branch, "--state", "all", "--json", "number,url,state,headRefName", "--limit", "20"], directory: ghDirectory(for: record))
         let pullRequests = try JSONDecoder().decode([PullRequestDetails].self, from: Data(result.utf8))
         return pullRequests.first { $0.state.uppercased() == "OPEN" }
             ?? pullRequests.first(where: \.isMerged)
@@ -295,7 +299,7 @@ package enum GitHubPullRequestManager {
 
     /// The pull request at `url`, read in the worktree's repository.
     package static func view(url: String, record: RepositoryWorktreeRecord, executable: String) throws -> PullRequestDetails {
-        let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName"], directory: record.worktreePath)
+        let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName"], directory: ghDirectory(for: record))
         return try JSONDecoder().decode(PullRequestDetails.self, from: Data(result.utf8))
     }
 
@@ -304,7 +308,7 @@ package enum GitHubPullRequestManager {
         if let mergeTarget = configuredMergeTarget(for: record) {
             arguments += ["--base", mergeTarget]
         }
-        let result = try run(executable, arguments, directory: record.worktreePath)
+        let result = try run(executable, arguments, directory: ghDirectory(for: record))
         guard let url = result.split(whereSeparator: \.isNewline).last.map(String.init),
               URL(string: url)?.host != nil,
               let number = URL(string: url)?.pathComponents.last.flatMap(Int.init) else {
@@ -335,9 +339,12 @@ package enum GitHubPullRequestManager {
         guard let number = record.pullRequestNumber else {
             throw BridgeCommandError(code: "invalid_transition", message: "This repository has no linked pull request.")
         }
+        let directory = ghDirectory(for: record)
+        // Outside a checkout `gh` needs the repository named.
+        let repository = directory == checkoutFreeDirectory ? record.pullRequestURL.flatMap(repositorySlug).map { [$0] } ?? [] : []
         let allowed = try JSONDecoder().decode(
             RepositoryMergeMethods.self,
-            from: Data(run(executable, ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"], directory: record.worktreePath).utf8)
+            from: Data(run(executable, ["repo", "view"] + repository + ["--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"], directory: directory).utf8)
         )
         let method: String
         if allowed.squashMergeAllowed != false { method = "squash" }
@@ -346,14 +353,35 @@ package enum GitHubPullRequestManager {
         else {
             throw BridgeCommandError(code: "operation_failed", message: "The repository of pull request #\(number) allows no merge method.")
         }
-        _ = try run(executable, ["pr", "merge", String(number), "--\(method)", "--match-head-commit", headOid], directory: record.worktreePath)
+        _ = try run(executable, ["pr", "merge", selector(number, record: record, directory: directory), "--\(method)", "--match-head-commit", headOid], directory: directory)
         return method
     }
 
     package static func isMerged(_ record: RepositoryWorktreeRecord, executable: String) throws -> Bool {
         guard let number = record.pullRequestNumber else { return true }
-        let result = try run(executable, ["pr", "view", String(number), "--json", "mergedAt"], directory: record.worktreePath)
+        let directory = ghDirectory(for: record)
+        let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt"], directory: directory)
         return try JSONDecoder().decode(PullRequestState.self, from: Data(result.utf8)).mergedAt != nil
+    }
+
+    /// Where `gh` runs for a worktree's pull request: the worktree while git can read it, else
+    /// its repository, which has the same remotes, so a worktree that is missing or that git
+    /// lost track of doesn't fail every pull request request.
+    private static func ghDirectory(for record: RepositoryWorktreeRecord) -> String {
+        if PlayhouseWorktreeManager.hasWorkingGitLink(record.worktreePath) { return record.worktreePath }
+        if PlayhouseWorktreeManager.hasWorkingGitLink(record.repositoryPath) { return record.repositoryPath }
+        return checkoutFreeDirectory
+    }
+
+    /// The pull request as `gh` names it from `directory`: its number in a checkout, its URL outside one.
+    private static func selector(_ number: Int, record: RepositoryWorktreeRecord, directory: String) -> String {
+        directory == checkoutFreeDirectory ? record.pullRequestURL ?? String(number) : String(number)
+    }
+
+    /// "owner/name" of a GitHub pull request URL.
+    private static func repositorySlug(_ url: String) -> String? {
+        let components = URL(string: url)?.pathComponents.filter { $0 != "/" } ?? []
+        return components.count >= 2 ? "\(components[0])/\(components[1])" : nil
     }
 
     private static func run(_ executable: String, _ arguments: [String], directory: String) throws -> String {

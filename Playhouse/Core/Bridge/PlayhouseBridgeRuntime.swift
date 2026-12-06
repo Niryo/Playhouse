@@ -98,6 +98,8 @@ package final class PlayhouseBridgeRuntime {
             let settings = WorkspaceSettingsManager(defaults: preferences)
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)
             workspaces.startDeferredRepositoryRemovalReconcile()
+            // Worktree folders an earlier process renamed aside but didn't finish deleting.
+            PlayhouseWorktreeDisposal.sweepOnce(root: worktreeRoot)
             try taskManager.importLegacyPullRequestModes(into: settings)
             try taskManager.pinPullRequestModeOfExistingTasks(into: settings)
 
@@ -559,10 +561,12 @@ package final class PlayhouseBridgeRuntime {
             case "conversation.history":
                 let taskID = try request.requiredUUID("taskID")
                 let clients = conversationClients()
+                #if DEBUG
                 // Tests slow the read down to see what a window shows until it answers.
                 if let delay = PlayhouseProcessEnvironment.current["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS"].flatMap(TimeInterval.init), delay > 0 {
                     try? await Task.sleep(for: .seconds(delay))
                 }
+                #endif
                 let reconciled = try await taskManager.reconcileLifecycleStatusOnOpen(taskID, clients: clients)
                 let conversations = ConversationManager(
                     tasks: taskManager, clients: clients, settingsManager: settings, defersHistoryImages: request.defersHistoryImages

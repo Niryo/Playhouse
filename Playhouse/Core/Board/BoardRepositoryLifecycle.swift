@@ -730,13 +730,15 @@ extension BoardTaskManager {
                 // caller must confirm before that happens.
                 var dirty: [String] = []
                 for record in removable where FileManager.default.fileExists(atPath: record.worktreePath) {
-                    if try await worktreeService.hasChanges(record) { dirty.append(record.worktreePath) }
+                    if try await worktreeService.hasChangesBeforeRemoval(record, root: worktreeRoot) { dirty.append(record.worktreePath) }
                 }
                 if !dirty.isEmpty { throw PlayhouseManagerError.uncommittedChanges(dirty) }
             }
+            // Each worktree is renamed aside and unregistered here; its files are deleted in
+            // the background, so the move never waits for them.
             try await withRepositoryAllocationLocks(originalRepositories.map(\.repositoryPath)) {
                 for record in removable {
-                    try await worktreeService.removeAfterConfirmation(record)
+                    try await worktreeService.detachForDeletion(record, root: worktreeRoot)
                 }
             }
             task.status = .done
