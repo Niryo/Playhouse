@@ -248,7 +248,7 @@ extension PlayhouseCLI {
                     "allowDiscardingUncommittedChanges": .boolean(flags.contains("--discard-changes"))
                 ])
             case "pr":
-                let prUsage = "Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [resolve-and-push|resolve-only|keep], playhouse task pr create <task-id> [--if-needed] [--title <title>] [--body <text>], playhouse task pr link <task-id> (--worktree <path>|--repo <path>) --url <pr-url>, playhouse task pr status <task-id> [--review-threads] [--shared], or playhouse task pr autopilot <task-id> [--merge] [--reset-attempts] [--confirm-with <plugin-id>]"
+                let prUsage = "Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [resolve-and-push|resolve-only|keep], playhouse task pr create <task-id> [--if-needed] [--title <title>] [--body <text>], playhouse task pr link <task-id> [--worktree <path>|--repo <path>] --url <pr-url>, playhouse task pr unlink <task-id> --url <pr-url>, playhouse task pr status <task-id> [--review-threads] [--shared], or playhouse task pr autopilot <task-id> [--merge] [--reset-attempts] [--confirm-with <plugin-id>]"
                 guard tail.count >= 2 else {
                     throw CLIError.usage("Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [action]")
                 }
@@ -273,10 +273,18 @@ extension PlayhouseCLI {
                     return BridgeRequest(command: "task.pr.create", arguments: arguments)
                 case "link":
                     let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--repo", "--worktree", "--url"])
-                    var arguments = try Self.worktreeArguments(flags, usage: "Use: playhouse task pr link <task-id> (--worktree <path>|--repo <path>) --url <pr-url>")
+                    // Without a worktree, the pull request is linked to the task by its URL alone.
+                    var arguments = flags["--repo"] == nil && flags["--worktree"] == nil
+                        ? [:]
+                        : try Self.worktreeArguments(flags, usage: "Use: playhouse task pr link <task-id> [--worktree <path>|--repo <path>] --url <pr-url>")
                     arguments["taskID"] = .string(tail[1])
                     arguments["url"] = .string(try requiredFlag("--url", flags: flags).first!)
                     return BridgeRequest(command: "task.pr.link", arguments: arguments)
+                case "unlink":
+                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--url"])
+                    return BridgeRequest(command: "task.pr.unlink", arguments: [
+                        "taskID": .string(tail[1]), "url": .string(try requiredFlag("--url", flags: flags).first!)
+                    ])
                 case "conflicts":
                     guard tail.count == 2 else { throw CLIError.usage(prUsage) }
                     return BridgeRequest(command: "task.pr.conflicts", arguments: ["taskID": .string(tail[1])])
@@ -375,12 +383,20 @@ extension PlayhouseCLI {
                         arguments: ["taskID": .string(id), "repositoryPath": .string(repository)]
                     )
                 case "add-worktree":
-                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--repo", "--branch", "--branch-from"])
+                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--repo", "--branch", "--branch-from", "--existing-branch"])
                     var arguments: [String: BridgeValue] = [
                         "taskID": .string(id), "repositoryPath": .string(try requiredFlag("--repo", flags: flags).first!)
                     ]
                     if let branch = flags["--branch"]?.last { arguments["branch"] = .string(branch) }
                     if let branchFrom = flags["--branch-from"]?.last { arguments["branchFrom"] = .string(branchFrom) }
+                    // Checks out a branch the remote already has instead of creating one.
+                    if let existing = flags["--existing-branch"]?.last {
+                        guard flags["--branch"] == nil, flags["--branch-from"] == nil else {
+                            throw CLIError.usage("Use: playhouse task repository add-worktree <task-id> --repo <path> --existing-branch <name>, without --branch or --branch-from")
+                        }
+                        arguments["branch"] = .string(existing)
+                        arguments["existingBranch"] = .boolean(true)
+                    }
                     return BridgeRequest(command: "task.repository.add-worktree", arguments: arguments)
                 case "remove", "renew", "resolve":
                     let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--repo", "--worktree", "--worktree-branch"])
@@ -1248,8 +1264,12 @@ extension PlayhouseCLI {
             guard let id = tail.first else { throw CLIError.usage("A task ID is required.") }
             switch operation {
             case "watch":
-                guard tail.count == 1 else { throw CLIError.usage("Use: playhouse conversation watch <task-id>") }
-                return BridgeRequest(command: "conversation.events.subscribe", arguments: ["taskID": .string(id)])
+                guard tail.count == 1 || tail.dropFirst() == ["--await-held-turn"] else {
+                    throw CLIError.usage("Use: playhouse conversation watch <task-id> [--await-held-turn]")
+                }
+                var arguments: [String: BridgeValue] = ["taskID": .string(id)]
+                if tail.count == 2 { arguments["awaitHeldTurn"] = .boolean(true) }
+                return BridgeRequest(command: "conversation.events.subscribe", arguments: arguments)
             case "history":
                 let options = Array(tail.dropFirst())
                 let flags = try parseFlags(options.filter { $0 != "--defer-images" && $0 != "--include-task" }, valueFlags: ["--limit", "--before", "--after", "--page"])

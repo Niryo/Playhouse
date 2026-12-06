@@ -25,31 +25,23 @@ extension ConversationManager {
                 entry.server.removeFiles(socketPath: entry.manifest.socketPath)
             }
         }
-        var followed = Set<UUID>()
-        for taskID in tasks.tasksWithCutOffTurns() {
-            guard let task = try? tasks.conversationSubject(taskID) else {
-                tasks.clearConversationTurnOutcome(taskID)
-                continue
-            }
-            var attached = false
-            if task.conversationProvider == .codex, let threadID = task.codexThreadID,
-               let live = liveServers.first(where: { $0.manifest.threads[threadID] != nil }),
-               let client = CodexAppServerClient.sharedClient(for: live.server, runDirectory: storeDirectory) {
-                attached = await reattachTurn(taskID: taskID, client: client, threadID: threadID)
-            } else if task.conversationProvider == .claude, let sessionID = task.claudeSessionID {
-                attached = await reattachTurn(taskID: taskID, client: clients.claude, threadID: sessionID)
-            } else if task.conversationProvider == .opencode, let sessionID = task.openCodeSessionID {
-                attached = await reattachTurn(taskID: taskID, client: clients.opencode, threadID: sessionID)
-            }
-            if attached { followed.insert(taskID) } else { await settleTurnLostInRestart(taskID: taskID) }
-        }
+        let followed = await followCutOffTurns(storeDirectory: storeDirectory, liveCodexServers: liveServers)
         await recoverUnfiledStandaloneChatTurnsAtStartup(skipping: followed)
         for live in liveServers {
             await CodexAppServerClient.sharedClient(for: live.server, runDirectory: storeDirectory)?.adoptSharedServer()
         }
+        // A turn still marked running that this daemon could not follow keeps its agent: another
+        // process may still own the turn, or its task could not be read just now. A later tick
+        // follows it (`followCutOffTurns`). Stopping its agent here would leave the task In
+        // Progress with nothing behind it and nothing left to settle it.
+        guard let kept = keptTurnSessionIDs() else {
+            PlayhouseDiagnostics.record("conversation.turn.reattach_cleanup_deferred", fields: [:])
+            return
+        }
         // A run whose task has no cut-off turn left is one whose turn already settled.
         let claudeRuns = ClaudeRunFiles.runsDirectory(dataDirectory: storeDirectory)
-        for run in ClaudeRunFiles.runs(in: claudeRuns) where !ClaudeCodeClient.hasActiveRunner(sessionID: run.manifest.sessionID) {
+        for run in ClaudeRunFiles.runs(in: claudeRuns)
+        where !ClaudeCodeClient.hasActiveRunner(sessionID: run.manifest.sessionID) && !kept.contains(run.manifest.sessionID) {
             await ClaudeAgentRun.attach(directory: run.directory)?.terminateAndRemove()
         }
         // Every live OpenCode server is adopted, so its idle stop runs in this daemon. A turn it
@@ -62,10 +54,86 @@ extension ConversationManager {
                 continue
             }
             guard let connection = OpenCodeServerConnection.adopt(entry.server, manifest: entry.manifest) else { continue }
-            for sessionID in connection.manifest.turns.keys where !OpenCodeClient.hasActiveTurn(sessionID: sessionID) {
+            for sessionID in connection.manifest.turns.keys
+            where !OpenCodeClient.hasActiveTurn(sessionID: sessionID) && !kept.contains(sessionID) {
                 connection.recordTurn(sessionID, nil)
             }
         }
+    }
+
+    /// Follows every turn a daemon of this service was running when it exited and that no
+    /// process follows now. The startup scan runs it once; the schedule tick runs it again, so a
+    /// turn that scan had to leave (another process still held it, or its task could not be
+    /// read) is followed once it can be, and ends through the usual recovery: results, the one
+    /// recovery prompt, then Blocked. Returns the tasks it followed.
+    @discardableResult
+    package func followCutOffTurns(
+        storeDirectory: URL,
+        liveCodexServers: [(server: CodexSharedServer, manifest: CodexServerManifest)]? = nil
+    ) async -> Set<UUID> {
+        // Read only once a Codex turn needs them: the tick runs this every 30 seconds.
+        var liveServers = liveCodexServers
+        func codexServers() -> [(server: CodexSharedServer, manifest: CodexServerManifest)] {
+            if let liveServers { return liveServers }
+            let found = CodexSharedServer.manifests(
+                in: CodexSharedServer.runsDirectory(dataDirectory: storeDirectory), serviceName: AgentRunService.name
+            ).filter { $0.manifest.process?.isAlive == true }
+            liveServers = found
+            return found
+        }
+        var followed = Set<UUID>()
+        for taskID in tasks.tasksWithCutOffTurns() {
+            let task: any ConversationSubject
+            do {
+                task = try tasks.conversationSubject(taskID)
+            } catch PlayhouseManagerError.taskNotFound {
+                tasks.clearConversationTurnOutcome(taskID)
+                continue
+            } catch {
+                // Not a deleted task: the store could not answer now. Its marker stays.
+                var fields = PlayhouseDiagnostics.errorFields(error)
+                fields["taskID"] = taskID.uuidString
+                PlayhouseDiagnostics.record("conversation.turn.reattach_deferred", fields: fields)
+                continue
+            }
+            var outcome = ReattachOutcome.agentGone
+            if task.conversationProvider == .codex, let threadID = task.codexThreadID,
+               let live = codexServers().first(where: { $0.manifest.threads[threadID] != nil }),
+               let client = CodexAppServerClient.sharedClient(for: live.server, runDirectory: storeDirectory) {
+                outcome = await reattachTurn(taskID: taskID, client: client, threadID: threadID)
+            } else if task.conversationProvider == .claude, let sessionID = task.claudeSessionID {
+                outcome = await reattachTurn(taskID: taskID, client: clients.claude, threadID: sessionID)
+            } else if task.conversationProvider == .opencode, let sessionID = task.openCodeSessionID {
+                outcome = await reattachTurn(taskID: taskID, client: clients.opencode, threadID: sessionID)
+            }
+            switch outcome {
+            case .attached: followed.insert(taskID)
+            case .agentGone: await settleTurnLostInRestart(taskID: taskID)
+            case .settledElsewhere, .deferred: break
+            }
+        }
+        return followed
+    }
+
+    /// The provider sessions of turns still marked running that this daemon does not follow, whose
+    /// agents must be left alone; nil when such a task could not be read, so its session is unknown.
+    package func keptTurnSessionIDs() -> Set<String>? {
+        var sessions = Set<String>()
+        for taskID in tasks.tasksWithTurnMarkers() {
+            let task: any ConversationSubject
+            do {
+                task = try tasks.conversationSubject(taskID)
+            } catch PlayhouseManagerError.taskNotFound {
+                continue
+            } catch {
+                return nil
+            }
+            for session in [task.claudeSessionID, task.openCodeSessionID].compactMap({ $0 })
+            where !ClaudeCodeClient.hasActiveRunner(sessionID: session) && !OpenCodeClient.hasActiveTurn(sessionID: session) {
+                sessions.insert(session)
+            }
+        }
+        return sessions
     }
 
     /// Stops agent processes of this data folder that no run or server manifest accounts for:
@@ -125,8 +193,27 @@ extension ConversationManager {
     /// A cut-off turn whose agent didn't survive: it waits for the user, with its conversation
     /// kept, rather than staying In Progress with nothing behind it.
     package func settleTurnLostInRestart(taskID: UUID) async {
+        // Inside the turn's reservation, and only while its marker is there: a send that took
+        // the turn since it was listed owns the task's status and marker now.
+        _ = try? await tasks.withConversationTurnReservationIfFree(taskID) {
+            guard self.tasks.hasConversationTurnMarker(taskID) else { return }
+            await self.settleReservedTurnLostInRestart(taskID: taskID)
+        }
+    }
+
+    private func settleReservedTurnLostInRestart(taskID: UUID) async {
+        let task: any ConversationSubject
+        do {
+            task = try tasks.conversationSubject(taskID)
+        } catch PlayhouseManagerError.taskNotFound {
+            tasks.clearConversationTurnOutcome(taskID)
+            return
+        } catch {
+            // The marker stays, so a later tick settles the task once the store answers.
+            return
+        }
         defer { tasks.clearConversationTurnOutcome(taskID) }
-        guard let task = try? tasks.conversationSubject(taskID), task.status == .inProgress else { return }
+        guard task.status == .inProgress else { return }
         if let pending = try? transcripts.readState(taskID).pendingUserInputRequest, pending.threadID == task.activeConversationID {
             // A saved question stays answerable, as when the task is reconciled on open.
             return
@@ -149,15 +236,30 @@ extension ConversationManager {
         ), threadID: threadID)
     }
 
+    package enum ReattachOutcome {
+        /// The turn is this daemon's own now.
+        case attached
+        /// The turn's agent is gone.
+        case agentGone
+        /// The turn settled before this daemon took its reservation: nothing to follow or settle.
+        case settledElsewhere
+        /// Another process took the turn's reservation first, or its task could not be read: a
+        /// later tick tries again.
+        case deferred
+    }
+
     /// Follows one cut-off turn in the background, holding its turn reservation as a send would,
-    /// and returns once the turn is this daemon's own (true) or turned out to have no agent (false).
-    package func reattachTurn(taskID: UUID, client: ConversationProviderClient, threadID: String) async -> Bool {
-        guard let task = try? tasks.conversationSubject(taskID),
-              let workspace = try? launchWorkspace(for: task, roots: task.workspaceRootPaths.map { URL(fileURLWithPath: $0, isDirectory: true) }) else {
-            return false
+    /// and returns once the turn is this daemon's own, turned out to have no agent, or turned out
+    /// to have settled meanwhile.
+    package func reattachTurn(taskID: UUID, client: ConversationProviderClient, threadID: String) async -> ReattachOutcome {
+        guard let task = try? tasks.conversationSubject(taskID) else { return .deferred }
+        guard let workspace = try? launchWorkspace(for: task, roots: task.workspaceRootPaths.map { URL(fileURLWithPath: $0, isDirectory: true) }) else {
+            return .agentGone
         }
         let provider = task.conversationProvider
         let attached = AsyncFlag()
+        let settledElsewhere = AsyncFlag()
+        let heldElsewhere = AsyncFlag()
         BridgeBackgroundWork.start {
             let onUpdate: (ConversationUpdate) -> Void = { update in
                 if Self.historyVisibleUpdateTypes.contains(update.type) { Self.bumpVisibleRevision(taskID) }
@@ -165,7 +267,14 @@ extension ConversationManager {
             }
             var followed = false
             do {
-                try await self.tasks.withConversationTurnReservation(taskID) {
+                // Never waits: a send that took the turn since the listing owns it now, and a
+                // tick must not stall behind that whole turn.
+                let reserved: Void? = try await self.tasks.withConversationTurnReservationIfFree(taskID) {
+                    // A process that held the turn until now settled it: its marker is gone.
+                    guard self.tasks.hasConversationTurnMarker(taskID) else {
+                        settledElsewhere.set(true)
+                        return
+                    }
                     ConversationTurnEvents.begin(taskID)
                     defer { ConversationTurnEvents.end(taskID) }
                     defer { Self.bumpVisibleRevision(taskID) }
@@ -174,17 +283,22 @@ extension ConversationManager {
                         workspace: workspace, attached: attached, onUpdate: onUpdate
                     )
                 }
+                if reserved == nil { heldElsewhere.set(true) }
             } catch {
                 var fields = PlayhouseDiagnostics.errorFields(error)
                 fields["taskID"] = taskID.uuidString
                 PlayhouseDiagnostics.record("conversation.turn.reattach_failed", fields: fields)
             }
+            settledElsewhere.set(false)
+            heldElsewhere.set(false)
             attached.set(false)
             if followed, !Self.dispatchingQueuedTaskIDs.contains(taskID) {
                 await self.dispatchQueuedMessages(taskID: taskID, mode: .code, modelID: nil, onUpdate: onUpdate, onUserInput: { _ in })
             }
         }
-        return await attached.value
+        if await attached.value { return .attached }
+        if await heldElsewhere.value { return .deferred }
+        return await settledElsewhere.value ? .settledElsewhere : .agentGone
     }
 
     /// Runs inside the task's turn reservation. Returns whether a turn was followed to its end.

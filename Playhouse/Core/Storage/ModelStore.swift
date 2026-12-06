@@ -527,7 +527,7 @@ package enum ModelStoreSchema {
     /// reads report, never something papered over.
     /// `ModelStoreTests.testTheSchemaVersionMatchesThePersistedColumns` fails until the
     /// version and its recorded column list there are updated together.
-    package static let version = 5
+    package static let version = 6
 
     package static func migrate(_ db: Database) throws {
         guard try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0 < version else { return }

@@ -164,9 +164,10 @@ package struct RemoteConversationManager {
         } catch {
             await recoverFromFailedTurn(taskID: taskID, error: error)
             // The agent outlives its daemon: the fresh daemon that just reconciled the task
-            // reattached a turn that is still running, so this send continues by following it.
+            // reattached a turn that is still running, or follows it once the process still
+            // holding it lets go, so this send continues by following it.
             if error is DaemonClientError,
-               (try? await watch(taskID: taskID, onUpdate: onUpdate, onUserInput: onUserInput)) == true,
+               (try? await watch(taskID: taskID, awaitingHeldTurn: true, onUpdate: onUpdate, onUserInput: onUserInput)) == true,
                let history = try? await history(taskID: taskID, messageLimit: ConversationHistory.windowPageSize) {
                 return history
             }
@@ -176,15 +177,19 @@ package struct RemoteConversationManager {
 
     /// Streams the task's running turn, whoever started it (another window, the CLI,
     /// a schedule, or a turn the daemon reattached after a restart), until it ends.
-    /// Returns false when no turn was running.
+    /// Returns false when no turn was running. `awaitingHeldTurn` first waits for a turn still
+    /// marked running that the daemon doesn't follow yet, until it is followed or settled.
     package func watch(
         taskID: UUID,
+        awaitingHeldTurn: Bool = false,
         onUpdate: @escaping (ConversationUpdate) -> Void,
         onUserInput: @escaping (ConversationUserInputRequest) -> Void = { _ in }
     ) async throws -> Bool {
         let forward = forwardUpdates(onUpdate)
-        let result = try await daemon.call("conversation.events.subscribe", ["taskID": id(taskID)]) { event in
-            guard event.type != "watching" else { return }
+        var arguments: [String: BridgeValue] = ["taskID": id(taskID)]
+        if awaitingHeldTurn { arguments["awaitHeldTurn"] = .boolean(true) }
+        let result = try await daemon.call("conversation.events.subscribe", arguments) { event in
+            guard event.type != "watching", event.type != "awaiting_turn" else { return }
             forward(event)
             if event.type == "user_input",
                let request = (try? event.payload.decoded(ConversationUpdate.self))?.userInputRequest {

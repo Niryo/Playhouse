@@ -747,6 +747,53 @@ extension PlayhouseUITests {
         attachScreenshot(named: "opencode-12-after-restart")
     }
 
+    // case-contract: test_opencode_turn_held_elsewhere_at_restart_is_followed_later | An OpenCode turn whose reservation another process still holds when the next daemon starts keeps its turn record on the shared server through that daemon's startup scan, so the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same server, and the answer OpenCode gives afterwards is recorded exactly once, without repeating what was recorded before; the task then leaves In Progress and its turn is no longer recorded on the server.
+    func test_opencode_turn_held_elsewhere_at_restart_is_followed_later() throws {
+        _ = try installOpenCodeFixture(named: "opencode-fixture-ui-reattach-held")
+        let executable = try XCTUnwrap(openCodeFixtureExecutable)
+        let environment = restartServiceEnvironment()
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let task = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "OpenCode turn held elsewhere", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "opencode",
+        ], extraEnvironment: environment)["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(task["id"] as? String)
+        XCTAssertTrue(app.buttons["OpenCode turn held elsewhere"].waitToExist(timeout: 10))
+        openTask(named: "OpenCode turn held elsewhere")
+        sendFromComposer("[[hold]] [[step]] Keep working while another process holds the turn.")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".hold-ready") }, timeout: 20))
+        XCTAssertTrue(transcriptMessage("Holding the OpenCode turn.").waitToExist(timeout: 10))
+        let session = try XCTUnwrap(try taskRecord(id: taskID)?["openCodeSessionID"] as? String)
+        XCTAssertTrue(waitUntil({ self.openCodeServerTurns().contains(session) }, timeout: 15), "The running turn is recorded on its server.")
+        let launchesBefore = jsonLines(executable + ".launches").count
+
+        let holder = try ConversationTurnLockWaiter(dataDirectory: dataDirectory, taskID: taskID)
+        try killDaemon(environment: environment)
+        XCTAssertTrue(holder.waitUntilHeld(timeout: 10), "The test holds the turn's reservation once the daemon is gone.")
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment))
+        XCTAssertTrue(openCodeServerTurns().contains(session), "The scan keeps the turn record of a turn another process holds.")
+        _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
+        XCTAssertTrue(openCodeServerTurns().contains(session), "A tick doesn't take a turn another process still holds.")
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment))
+        attachScreenshot(named: "opencode-held-elsewhere-1-in-progress-while-held")
+
+        holder.release()
+        _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
+        touch(executable + ".hold-release")
+        XCTAssertTrue(transcriptMessage("Released the OpenCode turn.").waitToExist(timeout: 30), "The window shows the answer given after the tick followed the turn.")
+        XCTAssertTrue(waitUntil({
+            (try? self.taskRecord(id: taskID)?["status"] as? String).map { $0 != "In Progress" } ?? false
+        }, timeout: 30), "The task leaves In Progress.")
+        if element("codex-activity-disclosure").exists { XCTAssertTrue(expandActivityDetails(), "The settled turn's work opens.") }
+        XCTAssertEqual(transcriptMessages("Released the OpenCode turn."), 1, "The answer given after the tick appears once in the window.")
+        XCTAssertLessThanOrEqual(transcriptMessages("Holding the OpenCode turn."), 1, "What OpenCode wrote before the restart isn't shown again.")
+        attachScreenshot(named: "opencode-held-elsewhere-2-followed-and-settled")
+        let texts = try historyTexts(taskID: taskID, environment: environment)
+        XCTAssertEqual(texts.filter { $0 == "Released the OpenCode turn." }.count, 1, "\(texts)")
+        XCTAssertEqual(texts.filter { $0 == "Holding the OpenCode turn." }.count, 1, "\(texts)")
+        XCTAssertEqual(jsonLines(executable + ".launches").count, launchesBefore, "The tick follows the turn on the same server instead of starting one.")
+        XCTAssertTrue(waitUntil({ !self.openCodeServerTurns().contains(session) }, timeout: 15), "The finished turn is no longer recorded on its server.")
+    }
+
     // case-contract: test_opencode_token_map_reads_session_messages | An OpenCode task with no turn has no token map. After an OpenCode turn that reads a long build log and runs an explore subagent, the token map reads the messages OpenCode's server lists for the task's session and the subagent's child session, which the turn wrote beside the store before it finished: each assistant message is a request that was sent every message before it, the build log the read tool returned is the largest item, OpenCode's system prompt and tool definitions, which its server doesn't return, are one hidden-overhead item sent with every request and measured at about the 2,000 tokens the fixture bills for them, the final transcript's tokens equal the last request's reported input, and the subagent's child session is its own agent. With --turn, the turn's map holds its three main requests and the subagent's one, and its summary lists 4 model calls. The raw input's single-request scope labels each request reconstructed, its items add up to the input OpenCode reported with the earlier request's share as cache read, the log's full text reads back exactly as OpenCode returned it, and the JSON export holds the messages the request was sent. The map still reads after the daemon restarts with OpenCode gone, and deleting the task removes the messages it saved. The Token Stats modal shows the build log as the largest waster and opens its full text, lists the hidden overhead and the subagent, and the raw input's latest request reads as reconstructed.
     func test_opencode_token_map_reads_session_messages() throws {
         let environment = try installOpenCodeFixture(named: "opencode-fixture-ui-token-map")

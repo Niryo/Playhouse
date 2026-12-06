@@ -540,13 +540,14 @@ package final class WorkspaceManager {
     /// Adds another worktree of a repository the task may already have; see
     /// `BoardTaskManager.addWorktree`.
     @discardableResult
-    package func addWorktree(_ repositoryPath: String, to taskID: UUID, branch: String? = nil, branchFrom: String? = nil) async throws -> BoardTaskRecord {
+    package func addWorktree(_ repositoryPath: String, to taskID: UUID, branch: String? = nil, branchFrom: String? = nil, existingBranch: Bool = false) async throws -> BoardTaskRecord {
         guard let taskManager else { throw BridgeCommandError(code: "internal_error", message: "Task manager is unavailable.") }
         let record = try await taskManager.addWorktree(
             taskID,
             repositoryPath: repositoryPath,
             branch: branch,
             branchFrom: branchFrom,
+            existingBranch: existingBranch,
             duringActiveConversation: true
         )
         try settingsManager.setLastSelectedRepositories(Self.distinctRepositories(record.repositoryWorktrees))

@@ -127,6 +127,8 @@ extension BoardTaskManager {
         repositoryPath: String,
         branch: String? = nil,
         branchFrom: String? = nil,
+        existingBranch: Bool = false,
+        mergeTarget requestedMergeTarget: String? = nil,
         duringActiveConversation: Bool = false
     ) async throws -> BoardTaskRecord {
         let initialTask = try requireTask(id)
@@ -139,11 +141,17 @@ extension BoardTaskManager {
         let sibling = initialTask.repositoryWorktrees.first {
             Self.canonicalPath($0.repositoryPath) == Self.canonicalPath(repository)
         }
+        let requestedBranch = branch?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? branch : nil
+        if existingBranch, requestedBranch == nil {
+            throw BridgeCommandError(code: "invalid_argument", message: "Name the existing branch to check out.")
+        }
         let spec = RepositoryWorktreeSpec(
             repositoryPath: repository,
-            branch: branch?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? branch : nil,
+            branch: requestedBranch,
             branchFrom: branchFrom?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? branchFrom : nil,
-            mergeTarget: sibling?.mergeTarget
+            // An existing branch's merge target (its pull request's base) may not be a local
+            // branch yet; checking it out resolves it.
+            mergeTarget: existingBranch ? nil : sibling?.mergeTarget
         )
         // Validates the branch names before any lock is taken.
         let validated = try await worktreeService.pendingRecord(spec: spec)
@@ -166,13 +174,20 @@ extension BoardTaskManager {
                         )
                     }
                     try self.validateRepositoryAssignments([validated], excludingTaskID: id)
-                    let record = try await self.worktreeService.resolve(
-                        spec: spec,
-                        title: task.title,
-                        root: self.worktreeRoot,
-                        reservedBranches: self.reservedBranches(repositoryPath: repository, excludingTaskID: id)
-                            .union(self.ownBranches(of: repository, in: task.repositoryWorktrees))
-                    )
+                    // An existing branch is checked out as the remote has it, so pushes
+                    // update the pull request already open for it.
+                    let record = existingBranch
+                        ? try await self.worktreeService.resolveExistingBranch(
+                            repositoryPath: repository, branch: validated.branch,
+                            mergeTarget: requestedMergeTarget ?? sibling?.mergeTarget, root: self.worktreeRoot
+                        )
+                        : try await self.worktreeService.resolve(
+                            spec: spec,
+                            title: task.title,
+                            root: self.worktreeRoot,
+                            reservedBranches: self.reservedBranches(repositoryPath: repository, excludingTaskID: id)
+                                .union(self.ownBranches(of: repository, in: task.repositoryWorktrees))
+                        )
                     do {
                         if let existing = task.repositoryWorktrees.first(where: {
                             !$0.isPending && Self.canonicalPath($0.worktreePath) == Self.canonicalPath(record.worktreePath)
@@ -202,11 +217,19 @@ extension BoardTaskManager {
             }
         }
         if duringActiveConversation {
-            return try await mutation()
+            _ = try await mutation()
+        } else {
+            _ = try await withConversationTurnReservation(id) {
+                try await mutation()
+            }
         }
-        return try await withConversationTurnReservation(id) {
-            try await mutation()
+        // A pull request linked by URL alone for this repository and branch moves onto it.
+        do {
+            try await attachLinkedPullRequests(id)
+        } catch {
+            PlayhouseDiagnostics.record("task.pr.linked.attach_failed", fields: ["taskID": id.uuidString, "error": "\(error)"])
         }
+        return try get(id)
     }
 
     @discardableResult
@@ -677,22 +700,28 @@ extension BoardTaskManager {
             let originalRepositories = initialTask.repositoryWorktrees
             // A closed pull request never merges; it doesn't hold the task back.
             let linkedRecords = originalRepositories.filter { $0.pullRequestNumber != nil && !$0.isPullRequestClosed }
-            if !linkedRecords.isEmpty && !allowUnmergedPullRequests && !skipMergeVerification {
+            // Pull requests linked by URL alone hold the task back the same way.
+            let originalLinkOnly = initialTask.linkedPullRequests
+            let linkOnlyRecords = originalLinkOnly.filter { !$0.isPullRequestClosed }
+            if !(linkedRecords.isEmpty && linkOnlyRecords.isEmpty) && !allowUnmergedPullRequests && !skipMergeVerification {
                 let executable = try pullRequestService.resolveExecutable()
-                var unmerged: [RepositoryWorktreeRecord] = []
+                var unmerged: [Int] = []
                 for record in linkedRecords {
                     let isMerged = try await pullRequestService.isMerged(record, executable: executable)
-                    if !isMerged { unmerged.append(record) }
+                    if !isMerged, let number = record.pullRequestNumber { unmerged.append(number) }
+                }
+                for record in linkOnlyRecords where !record.isPullRequestMerged {
+                    if try await !pullRequestService.isMerged(linked: record, executable: executable) { unmerged.append(record.number) }
                 }
                 if !unmerged.isEmpty {
-                    throw PlayhouseManagerError.unmergedPullRequests(unmerged.compactMap(\.pullRequestNumber))
+                    throw PlayhouseManagerError.unmergedPullRequests(unmerged)
                 }
             }
             let task = try requireTask(id)
             guard task.status == sourceStatus else {
                 throw PlayhouseManagerError.invalidTransition("The task's status changed before it could move to Done. Try again.")
             }
-            guard task.repositoryWorktrees == originalRepositories else {
+            guard task.repositoryWorktrees == originalRepositories, task.linkedPullRequests == originalLinkOnly else {
                 throw BridgeCommandError(code: "invalid_transition", message: "The task's pull request links changed while they were being checked. Try again.")
             }
             let removable = originalRepositories.filter { !$0.isPending && $0.createdByPlayhouse }
@@ -717,6 +746,11 @@ extension BoardTaskManager {
                 task.repositoryWorktrees = task.repositoryWorktrees.map { record in
                     var record = record
                     if record.pullRequestNumber != nil, !record.isPullRequestClosed { record.isPullRequestMerged = true }
+                    return record
+                }
+                task.linkedPullRequests = task.linkedPullRequests.map { record in
+                    var record = record
+                    if !record.isPullRequestClosed { record.isPullRequestMerged = true }
                     return record
                 }
             }

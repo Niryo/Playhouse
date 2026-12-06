@@ -403,13 +403,16 @@ and deleting a plugin forgets its disabled state.
 | `conversationSidebar` | The task sidebar: entry buttons first, then inline sections such as Changes | Labeled, or none when `inline` | `task`, `repositories`, `contextFolders`, `workspace` (`{revision, openDiff: {repository, path, group} or null}`) and `sidebar` (`{collapsed}`) |
 | `conversationToolbar` | The task sidebar's bottom row, beside Terminal | Icon | `task`, `repositories`, `contextFolders` |
 | `composerActions` | The composer's actions row, beside Skills (also in the standalone chat) | Icon | The above and `composer` (`{draft, selection: {location, length, text}}`) |
-| `taskItem` | The bottom row of each task's card on the board, beside the built-in pull request controls once the task has started | Icon, or none when `inline` | `task`, `repositories`, `pastPullRequests`, `contextFolders` for the card's task |
+| `taskItem` | The bottom row of each task's card on the board, beside the built-in pull request controls once the task has started | Icon, or none when `inline` | `task`, `repositories`, `pastPullRequests`, `linkedPullRequests`, `contextFolders` for the card's task |
 
 `task` is `{id, title, status, provider, isStandaloneChat, scheduleSourceTaskID}`;
 each of `repositories` is `{repositoryPath, worktreePath, branch, isPending,
 awaitsPullRequest, pullRequest: {number, url, merged} or null}`, and
 `pastPullRequests` lists `{repositoryPath, number, url, merged}` from worktrees
-the task has removed.
+the task has removed, and `linkedPullRequests` lists `{repositoryPath, branch,
+number, url, merged, closed, state}` for pull requests linked by URL alone, with
+no worktree: `repositoryPath` is their GitHub repository (`owner/name`) and
+`branch` their head branch.
 
 Every plugin also gets `plugin` (`{id, name, placement, presentation}`),
 `app` (`{appearance}`) and `state`, the plugin's own saved values.

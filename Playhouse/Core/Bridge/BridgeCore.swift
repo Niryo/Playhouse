@@ -521,6 +521,8 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     package let repositoryWorktrees: [RepositoryWorktreeRecord]
     /// Records retired by `task repository renew`; their merged PRs stay on the card.
     package let pastRepositoryWorktrees: [RepositoryWorktreeRecord]
+    /// Pull requests linked by URL alone, which no worktree of the task holds.
+    package var linkedPullRequests: [LinkedPullRequestRecord] = []
     package let contextFolders: [String]
     package let draftImageDataURLs: [String]?
     /// Present for a scheduled task (one-time or a recurring template).
@@ -576,6 +578,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         workspaceRoots = task.workspaceRootPaths
         repositoryWorktrees = task.repositoryWorktrees
         pastRepositoryWorktrees = boardTask?.pastRepositoryWorktrees ?? []
+        linkedPullRequests = boardTask?.linkedPullRequests ?? []
         contextFolders = task.contextFolderPaths
         draftImageDataURLs = includeDraftImages ? task.draftImageDataURLs : nil
     }
@@ -612,6 +615,12 @@ extension PluginTaskContext {
                 Self.pullRequest(record).map {
                     .init(repositoryPath: record.repositoryPath, worktreePath: record.worktreePath, branch: record.branch, pullRequest: $0)
                 }
+            },
+            linkedPullRequests: ((task as? BoardTask)?.linkedPullRequests ?? []).map { record in
+                .init(
+                    repositoryPath: record.repository, branch: record.headRefName ?? "",
+                    pullRequest: PullRequest(number: record.number, url: record.url, merged: record.isPullRequestMerged, closed: record.isPullRequestClosed && !record.isPullRequestMerged)
+                )
             },
             scheduleSourceTaskID: (task as? BoardTask)?.scheduleSourceTaskID?.uuidString
         )
@@ -732,6 +741,8 @@ package enum ConversationTurnEvents {
 
     private static var activeTurns: [UUID: ActiveTurn] = [:]
     private static var watchers: [UUID: [UUID: AsyncStream<ConversationUpdate>.Continuation]] = [:]
+    /// Watchers waiting for the task's next turn; its `begin` makes them watchers of that turn.
+    private static var pendingWatchers: [UUID: [UUID: AsyncStream<ConversationUpdate>.Continuation]] = [:]
 
     package static func isActive(_ taskID: UUID) -> Bool { activeTurns[taskID] != nil }
 
@@ -745,6 +756,9 @@ package enum ConversationTurnEvents {
             activeTurns[taskID]?.depth += 1
         } else {
             activeTurns[taskID] = ActiveTurn()
+            for (id, continuation) in pendingWatchers.removeValue(forKey: taskID) ?? [:] {
+                watchers[taskID, default: [:]][id] = continuation
+            }
         }
     }
 
@@ -771,6 +785,25 @@ package enum ConversationTurnEvents {
         }
         watchers[taskID, default: [:]][id] = continuation
         return stream
+    }
+
+    /// The updates of the task's next turn, from its first one, until its turns end. `started`
+    /// tells whether that turn has begun; `cancel` ends a watch whose turn never began.
+    package static func watchNextTurn(_ taskID: UUID) -> (updates: AsyncStream<ConversationUpdate>, started: () -> Bool, cancel: () -> Void) {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: ConversationUpdate.self, bufferingPolicy: .unbounded)
+        continuation.onTermination = { _ in
+            Task { @MainActor in
+                _ = ConversationTurnEvents.watchers[taskID]?.removeValue(forKey: id)
+                _ = ConversationTurnEvents.pendingWatchers[taskID]?.removeValue(forKey: id)
+            }
+        }
+        pendingWatchers[taskID, default: [:]][id] = continuation
+        return (
+            stream,
+            { ConversationTurnEvents.pendingWatchers[taskID]?[id] == nil },
+            { ConversationTurnEvents.pendingWatchers[taskID]?.removeValue(forKey: id)?.finish() }
+        )
     }
 }
 

@@ -629,6 +629,56 @@ final class ConversationTurnLockBarrier {
     deinit { try? release() }
 }
 
+/// Takes a task's conversation-turn reservation as soon as the process holding it lets go, as
+/// the macOS suite's `ConversationTurnLockWaiter`: a thread already blocked on it (F_SETLKW) is
+/// woken when the holder dies and takes it, long before a daemon the app starts next can see the
+/// reservation free.
+final class ConversationTurnLockWaiter: @unchecked Sendable {
+    private let descriptor: Int32
+    private let acquired = DispatchSemaphore(value: 0)
+    private var held = false
+    private var closed = false
+
+    init(dataDirectory: URL, taskID: String) throws {
+        let directory = dataDirectory.appendingPathComponent("conversation-turn-locks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        descriptor = open(directory.appendingPathComponent("\(taskID).lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw LinuxUITestFailure(message: "Could not open the conversation-turn lock: \(errno)") }
+        let descriptor = descriptor
+        let acquired = acquired
+        Thread.detachNewThread {
+            var record = flock()
+            record.l_type = Int16(F_WRLCK)
+            record.l_whence = Int16(SEEK_SET)
+            while fcntl(descriptor, F_SETLKW, &record) != 0, errno == EINTR {}
+            acquired.signal()
+        }
+    }
+
+    /// Whether the lock came to this test within `timeout`.
+    func waitUntilHeld(timeout: TimeInterval) -> Bool {
+        if held { return true }
+        held = acquired.wait(timeout: .now() + timeout) == .success
+        return held
+    }
+
+    /// Lets go of the lock, or of the wait for it, closing the descriptor either way.
+    func release() {
+        guard !closed else { return }
+        closed = true
+        if held {
+            var record = flock()
+            record.l_type = Int16(F_UNLCK)
+            record.l_whence = Int16(SEEK_SET)
+            _ = fcntl(descriptor, F_SETLK, &record)
+        }
+        held = false
+        close(descriptor)
+    }
+
+    deinit { release() }
+}
+
 /// Replaces a repository's `.git/config` with a FIFO, so the next Git process that reads it
 /// blocks until `release()` writes the original contents, as the macOS `GitConfigReadBarrier`.
 final class GitConfigReadBarrier {

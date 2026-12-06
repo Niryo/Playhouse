@@ -153,6 +153,95 @@ extension LinuxUIFixture {
         }
     }
 
+    // case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
+    func test_claude_turn_held_elsewhere_at_restart_is_followed_later() throws {
+        try exerciseTurnHeldElsewhere(provider: "claude", title: "Claude turn held elsewhere")
+    }
+
+    // case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
+    func test_codex_turn_held_elsewhere_at_restart_is_followed_later() throws {
+        try exerciseTurnHeldElsewhere(provider: "codex", title: "Codex turn held elsewhere")
+    }
+
+    private func exerciseTurnHeldElsewhere(provider: String, title: String) throws {
+        let executable = fixture.root.appendingPathComponent("\(provider)-fixture-reattach").path
+        if provider == "codex" { codexFixtureExecutable = executable } else { claudeFixtureExecutable = executable }
+        clearReattachMarkers(executable)
+        let environment = restartServiceEnvironment()
+        let task = try cli([
+            "task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", provider,
+        ])
+        let taskID = try unwrap(task["id"] as? String)
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        try openTask(named: title)
+        try sendFromComposer("Keep working while another process holds the turn.")
+        try waitUntil(timeout: .seconds(20), "The \(provider) turn runs") { self.fileExists(executable + ".reattach-ready") }
+        try waitUntil(timeout: .seconds(15), "The window shows the output from before the restart.") {
+            try self.transcriptMessage("Before restart.") != nil
+        }
+        let run = try unwrap(agentManifest(kind: provider, service: environment), "\(provider) manifest")
+        let agent = try unwrap(run.manifest["process"] as? [String: Any])
+
+        // Waiting before the kill, the test takes the reservation as the daemon dies, so the
+        // daemon the window starts next finds the turn held by another process.
+        let holder = try ConversationTurnLockWaiter(dataDirectory: dataDirectory, taskID: taskID)
+        try killDaemon(environment: environment)
+        try assert(holder.waitUntilHeld(timeout: 10), "The test holds the turn's reservation once the daemon is gone.")
+        // This request waits for the next daemon's startup scan.
+        try waitForStatus(taskID, "In Progress", environment: environment)
+        try assert(agentIsAlive(agent), "The scan leaves the agent of a turn another process holds.")
+        if provider == "claude" { try assert(fileExists(run.path.path), "The held turn's run folder stays.") }
+        _ = try cli(["schedule", "tick"], extraEnvironment: environment)
+        try assert(agentIsAlive(agent), "A tick doesn't take a turn another process still holds.")
+        try waitForStatus(taskID, "In Progress", environment: environment)
+        try assert(try transcriptMessage("Before restart.") != nil, "The window still shows the held turn's output.")
+        try assert(try query("codex-chat-error") == nil, "The window's send waits for the held turn instead of failing.")
+        try attach("\(provider)-held-elsewhere-1-in-progress-while-held")
+
+        holder.release()
+        _ = try cli(["schedule", "tick"], extraEnvironment: environment)
+        try assert(NSDictionary(dictionary: agentManifest(kind: provider, service: environment)?.manifest["process"] as? [String: Any] ?? [:])
+                   == NSDictionary(dictionary: agent), "The tick follows the same \(provider) agent.")
+        if provider == "codex" {
+            try assert(agentManifests().filter {
+                $0.kind == "codex" && $0.manifest["serviceName"] as? String == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"]
+            }.count == 1, "No second app-server is started.")
+        }
+        touch(executable + ".reattach-release")
+        if provider == "claude" {
+            try waitUntil(timeout: .seconds(20), "The window streams the rest of the followed turn.") {
+                try self.transcriptMessage("After restart.") != nil
+            }
+        }
+        try waitForStatus(taskID, "Waiting Response", environment: environment)
+        let settled = try cli(["task", "get", taskID], extraEnvironment: environment)
+        try assert(!(settled["statusMessage"] as? String ?? "").contains("restarting"), "A followed turn shows no restart notice.")
+        try assert(try query("codex-chat-error") == nil, "A followed turn is not a failed turn.")
+        let texts = try historyTexts(taskID: taskID, environment: environment)
+        for text in ["Before restart.", "After restart."] {
+            try assert(texts.filter { $0 == text }.count == 1, "\(text) appears exactly once: \(texts)")
+        }
+        // Progress folds into Worked for as the turn ends; each text shows once as an answer or there.
+        try? waitUntil(timeout: .seconds(5), "The settled turn's work appears.") { try self.query("codex-activity-disclosure") != nil }
+        if try query("codex-activity-disclosure") != nil { try assert(try openCodeExpandActivity(), "The settled turn's work opens.") }
+        for text in ["Before restart.", "After restart."] {
+            try waitUntil(timeout: .seconds(15), "The window shows \(text) exactly once.") {
+                let progress = Set(try self.queryAll("codex-progress-message-*", containing: text).compactMap { element -> String? in
+                    guard element.label == text || element.value == text || element.name == text else { return nil }
+                    return element.id?.components(separatedBy: "-prose-").first
+                })
+                return try self.openCodeShownAnswers(text) + progress.count == 1
+            }
+        }
+        try attach("\(provider)-held-elsewhere-2-followed-and-settled")
+        if provider == "claude" {
+            try waitUntil(timeout: .seconds(15), "The finished run stops.") { !self.agentIsAlive(agent) }
+            try waitUntil(timeout: .seconds(10), "The finished run's folder is removed.") {
+                !self.fileExists(run.path.deletingLastPathComponent().path)
+            }
+        }
+    }
+
     // case-contract: test_untracked_agent_process_is_stopped_on_startup | On a daemon's first request for a data folder, a process whose standard streams point into the folder's Claude or Codex run directories but that no run or server manifest accounts for is stopped, while a process writing into a run or server whose spawn is still being recorded is left alone.
     func test_untracked_agent_process_is_stopped_on_startup() throws {
         let runs = dataDirectory.appendingPathComponent("provider-runs", isDirectory: true)
@@ -305,5 +394,7 @@ extension LinuxUIFixture {
         "test_agent_finished_while_daemon_was_down_shows_result": { try $0.test_agent_finished_while_daemon_was_down_shows_result() },
         "test_codex_stop_rejection_restores_active_task": { try $0.test_codex_stop_rejection_restores_active_task() },
         "test_claude_stop_rejection_restores_active_task": { try $0.test_claude_stop_rejection_restores_active_task() },
+        "test_claude_turn_held_elsewhere_at_restart_is_followed_later": { try $0.test_claude_turn_held_elsewhere_at_restart_is_followed_later() },
+        "test_codex_turn_held_elsewhere_at_restart_is_followed_later": { try $0.test_codex_turn_held_elsewhere_at_restart_is_followed_later() },
     ]
 }

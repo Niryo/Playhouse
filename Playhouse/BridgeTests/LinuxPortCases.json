@@ -43,6 +43,7 @@
     "test_claude_stopping_outcome_decides_over_background_work",
     "test_claude_turn_progress_reaches_other_windows_mid_turn",
     "test_claude_turn_reattaches_after_daemon_restart",
+    "test_claude_turn_held_elsewhere_at_restart_is_followed_later",
     "test_claude_usage_limit_auto_continues",
     "test_cli_help_lists_commands_by_group_and_audience",
     "test_codex_agent_image_published_during_active_turn",
@@ -76,6 +77,7 @@
     "test_codex_stop_rejection_restores_active_task",
     "test_codex_turn_progress_reaches_other_windows_mid_turn",
     "test_codex_turn_reattaches_after_daemon_restart",
+    "test_codex_turn_held_elsewhere_at_restart_is_followed_later",
     "test_codex_usage_limit_auto_continues",
     "test_codex_window_and_cli_share_one_app_server",
     "test_composer_draft_autosaves_during_active_turn",
@@ -149,6 +151,7 @@
     "test_opencode_token_map_reads_session_messages",
     "test_opencode_turn_runs_tools_and_resumes_session",
     "test_opencode_turn_survives_daemon_restart",
+    "test_opencode_turn_held_elsewhere_at_restart_is_followed_later",
     "test_opencode_usage_limit_auto_continues",
     "test_optimized_context_steer_and_queued_follow_ups",
     "test_parallel_chat_bubble_close_refused_while_generating",
@@ -312,7 +315,9 @@
     "test_usage_limit_continue_skips_unblocked_task",
     "test_waiting_and_blocked_tasks_move_directly_to_review_and_done",
     "test_waiting_response_task_moves_to_review_manually",
-    "test_codex_async_question_skipped_after_later_message"
+    "test_codex_async_question_skipped_after_later_message",
+    "test_task_pr_link_by_url_without_worktree",
+    "test_task_pr_autopilot_checks_out_link_only_pull_request"
   ],
   "ui": [
     "test_agents_info_shows_provider_usage_and_accounts",
@@ -494,6 +499,9 @@
     "test_opencode_steer_and_stop_running_turn",
     "test_opencode_missing_session_and_unavailable_provider",
     "test_opencode_turn_survives_daemon_restart",
+    "test_opencode_turn_held_elsewhere_at_restart_is_followed_later",
+    "test_claude_turn_held_elsewhere_at_restart_is_followed_later",
+    "test_codex_turn_held_elsewhere_at_restart_is_followed_later",
     "test_opencode_token_map_reads_session_messages",
     "test_plugin_agent_run_opencode_json_schema",
     "test_plugin_mcp_call_warm_session_and_allowlist",
@@ -501,7 +509,9 @@
     "test_plugin_agent_run_finishes_and_recovers",
     "test_plugin_mcp_call_codex",
     "test_plugin_service_events_targeting_and_state",
-    "test_plugin_agent_run_codex"
+    "test_plugin_agent_run_codex",
+    "test_task_pr_link_by_url_without_worktree",
+    "test_task_pr_autopilot_checks_out_link_only_pull_request"
   ],
   "installed": [
     "test_update_rejects_tampered_release",

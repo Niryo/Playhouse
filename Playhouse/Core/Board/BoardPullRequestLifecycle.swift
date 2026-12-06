@@ -331,10 +331,13 @@ extension BoardTaskManager {
         }
     }
 
+    /// The task's repositories whose branch conflicts with its merge target, then each
+    /// pull request linked by URL alone that GitHub reports conflicting, as "owner/name#N".
     package func pullRequestConflictRepositories(_ id: UUID) async throws -> [String] {
-        try await withTaskOperationLock(id) {
+        let local = try await withTaskOperationLock(id) {
             try await pullRequestConflictRepositoriesUnlocked(id)
         }
+        return local + (try await linkedPullRequestConflicts(id))
     }
 
     package func reviewPullRequests(_ id: UUID, includeReviewThreads: Bool = false) async throws -> [PullRequestReviewState] {
@@ -360,6 +363,7 @@ extension BoardTaskManager {
                 let task = try requireTask(id)
                 let linked = task.repositoryWorktrees.filter { $0.pullRequestNumber != nil }
                 return task.status == .done && !linked.contains { FileManager.default.fileExists(atPath: $0.worktreePath) }
+                    && !task.linkedPullRequests.contains(where: \.isOpen)
             }
             guard hasNoStateToReport else { throw error }
             return []
@@ -384,7 +388,8 @@ extension BoardTaskManager {
         let current = task.repositoryWorktrees.filter { record in
             !probed.contains { $0.worktreePath == record.worktreePath && $0.number == record.pullRequestNumber }
         }
-        return current.compactMap { state($0, past: false) } + task.pastRepositoryWorktrees.compactMap { state($0, past: true) }
+        return current.compactMap { state($0, past: false) } + recordedLinkedPullRequests(task, besides: probed)
+            + task.pastRepositoryWorktrees.compactMap { state($0, past: true) }
     }
 
     /// Autopilot also reads unresolved review threads; a plain status probe skips
@@ -398,7 +403,9 @@ extension BoardTaskManager {
             merged: states.filter(\.merged).map(\.worktreePath),
             closed: states.filter(\.closed).map(\.worktreePath)
         )
-        return states.filter { !$0.closed }
+        // Pull requests linked by URL alone are read from GitHub by URL, without a checkout.
+        let linked = try await reviewLinkedPullRequests(task, includeReviewThreads: includeReviewThreads)
+        return states.filter { !$0.closed } + linked
     }
 
     /// Persists that these worktrees' linked pull requests merged, so follow-up turns
@@ -454,6 +461,13 @@ extension BoardTaskManager {
     /// A turn holding the task skips it: the agent may be mid-way through switching or
     /// pushing a branch, and the next read after the turn records what it left.
     package func detectPullRequests(_ id: UUID) async throws {
+        try await detectWorktreePullRequests(id)
+        // A worktree that reached a link-only pull request's branch since takes it over.
+        guard try requireTask(id).status != .done, try !hasConversationTurnReservation(id) else { return }
+        try await attachLinkedPullRequests(id)
+    }
+
+    private func detectWorktreePullRequests(_ id: UUID) async throws {
         let task = try requireTask(id)
         guard task.status != .done, try !hasConversationTurnReservation(id) else { return }
         let candidates = task.repositoryWorktrees.filter {
@@ -618,6 +632,8 @@ extension BoardTaskManager {
             var repositories = task.repositoryWorktrees
             repositories[index] = updated
             task.repositoryWorktrees = repositories
+            // The pull request had been linked by URL alone: the worktree now holds it.
+            task.linkedPullRequests = task.linkedPullRequests.filter { !Self.isSamePullRequest($0.url, pullRequest.url) }
             if record.hasPullRequest, record.pullRequestURL != pullRequest.url || record.branch != branch {
                 retirePullRequests([record], on: task)
             }

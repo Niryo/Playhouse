@@ -107,6 +107,69 @@ package enum PlayhouseWorktreeManager {
         return RepositoryWorktreeRecord(repositoryPath: repository, branch: branch, worktreePath: destination.path, branchFrom: branchFrom, createdByPlayhouse: true, mergeTarget: mergeTarget)
     }
 
+    /// A worktree on `branch` as origin has it, for work on a pull request opened before:
+    /// pushes from it must update that pull request, so no new branch is made. A local
+    /// branch of that name is used when origin's is at or ahead of it; one holding commits
+    /// origin lacks is refused rather than reset. `mergeTarget` is the pull request's base.
+    package static func resolveExistingBranch(
+        repositoryPath: String,
+        branch: String,
+        mergeTarget requestedTarget: String?,
+        root: URL
+    ) throws -> RepositoryWorktreeRecord {
+        let repository = try repositoryRoot(repositoryPath)
+        guard !branch.hasPrefix("-"), try git(repository, ["check-ref-format", "--branch", branch], allowFailure: true).status == 0 else {
+            throw BridgeCommandError(code: "invalid_argument", message: "'\(branch)' isn't a valid Git branch name.")
+        }
+        let trackingRef = "refs/remotes/origin/\(branch)"
+        let fetch = try fetchTrackingRef(repository: repository, remote: "origin", branch: branch)
+        guard fetch.status == 0, try isCommit(repository: repository, trackingRef) else {
+            let missing = fetch.status == 0 || fetch.error.localizedCaseInsensitiveContains("couldn't find remote ref")
+            throw BridgeCommandError(
+                code: "operation_failed",
+                message: missing
+                    ? "The branch '\(branch)' doesn't exist on origin of \(repository)."
+                    : "Git couldn't fetch '\(branch)' from origin of \(repository): \(fetch.error.isEmpty ? "unknown error" : fetch.error)"
+            )
+        }
+        let requested = requestedTarget?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let target = try requested.isEmpty ? defaultBranches(repository: repository).mergeTarget : requested
+        guard target != branch else {
+            throw BridgeCommandError(code: "invalid_argument", message: "A task branch can't also be its merge target: \(branch).")
+        }
+        let branchFrom = try isCommit(repository: repository, "refs/remotes/origin/\(target)") ? "origin/\(target)" : target
+        if let path = try worktrees(repository: repository).first(where: { $0.branch == branch })?.path {
+            return RepositoryWorktreeRecord(repositoryPath: repository, branch: branch, worktreePath: path, branchFrom: branchFrom, createdByPlayhouse: false, mergeTarget: target)
+        }
+        let destination = managedPath(root: root, repository: repository, branch: branch)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            throw BridgeCommandError(code: "operation_failed", message: "The worktree destination already exists: \(destination.path)")
+        }
+        if try git(repository, ["show-ref", "--verify", "--quiet", "refs/heads/\(branch)"], allowFailure: true).status == 0 {
+            guard try git(repository, ["merge-base", "--is-ancestor", "refs/heads/\(branch)", trackingRef], allowFailure: true).status == 0 else {
+                throw BridgeCommandError(
+                    code: "operation_failed",
+                    message: "The local branch '\(branch)' in \(repository) has commits that aren't on origin. Push or remove them, then try again."
+                )
+            }
+            _ = try git(repository, ["worktree", "add", destination.path, branch])
+            _ = try git(destination.path, ["merge", "--ff-only", "--quiet", trackingRef])
+            _ = try git(repository, ["branch", "--set-upstream-to", "origin/\(branch)", branch])
+        } else {
+            _ = try git(repository, ["worktree", "add", "--track", "-b", branch, destination.path, "origin/\(branch)"])
+        }
+        return RepositoryWorktreeRecord(repositoryPath: repository, branch: branch, worktreePath: destination.path, branchFrom: branchFrom, createdByPlayhouse: true, mergeTarget: target)
+    }
+
+    /// The GitHub repository ("owner/name", lowercased) the repository's origin points at,
+    /// read from its configured URL as written (before any `insteadOf` rewrite); nil when
+    /// origin is missing or isn't a GitHub-style URL.
+    package static func originRepository(_ path: String) -> String? {
+        guard let result = try? git(path, ["config", "--get", "remote.origin.url"], allowFailure: true), result.status == 0 else { return nil }
+        return LinkedPullRequestRecord.repository(ofRemoteURL: result.output)
+    }
+
     private static let suffixAlphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789")
 
     /// The slug when nothing uses it yet, else the slug plus a short random suffix
@@ -820,6 +883,25 @@ package struct PlayhouseWorktreeService {
                 try PlayhouseWorktreeManager.resolve(spec: spec, title: title, root: root, reservedBranches: reservedBranches)
             }
         }
+    }
+
+    package func resolveExistingBranch(repositoryPath: String, branch: String, mergeTarget: String?, root: URL) async throws -> RepositoryWorktreeRecord {
+        try await perform("worktree.create_existing", fields: [
+            "repositoryPath": repositoryPath, "branch": branch, "mergeTarget": mergeTarget ?? "", "managedRoot": root.path
+        ]) {
+            try await PlayhouseBackgroundOperation.run {
+                try PlayhouseWorktreeManager.resolveExistingBranch(repositoryPath: repositoryPath, branch: branch, mergeTarget: mergeTarget, root: root)
+            }
+        }
+    }
+
+    /// Each path's GitHub repository ("owner/name", lowercased), read off the main actor.
+    package func originRepositories(_ paths: [String]) async -> [String: String] {
+        (try? await PlayhouseBackgroundOperation.run {
+            var result: [String: String] = [:]
+            for path in paths { result[path] = PlayhouseWorktreeManager.originRepository(path) }
+            return result
+        }) ?? [:]
     }
 
     package func hasChanges(_ record: RepositoryWorktreeRecord) async throws -> Bool {

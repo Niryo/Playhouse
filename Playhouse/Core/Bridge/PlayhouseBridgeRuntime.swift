@@ -327,6 +327,12 @@ package final class PlayhouseBridgeRuntime {
                         throw BridgeCommandError(code: "invalid_argument", message: "schedule tick takes no --now outside the test harness.")
                     }
                     let tickTime = now ?? .now
+                    // A turn the startup scan had to leave (another process still held it, or
+                    // its task couldn't be read) is followed here once it can be, so its task
+                    // doesn't stay In Progress with nothing driving it.
+                    if let storeDirectory {
+                        await conversations.followCutOffTurns(storeDirectory: URL(fileURLWithPath: storeDirectory, isDirectory: true))
+                    }
                     let tickResult = await scheduler.tick(now: tickTime)
                     let compactions = await conversations.idleCompactionTick(now: now)
                     if !compactions.isEmpty { PlayhouseDiagnostics.record("conversation.compaction.idle_tick", fields: ["taskIDs": compactions.joined(separator: ",")]) }
@@ -405,7 +411,7 @@ package final class PlayhouseBridgeRuntime {
                         allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false
                     ))
                 }
-            case "task.pr.autopilot", "task.pr.create", "task.pr.link",
+            case "task.pr.autopilot", "task.pr.create", "task.pr.link", "task.pr.unlink",
                  "task.pr.conflicts", "task.pr.status", "task.pr.resolve", "task.pr.sync":
                 result = try await pullRequestOperation(
                     request, taskManager: taskManager, settings: settings,
