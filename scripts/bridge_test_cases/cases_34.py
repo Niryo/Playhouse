@@ -103,9 +103,9 @@ class BridgeTestCases34:
         self.assert_success(self.call_cli("epic", "done", epic_id)[0])
         self.assertIsNone(self.assert_success(self.call_cli("epic", "reopen", epic_id)[0]).get("completedAt"))
 
-    # case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 20 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
+    # case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 10 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
     def test_epic_colors_are_distinct_and_recycled(self):
-        palette_size = 20
+        palette_size = 10
         task_ids = [self.create_task(f"Colored task {index}")["id"] for index in range(1, 4)]
         epics = [self.assert_success(self.call_cli("epic", "create", "--title", "Epic 1", "--task", task_ids[0])[0])]
         epics.append(self.assert_success(self.call_cli("epic", "create", "--title", "Epic 2", "--task", task_ids[1])[0]))

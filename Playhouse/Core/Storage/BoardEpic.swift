@@ -45,30 +45,42 @@ package final class BoardEpic: PersistentModel {
     }
 }
 
-/// The epics' colors, as #RRGGBB: twenty hues that read on the light and the dark theme, ordered
-/// so neighbours differ, since each new epic takes the next free one.
+/// The epics' colors, as #RRGGBB: ten colors that read on the light and the dark theme, ordered
+/// so neighbours differ, since each new epic takes the next free one. They keep to pink, magenta,
+/// cyan, yellow and lime, away from the hues the board gives statuses and actions (the columns'
+/// accents in `TaskStatus.accentRGB`, the epic's `EpicProgress` counts), so an epic never reads as
+/// a status: a violet epic looked like Waiting Response.
 package enum EpicPalette {
     package static let colors = [
-        "#8B5CF6", "#F59E0B", "#06B6D4", "#EC4899", "#84CC16",
-        "#6366F1", "#F97316", "#14B8A6", "#D946EF", "#0EA5E9",
-        "#F43F5E", "#10B981", "#A855F7", "#EAB308", "#3B82F6",
-        "#B45309", "#FB7185", "#94A3B8", "#BE185D", "#65A30D",
+        "#EC4899", "#06B6D4", "#E6C70A", "#D926B8", "#84CC16",
+        "#0891B2", "#F472B6", "#B8A00B", "#22D3EE", "#65A30D",
     ]
 
     package static func color(_ index: Int) -> String {
-        colors[((index % colors.count) + colors.count) % colors.count]
+        colors[slot(index)]
+    }
+
+    /// The palette position a stored index shows: epics saved under a longer palette hold indices
+    /// past its end, which wrap.
+    package static func slot(_ index: Int) -> Int {
+        ((index % colors.count) + colors.count) % colors.count
     }
 
     /// The first color after `last` that no index in `taken` holds, wrapping around; with every
     /// color taken, the one after `last`.
     package static func next(after last: Int?, taken: Set<Int>) -> Int {
-        let start = ((last ?? -1) + 1) % colors.count
+        let start = last.map { (slot($0) + 1) % colors.count } ?? 0
         return (0..<colors.count).map { (start + $0) % colors.count }.first { !taken.contains($0) } ?? start
     }
 }
 
 /// How an epic's member tasks split between the Backlog, started work and Done.
 package struct EpicProgress: Codable, Equatable, Sendable {
+    /// Started tasks' color, as #RRGGBB.
+    package static let startedColor = "#3B82F6"
+    /// Done tasks' color, and a finished epic's.
+    package static let doneColor = "#22C55E"
+
     /// Members still in the Backlog.
     package var waiting: Int
     /// Members that started and aren't done: In Progress, Waiting Response, Review and Blocked.

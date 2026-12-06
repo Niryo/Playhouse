@@ -30,7 +30,7 @@ package struct BoardEpicRecord: Codable, Equatable, Identifiable, Sendable {
         title = epic.title
         createdAt = epic.createdAt
         isExpanded = epic.isExpanded
-        colorIndex = epic.colorIndex
+        colorIndex = EpicPalette.slot(epic.colorIndex)
         color = epic.color
         progress = EpicProgress(statuses: members.map(\.status))
         completedAt = progress.isFinished ? epic.completedAt : nil
@@ -181,12 +181,11 @@ extension BoardTaskManager {
         guard epic.completedAt != nil else { return }
         epic.completedAt = nil
         let taken = try backlogEpicColors(excluding: epic.id)
-        if taken.contains(epic.colorIndex) {
-            epic.colorIndex = EpicPalette.next(after: epic.colorIndex, taken: taken)
-        }
+        let slot = EpicPalette.slot(epic.colorIndex)
+        epic.colorIndex = taken.contains(slot) ? EpicPalette.next(after: slot, taken: taken) : slot
     }
 
-    /// The colors of the epics on the Backlog, by the rule `epics()` lists them with: an epic marked
+    /// The palette slots of the epics on the Backlog, by the rule `epics()` lists them with: an epic marked
     /// done whose tasks are no longer all done (all deleted, say) is back on the Backlog too.
     private func backlogEpicColors(excluding id: UUID? = nil) throws -> Set<Int> {
         Set(try epics().filter { $0.id != id }.map(\.colorIndex))

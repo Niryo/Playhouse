@@ -184,7 +184,7 @@ extension LinuxUIFixture {
         _ = try waitFor("epic-\(epicID)", timeout: .seconds(10))
     }
 
-    // case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 20 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
+    // case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 10 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
     func test_epic_colors_are_distinct_and_recycled() throws {
         try launchApp()
         let ids = try ["Colored task one", "Colored task two", "Colored task three"].map { try createTask($0) }
@@ -192,14 +192,14 @@ extension LinuxUIFixture {
             try cli(["epic", "create", "--title", "Epic 1", "--task", ids[0]]),
             try cli(["epic", "create", "--title", "Epic 2", "--task", ids[1]]),
         ]
-        for index in 3...20 { epics.append(try cli(["epic", "create", "--title", "Epic \(index)"])) }
-        try assert(epics.compactMap { $0["colorIndex"] as? Int } == Array(0..<20), "Each new epic takes the next color")
+        for index in 3...10 { epics.append(try cli(["epic", "create", "--title", "Epic \(index)"])) }
+        try assert(epics.compactMap { $0["colorIndex"] as? Int } == Array(0..<10), "Each new epic takes the next color")
         let colors = epics.compactMap { $0["color"] as? String }
-        try assert(Set(colors).count == 20, "The Backlog's epics all have different colors")
+        try assert(Set(colors).count == 10, "The Backlog's epics all have different colors")
         let epicIDs = try epics.map { try unwrap($0["id"] as? String, "epic id") }
 
         // The window tints each epic in its own color, and tags its started task with it.
-        // Twenty epics make the board's accessibility tree slow to read, so the first read waits longer.
+        // Ten epics make the board's accessibility tree slow to read, so the first read waits longer.
         for index in 0..<3 { _ = try waitFor("epic-card-\(epicIDs[index])", timeout: .seconds(30)) { $0.value == colors[index] } }
         try seedTaskStatus("In Progress", taskIDs: [ids[0]])
         _ = try revealOnBoard("task-card-\(ids[0])")
@@ -225,7 +225,7 @@ extension LinuxUIFixture {
         _ = try cli(["epic", "delete", epicIDs[5]])
         try assert(try cli(["epic", "reopen", epicIDs[1]])["colorIndex"] as? Int == 5, "A returning epic whose color was taken moves to the next free color")
         _ = try waitFor("epic-card-\(epicIDs[1])", timeout: .seconds(10)) { $0.value == colors[5] }
-        try assert(Set(try cliList(["epic", "list"]).compactMap { $0["color"] as? String }).count == 20, "The Backlog's epics still all differ")
+        try assert(Set(try cliList(["epic", "list"]).compactMap { $0["color"] as? String }).count == 10, "The Backlog's epics still all differ")
 
         // Epic 1 returns with its own color while nobody took it.
         try seedTaskStatus("Done", taskIDs: [ids[0]])

@@ -630,7 +630,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("epic-\(epicID)").waitToExist(timeout: 10), "A reopened epic returns to the Backlog.")
     }
 
-    // case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 20 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
+    // case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 10 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
     func test_epic_colors_are_distinct_and_recycled() throws {
         launchApp(defaultParent: fixture.parent.path)
         let titles = ["Colored task one", "Colored task two", "Colored task three"]
@@ -640,10 +640,10 @@ extension PlayhouseUITests {
             try epicCLI(["epic", "create", "--title", "Epic 1", "--task", ids[0]]),
             try epicCLI(["epic", "create", "--title", "Epic 2", "--task", ids[1]]),
         ]
-        for index in 3...20 { epics.append(try epicCLI(["epic", "create", "--title", "Epic \(index)"])) }
-        XCTAssertEqual(epics.compactMap { $0["colorIndex"] as? Int }, Array(0..<20), "Each new epic takes the next color.")
+        for index in 3...10 { epics.append(try epicCLI(["epic", "create", "--title", "Epic \(index)"])) }
+        XCTAssertEqual(epics.compactMap { $0["colorIndex"] as? Int }, Array(0..<10), "Each new epic takes the next color.")
         let colors = epics.compactMap { $0["color"] as? String }
-        XCTAssertEqual(Set(colors).count, 20, "The Backlog's epics all have different colors.")
+        XCTAssertEqual(Set(colors).count, 10, "The Backlog's epics all have different colors.")
         let epicIDs = try epics.map { try XCTUnwrap($0["id"] as? String) }
         func epicColor(_ index: Int) -> String? { element("epic-card-\(epicIDs[index])").value as? String }
 
@@ -685,7 +685,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("epic-\(epicIDs[1])").waitToExist(timeout: 10), "The reopened epic returns to the Backlog.")
         XCTAssertTrue(waitUntil({ epicColor(1) == colors[5] }, timeout: 5), "A returning epic whose color was taken shows the next free color.")
         let listed = try XCTUnwrap(try runCLI(["epic", "list"])["result"] as? [[String: Any]])
-        XCTAssertEqual(Set(listed.compactMap { $0["color"] as? String }).count, 20, "The Backlog's epics still all differ.")
+        XCTAssertEqual(Set(listed.compactMap { $0["color"] as? String }).count, 10, "The Backlog's epics still all differ.")
 
         // Epic 1 returns with its own color while nobody took it.
         try seedTaskStatus("Done", taskIDs: [ids[0]])
