@@ -631,6 +631,12 @@ package struct RemoteConversationManager {
         try await daemon.call("task.move", ["taskID": id(taskID), "status": .string(TaskStatus.review.rawValue)]).decoded(BoardTaskRecord.self)
     }
 
+    /// Starts, in the daemon, every Backlog task whose dependencies are all Done, as the
+    /// window does after it moves a task to Done itself.
+    package func startTasksWithFinishedDependencies() async throws {
+        try await daemon.call("task.dependency.start-ready", [:])
+    }
+
     package func syncPullRequestChanges(taskID: UUID) async throws -> PullRequestSyncOutcome {
         try await daemon.call("task.pr.sync", ["taskID": id(taskID)]).decoded(PullRequestSyncOutcome.self)
     }

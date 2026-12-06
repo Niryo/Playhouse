@@ -84,13 +84,16 @@ package struct ScheduleTickResult: Codable, Equatable {
     /// Tasks whose automatic continue came due after they had already left that Blocked
     /// status (the user continued them, perhaps on another model), so nothing was sent.
     package var skipped: [UUID] = []
+    /// Tasks started because every task they depend on is Done.
+    package var startedAfterDependencies: [UUID] = []
 
-    package init(fired: [ScheduledRunOutcome] = [], dropped: [ScheduledRunOutcome] = [], failed: [String] = [], continued: [UUID] = [], skipped: [UUID] = []) {
+    package init(fired: [ScheduledRunOutcome] = [], dropped: [ScheduledRunOutcome] = [], failed: [String] = [], continued: [UUID] = [], skipped: [UUID] = [], startedAfterDependencies: [UUID] = []) {
         self.fired = fired
         self.dropped = dropped
         self.failed = failed
         self.continued = continued
         self.skipped = skipped
+        self.startedAfterDependencies = startedAfterDependencies
     }
 }
 
@@ -151,7 +154,52 @@ package struct TaskScheduler {
             }
         }
         await continueAfterUsageLimits(now: now, into: &result)
+        // A dependent left ready by a path that didn't start it (the window couldn't reach the
+        // daemon after its Done move) is picked up here while the tick runs.
+        let started = await startTasksWithFinishedDependencies(now: now)
+        result.startedAfterDependencies = started.started
+        result.failed += started.failed
         return result
+    }
+
+    /// Starts every Backlog task whose dependencies are all Done, sending its saved description
+    /// with its own provider and model, as Send would. The bridge runs this after anything that
+    /// can finish a dependency (a move to Done, a dependency change) and on each tick.
+    package func startTasksWithFinishedDependencies(now: Date = .now) async -> (started: [UUID], failed: [String]) {
+        var started: [UUID] = []
+        var failed: [String] = []
+        let ready: [UUID]
+        do {
+            ready = try tasks.tasksReadyAfterDependencies()
+        } catch {
+            return ([], [error.localizedDescription])
+        }
+        for id in ready {
+            do {
+                guard let claim = try await tasks.claimDependencyStart(id, now: now) else { continue }
+                let conversations = conversations
+                let tasks = tasks
+                BridgeBackgroundWork.start {
+                    do {
+                        _ = try await conversations.send(
+                            taskID: id,
+                            text: claim.prompt,
+                            imageDataURLs: claim.imageDataURLs,
+                            statusBeforeSubmission: .backlog
+                        )
+                    } catch {
+                        PlayhouseDiagnostics.record("task.dependencies.turn.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
+                        try? await tasks.markDependencyStartFailed(id, reason: error.localizedDescription)
+                    }
+                }
+                started.append(id)
+                PlayhouseDiagnostics.record("task.dependencies.started", fields: ["taskID": id.uuidString])
+            } catch {
+                failed.append("\(id.uuidString): \(error.localizedDescription)")
+                PlayhouseDiagnostics.record("task.dependencies.start.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
+            }
+        }
+        return (started, failed)
     }
 
     /// Sends the automatic continue of each task whose usage limit has reset, if the task is

@@ -9,6 +9,7 @@ extension LinuxUIFixture {
         casesNewTask,
         casesSchedules,
         casesStatusSounds,
+        casesTaskDependencies,
         casesTaskTitle,
         casesTranscript,
         casesWatchedTurn,

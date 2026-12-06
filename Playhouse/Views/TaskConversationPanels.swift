@@ -306,10 +306,17 @@ extension TaskConversationView {
     }
 
 
+    /// The tasks this one waits for, linked beside its status.
+    private var dependencyLinks: [TaskDependencyLinkModel] {
+        guard let task = task as? BoardTask else { return [] }
+        return TaskDependencyLinkModel.links(of: task, in: modelContext)
+    }
+
     package var conversationHeader: some PHView {
         let backLabel = task.isParallelChatBubble ? "Back to the bubble" : "Back to Kanban board"
         // Each pull request is linked in its repository chip; these lost their repository,
         // or were linked by URL alone with no worktree.
+        let dependencyLinks = dependencyLinks
         let pullRequestLinks = RepositoryChipsModel.unplacedPullRequests(records: task.repositoryWorktrees, past: pastRepositoryWorktrees)
             + PullRequestLinkModel.links(linkOnly: (task as? BoardTask)?.linkedPullRequests ?? [])
         return AtomStack(
@@ -337,9 +344,14 @@ extension TaskConversationView {
                 }
 
                 if !task.isStandaloneChat {
-                    AtomStack(props: StackProps(axis: "h", spacing: 6), common: AtomCommon(testID: "task-header-status")) {
-                        AtomStack(props: StackProps(fill: AtomColor.hex(task.status.accent), capsule: true), common: AtomCommon(width: 6, height: 6, decorative: true)) {}
-                        AtomText(props: TextProps(text: task.status.rawValue, size: 11, weight: "medium", color: "secondary"))
+                    AtomStack(props: StackProps(axis: "h", spacing: 14)) {
+                        AtomStack(props: StackProps(axis: "h", spacing: 6), common: AtomCommon(testID: "task-header-status")) {
+                            AtomStack(props: StackProps(fill: AtomColor.hex(task.status.accent), capsule: true), common: AtomCommon(width: 6, height: 6, decorative: true)) {}
+                            AtomText(props: TextProps(text: task.status.rawValue, size: 11, weight: "medium", color: "secondary"))
+                        }
+                        if !dependencyLinks.isEmpty {
+                            TaskDependencyLinks(links: dependencyLinks) { onOpenTask($0, "") }
+                        }
                     }
                     if let statusMessage = task.statusMessage, !statusMessage.isEmpty {
                         AtomText(

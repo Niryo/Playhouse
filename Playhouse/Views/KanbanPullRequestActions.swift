@@ -33,6 +33,12 @@ extension KanbanBoardView {
                     allowDiscardingUncommittedChanges: allowDiscardingUncommittedChanges,
                     skipMergeVerification: skipMergeVerification
                 )
+                // The tasks waiting for this one start in the daemon, which runs their turns.
+                do {
+                    try await remoteConversations.startTasksWithFinishedDependencies()
+                } catch {
+                    PlayhouseDiagnostics.record("task.dependencies.start_after_done.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
+                }
             } catch PlayhouseManagerError.unmergedPullRequests {
                 taskAwaitingUnmergedConfirmation = id
             } catch let error as PlayhouseManagerError {

@@ -237,6 +237,26 @@ extension PlayhouseCLI {
             case "cpu-usage":
                 let id = try firstPositional(tail)
                 return BridgeRequest(command: "task.cpu-usage", arguments: ["taskID": .string(id)])
+            case "dependency":
+                guard let action = tail.first else { throw CLIError.usage("Missing task dependency operation.") }
+                let arguments = Array(tail.dropFirst())
+                switch action {
+                case "list":
+                    guard arguments.count == 1, !arguments[0].hasPrefix("--") else { throw CLIError.usage("Use: playhouse task dependency list <task-id>") }
+                    return BridgeRequest(command: "task.dependency.list", arguments: ["taskID": .string(arguments[0])])
+                case "add", "remove":
+                    let usage = "Use: playhouse task dependency \(action) <task-id> --on <task-id> [--on <task-id>...]"
+                    guard let id = arguments.first, !id.hasPrefix("--") else { throw CLIError.usage(usage) }
+                    let flags = try parseFlags(Array(arguments.dropFirst()), valueFlags: ["--on"])
+                    return BridgeRequest(command: "task.dependency.\(action)", arguments: [
+                        "taskID": .string(id), "dependencyIDs": .array(try requiredFlag("--on", flags: flags).map(BridgeValue.string))
+                    ])
+                case "start-ready":
+                    guard arguments.isEmpty else { throw CLIError.usage("Use: playhouse task dependency start-ready") }
+                    return BridgeRequest(command: "task.dependency.start-ready")
+                default:
+                    throw CLIError.unknownCommand(args)
+                }
             case "move":
                 let flags = Array(tail.dropFirst(2))
                 guard tail.count >= 2, Set(flags).isSubset(of: ["--allow-unmerged", "--discard-changes"]), Set(flags).count == flags.count else {
