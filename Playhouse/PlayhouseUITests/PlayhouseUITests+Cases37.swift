@@ -1287,4 +1287,232 @@ extension PlayhouseUITests {
         XCTAssertEqual(second["branch"] as? String, "pr-744")
         XCTAssertEqual(try linkedPullRequestNumbers(taskID), [745], "The green fork's pull request stays linked by URL.")
     }
+
+    // MARK: Task dependencies
+
+    /// The saved description a dependent task starts with. Not `fixtureTaskPrompt`, which
+    /// `runCLI` clears right after `task create`.
+    static let dependentTaskPrompt = "Start the next step."
+    /// The statuses a started task settles in once its fixture turn ends.
+    static let settledAfterTurn: Set<String> = ["Review", "Waiting Response"]
+
+    func createClaudeTask(_ title: String) throws -> String {
+        try XCTUnwrap((try runCLI([
+            "task", "create", "--title", title, "--prompt", Self.dependentTaskPrompt, "--root", fixture.primary.path, "--provider", "claude",
+        ])["result"] as? [String: Any])?["id"] as? String)
+    }
+
+    func dependencyIDs(_ taskID: String) -> [String]? {
+        (try? taskRecord(id: taskID))?["dependencyIDs"] as? [String]
+    }
+
+    func dependencyCLI(_ arguments: [String], environment: [String: String] = [:]) throws -> [String: Any] {
+        let response = try runCLI(["task", "dependency"] + arguments, extraEnvironment: environment)
+        return try XCTUnwrap(response["result"] as? [String: Any], "task dependency \(arguments) failed: \(response)")
+    }
+
+    func dependencyLink(_ taskID: String) -> XCUIElement {
+        element("task-header-dependency-\(taskID.uppercased())")
+    }
+
+    // Auto-start sends through the shared ConversationManager.send, the same path a one-time
+    // schedule uses, so one representative provider (Claude) covers it.
+    // case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, the task header shows Depends on: beside the task's status with a link per dependency in its status's color, and a link opens that task. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency.
+    func test_task_dependencies_start_the_task_once_all_are_done() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-dependencies")
+        launchApp(defaultParent: fixture.parent.path)
+        let first = try createClaudeTask("First step")
+        let second = try createClaudeTask("Second step")
+        let waiting = try createClaudeTask("Waiting step")
+        XCTAssertEqual(dependencyIDs(waiting), [], "A task starts with no dependencies.")
+
+        let added = try dependencyCLI(["add", waiting, "--on", first, "--on", second], environment: environment)
+        XCTAssertEqual((added["dependencies"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [first, second])
+        XCTAssertEqual((added["dependencies"] as? [[String: Any]])?.compactMap { $0["status"] as? String }, ["Backlog", "Backlog"])
+        XCTAssertEqual(added["waiting"] as? Bool, true)
+        XCTAssertEqual(added["startedTaskIDs"] as? [String], [])
+        _ = try dependencyCLI(["add", waiting, "--on", first], environment: environment)
+        XCTAssertEqual(dependencyIDs(waiting), [first, second], "Adding a dependency the task has is skipped; the order stays.")
+        let listed = try XCTUnwrap((try runCLI(["task", "list"])["result"] as? [String: Any])?["tasks"] as? [[String: Any]])
+        XCTAssertEqual(listed.first { $0["id"] as? String == waiting }?["dependencyIDs"] as? [String], [first, second], "task list carries the dependencies too.")
+        XCTAssertEqual(listed.first { $0["id"] as? String == first }?["dependencyIDs"] as? [String], [])
+        XCTAssertEqual((try dependencyCLI(["list", first])["dependents"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [waiting], "A task lists the tasks that wait for it.")
+        XCTAssertNil(try taskRecord(id: waiting)?["dependenciesMetAt"] as? String)
+
+        // The header shows Depends on: beside the status, a link per dependency in its status's color.
+        openTask(named: "Waiting step")
+        let dependencies = element("task-header-dependencies")
+        XCTAssertTrue(dependencies.waitToExist(timeout: 10), "The header shows the task's dependencies.")
+        let status = element("task-header-status")
+        XCTAssertTrue(status.exists)
+        XCTAssertLessThan(abs(dependencies.frame.midY - status.frame.midY), 10, "The dependencies sit on the status's row.")
+        XCTAssertGreaterThan(dependencies.frame.minX, status.frame.maxX, "The dependencies follow the status.")
+        XCTAssertTrue(dependencies.staticTexts["Depends on:"].exists, "The header component starts with Depends on:.")
+        let firstLink = dependencyLink(first)
+        let secondLink = dependencyLink(second)
+        XCTAssertTrue(firstLink.waitToExist(timeout: 5) && secondLink.exists, "Each dependency has its link.")
+        XCTAssertEqual(firstLink.label, "First step")
+        XCTAssertEqual(firstLink.value as? String, "Backlog", "A link carries its task's status.")
+        XCTAssertLessThan(firstLink.frame.minX, secondLink.frame.minX, "Links follow the order the dependencies were added.")
+        attachElementScreenshot(dependencies, named: "Depends on links while both dependencies wait in Backlog")
+        attachScreenshot(named: "Task header with Depends on beside its status")
+
+        try seedTaskStatus("Review", taskIDs: [first, second])
+        XCTAssertEqual((try runCLI(["task", "move", first, "Done"], extraEnvironment: environment)["result"] as? [String: Any])?["status"] as? String, "Done")
+        XCTAssertTrue(waitUntil({ firstLink.value as? String == "Done" }, timeout: 10), "A link follows its task to Done.")
+        XCTAssertTrue(waitUntil({ secondLink.value as? String == "Review" }, timeout: 10))
+        let state = try dependencyCLI(["list", waiting])
+        XCTAssertEqual((state["dependencies"] as? [[String: Any]])?.compactMap { $0["status"] as? String }, ["Done", "Review"])
+        XCTAssertEqual(state["waiting"] as? Bool, true, "One unfinished dependency keeps the task waiting.")
+        XCTAssertEqual(try taskRecord(id: waiting)?["status"] as? String, "Backlog")
+        XCTAssertEqual(claudeFixturePrompts(), [], "No turn starts while a dependency is unfinished.")
+        attachElementScreenshot(dependencies, named: "Depends on links colored Done and Review")
+
+        // Dragging the last dependency to Done in the window starts the waiting task.
+        element("back-to-board-button").click()
+        XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
+        moveTaskToDone(taskID: second)
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: waiting)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60), "The waiting task starts and follows the ordinary lifecycle.")
+        XCTAssertTrue(claudeFixturePrompts().contains(Self.dependentTaskPrompt), "The task starts with its saved description.")
+        let finished = try XCTUnwrap(taskRecord(id: waiting))
+        XCTAssertNotNil(finished["dependenciesMetAt"] as? String, "The task records when its dependencies were met.")
+        XCTAssertEqual(finished["dependencyIDs"] as? [String], [first, second], "A started task keeps its dependencies listed.")
+        XCTAssertEqual(try dependencyCLI(["start-ready"], environment: environment)["startedTaskIDs"] as? [String], [], "A task starts after its dependencies once.")
+        XCTAssertEqual(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count, 1)
+
+        openTask(named: "Waiting step")
+        XCTAssertTrue(waitUntil({ firstLink.value as? String == "Done" && secondLink.value as? String == "Done" }, timeout: 10), "Both links show Done.")
+        attachElementScreenshot(dependencies, named: "Depends on links after both dependencies are Done")
+        attachScreenshot(named: "Started task header with its Done dependencies")
+        firstLink.click()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("task-view-title")) == "First step" }, timeout: 10), "A link opens its task.")
+        XCTAssertFalse(element("task-header-dependencies").exists, "A task with no dependencies shows no Depends on:.")
+        attachScreenshot(named: "Dependency link opened its task")
+
+        // The agents can reach the API: their help lists it and the started turn's instructions name it.
+        for audience in ["task", "chat"] {
+            let process = Process()
+            process.executableURL = cliURL
+            process.arguments = ["help", "--for", audience]
+            var helpEnvironment = ProcessInfo.processInfo.environment
+            helpEnvironment["PLAYHOUSE_DATA_DIRECTORY"] = dataDirectory.path
+            helpEnvironment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] = serviceName
+            process.environment = helpEnvironment
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            let help = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            process.waitUntilExit()
+            for line in ["playhouse task dependency add <task-id> --on <task-id> [--on <task-id>...]",
+                         "playhouse task dependency remove <task-id> --on <task-id> [--on <task-id>...]",
+                         "playhouse task dependency list <task-id>"] {
+                XCTAssertTrue(help.contains(line), "The \(audience) agent's help lists \(line).")
+            }
+            XCTAssertFalse(help.contains("dependency start-ready"), "start-ready is internal.")
+        }
+        let history = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(claudeFixtureExecutable) + ".history"))) as? [String: Any])
+        let startedTurn = try XCTUnwrap((history["turns"] as? [[String: Any]])?.first { $0["userText"] as? String == Self.dependentTaskPrompt })
+        let turnArguments = try XCTUnwrap(startedTurn["arguments"] as? [String])
+        let instructions = turnArguments[try XCTUnwrap(turnArguments.firstIndex(of: "--append-system-prompt")) + 1]
+        XCTAssertTrue(instructions.contains("task dependency"), "The task agent's instructions tell it tasks can be sequenced.")
+
+        let late = try createClaudeTask("Late step")
+        XCTAssertEqual(try dependencyCLI(["add", late, "--on", first], environment: environment)["startedTaskIDs"] as? [String], [late], "A task whose dependencies are all Done already starts at once.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: late)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60))
+    }
+
+    // case-contract: test_task_dependencies_reject_cycles_and_can_be_removed | A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the window's header drops the removed link, and a task with no dependencies shows no Depends on:. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts.
+    func test_task_dependencies_reject_cycles_and_can_be_removed() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-dependency-removal")
+        launchApp(defaultParent: fixture.parent.path)
+        let base = try createClaudeTask("Base step")
+        let middle = try createClaudeTask("Middle step")
+        let top = try createClaudeTask("Top step")
+        _ = try dependencyCLI(["add", middle, "--on", base])
+        _ = try dependencyCLI(["add", top, "--on", middle, "--on", base])
+
+        assertCLIError(try runCLI(["task", "dependency", "add", base, "--on", base], expectedStatus: 2), code: "invalid_argument")
+        let cycle = try runCLI(["task", "dependency", "add", base, "--on", top], expectedStatus: 2)
+        assertCLIError(cycle, code: "invalid_argument")
+        XCTAssertTrue(((cycle["error"] as? [String: Any])?["message"] as? String)?.contains(top) == true, "A cycle names the task that already depends on it.")
+        // A cycle only a path through other tasks reveals: C waits for B, B for A.
+        let chainA = try createClaudeTask("Chain A")
+        let chainB = try createClaudeTask("Chain B")
+        let chainC = try createClaudeTask("Chain C")
+        _ = try dependencyCLI(["add", chainB, "--on", chainA])
+        _ = try dependencyCLI(["add", chainC, "--on", chainB])
+        assertCLIError(try runCLI(["task", "dependency", "add", chainA, "--on", chainC], expectedStatus: 2), code: "invalid_argument")
+        XCTAssertEqual(dependencyIDs(chainA), [], "An indirect cycle is rejected without changing anything.")
+        assertCLIError(try runCLI(["task", "dependency", "add", base, "--on", UUID().uuidString], expectedStatus: 3), code: "not_found")
+        assertCLIError(try runCLI(["task", "dependency", "add", UUID().uuidString, "--on", base], expectedStatus: 3), code: "not_found")
+        assertCLIError(try runCLI(["task", "dependency", "add", base], expectedStatus: 2), code: "invalid_argument")
+        assertCLIError(try runCLI(["task", "dependency", "remove", top], expectedStatus: 2), code: "invalid_argument")
+        assertCLIError(try runCLI(["task", "dependency", "remove", middle, "--on", top], expectedStatus: 2), code: "invalid_argument")
+        XCTAssertEqual(dependencyIDs(base), [], "Rejected changes add nothing.")
+        XCTAssertEqual(dependencyIDs(middle), [base])
+        XCTAssertEqual(dependencyIDs(top), [middle, base])
+
+        openTask(named: "Base step")
+        XCTAssertTrue(element("task-header-status").waitToExist(timeout: 10))
+        XCTAssertFalse(element("task-header-dependencies").exists, "A task with no dependencies shows no Depends on:.")
+        openTask(named: "Top step")
+        let dependencies = element("task-header-dependencies")
+        XCTAssertTrue(dependencies.waitToExist(timeout: 10))
+        XCTAssertTrue(dependencyLink(middle).waitToExist(timeout: 5) && dependencyLink(base).exists)
+        attachElementScreenshot(dependencies, named: "Top step depends on Middle and Base")
+
+        let removed = try dependencyCLI(["remove", top, "--on", middle])
+        XCTAssertEqual((removed["dependencies"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [base], "Removing one dependency keeps the rest.")
+        XCTAssertTrue(waitForDisappearance(dependencyLink(middle), timeout: 10), "The header drops the removed dependency's link.")
+        XCTAssertTrue(dependencyLink(base).exists)
+        XCTAssertEqual((try dependencyCLI(["list", middle])["dependents"] as? [[String: Any]])?.count, 0, "The removed dependency no longer lists the task.")
+        attachElementScreenshot(dependencies, named: "Header after removing the Middle dependency")
+
+        // Deleting a dependency takes it off its dependents.
+        _ = try dependencyCLI(["add", top, "--on", middle])
+        let doomed = try createClaudeTask("Doomed step")
+        _ = try dependencyCLI(["add", top, "--on", doomed])
+        XCTAssertTrue(dependencyLink(doomed).waitToExist(timeout: 10))
+        _ = try runCLI(["task", "delete", doomed])
+        XCTAssertEqual(dependencyIDs(top), [base, middle], "A deleted task leaves the tasks that depended on it.")
+        XCTAssertTrue(waitForDisappearance(dependencyLink(doomed), timeout: 10), "The deleted task's link leaves the header.")
+
+        // Removing the last unfinished dependency starts the task once the rest are Done.
+        try seedTaskStatus("Review", taskIDs: [base])
+        _ = try runCLI(["task", "move", base, "Done"], extraEnvironment: environment)
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: middle)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60), "Middle waited only for Base, so Base's Done started it.")
+        XCTAssertNotNil(try taskRecord(id: middle)?["dependenciesMetAt"] as? String)
+        XCTAssertEqual(try taskRecord(id: top)?["status"] as? String, "Backlog", "Top still waits for Middle, which isn't Done.")
+        XCTAssertNil(try taskRecord(id: top)?["dependenciesMetAt"] as? String)
+        XCTAssertEqual(try dependencyCLI(["remove", top, "--on", middle], environment: environment)["startedTaskIDs"] as? [String], [top], "Removing the last unfinished dependency starts the task.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: top)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60))
+        XCTAssertTrue(waitUntil({ !self.dependencyLink(middle).exists && self.dependencyLink(base).value as? String == "Done" }, timeout: 10))
+        attachElementScreenshot(dependencies, named: "Top step started once its remaining dependency was Done")
+
+        // Deleting a task's last unfinished dependency starts it once the rest are Done.
+        let released = try createClaudeTask("Released step")
+        let dropped = try createClaudeTask("Dropped step")
+        _ = try dependencyCLI(["add", released, "--on", base, "--on", dropped], environment: environment)
+        XCTAssertEqual(try taskRecord(id: released)?["status"] as? String, "Backlog", "Dropped step isn't Done yet.")
+        let promptsBeforeDelete = claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count
+        _ = try runCLI(["task", "delete", dropped], extraEnvironment: environment)
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: released)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60), "Deleting the last unfinished dependency starts the task.")
+        XCTAssertEqual(dependencyIDs(released), [base], "The deleted task leaves the dependent's list.")
+        XCTAssertEqual(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count, promptsBeforeDelete + 1)
+
+        // A task with no description has nothing to start with.
+        let blank = try createClaudeTask("Blank step")
+        _ = try runCLI(["task", "prompt", blank, "--text", ""])
+        let promptsBefore = claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count
+        _ = try dependencyCLI(["add", blank, "--on", base], environment: environment)
+        let blocked = try XCTUnwrap(taskRecord(id: blank))
+        XCTAssertEqual(blocked["status"] as? String, "Blocked", "A task with no description can't start by itself.")
+        XCTAssertTrue((blocked["statusMessage"] as? String)?.contains("no description") == true)
+        XCTAssertEqual(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count, promptsBefore, "No turn starts for it.")
+        openTask(named: "Blank step")
+        let message = element("task-status-message")
+        XCTAssertTrue(waitUntil({ message.exists && self.accessibleLabelOrValue(of: message).contains("no description") }, timeout: 15), "The header says why the task is Blocked.")
+        attachElementScreenshot(message, named: "Blocked status message naming the missing description")
+        attachScreenshot(named: "Task with no description left Blocked after its dependencies")
+    }
 }

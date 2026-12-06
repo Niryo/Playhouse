@@ -267,6 +267,19 @@ package final class BoardTask: PersistentModel {
         get { guard let labelIDsData else { return [] }; return (try? JSONDecoder().decode([UUID].self, from: labelIDsData)) ?? [] }
         set { labelIDsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
     }
+    /// The IDs of the tasks this one waits for (`BoardTask`), in the order they were added, as
+    /// JSON; see `dependencyIDs`.
+    package var dependencyIDsData: Data?
+    /// When Playhouse started the task because every task it depends on was Done. Set once, as
+    /// the start is claimed, so no second tick starts it again; changing the dependencies clears it.
+    package var dependenciesMetAt: Date?
+
+    /// The tasks this one depends on. Once all of them are Done, a task still in Backlog starts
+    /// with its saved description (`BoardTaskManager.claimDependencyStart`).
+    package var dependencyIDs: [UUID] {
+        get { guard let dependencyIDsData else { return [] }; return (try? JSONDecoder().decode([UUID].self, from: dependencyIDsData)) ?? [] }
+        set { dependencyIDsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
 
     package var workspaceRootPaths: [String] {
         get {
@@ -392,6 +405,8 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("limitContinueLifecycleRevision", \.limitContinueLifecycleRevision),
         PersistedProperty("epicID", \.epicID),
         PersistedProperty("labelIDsData", \.labelIDsData),
+        PersistedProperty("dependencyIDsData", \.dependencyIDsData),
+        PersistedProperty("dependenciesMetAt", \.dependenciesMetAt),
     ]
 
     package required init(storedID: UUID) {
