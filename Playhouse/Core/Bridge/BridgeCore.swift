@@ -728,6 +728,8 @@ package enum ConversationTurnEvents {
 
     private static var activeTurns: [UUID: ActiveTurn] = [:]
     private static var watchers: [UUID: [UUID: AsyncStream<ConversationUpdate>.Continuation]] = [:]
+    /// Watchers waiting for the task's next turn; its `begin` makes them watchers of that turn.
+    private static var pendingWatchers: [UUID: [UUID: AsyncStream<ConversationUpdate>.Continuation]] = [:]
 
     package static func isActive(_ taskID: UUID) -> Bool { activeTurns[taskID] != nil }
 
@@ -741,6 +743,9 @@ package enum ConversationTurnEvents {
             activeTurns[taskID]?.depth += 1
         } else {
             activeTurns[taskID] = ActiveTurn()
+            for (id, continuation) in pendingWatchers.removeValue(forKey: taskID) ?? [:] {
+                watchers[taskID, default: [:]][id] = continuation
+            }
         }
     }
 
@@ -767,6 +772,25 @@ package enum ConversationTurnEvents {
         }
         watchers[taskID, default: [:]][id] = continuation
         return stream
+    }
+
+    /// The updates of the task's next turn, from its first one, until its turns end. `started`
+    /// tells whether that turn has begun; `cancel` ends a watch whose turn never began.
+    package static func watchNextTurn(_ taskID: UUID) -> (updates: AsyncStream<ConversationUpdate>, started: () -> Bool, cancel: () -> Void) {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: ConversationUpdate.self, bufferingPolicy: .unbounded)
+        continuation.onTermination = { _ in
+            Task { @MainActor in
+                _ = ConversationTurnEvents.watchers[taskID]?.removeValue(forKey: id)
+                _ = ConversationTurnEvents.pendingWatchers[taskID]?.removeValue(forKey: id)
+            }
+        }
+        pendingWatchers[taskID, default: [:]][id] = continuation
+        return (
+            stream,
+            { ConversationTurnEvents.pendingWatchers[taskID]?[id] == nil },
+            { ConversationTurnEvents.pendingWatchers[taskID]?.removeValue(forKey: id)?.finish() }
+        )
     }
 }
 

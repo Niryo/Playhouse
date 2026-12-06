@@ -1210,8 +1210,12 @@ extension PlayhouseCLI {
             guard let id = tail.first else { throw CLIError.usage("A task ID is required.") }
             switch operation {
             case "watch":
-                guard tail.count == 1 else { throw CLIError.usage("Use: playhouse conversation watch <task-id>") }
-                return BridgeRequest(command: "conversation.events.subscribe", arguments: ["taskID": .string(id)])
+                guard tail.count == 1 || tail.dropFirst() == ["--await-held-turn"] else {
+                    throw CLIError.usage("Use: playhouse conversation watch <task-id> [--await-held-turn]")
+                }
+                var arguments: [String: BridgeValue] = ["taskID": .string(id)]
+                if tail.count == 2 { arguments["awaitHeldTurn"] = .boolean(true) }
+                return BridgeRequest(command: "conversation.events.subscribe", arguments: arguments)
             case "history":
                 let options = Array(tail.dropFirst())
                 let flags = try parseFlags(options.filter { $0 != "--defer-images" && $0 != "--include-task" }, valueFlags: ["--limit", "--before", "--after", "--page"])
