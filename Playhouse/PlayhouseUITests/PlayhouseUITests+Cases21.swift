@@ -318,7 +318,10 @@ extension PlayhouseUITests {
             let disclosure = self.element("codex-activity-disclosure")
             if !failedAgentRow.exists, failedExpandAttempts < 3, disclosure.exists,
                (disclosure.value as? String ?? "").hasPrefix("Collapsed") {
-                disclosure.click()
+                // The settled transcript can leave the disclosure scrolled under the header.
+                if self.scrollFullyIntoView(disclosure, in: self.element("conversation-scroll-view")) {
+                    disclosure.click()
+                }
                 failedExpandAttempts += 1
                 // The toggle animates; reading the value again before it lands
                 // would click a second time and fold the section back.
@@ -384,7 +387,11 @@ extension PlayhouseUITests {
             if self.transcriptContains("WAKE RESUMED") { return true }
             let disclosure = self.element("codex-activity-disclosure")
             if wakeExpandAttempts < 3, disclosure.exists, (disclosure.value as? String ?? "").hasPrefix("Collapsed") {
-                disclosure.click()
+                // The settled transcript can leave the disclosure scrolled under the header,
+                // where a click lands on the header instead.
+                if self.scrollFullyIntoView(disclosure, in: self.element("conversation-scroll-view")) {
+                    disclosure.click()
+                }
                 wakeExpandAttempts += 1
                 // Let the animated toggle land before the value is read again.
                 _ = self.waitUntil({ (disclosure.value as? String ?? "").hasPrefix("Expanded") }, timeout: 2)

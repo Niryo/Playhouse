@@ -85,82 +85,75 @@ bridge_log="${test_output_dir}/bridge-tests.log"
 # The build helper compiles the paired UI test target and reuses this
 # content-matched DerivedData for focused retries and final full verification.
 python3 "${repository_root}/scripts/prepare-e2e-fixture.py" --fixture-root "${fixture_root}"
+# Unit checks built from a few product sources each. scripts/cached-swiftc.py reuses a binary
+# while its sources, flags and toolchain are unchanged; any missing ones compile in parallel,
+# and every check then runs in order.
+unit_compile_pids=()
+compile_unit() {
+  local output="$1"
+  shift
+  python3 "${repository_root}/scripts/cached-swiftc.py" --output "${output}" -- \
+    xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse "$@" &
+  unit_compile_pids+=("$!")
+}
 # Pure-logic unit checks of the Codex CPU working-directory attribution.
 codex_cpu_attribution_tests="${test_output_dir}/codex-cpu-attribution-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${codex_cpu_attribution_tests}" -O \
   "${repository_root}/Playhouse/Core/Providers/ProcessCPUSampler.swift" \
   "${repository_root}/Playhouse/Core/Platform/POSIX.swift" \
-  "${repository_root}/scripts/unit/codex-cpu-attribution-tests.swift" \
-  -o "${codex_cpu_attribution_tests}"
-"${codex_cpu_attribution_tests}"
+  "${repository_root}/scripts/unit/codex-cpu-attribution-tests.swift"
 # Pure-logic unit checks of the agent usage payload parsing and reset rules.
 agent_usage_parsing_tests="${test_output_dir}/agent-usage-parsing-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${agent_usage_parsing_tests}" -O \
   "${repository_root}/Playhouse/Core/Providers/AgentUsage.swift" \
   "${repository_root}/Playhouse/Core/Platform/POSIX.swift" \
-  "${repository_root}/scripts/unit/agent-usage-parsing-tests.swift" \
-  -o "${agent_usage_parsing_tests}"
-"${agent_usage_parsing_tests}"
+  "${repository_root}/scripts/unit/agent-usage-parsing-tests.swift"
 # Pure-logic unit checks of the usage limit detection and reset rules.
 provider_usage_limit_tests="${test_output_dir}/provider-usage-limit-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${provider_usage_limit_tests}" -O \
   "${repository_root}/Playhouse/Core/Providers/ProviderUsageLimit.swift" \
   "${repository_root}/Playhouse/Core/Providers/AgentUsage.swift" \
   "${repository_root}/Playhouse/Core/Platform/POSIX.swift" \
-  "${repository_root}/scripts/unit/provider-usage-limit-tests.swift" \
-  -o "${provider_usage_limit_tests}"
-"${provider_usage_limit_tests}"
+  "${repository_root}/scripts/unit/provider-usage-limit-tests.swift"
 # Unit checks of the process host that lets provider agents outlive their daemon.
 agent_run_host_tests="${test_output_dir}/agent-run-host-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${agent_run_host_tests}" -O \
   "${repository_root}/Playhouse/Core/Providers/AgentRunHost.swift" \
   "${repository_root}/Playhouse/Core/Platform/POSIX.swift" \
-  "${repository_root}/scripts/unit/agent-run-host-tests.swift" \
-  -o "${agent_run_host_tests}"
-"${agent_run_host_tests}"
+  "${repository_root}/scripts/unit/agent-run-host-tests.swift"
 # Unit checks of the bounded waits that keep a task delete from hanging on a turn that won't stop.
 bounded_waits_tests="${test_output_dir}/bounded-waits-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${bounded_waits_tests}" -O \
   "${repository_root}/Playhouse/Core/Bridge/BoundedWaits.swift" \
-  "${repository_root}/scripts/unit/bounded-waits-tests.swift" \
-  -o "${bounded_waits_tests}"
-"${bounded_waits_tests}"
+  "${repository_root}/scripts/unit/bounded-waits-tests.swift"
 # Pure-logic unit checks of the context compaction decisions and session state reader.
 context_compaction_tests="${test_output_dir}/context-compaction-policy-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${context_compaction_tests}" -O \
   "${repository_root}/Playhouse/Core/Conversation/ContextCompaction.swift" \
-  "${repository_root}/scripts/unit/context-compaction-policy-tests.swift" \
-  -o "${context_compaction_tests}"
-"${context_compaction_tests}"
+  "${repository_root}/scripts/unit/context-compaction-policy-tests.swift"
 # Pure-logic unit checks of where provider dividers and goal achievements sit in the transcript.
 transcript_row_anchor_tests="${test_output_dir}/transcript-row-anchors-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${transcript_row_anchor_tests}" -O \
   "${repository_root}/Playhouse/Core/Conversation/TranscriptRowAnchors.swift" \
-  "${repository_root}/scripts/unit/transcript-row-anchors-tests.swift" \
-  -o "${transcript_row_anchor_tests}"
-"${transcript_row_anchor_tests}"
+  "${repository_root}/scripts/unit/transcript-row-anchors-tests.swift"
 # Pure-logic unit checks of the shared Markdown parser behind the transcript and the Markdown atom.
 markdown_document_tests="${test_output_dir}/markdown-document-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O \
+compile_unit "${markdown_document_tests}" -O \
   "${repository_root}/Playhouse/Core/Conversation/MarkdownDocument.swift" \
   "${repository_root}/Playhouse/Core/Catalogs/SkillManifest.swift" \
   "${repository_root}/Playhouse/Core/Platform/Hashing.swift" \
-  "${repository_root}/scripts/unit/markdown-document-tests.swift" \
-  -o "${markdown_document_tests}"
-"${markdown_document_tests}"
+  "${repository_root}/scripts/unit/markdown-document-tests.swift"
 # Checks that plugin nodes decode their props once per op, never when read, and that native
 # typed props are never decoded and round-trip through Codable. Built from all of the plugin
 # core, which so also builds with no SwiftUI or AppKit.
 plugin_node_props_tests="${test_output_dir}/plugin-node-props-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -O -D PLAYHOUSE_ATOM_BENCHMARK \
+compile_unit "${plugin_node_props_tests}" -O -D PLAYHOUSE_ATOM_BENCHMARK \
   "${repository_root}"/Playhouse/Core/Plugins/Runtime/*.swift \
-  "${repository_root}/scripts/unit/plugin-node-props-tests.swift" \
-  -o "${plugin_node_props_tests}"
-"${plugin_node_props_tests}"
+  "${repository_root}/scripts/unit/plugin-node-props-tests.swift"
 # The CLI's command catalog against its parser: no handled command without a help entry, and
 # no declared command without a handler. Built from the CLI's sources minus its entry point.
 cli_command_catalog_tests="${test_output_dir}/cli-command-catalog-tests"
-xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -Onone \
+compile_unit "${cli_command_catalog_tests}" -Onone \
   "${repository_root}/Playhouse/Core/Bridge/BridgeContract.swift" \
   "${repository_root}/Playhouse/Core/Bridge/CLICommandCatalog.swift" \
   "${repository_root}/Playhouse/Core/Bridge/BridgeSocket.swift" \
@@ -172,8 +165,24 @@ xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse -Onone \
   "${repository_root}/Playhouse/CLI/PlayhouseCLIParsing.swift" \
   "${repository_root}/Playhouse/CLI/PlayhouseCLIUtilities.swift" \
   "${repository_root}/Playhouse/Core/Platform/POSIX.swift" \
-  "${repository_root}/scripts/unit/cli-command-catalog-tests.swift" \
-  -o "${cli_command_catalog_tests}"
+  "${repository_root}/scripts/unit/cli-command-catalog-tests.swift"
+unit_compile_failed=0
+for pid in "${unit_compile_pids[@]}"; do
+  wait "${pid}" || unit_compile_failed=1
+done
+if (( unit_compile_failed )); then
+  printf 'A unit check failed to compile.\n' >&2
+  exit 1
+fi
+"${codex_cpu_attribution_tests}"
+"${agent_usage_parsing_tests}"
+"${provider_usage_limit_tests}"
+"${agent_run_host_tests}"
+"${bounded_waits_tests}"
+"${context_compaction_tests}"
+"${transcript_row_anchor_tests}"
+"${markdown_document_tests}"
+"${plugin_node_props_tests}"
 "${cli_command_catalog_tests}" "${repository_root}/Playhouse/CLI/PlayhouseCLIParsing.swift" \
   "${repository_root}/Playhouse/Core/Providers/CodexTaskInstructions.swift"
 if [[ ! -x "${cli_path}" ]]; then

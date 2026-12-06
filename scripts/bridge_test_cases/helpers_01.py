@@ -660,6 +660,14 @@ class BridgeTestHelpers01:
             release.unlink(missing_ok=True)
             hold_marker.unlink(missing_ok=True)
         return self.assert_success(response)
+    def compile_swift_cached(self, command, sources, executable, timeout=600):
+        """Compiles `command` with `sources` into `executable` through scripts/cached-swiftc.py, which
+        reuses the binary while the toolchain, the flags and every source are unchanged (a probe
+        linking all of PlayhouseCore takes over a minute to compile)."""
+        script = Path(__file__).resolve().parent / "cached-swiftc.py"
+        compiled = subprocess.run([sys.executable, str(script), "--output", str(executable), "--",
+                                   *command, *map(str, sources)], capture_output=True, text=True, timeout=timeout)
+        self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
     def build_task_store_seeder(self, source, executable):
         repository_root = Path(__file__).resolve().parent.parent
         command = ["swiftc", "-parse-as-library", "-swift-version", "5", "-O"]
@@ -667,11 +675,8 @@ class BridgeTestHelpers01:
             command.extend(["-I", str(repository_root / "Vendor/GRDB.swift/Sources/GRDBSQLite")])
         else:
             command.insert(0, "xcrun")
-        command.extend([
-            str(repository_root / "scripts" / "task-store-seeding.swift"),
-            str(repository_root / "scripts" / source), "-o", str(executable),
-        ])
-        subprocess.run(command, check=True, capture_output=True, text=True)
+        self.compile_swift_cached(command, [repository_root / "scripts" / "task-store-seeding.swift",
+                                            repository_root / "scripts" / source], executable)
 
     def seed_legacy_standalone_chat_task(self, session_id="legacy-chat-session"):
         """Recreate a standalone chat stored as a hidden board task, as before the split."""

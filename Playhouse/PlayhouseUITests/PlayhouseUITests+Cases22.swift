@@ -315,11 +315,12 @@ extension PlayhouseUITests {
         let recoveryAnswer = "Recovered answer: Green; private token fixture-secret was applied."
         XCTAssertTrue(transcriptMessage(recoveryAnswer).waitToExist(timeout: 15),
             "The recovery response is shown as Codex sent it.")
-        XCTAssertTrue(transcriptContains("Question: What is the private token?"),
+        // The answer can show a moment before the transcript settles the turn's rows around it.
+        XCTAssertTrue(waitUntil({ self.transcriptContains("Question: What is the private token?") }, timeout: 5),
             "The prompt that carried the re-entered answers is shown as sent.")
         let shownPrompt = NSPredicate(format: "(label CONTAINS %@ AND label CONTAINS %@) OR (value CONTAINS %@ AND value CONTAINS %@)",
                                       "Question: What is the private token?", "fixture-secret", "Question: What is the private token?", "fixture-secret")
-        XCTAssertTrue(app.descendants(matching: .any).matching(shownPrompt).firstMatch.exists,
+        XCTAssertTrue(app.descendants(matching: .any).matching(shownPrompt).firstMatch.waitToExist(timeout: 5),
             "The shown recovery prompt carries the re-entered answer as sent.")
         let storedPrompts = try XCTUnwrap((try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])?["messages"] as? [[String: Any]])
             .filter { $0["role"] as? String == "user" }.compactMap { $0["text"] as? String }
