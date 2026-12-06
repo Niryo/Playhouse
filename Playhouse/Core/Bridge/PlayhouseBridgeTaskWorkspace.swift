@@ -27,7 +27,8 @@ extension PlayhouseBridgeRuntime {
             try Self.rejectStandaloneChat(taskManager, request.requiredUUID("taskID"))
             return try Self.value(await workspaces.addWorktree(
                 request.requiredString("repositoryPath"), to: request.requiredUUID("taskID"),
-                branch: request.arguments["branch"]?.string, branchFrom: request.arguments["branchFrom"]?.string
+                branch: request.arguments["branch"]?.string, branchFrom: request.arguments["branchFrom"]?.string,
+                existingBranch: request.arguments["existingBranch"]?.bool ?? false
             ))
         case "task.repository.edit":
             try Self.rejectStandaloneChat(taskManager, request.requiredUUID("taskID"))

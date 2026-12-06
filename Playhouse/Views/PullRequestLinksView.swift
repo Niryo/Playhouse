@@ -26,7 +26,12 @@ extension PullRequestLinkModel {
     /// Every pull request the task linked, each once: those merged before a
     /// renewed worktree ahead of the current ones, several per repository included.
     package static func links(of task: BoardTask) -> [PullRequestLinkModel] {
-        links(current: task.repositoryWorktrees, past: task.pastRepositoryWorktrees)
+        links(current: task.repositoryWorktrees, past: task.pastRepositoryWorktrees) + links(linkOnly: task.linkedPullRequests)
+    }
+
+    /// Pull requests linked by URL alone, named by their GitHub repository; no chip holds them.
+    package static func links(linkOnly records: [LinkedPullRequestRecord]) -> [PullRequestLinkModel] {
+        records.map { PullRequestLinkModel(number: $0.number, url: $0.url, repository: $0.repository, state: $0.pullRequestState) }
     }
 
     package static func links(current: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord]) -> [PullRequestLinkModel] {

@@ -20,6 +20,18 @@
 # view <url> --json number,url,state,headRefName` reports that PR the same way;
 # both log `detect<TAB><pwd><TAB><args>` to the detect log. `--state open` lists
 # (the create path) still answer `[]` and log to the create log.
+# A pull request linked by URL alone is read by URL with no checkout: `gh pr view <url>
+# --json number,url,state,headRefName,baseRefName,isCrossRepository` answers for any
+# `https://github.com/<owner>/<name>/pull/<n>` from the same `head.<branch>=<n>` line, with
+# `baseRefName` from a `<n>.base=<branch>` line (else null) and `isCrossRepository` true for
+# a `<n>.fork=true` line, and echoes the URL it was given. The review probe and the
+# `mergedAt` read also accept that URL in place of the number; outside a Git checkout the
+# review probe's head is `refs/heads/<branch>` of the bare repository a `<n>.remote=<path>`
+# line names (else `fixture-link-head`). `gh repo clone <owner>/<name> <dest>` clones the
+# bare repository a `clone.<owner>/<name>=<path>` line names (logging `clone<TAB><owner>/<name>
+# <TAB><dest>` to the detect log), points origin at https://github.com/<owner>/<name>.git and
+# rewrites that URL to the bare path with `url.<path>.insteadOf`, so fetches and pushes stay
+# local; with no such line it fails as GitHub does for a repository it can't resolve.
 # Create calls return sequential fixture PR numbers. Environment:
 #   PLAYHOUSE_E2E_GH_STATE_PATH          state file (required)
 #   PLAYHOUSE_E2E_GH_CALL_LOG            append-only log of probed PR numbers (required)
@@ -64,6 +76,47 @@ if [ "$1" = pr ] && [ "$2" = list ] && [ "$3" = --head ] && [ "$5" = --state ] &
   else
     printf '[%s]\n' "$(detected_pull_request "$number" "$4")"
   fi
+  exit 0
+fi
+# The number of a GitHub pull request URL in any repository, else empty.
+url_number() {
+  printf '%s' "$1" | sed -n 's|^https://github.com/[^/][^/]*/[^/][^/]*/pull/\([0-9][0-9]*\)$|\1|p'
+}
+state_value() {
+  awk -F= -v key="$1" '$1 == key { print substr($0, length(key) + 2); exit }' "$PLAYHOUSE_E2E_GH_STATE_PATH"
+}
+head_branch() {
+  awk -F= -v number="$1" 'index($1, "head.") == 1 && $2 == number { print substr($1, 6); exit }' "$PLAYHOUSE_E2E_GH_STATE_PATH"
+}
+if [ "$1" = pr ] && [ "$2" = view ] && [ "$4" = --json ] && [ "$5" = number,url,state,headRefName,baseRefName,isCrossRepository ]; then
+  printf 'detect\t%s\t%s\n' "$PWD" "$*" >> "$PLAYHOUSE_E2E_GH_DETECT_LOG"
+  number=$(url_number "$3")
+  branch=$(head_branch "$number")
+  if [ -z "$number" ] || [ -z "$branch" ]; then
+    echo "GraphQL: Could not resolve to a PullRequest ($3)" >&2
+    exit 1
+  fi
+  pr_state=OPEN
+  if [ "$(state_value "$number")" = merged ]; then pr_state=MERGED
+  elif [ "$(state_value "$number.closed")" = true ]; then pr_state=CLOSED; fi
+  base=$(state_value "$number.base")
+  base_json=null
+  [ -n "$base" ] && base_json="\"$base\""
+  fork=false
+  [ "$(state_value "$number.fork")" = true ] && fork=true
+  printf '{"number":%s,"url":"%s","state":"%s","headRefName":"%s","baseRefName":%s,"isCrossRepository":%s}\n' "$number" "$3" "$pr_state" "$branch" "$base_json" "$fork"
+  exit 0
+fi
+if [ "$1" = repo ] && [ "$2" = clone ]; then
+  printf 'clone\t%s\t%s\n' "$3" "$4" >> "$PLAYHOUSE_E2E_GH_DETECT_LOG"
+  bare=$(state_value "clone.$3")
+  if [ -z "$bare" ]; then
+    echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2
+    exit 1
+  fi
+  git clone -q "$bare" "$4" || exit 1
+  git -C "$4" remote set-url origin "https://github.com/$3.git"
+  git -C "$4" config "url.$bare.insteadOf" "https://github.com/$3.git"
   exit 0
 fi
 if [ "$1" = pr ] && [ "$2" = view ] && [ "$4" = --json ] && [ "$5" = number,url,state,headRefName ]; then
@@ -142,6 +195,14 @@ if [ "$1" = api ] && [ "$2" = graphql ]; then
   printf '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[%s{"isResolved":true}]}}}}}\n' "${nodes}${nodes:+,}"
   exit 0
 fi
+# A pull request linked by URL alone is probed by its URL.
+link_url=
+if [ "$1" = pr ] && [ "$2" = view ] && [ -n "$(url_number "$3")" ]; then
+  link_url=$3
+  number=$(url_number "$3")
+  shift 3
+  set -- pr view "$number" "$@"
+fi
 if [ "$1" != pr ] || [ "$2" != view ] || ! printf '%s' "$3" | grep -Eq '^[0-9]+$' || [ "$4" != --json ]; then
   echo 'Unexpected gh fixture command' >&2
   exit 2
@@ -168,7 +229,14 @@ elif [ "$5" = mergedAt,mergeable,headRefOid,statusCheckRollup,state ]; then
     done
     if [ "$parallel" != 1 ]; then echo 'Review pull request probes did not run in parallel' >&2; exit 3; fi
   fi
-  if [ -n "${PLAYHOUSE_E2E_GH_REMOTE_REPOSITORY:-}" ]; then
+  if [ -n "$link_url" ] && ! git rev-parse --git-dir >/dev/null 2>&1; then
+    remote=$(state_value "$3.remote")
+    if [ -n "$remote" ]; then
+      head=$(git --git-dir "$remote" rev-parse "refs/heads/$(head_branch "$3")")
+    else
+      head=fixture-link-head
+    fi
+  elif [ -n "${PLAYHOUSE_E2E_GH_REMOTE_REPOSITORY:-}" ]; then
     head=$(git --git-dir "$PLAYHOUSE_E2E_GH_REMOTE_REPOSITORY" rev-parse "refs/heads/pr-$3")
   else
     head=$(git rev-parse HEAD)

@@ -519,7 +519,7 @@ package final class BoardTaskManager {
         } else {
             branchTitle = initialTask.title
         }
-        return try await withTaskOperationLock(id) {
+        let prepared = try await withTaskOperationLock(id) {
             // Read under the lock, so a change saved while it was awaited, such as a chip
             // working out its defaults, is what starts rather than a reason to fail.
             let task = try requireTask(id)
@@ -564,6 +564,13 @@ package final class BoardTaskManager {
                 }
             }
         }
+        // A pull request linked by URL alone for a worktree that just started moves onto it.
+        do {
+            if try await attachLinkedPullRequests(id) { return try requireTask(id) }
+        } catch {
+            PlayhouseDiagnostics.record("task.pr.linked.attach_failed", fields: ["taskID": id.uuidString, "error": "\(error)"])
+        }
+        return prepared
     }
 
     package func deleteRequiresConfirmation(_ id: UUID) async throws -> Bool {
