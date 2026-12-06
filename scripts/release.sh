@@ -95,15 +95,17 @@ export PLAYHOUSE_RELEASE_PRIVATE_KEY
 [[ "$("${repository_root}/scripts/release-tool.sh" public-key)" == "${public_key}" ]] \
   || die "the keychain's manifest key doesn't match ReleaseSigningKey.swift."
 
-draft_notes() { # draft_notes <file>: Opus-written notes, else the commit subjects
+draft_notes() { # draft_notes <file>: Opus-written notes; empty (with the reason shown) when Claude fails
   if [[ -n "${latest}" ]] && git -C "${repository_root}" rev-parse -q --verify "refs/tags/v${latest}" >/dev/null; then
     printf 'Drafting release notes with Claude Opus from the changes since v%s...\n' "${latest}"
     if ! "${repository_root}/scripts/release-notes.sh" "v${latest}" "${repository}" > "$1"; then
-      printf 'warning: could not draft notes with Claude; using the commit subjects instead.\n' >&2
-      git -C "${repository_root}" log --no-merges --format='- %s' "v${latest}..HEAD" > "$1"
+      : > "$1"
+      printf '\nerror: Claude could not draft the release notes (see above).\n' >&2
+      printf 'Fix the cause and [r]egenerate, or [e]dit to write them yourself. Commits since v%s:\n' "${latest}" >&2
+      git -C "${repository_root}" log --no-merges --format='  %s' "v${latest}..HEAD" >&2
     fi
   else
-    printf -- '- First release of Playhouse.\n' > "$1"
+    printf -- 'First release of Playhouse.\n' > "$1"
   fi
 }
 
@@ -118,7 +120,7 @@ if [[ -z "${notes_file}" ]]; then
     printf -- '---------------------------------\n'
     read -r -p "Use these notes? [y]es, [e]dit, [r]egenerate, [a]bort: " answer
     case "${answer}" in
-      y|Y|yes) [[ -s "${notes_file}" ]] && break; printf 'The notes are empty.\n' ;;
+      y|Y|yes) [[ -n "$(tr -d '[:space:]' < "${notes_file}")" ]] && break; printf 'The notes are empty; [r]egenerate or [e]dit them.\n' ;;
       e|E|edit) "${VISUAL:-${EDITOR:-vi}}" "${notes_file}" || die "the notes editor exited with an error." ;;
       r|R|regenerate) draft_notes "${notes_file}" ;;
       a|A|abort) die "aborted; nothing was built or published." ;;

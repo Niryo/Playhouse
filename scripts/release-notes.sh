@@ -7,9 +7,10 @@
 # files it changed and, for subjects ending in "(#123)", that pull request's
 # description from GitHub. Sends all of it to the latest Claude Opus through the
 # installed Claude Code CLI (`claude -p`, using its existing sign-in) and prints
-# concise notes of the major user-visible changes, split into "New features:" and
-# "Bug fixes:", on stdout.
-# Exits non-zero when the CLI is missing or fails, so the caller can fall back.
+# short, product-style notes of only the major new features and fixes, under
+# "What's new" and "Fixes", on stdout.
+# Retries once, then exits non-zero with Claude's error when the CLI is missing or
+# fails.
 set -euo pipefail
 
 since="${1:?usage: release-notes.sh <previous-tag> [<repository>]}"
@@ -47,36 +48,47 @@ for hash in "${commits[@]}"; do
 done
 
 read -r -d '' system_prompt <<'PROMPT' || true
-You write release notes for Playhouse, a macOS app for running and managing AI coding agents (Claude and Codex) on a task board.
+You write the product release notes for Playhouse, a macOS app for running and managing AI coding agents (Claude, Codex and OpenCode) on a task board.
 
-You receive every change merged since the previous release: commit messages, changed files and pull request descriptions. Write the release notes that end users will read in the app's "What's new" window.
+You receive every change merged since the previous release: commit messages, changed files and pull request descriptions. These are written by and for developers. Turn them into the short "What's new" notes that end users read in the app, the way a polished consumer app announces an update. The reader is a user of the app, not a contributor to it.
 
-Rules:
-- Output exactly this plain-text format and nothing else (no title, preamble, closing remark, Markdown headings, bold or code fences), because the app shows the notes as plain text:
+What to include:
+- Only the headline changes: major new features and fixes for bugs that really got in users' way. Ask of every change: would a typical user be glad to hear about this, because it lets them do something new, changes how they work, or fixes something that disrupted their work? When in doubt, leave it out.
+- Leave out everything else, even when users can see it: visual polish, styling, spacing, icons, copy changes, small tweaks to existing dialogs, buttons, menus or settings, controls shown or hidden in edge cases, rare or cosmetic glitches, performance tweaks nobody would notice, and all refactoring, tests, CI, build or release tooling, documentation and internal changes.
+- Merge related changes into one item. Aim for 1 to 3 features and 0 to 2 fixes; never more than 5 items in total. A short list of big things is better than a complete one.
 
-New features:
-- <one feature per line>
+How to write it:
+- Speak to the user about what they can do now ("You can now...", "Tasks now..."), in warm, confident, plain language. Describe the benefit, not the implementation.
+- Never mention pull requests, PR or issue numbers, commits, branches, file, class or function names, tests, "tasks completed", internal component names, or anything else that sounds like a changelog for developers. Don't start items with "Added", "Implemented", "Refactored" or "Fixed an issue where". Name a provider (Claude, Codex, OpenCode) only when the change is specific to it.
+- Give each item a short title of two to five words, then a colon, then one sentence (two at most) that explains it.
 
-Bug fixes:
-- <one fix per line>
+Output exactly this plain-text layout and nothing else: no title, preamble, version number, closing remark, Markdown headings, bold, links or code fences, because the app shows the notes as plain text.
 
-- "New features" covers new capabilities and notable behavior changes; "Bug fixes" covers fixes for things that were broken. Leave out a section, heading included, when it has no bullets, and separate the two sections with one blank line.
-- Be highly selective. Include a change only if it passes this test: would a typical user who skims the list be glad to learn about it, because it gives them a new capability, noticeably changes how they work, or fixes a bug that disrupted their work? When in doubt, leave it out.
-- Leave out everything minor, even when it is user-visible:
-  - styling and visual polish, spacing, colors, icons, wording and copy tweaks, small layout adjustments;
-  - small UX tweaks to existing dialogs, prompts, buttons or menus, such as adding, removing or renaming a button or option, or making a step required or optional;
-  - hiding, showing, enabling or disabling a control in edge cases (for example when something isn't installed or configured);
-  - fixes for rare or cosmetic glitches, and small conveniences like a new way to dismiss or close something;
-  - refactors, tests, CI, build or release tooling, documentation, internal changes and developer-only details.
-- Merge related changes into one bullet. Prefer fewer bullets: usually 1 to 3 per section, never more than 5 in total. A short list is better than a complete one.
-- Keep each bullet to one short sentence in plain language, describing what the user can now do or what changed for them. No file names, class names, PR numbers or test details.
-- If nothing qualifies for either section, output exactly: "- Bug fixes and improvements." (no heading).
+What's new
+• <Title>: <one or two sentences>
+• <Title>: <one or two sentences>
+
+Fixes
+• <Title>: <one sentence>
+
+Leave out a section, heading included, when it has no items, and separate the two sections with one blank line. If nothing qualifies at all, output exactly: "Bug fixes and performance improvements."
 PROMPT
 
 # Run outside the repository so project instructions and settings aren't loaded.
 cd "${TMPDIR:-/tmp}"
-notes="$(claude -p --model "${model}" --tools "" --no-session-persistence --strict-mcp-config \
-  --setting-sources "" --system-prompt "${system_prompt}" < "${changes}")" \
-  || { printf 'release-notes: claude failed.\n' >&2; exit 1; }
-[[ -n "${notes//[[:space:]]/}" ]] || { printf 'release-notes: claude returned nothing.\n' >&2; exit 1; }
+errors="$(mktemp)"
+trap 'rm -f "${changes}" "${errors}"' EXIT
+notes=""
+for attempt in 1 2; do
+  if notes="$(claude -p --model "${model}" --tools "" --no-session-persistence --strict-mcp-config \
+      --setting-sources "" --system-prompt "${system_prompt}" < "${changes}" 2> "${errors}")" \
+    && [[ -n "${notes//[[:space:]]/}" ]]; then
+    break
+  fi
+  printf 'release-notes: claude attempt %s failed%s\n' "${attempt}" "$([[ -s "${errors}" ]] && printf ':' || printf ' with no error output.')" >&2
+  sed 's/^/  /' "${errors}" >&2
+  printf '%s\n' "${notes}" | head -5 | sed 's/^/  stdout: /' >&2
+  notes=""
+done
+[[ -n "${notes}" ]] || { printf 'release-notes: Claude could not draft the notes (is `claude` on PATH and signed in?).\n' >&2; exit 1; }
 printf '%s\n' "${notes}"
