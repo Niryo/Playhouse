@@ -796,7 +796,7 @@ class BridgeTestCases21:
         self.plugin_node(reopened["tree"], "skill-row-release-notes")
         self.assertEqual(self.plugin_text(self.plugin_node(reopened["tree"], "js-last-action")), "Last: open", "The Skills button opened it again.")
         self.assert_failure(self.call_cli("plugin", "render", "--page", "SkillsPage", "--event", "skills-search:onPress", expected_status=2)[0], "invalid_argument")
-    # case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository (the branch icon and its name) carrying a 20-point circular remove badge on its top trailing corner, the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Spacer, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. A chip for one of several worktrees of a repository (Playhouse on second-line) shows its branch in 11-point secondary text after the name, at the same size in both, and its actions name that worktree: clicking it runs Last: edit Playhouse-second-line and its remove badge removes just it (Last: remove Playhouse-second-line). A chip raises no onChange, so sending it one is refused as invalid_argument.
+    # case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository (the branch icon and its name, then right of the name a link per pull request of the worktree: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. A chip for one of several worktrees of a repository (Playhouse on second-line) shows its branch in 11-point secondary text after the name, at the same size in both, and its actions name that worktree: clicking it runs Last: edit Playhouse-second-line and its remove badge removes just it (Last: remove Playhouse-second-line). A chip raises no onChange, so sending it one is refused as invalid_argument.
     def test_plugin_repository_chips_renders_from_atoms_like_native(self):
         rendered = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips")[0])
         self.assertEqual(rendered["errors"], [])
@@ -809,22 +809,33 @@ class BridgeTestCases21:
                         "conversation-repository-recent-mobile-app", "conversation-repository-recent-dotfiles"]:
             self.plugin_node(tree, test_id)
         types = {node["type"] for node in self.plugin_nodes(tree)} - {"#root", "#text"}
-        self.assertEqual(types, {"Overlay", "Panel", "Stack", "Text", "Icon", "Button", "Spacer", "TextField", "Scroll"}, "The chips and the picker are atoms only.")
+        self.assertEqual(types, {"Overlay", "Panel", "Stack", "Text", "Icon", "Button", "Link", "Spacer", "TextField", "Scroll"}, "The chips and the picker are atoms only.")
 
-        # A chip: a capsule button with the branch icon and the name, its remove badge over its top trailing corner.
-        chip = self.plugin_node(tree, "conversation-repository-badge-backend")
-        overlay = next(node for node in self.plugin_nodes(tree) if node["type"] == "Overlay" and chip in node["children"])
+        # A chip: a capsule holding the settings button (the branch icon and the name), then a link per
+        # pull request right of the name, its remove badge over its top trailing corner.
+        capsule = self.plugin_node(tree, "conversation-repository-chip-backend")
+        overlay = next(node for node in self.plugin_nodes(tree) if node["type"] == "Overlay" and capsule in node["children"])
         self.assertEqual((overlay["props"]["align"], overlay["props"]["offsetX"], overlay["props"]["offsetY"]), ("topTrailing", 6, -6))
         self.assertEqual([child["props"].get("testID") for child in overlay["children"]],
-                         ["conversation-repository-badge-backend", "remove-conversation-repository-backend"], "The chip, then its badge over it.")
-        self.assertEqual((chip["type"], chip["events"], chip["props"]["help"], chip["props"]["disabled"]),
-                         ("Button", ["onPress"], "Edit repository settings for backend", False))
-        capsule = chip["children"][0]
+                         ["conversation-repository-chip-backend", "remove-conversation-repository-backend"], "The chip, then its badge over it.")
         self.assertEqual((capsule["type"], capsule["props"]["capsule"], capsule["props"]["fillOpacity"], capsule["props"]["stroke"], capsule["props"]["strokeOpacity"]),
                          ("Panel", True, 0.08, "primary", 0.14))
-        label = capsule["children"][0]["children"]
+        self.assertEqual([child["props"].get("testID") for child in capsule["children"][0]["children"]],
+                         ["conversation-repository-badge-backend", "task-header-pr-link-425"], "The pull request sits right of the name, inside the chip.")
+        chip = self.plugin_node(tree, "conversation-repository-badge-backend")
+        self.assertEqual((chip["type"], chip["events"], chip["props"]["help"], chip["props"]["disabled"]),
+                         ("Button", ["onPress"], "Edit repository settings for backend", False))
+        label = chip["children"][0]["children"]
         self.assertEqual((label[0]["props"]["name"], label[0]["props"]["color"]), ("arrow.triangle.branch", "#007ACC"), "The workspace accent.")
         self.assertEqual((self.plugin_text(label[1]), label[1]["props"]["size"], label[1]["props"]["weight"]), ("backend", 13, "semibold"))
+        pull_request = self.plugin_node(tree, "task-header-pr-link-425")
+        self.assertEqual((pull_request["type"], pull_request["props"]["url"], pull_request["props"]["label"], pull_request["props"]["value"], pull_request["props"]["help"]),
+                         ("Link", "https://github.com/demo/backend/pull/425", "Pull request #425", "open", "Open pull request #425 of backend on GitHub · open"))
+        merge, number = pull_request["children"][0]["children"]
+        self.assertEqual((merge["props"]["name"], merge["props"]["color"]), ("arrow.triangle.merge", "green"), "An open pull request's merge icon is green.")
+        self.assertEqual((self.plugin_text(number), number["props"]["size"], number["props"]["design"]), ("#425", 13, "monospaced"))
+        worktree_capsule = self.plugin_node(tree, "conversation-repository-chip-Playhouse-second-line")
+        self.assertEqual(len(worktree_capsule["children"][0]["children"]), 1, "A worktree without a pull request links none.")
         remove = self.plugin_node(tree, "remove-conversation-repository-backend")
         self.assertEqual((remove["props"]["label"], remove["props"]["help"]), ("Remove backend", "Remove backend from this task"))
         badge = remove["children"][0]

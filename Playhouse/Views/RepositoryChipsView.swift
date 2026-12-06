@@ -18,16 +18,28 @@ package struct RepositoryChipsModel: Codable, Equatable {
         package var key: String?
         /// Shown beside the name when the task has several worktrees of the repository.
         package var branch: String?
+        /// The worktree's pull requests, earlier ones first, linked right of the name.
+        package var pullRequests: [PullRequestLinkModel]
 
         package var id: String { key ?? path }
         /// The repository folder's name, the chip's text.
         package var title: String { URL(fileURLWithPath: path).lastPathComponent }
 
-        package init(name: String, path: String, key: String? = nil, branch: String? = nil) {
+        package init(name: String, path: String, key: String? = nil, branch: String? = nil, pullRequests: [PullRequestLinkModel] = []) {
             self.name = name
             self.path = path
             self.key = key
             self.branch = branch
+            self.pullRequests = pullRequests
+        }
+
+        package init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            path = try container.decode(String.self, forKey: .path)
+            key = try container.decodeIfPresent(String.self, forKey: .key)
+            branch = try container.decodeIfPresent(String.self, forKey: .branch)
+            pullRequests = try container.decodeIfPresent([PullRequestLinkModel].self, forKey: .pullRequests) ?? []
         }
     }
 
@@ -50,8 +62,9 @@ package struct RepositoryChipsModel: Codable, Equatable {
 extension RepositoryChipsModel {
     /// A chip per worktree. A repository the task has once keeps the chip and
     /// identifiers it always had; several worktrees of one repository each show
-    /// their branch and end their identifiers with it.
-    package init(records: [RepositoryWorktreeRecord], readOnly: Bool) {
+    /// their branch and end their identifiers with it. Each chip links the
+    /// pull requests of its worktree, with those `past` retired from it.
+    package init(records: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord] = [], readOnly: Bool) {
         prefix = ""
         let counts = Dictionary(grouping: records, by: \.repositoryPath).mapValues(\.count)
         chips = records.indices.map { index in
@@ -62,8 +75,19 @@ extension RepositoryChipsModel {
             }
             return Chip(name: "\(name)-\(record.branch)", path: record.repositoryPath, key: records.chipKey(at: index), branch: record.branch)
         }
+        for (record, link) in PullRequestLinkModel.linkedRecords(current: records, past: past) {
+            guard let index = records.chipIndex(holding: record) else { continue }
+            chips[index].pullRequests.append(link)
+        }
         accent = "themeAccent"
         self.readOnly = readOnly
+    }
+
+    /// The pull requests no chip holds: their repository left the task.
+    package static func unplacedPullRequests(records: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord]) -> [PullRequestLinkModel] {
+        PullRequestLinkModel.linkedRecords(current: records, past: past)
+            .filter { records.chipIndex(holding: $0.record) == nil }
+            .map(\.link)
     }
 }
 
@@ -80,6 +104,17 @@ extension Array where Element == RepositoryWorktreeRecord {
 
     package func chipKey(of record: RepositoryWorktreeRecord) -> String? {
         firstIndex { $0.isSameWorktree(as: record) }.map(chipKey(at:))
+    }
+
+    /// The chip a pull request's record belongs in: the worktree that holds or
+    /// held it, else the repository's first worktree (a renewal's new one).
+    package func chipIndex(holding record: RepositoryWorktreeRecord) -> Int? {
+        firstIndex { !$0.isPending && $0.isSameWorktree(as: record) }
+            ?? firstIndex { standardPath($0.repositoryPath) == standardPath(record.repositoryPath) }
+    }
+
+    private func standardPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
     package func record(chipKey key: String) -> RepositoryWorktreeRecord? {
@@ -265,30 +300,37 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
     private func chip(_ chip: RepositoryChipsModel.Chip) -> some PHView {
         let name = chip.name
         return AtomOverlay(props: OverlayProps(align: "topTrailing", offsetX: 6, offsetY: -6)) {
-            AtomButton(
-                props: ButtonProps(disabled: model.readOnly),
-                common: AtomCommon(testID: "\(prefix)conversation-repository-badge-\(name)", help: "Edit repository settings for \(name)"),
-                action: { actions.edit(chip.id) }
+            // The chip's capsule holds its settings button and, right of the name, a
+            // link per pull request; the links stay usable when the chip is read-only.
+            AtomPanel(
+                props: PanelProps(fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14),
+                common: AtomCommon(testID: "\(prefix)conversation-repository-chip-\(name)", padding: 0)
             ) {
-                AtomPanel(
-                    props: PanelProps(fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14),
-                    common: AtomCommon(padding: 7, paddingX: 5.5)
-                ) {
-                    AtomStack(props: StackProps(axis: "h", spacing: 6)) {
-                        AtomIcon(props: IconProps(name: PHIcon.arrowTriangleBranch.name, size: 11, weight: "semibold", color: model.accent))
-                        AtomText(props: TextProps(text: chip.branch == nil ? name : chip.title, size: 13, weight: "semibold", color: "primary", lineLimit: 1))
-                        if let branch = chip.branch {
-                            AtomText(props: TextProps(text: branch, size: 11, color: "secondary", lineLimit: 1, truncation: "middle"))
+                AtomStack(props: StackProps(axis: "h", spacing: 0)) {
+                    AtomButton(
+                        props: ButtonProps(disabled: model.readOnly),
+                        common: AtomCommon(testID: "\(prefix)conversation-repository-badge-\(name)", help: "Edit repository settings for \(name)", padding: 7, paddingX: 5.5),
+                        action: { actions.edit(chip.id) }
+                    ) {
+                        AtomStack(props: StackProps(axis: "h", spacing: 6)) {
+                            AtomIcon(props: IconProps(name: PHIcon.arrowTriangleBranch.name, size: 11, weight: "semibold", color: model.accent))
+                            AtomText(props: TextProps(text: chip.branch == nil ? name : chip.title, size: 13, weight: "semibold", color: "primary", lineLimit: 1))
+                            if let branch = chip.branch {
+                                AtomText(props: TextProps(text: branch, size: 11, color: "secondary", lineLimit: 1, truncation: "middle"))
+                            }
                         }
                     }
+                    .popover(isPresented: PHBinding(
+                        get: { editingPath.wrappedValue == chip.id },
+                        // Opening another chip's settings closes this one; only this chip's own dismissal clears it.
+                        set: { if !$0, editingPath.wrappedValue == chip.id { editingPath.wrappedValue = nil } }
+                    )) {
+                        settings(chip)
+                    }
+                    PHForEach(chip.pullRequests, id: \.url) { link in
+                        PullRequestLink(link: link, prefix: prefix, padding: AtomCommon(paddingY: 7, paddingLeading: 1, paddingTrailing: 7))
+                    }
                 }
-            }
-            .popover(isPresented: PHBinding(
-                get: { editingPath.wrappedValue == chip.id },
-                // Opening another chip's settings closes this one; only this chip's own dismissal clears it.
-                set: { if !$0, editingPath.wrappedValue == chip.id { editingPath.wrappedValue = nil } }
-            )) {
-                settings(chip)
             }
         } overlay: {
             if !model.readOnly {
