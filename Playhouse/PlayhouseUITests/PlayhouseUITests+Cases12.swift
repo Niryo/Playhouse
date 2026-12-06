@@ -294,6 +294,124 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ !self.agentIsAlive(agent) }, timeout: 15), "The finished run stops.")
         XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: run.path.deletingLastPathComponent().path) }, timeout: 10))
     }
+    // case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
+    func test_claude_turn_held_elsewhere_at_restart_is_followed_later() throws {
+        let executable = WorkspaceFixture.root.appendingPathComponent("claude-fixture-reattach").path
+        claudeFixtureExecutable = executable
+        clearReattachMarkers(executable)
+        let environment = restartServiceEnvironment()
+        let task = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Claude turn held elsewhere", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
+        ])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(task["id"] as? String)
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        openTask(named: "Claude turn held elsewhere")
+        sendFromComposer("Keep working while another process holds the turn.")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".reattach-ready") }, timeout: 20))
+        XCTAssertTrue(transcriptMessage("Before restart.").waitToExist(timeout: 15))
+        let run = try XCTUnwrap(agentManifest(kind: "claude", service: environment))
+        let agent = try XCTUnwrap(run.manifest["process"] as? [String: Any])
+
+        // Waiting before the kill, the test takes the reservation as the daemon dies, so the
+        // daemon the window starts next finds the turn held by another process.
+        let holder = try ConversationTurnLockWaiter(dataDirectory: dataDirectory, taskID: taskID)
+        try killDaemon(environment: environment)
+        XCTAssertTrue(holder.waitUntilHeld(timeout: 10), "The test holds the turn's reservation once the daemon is gone.")
+        // This request waits for the next daemon's startup scan.
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment))
+        XCTAssertTrue(agentIsAlive(agent), "The scan leaves the agent of a turn another process holds.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: run.path.path), "The held turn's run folder stays.")
+        _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
+        XCTAssertTrue(agentIsAlive(agent), "A tick doesn't take a turn another process still holds.")
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment))
+        XCTAssertTrue(transcriptMessage("Before restart.").exists, "The window still shows the held turn's output.")
+        XCTAssertFalse(element("codex-chat-error").exists, "The window's send waits for the held turn instead of failing.")
+        attachScreenshot(named: "claude-held-elsewhere-1-in-progress-while-held")
+
+        holder.release()
+        _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
+        XCTAssertEqual(agentManifest(kind: "claude", service: environment)?.manifest["process"] as? NSDictionary, agent as NSDictionary, "The tick follows the same run.")
+        touch(executable + ".reattach-release")
+        XCTAssertTrue(transcriptMessage("After restart.").waitToExist(timeout: 20), "The window streams the rest of the followed turn.")
+        XCTAssertTrue(waitForStatus(taskID, "Waiting Response", environment: environment))
+        let settled = try runCLI(["task", "get", taskID], extraEnvironment: environment)["result"] as? [String: Any]
+        XCTAssertFalse((settled?["statusMessage"] as? String ?? "").contains("restarting"), "A followed turn shows no restart notice.")
+        XCTAssertFalse(element("codex-chat-error").exists, "A followed turn is not a failed turn.")
+        let texts = try historyTexts(taskID: taskID, environment: environment)
+        for text in ["Before restart.", "After restart."] {
+            XCTAssertEqual(texts.filter { $0 == text }.count, 1, "\(text) appears exactly once: \(texts)")
+        }
+        assertSettledTurnShowsOnce(["Before restart.", "After restart."])
+        attachScreenshot(named: "claude-held-elsewhere-2-followed-and-settled")
+        XCTAssertTrue(waitUntil({ !self.agentIsAlive(agent) }, timeout: 15), "The finished run stops.")
+        XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: run.path.deletingLastPathComponent().path) }, timeout: 10))
+    }
+    // case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
+    func test_codex_turn_held_elsewhere_at_restart_is_followed_later() throws {
+        let executable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-reattach").path
+        codexFixtureExecutable = executable
+        clearReattachMarkers(executable)
+        let environment = restartServiceEnvironment()
+        let task = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Codex turn held elsewhere", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "codex",
+        ])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(task["id"] as? String)
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        openTask(named: "Codex turn held elsewhere")
+        sendFromComposer("Keep working while another process holds the turn.")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".reattach-ready") }, timeout: 20))
+        XCTAssertTrue(transcriptMessage("Before restart.").waitToExist(timeout: 15))
+        let server = try XCTUnwrap(agentManifest(kind: "codex", service: environment)?.manifest["process"] as? [String: Any])
+
+        let holder = try ConversationTurnLockWaiter(dataDirectory: dataDirectory, taskID: taskID)
+        try killDaemon(environment: environment)
+        XCTAssertTrue(holder.waitUntilHeld(timeout: 10), "The test holds the turn's reservation once the daemon is gone.")
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment))
+        XCTAssertTrue(agentIsAlive(server), "The app-server keeps running the held turn.")
+        _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment))
+        XCTAssertTrue(transcriptMessage("Before restart.").exists, "The window still shows the held turn's output.")
+        XCTAssertFalse(element("codex-chat-error").exists, "The window's send waits for the held turn instead of failing.")
+        attachScreenshot(named: "codex-held-elsewhere-1-in-progress-while-held")
+
+        holder.release()
+        _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
+        XCTAssertEqual(agentManifest(kind: "codex", service: environment)?.manifest["process"] as? NSDictionary, server as NSDictionary, "The tick follows the turn on the same app-server.")
+        XCTAssertEqual(agentManifests().filter { $0.kind == "codex" && $0.manifest["serviceName"] as? String == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] }.count, 1, "No second app-server is started.")
+        touch(executable + ".reattach-release")
+        // The fixture writes "After restart." as commentary, which folds into Worked for as the
+        // turn ends; the settled transcript below shows it once.
+        XCTAssertTrue(waitForStatus(taskID, "Waiting Response", environment: environment))
+        let settled = try runCLI(["task", "get", taskID], extraEnvironment: environment)["result"] as? [String: Any]
+        XCTAssertFalse((settled?["statusMessage"] as? String ?? "").contains("restarting"), "A followed turn shows no restart notice.")
+        XCTAssertFalse(element("codex-chat-error").exists, "A followed turn is not a failed turn.")
+        let texts = try historyTexts(taskID: taskID, environment: environment)
+        for text in ["Before restart.", "After restart."] {
+            XCTAssertEqual(texts.filter { $0 == text }.count, 1, "\(text) appears exactly once: \(texts)")
+        }
+        assertSettledTurnShowsOnce(["Before restart.", "After restart."])
+        attachScreenshot(named: "codex-held-elsewhere-2-followed-and-settled")
+    }
+    /// Checks that a settled turn shows each text exactly once in the window: as its answer, or as
+    /// a progress message inside the expanded Worked for section.
+    func assertSettledTurnShowsOnce(_ texts: [String], file: StaticString = #filePath, line: UInt = #line) {
+        let disclosure = element("codex-activity-disclosure")
+        if disclosure.waitToExist(timeout: 5), disclosure.value as? String != "Expanded, down chevron" {
+            disclosure.click()
+        }
+        let details = element("codex-activity-details")
+        for text in texts {
+            XCTAssertTrue(waitUntil({
+                let answers = self.app.groups.matching(NSPredicate(
+                    format: "identifier BEGINSWITH %@ AND label == %@", "assistant-message-", text
+                )).count
+                let progress = details.exists ? details.staticTexts.matching(NSPredicate(
+                    format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@ AND value == %@", "codex-progress-message-", "-prose-", text
+                )).count : 0
+                return answers + progress == 1
+            }, timeout: 15), "The window shows \(text) exactly once.", file: file, line: line)
+        }
+    }
     // case-contract: test_standalone_chat_turn_filed_after_daemon_restart | A standalone chat turn that is still running when its daemon dies is followed by the next daemon, and when it ends with close-turn --continues false that daemon files the turn's question and answers on the new titled page the close-turn opened, exactly once, leaving the earlier page as it was and no page decision pending. The page's first session is seeded with that turn, so the next question reaches the provider with the turn's question and answer. Filing reads Playhouse's own close-turn record and turn transcript, shared by Claude and Codex once a reattached turn ends, so one representative provider (Claude) covers this case.
     func test_standalone_chat_turn_filed_after_daemon_restart() throws {
         let (executable, environment, chatID) = try launchRestartFixtureChat()

@@ -124,7 +124,25 @@ extension PlayhouseBridgeRuntime {
             if try taskManager.conversationSubject(taskID).isStandaloneChat {
                 throw BridgeCommandError(code: "invalid_argument", message: "The standalone chat is followed through its history, not watched.")
             }
-            guard let updates = ConversationTurnEvents.watch(taskID) else {
+            // A turn still marked running that this daemon doesn't follow yet (a previous daemon
+            // still holds it, or the startup scan left it) is waited for: a schedule tick follows
+            // it or settles it, so the wait ends when it is followed or its marker is gone.
+            let updates: AsyncStream<ConversationUpdate>
+            if let running = ConversationTurnEvents.watch(taskID) {
+                updates = running
+            } else if request.arguments["awaitHeldTurn"]?.bool == true, taskManager.hasConversationTurnMarker(taskID) {
+                // Registered before the wait, so the followed turn streams from its first update.
+                let next = ConversationTurnEvents.watchNextTurn(taskID)
+                eventHandler(BridgeEvent(requestID: request.id, type: "awaiting_turn", payload: .object([:])))
+                while !Task.isCancelled, !next.started(), taskManager.hasConversationTurnMarker(taskID) {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                guard next.started() else {
+                    next.cancel()
+                    return .object(["watched": .boolean(false)])
+                }
+                updates = next.updates
+            } else {
                 return .object(["watched": .boolean(false)])
             }
             eventHandler(BridgeEvent(requestID: request.id, type: "watching", payload: .object([:])))

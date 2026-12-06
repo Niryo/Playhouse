@@ -199,6 +199,11 @@ extension BoardTaskManager {
     /// Tasks whose turn was running when the daemon running it exited: the turn's active marker
     /// outlived it, and no process holds the task's turn reservation any more.
     package func tasksWithCutOffTurns() -> [UUID] {
+        tasksWithTurnMarkers().filter { (try? hasConversationTurnReservation($0)) == false }
+    }
+
+    /// Tasks of this service whose turn is marked running, whether a process still holds it or not.
+    package func tasksWithTurnMarkers() -> [UUID] {
         guard let conversationTurnLockDirectory,
               let names = try? FileManager.default.contentsOfDirectory(atPath: conversationTurnLockDirectory.path) else { return [] }
         return names.compactMap { name -> UUID? in
@@ -206,7 +211,13 @@ extension BoardTaskManager {
             let owner = (try? String(contentsOf: conversationTurnLockDirectory.appendingPathComponent(name), encoding: .utf8)) ?? ""
             guard owner.isEmpty || owner == AgentRunService.name else { return nil }
             return UUID(uuidString: String(name.dropLast(".active".count)))
-        }.filter { (try? hasConversationTurnReservation($0)) == false }
+        }
+    }
+
+    /// Whether the task's turn is still marked running.
+    package func hasConversationTurnMarker(_ id: UUID) -> Bool {
+        guard let marker = try? conversationTurnActiveURL(id) else { return false }
+        return FileManager.default.fileExists(atPath: marker.path)
     }
 
     package func finishConversationTurnOutcome(_ id: UUID) async throws -> String? {

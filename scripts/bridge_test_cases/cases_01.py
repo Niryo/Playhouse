@@ -439,6 +439,103 @@ class BridgeTestCases01:
                          "The reattached turn records its usage once.")
         self.wait_for(lambda: not self.agent_process_alive(agent), "The finished run stops.")
         self.wait_for(lambda: not run_directory.exists(), "The finished run's folder is removed.")
+    # case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
+    def test_claude_turn_held_elsewhere_at_restart_is_followed_later(self):
+        executable = self.install_provider_fixture("claude", "claude-fixture-reattach")
+        environment = self.restart_service_environment("claude", executable)
+        task = self.create_task("Claude turn held elsewhere", provider="claude")
+        ready = Path(str(executable) + ".reattach-ready")
+        sender = self.start_cli(
+            "conversation", "send", task["id"], "--message", "Keep working while another process holds the turn.",
+            extra_environment=environment)
+        self.wait_for(ready.is_file, "The turn should be running before the daemon dies.")
+        run_directory, manifest = self.claude_runs(environment)[0]
+        agent = manifest["process"]
+        self.kill_daemon(environment)
+        response, _ = self.finish_cli(sender, "Claude send on killed daemon", expected_status=69, timeout=15)
+        self.assert_failure(response, "service_unavailable")
+        self.assertTrue(self.agent_process_alive(agent), "Claude Code outlives the daemon that started it.")
+
+        holder = ConversationTurnLockBarrier(self.data_directory, task["id"])
+        try:
+            # This request starts the next daemon, whose startup scan finishes before it answers.
+            held = self.task_for(task["id"], environment)
+            self.assertEqual(held["status"], "In Progress")
+            self.assertTrue(self.agent_process_alive(agent), "The scan leaves the agent of a turn another process holds.")
+            self.assertTrue(run_directory.is_dir(), "The held turn's run folder stays.")
+            # A plain watch ends at once: this daemon runs no turn for the task yet.
+            plain, _ = self.call_cli("conversation", "watch", task["id"], extra_environment=environment)
+            self.assertEqual(self.assert_success(plain), {"watched": False})
+            # A watch that awaits the held turn (as the window's send does once its daemon died) waits.
+            awaiting = self.start_cli("conversation", "watch", task["id"], "--await-held-turn", extra_environment=environment)
+            self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
+            self.assertTrue(self.agent_process_alive(agent), "A tick doesn't take a turn another process still holds.")
+            self.assertEqual(self.task_for(task["id"], environment)["status"], "In Progress")
+            self.assertIsNone(awaiting.poll(), "The awaiting watch waits while another process holds the turn.")
+        finally:
+            holder.release()
+
+        self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
+        self.assertEqual([m["process"] for _, m in self.claude_runs(environment)], [agent], "The tick follows the same run.")
+        Path(str(executable) + ".reattach-release").touch()
+        watched, events = self.finish_cli(awaiting, "conversation watch --await-held-turn", timeout=30)
+        self.assertEqual(self.assert_success(watched), {"watched": True}, "The awaiting watch follows the turn once it is followed.")
+        self.assertEqual([event["type"] for event in events[:2]], ["awaiting_turn", "watching"])
+        streamed = "".join(event["payload"].get("text") or "" for event in events if event["type"] == "text_delta")
+        self.assertIn("After restart.", streamed, "The awaiting watch streams the rest of the followed turn.")
+        self.assertEqual(events[-1]["type"], "completed")
+        final = self.wait_for(
+            lambda: (lambda record: record if record["status"] != "In Progress" else None)(self.task_for(task["id"], environment)),
+            "The followed turn settles through its outcome.", timeout=30)
+        self.assertEqual(final["status"], "Waiting Response")
+        self.assertNotIn("restarting", final.get("statusMessage") or "")
+        texts, _ = self.history_texts(task["id"], environment)
+        for text in ("Before restart.", "After restart."):
+            self.assertEqual(texts.count(text), 1, f"{text!r} appears exactly once: {texts}")
+        # Once the turn has settled and its marker is gone, an awaiting watch ends at once.
+        settled, settled_events = self.call_cli("conversation", "watch", task["id"], "--await-held-turn", extra_environment=environment)
+        self.assertEqual(self.assert_success(settled), {"watched": False})
+        self.assertEqual(settled_events, [])
+        self.wait_for(lambda: not self.agent_process_alive(agent), "The finished run stops.")
+        self.wait_for(lambda: not run_directory.exists(), "The finished run's folder is removed.")
+    # case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
+    def test_codex_turn_held_elsewhere_at_restart_is_followed_later(self):
+        executable = self.install_provider_fixture("codex", "codex-fixture-reattach")
+        environment = self.restart_service_environment("codex", executable)
+        task = self.create_task("Codex turn held elsewhere", provider="codex")
+        ready = Path(str(executable) + ".reattach-ready")
+        sender = self.start_cli(
+            "conversation", "send", task["id"], "--message", "Keep working while another process holds the turn.",
+            extra_environment=environment)
+        self.wait_for(ready.is_file, "The turn should be running before the daemon dies.")
+        servers = lambda: [m["process"] for kind, _, m in self.agent_manifests()
+                           if kind == "codex" and m["serviceName"] == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"]]
+        server = servers()[0]
+        self.kill_daemon(environment)
+        response, _ = self.finish_cli(sender, "Codex send on killed daemon", expected_status=69, timeout=15)
+        self.assert_failure(response, "service_unavailable")
+
+        holder = ConversationTurnLockBarrier(self.data_directory, task["id"])
+        try:
+            held = self.task_for(task["id"], environment)
+            self.assertEqual(held["status"], "In Progress")
+            self.assertTrue(self.agent_process_alive(server), "The app-server keeps running the held turn.")
+            self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
+            self.assertEqual(self.task_for(task["id"], environment)["status"], "In Progress")
+        finally:
+            holder.release()
+
+        self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
+        self.assertEqual(servers(), [server], "The tick follows the turn on the same app-server.")
+        Path(str(executable) + ".reattach-release").touch()
+        final = self.wait_for(
+            lambda: (lambda record: record if record["status"] != "In Progress" else None)(self.task_for(task["id"], environment)),
+            "The followed turn settles through its outcome.", timeout=30)
+        self.assertEqual(final["status"], "Waiting Response")
+        self.assertNotIn("restarting", final.get("statusMessage") or "")
+        texts, _ = self.history_texts(task["id"], environment)
+        for text in ("Before restart.", "After restart."):
+            self.assertEqual(texts.count(text), 1, f"{text!r} appears exactly once: {texts}")
     # case-contract: test_agent_finished_while_daemon_was_down_shows_result | A Claude Code turn that writes its result while no daemon is running is finished by the next daemon from the run's log: the task leaves In Progress through the normal outcome path without a restart notice, and the result written during the downtime appears exactly once.
     def test_agent_finished_while_daemon_was_down_shows_result(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-reattach")

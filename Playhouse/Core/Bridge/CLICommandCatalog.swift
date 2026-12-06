@@ -235,7 +235,7 @@ package enum CLICommandCatalog {
         command("conversation present-image", "<task-id> --image <path> [--caption <text>]", "Show an image in the task's conversation.", task),
         command("conversation images", "<task-id> --message <message-id> [--message <message-id>]...", "Load images deferred from history.", internalUse),
         command("conversation runtime|cpu-usage", "[--watch]", "Show which turns are running, or their CPU use.", internalUse),
-        command("conversation watch", "<task-id>", "Stream a task's conversation events.", internalUse),
+        command("conversation watch", "<task-id> [--await-held-turn]", "Stream a task's conversation events.", internalUse),
         command("conversation answered-async", "<task-id>", "List asynchronous questions already answered.", internalUse),
         command("conversation answer-async", "<task-id> <item-id> --answer <text> [--answer <text>]...", "Answer an asynchronous question.", internalUse),
         command("conversation answer-user-input", "<task-id> <request-id> --answer <question-id>=<answer> [--answer <question-id>=<answer>]...", "Answer an agent's question.", internalUse),

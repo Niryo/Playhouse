@@ -260,6 +260,55 @@ final class ConversationTurnLockBarrier {
 
     deinit { try? release() }
 }
+/// Takes a task's conversation-turn reservation as soon as the process holding it lets go: a
+/// thread already blocked on it (F_SETLKW) is woken when the holder dies and takes it, long
+/// before a daemon the app starts next has started and can see the reservation free.
+final class ConversationTurnLockWaiter {
+    private let descriptor: Int32
+    private let acquired = DispatchSemaphore(value: 0)
+    private var held = false
+    private var closed = false
+
+    init(dataDirectory: URL, taskID: String) throws {
+        let directory = dataDirectory.appendingPathComponent("conversation-turn-locks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        descriptor = Darwin.open(directory.appendingPathComponent("\(taskID).lock").path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let descriptor = descriptor
+        let acquired = acquired
+        Thread.detachNewThread {
+            var lock = flock()
+            lock.l_type = Int16(F_WRLCK)
+            lock.l_whence = Int16(SEEK_SET)
+            while Darwin.fcntl(descriptor, F_SETLKW, &lock) != 0, errno == EINTR {}
+            acquired.signal()
+        }
+    }
+
+    /// Whether the lock came to this test within `timeout`.
+    func waitUntilHeld(timeout: TimeInterval) -> Bool {
+        if held { return true }
+        held = acquired.wait(timeout: .now() + timeout) == .success
+        return held
+    }
+
+    /// Lets go of the lock, or of the wait for it, closing the descriptor either way so a
+    /// waiting thread can never take the lock later and keep it.
+    func release() {
+        guard !closed else { return }
+        closed = true
+        if held {
+            var lock = flock()
+            lock.l_type = Int16(F_UNLCK)
+            lock.l_whence = Int16(SEEK_SET)
+            _ = Darwin.fcntl(descriptor, F_SETLK, &lock)
+        }
+        held = false
+        Darwin.close(descriptor)
+    }
+
+    deinit { release() }
+}
 final class RepositoryAllocationLockBarrier {
     private var descriptor: Int32
 

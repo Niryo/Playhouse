@@ -469,6 +469,50 @@ Playhouse.service.on("agent.finished", async function (e) {
         self.wait_for(lambda: not [m for m in self.opencode_servers() if m["process"] and m["process"]["pid"] == server["pid"]],
                       "The stopped server's manifest is removed.", timeout=10)
 
+    # case-contract: test_opencode_turn_held_elsewhere_at_restart_is_followed_later | An OpenCode turn whose reservation another process still holds when the next daemon starts keeps its turn record on the shared server through that daemon's startup scan, so the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same server, and the answer OpenCode gives afterwards is recorded exactly once, without repeating what was recorded before; the task then leaves In Progress and its turn is no longer recorded on the server.
+    def test_opencode_turn_held_elsewhere_at_restart_is_followed_later(self):
+        executable, _ = self.opencode_fixture("opencode-fixture-reattach")
+        environment = self.restart_service_environment("opencode", executable)
+        task = self.create_task("OpenCode turn held elsewhere", roots=[self.primary], provider="opencode")
+        sender = self.start_cli(
+            "conversation", "send", task["id"], "--message", "[[hold]] [[step]] Keep working while another process holds the turn.",
+            extra_environment=environment)
+        self.wait_for(Path(f"{executable}.hold-ready").is_file, "The OpenCode turn holds before the daemon dies.")
+        session_id = self.task_for(task["id"], environment)["openCodeSessionID"]
+
+        def recorded_servers():
+            return [m for m in self.opencode_servers()
+                    if m["serviceName"] == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] and session_id in m["turns"]]
+
+        server = self.wait_for(recorded_servers, "The accepted OpenCode turn is persisted on its server.")[0]["process"]
+        launches_before = len(self.opencode_records(executable, "launches"))
+        self.kill_daemon(environment)
+        response, _ = self.finish_cli(sender, "OpenCode send on killed daemon", expected_status=69, timeout=15)
+        self.assert_failure(response, "service_unavailable")
+
+        holder = ConversationTurnLockBarrier(self.data_directory, task["id"])
+        try:
+            self.assertEqual(self.task_for(task["id"], environment)["status"], "In Progress")
+            self.assertTrue(recorded_servers(), "The scan keeps the turn record of a turn another process holds.")
+            self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
+            self.assertTrue(recorded_servers(), "A tick doesn't take a turn another process still holds.")
+            self.assertEqual(self.task_for(task["id"], environment)["status"], "In Progress")
+        finally:
+            holder.release()
+
+        self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
+        Path(f"{executable}.hold-release").touch()
+        self.wait_for(lambda: self.task_for(task["id"], environment)["status"] != "In Progress",
+                      "The followed turn settles.", timeout=40)
+        texts, _ = self.history_texts(task["id"], environment)
+        self.assertEqual(texts.count("Released the OpenCode turn."), 1, texts)
+        self.assertEqual(texts.count("Holding the OpenCode turn."), 1, texts)
+        self.assertEqual(len(self.opencode_records(executable, "launches")), launches_before,
+                         "The tick follows the turn on the same server instead of starting one.")
+        self.assertTrue(self.process_is_running(server["pid"]))
+        self.wait_for(lambda: not any(session_id in m["turns"] for m in self.opencode_servers()),
+                      "The finished turn is no longer recorded on its server.")
+
     # case-contract: test_opencode_tasks_share_one_server_with_native_discovery | Tasks on different repositories run on the one `opencode serve` every task shares, which Playhouse starts once with no skill, rule or MCP configuration of its own. Each task's turn sees only what OpenCode finds in its own working folder: that folder's committed .agents and .claude skills and the MCP servers of its own `opencode.json`, never the other task's, and OpenCode's MCP status for each task lists only its folder's servers. A global MCP server added in Playhouse writes no OpenCode configuration and starts no server. When the server process stops, the next turn starts one new server and continues the task's session, and the folder's skills and servers are there again with nothing for Playhouse to restore. In the window, the answers to the turns sent from the composer of each task, and after the server stopped, show in the conversation.
     def test_opencode_tasks_share_one_server_with_native_discovery(self):
         executable, environment = self.opencode_fixture("opencode-fixture-shared")
