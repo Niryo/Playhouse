@@ -13,8 +13,8 @@ extension PlayhouseBridgeRuntime {
             todos = try await taskManager.setTodoStatus(taskID, todoID: Self.todoID(request), status: .completed)
         case "task.todo.cancel":
             todos = try await taskManager.setTodoStatus(taskID, todoID: Self.todoID(request), status: .cancelled)
-        case "task.todo.reopen":
-            todos = try await taskManager.setTodoStatus(taskID, todoID: Self.todoID(request), status: .pending)
+        case "task.todo.unset":
+            todos = try await taskManager.unsetTodo(taskID, todoID: Self.todoID(request))
         case "task.todo.list":
             todos = try taskManager.todos(taskID)
         default:

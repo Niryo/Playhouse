@@ -1,8 +1,9 @@
 import Foundation
 
 /// Todos: checkpoints a task's agent sets itself through `task todo` to break a big task into
-/// steps and see what is left. The agent adds, completes, cancels and reopens them; the task's
-/// conversation shows them floating beside the transcript.
+/// steps and see what is left. The agent adds, completes, cancels and unsets them; the task's
+/// conversation shows them floating beside the transcript. They keep the order they were added in,
+/// except that unsetting a todo moves it to the end, so the list reads in the order the work is done.
 extension BoardTaskManager {
     /// The longest todo title, in characters, so a row stays a short checkpoint.
     package static let maximumTodoTitleLength = 200
@@ -11,7 +12,7 @@ extension BoardTaskManager {
     /// The most todos a task holds, so the floating list stays a short plan.
     package static let maximumTodosPerTask = 50
 
-    /// The task's todos, in the order they were added.
+    /// The task's todos, in the order they were added, with unset todos moved to the end.
     package func todos(_ id: UUID) throws -> [TaskTodo] {
         try requireTask(id).todos
     }
@@ -44,8 +45,8 @@ extension BoardTaskManager {
         }
     }
 
-    /// Marks a todo completed, cancelled (crossed out as no longer needed) or pending again, and
-    /// returns the task's todos.
+    /// Marks a todo completed or cancelled (crossed out as no longer needed) in place, and returns
+    /// the task's todos.
     @discardableResult
     package func setTodoStatus(_ id: UUID, todoID: Int, status: TaskTodoStatus) async throws -> [TaskTodo] {
         try await withTaskOperationLock(id) {
@@ -57,6 +58,28 @@ extension BoardTaskManager {
             guard todos[index].status != status else { return todos }
             todos[index].status = status
             todos[index].updatedAt = Date()
+            task.todos = todos
+            try await saveTaskContext(taskID: id)
+            return todos
+        }
+    }
+
+    /// Makes a completed or cancelled todo pending again and moves it to the end of the list, where
+    /// the work the agent went back to now sits; it keeps its number. A pending todo stays put.
+    /// Returns the task's todos.
+    @discardableResult
+    package func unsetTodo(_ id: UUID, todoID: Int) async throws -> [TaskTodo] {
+        try await withTaskOperationLock(id) {
+            let task = try writableTodoTask(id)
+            var todos = task.todos
+            guard let index = todos.firstIndex(where: { $0.id == todoID }) else {
+                throw BridgeCommandError(code: "not_found", message: "Task \(id) has no todo \(todoID).")
+            }
+            guard todos[index].status != .pending else { return todos }
+            var todo = todos.remove(at: index)
+            todo.status = .pending
+            todo.updatedAt = Date()
+            todos.append(todo)
             task.todos = todos
             try await saveTaskContext(taskID: id)
             return todos
