@@ -237,6 +237,9 @@ extension PlayhouseCLI {
             case "cpu-usage":
                 let id = try firstPositional(tail)
                 return BridgeRequest(command: "task.cpu-usage", arguments: ["taskID": .string(id)])
+            case "start":
+                guard tail.count == 1, !tail[0].hasPrefix("--") else { throw CLIError.usage("Use: playhouse task start <task-id>") }
+                return BridgeRequest(command: "task.start", arguments: ["taskID": .string(tail[0])])
             case "dependency":
                 guard let action = tail.first else { throw CLIError.usage("Missing task dependency operation.") }
                 let arguments = Array(tail.dropFirst())

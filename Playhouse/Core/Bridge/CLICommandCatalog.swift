@@ -96,6 +96,7 @@ package enum CLICommandCatalog {
         command("task rename", "<task-id> --title <title>", "Rename a task.", readBoard),
         command("task prompt", "<task-id> --text <prompt>", "Replace a task's saved description without starting it.", readBoard),
         command("task prompt", "<task-id> --text <prompt> --status \"In Progress\" --submitted true", "Save a task's description and start the task with it.", board),
+        command("task start", "<task-id>", "Start a Backlog task now with its saved description, as the Send button on its board card does.", board),
         command("task move", "<task-id> <Backlog|In Progress|Blocked|Waiting Response|Review|Done> [--allow-unmerged]",
                 "Move a task to another column. Done archives it and removes its worktrees; --allow-unmerged allows that with an unmerged pull request.", board),
         command("task move", "<task-id> Done --discard-changes", "Move a task to Done although its worktrees have uncommitted changes, discarding them.", task),

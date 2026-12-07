@@ -1628,4 +1628,117 @@ extension PlayhouseUITests {
         attachElementScreenshot(message, named: "Blocked status message naming the missing description")
         attachScreenshot(named: "Task with no description left Blocked after its dependencies")
     }
+
+    // MARK: Starting a Backlog task from its card
+
+    // The card's Send button and `task start` both reach TaskScheduler.startFromBacklog, which
+    // sends through the shared ConversationManager.send as a dependency start does, so one
+    // representative provider (Claude) covers it.
+    // case-contract: test_task_start_sends_backlog_task_with_its_description | task start <task-id> starts a Backlog task at once with its saved description: it answers with the task In Progress, its description as the submitted prompt and no unsent draft, the turn runs with the task's provider and the task follows the ordinary lifecycle, keeping its description. Starting it again is refused as invalid_transition and sends nothing; a Backlog task with no description is refused as invalid_argument and stays in Backlog with no turn; an unknown task is not_found. In the window every Backlog card whose task hasn't started shows a Send arrow on its time row. Clicking it on a card with no description raises the Couldn't start task alert saying the task has no description, and the task stays in Backlog with no turn; clicking it on a card with a description starts the task without opening it: the card leaves Backlog with no Send arrow and the turn sends the description once. A start whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, which its card shows, and its description back as the unsent draft. The task and chat agents' help lists task start.
+    func test_task_start_sends_backlog_task_with_its_description() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-backlog-start")
+        launchApp(defaultParent: fixture.parent.path)
+        let ready = try createClaudeTask("Ready step")
+        let blank = try createClaudeTask("Blank step")
+        _ = try runCLI(["task", "prompt", blank, "--text", ""])
+
+        // Every unstarted Backlog card shows the Send arrow on its time row.
+        let readyCard = element("task-card-\(ready.uppercased())")
+        let blankCard = element("task-card-\(blank.uppercased())")
+        let send = element("task-start-button-\(ready.uppercased())")
+        XCTAssertTrue(element("column-backlog").waitToExist(timeout: 10))
+        XCTAssertTrue(readyCard.waitToExist(timeout: 10) && blankCard.waitToExist(timeout: 10))
+        XCTAssertTrue(element("column-backlog").buttons["task-card-\(ready.uppercased())"].waitToExist(timeout: 10), "Both tasks wait in Backlog.")
+        XCTAssertTrue(send.waitToExist(timeout: 10), "A Backlog card whose task has a description shows Send.")
+        XCTAssertEqual(send.label, "Send")
+        let createdTime = element("task-created-time-\(ready.uppercased())")
+        XCTAssertTrue(createdTime.exists)
+        XCTAssertLessThan(abs(send.frame.midY - createdTime.frame.midY), 12, "Send sits on the card's time row.")
+        XCTAssertGreaterThan(send.frame.minX, createdTime.frame.maxX, "Send follows the time, on the right.")
+        let blankSend = element("task-start-button-\(blank.uppercased())")
+        XCTAssertTrue(blankSend.waitToExist(timeout: 10), "A card with no description shows Send too.")
+        attachElementScreenshot(readyCard, named: "Backlog card with its Send arrow")
+        attachElementScreenshot(blankCard, named: "Backlog card with no description, also with its Send arrow")
+        attachScreenshot(named: "Board with sendable Backlog tasks")
+
+        // Send on a task with no description says so and starts nothing.
+        let promptsBeforeBlank = claudeFixturePrompts()
+        blankSend.click()
+        let alert = app.sheets.matching(NSPredicate(format: "label == %@", "alert")).firstMatch
+        XCTAssertTrue(alert.waitToExist(timeout: 15), "Send on a task with no description raises the board's alert.")
+        XCTAssertTrue(alert.staticTexts["Couldn't start task"].exists)
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "no description")).firstMatch.exists,
+                      "The alert says the task has no description.")
+        attachScreenshot(named: "Send on a task with no description raises the alert")
+        alert.buttons["OK"].click()
+        XCTAssertTrue(waitForDisappearance(alert))
+        XCTAssertEqual(try taskRecord(id: blank)?["status"] as? String, "Backlog", "The task stays in Backlog.")
+        XCTAssertEqual(claudeFixturePrompts(), promptsBeforeBlank, "No turn starts for it.")
+        XCTAssertTrue(blankSend.exists, "Its card keeps the Send arrow.")
+
+        // Send starts the task without opening it, with its saved description, once.
+        send.click()
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: ready)?["status"] as? String) != "Backlog" }, timeout: 15), "Send moves the task out of Backlog.")
+        XCTAssertTrue(element("board-title").exists, "Send doesn't open the task.")
+        XCTAssertTrue(waitUntil({ !self.element("column-backlog").buttons["task-card-\(ready.uppercased())"].exists }, timeout: 10), "The card leaves Backlog.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: ready)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60), "The started task follows the ordinary lifecycle.")
+        XCTAssertEqual(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count, 1, "The turn sends the saved description once.")
+        let finished = try XCTUnwrap(taskRecord(id: ready))
+        XCTAssertEqual(finished["conversationProvider"] as? String, "claude")
+        XCTAssertEqual(finished["savedPrompt"] as? String, Self.dependentTaskPrompt, "The task keeps its description.")
+        XCTAssertTrue(readyCard.waitToExist(timeout: 10))
+        XCTAssertFalse(send.exists, "A started task's card shows no Send.")
+        attachElementScreenshot(readyCard, named: "Started card without its Send button")
+        attachScreenshot(named: "Board after Send started the task")
+
+        // The CLI refuses a second start, a task with no description and an unknown task.
+        assertCLIError(try runCLI(["task", "start", ready], expectedStatus: 1, extraEnvironment: environment), code: "invalid_transition")
+        XCTAssertEqual(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count, 1, "A started task isn't sent twice.")
+        let promptsBefore = claudeFixturePrompts()
+        let empty = try runCLI(["task", "start", blank], expectedStatus: 2, extraEnvironment: environment)
+        assertCLIError(empty, code: "invalid_argument")
+        XCTAssertTrue(((empty["error"] as? [String: Any])?["message"] as? String)?.contains("no description") == true)
+        XCTAssertEqual(try taskRecord(id: blank)?["status"] as? String, "Backlog", "A task with no description stays in Backlog.")
+        XCTAssertEqual(claudeFixturePrompts(), promptsBefore, "No turn starts for it.")
+        assertCLIError(try runCLI(["task", "start", UUID().uuidString], expectedStatus: 3), code: "not_found")
+
+        // A start whose turn can't begin leaves the task Blocked, its card saying why, with its
+        // description back as the draft.
+        let failing = try createClaudeTask("Missing provider step")
+        let failingCard = element("task-card-\(failing.uppercased())")
+        XCTAssertTrue(element("task-start-button-\(failing.uppercased())").waitToExist(timeout: 10))
+        let claimed = try runCLI(["task", "start", failing], extraEnvironment: ["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": "none"])
+        XCTAssertEqual((claimed["result"] as? [String: Any])?["status"] as? String, "In Progress", "task start failed: \(claimed)")
+        // The send's own failure handling can show Blocked first; the start's message follows it.
+        XCTAssertTrue(waitUntil({
+            let record = try? self.taskRecord(id: failing)
+            return record?["status"] as? String == "Blocked" && (record?["statusMessage"] as? String)?.hasPrefix("It couldn't start") == true
+        }, timeout: 30), "A start whose turn can't begin leaves the task Blocked saying so.")
+        let failed = try XCTUnwrap(taskRecord(id: failing))
+        XCTAssertTrue((failed["statusMessage"] as? String)?.contains("Claude Code wasn't found") == true, "The message names why it couldn't start.")
+        XCTAssertEqual(failed["savedPrompt"] as? String, Self.dependentTaskPrompt)
+        XCTAssertEqual(failed["hasUnsentDraft"] as? Bool, true, "The description waits as the draft for a retry.")
+        XCTAssertNil(failed["pendingSubmittedPrompt"] as? String)
+        let failureMessage = element("task-status-message-\(failing.uppercased())")
+        XCTAssertTrue(waitUntil({ failureMessage.exists && self.accessibleLabelOrValue(of: failureMessage).hasPrefix("It couldn't start") }, timeout: 15), "The card shows why it couldn't start.")
+        XCTAssertFalse(element("task-start-button-\(failing.uppercased())").exists, "A Blocked card shows no Send.")
+        attachElementScreenshot(failingCard, named: "Blocked card saying it couldn't start")
+
+        // The task and chat agents' help lists it.
+        for audience in ["task", "chat"] {
+            let process = Process()
+            process.executableURL = cliURL
+            process.arguments = ["help", "--for", audience]
+            var helpEnvironment = ProcessInfo.processInfo.environment
+            helpEnvironment["PLAYHOUSE_DATA_DIRECTORY"] = dataDirectory.path
+            helpEnvironment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] = serviceName
+            process.environment = helpEnvironment
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            let help = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            process.waitUntilExit()
+            XCTAssertTrue(help.contains("playhouse task start <task-id>"), "The \(audience) agent's help lists task start.")
+        }
+    }
 }

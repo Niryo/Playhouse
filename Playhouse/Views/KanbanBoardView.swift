@@ -276,6 +276,7 @@ package struct KanbanBoardView: PHView {
     @PHState package var openTaskItemPluginTask: BoardTask?
     @PHState package var doneMoveError: String?
     @PHState package var reviewMoveError: String?
+    @PHState package var startTaskError: String?
     @PHState package var isShowingBoardSearch = false
     @PHState package var boardSearchText = ""
     /// Bumped to focus the board search field (the Search Tasks command).
@@ -576,6 +577,16 @@ package struct KanbanBoardView: PHView {
             .nativeHelp("Dismiss Review move error")
         } message: {
             PHText(reviewMoveError ?? "Please try again.")
+        }
+        .alert("Couldn't start task", isPresented: PHBinding(
+            get: { startTaskError != nil },
+            set: { if !$0 { startTaskError = nil } }
+        )) {
+            PHButton("OK", role: .cancel) { startTaskError = nil }
+            .buttonHoverPointer()
+            .nativeHelp("Dismiss start task error")
+        } message: {
+            PHText(startTaskError ?? "Please try again.")
         }
         .confirmationDialog(
             "This task has an unmerged pull request",
@@ -963,6 +974,7 @@ package struct KanbanBoardView: PHView {
             labelTags: labelTags,
             epicActions: epicBoardActions,
             onMoveTask: { id, status in moveTask(id: id, to: status) },
+            onStartTask: startTaskFromBacklog,
             pluginActions: taskItemPluginActions,
             onOpenPlugin: { plugin, task in
                 openTaskItemPluginTask = task

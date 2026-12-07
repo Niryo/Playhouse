@@ -62,6 +62,8 @@ package struct TaskItemModel: Codable, Equatable {
     package var hasPluginRow: Bool
     package var canMoveToDone: Bool
     package var canMoveToReview: Bool
+    /// Shows the Send arrow that starts a Backlog task with its saved description.
+    package var canStart = false
     /// Shows Add to Epic in the card's menu.
     package var canMoveToEpic = false
     /// The epic the task belongs to, tagged on the card in the epic's color wherever the card is.
@@ -185,18 +187,21 @@ package struct TaskItemActions {
     package var open: () -> Void = {}
     package var menu: (String) -> Void = { _ in }
     package var showTokenStats: () -> Void = {}
+    package var start: () -> Void = {}
 
-    package init(open: @escaping () -> Void = {}, menu: @escaping (String) -> Void = { _ in }, showTokenStats: @escaping () -> Void = {}) {
+    package init(open: @escaping () -> Void = {}, menu: @escaping (String) -> Void = { _ in }, showTokenStats: @escaping () -> Void = {}, start: @escaping () -> Void = {}) {
         self.open = open
         self.menu = menu
         self.showTokenStats = showTokenStats
+        self.start = start
     }
 }
 
 /// The board's task item, composed only of plugin atoms (Plugins/Atoms), so a
 /// plugin building the same item from the same atoms looks identical.
 /// Rows, top to bottom: the tags (the epic's, then the task's labels), the title, the live progress report, the schedule,
-/// the status message, the time with the token counter, then the row of
+/// the status message, the time with the token counter (and, on a Backlog card
+/// that hasn't started, its Send arrow on the right), then the row of
 /// task card plugins (`PluginPlacement.taskItem`) on the right, among them
 /// the built-in pull request controls and mode pill.
 package struct TaskItemView: PHView {
@@ -300,6 +305,16 @@ package struct TaskItemView: PHView {
             }
             if let tokens = model.tokens {
                 TokenCounterButton(tokens: tokens, testID: "task-token-usage-counter-\(id)", action: actions.showTokenStats)
+            }
+            if model.canStart {
+                AtomSpacer(props: SpacerProps(minLength: 8))
+                AtomButton(
+                    props: ButtonProps(emphasis: 6, overhang: true),
+                    common: AtomCommon(testID: "task-start-button-\(id)", label: "Send", hint: "Start this task with its description", help: "Send for implementation", paddingX: 4),
+                    action: actions.start
+                ) {
+                    AtomIcon(props: IconProps(name: PHIcon.arrowRight.name, size: 10, weight: "semibold", color: "text"))
+                }
             }
         }
     }

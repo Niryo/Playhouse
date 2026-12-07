@@ -532,6 +532,9 @@ package final class PlayhouseBridgeRuntime {
                     let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
                     try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
                 }
+            case "task.start":
+                let scheduler = TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
+                result = try Self.value(try await scheduler.startFromBacklog(request.requiredUUID("taskID")))
             case "task.dependency.list", "task.dependency.add", "task.dependency.remove", "task.dependency.start-ready":
                 result = try await dependencyOperation(request, taskManager: taskManager) {
                     TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
