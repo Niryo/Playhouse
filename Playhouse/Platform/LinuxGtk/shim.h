@@ -463,6 +463,39 @@ static inline gboolean playhouse_open_uri(const char *uri) {
     return g_app_info_launch_default_for_uri(uri, NULL, NULL);
 }
 
+/// The geometry of the monitor showing the active window, or of the display's first monitor
+/// before a window is shown (macOS `NSScreen.visibleFrame`). Returns 0 when there is none.
+static inline int playhouse_active_monitor_geometry(int *x, int *y, int *width, int *height) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return 0;
+    GtkWindow *window = playhouse_active_window();
+    GdkSurface *surface = window ? gtk_native_get_surface(GTK_NATIVE(window)) : NULL;
+    GdkMonitor *monitor = surface ? gdk_display_get_monitor_at_surface(display, surface) : NULL;
+    if (!monitor) {
+        GListModel *monitors = gdk_display_get_monitors(display);
+        if (g_list_model_get_n_items(monitors) == 0) return 0;
+        monitor = g_list_model_get_item(monitors, 0);
+        g_object_unref(monitor);
+    }
+    GdkRectangle geometry;
+    gdk_monitor_get_geometry(monitor, &geometry);
+    *x = geometry.x;
+    *y = geometry.y;
+    *width = geometry.width;
+    *height = geometry.height;
+    return geometry.width > 0 && geometry.height > 0;
+}
+
+/// Widens the active window to `width` when it is narrower, keeping its height. A mapped GTK 4
+/// window takes a new default size as a resize request.
+static inline void playhouse_grow_active_window(int width) {
+    GtkWindow *window = playhouse_active_window();
+    if (!window || !gtk_widget_get_mapped(GTK_WIDGET(window))) return;
+    int current = gtk_widget_get_width(GTK_WIDGET(window));
+    if (current <= 0 || current >= width) return;
+    gtk_window_set_default_size(window, width, gtk_widget_get_height(GTK_WIDGET(window)));
+}
+
 static inline void playhouse_present_active_window(void) {
     GtkWindow *window = playhouse_active_window();
     if (window) gtk_window_present(window);

@@ -521,7 +521,10 @@
     "test_task_pr_autopilot_checks_out_link_only_pull_request",
     "test_task_done_and_delete_remove_worktrees_in_background",
     "test_task_done_removes_orphaned_worktree",
-    "test_task_pr_status_survives_missing_worktree"
+    "test_task_pr_status_survives_missing_worktree",
+    "test_standalone_chat_separate_model_and_pages_round_trip",
+    "test_standalone_chat_page_sessions_isolate_context",
+    "test_standalone_chat_claude_fallback_classifier"
   ],
   "installed": [
     "test_update_rejects_tampered_release",
@@ -542,8 +545,6 @@
     "test_claude_stop_rejection_restores_active_task",
     "test_codex_stop_rejection_restores_active_task",
     "test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary",
-    "test_standalone_chat_claude_fallback_classifier",
-    "test_standalone_chat_page_sessions_isolate_context",
     "test_stop_kills_reattached_agent",
     "test_untracked_agent_process_is_stopped_on_startup",
     "test_codex_steer_during_turn_launch_reaches_started_turn",

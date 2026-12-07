@@ -98,8 +98,8 @@ struct PlayhouseLinuxApp: App {
                     }
             }
         }
-        // Wide enough for the board beside the open chat (`ChatSidebarLayout`): macOS grows the
-        // window when the chat opens, which GTK 4 can't do to a window already on screen.
+        // Wide enough for the board beside the open chat (`ChatSidebarLayout`), so opening it
+        // doesn't resize the window; a narrower one grows (`growActiveWindow(toMinimumWidth:)`).
         .defaultSize(width: 1680, height: 900)
     }
 
