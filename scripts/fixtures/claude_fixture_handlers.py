@@ -636,12 +636,34 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             commands.append({"command": close_turn,
                              "output": runtime.run_tool("toolu_close_turn", "Bash", {"command": close_turn}, close_turn)})
         runtime.text("msg_chat_closing", runtime.CHAT_CLOSING)
+    elif "todo checkpoints" in user_text.lower():
+        # The agent keeps todos with the commands its instructions give: it adds three, completes
+        # the first and crosses out the second, then reports its outcome.
+        add = runtime.report_command(instructions, " task todo add ")
+        complete = runtime.report_command(instructions, " task todo complete ")
+        cancel = runtime.report_command(instructions, " task todo cancel ")
+        outcome = runtime.report_command(instructions, " task outcome ", "completed")
+        runtime.text("msg_todo_intent", "Breaking the work into todos.")
+        steps = [
+            ("toolu_todo_add", add and add.split(" --title ")[0] + ' --title "Read the fixture" --title "Rewrite the parser" --title "Run the checks"'),
+            ("toolu_todo_complete", complete and complete.replace("<todo-id>", "1")),
+            ("toolu_todo_cancel", cancel and cancel.replace("<todo-id>", "2")),
+            ("toolu_outcome", outcome),
+        ]
+        for tool_id, command in steps:
+            if command:
+                commands.append({"command": command, "output": runtime.run_tool(tool_id, "Bash", {"command": command}, command)})
+        runtime.text("msg_todo_answer", "Todo checkpoints kept.")
     elif match := runtime.re.search(r"long history turn (\d+)", user_text.lower()):
-        # Thirty visible assistant messages in one turn, so a few turns build a
-        # transcript long enough to page through.
+        # Thirty assistant messages in one turn; a finished turn folds all but its last, so a few
+        # turns build a transcript long enough to scroll.
         number = match.group(1)
         for index in range(1, 31):
             runtime.text(f"msg_long_{number}_{index}", f"Long history turn {number}, message {index}.")
+        # It reports its outcome, so no outcome nudge reshapes the transcript after it.
+        outcome = runtime.report_command(instructions, " task outcome ", "completed")
+        if outcome:
+            commands.append({"command": outcome, "output": runtime.run_tool(f"toolu_long_{number}_outcome", "Bash", {"command": outcome}, outcome)})
     elif "token waste" in user_text.lower() or "instruction resume" in user_text.lower():
         if "instruction resume" in user_text.lower():
             runtime.write_resume_session(runtime.argument("--session-id") or runtime.argument("--resume"))

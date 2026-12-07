@@ -354,6 +354,25 @@ extension PlayhouseCLI {
                 default:
                     throw CLIError.unknownCommand(args)
                 }
+            case "todo":
+                guard let action = tail.first else { throw CLIError.usage("Use: playhouse task todo add|complete|cancel|reopen|list <task-id> ...") }
+                let values = Array(tail.dropFirst())
+                switch action {
+                case "add":
+                    guard let id = values.first, !id.hasPrefix("--") else { throw CLIError.usage("Use: playhouse task todo add <task-id> --title <text> [--title <text>...]") }
+                    let flags = try parseFlags(Array(values.dropFirst()), valueFlags: ["--title"])
+                    return BridgeRequest(command: "task.todo.add", arguments: [
+                        "taskID": .string(id), "titles": .array(try requiredFlag("--title", flags: flags).map(BridgeValue.string))
+                    ])
+                case "complete", "cancel", "reopen":
+                    guard values.count == 2 else { throw CLIError.usage("Use: playhouse task todo \(action) <task-id> <todo-id>") }
+                    return BridgeRequest(command: "task.todo.\(action)", arguments: ["taskID": .string(values[0]), "todoID": .string(values[1])])
+                case "list":
+                    guard values.count == 1 else { throw CLIError.usage("Use: playhouse task todo list <task-id>") }
+                    return BridgeRequest(command: "task.todo.list", arguments: ["taskID": .string(values[0])])
+                default:
+                    throw CLIError.unknownCommand(args)
+                }
             case "outcome":
                 let usage = "Use: playhouse task outcome <task-id> <completed|waiting-response|blocked> [--reason <text>] (blocked requires --reason)"
                 guard tail.count == 2 || tail.count == 4 else { throw CLIError.usage(usage) }

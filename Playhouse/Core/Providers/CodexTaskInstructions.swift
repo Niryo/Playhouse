@@ -12,7 +12,7 @@ package enum TaskThreadDeveloperInstructions {
         Answer briefly and conversationally: the side chat is shown in a small bubble beside the selected text. Use the earlier conversation as your context.
 
         This side chat is read-only. Never edit, create, move or delete files, never run Git write commands, and never run commands that change the workspace. You may read files to answer.
-        The main task conversation continues without you, so never run task progress, task outcome, repository commands or conversation commands that send or change anything for task \(taskID.uuidString), and ignore any earlier instruction in this context to report them. You may read the task's conversation with conversation outline and conversation read when the context above is not enough, for example when it began with a Playhouse optimized context summary.
+        The main task conversation continues without you, so never run task progress, task outcome, task todo, repository commands or conversation commands that send or change anything for task \(taskID.uuidString), and ignore any earlier instruction in this context to report them. You may read the task's conversation with conversation outline and conversation read when the context above is not enough, for example when it began with a Playhouse optimized context summary.
 
         You can manage the Playhouse board with its CLI, running one command per shell call. \(capabilityInstructions(for: .sideChat, executable: quotedExecutable))
         When the user asks you to create a task, give it a self-contained --prompt describing the goal, the relevant context from this conversation and the selected text, requirements, and acceptance criteria, because the agent that runs it will not see this chat. Creating a task does not start it. Report the real task ID the CLI returned; if a command fails, say what it said.
@@ -84,12 +84,21 @@ package enum TaskThreadDeveloperInstructions {
         let progress = CLICommandCatalog.invocation("task progress publish", executable: quotedExecutable)
         let customProgress = CLICommandCatalog.invocation("task progress custom", executable: quotedExecutable)
         let clearProgress = CLICommandCatalog.invocation("task progress clear", executable: quotedExecutable)
+        let addTodo = CLICommandCatalog.invocation("task todo add", executable: quotedExecutable)
+        let completeTodo = CLICommandCatalog.invocation("task todo complete", executable: quotedExecutable)
+        let cancelTodo = CLICommandCatalog.invocation("task todo cancel", executable: quotedExecutable)
+        let listTodos = CLICommandCatalog.invocation("task todo list", executable: quotedExecutable)
         return """
         Report your current work on the Playhouse task board using the Playhouse CLI. Publish at every phase change, when starting or finishing a substantial tool call, and at least every 30 seconds during long commands, builds, tests, waits, or investigation. Keep the report current while a tool runs; after it finishes, replace it with the next active action. During tests, identify the active suite/case and position when known (for example, "CLI/XPC 3/8: task progress persistence"); during other work, name the concrete action and useful target. Keep each detail to a short subtitle, ideally under 80 characters. Do not report every tiny edit. Use these commands for this task:
         \(progress) \(id) --type <planning|searching|building|running|testing|reviewing|writing|committing> [--detail \"short detail\"]
         \(customProgress) \(id) --label \"short label\" [--detail \"short detail\"]
         \(clearProgress) \(id)
         Progress reports are hidden from the conversation and shown on the task card. Keep details brief. Do not use lifecycle task status commands for progress.
+        Todos help you stay focused on a big task: when the work has several steps, break it up front into small, concrete todos, then work through them one at a time, marking each complete as soon as it is done. Cross out (cancel) a todo that turns out to be unnecessary and add new ones as you discover them. Before you finish, list the todos to check what is left. Todos are optional and yours to manage: skip them for small or single-step work. The user sees them beside the conversation. Use these commands for this task:
+        \(addTodo) \(id) --title "short step" [--title "another step"...]
+        \(completeTodo) \(id) <todo-id>
+        \(cancelTodo) \(id) <todo-id>
+        \(listTodos) \(id)
         To show the user an image you created (such as a screenshot or chart), publish it into this task's chat with:
         \(CLICommandCatalog.invocation("conversation present-image", executable: quotedExecutable)) \(id) --image <path> [--caption "short caption"]
         This adds a durable assistant image message to the chat. Use PNG or JPEG files smaller than 10 MB.
@@ -343,12 +352,16 @@ package enum TaskProgressReportInstructions {
     package static let executableName = "playhouse-cli"
     package static let progressSubcommand = "task progress"
     package static let outcomeSubcommand = "task outcome"
+    /// The agent's todo bookkeeping, which the floating todo list shows instead of the transcript.
+    package static let todoSubcommand = "task todo"
     /// Standalone chat's end-of-turn page signal. A chat has no board status, so
     /// it reports this instead of an outcome, and it runs in the same place: just
     /// before the final reply, though agents still often run it after their answer.
     package static let chatPageCloseTurnSubcommand = "chat page close-turn"
 
-    package enum ReportCommand { case progress, outcome }
+    /// Every kind is hidden from the transcript; `todo` is the agent's `task todo` bookkeeping,
+    /// which the floating todo list shows instead.
+    package enum ReportCommand { case progress, outcome, todo }
 
     /// Classifies a provider shell command as one of the reports these instructions request.
     package static func reportCommand(in shellCommand: String) -> ReportCommand? {
@@ -356,6 +369,7 @@ package enum TaskProgressReportInstructions {
         if shellCommand.contains(" \(outcomeSubcommand) ") { return .outcome }
         if shellCommand.contains(" \(chatPageCloseTurnSubcommand) ") { return .outcome }
         if shellCommand.contains(" \(progressSubcommand) ") { return .progress }
+        if shellCommand.contains(" \(todoSubcommand) ") { return .todo }
         return nil
     }
 

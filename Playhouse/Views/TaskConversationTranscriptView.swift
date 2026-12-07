@@ -10,128 +10,141 @@ extension TaskConversationView {
             let showsPageAnchors = showsChatPageAnchors(transcriptWidth: viewport.size.width)
             let isBrowsingEarlier = isBrowsingEarlierMessages
             AtomOverlay(props: OverlayProps(align: "bottom", group: false)) {
-                AtomOverlay(props: OverlayProps(align: "leading", group: false)) {
-                    PHScrollView {
-                        let leadingGoalEntries = goalAchievementTimelineEntries.filter {
-                            $0.afterMessageID == GoalAchievementTimelineEntry.beforeFirstMessageID
-                        }
-                        // Worked out once per pass rather than once per row: each walks the whole transcript, and
-                        // every row of it is rebuilt whenever the transcript's width changes, as while resizing the chat.
-                        let renderedMessages = renderedConversationMessages
-                        let rowContext = makeTranscriptRowContext(rendered: renderedMessages)
-                        // One layout holds every row, so it knows where each message is the moment it lays
-                        // out, which is what `TranscriptScrollController` positions the viewport from. Only
-                        // the messages near the viewport render; the rest are boxes of their measured height.
-                        AtomStack(common: AtomCommon(fillWidth: true, frameAlign: "center")) {
-                            AtomStack(common: AtomCommon(paddingY: Double(Self.conversationVerticalPadding))) {
-                                TranscriptLayout(
-                                    spacing: Self.transcriptRowSpacing,
-                                    minimumLatestTurnHeight: max(0, viewport.size.height - Self.conversationVerticalPadding - Self.latestTurnTopMargin),
-                                    geometry: scroll.geometry
-                                ) {
-                                    if !messages.isEmpty {
-                                        PHForEach(leadingGoalEntries) { entry in
-                                            goalAchievementTimelineRow(entry)
-                                                .id(entry.id)
-                                        }
-                                        PHForEach(providerBoundaries.filter { $0.afterMessageID == nil }) { boundary in
-                                            providerBoundaryRow(boundary)
-                                        }
-                                        TranscriptMessageRows(
-                                            ids: renderedMessages.map(\.id),
-                                            signatures: transcriptRowSignatures(renderedMessages, context: rowContext),
-                                            rowInputs: transcriptRowInputs(renderedMessages, context: rowContext),
-                                            latestTurnStartID: rowContext.latestTurnStartID,
-                                            virtualizer: scroll.virtualizer,
-                                            pinnedIDs: Set([
-                                                renderedMessages.last?.id, rowContext.activityDisclosureAnchorID,
-                                                annotationSelection?.messageID, currentTextSelection?.messageID,
-                                            ].compactMap { $0 }),
-                                            latestTurnLeadingRows: { index in
-                                                PHAnyView(transcriptLeadingRows(for: renderedMessages[index], context: rowContext))
-                                            },
-                                            row: { index in
-                                                // One message's rows measure as one box.
-                                                PHAnyView(AtomStack(props: StackProps(axis: "v", spacing: Double(Self.transcriptRowSpacing), align: "leading")) {
-                                                    transcriptRows(for: renderedMessages[index], context: rowContext)
-                                                })
+                AtomOverlay(props: OverlayProps(align: "topLeading", group: false)) {
+                    AtomOverlay(props: OverlayProps(align: "leading", group: false)) {
+                        PHScrollView {
+                            let leadingGoalEntries = goalAchievementTimelineEntries.filter {
+                                $0.afterMessageID == GoalAchievementTimelineEntry.beforeFirstMessageID
+                            }
+                            // Worked out once per pass rather than once per row: each walks the whole transcript, and
+                            // every row of it is rebuilt whenever the transcript's width changes, as while resizing the chat.
+                            let renderedMessages = renderedConversationMessages
+                            let rowContext = makeTranscriptRowContext(rendered: renderedMessages)
+                            // One layout holds every row, so it knows where each message is the moment it lays
+                            // out, which is what `TranscriptScrollController` positions the viewport from. Only
+                            // the messages near the viewport render; the rest are boxes of their measured height.
+                            // The rows make room for the floating todo card rather than run under it.
+                            let todosInset = TaskTodosOverlay.transcriptInset(clearance: todosClearance, transcriptWidth: viewport.size.width)
+                            AtomStack(common: AtomCommon(fillWidth: true, frameAlign: "center", paddingLeading: Double(todosInset))) {
+                                AtomStack(common: AtomCommon(paddingY: Double(Self.conversationVerticalPadding))) {
+                                    TranscriptLayout(
+                                        spacing: Self.transcriptRowSpacing,
+                                        minimumLatestTurnHeight: max(0, viewport.size.height - Self.conversationVerticalPadding - Self.latestTurnTopMargin),
+                                        geometry: scroll.geometry
+                                    ) {
+                                        if !messages.isEmpty {
+                                            PHForEach(leadingGoalEntries) { entry in
+                                                goalAchievementTimelineRow(entry)
+                                                    .id(entry.id)
                                             }
-                                        )
-                                        // What belongs to the newest turn waits below an earlier chat page
-                                        // the reader jumped to.
-                                        if !isBrowsingEarlier {
-                                            PHForEach(liveChatPageRecalls) { activity in
-                                                if let pageID = activity.recalledChatPageID {
-                                                    ChatPageRecallRow(activityID: activity.id, pageID: pageID)
+                                            PHForEach(providerBoundaries.filter { $0.afterMessageID == nil }) { boundary in
+                                                providerBoundaryRow(boundary)
+                                            }
+                                            TranscriptMessageRows(
+                                                ids: renderedMessages.map(\.id),
+                                                signatures: transcriptRowSignatures(renderedMessages, context: rowContext),
+                                                rowInputs: transcriptRowInputs(renderedMessages, context: rowContext),
+                                                latestTurnStartID: rowContext.latestTurnStartID,
+                                                virtualizer: scroll.virtualizer,
+                                                pinnedIDs: Set([
+                                                    renderedMessages.last?.id, rowContext.activityDisclosureAnchorID,
+                                                    annotationSelection?.messageID, currentTextSelection?.messageID,
+                                                ].compactMap { $0 }),
+                                                latestTurnLeadingRows: { index in
+                                                    PHAnyView(transcriptLeadingRows(for: renderedMessages[index], context: rowContext))
+                                                },
+                                                row: { index in
+                                                    // One message's rows measure as one box.
+                                                    PHAnyView(AtomStack(props: StackProps(axis: "v", spacing: Double(Self.transcriptRowSpacing), align: "leading")) {
+                                                        transcriptRows(for: renderedMessages[index], context: rowContext)
+                                                    })
+                                                }
+                                            )
+                                            // What belongs to the newest turn waits below an earlier chat page
+                                            // the reader jumped to.
+                                            if !isBrowsingEarlier {
+                                                PHForEach(liveChatPageRecalls) { activity in
+                                                    if let pageID = activity.recalledChatPageID {
+                                                        ChatPageRecallRow(activityID: activity.id, pageID: pageID)
+                                                    }
+                                                }
+                                                if shouldShowActivityDisclosure, activityDisclosureAnchorID == nil {
+                                                    activityList
                                                 }
                                             }
-                                            if shouldShowActivityDisclosure, activityDisclosureAnchorID == nil {
+                                        } else {
+                                            // Until the first history read lands the conversation is not known to be
+                                            // empty, so it shows that it is loading rather than the empty prompt. A new
+                                            // task has nothing to read: it shows its empty state at once.
+                                            if !hasLoadedConversation && !isNewTask {
+                                                ConversationHistoryLoadingIndicator()
+                                            } else if activeGoal?.status != "complete" && (isNewTask || !isLoadingHistory) {
+                                                PHForEach(parallelChatPlaceholders.filter { $0.anchorTurnID == nil }) { placeholder in
+                                                    ParallelChatPlaceholderRow(bubbleID: placeholder.id, prompt: placeholder.prompt)
+                                                        .id("parallel-chat-placeholder-\(placeholder.id.uuidString)")
+                                                }
+                                                emptyConversationPlaceholder
+                                            }
+                                            if shouldShowActivityDisclosure {
                                                 activityList
                                             }
-                                        }
-                                    } else {
-                                        // Until the first history read lands the conversation is not known to be
-                                        // empty, so it shows that it is loading rather than the empty prompt. A new
-                                        // task has nothing to read: it shows its empty state at once.
-                                        if !hasLoadedConversation && !isNewTask {
-                                            ConversationHistoryLoadingIndicator()
-                                        } else if activeGoal?.status != "complete" && (isNewTask || !isLoadingHistory) {
-                                            PHForEach(parallelChatPlaceholders.filter { $0.anchorTurnID == nil }) { placeholder in
-                                                ParallelChatPlaceholderRow(bubbleID: placeholder.id, prompt: placeholder.prompt)
-                                                    .id("parallel-chat-placeholder-\(placeholder.id.uuidString)")
+                                            PHForEach(providerBoundaries) { boundary in
+                                                providerBoundaryRow(boundary)
                                             }
-                                            emptyConversationPlaceholder
-                                        }
-                                        if shouldShowActivityDisclosure {
-                                            activityList
-                                        }
-                                        PHForEach(providerBoundaries) { boundary in
-                                            providerBoundaryRow(boundary)
-                                        }
-                                        PHForEach(leadingGoalEntries) { entry in
-                                            goalAchievementTimelineRow(entry)
-                                                .id(entry.id)
-                                        }
-                                    }
-                                    if !isBrowsingEarlier {
-                                        if let request = userInputRequest, request.threadID == task.activeConversationID {
-                                            AtomStack(common: AtomCommon(maxWidth: 620, frameAlign: "leading")) {
-                                                userInputForm(request)
+                                            PHForEach(leadingGoalEntries) { entry in
+                                                goalAchievementTimelineRow(entry)
+                                                    .id(entry.id)
                                             }
-                                            .accessibilityIdentifier("conversation-user-input-request")
                                         }
+                                        if !isBrowsingEarlier {
+                                            if let request = userInputRequest, request.threadID == task.activeConversationID {
+                                                AtomStack(common: AtomCommon(maxWidth: 620, frameAlign: "leading")) {
+                                                    userInputForm(request)
+                                                }
+                                                .accessibilityIdentifier("conversation-user-input-request")
+                                            }
 
-                                        if let activeProcess {
-                                            activityRow(activeProcess, compact: true)
-                                        }
-                                        PHForEach(activeSubagents) { activity in
-                                            subagentTimelineRow(activity)
-                                        }
-                                        PHForEach(activities.filter { $0.isContextCompaction && $0.timelineOrder == nil }) { activity in
-                                            contextCompactionTimelineRow(activity)
+                                            if let activeProcess {
+                                                activityRow(activeProcess, compact: true)
+                                            }
+                                            PHForEach(activeSubagents) { activity in
+                                                subagentTimelineRow(activity)
+                                            }
+                                            PHForEach(activities.filter { $0.isContextCompaction && $0.timelineOrder == nil }) { activity in
+                                                contextCompactionTimelineRow(activity)
+                                            }
                                         }
                                     }
                                 }
+                                // Keep row widths stable while the page labels slide out.
+                                .modifier(ChatPageAnchorsPushedRows(push: chatPageAnchorsPush))
                             }
-                            // Keep row widths stable while the page labels slide out.
-                            .modifier(ChatPageAnchorsPushedRows(push: chatPageAnchorsPush))
+                            .hoverRevealScrollers()
+                            .transcriptScroll(
+                                scroll,
+                                layoutTop: Self.conversationVerticalPadding,
+                                latestTurnMargin: Self.latestTurnTopMargin,
+                                rendersTranscriptEnd: !isBrowsingEarlier,
+                                isKeptAliveHidden: isKeptAliveHidden,
+                                handlers: transcriptScrollHandlers
+                            )
                         }
-                        .hoverRevealScrollers()
-                        .transcriptScroll(
-                            scroll,
-                            layoutTop: Self.conversationVerticalPadding,
-                            latestTurnMargin: Self.latestTurnTopMargin,
-                            rendersTranscriptEnd: !isBrowsingEarlier,
-                            isKeptAliveHidden: isKeptAliveHidden,
-                            handlers: transcriptScrollHandlers
-                        )
+                        .accessibilityIdentifier("conversation-scroll-view")
+                        .accessibilityValue(hasLoadedConversation
+                            ? "Showing \(isBrowsingEarlier ? "earlier" : "latest") \(renderedConversationMessages.count) of \(storedConversationMessageCount) messages"
+                            : "Loading conversation history")
+                    } overlay: {
+                        chatPageAnchorsOverlay(showsLabels: showsPageAnchors, transcriptWidth: viewport.size.width)
                     }
-                    .accessibilityIdentifier("conversation-scroll-view")
-                    .accessibilityValue(hasLoadedConversation
-                        ? "Showing \(isBrowsingEarlier ? "earlier" : "latest") \(renderedConversationMessages.count) of \(storedConversationMessageCount) messages"
-                        : "Loading conversation history")
                 } overlay: {
-                    chatPageAnchorsOverlay(showsLabels: showsPageAnchors, transcriptWidth: viewport.size.width)
+                    // Outside the scroll view, so the agent's todos stay put while the transcript scrolls.
+                    // The overlay reads the todos itself, so their changes redraw only the card.
+                    if let boardTask = task as? BoardTask {
+                        TaskTodosOverlay(task: boardTask)
+                    }
+                }
+                .onPreferenceChange(TaskTodosClearanceKey.self) { clearance in
+                    if clearance != todosClearance { todosClearance = clearance }
                 }
             } overlay: {
                 jumpToLatestButton

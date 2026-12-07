@@ -134,7 +134,7 @@ struct PluginNodePropsTests {
             (StackProps(axis: "z", align: "topTrailing", material: "regular", clip: true, shadow: 8, shadowOpacity: 0.2, shadowX: 1, shadowY: 3),
              AtomCommon(maxWidth: 160, maxHeight: 90, fillHeight: true, frameAlign: "trailing", layoutPriority: 1, paddingTop: 6, paddingBottom: 2,
                         paddingLeading: 12, paddingTrailing: 4, decorative: true)),
-            (TextProps(text: "Copy me", selectable: true), AtomCommon(label: "L")),
+            (TextProps(text: "Copy me", selectable: true, strikethrough: true), AtomCommon(label: "L")),
             (TextFieldProps(text: "", secure: true, multiline: true, size: 12, design: "monospaced", focusRequest: 2), AtomCommon(label: "L")),
             (SegmentedProps(options: [.init(value: "a", label: "A")], selected: "a", style: "menu"), AtomCommon(label: "L")),
             (ResizeHandleProps(axis: "v"), AtomCommon(label: "L", width: 9)),

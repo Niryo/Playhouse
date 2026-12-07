@@ -524,15 +524,18 @@ package struct TextProps: AtomProps {
     package var align: String?
     /// Lets the reader select and copy the text.
     package var selectable: Bool?
+    /// Draws a line through the text, as for a crossed-out item.
+    package var strikethrough: Bool?
 
     package var textStyle: String? = nil
 
     package enum CodingKeys: String, CodingKey, CaseIterable {
-        case text, size, weight, design, color, lineLimit, tracking, lineSpacing, wrap, numeric, truncation, monospacedDigits, align, selectable
+        case text, size, weight, design, color, lineLimit, tracking, lineSpacing, wrap, numeric, truncation, monospacedDigits, align, selectable, strikethrough
     }
 
-    package init(text: String? = nil, size: Double? = nil, weight: String? = nil, design: String? = nil, color: String? = nil, lineLimit: Int? = nil, tracking: Double? = nil, lineSpacing: Double? = nil, wrap: Bool? = nil, numeric: Bool? = nil, truncation: String? = nil, monospacedDigits: Bool? = nil, align: String? = nil, selectable: Bool? = nil, textStyle: String? = nil) {
+    package init(text: String? = nil, size: Double? = nil, weight: String? = nil, design: String? = nil, color: String? = nil, lineLimit: Int? = nil, tracking: Double? = nil, lineSpacing: Double? = nil, wrap: Bool? = nil, numeric: Bool? = nil, truncation: String? = nil, monospacedDigits: Bool? = nil, align: String? = nil, selectable: Bool? = nil, strikethrough: Bool? = nil, textStyle: String? = nil) {
         self.textStyle = textStyle
+        self.strikethrough = strikethrough
         self.selectable = selectable
         self.text = text
         self.size = size

@@ -267,6 +267,15 @@ package final class BoardTask: PersistentModel {
         get { guard let labelIDsData else { return [] }; return (try? JSONDecoder().decode([UUID].self, from: labelIDsData)) ?? [] }
         set { labelIDsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
     }
+    /// The task's todos, in the order they were added, as JSON; see `todos`.
+    package var todosData: Data?
+
+    /// The checkpoints the task's agent keeps through `task todo`, floating beside the conversation.
+    package var todos: [TaskTodo] {
+        get { guard let todosData else { return [] }; return (try? JSONDecoder().decode([TaskTodo].self, from: todosData)) ?? [] }
+        set { todosData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
+
     /// The IDs of the tasks this one waits for (`BoardTask`), in the order they were added, as
     /// JSON; see `dependencyIDs`.
     package var dependencyIDsData: Data?
@@ -405,6 +414,7 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("limitContinueLifecycleRevision", \.limitContinueLifecycleRevision),
         PersistedProperty("epicID", \.epicID),
         PersistedProperty("labelIDsData", \.labelIDsData),
+        PersistedProperty("todosData", \.todosData),
         PersistedProperty("dependencyIDsData", \.dependencyIDsData),
         PersistedProperty("dependenciesMetAt", \.dependenciesMetAt),
     ]

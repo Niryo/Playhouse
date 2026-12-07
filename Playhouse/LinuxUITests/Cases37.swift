@@ -431,6 +431,100 @@ extension LinuxUIFixture {
 }
 
 extension LinuxUIFixture {
+    // case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, giving the add, complete, cancel and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands never show in the conversation history. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete, cancel and reopen set a todo's status (completed, cancelled, pending), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open. It shows at most 12 todos: past that, done todos drop off the top oldest first, only as many as needed, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list.
+    func test_task_todos_float_beside_the_conversation() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-todos")
+        let executable = URL(fileURLWithPath: environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] ?? "")
+        try launchApp(defaultParent: fixture.parent.path)
+        let title = "Todo checkpoints"
+        let taskID = try createTask(title)
+        _ = try cli(["conversation", "provider", taskID, "set", "claude", "--keep-default"], extraEnvironment: environment)
+        try openTask(named: title)
+        try waitForConversationLoad()
+        try assert(try query("conversation-todos") == nil, "A task with no todos shows no todo list.")
+
+        func send(_ text: String) throws {
+            try sendFromComposer(text)
+            try waitUntil(timeout: .seconds(60), "The Claude turn \"\(text)\" should run and finish.") {
+                guard self.fixtureHistoryTurns(executable).contains(where: { ($0["userText"] as? String ?? "").hasSuffix(text) }) else { return false }
+                return try self.noTurnIsRunning()
+            }
+        }
+        func rowStatus(_ number: Int) -> String? { ((try? query("conversation-todo-\(number)")) ?? nil)?.value }
+        func cardValue() -> String? { ((try? query("conversation-todos")) ?? nil)?.value }
+
+        // The agent adds three todos, completes the first and crosses out the second.
+        try send("Keep todo checkpoints for this work.")
+        try waitUntil(timeout: .seconds(15), "The agent's todos float beside the conversation.") { cardValue() == "2/3" }
+        try assert([rowStatus(1), rowStatus(2), rowStatus(3)] == ["completed", "cancelled", "pending"], "Each row is valued by its status.")
+        try assert(try waitFor("conversation-todo-2").name == "Cancelled: Rewrite the parser", "A row reads as its status and title.")
+        let transcript = try waitFor("conversation-scroll-view")
+        let card = try waitFor("conversation-todos")
+        try assert(card.left - transcript.left < 40, "The list sits at the transcript's leading edge.")
+        try assert(abs((card.top + card.bottom) / 2 - (transcript.top + transcript.bottom) / 2) < 40, "The list is centered on the transcript's height.")
+        let firstReply = try waitFor("assistant-message-*")
+        let firstPrompt = try waitFor("user-message-*")
+        try assert(firstReply.left >= card.right && firstPrompt.left >= card.right, "The messages start right of the list, not under it.")
+        let firstRow = try waitFor("conversation-todo-1")
+        try assert(abs(firstRow.top - card.top) <= 2, "The first todo starts the list: no title or panel above it.")
+        try assert(abs(firstRow.left - card.left) <= 2, "The todos start at the list's edge: no panel around them.")
+        try attach("The agent's todos float beside the conversation")
+        try attach("Todos: one completed, one crossed out, one pending", elementID: "conversation-todos")
+
+        // The list stays put while the transcript scrolls under it.
+        for turn in 1...5 { try send("long history turn \(turn)") }
+        let lastReply = try unwrap(try queryAll("assistant-message-*").last, "The long turn's replies show.")
+        let lastReplyID = try unwrap(lastReply.id, "The last reply's identifier")
+        Thread.sleep(forTimeInterval: 0.5)
+        let cardBounds = try waitFor("conversation-todos").bounds
+        try scroll(over: try waitFor("conversation-scroll-view"), clicks: -8)
+        try waitUntil(timeout: .seconds(5), "The transcript scrolls.") {
+            guard let moved = try self.query(lastReplyID) else { return true }
+            return moved.top > lastReply.top + 100
+        }
+        try assert(try waitFor("conversation-todos").bounds == cardBounds, "The todo list doesn't move with the transcript.")
+        try attach("The todo list stays in place over a scrolled transcript")
+
+        // It follows todo changes the CLI makes while the task is open.
+        _ = try cli(["task", "todo", "add", taskID, "--title", "Ship it"])
+        _ = try cli(["task", "todo", "reopen", taskID, "2"])
+        try waitUntil(timeout: .seconds(10), "The list follows todos changed while the task is open.") {
+            cardValue() == "1/4" && rowStatus(4) == "pending" && rowStatus(2) == "pending"
+        }
+        _ = try cli(["task", "todo", "cancel", taskID, "2"])
+        try waitUntil(timeout: .seconds(10), "The list follows a cancelled todo.") { cardValue() == "2/4" && rowStatus(2) == "cancelled" }
+
+        try assert(try query("conversation-todos-toggle") == nil, "The list has no header to fold it.")
+
+        // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
+        func more() -> String? { ((try? query("conversation-todos-more")) ?? nil)?.value }
+        func shows(_ numbers: ClosedRange<Int>) -> Bool { (1...16).allSatisfy { (rowStatus($0) != nil) == numbers.contains($0) } }
+        _ = try cli(["task", "todo", "add", taskID] + (5...16).flatMap { ["--title", "Step \($0)"] })
+        try waitUntil(timeout: .seconds(10), "Done todos 1 and 2 make room, todos 3 to 14 show and 2 more wait below.") {
+            cardValue() == "2/16" && shows(3...14) && more() == "2"
+        }
+        let lastRow = try waitFor("conversation-todo-14")
+        try assert(try waitFor("conversation-todos-more").top >= lastRow.bottom, "The count sits below the last todo shown.")
+        try assert(lastRow.top - (try waitFor("conversation-todo-13")).bottom >= 14, "The todos have room between them.")
+        try attach("Twelve todos float beside the conversation with two more below")
+        try attach("Twelve todos show and two more wait below", elementID: "conversation-todos")
+
+        // Finishing the top todos reveals the bottom ones.
+        _ = try cli(["task", "todo", "complete", taskID, "3"])
+        try waitUntil(timeout: .seconds(10), "Completing todo 3 reveals todo 15.") { cardValue() == "3/16" && shows(4...15) && more() == "1" }
+        try attach("Completing the top todo reveals the next one below", elementID: "conversation-todos")
+        _ = try cli(["task", "todo", "complete", taskID, "4"])
+        try waitUntil(timeout: .seconds(10), "Completing todo 4 reveals the last todo.") { cardValue() == "4/16" && shows(5...16) && more() == nil }
+        try attach("Every remaining todo shows once the top ones are done", elementID: "conversation-todos")
+
+        // The todos are still there after a relaunch.
+        try relaunchApp()
+        try openTask(named: title)
+        try waitUntil(timeout: .seconds(15), "The todos persist across a relaunch.") { cardValue() == "4/16" && shows(5...16) }
+        try assert(rowStatus(5) == "pending", "The rows keep their statuses.")
+        try attach("The todos after a relaunch")
+    }
+
     static let cases37: [String: LinuxUICase] = [
         "test_prompt_suggestion_claude_native": { try $0.test_prompt_suggestion_claude_native() },
         "test_prompt_suggestion_codex_inline": { try $0.test_prompt_suggestion_codex_inline() },
@@ -440,5 +534,6 @@ extension LinuxUIFixture {
         "test_codex_usage_limit_auto_continues": { try $0.test_codex_usage_limit_auto_continues() },
         "test_opencode_usage_limit_auto_continues": { try $0.test_opencode_usage_limit_auto_continues() },
         "test_usage_limit_continue_skips_unblocked_task": { try $0.test_usage_limit_continue_skips_unblocked_task() },
+        "test_task_todos_float_beside_the_conversation": { try $0.test_task_todos_float_beside_the_conversation() },
     ]
 }

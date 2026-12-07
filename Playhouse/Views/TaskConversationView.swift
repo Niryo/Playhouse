@@ -285,6 +285,8 @@ package struct TaskConversationView: PHView {
     @PHEnvironment(PluginRegistry.self) package var pluginRegistry
     /// How far the chat sidebar has widened for the open page labels.
     @PHEnvironment(\.chatPageAnchorsPush) package var chatPageAnchorsPush
+    /// How far right the transcript's rows must start to clear the floating todo list; 0 without one.
+    @PHState package var todosClearance: CGFloat = 0
     /// A modal, sidebar or page plugin opened from this conversation's placements.
     @PHState package var openConversationPlugin: PluginRecord?
     @PHState package var isStartingPluginTask = false

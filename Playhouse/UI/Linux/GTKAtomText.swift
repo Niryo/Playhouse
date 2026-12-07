@@ -15,7 +15,7 @@ package struct PHGtkAtomText: PHView {
     }
 
     package var body: some PHView {
-        Text(text)
+        Text(props.strikethrough == true ? Self.struckThrough(text) : text)
             .phAccessibility(common)
             .font(font)
             .foregroundColor(GTKAtomAppearance.color(props.color))
@@ -26,6 +26,12 @@ package struct PHGtkAtomText: PHView {
             .lineLimit(props.lineLimit)
             .textSelectionEnabled(props.selectable == true)
             .fixedSize(horizontal: false, vertical: props.wrap == true)
+    }
+
+    /// SwiftCrossUI's text has no strikethrough, so a long stroke overlay (U+0336) follows each
+    /// character, which GTK draws through the glyph.
+    private static func struckThrough(_ text: String) -> String {
+        text.map { $0.isNewline ? String($0) : "\($0)\u{0336}" }.joined()
     }
 
     private var alignment: HorizontalAlignment {

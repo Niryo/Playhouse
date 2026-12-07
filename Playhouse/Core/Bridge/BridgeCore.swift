@@ -543,6 +543,9 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     /// The IDs of the board labels the task is tagged with, in the order they were added
     /// (`label list` names them); absent from records older than labels.
     package var labelIDs: [UUID]? = nil
+    /// The checkpoints the task's agent keeps through `task todo`, in the order they were added;
+    /// absent from records older than todos.
+    package var todos: [TaskTodo]? = nil
     /// The IDs of the tasks this one waits for, in the order they were added (`task dependency
     /// list` names them with their statuses); absent from records older than dependencies.
     package var dependencyIDs: [UUID]? = nil
@@ -558,6 +561,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         limitContinueAt = boardTask?.limitContinueAt
         epicID = boardTask?.epicID
         labelIDs = boardTask?.labelIDs ?? []
+        todos = boardTask?.todos ?? []
         dependencyIDs = boardTask?.dependencyIDs ?? []
         dependenciesMetAt = boardTask?.dependenciesMetAt
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement

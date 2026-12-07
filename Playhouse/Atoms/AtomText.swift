@@ -19,6 +19,7 @@ package struct AtomText: PHView {
             .multilineTextAlignment(alignment)
             .atomFont(AtomFont.font(size: props.size, weight: props.weight, design: props.design, monospacedDigits: props.monospacedDigits == true, textStyle: props.textStyle))
             .tracking(CGFloat(props.tracking ?? 0))
+            .strikethrough(props.strikethrough == true)
             .atomForeground(props.color)
             .lineLimit(props.lineLimit)
             .truncationMode(truncationMode)
