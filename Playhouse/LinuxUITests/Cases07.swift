@@ -456,15 +456,24 @@ extension LinuxUIFixture {
         try assert(try query("conversation-repository-badge-primary") != nil, "Adding keeps the other selected repositories.")
         try assert(Set(try attachedPaths()) == Set([fixture.primary.path, fixture.secondary.path]), "primary and secondary should both be attached")
         try attach("row-click-added-secondary")
-        // Adding an attached repository again gives it another worktree, with a chip per worktree.
+        // Adding an attached repository again gives it another worktree, which shares the repository's one chip.
         let again = (try runCLI(["task", "repository", "add", taskID, "--repo", fixture.secondary.path])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]] ?? []
         try assert(again.compactMap { $0["repositoryPath"] as? String }.filter { $0 == fixture.secondary.path }.count == 2, "secondary should have two worktrees")
         let secondaryBranches = again.filter { $0["repositoryPath"] as? String == fixture.secondary.path }.compactMap { $0["branch"] as? String }
         try assert(Set(secondaryBranches).count == 2, "Each worktree of a repository has its own branch.")
+        // The secondary chip's settings gain a branch menu once the header holds both worktrees.
+        try click(waitForStableFrame("conversation-repository-badge-secondary"))
+        _ = try waitFor("conversation-repository-worktree-menu", timeout: .seconds(10))
+        try keys("Escape")
+        try waitForAbsence("conversation-repository-worktree-menu", timeout: .seconds(5))
+        let secondaryChips = try queryAll("conversation-repository-badge-secondary")
+        try assert(secondaryChips.count == 1, "Both secondary worktrees share one chip: \(secondaryChips.count)")
+        try assert(secondaryChips[0].name == "secondary", "The chip names no branch: \(secondaryChips[0].name)")
         for branch in secondaryBranches {
-            _ = try waitFor("conversation-repository-badge-secondary-\(branch)", timeout: .seconds(10))
+            try assert(try query("conversation-repository-badge-secondary-\(branch)") == nil, "No chip per worktree.")
         }
-        try assert(try query("conversation-repository-badge-secondary") == nil, "Each secondary worktree gets its own chip.")
+        try attach("two-secondary-worktrees-share-one-chip")
+        try attach("the-secondary-chip-for-both-worktrees", elementID: "conversation-repository-chip-secondary")
         // From the keyboard: Down shows the row's buttons without the pointer, Right and Left step
         // through Replace and Add, and Return on Replace removes every selected repository.
         try search("alternate")
@@ -492,14 +501,13 @@ extension LinuxUIFixture {
         try attach("keyboard-highlights-replace", elementID: "conversation-repository-picker")
         try keys("Return")
         _ = try waitFor("conversation-repository-badge-alternate", timeout: .seconds(10))
-        // Replace removes the worktrees one by one; the last secondary one is briefly the plain chip.
+        // Replace removes the worktrees one by one.
         try waitUntil(timeout: .seconds(15), "Replace should leave only alternate attached") {
             try attachedPaths().map { URL(fileURLWithPath: $0).lastPathComponent } == ["alternate"]
         }
         try waitUntil(timeout: .seconds(10), "Replace should remove the previous repository badges.") {
             try query("conversation-repository-badge-primary") == nil
                 && query("conversation-repository-badge-secondary") == nil
-                && secondaryBranches.allSatisfy { (try? query("conversation-repository-badge-secondary-\($0)")) == nil }
         }
         try attach("replace-left-only-alternate")
         // Clicking a hovered row's Replace removes every selected repository too.

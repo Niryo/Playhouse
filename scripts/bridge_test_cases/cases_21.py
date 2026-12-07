@@ -796,20 +796,20 @@ class BridgeTestCases21:
         self.plugin_node(reopened["tree"], "skill-row-release-notes")
         self.assertEqual(self.plugin_text(self.plugin_node(reopened["tree"], "js-last-action")), "Last: open", "The Skills button opened it again.")
         self.assert_failure(self.call_cli("plugin", "render", "--page", "SkillsPage", "--event", "skills-search:onPress", expected_status=2)[0], "invalid_argument")
-    # case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository (the branch icon and its name, then right of the name a link per pull request of the worktree: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. A chip for one of several worktrees of a repository (Playhouse on second-line) shows its branch in 11-point secondary text after the name, at the same size in both, and its actions name that worktree: clicking it runs Last: edit Playhouse-second-line and its remove badge removes just it (Last: remove Playhouse-second-line). A chip raises no onChange, so sending it one is refused as invalid_argument.
+    # case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository however many worktrees it has (the branch icon and its name, never a branch, then right of the name a link per pull request of all its worktrees: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the first two chips (the sample's maxVisible) then a +2 capsule button labelled 2 more repositories whose popover lists the other chips (mre and packer), the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, Popover, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. The chip of a repository with two worktrees (Playhouse) shows only its name, at the same size in both, and its actions name the repository: clicking it runs Last: edit Playhouse, and its remove badge, whose help says it removes Playhouse and its 2 worktrees, removes the chip (Last: remove Playhouse). The +2 button opens its list (Last: open more), and pressing it again or Escape closes it (Last: close more); a listed chip acts like the others, clicking it runs Last: edit mre and closes the list, and removing a chip in the row brings the next one out of the list. A chip raises no onChange, so sending it one is refused as invalid_argument.
     def test_plugin_repository_chips_renders_from_atoms_like_native(self):
         rendered = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips")[0])
         self.assertEqual(rendered["errors"], [])
         tree = rendered["tree"]
         # The same identifiers the task header's native chips and picker give their atoms.
-        for test_id in ["conversation-repository-badge-backend", "remove-conversation-repository-backend", "conversation-repository-badge-Playhouse-second-line",
-                        "remove-conversation-repository-Playhouse-second-line", "add-conversation-repository-button", "conversation-repository-picker",
+        for test_id in ["conversation-repository-badge-backend", "remove-conversation-repository-backend", "conversation-repository-badge-Playhouse",
+                        "remove-conversation-repository-Playhouse", "conversation-repository-overflow-button", "add-conversation-repository-button", "conversation-repository-picker",
                         "conversation-repository-suggestion-parent", "choose-repository-suggestion-parent-button", "conversation-repository-search",
                         "conversation-repository-recent-header", "conversation-repository-list", "conversation-repository-recent-mre",
                         "conversation-repository-recent-mobile-app", "conversation-repository-recent-dotfiles"]:
             self.plugin_node(tree, test_id)
         types = {node["type"] for node in self.plugin_nodes(tree)} - {"#root", "#text"}
-        self.assertEqual(types, {"Overlay", "Panel", "Stack", "Text", "Icon", "Button", "Link", "Spacer", "TextField", "Scroll"}, "The chips and the picker are atoms only.")
+        self.assertEqual(types, {"Overlay", "Panel", "Stack", "Text", "Icon", "Button", "Link", "Spacer", "Popover", "TextField", "Scroll"}, "The chips and the picker are atoms only.")
 
         # A chip: a capsule holding the settings button (the branch icon and the name), then a link per
         # pull request right of the name, its remove badge over its top trailing corner.
@@ -834,8 +834,26 @@ class BridgeTestCases21:
         merge, number = pull_request["children"][0]["children"]
         self.assertEqual((merge["props"]["name"], merge["props"]["color"]), ("arrow.triangle.merge", "green"), "An open pull request's merge icon is green.")
         self.assertEqual((self.plugin_text(number), number["props"]["size"], number["props"]["design"]), ("#425", 13, "monospaced"))
-        worktree_capsule = self.plugin_node(tree, "conversation-repository-chip-Playhouse-second-line")
-        self.assertEqual(len(worktree_capsule["children"][0]["children"]), 1, "A worktree without a pull request links none.")
+        # One chip per repository: Playhouse's two worktrees share it; neither has a pull request.
+        worktree_capsule = self.plugin_node(tree, "conversation-repository-chip-Playhouse")
+        self.assertEqual([child["props"].get("testID") for child in worktree_capsule["children"][0]["children"]],
+                         ["conversation-repository-badge-Playhouse"], "A repository without a pull request links none.")
+        # Past maxVisible (two in the sample) the rest wait behind +2, in its popover's list.
+        def row_chips(rendered_tree):
+            listed = {id(node) for node in self.plugin_nodes(self.plugin_node(rendered_tree, "conversation-repository-overflow-list"))}
+            return [node["props"]["testID"] for node in self.plugin_nodes(rendered_tree)
+                    if id(node) not in listed and str(node.get("props", {}).get("testID", "")).startswith("conversation-repository-badge-")]
+        self.assertEqual(row_chips(tree), ["conversation-repository-badge-backend", "conversation-repository-badge-Playhouse"])
+        overflow = self.plugin_node(tree, "conversation-repository-overflow-button")
+        self.assertEqual((overflow["props"]["label"], overflow["props"]["value"], overflow["props"]["help"]),
+                         ("2 more repositories", "mre, packer", "Show the other repositories: mre, packer"))
+        overflow_capsule = overflow["children"][0]
+        self.assertEqual((overflow_capsule["props"]["capsule"], overflow_capsule["props"]["height"], overflow_capsule["props"]["padding"], self.plugin_text(overflow_capsule["children"][0])),
+                         (True, 28, 0, "+2"), "A 28-point capsule with no inset of its own, as tall as a chip.")
+        self.assertEqual(overflow_capsule["children"][0]["props"]["paddingX"], 10, "The count carries the capsule's horizontal inset.")
+        popover = next(node for node in self.plugin_nodes(tree) if node["type"] == "Popover" and overflow in node["children"])
+        self.assertEqual((popover["props"]["isPresented"], popover["props"]["arrowEdge"], popover["props"]["testID"]),
+                         (False, "bottom", "conversation-repository-overflow-popover"))
         remove = self.plugin_node(tree, "remove-conversation-repository-backend")
         self.assertEqual((remove["props"]["label"], remove["props"]["help"]), ("Remove backend", "Remove backend from this task"))
         badge = remove["children"][0]
@@ -919,21 +937,39 @@ class BridgeTestCases21:
         removed = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "remove-conversation-repository-backend:onPress")[0])
         test_ids = {node.get("props", {}).get("testID") for node in self.plugin_nodes(removed["tree"])}
         self.assertNotIn("conversation-repository-badge-backend", test_ids, "The remove badge removed its chip.")
-        self.assertIn("conversation-repository-badge-Playhouse-second-line", test_ids)
+        self.assertIn("conversation-repository-badge-Playhouse", test_ids)
         self.assertEqual(self.plugin_text(self.plugin_node(removed["tree"], "js-last-action")), "Last: remove backend")
-        # One of several worktrees of a repository: its branch after the name, its actions naming that worktree.
-        worktree_chip = self.plugin_node(tree, "conversation-repository-badge-Playhouse-second-line")
+        self.assertEqual(row_chips(removed["tree"]), ["conversation-repository-badge-Playhouse", "conversation-repository-badge-mre"],
+                         "Removing a chip in the row brings the next one out of the list.")
+        self.assertEqual(self.plugin_node(removed["tree"], "conversation-repository-overflow-button")["props"]["label"], "1 more repository")
+        # A repository with two worktrees: only its name, its actions naming the repository.
+        worktree_chip = self.plugin_node(tree, "conversation-repository-badge-Playhouse")
         texts = [node for node in self.plugin_nodes(worktree_chip) if node["type"] == "Text"]
-        self.assertEqual([(self.plugin_text(node), node["props"]["size"], node["props"].get("color")) for node in texts],
-                         [("Playhouse", 13, "primary"), ("second-line", 11, "secondary")])
-        self.assertEqual(texts[1]["props"]["truncation"], "middle")
-        edited_worktree = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "conversation-repository-badge-Playhouse-second-line:onPress")[0])
-        self.assertEqual(self.plugin_text(self.plugin_node(edited_worktree["tree"], "js-last-action")), "Last: edit Playhouse-second-line")
-        removed_worktree = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "remove-conversation-repository-Playhouse-second-line:onPress")[0])
+        self.assertEqual([(self.plugin_text(node), node["props"]["size"], node["props"].get("color")) for node in texts], [("Playhouse", 13, "primary")])
+        self.assertEqual(self.plugin_node(tree, "remove-conversation-repository-Playhouse")["props"]["help"], "Remove Playhouse and its 2 worktrees from this task")
+        edited_worktree = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "conversation-repository-badge-Playhouse:onPress")[0])
+        self.assertEqual(self.plugin_text(self.plugin_node(edited_worktree["tree"], "js-last-action")), "Last: edit Playhouse")
+        removed_worktree = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "remove-conversation-repository-Playhouse:onPress")[0])
         test_ids = {node.get("props", {}).get("testID") for node in self.plugin_nodes(removed_worktree["tree"])}
-        self.assertNotIn("conversation-repository-badge-Playhouse-second-line", test_ids, "The remove badge removed that worktree's chip.")
+        self.assertNotIn("conversation-repository-badge-Playhouse", test_ids, "The remove badge removed the repository's chip.")
         self.assertIn("conversation-repository-badge-backend", test_ids)
-        self.assertEqual(self.plugin_text(self.plugin_node(removed_worktree["tree"], "js-last-action")), "Last: remove Playhouse-second-line")
+        self.assertEqual(self.plugin_text(self.plugin_node(removed_worktree["tree"], "js-last-action")), "Last: remove Playhouse")
+        # The +2 button opens and closes its list; a listed chip acts like the others and closes it.
+        opened = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "conversation-repository-overflow-button:onPress")[0])
+        self.assertEqual(self.plugin_text(self.plugin_node(opened["tree"], "js-last-action")), "Last: open more")
+        self.assertTrue(self.plugin_node(opened["tree"], "conversation-repository-overflow-popover")["props"]["isPresented"])
+        listed = self.plugin_node(opened["tree"], "conversation-repository-overflow-list")
+        self.assertEqual([node["props"]["testID"] for node in self.plugin_nodes(listed) if str(node.get("props", {}).get("testID", "")).startswith("conversation-repository-badge-")],
+                         ["conversation-repository-badge-mre", "conversation-repository-badge-packer"])
+        self.plugin_node(listed, "remove-conversation-repository-mre")
+        closed = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "conversation-repository-overflow-button:onPress",
+                                                   "--event", "conversation-repository-overflow-button:onPress")[0])
+        self.assertEqual(self.plugin_text(self.plugin_node(closed["tree"], "js-last-action")), "Last: close more")
+        self.assertFalse(self.plugin_node(closed["tree"], "conversation-repository-overflow-popover")["props"]["isPresented"])
+        listed_edit = self.assert_success(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "conversation-repository-overflow-button:onPress",
+                                                        "--event", "conversation-repository-badge-mre:onPress")[0])
+        self.assertEqual(self.plugin_text(self.plugin_node(listed_edit["tree"], "js-last-action")), "Last: edit mre")
+        self.assertFalse(self.plugin_node(listed_edit["tree"], "conversation-repository-overflow-popover")["props"]["isPresented"], "Opening a listed chip's settings closes the list.")
         self.assert_failure(self.call_cli("plugin", "render", "--page", "RepositoryChips", "--event", "conversation-repository-badge-backend:onChange", expected_status=2)[0],
                             "invalid_argument")
     # case-contract: test_plugin_composer_renders_from_atoms_like_native | The Plugin Catalog's Composer page shows the conversation composer's box composed in JavaScript from atoms above the native SwiftUI box the conversation uses, built from the same atoms and sample data, each as wide as the page's 764-point column and with the composer's identifiers (the native side prefixed native-), and the JavaScript tree uses only atoms (Panel, Stack, Editor, Button, Icon, Menu, Spacer, Popover, Text, Divider, StepSlider). Both show the editor with its message placeholder, the attach button (a Button labelled Attach files with the paperclip icon), the Skills button (the plain Button atom with the sparkles icon, labelled Skills), the Plan button (labelled Plan mode, the lightbulb.max icon), the Optimized context button right after it (labelled Optimized context, the gauge with a curved arrow icon) and the Goal button (labelled Goal, the GoalIcon asset), all Off with no highlight, the Claude provider menu, the Sonnet 5.5 model button with its Medium effort, the schedule button and a send button that is disabled while the draft is empty, each at the same size in both. Typing in the JavaScript editor runs onChange (Last: edit) and enables Send, Send runs its handler (Last: send followed by the draft) and clears the editor, and the native editor keeps its own text. The attach button runs onPress (Last: attach). The Optimized context button runs onPress (Last: optimized context on), reads On with an orange highlight and icon while Plan and Goal stay off, and pressing it again turns it off (Last: optimized context off). The Plan button runs onPress (Last: plan on), reads On with an orange highlight and icon and shows the Start Implementing button, and pressing it again turns Plan off (Last: plan off) and hides Start Implementing; the Goal button (Last: goal on) reads On with an orange highlight and shows the goal placeholder, and turning Plan on turns Goal off and turning Goal on turns Plan off, so the two are never on together; choosing Codex in the provider menu runs onMenu (Last: provider codex) and shows its title. The model button runs onPress and opens its popover (Last: model picker open) listing the models with the current one checked and the effort slider; choosing a model runs onPress (Last: model claude-opus-5-5), checks it instead and changes the button's model name, moving the effort slider to its last step runs onChange with that effort's value (Last: effort xhigh) and changes the button's effort to Extra High, and Escape runs onDismiss (Last: model picker closed). The schedule button opens its popover (Last: schedule open), whose content stays native. The conversation's own composer is this box: with Debug ▸ Highlight Native Atoms on, a task's composer shows its editor as an Editor atom, its model button in a Popover atom and its provider menu as a Menu atom, with its attach, Skills, Plan, provider, model and send identifiers, and turning the highlight on or off keeps the task open. A Popover shows the children after its first (its anchor) in the popover, so one with only an anchor is valid.

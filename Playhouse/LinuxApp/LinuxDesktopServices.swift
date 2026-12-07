@@ -66,8 +66,21 @@ final class LinuxDesktopServices: PlatformServices {
     func pushCursor(_ cursor: PlatformCursor) {}
     func popCursor() {}
     var keyWindowFrame: CGRect? { nil }
-    var activeScreenVisibleFrame: CGRect? { nil }
+    /// The active window's monitor, which caps how wide the standalone chat may grow.
+    var activeScreenVisibleFrame: CGRect? {
+        var x: Int32 = 0, y: Int32 = 0, width: Int32 = 0, height: Int32 = 0
+        guard playhouse_active_monitor_geometry(&x, &y, &width, &height) != 0 else { return nil }
+        return CGRect(x: Int(x), y: Int(y), width: Int(width), height: Int(height))
+    }
     var mainScreenVisibleFrame: CGRect? { nil }
+
+    /// SwiftCrossUI raises a GTK window's minimum size only at its next window-level update,
+    /// which a view inside it growing its minimum doesn't start, so the window is widened here.
+    /// A workaround for the fork's `WindowReference`, which skips same-size invalidations to keep
+    /// chat turns fast; once it re-reads the minimum when the content outgrows the window, this can go.
+    func growActiveWindow(toMinimumWidth width: CGFloat) {
+        playhouse_grow_active_window(Int32(width.rounded(.up)))
+    }
     var isPrimaryMouseButtonDown: Bool { playhouse_primary_button_down() != 0 }
 
     func showErrorAlert(_ error: Error) {

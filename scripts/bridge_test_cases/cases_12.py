@@ -438,10 +438,11 @@ class BridgeTestCases12:
             return pages
 
         pages = read_pages(full)
-        # The status nudges Playhouse sent are messages too: 95 ordinary ones plus 4 nudge prompts and replies.
-        self.assertEqual(len(full["messages"]), 99)
-        self.assertEqual([len(page["messages"]) for page in pages], [19, 40, 40])
-        self.assertEqual([page["earlierMessageCount"] for page in pages], [0, 19, 59])
+        # The status nudge Playhouse sent is a message too: 95 ordinary ones plus the nudge after
+        # "Say hello.", the one turn that reports no outcome (the long turns report theirs).
+        self.assertEqual(len(full["messages"]), 96)
+        self.assertEqual([len(page["messages"]) for page in pages], [16, 40, 40])
+        self.assertEqual([page["earlierMessageCount"] for page in pages], [0, 16, 56])
 
         for limit in ("0", "-3", "many"):
             rejected, _ = self.call_cli("conversation", "history", task_id, "--limit", limit, expected_status=2)

@@ -329,15 +329,23 @@ package struct KanbanBoardView: PHView {
         .id(selectedTask.id)
     }
 
+    private var boardMinimumWidth: CGFloat {
+        ChatSidebarLayout.minimumBoardWidth + (isChatOverlayVisible ? ChatSidebarLayout.chatLeadingEdge + chatSidebarWidth : 0)
+    }
+
     /// The first part of `mainContent`'s modifier chain, split off so the type checker handles each part in time.
     private var boardBase: some PHView {
         // The open chat adds its width and the main sidebar's to the board's minimum, so the
         // content-sized window grows to keep the pushed columns visible beside them.
         AtomStack(
             props: StackProps(fill: "window"),
-            common: AtomCommon(minWidth: Double(ChatSidebarLayout.minimumBoardWidth + (isChatOverlayVisible ? ChatSidebarLayout.chatLeadingEdge + chatSidebarWidth : 0)), minHeight: 640)
+            common: AtomCommon(minWidth: Double(boardMinimumWidth), minHeight: 640)
         ) {
             boardPage
+        }
+        // SwiftUI grows its window to the new minimum itself; GTK reads it only at its next window update.
+        .task(id: boardMinimumWidth) {
+            Platform.services.growActiveWindow(toMinimumWidth: boardMinimumWidth)
         }
         .task(id: hasActiveSchedules) {
             SchedulerAgent.sync(hasActiveSchedules: hasActiveSchedules)

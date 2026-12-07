@@ -98,6 +98,8 @@ package final class PlayhouseBridgeRuntime {
             let settings = WorkspaceSettingsManager(defaults: preferences)
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)
             workspaces.startDeferredRepositoryRemovalReconcile()
+            // Worktree folders an earlier process renamed aside but didn't finish deleting.
+            PlayhouseWorktreeDisposal.sweepOnce(root: worktreeRoot)
             try taskManager.importLegacyPullRequestModes(into: settings)
             try taskManager.pinPullRequestModeOfExistingTasks(into: settings)
 
@@ -410,6 +412,9 @@ package final class PlayhouseBridgeRuntime {
                         allowUnmergedPullRequests: request.arguments["allowUnmergedPullRequests"]?.bool ?? false,
                         allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false
                     ))
+                    // A task finished: start the tasks that were waiting only for it and others already Done.
+                    let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                    _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies()
                 }
             case "task.pr.autopilot", "task.pr.create", "task.pr.link", "task.pr.unlink",
                  "task.pr.conflicts", "task.pr.status", "task.pr.resolve", "task.pr.sync":
@@ -517,6 +522,8 @@ package final class PlayhouseBridgeRuntime {
                     let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
                     try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
                     result = .object(["deleted": .boolean(true)])
+                    // The deleted task may have been the last unfinished dependency of others.
+                    _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies()
                 }
             case "epic.list", "epic.get", "epic.create", "epic.rename", "epic.add", "epic.remove",
                  "epic.expand", "epic.collapse", "epic.done", "epic.reopen", "epic.delete":
@@ -524,6 +531,10 @@ package final class PlayhouseBridgeRuntime {
                     let clients = conversationClients()
                     let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
                     try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
+                }
+            case "task.dependency.list", "task.dependency.add", "task.dependency.remove", "task.dependency.start-ready":
+                result = try await dependencyOperation(request, taskManager: taskManager) {
+                    TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
                 }
             case "label.list", "label.get", "label.create", "label.rename", "label.add", "label.remove", "label.delete":
                 result = try await labelOperation(request, taskManager: taskManager)
@@ -561,10 +572,12 @@ package final class PlayhouseBridgeRuntime {
             case "conversation.history":
                 let taskID = try request.requiredUUID("taskID")
                 let clients = conversationClients()
+                #if DEBUG
                 // Tests slow the read down to see what a window shows until it answers.
                 if let delay = PlayhouseProcessEnvironment.current["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS"].flatMap(TimeInterval.init), delay > 0 {
                     try? await Task.sleep(for: .seconds(delay))
                 }
+                #endif
                 let reconciled = try await taskManager.reconcileLifecycleStatusOnOpen(taskID, clients: clients)
                 let conversations = ConversationManager(
                     tasks: taskManager, clients: clients, settingsManager: settings, defersHistoryImages: request.defersHistoryImages

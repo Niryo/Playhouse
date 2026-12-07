@@ -543,7 +543,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(pluginText(native("native-last-action")), "Last: done selecting", "The native page keeps its own state.")
         attachScreenshot(named: "Skills page: the Skills button reopened the JavaScript page")
     }
-    // case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository (the branch icon and its name, then right of the name a link per pull request of the worktree: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. A chip for one of several worktrees of a repository (Playhouse on second-line) shows its branch in 11-point secondary text after the name, at the same size in both, and its actions name that worktree: clicking it runs Last: edit Playhouse-second-line and its remove badge removes just it (Last: remove Playhouse-second-line). A chip raises no onChange, so sending it one is refused as invalid_argument.
+    // case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository however many worktrees it has (the branch icon and its name, never a branch, then right of the name a link per pull request of all its worktrees: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the first two chips (the sample's maxVisible) then a +2 capsule button labelled 2 more repositories whose popover lists the other chips (mre and packer), the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, Popover, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. The chip of a repository with two worktrees (Playhouse) shows only its name, at the same size in both, and its actions name the repository: clicking it runs Last: edit Playhouse, and its remove badge, whose help says it removes Playhouse and its 2 worktrees, removes the chip (Last: remove Playhouse). The +2 button opens its list (Last: open more), and pressing it again or Escape closes it (Last: close more); a listed chip acts like the others, clicking it runs Last: edit mre and closes the list, and removing a chip in the row brings the next one out of the list. A chip raises no onChange, so sending it one is refused as invalid_argument.
     func test_plugin_repository_chips_renders_from_atoms_like_native() throws {
         launchApp(defaultParent: fixture.parent.path)
         clickPluginsMenuItem("Plugin Catalog")
@@ -577,8 +577,9 @@ extension PlayhouseUITests {
         let lastAction = js("js-last-action")
         let nativeLastAction = native("native-last-action")
 
-        for identifier in ["conversation-repository-badge-backend", "remove-conversation-repository-backend", "conversation-repository-badge-Playhouse-second-line",
-                           "remove-conversation-repository-Playhouse-second-line", "add-conversation-repository-button",
+        for identifier in ["conversation-repository-badge-backend", "remove-conversation-repository-backend", "conversation-repository-badge-Playhouse",
+                           "remove-conversation-repository-Playhouse", "conversation-repository-chip-Playhouse",
+                           "conversation-repository-overflow-button", "add-conversation-repository-button",
                            "conversation-repository-suggestion-parent", "choose-repository-suggestion-parent-button", "conversation-repository-search",
                            "conversation-repository-recent-header", "conversation-repository-list", "conversation-repository-recent-mre",
                            "conversation-repository-recent-mobile-app", "conversation-repository-recent-Website",
@@ -614,6 +615,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(add.js.frame.width, 28, accuracy: 1, "The + button is a 28-point circle.")
         XCTAssertEqual(add.js.frame.height, 28, accuracy: 1)
         XCTAssertEqual(add.js.label, "Add repository")
+        XCTAssertLessThanOrEqual(add.js.frame.maxX, jsSide.frame.maxX + 1, "The chips, +2 and + fit the column untruncated: \(add.js.frame) in \(jsSide.frame)")
         XCTAssertEqual(add.native.label, "Add repository")
         XCTAssertEqual(pluginText(js("conversation-repository-suggestion-parent")), "Suggestions from /Users/demo/git")
         XCTAssertEqual(js("conversation-repository-search").placeholderValue, "backend, Playhouse ↵", "The search shows the saved repositories.")
@@ -629,10 +631,15 @@ extension PlayhouseUITests {
                              (native("native-conversation-repository-list"), native("native-conversation-repository-recent-dotfiles"))] {
             XCTAssertTrue(last.waitToExist(timeout: 5))
             XCTAssertGreaterThan(last.frame.maxY, list.frame.maxY + 1, "The last row starts below the list's bottom edge.")
+            let restingMaxY = last.frame.maxY
             list.scroll(byDeltaX: 0, deltaY: -200)
+            XCTAssertTrue(waitUntil({ last.frame.maxY < restingMaxY - 1 }, timeout: 5), "The wheel scroll over the list moves it.")
             XCTAssertTrue(waitUntil({ last.frame.maxY <= list.frame.maxY + 1 && last.isHittable }, timeout: 5), "Scrolling the list reaches its last row.")
             XCTAssertEqual(list.frame.height, 180, accuracy: 1, "Scrolling leaves the list 180 points tall.")
             list.scroll(byDeltaX: 0, deltaY: 200)
+            // The next list's wheel scroll starts only once this one has come to rest at the top.
+            XCTAssertTrue(waitUntil({ last.frame.maxY > list.frame.maxY + 1 }, timeout: 5), "Scrolling back up hides the last row again.")
+            XCTAssertTrue(waitForStableFrame(last), "The list comes to rest after scrolling back up.")
         }
         attachScreenshot(named: "Repository chips: the picker lists scrolled back to the top")
 
@@ -678,6 +685,29 @@ extension PlayhouseUITests {
         js("choose-repository-suggestion-parent-button").click()
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: choose folder" }, timeout: 5), "Change… ran its handler.")
 
+        // The +2 button lists the other chips in a popover; a listed chip acts like the others.
+        let jsOverflow = js("conversation-repository-overflow-button")
+        XCTAssertEqual(jsOverflow.label, "2 more repositories")
+        XCTAssertEqual(jsOverflow.frame.height, 28, accuracy: 1, "The +2 capsule is as tall as a chip: \(jsOverflow.frame)")
+        XCTAssertLessThan(jsOverflow.frame.width, 60, "The +2 capsule hugs its count: \(jsOverflow.frame)")
+        jsOverflow.click()
+        let jsListed = element("conversation-repository-badge-mre")
+        XCTAssertTrue(jsListed.waitToExist(timeout: 5), "The JavaScript +2 lists mre.")
+        XCTAssertTrue(element("conversation-repository-badge-packer").exists)
+        XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: open more" }, timeout: 5))
+        attachElementScreenshot(app.popovers.firstMatch, named: "Repository chips: the JavaScript +2 button's list")
+        jsListed.click()
+        XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: edit mre" && !jsListed.exists }, timeout: 5),
+                      "A listed chip runs its onPress and closes the list.")
+        jsOverflow.click()
+        XCTAssertTrue(jsListed.waitToExist(timeout: 5))
+        jsOverflow.click()
+        XCTAssertTrue(waitUntil({ !jsListed.exists && self.pluginText(lastAction) == "Last: close more" }, timeout: 5), "Pressing +2 again closes the list.")
+        jsOverflow.click()
+        XCTAssertTrue(jsListed.waitToExist(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !jsListed.exists && self.pluginText(lastAction) == "Last: close more" }, timeout: 5), "Escape runs onDismiss and closes the list.")
+
         // A chip opens its settings; its remove badge removes it.
         chip.click()
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: edit backend" }, timeout: 5), "Clicking a chip ran its onPress.")
@@ -685,24 +715,41 @@ extension PlayhouseUITests {
         remove.click()
         XCTAssertTrue(waitUntil({ !js("conversation-repository-badge-backend").exists }, timeout: 5), "The remove badge removed its chip.")
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: remove backend" }, timeout: 5))
-        XCTAssertTrue(js("conversation-repository-badge-Playhouse-second-line").exists)
+        XCTAssertTrue(js("conversation-repository-badge-Playhouse").exists)
+        XCTAssertTrue(js("conversation-repository-badge-mre").waitToExist(timeout: 5), "Removing a chip in the row brings the next one out of the list.")
+        XCTAssertTrue(waitUntil({ js("conversation-repository-overflow-button").label == "1 more repository" }, timeout: 5))
         XCTAssertTrue(native("native-conversation-repository-badge-backend").exists, "The native chips keep theirs.")
+        XCTAssertFalse(native("native-conversation-repository-badge-mre").exists, "The native mre chip stays behind +2.")
         attachScreenshot(named: "Repository chips: the JavaScript backend chip removed, native kept")
 
-        // One of several worktrees of a repository: its branch after the name, its actions naming that worktree.
-        let worktreeChip = pair("conversation-repository-badge-Playhouse-second-line")
+        // A repository with two worktrees: one chip with only its name, its actions naming the repository.
+        let worktreeChip = pair("conversation-repository-badge-Playhouse")
         for side in [worktreeChip.js, worktreeChip.native] {
-            // A button reads as its texts joined, so the branch follows the repository's name.
-            XCTAssertEqual(side.label, "Playhouse, second-line", "The worktree's chip shows its branch after the repository's name.")
+            XCTAssertEqual(side.label, "Playhouse", "The chip names no branch.")
         }
         XCTAssertEqual(worktreeChip.js.frame.height, worktreeChip.native.frame.height, accuracy: 1)
-        XCTAssertEqual(worktreeChip.js.frame.width, worktreeChip.native.frame.width, accuracy: 1, "The branch label takes the same room in both.")
-        attachElementScreenshot(worktreeChip.native, named: "Repository chips: the native worktree chip with its branch")
+        XCTAssertEqual(worktreeChip.js.frame.width, worktreeChip.native.frame.width, accuracy: 1)
+        attachElementScreenshot(native("native-conversation-repository-chip-Playhouse"), named: "Repository chips: one native chip for Playhouse's two worktrees")
         worktreeChip.js.click()
-        XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: edit Playhouse-second-line" }, timeout: 5), "The worktree's chip ran its onPress.")
-        js("remove-conversation-repository-Playhouse-second-line").click()
-        XCTAssertTrue(waitUntil({ !worktreeChip.js.exists && self.pluginText(lastAction) == "Last: remove Playhouse-second-line" }, timeout: 5),
-                      "The remove badge removed that worktree's chip.")
+        XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: edit Playhouse" }, timeout: 5), "The repository's chip ran its onPress.")
+
+        // The +N button lists the other chips in a popover; a listed chip acts like the others.
+        let nativeOverflow = native("native-conversation-repository-overflow-button")
+        XCTAssertEqual(nativeOverflow.label, "2 more repositories")
+        nativeOverflow.click()
+        let nativeListed = element("native-conversation-repository-badge-packer")
+        XCTAssertTrue(nativeListed.waitToExist(timeout: 5), "The native +2 lists the other chips.")
+        XCTAssertTrue(element("native-conversation-repository-badge-mre").exists)
+        XCTAssertTrue(waitUntil({ self.pluginText(nativeLastAction) == "Last: open more" }, timeout: 5))
+        attachScreenshot(named: "Repository chips: the native +2 button's list of the other chips")
+        attachElementScreenshot(app.popovers.firstMatch, named: "Repository chips: the chips past maxVisible, listed by +2")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !nativeListed.exists && self.pluginText(nativeLastAction) == "Last: close more" }, timeout: 5), "Escape closes the list.")
+        js("remove-conversation-repository-Playhouse").click()
+        XCTAssertTrue(waitUntil({ !worktreeChip.js.exists && self.pluginText(lastAction) == "Last: remove Playhouse" }, timeout: 5),
+                      "The remove badge removed the repository's chip.")
+        XCTAssertTrue(js("conversation-repository-badge-packer").waitToExist(timeout: 5), "With two chips left the list empties into the row.")
+        XCTAssertFalse(js("conversation-repository-overflow-button").exists)
         XCTAssertTrue(worktreeChip.native.exists, "The native chips keep theirs.")
     }
     // case-contract: test_plugin_composer_renders_from_atoms_like_native | The Plugin Catalog's Composer page shows the conversation composer's box composed in JavaScript from atoms above the native SwiftUI box the conversation uses, built from the same atoms and sample data, each as wide as the page's 764-point column and with the composer's identifiers (the native side prefixed native-), and the JavaScript tree uses only atoms (Panel, Stack, Editor, Button, Icon, Menu, Spacer, Popover, Text, Divider, StepSlider). Both show the editor with its message placeholder, the attach button (a Button labelled Attach files with the paperclip icon), the Skills button (the plain Button atom with the sparkles icon, labelled Skills), the Plan button (labelled Plan mode, the lightbulb.max icon), the Optimized context button right after it (labelled Optimized context, the gauge with a curved arrow icon) and the Goal button (labelled Goal, the GoalIcon asset), all Off with no highlight, the Claude provider menu, the Sonnet 5.5 model button with its Medium effort, the schedule button and a send button that is disabled while the draft is empty, each at the same size in both. Typing in the JavaScript editor runs onChange (Last: edit) and enables Send, Send runs its handler (Last: send followed by the draft) and clears the editor, and the native editor keeps its own text. The attach button runs onPress (Last: attach). The Optimized context button runs onPress (Last: optimized context on), reads On with an orange highlight and icon while Plan and Goal stay off, and pressing it again turns it off (Last: optimized context off). The Plan button runs onPress (Last: plan on), reads On with an orange highlight and icon and shows the Start Implementing button, and pressing it again turns Plan off (Last: plan off) and hides Start Implementing; the Goal button (Last: goal on) reads On with an orange highlight and shows the goal placeholder, and turning Plan on turns Goal off and turning Goal on turns Plan off, so the two are never on together; choosing Codex in the provider menu runs onMenu (Last: provider codex) and shows its title. The model button runs onPress and opens its popover (Last: model picker open) listing the models with the current one checked and the effort slider; choosing a model runs onPress (Last: model claude-opus-5-5), checks it instead and changes the button's model name, moving the effort slider to its last step runs onChange with that effort's value (Last: effort xhigh) and changes the button's effort to Extra High, and Escape runs onDismiss (Last: model picker closed). The schedule button opens its popover (Last: schedule open), whose content stays native. The conversation's own composer is this box: with Debug ▸ Highlight Native Atoms on, a task's composer shows its editor as an Editor atom, its model button in a Popover atom and its provider menu as a Menu atom, with its attach, Skills, Plan, provider, model and send identifiers, and turning the highlight on or off keeps the task open. A Popover shows the children after its first (its anchor) in the popover, so one with only an anchor is valid.

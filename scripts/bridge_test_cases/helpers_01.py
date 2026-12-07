@@ -1,5 +1,6 @@
 from test_bridge_support import *
 from test_bridge_support import __file__
+from bridge_test_cases.probes import compile_cached
 
 class BridgeTestHelpers01:
     def agent_manifests(self):
@@ -664,9 +665,7 @@ class BridgeTestHelpers01:
         """Compiles `command` with `sources` into `executable` through scripts/cached-swiftc.py, which
         reuses the binary while the toolchain, the flags and every source are unchanged (a probe
         linking all of PlayhouseCore takes over a minute to compile)."""
-        script = Path(__file__).resolve().parent / "cached-swiftc.py"
-        compiled = subprocess.run([sys.executable, str(script), "--output", str(executable), "--",
-                                   *command, *map(str, sources)], capture_output=True, text=True, timeout=timeout)
+        compiled = compile_cached(command, sources, executable, timeout=timeout)
         self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
     def build_task_store_seeder(self, source, executable):
         repository_root = Path(__file__).resolve().parent.parent

@@ -11,30 +11,32 @@ import PlayhouseUI
 /// skill/rule editors, and selectable GtkLabels drawing rich text as Pango markup for the
 /// transcript and code blocks. The macOS app installs `MacNativeViews` instead.
 @MainActor
-struct LinuxNativeViews: NativeViewFactory {
-    func chatEditor(_ editor: PHNativeChatEditor) -> PHAnyView { PHAnyView(LinuxChatEditorHost(editor: editor)) }
+package struct LinuxNativeViews: NativeViewFactory {
+    package init() {}
 
-    func effortSlider(_ slider: PHNativeEffortSlider) -> PHAnyView {
+    package func chatEditor(_ editor: PHNativeChatEditor) -> PHAnyView { PHAnyView(LinuxChatEditorHost(editor: editor)) }
+
+    package func effortSlider(_ slider: PHNativeEffortSlider) -> PHAnyView {
         PHAnyView(PHGtkStepSlider(count: slider.choices.count, index: slider.choices.firstIndex(of: slider.selection) ?? 0,
                                   common: AtomCommon(), onChange: { index in
             if slider.choices.indices.contains(index) { slider.selection = slider.choices[index] }
         }))
     }
 
-    func selectableText(_ text: PHNativeSelectableText) -> PHAnyView { PHAnyView(LinuxRichLabel(text: text)) }
+    package func selectableText(_ text: PHNativeSelectableText) -> PHAnyView { PHAnyView(LinuxRichLabel(text: text)) }
 
-    func codeBlockText(_ text: PHNativeCodeBlockText) -> PHAnyView {
+    package func codeBlockText(_ text: PHNativeCodeBlockText) -> PHAnyView {
         PHAnyView(LinuxRichLabel(text: PHNativeSelectableText(
             text: text.attributedText.string, highlightedRanges: [], onSelection: { _, _, _ in },
             formattedText: text.attributedText, font: .monospacedSystemFont(ofSize: 12)
         )))
     }
 
-    func textEditor(_ editor: PHNativeTextEditor) -> PHAnyView { PHAnyView(LinuxPlainTextEditor(editor: editor)) }
+    package func textEditor(_ editor: PHNativeTextEditor) -> PHAnyView { PHAnyView(LinuxPlainTextEditor(editor: editor)) }
 
-    func makeTerminalSession() -> any NativeTerminalSession { LinuxTerminalSession() }
+    package func makeTerminalSession() -> any NativeTerminalSession { LinuxTerminalSession() }
 
-    func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView {
+    package func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView {
         guard let session = panel.session as? LinuxTerminalSession else { return PHAnyView(PHEmptyView()) }
         let workspaceManager = panel.workspaceManager
         return PHAnyView(LinuxTaskTerminalPanel(
@@ -45,11 +47,11 @@ struct LinuxNativeViews: NativeViewFactory {
         ))
     }
 
-    func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(LinuxDiffText(editor: editor)) }
+    package func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(LinuxDiffText(editor: editor)) }
 
-    func resetDiffEditor() {}
+    package func resetDiffEditor() {}
 
-    func settingsSection() -> PHAnyView { PHAnyView(PHEmptyView()) }
+    package func settingsSection() -> PHAnyView { PHAnyView(PHEmptyView()) }
 }
 
 // MARK: - Text conversion
@@ -416,6 +418,10 @@ private final class ChatEditorCoordinator {
     private var textView: UnsafeMutablePointer<GtkWidget>?
     private var buffer: UnsafeMutablePointer<GtkTextBuffer>?
     private var applying = false
+    /// The binding's text when the editor last read it, and the texts typed into the binding
+    /// since: a binding still reporting one of these lags the buffer rather than changing it.
+    private var boundText: String?
+    private var pushedTexts: [String] = []
     private var lastFocusRequest = 0
     private var didAutofocus = false
     private var lastHeight: CGFloat = 0
@@ -455,7 +461,18 @@ private final class ChatEditorCoordinator {
     func update(_ editor: PHNativeChatEditor, width: Int) {
         self.editor = editor
         guard let textView, let buffer else { return }
-        if currentText() != editor.text {
+        if currentText() == editor.text {
+            boundText = editor.text
+            pushedTexts.removeAll()
+        } else if editor.text == boundText || pushedTexts.contains(editor.text) {
+            // A binding that stores asynchronously (the plugin preview's) still reports text this
+            // editor has since typed past; writing it back would drop the keystrokes typed after.
+            // macOS's editor likewise never takes the binding's text while it owns the editing.
+            boundText = editor.text
+            if let index = pushedTexts.firstIndex(of: editor.text) { pushedTexts.removeFirst(index + 1) }
+        } else {
+            boundText = editor.text
+            pushedTexts.removeAll()
             applying = true
             gtk_text_buffer_set_text(buffer, editor.text, -1)
             applying = false
@@ -507,7 +524,10 @@ private final class ChatEditorCoordinator {
         guard !applying, let editor else { return }
         colorMentions()
         let text = currentText()
-        if editor.text != text { editor.text = text }
+        if editor.text != text {
+            pushedTexts.append(text)
+            editor.text = text
+        }
         updateHeight()
         // Typing moves the caret without "mark-set", so report the caret as macOS reports each
         // selection change; the `@` mention menu reads the text before the caret.

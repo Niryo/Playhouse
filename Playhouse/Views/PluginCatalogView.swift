@@ -559,12 +559,14 @@ private struct NativeRepositoryChipsDemo: PHView {
     @PHState private var search: String?
     @PHState private var highlighted: Int?
     @PHState private var keyboardTarget: String?
+    @PHState private var overflowOpen = false
     @PHState private var lastAction = "none"
 
     private var chipsModel: RepositoryChipsModel {
         var model = sample.repositoryChips
         model.prefix = "native-"
         model.chips = chips ?? model.chips
+        model.overflowOpen = overflowOpen
         return model
     }
 
@@ -591,7 +593,10 @@ private struct NativeRepositoryChipsDemo: PHView {
         AtomStack(props: StackProps(axis: "v", spacing: 12, align: "leading")) {
             AtomText(props: TextProps(text: "Last: \(lastAction)", size: 11, color: "secondary"), common: AtomCommon(testID: "native-last-action"))
             RepositoryChipsView(model: chipsModel, actions: RepositoryChipsActions(
-                edit: { lastAction = "edit \(name($0, in: chipNames))" },
+                edit: {
+                    overflowOpen = false
+                    lastAction = "edit \(name($0, in: chipNames))"
+                },
                 remove: { path in
                     chips = chipsModel.chips.filter { $0.id != path }
                     lastAction = "remove \(name(path, in: chipNames))"
@@ -599,6 +604,16 @@ private struct NativeRepositoryChipsDemo: PHView {
                 add: {
                     lastAction = open ? "close picker" : "open picker"
                     open.toggle()
+                },
+                toggleOverflow: {
+                    lastAction = overflowOpen ? "close more" : "open more"
+                    overflowOpen.toggle()
+                },
+                dismissOverflow: {
+                    // Closing the list from a listed chip also dismisses its popover, which changes nothing then.
+                    guard overflowOpen else { return }
+                    overflowOpen = false
+                    lastAction = "close more"
                 }
             ))
             if open {

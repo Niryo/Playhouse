@@ -74,6 +74,7 @@
 		B1417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift */; };
 		B123834CB932523C129D0351 /* NativeViews/NativeText.swift in Sources */ = {isa = PBXBuildFile; fileRef = B223834CB932523C129D0351 /* NativeViews/NativeText.swift */; };
 		B16C2816EF4E5F74950D28EF /* NativeViews/NativeTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B26C2816EF4E5F74950D28EF /* NativeViews/NativeTextEditor.swift */; };
+		B1D7A3C2E9F0485A6B1C2D3E /* NativeViews/MacTextNativeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D7A3C2E9F0485A6B1C2D3E /* NativeViews/MacTextNativeViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -152,6 +153,7 @@
 		B2417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeViews/NativeChatEditor.swift; sourceTree = "<group>"; };
 		B223834CB932523C129D0351 /* NativeViews/NativeText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeViews/NativeText.swift; sourceTree = "<group>"; };
 		B26C2816EF4E5F74950D28EF /* NativeViews/NativeTextEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeViews/NativeTextEditor.swift; sourceTree = "<group>"; };
+		B2D7A3C2E9F0485A6B1C2D3E /* NativeViews/MacTextNativeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeViews/MacTextNativeViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -274,6 +276,7 @@
 			children = (
 				A20000000000000000000001 /* PlayhouseApp.swift */,
 				B26C2816EF4E5F74950D28EF /* NativeViews/NativeTextEditor.swift */,
+				B2D7A3C2E9F0485A6B1C2D3E /* NativeViews/MacTextNativeViews.swift */,
 				B223834CB932523C129D0351 /* NativeViews/NativeText.swift */,
 				B2417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift */,
 				B23C17A2F7CF3C177B119A5D /* NativeViews/MacNativeViews.swift */,
@@ -693,6 +696,7 @@
 			files = (
 				A10000000000000000000001 /* PlayhouseApp.swift in Sources */,
 				B16C2816EF4E5F74950D28EF /* NativeViews/NativeTextEditor.swift in Sources */,
+				B1D7A3C2E9F0485A6B1C2D3E /* NativeViews/MacTextNativeViews.swift in Sources */,
 				B123834CB932523C129D0351 /* NativeViews/NativeText.swift in Sources */,
 				B1417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift in Sources */,
 				B13C17A2F7CF3C177B119A5D /* NativeViews/MacNativeViews.swift in Sources */,

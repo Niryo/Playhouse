@@ -2,15 +2,15 @@
 
 Use matching PNG filenames in the Mac reference and Linux capture directories. The filename is the fixture ID followed by `.png`. Include the atom, state, theme, and scale in each ID. Keep the capture canvas, scale, and background fixed across both platforms.
 
-In the macOS test VM, render the reference images with the production atom registry and Plugin Catalog pages:
+Render the macOS references in the shared Tart VM, never on the host. The runner copies the checkout into the VM, runs `playhouse-atom-snapshots` there with the production atom registry and Plugin Catalog pages, in UTC and `en_US` like the Docker image, and replaces the PNGs and `environment.json` in `scripts/atom-snapshots/macos`:
 
 ```sh
-swift run --package-path Playhouse playhouse-atom-snapshots \
-  scripts/atom-snapshots/catalog-fixtures.json \
-  Playhouse/Resources/PluginRuntime /tmp/playhouse-mac-atom-references
+scripts/test-ui-tart.sh --atom-references
 ```
 
-Both capture tools use the production atom registry. An optional `nodeIDs` list selects Catalog elements by test ID in the order they should appear. Set `hosted: true` for a macOS control that needs an AppKit window to render. The macOS tool captures that window's content at the fixture's theme and scale.
+It waits for the same `.e2e.lock` and VM lock as the UI tests. Commit the updated references with the fixture change that needs them.
+
+Every atom in the registry has fixtures, at least one light and one dark, and `test_compare.py` fails when an atom has none or a fixture has no committed reference. Each fixture renders its atom's Plugin Catalog page. An optional `nodeIDs` list selects Catalog elements by test ID in the order they should appear. An optional `events` list (`{"testID", "event", "value"?}`) sends events to Catalog elements before the capture, for a state the page reaches only through interaction, such as an open `Page` or a collapsed `Disclosure`. Set `hosted: true` for a macOS control that needs an AppKit window to render. The macOS tool captures that window's content at the fixture's theme and scale. A presented `Modal` or `Popover` opens its own window, so their fixtures capture only the presenters.
 
 Run the comparator with Pillow installed. The Linux port Docker image includes Pillow and runs the calibration tests as part of `scripts/test-linux-core.sh`.
 
@@ -33,4 +33,6 @@ The manifest holds a `fixtures` array. Each record has an `id`, a `comparison` m
 - `tolerance` requires a `reason`, a `maxChannelDelta` from 0 to 254, and a `maxChangedFraction` from 0 up to 1. The comparison counts pixels exceeding the per-channel limit and fails when their fraction exceeds the budget.
 - `advisory` requires a `reason` and publishes any pixel differences for review.
 
-Missing PNGs and unequal dimensions fail in all modes. The output includes the two captures normalized to sRGB, a heatmap for each pair of the same size, and a machine-readable `results.json`.
+New fixtures start in `advisory` mode with a reason, so CI stays green while their differences are measured; tighten each to `exact` or a measured `tolerance` once its atom matches.
+
+Missing PNGs and unequal dimensions fail in all modes, and a fixture the Linux tool fails to capture has no PNG. The output includes the two captures normalized to sRGB, a heatmap for each pair of the same size, a machine-readable `results.json`, and `report.md` and `report.html`, which list every fixture sorted by its share of changed pixels (fixtures that could not be measured first) with its mode, status and reason. The HTML report shows each reference, capture and heatmap side by side. CI uploads the whole directory as the `playhouse-linux-atoms` artifact and adds `report.md` to the job summary.

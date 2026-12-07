@@ -372,22 +372,41 @@ extension BoardTaskManager {
         }
     }
 
+    /// Removes the worktree `selector` names or, with `allWorktrees`, every worktree of
+    /// its repository (the task header chip's remove badge, `--all-worktrees` on the CLI).
     @discardableResult
     package func removeRepository(
         _ id: UUID,
         worktree selector: RepositoryWorktreeSelector,
+        allWorktrees: Bool = false,
         duringActiveConversation: Bool = false
     ) async throws -> BoardTaskRecord {
         if duringActiveConversation {
             return try await removeRepositoryWhileTurnReserved(
                 id,
                 worktree: selector,
+                allWorktrees: allWorktrees,
                 deferWorktreeRemovalUntilTurnEnds: true
             )
         }
         return try await withConversationTurnReservation(id) {
-            try await self.removeRepositoryWhileTurnReserved(id, worktree: selector)
+            try await self.removeRepositoryWhileTurnReserved(id, worktree: selector, allWorktrees: allWorktrees)
         }
+    }
+
+    /// The worktrees a removal takes: the one the selector names or, with `allWorktrees`,
+    /// every worktree of the repository it names (by `repositoryPath` alone).
+    private func repositoryRecordsToRemove(_ selector: RepositoryWorktreeSelector, allWorktrees: Bool, in task: BoardTask) throws -> [RepositoryWorktreeRecord] {
+        guard allWorktrees else { return [try repositoryRecord(selector, in: task)] }
+        guard let repositoryPath = selector.repositoryPath, selector.worktreePath == nil, selector.branch == nil else {
+            throw BridgeCommandError(code: "invalid_argument", message: "Pass --repo <path> alone to remove all of a repository's worktrees.")
+        }
+        let standard = { (path: String) in URL(fileURLWithPath: path).standardizedFileURL.path }
+        let records = task.repositoryWorktrees.filter { standard($0.repositoryPath) == standard(repositoryPath) }
+        guard !records.isEmpty else {
+            throw BridgeCommandError(code: "not_found", message: "This repository isn't attached to the task: \(standard(repositoryPath))")
+        }
+        return records
     }
 
     /// Starts follow-up Git work in a repository whose pull request merged: the merged
@@ -577,9 +596,13 @@ extension BoardTaskManager {
         }
     }
 
+    /// Removes the selected worktree, or every worktree of its repository, as one change:
+    /// a worktree with uncommitted changes refuses the whole removal before anything is
+    /// removed, and the task saves once without them.
     package func removeRepositoryWhileTurnReserved(
         _ id: UUID,
         worktree selector: RepositoryWorktreeSelector,
+        allWorktrees: Bool = false,
         deferWorktreeRemovalUntilTurnEnds: Bool = false
     ) async throws -> BoardTaskRecord {
         return try await withTaskOperationLock(id) {
@@ -587,32 +610,41 @@ extension BoardTaskManager {
             guard task.status != .done else {
                 throw BridgeCommandError(code: "invalid_transition", message: "Repositories can't be changed on a completed task.")
             }
-            let record = try repositoryRecord(selector, in: task)
+            let records = try repositoryRecordsToRemove(selector, allWorktrees: allWorktrees, in: task)
             let originalRepositories = task.repositoryWorktrees
             let originalRoots = task.workspaceRootPaths
-            let updatedRepositories = originalRepositories.filter { !$0.isSameWorktree(as: record) }
+            let updatedRepositories = originalRepositories.filter { original in !records.contains { $0.isSameWorktree(as: original) } }
             let roots = try Self.normalizeOptionalRoots(updatedRepositories.map(\.worktreePath) + task.contextFolderPaths)
             // A task with no repository roots is a valid standalone conversation.
-            let shouldRemoveWorktree = record.createdByPlayhouse && !record.isPending
-                && FileManager.default.fileExists(atPath: record.worktreePath)
+            let worktreesToRemove = records.filter {
+                $0.createdByPlayhouse && !$0.isPending && FileManager.default.fileExists(atPath: $0.worktreePath)
+            }
 
-            return try await withRepositoryAllocationLocks([record.repositoryPath]) {
+            return try await withRepositoryAllocationLocks(Array(Set(records.map(\.repositoryPath)))) {
                 let currentTask = try requireTask(id)
                 guard currentTask.status != .done,
                       currentTask.repositoryWorktrees == originalRepositories,
                       currentTask.workspaceRootPaths == originalRoots else {
                     throw BridgeCommandError(code: "invalid_transition", message: "The task changed while its repository was being checked. Try again.")
                 }
-                if shouldRemoveWorktree, try await worktreeService.hasChanges(record) {
+                for record in worktreesToRemove where try await worktreeService.hasChanges(record) {
                     throw BridgeCommandError(
                         code: "operation_failed",
                         message: "Can't remove this repository because its worktree has uncommitted changes: \(record.worktreePath)"
                     )
                 }
 
-                let deferredIntentURL = shouldRemoveWorktree && deferWorktreeRemovalUntilTurnEnds
-                    ? try queueDeferredRepositoryRemoval(taskID: id, record: record)
-                    : nil
+                var deferredIntents: [URL] = []
+                if deferWorktreeRemovalUntilTurnEnds {
+                    do {
+                        for record in worktreesToRemove {
+                            deferredIntents.append(try queueDeferredRepositoryRemoval(taskID: id, record: record))
+                        }
+                    } catch {
+                        for url in deferredIntents { try? FileManager.default.removeItem(at: url) }
+                        throw error
+                    }
+                }
 
                 currentTask.repositoryWorktrees = updatedRepositories
                 currentTask.workspaceRootPaths = roots
@@ -621,39 +653,48 @@ extension BoardTaskManager {
                 } catch {
                     currentTask.repositoryWorktrees = originalRepositories
                     currentTask.workspaceRootPaths = originalRoots
+                    for url in deferredIntents { try? FileManager.default.removeItem(at: url) }
                     throw error
                 }
 
-                if shouldRemoveWorktree {
-                    if deferWorktreeRemovalUntilTurnEnds {
+                if deferWorktreeRemovalUntilTurnEnds {
+                    for (record, intentURL) in zip(worktreesToRemove, deferredIntents) {
                         PlayhouseDiagnostics.record("workspace.repository.deferred_removal_scheduled", fields: [
                             "taskID": id.uuidString,
                             "repositoryPath": record.repositoryPath,
                             "worktreePath": record.worktreePath
                         ])
-                        scheduleDeferredWorktreeRemoval(taskID: id, record: record, intentURL: deferredIntentURL)
-                    } else {
-                    do {
-                        try await worktreeService.remove(record)
-                    } catch {
-                        let removalError = error
-                        guard let current = try? requireTask(id),
-                              current.repositoryWorktrees == updatedRepositories,
-                              current.workspaceRootPaths == roots else {
+                        scheduleDeferredWorktreeRemoval(taskID: id, record: record, intentURL: intentURL)
+                    }
+                } else {
+                    var removed: [RepositoryWorktreeRecord] = []
+                    for record in worktreesToRemove {
+                        do {
+                            try await worktreeService.remove(record)
+                            removed.append(record)
+                        } catch {
+                            // The worktrees still on disk go back on the task.
+                            let removalError = error
+                            guard let current = try? requireTask(id),
+                                  current.repositoryWorktrees == updatedRepositories,
+                                  current.workspaceRootPaths == roots else {
+                                throw removalError
+                            }
+                            let restored = originalRepositories.filter { original in !removed.contains { $0.isSameWorktree(as: original) } }
+                            current.repositoryWorktrees = restored
+                            current.workspaceRootPaths = removed.isEmpty
+                                ? originalRoots
+                                : try Self.normalizeOptionalRoots(restored.map(\.worktreePath) + current.contextFolderPaths)
+                            do {
+                                try await saveTaskContext(taskID: id)
+                            } catch {
+                                throw BridgeCommandError(
+                                    code: "operation_failed",
+                                    message: "Couldn't remove the repository worktree (\(removalError.localizedDescription)) or restore its task record (\(error.localizedDescription))."
+                                )
+                            }
                             throw removalError
                         }
-                        current.repositoryWorktrees = originalRepositories
-                        current.workspaceRootPaths = originalRoots
-                        do {
-                            try await saveTaskContext(taskID: id)
-                        } catch {
-                            throw BridgeCommandError(
-                                code: "operation_failed",
-                                message: "Couldn't remove the repository worktree (\(removalError.localizedDescription)) or restore its task record (\(error.localizedDescription))."
-                            )
-                        }
-                        throw removalError
-                    }
                     }
                 }
                 return try get(id)
@@ -730,13 +771,15 @@ extension BoardTaskManager {
                 // caller must confirm before that happens.
                 var dirty: [String] = []
                 for record in removable where FileManager.default.fileExists(atPath: record.worktreePath) {
-                    if try await worktreeService.hasChanges(record) { dirty.append(record.worktreePath) }
+                    if try await worktreeService.hasChangesBeforeRemoval(record, root: worktreeRoot) { dirty.append(record.worktreePath) }
                 }
                 if !dirty.isEmpty { throw PlayhouseManagerError.uncommittedChanges(dirty) }
             }
+            // Each worktree is renamed aside and unregistered here; its files are deleted in
+            // the background, so the move never waits for them.
             try await withRepositoryAllocationLocks(originalRepositories.map(\.repositoryPath)) {
                 for record in removable {
-                    try await worktreeService.removeAfterConfirmation(record)
+                    try await worktreeService.detachForDeletion(record, root: worktreeRoot)
                 }
             }
             task.status = .done

@@ -243,8 +243,10 @@ Playhouse.service.on("agent.finished", async function (e) {
         session_id = self.task_for(task["id"], environment)["openCodeSessionID"]
         runtime = self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])
         self.assertIn(session_id, json.dumps(runtime))
-        self.assertTrue(any(session_id in server["turns"] for server in self.opencode_servers()),
-                        "The running turn is recorded on its server, for a later daemon.")
+        # The daemon records the turn once OpenCode answers the prompt request, which can be just
+        # after the fixture starts holding.
+        self.wait_for(lambda: any(session_id in server["turns"] for server in self.opencode_servers()),
+                      "The running turn is recorded on its server, for a later daemon.")
         self.assert_success(self.call_cli("conversation", "steer", task["id"], "--message", "Also check the tests.", extra_environment=environment)[0])
         self.assert_success(self.finish_cli(sender, "conversation send", timeout=60)[0])
         executions = self.opencode_records(executable, "history")

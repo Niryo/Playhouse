@@ -125,7 +125,7 @@ On Linux, process introspection reads `/proc`, process exit uses pidfds, and fil
 - the Monaco diff editor;
 - the settings section the app adds.
 
-The app installs `MacNativeViews` (`App/NativeViews/MacNativeViews.swift`), which wraps the existing `NSTextView`, SwiftTerm and WKWebView implementations. The Linux app installs `LinuxNativeViews` (`LinuxApp/LinuxNativeViews.swift`); its task terminal (`LinuxApp/LinuxTerminalPanel.swift`) runs each shell in a VTE terminal (`libvte-2.91-gtk4`, through `Platform/LinuxVte`), with the same panel, panes and Clear Dark/Clear Light colors as the macOS SwiftTerm panel.
+The app installs `MacNativeViews` (`App/NativeViews/MacNativeViews.swift`), which wraps the existing `NSTextView`, SwiftTerm and WKWebView implementations. The Linux app installs `LinuxNativeViews` (`LinuxNativeViews/LinuxNativeViews.swift`); its task terminal (`LinuxNativeViews/LinuxTerminalPanel.swift`) runs each shell in a VTE terminal (`libvte-2.91-gtk4`, through `Platform/LinuxVte`), with the same panel, panes and Clear Dark/Clear Light colors as the macOS SwiftTerm panel.
 
 ### ScriptEngine
 
@@ -159,9 +159,9 @@ GTK owns the main loop, so a Foundation `Timer` never fires in the app; repeatin
 - Fill the gaps left in the SwiftCrossUI-backed PlayhouseUI surface: `PHScrollViewProxy.scrollTo` does nothing yet, shadows, transitions and z-ordering are ignored, and the GTK app's chrome (the window's app bar) still differs from the macOS toolbar.
 - Make SwiftCrossUI's layout invalidation finer. Views can't be compared, so the fork re-lays out every view below one whose body re-ran. A streamed reply re-runs the task conversation's body for each change and re-lays out the whole transcript, and the window can stall for seconds during a long turn. SwiftUI skips unchanged subtrees by comparing views.
 - Finish the Linux platform services for clipboard, file and URL opening, file choosers, alerts, cursors, and window frames.
-- Finish the Linux `NativeViewFactory` (`LinuxApp/LinuxNativeViews.swift`): the composer, transcript text and editors use GTK text views today; the terminal is a placeholder until a VTE terminal replaces it, and the diff shows plain side-by-side text until a WebKitGTK diff view replaces it.
+- Finish the Linux `NativeViewFactory` (`LinuxNativeViews/LinuxNativeViews.swift`): the composer, transcript text and editors use GTK text views today; the terminal is a placeholder until a VTE terminal replaces it, and the diff shows plain side-by-side text until a WebKitGTK diff view replaces it.
 - Logging through something other than OSLog (it falls back to standard error).
-- Extend the atom snapshot catalog beyond Divider, Text, and the Stack surfaces. Use the shared manifest for fixtures available from both renderers.
+- Tighten the atom snapshot fixtures. Every atom has advisory fixtures with macOS references (`scripts/atom-snapshots/README.md`); as an atom matches on GTK, move its fixtures to `exact` or a measured `tolerance`.
 - Port the remaining named CLI and UI cases. The shared checker reports the registration count and refuses release while cases are missing. Add each installed update workflow to the same registry once its CLI and visible assertions pass.
 - Verify scheduled task editing, the Scheduled Tasks page, and recurring templates through visible Linux cases. They are the shared composites, as is the composer's schedule hint. The CLI exercises the shared scheduler, and the Linux package supplies its user-session timer, which the daemon rechecks after every schedule change and after deleting or archiving a task.
 - Send plugin surfaces the app-activation event and section-content preference on Linux; `PluginSurfaceView` does not yet emit them there.

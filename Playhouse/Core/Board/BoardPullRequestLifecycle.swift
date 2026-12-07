@@ -613,16 +613,19 @@ extension BoardTaskManager {
         }
         return try await withTaskOperationLock(id) {
             let task = try requireTask(id)
-            guard let index = task.repositoryWorktrees.firstIndex(where: { $0 == record }) else {
+            // The pull request poll can record the same pull request on this worktree while GitHub
+            // answers; only a worktree that went away or changed branch has to be read again.
+            guard let index = task.repositoryWorktrees.firstIndex(where: { $0.isSameWorktree(as: record) && $0.branch == record.branch }) else {
                 throw BridgeCommandError(code: "invalid_transition", message: "The task worktrees changed while the pull request was being read. Try again.")
             }
+            let current = task.repositoryWorktrees[index]
             if branch != record.branch, let problem = heldBranchProblem(branch, for: record, in: task) {
                 throw BridgeCommandError(
                     code: "invalid_argument",
                     message: "The worktree \(record.worktreePath) is on branch '\(branch)', which can't be a task branch because \(problem). Switch it back to '\(record.branch)', or create another worktree with task repository add-worktree."
                 )
             }
-            var updated = record
+            var updated = current
             updated.branch = branch
             updated.pullRequestNumber = pullRequest.number
             updated.pullRequestURL = pullRequest.url
@@ -634,8 +637,8 @@ extension BoardTaskManager {
             task.repositoryWorktrees = repositories
             // The pull request had been linked by URL alone: the worktree now holds it.
             task.linkedPullRequests = task.linkedPullRequests.filter { !Self.isSamePullRequest($0.url, pullRequest.url) }
-            if record.hasPullRequest, record.pullRequestURL != pullRequest.url || record.branch != branch {
-                retirePullRequests([record], on: task)
+            if current.hasPullRequest, current.pullRequestURL != pullRequest.url || current.branch != branch {
+                retirePullRequests([current], on: task)
             }
             try await saveTaskContext(taskID: id)
             PlayhouseDiagnostics.record("task.pr.linked", fields: [

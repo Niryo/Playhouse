@@ -30,11 +30,14 @@ original_args=("$@")
 usage() {
 	cat <<'USAGE'
 Usage: scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] [--show-vm] [--live-provider <claude|codex>] [--case <case-id>]...
+       scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --atom-references
 
 Runs visible UI tests in a persistent Tart macOS VM. It snapshots the checkout
 inside the VM and copies test artifacts back to the host.
 Pass --show-vm to open the VM display through Screen Sharing.
 The VM remains running for subsequent focused runs by default.
+Pass --atom-references to render the macOS atom snapshot references in the VM
+instead of running UI tests, replacing scripts/atom-snapshots/macos.
 Pass --stop-vm-after-run to stop it after this invocation.
 Pass --reset-vm-state to terminate leftover app/test processes first.
 The runner holds the host repository's .e2e.lock for the full UI test session.
@@ -60,6 +63,7 @@ show_vm=0
 live_provider=""
 keep_vm=1
 reset_vm_state=0
+atom_references=0
 while (($#)); do
 	case "$1" in
 		--vm)
@@ -94,6 +98,10 @@ while (($#)); do
 			reset_vm_state=1
 			shift
 			;;
+		--atom-references)
+			atom_references=1
+			shift
+			;;
 		--live-codex)
 			live_provider=codex
 			shift
@@ -120,7 +128,13 @@ done
 
 # Bash 3.2 treats expanding an empty array under `set -u` as an unbound
 # variable. Pass an explicit sentinel so full-suite runs remain portable.
-if ((${#ui_cases[@]} == 0)); then
+if (( atom_references == 1 )); then
+	if ((${#ui_cases[@]} > 0)) || [[ -n "$live_provider" ]]; then
+		printf 'Use --atom-references without --case or --live-provider.\n' >&2
+		exit 2
+	fi
+	ui_cases=(--atom-references)
+elif ((${#ui_cases[@]} == 0)); then
 	ui_cases=(--all-cases)
 fi
 
@@ -564,6 +578,24 @@ fi
 if (( reset_failed == 1 )); then
 	printf 'Guest reset did not finish: an existing Playhouse or Xcode test process is still running.\n' | tee "$guest_log"
 	test_status=74
+elif [[ "${1:-}" == "--atom-references" ]]; then
+	# The references are the macOS source of truth for the Linux atom comparison. UTC and
+	# en_US match the Docker image, so dates and number formats render the same text.
+	# The app's asset catalog is compiled beside the tool, where SwiftUI finds an Icon's `asset`.
+	set +e
+	(
+		set -e
+		build=(--package-path "${source_snapshot_root}/Playhouse" --scratch-path "${HOME}/PlayhouseUITestRuns/AtomSnapshotsBuild")
+		swift build "${build[@]}" --product playhouse-atom-snapshots
+		bin="$(swift build "${build[@]}" --show-bin-path)"
+		xcrun actool "${source_snapshot_root}/Playhouse/Assets.xcassets" --compile "$bin" --platform macosx \
+			--minimum-deployment-target 14.0 --output-partial-info-plist "${guest_tmp}/assets.plist" >/dev/null
+		TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 TMPDIR="$guest_tmp" "$bin/playhouse-atom-snapshots" \
+			"${source_snapshot_root}/scripts/atom-snapshots/catalog-fixtures.json" \
+			"${source_snapshot_root}/Playhouse/Resources/PluginRuntime" "${guest_artifacts}/atom-references"
+	) 2>&1 | tee "$guest_log"
+	test_status=${PIPESTATUS[0]}
+	set -e
 else
 	set +e
 	start_daemon_sampler
@@ -613,5 +645,11 @@ GUEST_SCRIPT
 test_status=$?
 set -e
 
+if (( atom_references == 1 && test_status == 0 )); then
+	references="${repository_root}/scripts/atom-snapshots/macos"
+	find "$references" -maxdepth 1 -name '*.png' -delete
+	cp "${run_artifacts}/atom-references/"*.png "${run_artifacts}/atom-references/environment.json" "$references/"
+	printf 'Updated the macOS atom references in %s\n' "$references"
+fi
 printf 'Tart UI run artifacts: %s\n' "$run_artifacts"
 exit "$test_status"

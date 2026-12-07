@@ -269,6 +269,8 @@
     "test_task_creation_supports_non_git_folder_only_context",
     "test_task_delete_removes_task_and_later_lookup_is_not_found",
     "test_task_delete_reports_real_worktree_failure_and_allows_retry",
+    "test_task_dependencies_reject_cycles_and_can_be_removed",
+    "test_task_dependencies_start_the_task_once_all_are_done",
     "test_task_done_preserves_dirty_worktree",
     "test_task_done_removes_worktree_and_preserves_branch",
     "test_task_labels_tag_cards_beside_their_epic",
@@ -318,7 +320,10 @@
     "test_waiting_response_task_moves_to_review_manually",
     "test_codex_async_question_skipped_after_later_message",
     "test_task_pr_link_by_url_without_worktree",
-    "test_task_pr_autopilot_checks_out_link_only_pull_request"
+    "test_task_pr_autopilot_checks_out_link_only_pull_request",
+    "test_task_done_and_delete_remove_worktrees_in_background",
+    "test_task_done_removes_orphaned_worktree",
+    "test_task_pr_status_survives_missing_worktree"
   ],
   "ui": [
     "test_agents_info_shows_provider_usage_and_accounts",
@@ -373,6 +378,8 @@
     "test_task_creation_reuses_existing_branch_worktree",
     "test_task_creation_serializes_repository_branch_reservations",
     "test_task_creation_supports_non_git_folder_only_context",
+    "test_task_dependencies_reject_cycles_and_can_be_removed",
+    "test_task_dependencies_start_the_task_once_all_are_done",
     "test_task_done_preserves_dirty_worktree",
     "test_task_done_removes_worktree_and_preserves_branch",
     "test_task_labels_tag_cards_beside_their_epic",
@@ -513,7 +520,13 @@
     "test_plugin_service_events_targeting_and_state",
     "test_plugin_agent_run_codex",
     "test_task_pr_link_by_url_without_worktree",
-    "test_task_pr_autopilot_checks_out_link_only_pull_request"
+    "test_task_pr_autopilot_checks_out_link_only_pull_request",
+    "test_task_done_and_delete_remove_worktrees_in_background",
+    "test_task_done_removes_orphaned_worktree",
+    "test_task_pr_status_survives_missing_worktree",
+    "test_standalone_chat_separate_model_and_pages_round_trip",
+    "test_standalone_chat_page_sessions_isolate_context",
+    "test_standalone_chat_claude_fallback_classifier"
   ],
   "installed": [
     "test_update_rejects_tampered_release",
@@ -534,8 +547,6 @@
     "test_claude_stop_rejection_restores_active_task",
     "test_codex_stop_rejection_restores_active_task",
     "test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary",
-    "test_standalone_chat_claude_fallback_classifier",
-    "test_standalone_chat_page_sessions_isolate_context",
     "test_stop_kills_reattached_agent",
     "test_untracked_agent_process_is_stopped_on_startup",
     "test_codex_steer_during_turn_launch_reaches_started_turn",

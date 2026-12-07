@@ -47,7 +47,10 @@ extension PlayhouseBridgeRuntime {
             return try Self.value(await workspaces.renewRepository(Self.worktreeSelector(request), on: request.requiredUUID("taskID")))
         case "task.repository.remove":
             // Removal remains available to clean up repositories from older standalone chats.
-            return try Self.value(await workspaces.removeRepository(Self.worktreeSelector(request), from: request.requiredUUID("taskID")))
+            let allWorktrees = request.arguments["allWorktrees"]?.bool ?? false
+            return try Self.value(await workspaces.removeRepository(
+                Self.worktreeSelector(request), allWorktrees: allWorktrees, from: request.requiredUUID("taskID")
+            ))
         case "task.prompt.save":
             let status = try request.arguments["status"]?.string.map { value -> TaskStatus in
                 guard let status = TaskStatus(rawValue: value) else { throw PlayhouseManagerError.invalidStatus(value) }

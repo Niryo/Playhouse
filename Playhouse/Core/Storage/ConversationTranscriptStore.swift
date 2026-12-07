@@ -219,6 +219,8 @@ package final class ConversationTranscriptStore {
         storesLock.lock()
         defer { storesLock.unlock() }
         if let store = stores[key], FileManager.default.fileExists(atPath: key) { return store }
+        // Stores whose file is gone (a removed data directory) release their connections.
+        stores = stores.filter { FileManager.default.fileExists(atPath: $0.key) }
         let store = try ConversationTranscriptStore(databaseURL: url)
         stores[key] = store
         return store

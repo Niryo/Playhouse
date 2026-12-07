@@ -112,7 +112,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Turning the item off removes every outline.") { try outlines().isEmpty }
     }
 
-    // case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository (the branch icon and its name, then right of the name a link per pull request of the worktree: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. A chip for one of several worktrees of a repository (Playhouse on second-line) shows its branch in 11-point secondary text after the name, at the same size in both, and its actions name that worktree: clicking it runs Last: edit Playhouse-second-line and its remove badge removes just it (Last: remove Playhouse-second-line). A chip raises no onChange, so sending it one is refused as invalid_argument.
+    // case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository however many worktrees it has (the branch icon and its name, never a branch, then right of the name a link per pull request of all its worktrees: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the first two chips (the sample's maxVisible) then a +2 capsule button labelled 2 more repositories whose popover lists the other chips (mre and packer), the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, Popover, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. The chip of a repository with two worktrees (Playhouse) shows only its name, at the same size in both, and its actions name the repository: clicking it runs Last: edit Playhouse, and its remove badge, whose help says it removes Playhouse and its 2 worktrees, removes the chip (Last: remove Playhouse). The +2 button opens its list (Last: open more), and pressing it again or Escape closes it (Last: close more); a listed chip acts like the others, clicking it runs Last: edit mre and closes the list, and removing a chip in the row brings the next one out of the list. A chip raises no onChange, so sending it one is refused as invalid_argument.
     func test_plugin_repository_chips_renders_from_atoms_like_native() throws {
         try launchApp(defaultParent: fixture.parent.path)
         try openCatalogComposite("plugin-catalog-repository-chips")
@@ -125,8 +125,9 @@ extension LinuxUIFixture {
         func js(_ id: String) -> AccessibleElement? { inside(jsSide, id) }
         func native(_ id: String) -> AccessibleElement? { inside(nativeSide, id) }
         let lastAction = "js-last-action", nativeLastAction = "native-last-action"
-        for identifier in ["conversation-repository-badge-backend", "remove-conversation-repository-backend", "conversation-repository-badge-Playhouse-second-line",
-                           "remove-conversation-repository-Playhouse-second-line", "add-conversation-repository-button",
+        for identifier in ["conversation-repository-badge-backend", "remove-conversation-repository-backend", "conversation-repository-badge-Playhouse",
+                           "remove-conversation-repository-Playhouse", "conversation-repository-chip-Playhouse",
+                           "conversation-repository-overflow-button", "add-conversation-repository-button",
                            "conversation-repository-suggestion-parent", "choose-repository-suggestion-parent-button", "conversation-repository-search",
                            "conversation-repository-recent-header", "conversation-repository-list", "conversation-repository-recent-mre",
                            "conversation-repository-recent-mobile-app", "conversation-repository-recent-Website",
@@ -149,7 +150,9 @@ extension LinuxUIFixture {
         try assert(jsPicker.width == nativePicker.width && jsPicker.height == nativePicker.height, "The picker is the same size in both: \(jsPicker.bounds) vs \(nativePicker.bounds)")
         try assert(abs(jsPicker.width - 304) <= 1, "The picker is 304 points wide: a 280-point column inside 12 points of padding: \(jsPicker.width)")
         // The chip and its remove badge, as the header's own chips are checked.
-        let chip = try waitInside(jsSide, "conversation-repository-badge-backend")
+        // GTK keeps a button's padding outside the button (AtomButton), so the chip's capsule,
+        // not its settings button, is what stands at least 28 points tall.
+        let chip = try waitInside(jsSide, "conversation-repository-chip-backend")
         let remove = try waitInside(jsSide, "remove-conversation-repository-backend")
         try assert(chip.height >= 28, "A chip is prominent: \(chip.height)")
         try assert(abs(remove.width - 20) <= 1 && abs(remove.height - 20) <= 1, "The remove badge is a 20-point circle: \(remove.bounds)")
@@ -159,6 +162,8 @@ extension LinuxUIFixture {
         let addJS = try waitInside(jsSide, "add-conversation-repository-button"), addNative = try waitInside(nativeSide, "native-add-conversation-repository-button")
         try assert(abs(addJS.width - 28) <= 1 && abs(addJS.height - 28) <= 1, "The + button is a 28-point circle: \(addJS.bounds)")
         try assert(addJS.name == "Add repository" && addNative.name == "Add repository", "The + buttons are labelled Add repository.")
+        let jsColumn = try waitFor(jsSide)
+        try assert(addJS.right <= jsColumn.right + 1, "The chips, +2 and + fit the column untruncated: \(addJS.bounds) in \(jsColumn.bounds)")
         try assert(pluginText(js("conversation-repository-suggestion-parent")) == "Suggestions from /Users/demo/git", "The suggestion folder line.")
         try assert(js("conversation-repository-search")?.placeholder == "backend, Playhouse ↵", "The search shows the saved repositories.")
         let jsList = try waitInside(jsSide, "conversation-repository-list")
@@ -226,6 +231,32 @@ extension LinuxUIFixture {
         try press(jsSide, "choose-repository-suggestion-parent-button")
         try waitUntil(timeout: .seconds(5), "Change… ran its handler.") { pluginText(js(lastAction)) == "Last: choose folder" }
 
+        // The +2 button lists the other chips in a popover; a listed chip acts like the others.
+        try assert(js("conversation-repository-overflow-button")?.name == "2 more repositories", "The JavaScript +2 is labelled.")
+        let overflowCapsule = try waitInside(jsSide, "conversation-repository-overflow-button")
+        try assert(abs(overflowCapsule.height - 28) <= 1 && overflowCapsule.width < 60, "The +2 capsule is as tall as a chip and hugs its count: \(overflowCapsule.bounds)")
+        try press(jsSide, "conversation-repository-overflow-button")
+        let listedMre = try waitFor("conversation-repository-badge-mre", timeout: .seconds(5))
+        _ = try waitFor("conversation-repository-badge-packer")
+        try waitUntil(timeout: .seconds(5), "The JavaScript +2 ran its onPress.") { pluginText(js(lastAction)) == "Last: open more" }
+        try attach("Repository chips: the JavaScript +2 button's list")
+        try click(listedMre)
+        try waitUntil(timeout: .seconds(5), "A listed chip runs its onPress and closes the list.") {
+            pluginText(js(lastAction)) == "Last: edit mre" && (try? self.query("conversation-repository-badge-packer")) == nil
+        }
+        try press(jsSide, "conversation-repository-overflow-button")
+        _ = try waitFor("conversation-repository-badge-packer", timeout: .seconds(5))
+        try press(jsSide, "conversation-repository-overflow-button")
+        try waitUntil(timeout: .seconds(5), "Pressing +2 again closes the list.") {
+            (try? self.query("conversation-repository-badge-packer")) == nil && pluginText(js(lastAction)) == "Last: close more"
+        }
+        try press(jsSide, "conversation-repository-overflow-button")
+        _ = try waitFor("conversation-repository-badge-packer", timeout: .seconds(5))
+        try keys("Escape")
+        try waitUntil(timeout: .seconds(5), "Escape runs onDismiss and closes the list.") {
+            (try? self.query("conversation-repository-badge-packer")) == nil && pluginText(js(lastAction)) == "Last: close more"
+        }
+
         // A chip opens its settings; its remove badge removes it.
         try press(jsSide, "conversation-repository-badge-backend")
         try waitUntil(timeout: .seconds(5), "Clicking a chip ran its onPress.") { pluginText(js(lastAction)) == "Last: edit backend" }
@@ -235,27 +266,43 @@ extension LinuxUIFixture {
         try press(jsSide, "remove-conversation-repository-backend")
         try waitUntil(timeout: .seconds(5), "The remove badge removed its chip.") { js("conversation-repository-badge-backend") == nil }
         try waitUntil(timeout: .seconds(5), "The remove badge ran its handler.") { pluginText(js(lastAction)) == "Last: remove backend" }
-        try assert(js("conversation-repository-badge-Playhouse-second-line") != nil, "The worktree's chip stays.")
+        try assert(js("conversation-repository-badge-Playhouse") != nil, "The Playhouse chip stays.")
+        _ = try waitInside(jsSide, "conversation-repository-badge-mre", timeout: .seconds(5))
+        try waitUntil(timeout: .seconds(5), "One chip is left behind the JavaScript +1.") { js("conversation-repository-overflow-button")?.name == "1 more repository" }
         try assert(native("native-conversation-repository-badge-backend") != nil, "The native chips keep theirs.")
+        try assert(native("native-conversation-repository-badge-mre") == nil, "The native mre chip stays behind +2.")
         try attach("Repository chips: the JavaScript backend chip removed, native kept")
 
-        // One of several worktrees of a repository: its branch after the name, its actions naming that worktree.
-        let worktreeJS = try waitInside(jsSide, "conversation-repository-badge-Playhouse-second-line")
-        let worktreeNative = try waitInside(nativeSide, "native-conversation-repository-badge-Playhouse-second-line")
+        // A repository with two worktrees: one chip with only its name, its actions naming the repository.
+        let worktreeJS = try waitInside(jsSide, "conversation-repository-badge-Playhouse")
+        let worktreeNative = try waitInside(nativeSide, "native-conversation-repository-badge-Playhouse")
         for side in [worktreeJS, worktreeNative] {
-            // A button reads as its texts joined (by a space on GTK), so the branch follows the name.
-            try assert(side.name == "Playhouse second-line", "The worktree's chip shows its branch after the repository's name: \(side.name)")
+            try assert(side.name == "Playhouse", "The chip names no branch: \(side.name)")
         }
-        try assert(abs(worktreeJS.height - worktreeNative.height) <= 1, "The worktree chips are as tall in both.")
-        try assert(abs(worktreeJS.width - worktreeNative.width) <= 1, "The branch label takes the same room in both: \(worktreeJS.width) vs \(worktreeNative.width)")
-        try attach("Repository chips: the native worktree chip with its branch", elementID: "native-conversation-repository-badge-Playhouse-second-line")
+        try assert(abs(worktreeJS.height - worktreeNative.height) <= 1, "The chips are as tall in both.")
+        try assert(abs(worktreeJS.width - worktreeNative.width) <= 1, "The chips are as wide in both: \(worktreeJS.width) vs \(worktreeNative.width)")
+        try attach("Repository chips: one native chip for Playhouse's two worktrees", elementID: "native-conversation-repository-chip-Playhouse")
         try click(worktreeJS)
-        try waitUntil(timeout: .seconds(5), "The worktree's chip ran its onPress.") { pluginText(js(lastAction)) == "Last: edit Playhouse-second-line" }
-        try press(jsSide, "remove-conversation-repository-Playhouse-second-line")
-        try waitUntil(timeout: .seconds(5), "The remove badge removed that worktree's chip.") {
-            js("conversation-repository-badge-Playhouse-second-line") == nil && pluginText(js(lastAction)) == "Last: remove Playhouse-second-line"
+        try waitUntil(timeout: .seconds(5), "The repository's chip ran its onPress.") { pluginText(js(lastAction)) == "Last: edit Playhouse" }
+
+        // The +N button lists the other chips in a popover; a listed chip acts like the others.
+        try assert(native("native-conversation-repository-overflow-button")?.name == "2 more repositories", "The native +2 is labelled.")
+        try press(nativeSide, "native-conversation-repository-overflow-button")
+        _ = try waitFor("native-conversation-repository-badge-packer", timeout: .seconds(5))
+        _ = try waitFor("native-conversation-repository-badge-mre")
+        try waitUntil(timeout: .seconds(5), "The native +2 ran its onPress.") { pluginText(native(nativeLastAction)) == "Last: open more" }
+        try attach("Repository chips: the native +2 button's list of the other chips")
+        try keys("Escape")
+        try waitUntil(timeout: .seconds(5), "Escape closes the list.") {
+            (try? self.query("native-conversation-repository-badge-packer")) == nil && pluginText(native(nativeLastAction)) == "Last: close more"
         }
-        try assert(native("native-conversation-repository-badge-Playhouse-second-line") != nil, "The native chips keep theirs.")
+        try press(jsSide, "remove-conversation-repository-Playhouse")
+        try waitUntil(timeout: .seconds(5), "The remove badge removed the repository's chip.") {
+            js("conversation-repository-badge-Playhouse") == nil && pluginText(js(lastAction)) == "Last: remove Playhouse"
+        }
+        _ = try waitInside(jsSide, "conversation-repository-badge-packer", timeout: .seconds(5))
+        try assert(js("conversation-repository-overflow-button") == nil, "With two chips left the list empties into the row.")
+        try assert(native("native-conversation-repository-badge-Playhouse") != nil, "The native chips keep theirs.")
     }
 
     // case-contract: test_plugin_composer_renders_from_atoms_like_native | The Plugin Catalog's Composer page shows the conversation composer's box composed in JavaScript from atoms above the native SwiftUI box the conversation uses, built from the same atoms and sample data, each as wide as the page's 764-point column and with the composer's identifiers (the native side prefixed native-), and the JavaScript tree uses only atoms (Panel, Stack, Editor, Button, Icon, Menu, Spacer, Popover, Text, Divider, StepSlider). Both show the editor with its message placeholder, the attach button (a Button labelled Attach files with the paperclip icon), the Skills button (the plain Button atom with the sparkles icon, labelled Skills), the Plan button (labelled Plan mode, the lightbulb.max icon), the Optimized context button right after it (labelled Optimized context, the gauge with a curved arrow icon) and the Goal button (labelled Goal, the GoalIcon asset), all Off with no highlight, the Claude provider menu, the Sonnet 5.5 model button with its Medium effort, the schedule button and a send button that is disabled while the draft is empty, each at the same size in both. Typing in the JavaScript editor runs onChange (Last: edit) and enables Send, Send runs its handler (Last: send followed by the draft) and clears the editor, and the native editor keeps its own text. The attach button runs onPress (Last: attach). The Optimized context button runs onPress (Last: optimized context on), reads On with an orange highlight and icon while Plan and Goal stay off, and pressing it again turns it off (Last: optimized context off). The Plan button runs onPress (Last: plan on), reads On with an orange highlight and icon and shows the Start Implementing button, and pressing it again turns Plan off (Last: plan off) and hides Start Implementing; the Goal button (Last: goal on) reads On with an orange highlight and shows the goal placeholder, and turning Plan on turns Goal off and turning Goal on turns Plan off, so the two are never on together; choosing Codex in the provider menu runs onMenu (Last: provider codex) and shows its title. The model button runs onPress and opens its popover (Last: model picker open) listing the models with the current one checked and the effort slider; choosing a model runs onPress (Last: model claude-opus-5-5), checks it instead and changes the button's model name, moving the effort slider to its last step runs onChange with that effort's value (Last: effort xhigh) and changes the button's effort to Extra High, and Escape runs onDismiss (Last: model picker closed). The schedule button opens its popover (Last: schedule open), whose content stays native. The conversation's own composer is this box: with Debug ▸ Highlight Native Atoms on, a task's composer shows its editor as an Editor atom, its model button in a Popover atom and its provider menu as a Menu atom, with its attach, Skills, Plan, provider, model and send identifiers, and turning the highlight on or off keeps the task open. A Popover shows the children after its first (its anchor) in the popover, so one with only an anchor is valid.

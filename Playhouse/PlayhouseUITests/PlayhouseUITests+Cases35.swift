@@ -770,4 +770,264 @@ extension PlayhouseUITests {
         let recoveredInstructions = recoveredArguments[try XCTUnwrap(recoveredArguments.firstIndex(of: "--append-system-prompt")) + 1]
         XCTAssertTrue(recoveredInstructions.contains("Survey the repository."), "The recovered conversation reaches Claude in its launch instructions.")
     }
+    /// A repository whose `node_modules` is ignored, as a JavaScript project's is.
+    func makeIgnoredDependenciesRepository(_ name: String) throws -> URL {
+        let repository = dataDirectory.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        try runGit(repository, "init", "--initial-branch=main")
+        try runGit(repository, "config", "user.name", "Playhouse Test")
+        try runGit(repository, "config", "user.email", "playhouse-test@example.invalid")
+        try "node_modules/\n".write(to: repository.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "background removal fixture\n".write(to: repository.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try runGit(repository, "add", ".gitignore", "README.md")
+        try runGit(repository, "commit", "-m", "Baseline")
+        return repository
+    }
+
+    /// A large ignored folder like the `node_modules` an agent installs.
+    func fillDependencies(_ worktree: URL, count: Int) throws {
+        for index in 0..<count {
+            let package = worktree.appendingPathComponent("node_modules/package-\(index / 100)", isDirectory: true)
+            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+            try "module.exports = 1;\n".write(to: package.appendingPathComponent("file-\(index).js"), atomically: false, encoding: .utf8)
+        }
+    }
+
+    var pendingDeletionDirectory: URL {
+        dataDirectory.appendingPathComponent("task-worktrees/.pending-deletion", isDirectory: true)
+    }
+
+    func pendingDeletions() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: pendingDeletionDirectory, includingPropertiesForKeys: nil)) ?? [])
+            .sorted { $0.path < $1.path }
+    }
+
+    /// Done tasks leave the board for the Done archive, so the screenshot shows the archive.
+    func assertTaskArchivedWithScreenshot(_ title: String, named name: String) throws {
+        let taskID = try taskID(named: title)
+        element("done-archive-button").click()
+        let row = element("done-archive-task-\(taskID)")
+        XCTAssertTrue(row.waitToExist(timeout: 10), "\(title) should appear in the completed task archive.")
+        // The archive slides in from the window's edge; capture it once it has.
+        let panel = element("done-archive-panel")
+        _ = waitUntil({ panel.exists && panel.frame.maxX <= self.app.windows.firstMatch.frame.maxX + 1 }, timeout: 5)
+        attachScreenshot(named: name)
+        if panel.exists { attachElementScreenshot(panel, named: "\(name) (Done archive)") }
+        element("close-done-archive-button").click()
+    }
+
+    /// Whether a diagnostic event names this pending-deletion folder, which /tmp and
+    /// /private/tmp spell differently.
+    func isPendingFolder(_ event: [String: Any], _ folder: URL) -> Bool {
+        (event["pendingDeletionPath"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } == folder.lastPathComponent
+    }
+
+    func listedWorktrees(_ repository: URL) throws -> [String] {
+        try runGitOutput(repository, "worktree", "list", "--porcelain").split(whereSeparator: \.isNewline)
+            .filter { $0.hasPrefix("worktree ") }.map { String($0.dropFirst("worktree ".count)) }
+    }
+
+    /// A branch Git still thinks is checked out can't be checked out again.
+    func assertBranchFree(_ repository: URL, _ branch: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let checkout = dataDirectory.appendingPathComponent("branch-check-\(UUID().uuidString.prefix(8))")
+        try runGit(repository, "worktree", "add", checkout.path, branch)
+        try runGit(repository, "worktree", "remove", checkout.path)
+    }
+
+    /// Deletes the worktree's admin entry under its repository's `.git/worktrees`, as a removal
+    /// Git half finished leaves it, so Git can no longer read the worktree.
+    func orphanWorktree(_ worktree: URL) throws {
+        let admin = try runGitOutput(worktree, "rev-parse", "--git-dir")
+        try FileManager.default.removeItem(atPath: admin)
+        // The worktree's .git file still points at the deleted entry, so Git can no longer read it.
+        let gitFile = try String(contentsOf: worktree.appendingPathComponent(".git"), encoding: .utf8)
+        XCTAssertTrue(gitFile.contains("worktrees/\(URL(fileURLWithPath: admin).lastPathComponent)"),"The worktree still points at its admin entry.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: admin), "Git can no longer read the orphaned worktree.")
+    }
+
+    // case-contract: test_task_done_and_delete_remove_worktrees_in_background | Moving a reviewed task whose worktree holds a large ignored node_modules folder to Done answers without waiting for its files: before the move returns, the worktree folder is renamed aside into the worktree root's pending-deletion folder and pruned from Git, so its path is gone, `git worktree list` no longer lists it and its branch can be checked out again, while reading the task, its conversation history and its pull request status answer at once. Its files are deleted in the background, which is recorded with its duration, and the renamed folder is gone once that finishes. Deleting a task removes its worktree the same way. A background deletion that fails is recorded with its error and duration and neither fails nor undoes the move; its renamed folder stays in the pending-deletion folder, and a later daemon deletes it in the background, recording a recovery sweep. In the window the task shows in Done as soon as it is dropped there.
+    func test_task_done_and_delete_remove_worktrees_in_background() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        // A folder a daemon that quit before deleting it left behind; the app's daemon deletes it.
+        let leftover = pendingDeletionDirectory.appendingPathComponent("leftover-\(UUID().uuidString)", isDirectory: true)
+        try fillDependencies(leftover, count: 50)
+        let repository = try makeIgnoredDependenciesRepository("background-removal-ui")
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: ["PLAYHOUSE_E2E_WORKTREE_DELETE_DELAY_SECONDS": "15"])
+        XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: leftover.path) }, timeout: 40), "The daemon's sweep deletes the leftover folder.")
+        XCTAssertTrue(waitUntil({
+            ((try? self.diagnosticEvents()) ?? []).contains { $0["event"] as? String == "worktree.removal.delete_succeeded" && $0["reason"] as? String == "recovery" }
+        }, timeout: 10), "The recovery sweep's deletion is recorded.")
+
+        _ = try runCLI(["task", "create", "--title", "Background Done UI", "--prompt", "Fixture task description.", "--repo", repository.path])
+        openTask(named: "Background Done UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Background Done UI")
+        element("back-to-board-button").click()
+        let record = try XCTUnwrap((taskRecord(named: "Background Done UI")?["repositoryWorktrees"] as? [[String: Any]])?.first)
+        let worktree = URL(fileURLWithPath: try XCTUnwrap(record["worktreePath"] as? String))
+        let branch = try XCTUnwrap(record["branch"] as? String)
+        try fillDependencies(worktree, count: 1000)
+        let card = app.buttons["Background Done UI"].firstMatch
+        XCTAssertTrue(card.waitToExist(timeout: 5))
+        dragTaskToDone(card)
+        let dropped = Date()
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(named: "Background Done UI")?["status"] as? String) == "Done" }, timeout: 5),
+                      "The task is Done as soon as it is dropped there.")
+        XCTAssertLessThan(Date().timeIntervalSince(dropped), 6, "Done must not wait for the worktree's files to be deleted.")
+        XCTAssertFalse(app.staticTexts["Couldn't move task to Done"].exists)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree.path), "The worktree folder is renamed aside before the move answers.")
+        let pending = pendingDeletions()
+        XCTAssertEqual(pending.count, 1, "The renamed worktree waits in the pending-deletion folder.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pending[0].appendingPathComponent("node_modules").path), "Its files are still being deleted.")
+        XCTAssertFalse(try listedWorktrees(repository).contains(worktree.path), "Git no longer lists the removed worktree.")
+        try assertBranchFree(repository, branch)
+        try runGit(repository, "show-ref", "--verify", "--quiet", "refs/heads/\(branch)")
+        let doneTaskID = try taskID(named: "Background Done UI")
+        let readStarted = Date()
+        _ = try runCLI(["conversation", "history", doneTaskID])
+        _ = try runCLI(["task", "pr", "status", doneTaskID], extraEnvironment: try makeGitHubStateFixture(expectedNumbers: []))
+        XCTAssertLessThan(Date().timeIntervalSince(readStarted), 6, "Reading the history and pull requests doesn't wait for the deletion.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pending[0].path), "The deletion is still held back while the task is read.")
+        try assertTaskArchivedWithScreenshot("Background Done UI", named: "Done answers while the worktree's files are still being deleted")
+        XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: pending[0].path) }, timeout: 40), "The background deletion removes the renamed worktree.")
+        // The deletion is recorded just after the folder goes.
+        XCTAssertTrue(waitUntil({
+            ((try? self.diagnosticEvents()) ?? []).contains {
+                $0["event"] as? String == "worktree.removal.delete_succeeded" && self.isPendingFolder($0, pending[0]) && $0["durationMilliseconds"] != nil
+            }
+        }, timeout: 10), "The deletion is recorded with its duration.")
+
+        // Deleting a task removes its worktree the same way.
+        _ = try runCLI(["task", "create", "--title", "Background delete UI", "--prompt", "Fixture task description.", "--repo", repository.path])
+        openTask(named: "Background delete UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Background delete UI")
+        element("back-to-board-button").click()
+        let deletedRecord = try XCTUnwrap((taskRecord(named: "Background delete UI")?["repositoryWorktrees"] as? [[String: Any]])?.first)
+        let deletedWorktree = URL(fileURLWithPath: try XCTUnwrap(deletedRecord["worktreePath"] as? String))
+        try fillDependencies(deletedWorktree, count: 300)
+        deleteTaskFromContextMenu("Background delete UI")
+        XCTAssertTrue(element("confirm-delete-task-button").waitToExist(timeout: 5))
+        element("confirm-delete-task-button").click()
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(named: "Background delete UI")) == nil }, timeout: 6), "The delete doesn't wait for the worktree's files.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deletedWorktree.path))
+        XCTAssertFalse(try listedWorktrees(repository).contains(deletedWorktree.path))
+        let pendingDelete = pendingDeletions()
+        XCTAssertEqual(pendingDelete.count, 1)
+        // A folder that can't leave the pending-deletion folder can't be deleted: the failure is
+        // recorded, the delete stands and the folder waits for a later sweep.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: pendingDeletionDirectory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pendingDeletionDirectory.path) }
+        XCTAssertTrue(waitUntil({
+            ((try? self.diagnosticEvents()) ?? []).contains {
+                $0["event"] as? String == "worktree.removal.delete_failed" && self.isPendingFolder($0, pendingDelete[0])
+                    && $0["errorDescription"] != nil && $0["durationMilliseconds"] != nil
+            }
+        }, timeout: 40), "The failed deletion is recorded with its error and duration.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pendingDelete[0].path), "A failed deletion leaves the renamed folder for the sweep.")
+        XCTAssertFalse(app.buttons["Background delete UI"].exists, "A failed background deletion doesn't bring the task back.")
+        XCTAssertFalse(app.staticTexts["Couldn't delete task"].exists)
+    }
+
+    // case-contract: test_task_done_removes_orphaned_worktree | A task whose worktree Git no longer knows (its admin entry under the repository's .git/worktrees is gone, as a removal Git half finished leaves it, so every Git command in the folder fails) still moves to Done without confirmation: the move records the worktree as orphaned instead of failing on git status, renames it aside and deletes it in the background, so its folder is gone afterwards and Git doesn't list it. Deleting a task whose worktree is orphaned the same way succeeds and removes the folder. In the window, dropping the orphaned task on Done moves it to Done with no error alert.
+    func test_task_done_removes_orphaned_worktree() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        launchApp(defaultParent: fixture.parent.path)
+        _ = try runCLI(["task", "create", "--title", "Orphaned Done UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
+        openTask(named: "Orphaned Done UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Orphaned Done UI")
+        element("back-to-board-button").click()
+        let worktree = URL(fileURLWithPath: try XCTUnwrap((taskRecord(named: "Orphaned Done UI")?["repositoryWorktrees"] as? [[String: Any]])?.first?["worktreePath"] as? String))
+        try orphanWorktree(worktree)
+        let card = app.buttons["Orphaned Done UI"].firstMatch
+        XCTAssertTrue(card.waitToExist(timeout: 5))
+        dragTaskToDone(card)
+        XCTAssertFalse(app.sheets.buttons["Discard Changes and Mark Done"].waitToExist(timeout: 2), "An orphaned worktree has no changes to confirm discarding.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(named: "Orphaned Done UI")?["status"] as? String) == "Done" }, timeout: 15),
+                      "The orphaned task moves to Done.")
+        XCTAssertFalse(app.staticTexts["Couldn't move task to Done"].exists, "No error alert appears.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree.path), "The orphaned worktree's folder is taken away.")
+        XCTAssertFalse(try listedWorktrees(fixture.primary).contains(worktree.path))
+        XCTAssertTrue(try diagnosticEvents().contains { $0["event"] as? String == "worktree.check_changes.orphaned" && $0["worktreePath"] as? String == worktree.path },
+                      "The change check records the orphaned worktree instead of failing.")
+        try assertTaskArchivedWithScreenshot("Orphaned Done UI", named: "An orphaned worktree's task moves to Done without an error")
+        XCTAssertTrue(waitUntil({ self.pendingDeletions().isEmpty }, timeout: 40), "The orphaned folder is deleted in the background.")
+
+        _ = try runCLI(["task", "create", "--title", "Orphaned delete UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
+        openTask(named: "Orphaned delete UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Orphaned delete UI")
+        element("back-to-board-button").click()
+        let deletedWorktree = URL(fileURLWithPath: try XCTUnwrap((taskRecord(named: "Orphaned delete UI")?["repositoryWorktrees"] as? [[String: Any]])?.first?["worktreePath"] as? String))
+        try orphanWorktree(deletedWorktree)
+        deleteTaskFromContextMenu("Orphaned delete UI")
+        XCTAssertTrue(element("confirm-delete-task-button").waitToExist(timeout: 5), "A task with a conversation still asks before it is deleted.")
+        element("confirm-delete-task-button").click()
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(named: "Orphaned delete UI")) == nil }, timeout: 10))
+        XCTAssertFalse(app.staticTexts["Couldn't delete task"].exists)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deletedWorktree.path))
+        XCTAssertTrue(waitUntil({ self.pendingDeletions().isEmpty }, timeout: 40))
+    }
+
+    // case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree Git lost track of, and later whose worktree folder was deleted by hand, still reads its pull request: `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link while the folder is missing and no pull request alert appears; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
+    func test_task_pr_status_survives_missing_worktree() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"]))
+        let callsURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_CALL_LOG"]))
+        func callCount() -> Int { ((try? String(contentsOf: callsURL, encoding: .utf8)) ?? "").split(whereSeparator: \.isNewline).count }
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: ghEnvironment.merging(Self.prCheckCooldownEnvironment) { $1 })
+        let created = try XCTUnwrap(try runCLI(["task", "create", "--title", "Missing worktree PR UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(created["id"] as? String)
+        try setPullRequestMode("manual", taskID: taskID)
+        openTask(named: "Missing worktree PR UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Missing worktree PR UI")
+        element("back-to-board-button").click()
+        let record = try XCTUnwrap((taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])?.first)
+        let worktree = URL(fileURLWithPath: try XCTUnwrap(record["worktreePath"] as? String))
+        let branch = try XCTUnwrap(record["branch"] as? String)
+        let url = "https://github.com/playhouse-test/fixture/pull/641"
+        try "head.\(branch)=641\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "link", taskID, "--worktree", worktree.path, "--url", url], extraEnvironment: ghEnvironment)
+        let link = app.links["task-pr-link-\(taskID)-641"]
+        XCTAssertTrue(link.waitToExist(timeout: 20), app.debugDescription)
+        let alert = app.sheets.matching(NSPredicate(format: "label == %@", "alert")).firstMatch
+
+        // Git loses track of the worktree, then its folder is deleted by hand.
+        try orphanWorktree(worktree)
+        try FileManager.default.removeItem(at: worktree)
+        func probeAgain(_ message: String) {
+            let before = callCount()
+            Thread.sleep(forTimeInterval: Self.prCheckCooldown + 0.2)
+            activateOtherAppThenReturn()
+            XCTAssertTrue(waitUntil({ callCount() > before }, timeout: 15), message)
+        }
+        probeAgain("Regaining focus probes the pull request of the missing worktree.")
+        XCTAssertFalse(alert.waitToExist(timeout: 3), "A missing worktree folder doesn't fail the pull request probe.")
+        XCTAssertTrue(link.exists, "The card keeps its pull request link.")
+        XCTAssertTrue(waitUntil({ link.value as? String == "green" }, timeout: 10), "The probe still reads the pull request's checks: \(String(describing: link.value))")
+        revealOnBoard(link)
+        attachScreenshot(named: "The card keeps its pull request after the worktree folder was deleted")
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "The card's pull request link with its worktree folder gone")
+        let status = try XCTUnwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]])
+        XCTAssertEqual(status.map { [$0["number"] as? Int ?? 0] }, [[641]])
+        XCTAssertEqual(status.first?["worktreePath"] as? String, worktree.path)
+
+        // A probe that keeps failing the same way alerts once.
+        try "head.\(branch)=641\n641.checks=unknown-state\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        probeAgain("Regaining focus probes again.")
+        XCTAssertTrue(alert.waitToExist(timeout: 10), "A failing probe raises the alert.")
+        XCTAssertTrue(alert.staticTexts["Pull request operation failed"].exists)
+        attachScreenshot(named: "A failing probe raises the alert once")
+        alert.buttons["OK"].click()
+        XCTAssertTrue(waitForDisappearance(alert))
+        probeAgain("Regaining focus probes once more.")
+        XCTAssertFalse(alert.waitToExist(timeout: 3), "The same failure on a later probe doesn't raise the alert again.")
+
+        try "head.\(branch)=641\n641=merged\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        probeAgain("Regaining focus reads the merged pull request.")
+        let card = element("task-card-\(taskID)")
+        dragTaskToDone(card)
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Done" }, timeout: 15),
+                      "The merge is confirmed without the worktree folder and the task moves to Done.")
+        XCTAssertFalse(app.staticTexts["Couldn't move task to Done"].exists)
+        XCTAssertFalse(alert.exists)
+    }
 }

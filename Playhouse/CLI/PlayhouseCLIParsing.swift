@@ -237,6 +237,26 @@ extension PlayhouseCLI {
             case "cpu-usage":
                 let id = try firstPositional(tail)
                 return BridgeRequest(command: "task.cpu-usage", arguments: ["taskID": .string(id)])
+            case "dependency":
+                guard let action = tail.first else { throw CLIError.usage("Missing task dependency operation.") }
+                let arguments = Array(tail.dropFirst())
+                switch action {
+                case "list":
+                    guard arguments.count == 1, !arguments[0].hasPrefix("--") else { throw CLIError.usage("Use: playhouse task dependency list <task-id>") }
+                    return BridgeRequest(command: "task.dependency.list", arguments: ["taskID": .string(arguments[0])])
+                case "add", "remove":
+                    let usage = "Use: playhouse task dependency \(action) <task-id> --on <task-id> [--on <task-id>...]"
+                    guard let id = arguments.first, !id.hasPrefix("--") else { throw CLIError.usage(usage) }
+                    let flags = try parseFlags(Array(arguments.dropFirst()), valueFlags: ["--on"])
+                    return BridgeRequest(command: "task.dependency.\(action)", arguments: [
+                        "taskID": .string(id), "dependencyIDs": .array(try requiredFlag("--on", flags: flags).map(BridgeValue.string))
+                    ])
+                case "start-ready":
+                    guard arguments.isEmpty else { throw CLIError.usage("Use: playhouse task dependency start-ready") }
+                    return BridgeRequest(command: "task.dependency.start-ready")
+                default:
+                    throw CLIError.unknownCommand(args)
+                }
             case "move":
                 let flags = Array(tail.dropFirst(2))
                 guard tail.count >= 2, Set(flags).isSubset(of: ["--allow-unmerged", "--discard-changes"]), Set(flags).count == flags.count else {
@@ -418,9 +438,16 @@ extension PlayhouseCLI {
                     }
                     return BridgeRequest(command: "task.repository.add-worktree", arguments: arguments)
                 case "remove", "renew", "resolve":
-                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--repo", "--worktree", "--worktree-branch"])
+                    // remove --all-worktrees takes every worktree of the --repo repository.
+                    let rest = Array(tail.dropFirst(2))
+                    let allWorktrees = tail[0] == "remove" && rest.contains("--all-worktrees")
+                    let flags = try parseFlags(rest.filter { !allWorktrees || $0 != "--all-worktrees" }, valueFlags: ["--repo", "--worktree", "--worktree-branch"])
+                    if allWorktrees, flags["--repo"] == nil || flags["--worktree"] != nil || flags["--worktree-branch"] != nil {
+                        throw CLIError.usage("Use: playhouse task repository remove <task-id> --repo <path> --all-worktrees")
+                    }
                     var arguments = try Self.worktreeArguments(flags, usage: "Use: playhouse task repository \(tail[0]) <task-id> (--repo <path>|--worktree <path>)")
                     arguments["taskID"] = .string(id)
+                    if allWorktrees { arguments["allWorktrees"] = .boolean(true) }
                     return BridgeRequest(command: "task.repository.\(tail[0])", arguments: arguments)
                 case "recent":
                     guard tail.count == 2 else { throw CLIError.usage("Use: playhouse task repository recent <task-id>") }
