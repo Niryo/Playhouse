@@ -43,7 +43,8 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             active = runtime.Path(str(runtime.sys.argv[0]) + ".classifier-active")
             release = runtime.Path(str(runtime.sys.argv[0]) + ".classifier-release")
             active.write_text("The fallback classifier is held in the background.\n", encoding="utf-8")
-            deadline = runtime.time.monotonic() + 30
+            # Long enough for a loaded Linux GTK run to reach its release; every test releases it.
+            deadline = runtime.time.monotonic() + 120
             while not release.exists() and runtime.time.monotonic() < deadline:
                 runtime.time.sleep(0.02)
             released = release.exists()

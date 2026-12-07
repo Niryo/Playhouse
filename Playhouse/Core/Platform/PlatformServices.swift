@@ -45,6 +45,9 @@ package protocol PlatformServices: AnyObject {
     var activeScreenVisibleFrame: CGRect? { get }
     /// The visible area of the main screen.
     var mainScreenVisibleFrame: CGRect? { get }
+    /// Widens the active window to `width` when it is narrower, after its content's minimum
+    /// width grew. SwiftUI does this itself, so only a platform whose windows don't needs it.
+    func growActiveWindow(toMinimumWidth width: CGFloat)
     /// Whether the primary mouse button is down right now, as during a drag the app can't see.
     var isPrimaryMouseButtonDown: Bool { get }
     /// Shows an error in a modal alert, returning once the user dismisses it.
@@ -78,6 +81,10 @@ package protocol PlatformServices: AnyObject {
     func unregisterSchedulerAgent() throws
     /// Opens the system settings where the user approves the agent.
     func openLoginItemSettings()
+}
+
+package extension PlatformServices {
+    func growActiveWindow(toMinimumWidth width: CGFloat) {}
 }
 
 /// What the open panel asks for.
