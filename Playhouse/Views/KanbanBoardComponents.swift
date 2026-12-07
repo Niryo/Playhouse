@@ -157,6 +157,8 @@ package struct KanbanColumnView: PHView {
     package var labelTags: [UUID: TaskItemModel.LabelTag] = [:]
     package var epicActions = EpicBoardActions()
     package let onMoveTask: (UUID, TaskStatus) -> Void
+    /// A Backlog card's Send button: starts the task with its saved description.
+    package var onStartTask: (BoardTask) -> Void = { _ in }
     /// What the cards' plugins (`PluginPlacement.taskItem`) can do on the board.
     package let pluginActions: PluginUIActions
     /// Presents a card plugin's modal, sidebar or page for its task.
@@ -279,6 +281,7 @@ package struct KanbanColumnView: PHView {
             onRename: { onRenameTask(task) },
             onDelete: { onDeleteTask(task) },
             onShowTokenStats: { onShowTaskTokenStats(task) },
+            onStart: task.offersBacklogStart ? { onStartTask(task) } : nil,
             pluginActions: pluginActions,
             onOpenPlugin: { onOpenPlugin($0, task) },
             onAddPlugin: onAddPlugin,
@@ -297,7 +300,7 @@ package struct KanbanColumnView: PHView {
         }
     }
 
-    package init(status: TaskStatus, tasks: [BoardTask], epics: [BacklogEpic] = [], epicTags: [UUID: TaskItemModel.EpicTag] = [:], labelTags: [UUID: TaskItemModel.LabelTag] = [:], epicActions: EpicBoardActions = EpicBoardActions(), onMoveTask: @escaping (UUID, TaskStatus) -> Void, pluginActions: PluginUIActions, onOpenPlugin: @escaping (PluginRecord, BoardTask) -> Void, onAddPlugin: @escaping (PluginPlacement) -> Void, onAddTask: @escaping () -> Void, onOpenTask: @escaping (BoardTask) -> Void, onRenameTask: @escaping (BoardTask) -> Void, onDeleteTask: @escaping (BoardTask) -> Void, onShowTaskTokenStats: @escaping (BoardTask) -> Void, onEditTaskLabels: @escaping (BoardTask) -> Void = { _ in }, draggedTaskID: PHBinding<UUID?>, acceptsDraggedTask: Bool, minHeight: CGFloat) {
+    package init(status: TaskStatus, tasks: [BoardTask], epics: [BacklogEpic] = [], epicTags: [UUID: TaskItemModel.EpicTag] = [:], labelTags: [UUID: TaskItemModel.LabelTag] = [:], epicActions: EpicBoardActions = EpicBoardActions(), onMoveTask: @escaping (UUID, TaskStatus) -> Void, onStartTask: @escaping (BoardTask) -> Void = { _ in }, pluginActions: PluginUIActions, onOpenPlugin: @escaping (PluginRecord, BoardTask) -> Void, onAddPlugin: @escaping (PluginPlacement) -> Void, onAddTask: @escaping () -> Void, onOpenTask: @escaping (BoardTask) -> Void, onRenameTask: @escaping (BoardTask) -> Void, onDeleteTask: @escaping (BoardTask) -> Void, onShowTaskTokenStats: @escaping (BoardTask) -> Void, onEditTaskLabels: @escaping (BoardTask) -> Void = { _ in }, draggedTaskID: PHBinding<UUID?>, acceptsDraggedTask: Bool, minHeight: CGFloat) {
         self.status = status
         self.tasks = tasks
         self.epics = epics
@@ -305,6 +308,7 @@ package struct KanbanColumnView: PHView {
         self.labelTags = labelTags
         self.epicActions = epicActions
         self.onMoveTask = onMoveTask
+        self.onStartTask = onStartTask
         self.pluginActions = pluginActions
         self.onOpenPlugin = onOpenPlugin
         self.onAddPlugin = onAddPlugin
@@ -355,6 +359,8 @@ private struct TaskCardView: PHView {
     let onRename: () -> Void
     let onDelete: () -> Void
     let onShowTokenStats: () -> Void
+    /// Set on a Backlog card whose task hasn't started.
+    let onStart: (() -> Void)?
     let pluginActions: PluginUIActions
     let onOpenPlugin: (PluginRecord) -> Void
     let onAddPlugin: (PluginPlacement) -> Void
@@ -378,7 +384,8 @@ private struct TaskCardView: PHView {
                 default: break
                 }
             },
-            showTokenStats: onShowTokenStats
+            showTokenStats: onShowTokenStats,
+            start: { onStart?() }
         ), pluginRow: PHAnyView(TaskItemPluginRow(
             task: task, hasBuiltInControls: model.hasPluginRow, actions: pluginActions, open: onOpenPlugin, add: onAddPlugin
         )))
@@ -395,6 +402,7 @@ private struct TaskCardView: PHView {
             canMoveToDone: onMoveToDone != nil,
             canMoveToReview: onMoveToReview != nil
         )
+        model.canStart = onStart != nil
         model.canMoveToEpic = true
         model.canEditLabels = true
         model.epic = epicTag

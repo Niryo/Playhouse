@@ -323,7 +323,8 @@
     "test_task_pr_autopilot_checks_out_link_only_pull_request",
     "test_task_done_and_delete_remove_worktrees_in_background",
     "test_task_done_removes_orphaned_worktree",
-    "test_task_pr_status_survives_missing_worktree"
+    "test_task_pr_status_survives_missing_worktree",
+    "test_task_start_sends_backlog_task_with_its_description"
   ],
   "ui": [
     "test_agents_info_shows_provider_usage_and_accounts",
@@ -526,7 +527,8 @@
     "test_task_pr_status_survives_missing_worktree",
     "test_standalone_chat_separate_model_and_pages_round_trip",
     "test_standalone_chat_page_sessions_isolate_context",
-    "test_standalone_chat_claude_fallback_classifier"
+    "test_standalone_chat_claude_fallback_classifier",
+    "test_task_start_sends_backlog_task_with_its_description"
   ],
   "installed": [
     "test_update_rejects_tampered_release",

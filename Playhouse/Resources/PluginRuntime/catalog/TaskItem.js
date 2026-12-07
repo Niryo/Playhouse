@@ -77,7 +77,14 @@ function TaskItem(props) {
           testID: "task-token-usage-counter-" + id, label: task.tokens.description, hint: "Open Token Stats",
           help: task.tokens.description + ". Click for Token Stats", paddingX: 4,
           onPress: on.showTokenStats
-        }, h(Text, { size: 10, weight: "medium", design: "monospaced", color: task.tokens.color, numeric: true }, task.tokens.compact)) : null)));
+        }, h(Text, { size: 10, weight: "medium", design: "monospaced", color: task.tokens.color, numeric: true }, task.tokens.compact)) : null,
+        // A Backlog task that hasn't started shows its Send arrow on the right.
+        task.canStart ? h(Spacer, { minLength: 8 }) : null,
+        task.canStart ? h(Button, {
+          emphasis: 6, overhang: true, testID: "task-start-button-" + id,
+          label: "Send", hint: "Start this task with its description", help: "Send for implementation", paddingX: 4,
+          onPress: on.start
+        }, h(Icon, { name: "arrow.right", size: 10, weight: "semibold", color: "text" })) : null)));
 }
 
 function Example() {
@@ -93,7 +100,8 @@ function Example() {
   var on = {
     open: function () { opened[1](function (count) { return count + 1; }); },
     menu: function (item) { lastAction[1]("menu " + item); },
-    showTokenStats: function () { lastAction[1]("token stats"); }
+    showTokenStats: function () { lastAction[1]("token stats"); },
+    start: function () { lastAction[1]("start"); }
   };
 
   return h(Stack, { axis: "v", spacing: 12, align: "leading" },

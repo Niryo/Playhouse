@@ -207,11 +207,102 @@ extension LinuxUIFixture {
         _ = try waitFor("task-status-message", timeout: .seconds(10)) { $0.label.contains("no description") }
         try attach("Task with no description left Blocked after its dependencies")
     }
+
+    // The card's Send button and `task start` both reach TaskScheduler.startFromBacklog, which
+    // sends through the shared ConversationManager.send as a dependency start does, so one
+    // representative provider (Claude) covers it.
+    // case-contract: test_task_start_sends_backlog_task_with_its_description | task start <task-id> starts a Backlog task at once with its saved description: it answers with the task In Progress, its description as the submitted prompt and no unsent draft, the turn runs with the task's provider and the task follows the ordinary lifecycle, keeping its description. Starting it again is refused as invalid_transition and sends nothing; a Backlog task with no description is refused as invalid_argument and stays in Backlog with no turn; an unknown task is not_found. In the window every Backlog card whose task hasn't started shows a Send arrow on its time row. Clicking it on a card with no description raises the Couldn't start task alert saying the task has no description, and the task stays in Backlog with no turn; clicking it on a card with a description starts the task without opening it: the card leaves Backlog with no Send arrow and the turn sends the description once. A start whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, which its card shows, and its description back as the unsent draft. The task and chat agents' help lists task start.
+    func test_task_start_sends_backlog_task_with_its_description() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-backlog-start")
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let ready = try createClaudeTask("Ready step")
+        let blank = try createClaudeTask("Blank step")
+        try cli(["task", "prompt", blank, "--text", ""])
+
+        // Every unstarted Backlog card shows the Send arrow on its time row.
+        let backlog = try waitFor("column-backlog", timeout: .seconds(10))
+        let readyCard = try waitFor("task-card-\(ready)", timeout: .seconds(10))
+        _ = try waitFor("task-card-\(blank)", timeout: .seconds(10))
+        try assert(readyCard.left >= backlog.left && readyCard.right <= backlog.right, "The task waits in Backlog")
+        let send = try waitFor("task-start-button-\(ready)", timeout: .seconds(10)) { $0.name == "Send" }
+        let createdTime = try waitFor("task-created-time-\(ready)")
+        try assert(abs(send.midY - createdTime.midY) < 12, "Send sits on the card's time row")
+        try assert(send.left > createdTime.right, "Send follows the time, on the right")
+        let blankSend = try waitFor("task-start-button-\(blank)", timeout: .seconds(10))
+        try attach("Backlog card with its Send arrow", elementID: "task-card-\(ready)")
+        try attach("Backlog card with no description, also with its Send arrow", elementID: "task-card-\(blank)")
+        try attach("Board with sendable Backlog tasks")
+
+        // Send on a task with no description says so and starts nothing.
+        let promptsBeforeBlank = claudeFixturePrompts()
+        try click(blankSend)
+        let message = try waitForAlert(title: "Couldn't start task", timeout: .seconds(15))
+        try assert(message.contains("no description"), "The alert says the task has no description: \(message)")
+        try attach("Send on a task with no description raises the alert")
+        try dismissAlert("OK")
+        try assert(try taskRecord(id: blank)?["status"] as? String == "Backlog", "The task stays in Backlog")
+        try assert(claudeFixturePrompts() == promptsBeforeBlank, "No turn starts for it")
+        _ = try waitFor("task-start-button-\(blank)")
+
+        // Send starts the task without opening it, with its saved description, once.
+        try click(send)
+        try waitUntil(timeout: .seconds(15), "Send moves the task out of Backlog") {
+            try taskRecord(id: ready)?["status"] as? String != "Backlog"
+        }
+        try assert(exists("board-title"), "Send doesn't open the task")
+        try waitForSettledTask(ready, "The started task follows the ordinary lifecycle")
+        try assert(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count == 1, "The turn sends the saved description once")
+        let finished = try unwrap(try taskRecord(id: ready), "task")
+        try assert(finished["conversationProvider"] as? String == "claude", "The task's provider runs the turn")
+        try assert(finished["savedPrompt"] as? String == Self.dependentTaskPrompt, "The task keeps its description")
+        let moved = try waitFor("task-card-\(ready)", timeout: .seconds(10)) { $0.left > backlog.right }
+        try assert(moved.left > backlog.right, "The card leaves Backlog")
+        try waitForAbsence("task-start-button-\(ready)")
+        try attach("Started card without its Send button", elementID: "task-card-\(ready)")
+        try attach("Board after Send started the task")
+
+        // The CLI refuses a second start, a task with no description and an unknown task.
+        try assert(errorCode(try runCLI(["task", "start", ready], expectedStatus: 1, extraEnvironment: environment)) == "invalid_transition", "A started task can't start again")
+        try assert(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count == 1, "A started task isn't sent twice")
+        let promptsBefore = claudeFixturePrompts()
+        let empty = try runCLI(["task", "start", blank], expectedStatus: 2, extraEnvironment: environment)
+        try assert(errorCode(empty) == "invalid_argument", "A task with no description can't start")
+        try assert(((empty["error"] as? [String: Any])?["message"] as? String)?.contains("no description") == true, "The error says why")
+        try assert(try taskRecord(id: blank)?["status"] as? String == "Backlog", "A task with no description stays in Backlog")
+        try assert(claudeFixturePrompts() == promptsBefore, "No turn starts for it")
+        try assert(errorCode(try runCLI(["task", "start", UUID().uuidString], expectedStatus: 3)) == "not_found", "An unknown task is not_found")
+
+        // A start whose turn can't begin leaves the task Blocked, its card saying why, with its
+        // description back as the draft.
+        let failing = try createClaudeTask("Missing provider step")
+        _ = try waitFor("task-start-button-\(failing)", timeout: .seconds(10))
+        try assert(try cli(["task", "start", failing], extraEnvironment: ["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": "none"])["status"] as? String == "In Progress", "task start claims the task")
+        // The send's own failure handling can show Blocked first; the start's message follows it.
+        try waitUntil(timeout: .seconds(30), "A start whose turn can't begin leaves the task Blocked saying so") {
+            let record = try taskRecord(id: failing)
+            return record?["status"] as? String == "Blocked" && (record?["statusMessage"] as? String)?.hasPrefix("It couldn't start") == true
+        }
+        let failed = try unwrap(try taskRecord(id: failing), "task")
+        try assert((failed["statusMessage"] as? String)?.contains("Claude Code wasn't found") == true, "The message names why it couldn't start")
+        try assert(failed["savedPrompt"] as? String == Self.dependentTaskPrompt, "The description is kept")
+        try assert(failed["hasUnsentDraft"] as? Bool == true, "The description waits as the draft for a retry")
+        try assert(failed["pendingSubmittedPrompt"] as? String == nil, "Nothing is left pending")
+        _ = try waitFor("task-status-message-\(failing)", timeout: .seconds(15)) { $0.label.hasPrefix("It couldn't start") }
+        try waitForAbsence("task-start-button-\(failing)")
+        try attach("Blocked card saying it couldn't start", elementID: "task-card-\(failing)")
+
+        // The task and chat agents' help lists it.
+        for audience in ["task", "chat"] {
+            let help = String(decoding: try command(cliPath, ["help", "--for", audience], status: 0, environment: baseEnvironment()), as: UTF8.self)
+            try assert(help.contains("playhouse task start <task-id>"), "The \(audience) agent's help lists task start")
+        }
+    }
 }
 
 extension LinuxUIFixture {
     static let casesTaskDependencies: [String: LinuxUICase] = [
         "test_task_dependencies_start_the_task_once_all_are_done": { try $0.test_task_dependencies_start_the_task_once_all_are_done() },
         "test_task_dependencies_reject_cycles_and_can_be_removed": { try $0.test_task_dependencies_reject_cycles_and_can_be_removed() },
+        "test_task_start_sends_backlog_task_with_its_description": { try $0.test_task_start_sends_backlog_task_with_its_description() },
     ]
 }

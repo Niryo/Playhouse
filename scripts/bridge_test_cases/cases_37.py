@@ -148,3 +148,57 @@ class BridgeTestCases37:
         self.assertEqual(blocked["status"], "Blocked", "A task with no description can't start by itself.")
         self.assertIn("no description", blocked["statusMessage"])
         self.assertEqual(self.fixture_user_prompts(executable).count("Fixture task description."), prompts_before, "No turn starts for it.")
+
+    # The card's Send button and `task start` both reach TaskScheduler.startFromBacklog, which
+    # sends through the shared ConversationManager.send as a dependency start does, so one
+    # representative provider (Claude) covers it.
+    # case-contract: test_task_start_sends_backlog_task_with_its_description | task start <task-id> starts a Backlog task at once with its saved description: it answers with the task In Progress, its description as the submitted prompt and no unsent draft, the turn runs with the task's provider and the task follows the ordinary lifecycle, keeping its description. Starting it again is refused as invalid_transition and sends nothing; a Backlog task with no description is refused as invalid_argument and stays in Backlog with no turn; an unknown task is not_found. In the window every Backlog card whose task hasn't started shows a Send arrow on its time row. Clicking it on a card with no description raises the Couldn't start task alert saying the task has no description, and the task stays in Backlog with no turn; clicking it on a card with a description starts the task without opening it: the card leaves Backlog with no Send arrow and the turn sends the description once. A start whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, which its card shows, and its description back as the unsent draft. The task and chat agents' help lists task start.
+    def test_task_start_sends_backlog_task_with_its_description(self):
+        environment = self.install_claude_fixture("claude-fixture-backlog-start")
+        executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
+        ready = self.create_task("Ready step", provider="claude")["id"]
+        blank = self.create_task("Blank step", provider="claude")["id"]
+        self.assert_success(self.call_cli("task", "prompt", blank, "--text", "")[0])
+
+        started = self.assert_success(self.call_cli("task", "start", ready, extra_environment=environment)[0])
+        self.assertEqual(started["status"], "In Progress", "task start answers with the task In Progress.")
+        self.assertEqual(started["pendingSubmittedPrompt"], "Fixture task description.", "The description is the submitted prompt.")
+        self.assertFalse(started["hasUnsentDraft"], "The started description isn't an unsent draft.")
+        finished = self.wait_for_task_status(ready, {"Review", "Waiting Response"})
+        self.assertEqual(self.fixture_user_prompts(executable).count("Fixture task description."), 1, "The turn sends the saved description.")
+        self.assertEqual(finished["conversationProvider"], "claude")
+        self.assertEqual(finished["savedPrompt"], "Fixture task description.", "The task keeps its description.")
+
+        again, _ = self.call_cli("task", "start", ready, extra_environment=environment, expected_status=1)
+        self.assert_failure(again, "invalid_transition")
+        self.assertEqual(self.fixture_user_prompts(executable).count("Fixture task description."), 1, "A started task isn't sent twice.")
+
+        prompts_before = self.fixture_user_prompts(executable)
+        empty, _ = self.call_cli("task", "start", blank, extra_environment=environment, expected_status=2)
+        self.assert_failure(empty, "invalid_argument")
+        self.assertIn("no description", empty["error"]["message"])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", blank)[0])["status"], "Backlog", "A task with no description stays in Backlog.")
+        self.assertEqual(self.fixture_user_prompts(executable), prompts_before, "No turn starts for it.")
+        self.assert_failure(self.call_cli("task", "start", str(uuid.uuid4()), expected_status=3)[0], "not_found")
+
+        # A start whose turn can't begin leaves the task Blocked with its description as the draft.
+        failing = self.create_task("Missing provider step", provider="claude")["id"]
+        claimed = self.assert_success(self.call_cli("task", "start", failing, extra_environment={"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": "none"})[0])
+        self.assertEqual(claimed["status"], "In Progress")
+        # The send's own failure handling can show Blocked first; the start's message follows it.
+        deadline = time.monotonic() + 30
+        failed = self.wait_for_task_status(failing, {"Blocked"})
+        while not (failed.get("statusMessage") or "").startswith("It couldn't start") and time.monotonic() < deadline:
+            time.sleep(0.25)
+            failed = self.assert_success(self.call_cli("task", "get", failing)[0])
+        self.assertEqual(failed["status"], "Blocked")
+        self.assertTrue(failed["statusMessage"].startswith("It couldn't start"), failed["statusMessage"])
+        self.assertIn("Claude Code wasn't found", failed["statusMessage"], "The message names why it couldn't start.")
+        self.assertEqual(failed["savedPrompt"], "Fixture task description.")
+        self.assertTrue(failed["hasUnsentDraft"], "The description waits as the draft for a retry.")
+        self.assertIsNone(failed.get("pendingSubmittedPrompt"))
+
+        help_environment = {**os.environ, "PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory), "PLAYHOUSE_BRIDGE_SERVICE_NAME": arguments.service_name}
+        for audience in ("task", "chat"):
+            help_text = subprocess.run([str(self.cli), "help", "--for", audience], capture_output=True, text=True, timeout=30, env=help_environment).stdout
+            self.assertIn("playhouse task start <task-id>", help_text, f"The {audience} agent's help lists task start.")

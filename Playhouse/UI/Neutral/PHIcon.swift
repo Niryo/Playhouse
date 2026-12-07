@@ -9,6 +9,7 @@ public enum PHIcon: Hashable, Sendable {
     case arrowDownRightAndArrowUpLeft
     case arrowDownToLine
     case arrowLeft
+    case arrowRight
     case arrowTriangleTwoCirclepath
     case arrowTriangleBranch
     case arrowTriangleMerge
@@ -117,6 +118,7 @@ public enum PHIcon: Hashable, Sendable {
         "arrow.down.right.and.arrow.up.left": .arrowDownRightAndArrowUpLeft,
         "arrow.down.to.line": .arrowDownToLine,
         "arrow.left": .arrowLeft,
+        "arrow.right": .arrowRight,
         "arrow.triangle.2.circlepath": .arrowTriangleTwoCirclepath,
         "arrow.triangle.branch": .arrowTriangleBranch,
         "arrow.triangle.merge": .arrowTriangleMerge,
@@ -224,6 +226,7 @@ public enum PHIcon: Hashable, Sendable {
         case .arrowDownRightAndArrowUpLeft: "arrow.down.right.and.arrow.up.left"
         case .arrowDownToLine: "arrow.down.to.line"
         case .arrowLeft: "arrow.left"
+        case .arrowRight: "arrow.right"
         case .arrowTriangleTwoCirclepath: "arrow.triangle.2.circlepath"
         case .arrowTriangleBranch: "arrow.triangle.branch"
         case .arrowTriangleMerge: "arrow.triangle.merge"
@@ -330,6 +333,7 @@ public enum PHIcon: Hashable, Sendable {
         case .arrowDownRightAndArrowUpLeft: "view-restore-symbolic"
         case .arrowDownToLine: "go-bottom-symbolic"
         case .arrowLeft: "go-previous-symbolic"
+        case .arrowRight: "go-next-symbolic"
         case .arrowTriangleTwoCirclepath: "view-refresh-symbolic"
         case .arrowTriangleBranch: "media-playlist-shuffle-symbolic"
         case .arrowTriangleMerge: "media-playlist-consecutive-symbolic"

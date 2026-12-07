@@ -631,6 +631,12 @@ package struct RemoteConversationManager {
         try await daemon.call("task.move", ["taskID": id(taskID), "status": .string(TaskStatus.review.rawValue)]).decoded(BoardTaskRecord.self)
     }
 
+    /// Starts a Backlog task with its saved description, as its card's Send button does. The
+    /// turn runs in the daemon, which owns the provider clients.
+    package func startTaskFromBacklog(taskID: UUID) async throws -> BoardTaskRecord {
+        try await daemon.call("task.start", ["taskID": id(taskID)]).decoded(BoardTaskRecord.self)
+    }
+
     /// Starts, in the daemon, every Backlog task whose dependencies are all Done, as the
     /// window does after it moves a task to Done itself.
     package func startTasksWithFinishedDependencies() async throws {

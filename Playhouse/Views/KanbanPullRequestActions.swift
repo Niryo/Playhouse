@@ -54,6 +54,18 @@ extension KanbanBoardView {
         }
     }
 
+    /// The Send button on a Backlog card: starts the task with its saved description in the
+    /// daemon, which moves it to In Progress, without opening it.
+    package func startTaskFromBacklog(_ task: BoardTask) {
+        Task { @MainActor in
+            do {
+                _ = try await remoteConversations.startTaskFromBacklog(taskID: task.id)
+            } catch {
+                startTaskError = error.localizedDescription
+            }
+        }
+    }
+
     package func createPullRequests(for task: BoardTask) {
         guard taskCreatingPullRequests.insert(task.id).inserted else { return }
         Task { @MainActor in

@@ -14,9 +14,9 @@ package struct TaskDependenciesRecord: Codable, Equatable, Sendable {
     package let dependenciesMetAt: Date?
 }
 
-/// A dependency start taken from a task: its saved description, or nothing to send when it
-/// has none, in which case the task is left Blocked saying so.
-package struct DependencyStartClaim: Equatable {
+/// A start taken from a task, by its dependencies or its card's Send: its saved description.
+/// A dependency start with no description sends nothing and leaves the task Blocked saying so.
+package struct TaskStartClaim: Equatable {
     package let taskID: UUID
     package let prompt: String
     package let imageDataURLs: [String]
@@ -107,7 +107,7 @@ extension BoardTaskManager {
     /// Takes a ready task's start, recording it before anything is sent so a second caller
     /// (another tick, or a move to Done racing one) can't start it twice. A task with no saved
     /// description has nothing to send: it is left Blocked saying so, and the claim is nil.
-    package func claimDependencyStart(_ id: UUID, now: Date = .now) async throws -> DependencyStartClaim? {
+    package func claimDependencyStart(_ id: UUID, now: Date = .now) async throws -> TaskStartClaim? {
         try await withTaskOperationLock(id) {
             let task = try requireTask(id)
             guard isReadyAfterDependencies(task) else { return nil }
@@ -123,7 +123,7 @@ extension BoardTaskManager {
             }
             try await saveTaskContext(taskID: id)
             PlayhouseDiagnostics.record("task.dependencies.start_claimed", fields: ["taskID": id.uuidString])
-            return DependencyStartClaim(taskID: id, prompt: prompt, imageDataURLs: task.draftImageDataURLs)
+            return TaskStartClaim(taskID: id, prompt: prompt, imageDataURLs: task.draftImageDataURLs)
         }
     }
 
