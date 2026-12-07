@@ -19,7 +19,7 @@ codex_fixtures=(
   ui empty nonblocking slow plan-slow question-isolation-plan-slow interrupted abort success unique-turns-success goal-success single-server-goal-success single-server-stall-listen-success single-server-stall-listen-always-success
   title-success title-failure title-success-wait title-archive-ui hold
   hold-interrupt hold-reject-interrupt reattach
-  progress-hold-release progress-hold-release-failed progress-hold-release-interrupted unique-turns-progress-hold-release
+  progress-hold-release progress-hold-release-failed progress-hold-release-interrupted unique-turns-progress-hold-release unique-turns-goal-continuation
   outcome-recovery-hold-release outcome-blocked-hold-release outcome-unanswered-hold-release outcome-stop-hold-release outcome-queue-hold-release
   unique-turns-background-pass unique-turns-background-retry unique-turns-background-fail unique-turns-background-vanish unique-turns-background-stop unique-turns-background-server unique-turns-background-timeout unique-turns-background-retry-daemon unique-turns-background-queue
   progress-question progress-user-question success-wait store-write-success-wait concurrent-serial-success-wait restart-question restart-question-no-secret unassociated-restart-question

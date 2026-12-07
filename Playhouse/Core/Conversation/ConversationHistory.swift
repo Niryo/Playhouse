@@ -277,7 +277,7 @@ extension ConversationManager {
         guard clients.observesGoalTurns, let task = try? tasks.conversationSubject(taskID),
               let threadID = task.codexThreadID, task.conversationProvider == .codex else { return }
         let codex = clients.codex
-        recordCodexContextlessTurns(taskID: taskID, threadID: threadID)
+        followCodexSelfStartedTurns(taskID: taskID, threadID: threadID)
         guard codex.goalObservationThreadID != threadID || codex.actionRequestHandler == nil else { return }
         guard let workspace = try? launchWorkspace(for: task, roots: Self.historyRoots(task).map {
             URL(fileURLWithPath: $0, isDirectory: true)
