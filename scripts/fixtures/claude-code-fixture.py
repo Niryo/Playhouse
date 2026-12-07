@@ -944,6 +944,34 @@ def run_minimal_prompt():
     return 0
 
 
+class _AtomicHistoryPath:
+    """`.history`, replaced whole on each write, as the Codex fixture's is: tests poll it while a
+    turn rewrites it, and an in-place write showed them an empty file."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def exists(self):
+        return self.path.exists()
+
+    def is_file(self):
+        return self.path.is_file()
+
+    def read_text(self, encoding=None):
+        return self.path.read_text(encoding=encoding)
+
+    def write_text(self, text, encoding=None):
+        temporary = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+        temporary.write_text(text, encoding=encoding)
+        os.replace(temporary, self.path)
+
+    def __fspath__(self):
+        return str(self.path)
+
+    def __str__(self):
+        return str(self.path)
+
+
 def main():
     global background_result_sent, current_command_uuid
     if sys.argv[1:2] == ["auth"]:
@@ -958,7 +986,7 @@ def main():
         return run_minimal_prompt()
     if "-reattach" in Path(sys.argv[0]).name and "-p" in sys.argv:
         return run_reattach_turn()
-    history_path = Path(str(sys.argv[0]) + ".history")
+    history_path = _AtomicHistoryPath(str(sys.argv[0]) + ".history")
     instructions = argument("--append-system-prompt") or ""
     turn = {
         "arguments": sys.argv[1:],

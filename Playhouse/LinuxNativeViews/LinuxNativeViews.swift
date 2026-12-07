@@ -418,6 +418,10 @@ private final class ChatEditorCoordinator {
     private var textView: UnsafeMutablePointer<GtkWidget>?
     private var buffer: UnsafeMutablePointer<GtkTextBuffer>?
     private var applying = false
+    /// The binding's text when the editor last read it, and the texts typed into the binding
+    /// since: a binding still reporting one of these lags the buffer rather than changing it.
+    private var boundText: String?
+    private var pushedTexts: [String] = []
     private var lastFocusRequest = 0
     private var didAutofocus = false
     private var lastHeight: CGFloat = 0
@@ -457,7 +461,18 @@ private final class ChatEditorCoordinator {
     func update(_ editor: PHNativeChatEditor, width: Int) {
         self.editor = editor
         guard let textView, let buffer else { return }
-        if currentText() != editor.text {
+        if currentText() == editor.text {
+            boundText = editor.text
+            pushedTexts.removeAll()
+        } else if editor.text == boundText || pushedTexts.contains(editor.text) {
+            // A binding that stores asynchronously (the plugin preview's) still reports text this
+            // editor has since typed past; writing it back would drop the keystrokes typed after.
+            // macOS's editor likewise never takes the binding's text while it owns the editing.
+            boundText = editor.text
+            if let index = pushedTexts.firstIndex(of: editor.text) { pushedTexts.removeFirst(index + 1) }
+        } else {
+            boundText = editor.text
+            pushedTexts.removeAll()
             applying = true
             gtk_text_buffer_set_text(buffer, editor.text, -1)
             applying = false
@@ -509,7 +524,10 @@ private final class ChatEditorCoordinator {
         guard !applying, let editor else { return }
         colorMentions()
         let text = currentText()
-        if editor.text != text { editor.text = text }
+        if editor.text != text {
+            pushedTexts.append(text)
+            editor.text = text
+        }
         updateHeight()
         // Typing moves the caret without "mark-set", so report the caret as macOS reports each
         // selection change; the `@` mention menu reads the text before the caret.

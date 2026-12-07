@@ -37,12 +37,24 @@ package struct AtomButton<Content: PHView>: PHView {
     /// its capsule.
     private var linuxLabel: PHAnyView {
         var label = PHAnyView(content())
+        // macOS's atomFrame pads the label inside the button too, so the padding is part of the
+        // click target and accessible frame (a repository chip's settings button is 7 points
+        // taller each way than its name).
+        if let paddingX = common.paddingX { label = PHAnyView(label.padding(.horizontal, atomInset(paddingX))) }
+        if let paddingY = common.paddingY { label = PHAnyView(label.padding(.vertical, atomInset(paddingY))) }
+        if common.hasEdgePadding {
+            label = PHAnyView(label.padding(PHEdgeInsets(
+                top: atomInset(common.paddingTop), bottom: atomInset(common.paddingBottom),
+                leading: atomInset(common.paddingLeading), trailing: atomInset(common.paddingTrailing)
+            )))
+        }
         if common.width != nil || common.height != nil {
             label = PHAnyView(label.frame(width: common.width, height: common.height, alignment: PHAlignment(atomName: common.frameAlign) ?? .center))
         }
         if common.minWidth != nil || common.minHeight != nil {
             label = PHAnyView(label.frame(minWidth: common.minWidth, minHeight: common.minHeight))
         }
+        if let padding = common.padding { label = PHAnyView(label.padding(atomInset(padding))) }
         if props.controlSize == "large" {
             // GTK has no control sizes: a large button gets the taller label macOS's large controls have.
             label = PHAnyView(label.padding(.vertical, 4))
@@ -61,6 +73,13 @@ package struct AtomButton<Content: PHView>: PHView {
         outer.height = nil
         outer.minWidth = nil
         outer.minHeight = nil
+        outer.padding = nil
+        outer.paddingX = nil
+        outer.paddingY = nil
+        outer.paddingTop = nil
+        outer.paddingBottom = nil
+        outer.paddingLeading = nil
+        outer.paddingTrailing = nil
         return outer
     }
     #endif
