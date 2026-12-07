@@ -600,7 +600,7 @@ extension PlayhouseUITests {
             XCTAssertTrue(errors.contains { $0.contains(message) }, "\(source) reports \(message): \(errors)")
         }
     }
-    // case-contract: test_plugin_task_item_renders_from_atoms_like_native | The Plugin Catalog's Task Item page shows the task item composed in JavaScript from atoms beside the native SwiftUI task item built from the same atoms and sample data: both show the same title, progress report, status message and token counter with the same sizes, and the JavaScript tree uses only atoms with the native card's identifiers and context menu; neither shows a pull-request mode pill, pull-request link, create button or conflicts button, which are task card plugins and not part of the task item. Blocking the JavaScript item changes only its status message and the toggle's label (one commit: text, update, text on three nodes) while the native item keeps its own state, clicking the JavaScript card runs its onPress handler (Opened 1 times, one text op) without re-rendering the title or the card, and right-clicking the JavaScript card offers the native card's menu, whose Move to Done runs onMenu with its id (Last: menu done). The time row is one flat row: the clock, the created time and the token counter are siblings in one stack, so the time shows in full (Nov 8, 2026), as wide in the JavaScript item as in the native one and left of the counter.
+    // case-contract: test_plugin_task_item_renders_from_atoms_like_native | The Plugin Catalog's Task Item page shows the task item composed in JavaScript from atoms beside the native SwiftUI task item built from the same atoms and sample data: both show the same title, progress report, status message and token counter with the same sizes, and the JavaScript tree uses only atoms with the native card's identifiers and context menu; neither shows a pull-request mode pill, pull-request link, create button or conflicts button, which are task card plugins and not part of the task item. Blocking the JavaScript item changes only its status message and the toggle's label (one commit: text, update, text on three nodes) while the native item keeps its own state, clicking the JavaScript card runs its onPress handler (Opened 1 times, one text op) without re-rendering the title or the card, and right-clicking the JavaScript card offers the native card's menu, whose Move to Done runs onMenu with its id (Last: menu done). The time row is one flat row: the clock, the created time and the token counter are siblings in one stack, so the time shows in full (Nov 8, 2026), as wide in the JavaScript item as in the native one and left of the counter. The sample task is not working and has run 2h 5m, so its time row reads its date followed by that total running time (Nov 8, 2026 · 2h 5m total) in both items, whatever its status.
     func test_plugin_task_item_renders_from_atoms_like_native() throws {
         launchApp(defaultParent: fixture.parent.path)
         clickPluginsMenuItem("Plugin Catalog")
@@ -639,11 +639,11 @@ extension PlayhouseUITests {
         XCTAssertEqual(pluginText(jsStatus), "Waiting on CI checks")
         XCTAssertEqual(pluginText(nativeStatus), "Waiting on CI checks")
         // Squeezed by the atoms' empty frames, the time wrapped or showed "…"; it must show in full.
-        let createdWidth = ceil("Nov 8, 2026".size(withAttributes: [.font: NSFont.systemFont(ofSize: 10)]).width)
+        let createdWidth = ceil("Nov 8, 2026 · 2h 5m total".size(withAttributes: [.font: NSFont.systemFont(ofSize: 10)]).width)
         for (time, counter) in [(pair("task-created-time-").js, pair("task-token-usage-counter-").js),
                                 (pair("task-created-time-").native, pair("task-token-usage-counter-").native)] {
             XCTAssertTrue(time.waitForExistence(timeout: 5), "The item shows its created time.")
-            XCTAssertEqual(pluginText(time), "Nov 8, 2026")
+            XCTAssertEqual(pluginText(time), "Nov 8, 2026 · 2h 5m total")
             XCTAssertGreaterThanOrEqual(time.frame.width, createdWidth - 1, "The created time shows in full, not truncated.")
             XCTAssertLessThanOrEqual(time.frame.maxX, counter.frame.midX, "The time sits left of the token counter.")
         }

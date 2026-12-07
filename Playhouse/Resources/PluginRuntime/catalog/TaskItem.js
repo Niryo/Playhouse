@@ -21,6 +21,10 @@ function workingDuration(task, now) {
   return task.workedSeconds > 0 ? text + " (" + shortDuration(task.workedSeconds + active) + " total)" : text;
 }
 
+function idleTime(task) {
+  return task.workedSeconds > 0 ? task.createdText + " \u00b7 " + shortDuration(task.workedSeconds) + " total" : task.createdText;
+}
+
 function WorkingTime(props) {
   var now = React.useState(Date.now());
   React.useEffect(function () {
@@ -87,7 +91,7 @@ function TaskItem(props) {
       // One row of clock, time and counter, as in TaskItemView.
       h(Stack, { axis: "h", spacing: 6 },
         h(Icon, { name: "clock", size: 10, color: "tertiary", passThrough: true }),
-        task.isWorking ? h(WorkingTime, { task: task }) : h(Text, { size: 10, color: "tertiary", testID: "task-created-time-" + id, passThrough: true }, task.createdText),
+        task.isWorking ? h(WorkingTime, { task: task }) : h(Text, { size: 10, color: "tertiary", testID: "task-created-time-" + id, passThrough: true }, idleTime(task)),
         task.tokens ? h(Button, {
           emphasis: 6, overhang: true,
           testID: "task-token-usage-counter-" + id, label: task.tokens.description, hint: "Open Token Stats",
