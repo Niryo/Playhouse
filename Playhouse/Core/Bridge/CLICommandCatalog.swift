@@ -144,6 +144,12 @@ package enum CLICommandCatalog {
                 "Show what the task's agent is doing on its card.", task),
         command("task progress custom", "<task-id> --label <label> [--detail <text>]", "Show a custom progress label on the task's card.", task),
         command("task progress clear", "<task-id>", "Clear the task's progress report.", task),
+        command("task todo add", "<task-id> --title <text> [--title <text>...]",
+                "Add todos, checkpoints of the task's work shown beside its conversation; each gets a short number.", task),
+        command("task todo complete", "<task-id> <todo-id>", "Mark a todo done.", task),
+        command("task todo cancel", "<task-id> <todo-id>", "Cross out a todo that is no longer needed.", task),
+        command("task todo reopen", "<task-id> <todo-id>", "Make a completed or cancelled todo pending again.", task),
+        command("task todo list", "<task-id>", "List the task's todos with their numbers and status.", task),
         command("task outcome", "<task-id> <completed|waiting-response|blocked> [--reason <text>]",
                 "Report how the turn ended: completed moves the task to Review, blocked (which needs --reason) to Blocked.", task),
 

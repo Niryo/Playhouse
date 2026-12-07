@@ -1287,4 +1287,117 @@ extension PlayhouseUITests {
         XCTAssertEqual(second["branch"] as? String, "pr-744")
         XCTAssertEqual(try linkedPullRequestNumbers(taskID), [745], "The green fork's pull request stays linked by URL.")
     }
+
+    // case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, giving the add, complete, cancel and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands never show in the conversation history. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete, cancel and reopen set a todo's status (completed, cancelled, pending), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open. It shows at most 12 todos: past that, done todos drop off the top oldest first, only as many as needed, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list.
+    func test_task_todos_float_beside_the_conversation() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-todos")
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let historyURL = URL(fileURLWithPath: try XCTUnwrap(claudeFixtureExecutable) + ".history")
+        let title = "Todo checkpoints"
+        _ = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--provider", "claude"])
+        let taskID = try taskID(named: title)
+        openTask(named: title)
+        let card = element("conversation-todos")
+        let composer = element("message-composer")
+        XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 15), "The composer should accept a message.")
+        XCTAssertFalse(card.exists, "A task with no todos shows no todo list.")
+
+        func send(_ text: String) {
+            composer.click()
+            composer.typeText(text)
+            element("send-message-button").click()
+            XCTAssertTrue(waitUntil({
+                let history = (try? JSONSerialization.jsonObject(with: Data(contentsOf: historyURL))) as? [String: Any]
+                let turns = history?["turns"] as? [[String: Any]] ?? []
+                return turns.contains { ($0["userText"] as? String ?? "").hasSuffix(text) } && self.noTurnIsRunning()
+            }, timeout: 30), "The Claude turn \"\(text)\" should run and finish.")
+        }
+        // A row reads as "<status>: <title>"; the list counts the done ones.
+        func rowStatus(_ number: Int) -> String? {
+            let row = element("conversation-todo-\(number)")
+            guard row.exists else { return nil }
+            return ["To do": "pending", "Completed": "completed", "Cancelled": "cancelled"][row.label.components(separatedBy: ": ").first ?? ""]
+        }
+        func counts(_ done: Int, _ total: Int) -> Bool { card.exists && card.label == "Todos, \(done) of \(total) done" }
+
+        // The agent adds three todos, completes the first and crosses out the second.
+        send("Keep todo checkpoints for this work.")
+        XCTAssertTrue(waitUntil({ counts(2, 3) }, timeout: 15), "The agent's todos float beside the conversation.")
+        XCTAssertEqual([rowStatus(1), rowStatus(2), rowStatus(3)], ["completed", "cancelled", "pending"])
+        XCTAssertEqual(element("conversation-todo-2").label, "Cancelled: Rewrite the parser")
+        let transcript = element("conversation-scroll-view")
+        XCTAssertLessThan(card.frame.minX - transcript.frame.minX, 40, "The list sits at the transcript's leading edge.")
+        XCTAssertLessThan(abs(card.frame.midY - transcript.frame.midY), 40, "The list is centered on the transcript's height.")
+        let firstReply = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "assistant-message-")).firstMatch
+        let firstPrompt = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "user-message-")).firstMatch
+        XCTAssertTrue(firstReply.waitToExist(timeout: 5) && waitForStableFrame(firstReply) && waitForStableFrame(card))
+        XCTAssertGreaterThanOrEqual(firstReply.frame.minX, card.frame.maxX, "The agent's reply starts right of the list, not under it.")
+        XCTAssertGreaterThanOrEqual(firstPrompt.frame.minX, card.frame.maxX, "The prompt starts right of the list, not under it.")
+        let firstRow = element("conversation-todo-1")
+        XCTAssertLessThanOrEqual(abs(firstRow.frame.minY - card.frame.minY), 2, "The first todo starts the list: no title or panel above it.")
+        XCTAssertLessThanOrEqual(abs(firstRow.frame.minX - card.frame.minX), 2, "The todos start at the list's edge: no panel around them.")
+        attachScreenshot(named: "The agent's todos float beside the conversation")
+        attachElementScreenshot(card, named: "Todos: one completed, one crossed out, one pending")
+
+        // The list stays put while the transcript scrolls under it.
+        for turn in 1...5 { send("long history turn \(turn)") }
+        // The last reply on screen once it holds still: a finished turn folds its earlier replies
+        // a moment later, so a reply picked too soon can leave the transcript.
+        let replies = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "assistant-message-"))
+        var lastReply = replies.firstMatch
+        XCTAssertTrue(waitUntil({
+            guard let identifier = replies.allElementsBoundByIndex.last?.identifier, !identifier.isEmpty else { return false }
+            lastReply = self.element(identifier)
+            return self.waitForStableFrame(lastReply, timeout: 2)
+        }, timeout: 20), "The long turns' last reply settles.")
+        XCTAssertTrue(waitForStableFrame(card))
+        let cardFrame = card.frame
+        let replyTop = lastReply.frame.minY
+        for _ in 0..<6 { transcript.scroll(byDeltaX: 0, deltaY: 120) }
+        XCTAssertTrue(waitUntil({ !lastReply.exists || lastReply.frame.minY > replyTop + 200 }, timeout: 5), "The transcript scrolls.")
+        XCTAssertTrue(waitForStableFrame(card))
+        XCTAssertEqual(card.frame, cardFrame, "The todo list doesn't move with the transcript.")
+        attachScreenshot(named: "The todo list stays in place over a scrolled transcript")
+
+        // It follows todo changes the CLI makes while the task is open.
+        _ = try runCLI(["task", "todo", "add", taskID, "--title", "Ship it"])
+        _ = try runCLI(["task", "todo", "reopen", taskID, "2"])
+        XCTAssertTrue(waitUntil({ counts(1, 4) && rowStatus(4) == "pending" && rowStatus(2) == "pending" }, timeout: 10),
+                      "The list follows todos changed while the task is open.")
+        _ = try runCLI(["task", "todo", "cancel", taskID, "2"])
+        XCTAssertTrue(waitUntil({ counts(2, 4) && rowStatus(2) == "cancelled" }, timeout: 10))
+
+        XCTAssertFalse(element("conversation-todos-toggle").exists, "The list has no header to fold it.")
+
+        // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
+        func more() -> String? {
+            let label = element("conversation-todos-more")
+            return label.exists ? label.label : nil
+        }
+        func shows(_ numbers: ClosedRange<Int>) -> Bool { (1...16).allSatisfy { (rowStatus($0) != nil) == numbers.contains($0) } }
+        _ = try runCLI(["task", "todo", "add", taskID] + (5...16).flatMap { ["--title", "Step \($0)"] })
+        XCTAssertTrue(waitUntil({ counts(2, 16) && shows(3...14) && more() == "2 more" }, timeout: 10),
+                      "Done todos 1 and 2 make room, todos 3 to 14 show and 2 more wait below.")
+        let lastRow = element("conversation-todo-14")
+        XCTAssertTrue(waitForStableFrame(card))
+        XCTAssertGreaterThan(element("conversation-todos-more").frame.minY, lastRow.frame.maxY, "The count sits below the last todo shown.")
+        XCTAssertGreaterThanOrEqual(lastRow.frame.minY - element("conversation-todo-13").frame.maxY, 14, "The todos have room between them.")
+        attachScreenshot(named: "Twelve todos float beside the conversation with two more below")
+        attachElementScreenshot(card, named: "Twelve todos show and two more wait below")
+
+        // Finishing the top todos reveals the bottom ones.
+        _ = try runCLI(["task", "todo", "complete", taskID, "3"])
+        XCTAssertTrue(waitUntil({ counts(3, 16) && shows(4...15) && more() == "1 more" }, timeout: 10), "Completing todo 3 reveals todo 15.")
+        attachElementScreenshot(card, named: "Completing the top todo reveals the next one below")
+        _ = try runCLI(["task", "todo", "complete", taskID, "4"])
+        XCTAssertTrue(waitUntil({ counts(4, 16) && shows(5...16) && more() == nil }, timeout: 10), "Completing todo 4 reveals the last todo.")
+        attachElementScreenshot(card, named: "Every remaining todo shows once the top ones are done")
+
+        // The todos are still there after a relaunch.
+        relaunchApp()
+        openTask(named: title)
+        XCTAssertTrue(waitUntil({ counts(4, 16) && shows(5...16) }, timeout: 15), "The todos persist across a relaunch.")
+        XCTAssertEqual(rowStatus(5), "pending")
+        attachScreenshot(named: "The todos after a relaunch")
+    }
 }

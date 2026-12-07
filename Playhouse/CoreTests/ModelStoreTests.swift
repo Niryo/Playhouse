@@ -26,7 +26,7 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (6, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (7, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
@@ -39,7 +39,7 @@ final class ModelStoreTests: XCTestCase {
             "pullRequestAutopilotLastFixSignature", "legacyStandaloneChatMarker", "scheduleKindRawValue", "scheduledAt",
             "scheduleRecurrenceData", "scheduledPrompt", "scheduledImageDataURLsData", "scheduledModeRawValue",
             "scheduledModelID", "schedulePaused", "lastScheduledRunAt", "lastScheduledRunTaskID", "scheduleSourceTaskID",
-            "limitContinueAt", "limitContinueLifecycleRevision", "epicID", "labelIDsData",
+            "limitContinueAt", "limitContinueLifecycleRevision", "epicID", "labelIDsData", "todosData",
         ], [
             "id", "title", "createdAt", "authoredPluginID", "pluginPlacement", "pluginAuthoringName",
             "pluginAuthoringPresentation", "pluginContextFolder", "parallelOfChatID", "parallelAnchorTurnID", "parallelPrompt",
@@ -246,6 +246,7 @@ final class ModelStoreTests: XCTestCase {
             try container.pool.write { db in
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN limitContinueAt")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN labelIDsData")
+                try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN todosData")
                 try db.execute(sql: "DROP TABLE board_labels")
                 try db.execute(sql: "PRAGMA user_version = \(ModelStoreSchema.version - 1)")
             }
@@ -258,9 +259,11 @@ final class ModelStoreTests: XCTestCase {
         let label = BoardLabel(name: "tests")
         context.insert(label)
         tasks[0].labelIDs = [label.id]
+        tasks[0].todos = [TaskTodo(id: 1, title: "Gain the todos column")]
         try context.save()
         let reopened = PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL))
         XCTAssertEqual(try reopened.fetch(ModelFetch<BoardLabel>()).map(\.name), ["tests"])
         XCTAssertEqual(try reopened.fetch(ModelFetch<BoardTask>()).first?.labelIDs, [label.id])
+        XCTAssertEqual(try reopened.fetch(ModelFetch<BoardTask>()).first?.todos.map(\.title), ["Gain the todos column"])
     }
 }

@@ -419,6 +419,8 @@ package final class PlayhouseBridgeRuntime {
                 )
             case "task.progress.publish", "task.progress.custom", "task.progress.clear", "task.outcome":
                 result = try await taskWorkspaceOperation(request, taskManager: taskManager, workspaces: workspaces, settings: settings)
+            case "task.todo.add", "task.todo.complete", "task.todo.cancel", "task.todo.reopen", "task.todo.list":
+                result = try await todoOperation(request, taskManager: taskManager)
             case "chat.open":
                 result = try Self.value(await taskManager.getOrCreateStandaloneChat(provider: settings.defaultConversationProvider))
             case "chat.status":

@@ -543,6 +543,9 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     /// The IDs of the board labels the task is tagged with, in the order they were added
     /// (`label list` names them); absent from records older than labels.
     package var labelIDs: [UUID]? = nil
+    /// The checkpoints the task's agent keeps through `task todo`, in the order they were added;
+    /// absent from records older than todos.
+    package var todos: [TaskTodo]? = nil
 
     /// Accepts any conversation owner: a board task, or the standalone chat, which reports
     /// empty workspace roots and worktrees because it has none.
@@ -553,6 +556,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         limitContinueAt = boardTask?.limitContinueAt
         epicID = boardTask?.epicID
         labelIDs = boardTask?.labelIDs ?? []
+        todos = boardTask?.todos ?? []
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement
         authoredPluginID = (task as? StandaloneChat)?.authoredPluginID
         pluginAuthoringName = (task as? StandaloneChat)?.pluginAuthoringName
