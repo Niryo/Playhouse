@@ -228,17 +228,30 @@ extension TaskConversationView {
         }
     }
 
-    package func removeConversationRepository(_ repository: RepositoryWorktreeRecord) {
+    /// Removes one worktree (the settings' Remove worktree) or, with `allWorktrees`, every
+    /// worktree of its repository (the chip's remove badge) as one change, which a worktree
+    /// with uncommitted changes refuses whole. The open settings move to the repository's
+    /// active worktree when theirs goes, and close when none is left.
+    package func removeConversationRepository(_ repository: RepositoryWorktreeRecord, allWorktrees: Bool = false) {
         Task { @MainActor in
             let edited = repositoryBeingEdited
             do {
                 _ = try await WorkspaceManager(
                     taskManager: BoardTaskManager(modelContext: modelContext)
-                ).removeRepository(.record(repository), from: task.id)
-                // A pending chip's key is its position, so removing an earlier sibling moves
-                // the key onto another record: the open editor closes rather than follow it.
-                if let edited, edited.isSameWorktree(as: repository) || repositoryBeingEdited?.isSameWorktree(as: edited) != true {
-                    repositoryBeingEditedKey = nil
+                ).removeRepository(
+                    allWorktrees ? .repository(repository.repositoryPath) : .record(repository),
+                    allWorktrees: allWorktrees, from: task.id
+                )
+                // A pending worktree's key is its position, so removing an earlier sibling moves
+                // the key onto another record: the open settings follow the edited worktree.
+                if let edited {
+                    if let current = task.repositoryWorktrees.first(where: { $0.isSameWorktree(as: edited) }) {
+                        repositoryBeingEditedKey = task.repositoryWorktrees.chipKey(of: current)
+                    } else if let active = task.repositoryWorktrees.activeWorktree(ofRepository: edited.repositoryPath) {
+                        editRepositoryWorktree(active)
+                    } else {
+                        repositoryBeingEditedKey = nil
+                    }
                 }
                 errorMessage = nil
                 loadRecentRepositories()
@@ -247,5 +260,16 @@ extension TaskConversationView {
                 errorMessage = "Couldn't remove repository: \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Shows a worktree's settings in its repository chip's popover: from the chip (its
+    /// repository's active worktree) or the popover's branch menu.
+    package func editRepositoryWorktree(_ repository: RepositoryWorktreeRecord) {
+        repositoryBeingEdited = repository
+        resetRepositoryEdits(to: repository)
+        editingRepositoryField = nil
+        focusedRepositoryField = nil
+        newWorktreeBranch = ""
+        resolveRepositoryDefaults(repository)
     }
 }

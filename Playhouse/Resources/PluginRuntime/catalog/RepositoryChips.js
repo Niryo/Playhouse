@@ -1,12 +1,13 @@
 // The task header's repository chips and the Add repository picker (the hint
 // its + button opens), composed in JavaScript from the same atoms the native
 // RepositoryChipsView and RepositoryPickerView
-// (Playhouse/App/RepositoryChipsView.swift) use, from the same display models
+// (Playhouse/Views/RepositoryChipsView.swift) use, from the same display models
 // (Playhouse.props.repositoryChips and Playhouse.props.repositoryPicker). The
 // header presents the picker as a popover; here it shows in a panel under the
 // chips, and the + button shows and hides it. A readout names the last action.
-// The demo keeps the chips, the search text, the highlighted row and what the
-// keyboard highlights in it (the row, its Replace or its Add button).
+// The demo keeps the chips, whether the +N button's list is open, the search
+// text, the highlighted row and what the keyboard highlights in it (the row,
+// its Replace or its Add button).
 
 // Children of a row are siblings in an array, so each needs a key.
 function keyed(element, index) {
@@ -25,15 +26,17 @@ function PullRequestLink(props) {
     h(Text, { size: 13, weight: "semibold", design: "monospaced", color: "primary", lineLimit: 1 }, "#" + link.number)));
 }
 
+// One chip per repository, however many worktrees it has: its name, then a
+// link per pull request of all its worktrees.
 function Chip(props) {
   var model = props.model, chip = props.chip, on = props.on, prefix = model.prefix, name = chip.name;
+  var count = chip.worktreeCount || 1;
   var row = [h(Button, {
     key: "settings", disabled: model.readOnly, testID: prefix + "conversation-repository-badge-" + name,
-    help: "Edit repository settings for " + name, padding: 7, paddingX: 5.5, onPress: function () { on.edit(chip.key || chip.path); }
+    help: "Edit repository settings for " + name, padding: 7, paddingX: 5.5, onPress: function () { on.edit(chip.path); }
   }, h(Stack, { axis: "h", spacing: 6 },
     h(Icon, { name: "arrow.triangle.branch", size: 11, weight: "semibold", color: model.accent }),
-    h(Text, { size: 13, weight: "semibold", color: "primary", lineLimit: 1 }, chip.branch ? chip.path.split("/").pop() : name),
-    chip.branch ? h(Text, { size: 11, color: "secondary", lineLimit: 1, truncation: "middle" }, chip.branch) : null))];
+    h(Text, { size: 13, weight: "semibold", color: "primary", lineLimit: 1 }, name)))];
   (chip.pullRequests || []).forEach(function (link) { row.push(h(PullRequestLink, { key: link.url, link: link, prefix: prefix })); });
   return h(Overlay, { align: "topTrailing", offsetX: 6, offsetY: -6 },
     h(Panel, {
@@ -42,14 +45,33 @@ function Chip(props) {
     }, h(Stack, { axis: "h", spacing: 0 }, row)),
     model.readOnly ? null : h(Button, {
       testID: prefix + "remove-conversation-repository-" + name, label: "Remove " + name,
-      help: "Remove " + name + " from this task", onPress: function () { on.remove(chip.key || chip.path); }
+      help: count > 1 ? "Remove " + name + " and its " + count + " worktrees from this task" : "Remove " + name + " from this task",
+      onPress: function () { on.remove(chip.path); }
     }, h(Panel, { fill: "panel", fillOpacity: 1, capsule: true, stroke: "primary", strokeOpacity: 0.16, width: 20, height: 20, padding: 0 },
       h(Icon, { name: "xmark", size: 9, weight: "bold", color: "secondary" }))));
 }
 
+// The +N button past maxVisible chips, and the popover listing the rest.
+function Overflow(props) {
+  var model = props.model, on = props.on, prefix = model.prefix, hidden = props.hidden;
+  var names = hidden.map(function (chip) { return chip.name; }).join(", ");
+  return h(Popover, { isPresented: model.overflowOpen, arrowEdge: "bottom", inset: 12, testID: prefix + "conversation-repository-overflow-popover", onDismiss: on.dismissOverflow },
+    h(Button, {
+      testID: prefix + "conversation-repository-overflow-button", label: hidden.length + " more " + (hidden.length === 1 ? "repository" : "repositories"), value: names,
+      help: "Show the other repositories: " + names, onPress: on.toggleOverflow
+    }, h(Panel, { fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14, height: 28, padding: 0 },
+      h(Text, { size: 13, weight: "semibold", color: "primary", paddingX: 10 }, "+" + hidden.length))),
+    // The top and trailing inset leave room for each chip's remove badge.
+    h(Stack, { axis: "v", spacing: 12, align: "leading", paddingTop: 6, paddingTrailing: 6, testID: prefix + "conversation-repository-overflow-list" },
+      hidden.map(function (chip) { return h(Chip, { key: chip.path, model: model, chip: chip, on: on }); })));
+}
+
 function Chips(props) {
   var model = props.model, on = props.on, prefix = model.prefix;
-  var children = model.chips.map(function (chip) { return h(Chip, { key: chip.key || chip.path, model: model, chip: chip, on: on }); });
+  var limit = model.maxVisible == null ? 3 : model.maxVisible;
+  var children = model.chips.slice(0, limit).map(function (chip) { return h(Chip, { key: chip.path, model: model, chip: chip, on: on }); });
+  var hidden = model.chips.slice(limit);
+  if (hidden.length > 0) children.push(h(Overflow, { key: "more", model: model, hidden: hidden, on: on }));
   children.push(h(Button, {
     key: "add", disabled: model.readOnly, testID: prefix + "add-conversation-repository-button",
     label: "Add repository", help: "Add a repository", onPress: on.add
@@ -153,25 +175,29 @@ function Demo() {
   var search = React.useState(pickerSample.search);
   var highlighted = React.useState(pickerSample.highlighted);
   var keyboardTarget = React.useState(pickerSample.keyboardTarget || null);
+  var overflowOpen = React.useState(!!chipsSample.overflowOpen);
   var last = React.useState("none");
-  var chipsModel = Object.assign({}, chipsSample, { chips: chips[0] });
+  var chipsModel = Object.assign({}, chipsSample, { chips: chips[0], overflowOpen: overflowOpen[0] });
   // As in the task header, rows offer Replace only while repositories are attached.
   var pickerModel = Object.assign({}, pickerSample, {
     search: search[0], highlighted: highlighted[0], keyboardTarget: keyboardTarget[0],
     canReplace: pickerSample.canReplace && chips[0].length > 0
   });
-  // A chip's actions name its worktree (key), or its repository's path.
+  // A chip's actions name its repository's path.
   function named(path, list) {
-    var found = list.filter(function (each) { return (each.key || each.path) === path; })[0];
+    var found = list.filter(function (each) { return each.path === path; })[0];
     return found ? found.name : path;
   }
   var on = {
-    edit: function (path) { last[1]("edit " + named(path, chips[0])); },
+    edit: function (path) { overflowOpen[1](false); last[1]("edit " + named(path, chips[0])); },
     remove: function (path) {
-      chips[1](chips[0].filter(function (chip) { return (chip.key || chip.path) !== path; }));
+      chips[1](chips[0].filter(function (chip) { return chip.path !== path; }));
       last[1]("remove " + named(path, chips[0]));
     },
     add: function () { open[1](!open[0]); last[1](open[0] ? "close picker" : "open picker"); },
+    toggleOverflow: function () { overflowOpen[1](!overflowOpen[0]); last[1](overflowOpen[0] ? "close more" : "open more"); },
+    // Closing the list from a listed chip also dismisses its popover, which changes nothing then.
+    dismissOverflow: function () { if (!overflowOpen[0]) return; overflowOpen[1](false); last[1]("close more"); },
     chooseParent: function () { last[1]("choose folder"); },
     search: function (text) { search[1](text); highlighted[1](0); keyboardTarget[1](null); last[1]("search " + text); },
     arrow: function (direction) {

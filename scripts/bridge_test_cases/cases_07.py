@@ -793,9 +793,9 @@ class BridgeTestCases07:
         row_tree, _ = picker("onArrow:down", "onSubmit")
         self.assertEqual(self.plugin_text(self.plugin_node(row_tree, "js-last-action")), "Last: submit mobile-app", "Return on the row adds.")
         # Without attached repositories there is no Replace, so Right goes from the row to Add.
-        arguments = ["plugin", "render", "--page", "RepositoryChips",
-                     "--event", "remove-conversation-repository-backend:onPress",
-                     "--event", "remove-conversation-repository-Playhouse-second-line:onPress"]
+        arguments = ["plugin", "render", "--page", "RepositoryChips"]
+        for name in ("backend", "Playhouse", "mre", "packer"):
+            arguments += ["--event", f"remove-conversation-repository-{name}:onPress"]
         for event in ("onArrow:down", "onArrow:right"):
             arguments += ["--event", f"conversation-repository-search:{event}"]
         unattached = self.assert_success(self.call_cli(*arguments)[0])["tree"]

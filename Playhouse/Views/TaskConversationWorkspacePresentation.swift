@@ -212,16 +212,52 @@ extension TaskConversationView {
         if suggestedRepositories.isEmpty { loadSuggestedRepositories() }
     }
 
+    /// A worktree's branch menu entry: its branch and, once it has one, its pull request's state.
+    private func worktreeMenuTitle(_ worktree: RepositoryWorktreeRecord) -> String {
+        guard let number = worktree.pullRequestNumber else { return worktree.branch }
+        let state = worktree.isPullRequestMerged ? "merged" : worktree.isPullRequestClosed ? "closed" : "open"
+        return "\(worktree.branch) · #\(number) \(state)"
+    }
+
     package func repositorySettingsPopover(_ repository: RepositoryWorktreeRecord, name: String) -> some PHView {
+        let worktrees = task.repositoryWorktrees.worktrees(ofRepository: repository.repositoryPath)
         return AtomOverlay(props: OverlayProps(behind: true, group: false)) {
             AtomStack(
                 props: StackProps(spacing: 14, align: "leading"),
                 common: AtomCommon(width: 360, frameAlign: "leading", paddingX: 18, paddingY: 18)
             ) {
-                AtomText(
-                    props: TextProps(text: name, size: 15, weight: "semibold"),
-                    common: AtomCommon(testID: "conversation-repository-settings-title", passThrough: true)
-                )
+                AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                    AtomText(
+                        props: TextProps(text: name, size: 15, weight: "semibold"),
+                        common: AtomCommon(testID: "conversation-repository-settings-title", passThrough: true)
+                    )
+                    AtomSpacer(props: SpacerProps(minLength: 0))
+                    // The repository's chip opens its active worktree; the menu shows any other,
+                    // a merged one's settings as locked as every started worktree's.
+                    if worktrees.count > 1 {
+                        AtomMenu(
+                            props: MenuProps(
+                                color: "secondary", text: repository.branch, textSize: 12, textWeight: "medium", indicator: true,
+                                items: [worktrees.map { worktree in
+                                    MenuProps.Item(
+                                        id: task.repositoryWorktrees.chipKey(of: worktree) ?? worktree.worktreePath,
+                                        title: worktreeMenuTitle(worktree),
+                                        testID: "conversation-repository-worktree-\(worktree.branch)",
+                                        checked: worktree.isSameWorktree(as: repository)
+                                    )
+                                }]
+                            ),
+                            common: AtomCommon(
+                                testID: "conversation-repository-worktree-menu", label: "Worktree", value: repository.branch,
+                                help: "Show the settings of another worktree of \(name)"
+                            ),
+                            onMenu: { key in
+                                guard let worktree = task.repositoryWorktrees.record(chipKey: key) else { return }
+                                editRepositoryWorktree(worktree)
+                            }
+                        )
+                    }
+                }
                 AtomStack(props: StackProps(spacing: 8, align: "leading")) {
                     repositoryDetailRow("Branch name", value: $editedBranch, field: "branch", placeholder: "auto", identifier: "conversation-repository-branch", repository: repository)
                     repositoryDetailRow("Branch from", value: $editedBranchFrom, field: "from", placeholder: "default", identifier: "conversation-repository-branch-from", repository: repository)
@@ -235,6 +271,19 @@ extension TaskConversationView {
                         props: TextProps(text: "Settings are locked after the task starts.", size: 11, color: "secondary"),
                         common: AtomCommon(testID: "conversation-repository-settings-locked", passThrough: true)
                     )
+                }
+                // The chip's remove badge removes every worktree; this removes just the one shown.
+                if worktrees.count > 1, !isReadOnly {
+                    AtomButton(
+                        props: ButtonProps(style: "automatic"),
+                        common: AtomCommon(
+                            testID: "conversation-repository-remove-worktree-button", label: "Remove worktree",
+                            help: "Remove the \(repository.branch) worktree of \(name) from this task"
+                        ),
+                        action: { removeConversationRepository(repository) }
+                    ) {
+                        AtomText(props: TextProps(text: "Remove worktree", size: 13))
+                    }
                 }
                 if !isReadOnly {
                     AtomDivider()

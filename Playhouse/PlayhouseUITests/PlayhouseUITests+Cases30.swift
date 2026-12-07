@@ -1209,7 +1209,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "DatePicker atom: date and time, date and time fields")
     }
 
-    // case-contract: test_task_repository_add_worktree_keeps_several_worktrees_per_repository | `task repository add-worktree` gives a task another worktree of a repository it already has, created at once on its own new branch (the given name, or a fresh one from the task title), and adding an already attached repository again does the same, so one repository can hold several worktrees, each listed with its own path and branch and persisted across fresh reads. A second worktree on a branch the task already uses is rejected and leaves the task unchanged. While a repository has several worktrees, `--repo` alone no longer picks one: remove, renew, edit and pr link fail with an error naming each worktree path and asking for `--worktree`, and `--worktree <path>`, like that worktree's chip remove badge, removes just that worktree and its folder. Each worktree's chip opens that worktree's settings. The next agent turn lists every worktree mapping and is told to open pull requests with task pr create or register them with task pr link, never to switch a worktree's branch, and to use add-worktree for another branch. `task create` can list a repository more than once: each entry is its own pending worktree with its own chip, the further automatic ones waiting as auto 2, auto 3 and so on, so each can be edited or removed on its own (with `--worktree-branch` naming it on the CLI), and starting the task gives each its own branch; giving two of them the same branch is rejected as invalid_argument and creates no task.
+    // case-contract: test_task_repository_add_worktree_keeps_several_worktrees_per_repository | `task repository add-worktree` gives a task another worktree of a repository it already has, created at once on its own new branch (the given name, or a fresh one from the task title), and adding an already attached repository again does the same, so one repository can hold several worktrees, each listed with its own path and branch and persisted across fresh reads. A second worktree on a branch the task already uses is rejected and leaves the task unchanged. While a repository has several worktrees, `--repo` alone no longer picks one: remove, renew, edit and pr link fail with an error naming each worktree path and asking for `--worktree`, and `--worktree <path>`, like the Remove worktree button in the repository chip's settings, removes just that worktree and its folder, while `--repo <path> --all-worktrees` (taken with --repo alone), like the chip's remove badge, removes every worktree of the repository, pending or started, and their folders as one change that a worktree with uncommitted changes refuses whole, removing nothing. The task header shows one chip per repository, naming no branch however many worktrees it has: the chip opens the settings of the repository's active worktree (the newest whose pull request is neither merged nor closed, else the newest), and while the repository has several worktrees a branch menu in those settings lists each and shows the chosen one's settings, editable only while it is pending. Past three repositories the header shows a +N button whose popover lists the other chips, each opening its settings from the button or removed by its badge. The next agent turn lists every worktree mapping and is told to open pull requests with task pr create or register them with task pr link, never to switch a worktree's branch, and to use add-worktree for another branch. `task create` can list a repository more than once: each entry is its own pending worktree, chosen from its chip's branch menu, the further automatic ones waiting as auto 2, auto 3 and so on, so each can be edited or removed on its own (with `--worktree-branch` naming it on the CLI), and starting the task gives each its own branch; giving two of them the same branch is rejected as invalid_argument and creates no task.
     func test_task_repository_add_worktree_keeps_several_worktrees_per_repository() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         // Started worktrees without a pull request are looked up on GitHub by the card's probe.
@@ -1227,21 +1227,17 @@ extension PlayhouseUITests {
         // The chip's settings add another worktree of the same repository on a typed branch.
         let badge = element("conversation-repository-badge-primary")
         XCTAssertTrue(badge.waitToExist(timeout: 10), app.debugDescription)
-        // A chip with a branch beside the name is wider than the name-only chip, unless the header squeezes it.
-        let nameOnlyChipWidth = badge.frame.width
+        let worktreeMenu = element("conversation-repository-worktree-menu")
         badge.click()
         let branchField = element("conversation-repository-new-worktree-branch")
         XCTAssertTrue(branchField.waitToExist(timeout: 5), app.debugDescription)
+        XCTAssertFalse(worktreeMenu.exists, "A repository with one worktree has no branch menu.")
         replaceText(branchField, with: "second-line")
         attachScreenshot(named: "Repository settings offer another worktree on its own branch")
         attachElementScreenshot(app.popovers.firstMatch, named: "The repository settings' Add worktree section")
         element("conversation-repository-add-worktree-button").click()
-        let secondBadge = element("conversation-repository-badge-primary-second-line")
-        let firstBadge = element("conversation-repository-badge-primary-\(firstBranch)")
-        XCTAssertTrue(secondBadge.waitToExist(timeout: 20), app.debugDescription)
-        XCTAssertTrue(firstBadge.waitToExist(timeout: 5), "Each worktree of the repository gets its own chip, named by its branch.")
+        XCTAssertTrue(waitUntil({ (try? self.worktreeRecords(taskID).count) == 2 }, timeout: 20), app.debugDescription)
         let records = try worktreeRecords(taskID)
-        XCTAssertEqual(records.count, 2)
         let second = try XCTUnwrap(records.last)
         let secondPath = try XCTUnwrap(second["worktreePath"] as? String)
         XCTAssertEqual(second["branch"] as? String, "second-line")
@@ -1249,25 +1245,37 @@ extension PlayhouseUITests {
         XCTAssertEqual(second["repositoryPath"] as? String, first["repositoryPath"] as? String)
         XCTAssertNotEqual(secondPath, firstPath)
         XCTAssertEqual(try runGitOutput(URL(fileURLWithPath: secondPath), "branch", "--show-current").trimmingCharacters(in: .whitespacesAndNewlines), "second-line")
-        for chip in [firstBadge, secondBadge] {
-            XCTAssertGreaterThan(chip.frame.width, nameOnlyChipWidth + 20, "A worktree chip shows its name and branch untruncated: \(chip.frame) vs \(nameOnlyChipWidth)")
-        }
-        attachScreenshot(named: "Two worktrees of one repository, one chip per branch")
-        attachElementScreenshot(secondBadge, named: "The second worktree's chip with its branch")
+        // Both worktrees share the repository's one chip, which names no branch.
+        let chipBadges = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation-repository-badge-"))
+        XCTAssertTrue(badge.waitToExist(timeout: 5))
+        XCTAssertEqual(chipBadges.count, 1, "One chip for the repository: \(chipBadges.allElementsBoundByIndex.map(\.identifier))")
+        XCTAssertEqual(badge.label, "primary", "The chip names its repository and no branch.")
+        XCTAssertFalse(element("conversation-repository-badge-primary-second-line").exists)
+        attachElementScreenshot(element("conversation-repository-chip-primary"), named: "Two worktrees of one repository share one chip")
 
-        // Each chip opens the settings of its own worktree.
+        // The chip opens its active (newest) worktree, and the branch menu shows any other.
         let branchValue = element("conversation-repository-branch-value")
-        secondBadge.click()
+        badge.click()
         XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue).contains("second-line") }, timeout: 5),
-                      "The second chip opens the second worktree's settings: \(accessibleLabelOrValue(of: branchValue))")
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(waitUntil({ !branchField.exists }, timeout: 5))
+                      "The chip opens the newest worktree's settings: \(accessibleLabelOrValue(of: branchValue))")
+        XCTAssertTrue(worktreeMenu.waitToExist(timeout: 5), "Several worktrees bring the branch menu.")
+        XCTAssertTrue(element("conversation-repository-remove-worktree-button").exists)
+        attachScreenshot(named: "The repository's settings with its branch menu")
+        attachElementScreenshot(app.popovers.firstMatch, named: "Settings of the active worktree, with the branch menu")
+        worktreeMenu.click()
+        let firstChoice = app.menuItems["conversation-repository-worktree-\(firstBranch)"]
+        XCTAssertTrue(firstChoice.waitToExist(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.menuItems["conversation-repository-worktree-second-line"].exists)
+        attachScreenshot(named: "The branch menu lists every worktree of the repository")
+        attachRegionScreenshot([firstChoice, app.menuItems["conversation-repository-worktree-second-line"]], named: "The open branch menu")
+        firstChoice.click()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue).contains(firstBranch) }, timeout: 5),
+                      "Choosing the first branch shows its settings: \(accessibleLabelOrValue(of: branchValue))")
+        XCTAssertTrue(element("conversation-repository-settings-locked").exists, "A started worktree's settings stay read-only.")
+        attachElementScreenshot(app.popovers.firstMatch, named: "The first worktree's settings, chosen from the branch menu")
 
         // The same branch again is rejected in the window and leaves the task unchanged.
-        firstBadge.click()
         XCTAssertTrue(branchField.waitToExist(timeout: 5), app.debugDescription)
-        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue).contains(firstBranch) }, timeout: 5),
-                      "The first chip opens the first worktree's settings: \(accessibleLabelOrValue(of: branchValue))")
         replaceText(branchField, with: "second-line")
         element("conversation-repository-add-worktree-button").click()
         let error = element("codex-chat-error")
@@ -1284,8 +1292,6 @@ extension PlayhouseUITests {
         let thirdPath = try XCTUnwrap(third["worktreePath"] as? String)
         XCTAssertNotEqual(thirdBranch, firstBranch)
         XCTAssertTrue(thirdBranch.hasPrefix("several-worktrees-ui"), thirdBranch)
-        let thirdBadge = element("conversation-repository-badge-primary-\(thirdBranch)")
-        XCTAssertTrue(thirdBadge.waitToExist(timeout: 10), app.debugDescription)
         XCTAssertEqual(try worktreeRecords(taskID).compactMap { $0["worktreePath"] as? String }, [firstPath, secondPath, thirdPath], "Every worktree persists.")
 
         for command in [
@@ -1302,14 +1308,60 @@ extension PlayhouseUITests {
         }
         XCTAssertEqual(try worktreeRecords(taskID).count, 3, "Ambiguous commands change nothing.")
 
-        // The third chip's remove badge removes just that worktree.
-        let removeThird = element("remove-conversation-repository-primary-\(thirdBranch)")
-        XCTAssertTrue(removeThird.waitToExist(timeout: 5), app.debugDescription)
-        removeThird.click()
-        XCTAssertTrue(waitUntil({ !thirdBadge.exists }, timeout: 10), "The removed worktree's chip goes away.")
-        XCTAssertTrue(secondBadge.exists && firstBadge.exists)
-        XCTAssertEqual(try worktreeRecords(taskID).compactMap { $0["worktreePath"] as? String }, [firstPath, secondPath])
+        // The settings' Remove worktree removes just the worktree shown: the newest, third one.
+        badge.click()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue).contains(thirdBranch) }, timeout: 5), accessibleLabelOrValue(of: branchValue))
+        let removeWorktree = element("conversation-repository-remove-worktree-button")
+        XCTAssertTrue(removeWorktree.waitToExist(timeout: 5), app.debugDescription)
+        removeWorktree.click()
+        XCTAssertTrue(waitUntil({ (try? self.worktreeRecords(taskID).compactMap { $0["worktreePath"] as? String }) == [firstPath, secondPath] }, timeout: 10),
+                      "Remove worktree removes only the worktree shown.")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue).contains("second-line") }, timeout: 10),
+                      "The settings move to the repository's remaining active worktree: \(accessibleLabelOrValue(of: branchValue))")
         XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: thirdPath) }, timeout: 20), "Removing a worktree removes its folder.")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !branchField.exists }, timeout: 5))
+
+        // Past three repositories the header shows a +N button listing the rest.
+        for repository in [fixture.secondary, fixture.changes, fixture.alternate] {
+            _ = try runCLI(["task", "repository", "add", taskID, "--repo", repository.path])
+        }
+        let overflow = element("conversation-repository-overflow-button")
+        XCTAssertTrue(overflow.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertEqual(overflow.label, "1 more repository")
+        XCTAssertEqual(overflow.frame.height, 28, accuracy: 1, "The +1 capsule is as tall as a chip: \(overflow.frame)")
+        XCTAssertLessThan(overflow.frame.width, 60, "The +1 capsule hugs its count: \(overflow.frame)")
+        XCTAssertTrue(element("conversation-repository-badge-changes").exists)
+        let alternateBadge = element("conversation-repository-badge-alternate")
+        XCTAssertFalse(alternateBadge.exists, "The fourth repository waits behind +1.")
+        XCTAssertGreaterThan(element("task-view-title").frame.width, 100, "The title keeps room beside the chips.")
+        attachScreenshot(named: "Four repositories: three chips and a +1 button")
+        attachRegionScreenshot([badge, element("conversation-repository-badge-secondary"), element("conversation-repository-badge-changes"), overflow],
+                               named: "The header's chip row: three chips and +1")
+        overflow.click()
+        XCTAssertTrue(alternateBadge.waitToExist(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element("remove-conversation-repository-alternate").exists)
+        attachScreenshot(named: "The +1 button lists the other repository's chip")
+        attachElementScreenshot(app.popovers.firstMatch, named: "The +1 button's list of chips")
+        alternateBadge.click()
+        let settingsTitle = element("conversation-repository-settings-title")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: settingsTitle) == "alternate" }, timeout: 5), "A listed chip opens its settings: \(accessibleLabelOrValue(of: settingsTitle))")
+        XCTAssertFalse(alternateBadge.exists, "Opening its settings closes the list.")
+        XCTAssertLessThan(abs(app.popovers.firstMatch.frame.midX - overflow.frame.midX), app.popovers.firstMatch.frame.width / 2,
+                          "The listed chip's settings point at the +1 button.")
+        attachScreenshot(named: "A listed chip's settings open from the +1 button")
+        attachElementScreenshot(app.popovers.firstMatch, named: "The listed alternate chip's settings")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !settingsTitle.exists }, timeout: 5))
+        overflow.click()
+        let removeAlternate = element("remove-conversation-repository-alternate")
+        XCTAssertTrue(removeAlternate.waitToExist(timeout: 5))
+        removeAlternate.click()
+        XCTAssertTrue(waitUntil({ !overflow.exists }, timeout: 10), "With three repositories left the +N button goes away.")
+        for repository in [fixture.secondary, fixture.changes] {
+            _ = try runCLI(["task", "repository", "remove", taskID, "--repo", repository.path])
+        }
+        XCTAssertTrue(waitUntil({ (try? self.worktreeRecords(taskID).compactMap { $0["worktreePath"] as? String }) == [firstPath, secondPath] }, timeout: 10))
 
         try completeCurrentTaskWithFixtureAnswers(taskTitle: "Several worktrees UI", prompt: "Keep going on both lines.")
         let history = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".history"))) as? [String: Any]
@@ -1334,24 +1386,21 @@ extension PlayhouseUITests {
         XCTAssertEqual(try worktreeRecords(repeatedID).map { "\($0["branch"] as? String ?? "") \($0["isPending"] as? Bool ?? false)" },
                        ["auto true", "auto 2 true", "auto 3 true"])
         openTask(named: "Repeated repository UI")
-        XCTAssertTrue(element("conversation-repository-badge-primary-auto").waitToExist(timeout: 10), app.debugDescription)
-        let secondPending = element("conversation-repository-badge-primary-auto 2")
-        XCTAssertTrue(secondPending.exists, "Each pending worktree of one repository keeps its own chip.")
-        XCTAssertTrue(element("conversation-repository-badge-primary-auto 3").exists)
-        for name in ["auto", "auto 2", "auto 3"] {
-            let chip = element("conversation-repository-badge-primary-\(name)")
-            XCTAssertGreaterThan(chip.frame.width, nameOnlyChipWidth + 20, "Three chips of one repository still show name and branch: \(name) \(chip.frame)")
-        }
-        XCTAssertGreaterThan(element("task-view-title").frame.width, 100, "The title keeps room beside three chips.")
-        attachScreenshot(named: "A new task lists one repository three times")
-        attachRegionScreenshot(["auto", "auto 2", "auto 3"].map { element("conversation-repository-badge-primary-\($0)") },
-                           named: "One chip per pending worktree: auto, auto 2, auto 3")
+        XCTAssertTrue(badge.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertEqual(chipBadges.count, 1, "The three pending worktrees share one chip.")
+        attachScreenshot(named: "A new task lists one repository three times, in one chip")
 
-        // Each pending duplicate is edited and removed on its own.
-        secondPending.click()
+        // Each pending worktree is chosen from the branch menu, then edited or removed on its own.
+        badge.click()
+        XCTAssertTrue(worktreeMenu.waitToExist(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue) == "auto 3" }, timeout: 5), "The newest pending worktree is the active one.")
+        worktreeMenu.click()
+        XCTAssertTrue(app.menuItems["conversation-repository-worktree-auto"].waitToExist(timeout: 5))
+        XCTAssertTrue(app.menuItems["conversation-repository-worktree-auto 3"].exists)
+        app.menuItems["conversation-repository-worktree-auto 2"].click()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue) == "auto 2" }, timeout: 5), accessibleLabelOrValue(of: branchValue))
         let pendingBranchEdit = element("conversation-repository-branch-edit")
-        XCTAssertTrue(pendingBranchEdit.waitToExist(timeout: 5), app.debugDescription)
-        XCTAssertEqual(accessibleLabelOrValue(of: element("conversation-repository-branch-value")), "auto 2")
+        XCTAssertTrue(pendingBranchEdit.waitToExist(timeout: 5), "A pending worktree's settings stay editable.")
         pendingBranchEdit.click()
         let pendingBranchField = element("conversation-repository-branch")
         XCTAssertTrue(pendingBranchField.waitToExist(timeout: 5))
@@ -1359,17 +1408,17 @@ extension PlayhouseUITests {
         element("conversation-repository-branch-save").click()
         XCTAssertTrue(waitUntil({
             (try? self.worktreeRecords(repeatedID).compactMap { $0["branch"] as? String }) == ["auto", "repeated-second-ui", "auto 3"]
-        }, timeout: 10), "Saving the second chip's branch changes only that worktree.")
-        app.typeKey(.escape, modifierFlags: [])
-        element("remove-conversation-repository-primary-auto 3").click()
+        }, timeout: 10), "Saving the chosen worktree's branch changes only that worktree.")
+        XCTAssertTrue(waitUntil({ (worktreeMenu.value as? String ?? "").contains("repeated-second-ui") }, timeout: 5), "The menu names the edited branch: \(String(describing: worktreeMenu.value))")
+        attachElementScreenshot(app.popovers.firstMatch, named: "The second pending worktree, chosen and renamed")
+        worktreeMenu.click()
+        app.menuItems["conversation-repository-worktree-auto 3"].click()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue) == "auto 3" }, timeout: 5))
+        element("conversation-repository-remove-worktree-button").click()
         XCTAssertTrue(waitUntil({
             (try? self.worktreeRecords(repeatedID).compactMap { $0["branch"] as? String }) == ["auto", "repeated-second-ui"]
-        }, timeout: 10), "Removing the third chip removes only that worktree.")
-        XCTAssertTrue(waitForDisappearance(element("conversation-repository-badge-primary-auto 3"), timeout: 10))
-        XCTAssertTrue(element("conversation-repository-badge-primary-repeated-second-ui").waitToExist(timeout: 10), app.debugDescription)
-        XCTAssertTrue(element("conversation-repository-badge-primary-auto").exists)
-        attachRegionScreenshot(["auto", "repeated-second-ui"].map { element("conversation-repository-badge-primary-\($0)") },
-                           named: "The edited and remaining pending worktree chips")
+        }, timeout: 10), "Remove worktree removes only the chosen worktree.")
+        app.typeKey(.escape, modifierFlags: [])
         try completeCurrentTaskWithFixtureAnswers(taskTitle: "Repeated repository UI")
         let started = try worktreeRecords(repeatedID)
         let startedBranches = started.compactMap { $0["branch"] as? String }
@@ -1379,12 +1428,37 @@ extension PlayhouseUITests {
             let path = try XCTUnwrap(record["worktreePath"] as? String)
             XCTAssertEqual(try runGitOutput(URL(fileURLWithPath: path), "branch", "--show-current").trimmingCharacters(in: .whitespacesAndNewlines), record["branch"] as? String)
         }
+        XCTAssertTrue(badge.waitToExist(timeout: 10), app.debugDescription)
+        badge.click()
+        worktreeMenu.click()
         for branch in startedBranches {
-            XCTAssertTrue(element("conversation-repository-badge-primary-\(branch)").waitToExist(timeout: 10), app.debugDescription)
+            XCTAssertTrue(app.menuItems["conversation-repository-worktree-\(branch)"].waitToExist(timeout: 10), app.debugDescription)
         }
-        attachScreenshot(named: "Both worktrees of the repeated repository started on their own branches")
-        attachRegionScreenshot(startedBranches.map { element("conversation-repository-badge-primary-\($0)") },
-                           named: "The repeated repository's started worktree chips")
+        attachScreenshot(named: "Both started worktrees of the repeated repository in its branch menu")
+        attachRegionScreenshot(startedBranches.map { app.menuItems["conversation-repository-worktree-\($0)"] }, named: "The started worktrees in the branch menu")
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !branchValue.exists }, timeout: 5))
+
+        // The chip's remove badge removes every worktree of the repository as one change,
+        // refused whole while any of them has uncommitted changes.
+        let startedPaths = try started.map { try XCTUnwrap($0["worktreePath"] as? String) }
+        let dirty = URL(fileURLWithPath: startedPaths[1]).appendingPathComponent("uncommitted.txt")
+        try "keep me\n".write(to: dirty, atomically: true, encoding: .utf8)
+        let removePrimary = element("remove-conversation-repository-primary")
+        removePrimary.click()
+        let removeError = element("codex-chat-error")
+        XCTAssertTrue(removeError.waitToExist(timeout: 15), app.debugDescription)
+        XCTAssertTrue(accessibleLabelOrValue(of: removeError).contains("uncommitted changes"), accessibleLabelOrValue(of: removeError))
+        XCTAssertEqual(try worktreeRecords(repeatedID).compactMap { $0["worktreePath"] as? String }, startedPaths, "A refused removal removes no worktree.")
+        XCTAssertTrue(badge.exists && startedPaths.allSatisfy { FileManager.default.fileExists(atPath: $0) })
+        attachScreenshot(named: "Removing the repository is refused while a worktree has uncommitted changes")
+        try FileManager.default.removeItem(at: dirty)
+        removePrimary.click()
+        XCTAssertTrue(waitUntil({ (try? self.worktreeRecords(repeatedID).count) == 0 }, timeout: 15), "The badge removes both worktrees.")
+        XCTAssertTrue(waitForDisappearance(badge, timeout: 10), "The repository's chip goes away.")
+        XCTAssertTrue(waitUntil({ startedPaths.allSatisfy { !FileManager.default.fileExists(atPath: $0) } }, timeout: 20), "Both worktree folders are removed.")
+        attachScreenshot(named: "The remove badge removed both worktrees of the repository")
         let tasksBefore = ((try runCLI(["board", "list"])["result"] as? [String: Any])?["tasks"] as? [Any])?.count
         let sameBranch = try runCLI([
             "task", "create", "--title", "Same branch twice UI", "--prompt", "Fixture task description.",
@@ -1395,7 +1469,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(((try runCLI(["board", "list"])["result"] as? [String: Any])?["tasks"] as? [Any])?.count, tasksBefore, "A rejected create adds no task.")
     }
 
-    // case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests.
+    // case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. Once that one merges too, the repository's single chip opens the renewed worktree, the one whose pull request isn't merged, and its branch menu lists the other with its merged pull request, whose settings show read-only. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests.
     func test_task_pr_status_detects_branch_pull_requests_and_switched_branches() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -1486,6 +1560,43 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Renewed worktree: merged PR kept, sibling unchanged")
 
         try "611=merged\n614=merged\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        // Once the sibling's PR merges too, the repository's one chip opens the renewed worktree,
+        // the active one, and its branch menu shows the merged worktree's locked settings.
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+        XCTAssertTrue(waitUntil({ (try? self.worktreeRecords(taskID).last?["isPullRequestMerged"] as? Bool) == true }, timeout: 15))
+        let renewedBranch = try XCTUnwrap(renewed[0]["branch"] as? String)
+        openTask(named: "Detect pull requests UI")
+        let chip = element("conversation-repository-badge-primary")
+        XCTAssertTrue(chip.waitToExist(timeout: 10), app.debugDescription)
+        XCTAssertFalse(element("conversation-repository-badge-primary-detect-switched").exists, "One chip for the repository's two worktrees.")
+        XCTAssertEqual(chip.label, "primary")
+        let chipCapsule = element("conversation-repository-chip-primary")
+        for number in [611, 614] {
+            let links = app.links.matching(identifier: "task-header-pr-link-\(number)")
+            XCTAssertTrue(links.firstMatch.waitToExist(timeout: 10), "The header links #\(number).")
+            XCTAssertEqual(links.count, 1, "#\(number) is linked once.")
+            XCTAssertTrue(chipCapsule.frame.insetBy(dx: -1, dy: -1).contains(links.firstMatch.frame), "#\(number) sits inside the repository's one chip.")
+        }
+        attachElementScreenshot(chipCapsule, named: "One chip links the pull requests of both worktrees")
+        chip.click()
+        let branchValue = element("conversation-repository-branch-value")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue) == renewedBranch }, timeout: 5),
+                      "The chip opens the worktree whose pull request isn't merged: \(accessibleLabelOrValue(of: branchValue))")
+        let worktreeMenu = element("conversation-repository-worktree-menu")
+        XCTAssertTrue(worktreeMenu.waitToExist(timeout: 5))
+        worktreeMenu.click()
+        let mergedChoice = app.menuItems["conversation-repository-worktree-detect-switched"]
+        XCTAssertTrue(mergedChoice.waitToExist(timeout: 5), app.debugDescription)
+        XCTAssertTrue(mergedChoice.title.contains("#614 merged"), "The menu marks the merged worktree: \(mergedChoice.title)")
+        attachScreenshot(named: "The branch menu lists the merged worktree")
+        attachRegionScreenshot([app.menuItems["conversation-repository-worktree-\(renewedBranch)"], mergedChoice], named: "The branch menu marks the merged worktree")
+        mergedChoice.click()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: branchValue) == "detect-switched" }, timeout: 5))
+        XCTAssertTrue(element("conversation-repository-settings-locked").exists, "A merged worktree's settings are read-only.")
+        XCTAssertFalse(element("conversation-repository-branch-edit").exists)
+        attachElementScreenshot(app.popovers.firstMatch, named: "The merged worktree's read-only settings")
+        app.typeKey(.escape, modifierFlags: [])
+        element("back-to-board-button").click()
         XCTAssertEqual((try runCLI(["task", "move", taskID, "Done"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])?["status"] as? String, "Done")
         let probesAtDone = (try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? ""
         let doneStatus = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]]

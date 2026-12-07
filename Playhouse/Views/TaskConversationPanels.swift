@@ -368,8 +368,8 @@ extension TaskConversationView {
                 if !pullRequestLinks.isEmpty {
                     AtomStack(common: AtomCommon(layoutPriority: 1)) { TaskHeaderPullRequestLinks(links: pullRequestLinks) }
                 }
-                // The title column takes whatever is left, so the chips (with a
-                // branch each when a repository repeats) aren't squeezed first.
+                // The title column takes whatever is left, so the chips (at most
+                // three, then a +N button) aren't squeezed first.
                 AtomStack(common: AtomCommon(layoutPriority: 1)) { repositoryBadges }
             }
         }
@@ -383,35 +383,36 @@ extension TaskConversationView {
         let suggestedRepositoryPaths = suggestedRepositories.map(\.path)
         let attachedRepositoryPaths = task.repositoryWorktrees.map(\.repositoryPath)
         return RepositoryChipsView(
-            model: RepositoryChipsModel(records: task.repositoryWorktrees, past: pastRepositoryWorktrees, readOnly: isReadOnly),
+            model: RepositoryChipsModel(records: task.repositoryWorktrees, past: pastRepositoryWorktrees, readOnly: isReadOnly, overflowOpen: isShowingRepositoryOverflow),
             actions: RepositoryChipsActions(
-                edit: { key in
-                    guard let repository = task.repositoryWorktrees.record(chipKey: key) else { return }
-                    repositoryBeingEditedKey = key
-                    resetRepositoryEdits(to: repository)
-                    editingRepositoryField = nil
-                    newWorktreeBranch = ""
-                    resolveRepositoryDefaults(repository)
+                edit: { path in
+                    // A chip opens its repository's active worktree; its branch menu picks another.
+                    guard let repository = task.repositoryWorktrees.activeWorktree(ofRepository: path) else { return }
+                    isShowingRepositoryOverflow = false
+                    editRepositoryWorktree(repository)
                 },
-                remove: { key in
-                    guard let repository = task.repositoryWorktrees.record(chipKey: key) else { return }
-                    removeConversationRepository(repository)
+                remove: { path in
+                    guard let repository = task.repositoryWorktrees.activeWorktree(ofRepository: path) else { return }
+                    isShowingRepositoryOverflow = false
+                    removeConversationRepository(repository, allWorktrees: true)
                 },
                 add: {
                     if isShowingRepositoryPicker { isShowingRepositoryPicker = false } else { showRepositoryPicker() }
-                }
+                },
+                toggleOverflow: { isShowingRepositoryOverflow.toggle() },
+                dismissOverflow: { isShowingRepositoryOverflow = false }
             ),
             isPickerPresented: $isShowingRepositoryPicker,
             editingPath: PHBinding(
-                get: { repositoryBeingEdited == nil ? nil : repositoryBeingEditedKey },
+                get: { repositoryBeingEdited?.repositoryPath },
                 set: { if $0 == nil { repositoryBeingEditedKey = nil } }
             ),
             addShortcut: AppShortcut.repositoryPicker,
             // The popover content only refreshes with this view, so key it to the suggestions it lists.
             picker: { repositoryPicker.id(suggestedRepositoryPaths + recentRepositoryPaths) },
             settings: { chip in
-                if let repository = task.repositoryWorktrees.record(chipKey: chip.id) {
-                    repositorySettingsPopover(repository, name: chip.title)
+                if let repository = repositoryBeingEdited, repository.repositoryPath == chip.path {
+                    repositorySettingsPopover(repository, name: chip.name)
                 }
             }
         )

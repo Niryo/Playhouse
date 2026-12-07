@@ -8,28 +8,26 @@ import PlayhouseUI
 /// `Playhouse.props.repositoryChips`) compose the same way. `prefix` starts
 /// every accessibility identifier ("" in the header).
 package struct RepositoryChipsModel: Codable, Equatable {
+    /// How many chips the header shows before the rest move behind the +N button.
+    package static let defaultMaxVisible = 3
+
+    /// One repository of the task, however many worktrees it has there.
     package struct Chip: Codable, Equatable {
-        /// The repository folder's name, which its identifiers end with; with the
-        /// branch appended when the task has several worktrees of the repository.
+        /// The repository folder's name: the chip's text, which its identifiers end with.
         package var name: String
-        /// The source repository's path.
+        /// The source repository's path, which the chip's actions name.
         package var path: String
-        /// The worktree the chip stands for, which its actions name; the path when absent.
-        package var key: String?
-        /// Shown beside the name when the task has several worktrees of the repository.
-        package var branch: String?
-        /// The worktree's pull requests, earlier ones first, linked right of the name.
+        /// How many worktrees the task has of the repository; the remove badge removes them all.
+        package var worktreeCount: Int
+        /// The pull requests of all its worktrees, earlier ones first, linked right of the name.
         package var pullRequests: [PullRequestLinkModel]
 
-        package var id: String { key ?? path }
-        /// The repository folder's name, the chip's text.
-        package var title: String { URL(fileURLWithPath: path).lastPathComponent }
+        package var id: String { path }
 
-        package init(name: String, path: String, key: String? = nil, branch: String? = nil, pullRequests: [PullRequestLinkModel] = []) {
+        package init(name: String, path: String, worktreeCount: Int = 1, pullRequests: [PullRequestLinkModel] = []) {
             self.name = name
             self.path = path
-            self.key = key
-            self.branch = branch
+            self.worktreeCount = worktreeCount
             self.pullRequests = pullRequests
         }
 
@@ -37,9 +35,13 @@ package struct RepositoryChipsModel: Codable, Equatable {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             name = try container.decode(String.self, forKey: .name)
             path = try container.decode(String.self, forKey: .path)
-            key = try container.decodeIfPresent(String.self, forKey: .key)
-            branch = try container.decodeIfPresent(String.self, forKey: .branch)
+            worktreeCount = try container.decodeIfPresent(Int.self, forKey: .worktreeCount) ?? 1
             pullRequests = try container.decodeIfPresent([PullRequestLinkModel].self, forKey: .pullRequests) ?? []
+        }
+
+        /// The remove badge's help.
+        package var removeHelp: String {
+            worktreeCount > 1 ? "Remove \(name) and its \(worktreeCount) worktrees from this task" : "Remove \(name) from this task"
         }
     }
 
@@ -50,37 +52,61 @@ package struct RepositoryChipsModel: Codable, Equatable {
     /// The task can't change its repositories: the chips and Add are
     /// disabled and the remove badges hidden.
     package var readOnly: Bool
+    /// The chips shown in the row; the rest are listed by the +N button.
+    package var maxVisible: Int
+    /// The +N button's list of the other chips is open.
+    package var overflowOpen: Bool
 
-    package init(prefix: String, chips: [Chip], accent: String, readOnly: Bool) {
+    package init(prefix: String, chips: [Chip], accent: String, readOnly: Bool, maxVisible: Int = RepositoryChipsModel.defaultMaxVisible, overflowOpen: Bool = false) {
         self.prefix = prefix
         self.chips = chips
         self.accent = accent
         self.readOnly = readOnly
+        self.maxVisible = maxVisible
+        self.overflowOpen = overflowOpen
     }
+
+    package init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        prefix = try container.decode(String.self, forKey: .prefix)
+        chips = try container.decode([Chip].self, forKey: .chips)
+        accent = try container.decode(String.self, forKey: .accent)
+        readOnly = try container.decode(Bool.self, forKey: .readOnly)
+        maxVisible = try container.decodeIfPresent(Int.self, forKey: .maxVisible) ?? Self.defaultMaxVisible
+        overflowOpen = try container.decodeIfPresent(Bool.self, forKey: .overflowOpen) ?? false
+    }
+
+    /// The chips in the row.
+    package var visibleChips: [Chip] { Array(chips.prefix(max(maxVisible, 0))) }
+    /// The chips the +N button lists.
+    package var overflowChips: [Chip] { Array(chips.dropFirst(max(maxVisible, 0))) }
 }
 
 extension RepositoryChipsModel {
-    /// A chip per worktree. A repository the task has once keeps the chip and
-    /// identifiers it always had; several worktrees of one repository each show
-    /// their branch and end their identifiers with it. Each chip links the
-    /// pull requests of its worktree, with those `past` retired from it.
-    package init(records: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord] = [], readOnly: Bool) {
+    /// A chip per repository, in the order the task first lists each, whatever
+    /// its number of worktrees: each links the pull requests of all its
+    /// worktrees, with those `past` retired from it.
+    package init(records: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord] = [], readOnly: Bool, overflowOpen: Bool = false) {
         prefix = ""
-        let counts = Dictionary(grouping: records, by: \.repositoryPath).mapValues(\.count)
-        chips = records.indices.map { index in
-            let record = records[index]
-            let name = URL(fileURLWithPath: record.repositoryPath).lastPathComponent
-            guard (counts[record.repositoryPath] ?? 0) > 1 else {
-                return Chip(name: name, path: record.repositoryPath, key: records.chipKey(at: index))
+        var chips: [Chip] = []
+        for record in records {
+            if let index = chips.firstIndex(where: { $0.path == record.repositoryPath }) {
+                chips[index].worktreeCount += 1
+            } else {
+                chips.append(Chip(name: URL(fileURLWithPath: record.repositoryPath).lastPathComponent, path: record.repositoryPath))
             }
-            return Chip(name: "\(name)-\(record.branch)", path: record.repositoryPath, key: records.chipKey(at: index), branch: record.branch)
         }
         for (record, link) in PullRequestLinkModel.linkedRecords(current: records, past: past) {
             guard let index = records.chipIndex(holding: record) else { continue }
-            chips[index].pullRequests.append(link)
+            let path = records[index].repositoryPath
+            guard let chip = chips.firstIndex(where: { $0.path == path }) else { continue }
+            chips[chip].pullRequests.append(link)
         }
+        self.chips = chips
         accent = "themeAccent"
         self.readOnly = readOnly
+        maxVisible = Self.defaultMaxVisible
+        self.overflowOpen = overflowOpen
     }
 
     /// The pull requests no chip holds: their repository left the task.
@@ -92,7 +118,7 @@ extension RepositoryChipsModel {
 }
 
 extension Array where Element == RepositoryWorktreeRecord {
-    /// What a header chip names its worktree by: the worktree's path once it is
+    /// What the chip settings name a worktree by: the worktree's path once it is
     /// created, else the repository and the record's place among that
     /// repository's pending records, which a branch edit doesn't change.
     package func chipKey(at index: Int) -> String {
@@ -106,7 +132,7 @@ extension Array where Element == RepositoryWorktreeRecord {
         firstIndex { $0.isSameWorktree(as: record) }.map(chipKey(at:))
     }
 
-    /// The chip a pull request's record belongs in: the worktree that holds or
+    /// The record a pull request's record belongs with: the worktree that holds or
     /// held it, else the repository's first worktree (a renewal's new one).
     package func chipIndex(holding record: RepositoryWorktreeRecord) -> Int? {
         firstIndex { !$0.isPending && $0.isSameWorktree(as: record) }
@@ -119,6 +145,19 @@ extension Array where Element == RepositoryWorktreeRecord {
 
     package func record(chipKey key: String) -> RepositoryWorktreeRecord? {
         indices.first { chipKey(at: $0) == key }.map { self[$0] }
+    }
+
+    /// The task's worktrees of a repository, in the order it lists them: its chip's branches.
+    package func worktrees(ofRepository path: String) -> [RepositoryWorktreeRecord] {
+        filter { $0.repositoryPath == path }
+    }
+
+    /// The worktree a repository's chip opens the settings of: its newest one
+    /// whose pull request is neither merged nor closed (or that has none yet),
+    /// else its newest.
+    package func activeWorktree(ofRepository path: String) -> RepositoryWorktreeRecord? {
+        let worktrees = worktrees(ofRepository: path)
+        return worktrees.last { !$0.isPullRequestMerged && !$0.isPullRequestClosed } ?? worktrees.last
     }
 }
 
@@ -224,18 +263,25 @@ extension RepositoryPickerModel {
     }
 }
 
-/// What the chips do; each chip's actions name its `Chip.id`.
+/// What the chips do; each chip's actions name its `Chip.id`, its repository's path.
 package struct RepositoryChipsActions {
     /// Opens the chip's settings.
     package var edit: (String) -> Void = { _ in }
+    /// Removes every worktree of the chip's repository.
     package var remove: (String) -> Void = { _ in }
     /// The + button: opens or closes the picker.
     package var add: () -> Void = {}
+    /// The +N button: opens or closes the list of the other chips.
+    package var toggleOverflow: () -> Void = {}
+    /// A click outside the list of the other chips, or Escape.
+    package var dismissOverflow: () -> Void = {}
 
-    package init(edit: @escaping (String) -> Void = { _ in }, remove: @escaping (String) -> Void = { _ in }, add: @escaping () -> Void = {}) {
+    package init(edit: @escaping (String) -> Void = { _ in }, remove: @escaping (String) -> Void = { _ in }, add: @escaping () -> Void = {}, toggleOverflow: @escaping () -> Void = {}, dismissOverflow: @escaping () -> Void = {}) {
         self.edit = edit
         self.remove = remove
         self.add = add
+        self.toggleOverflow = toggleOverflow
+        self.dismissOverflow = dismissOverflow
     }
 }
 
@@ -264,10 +310,11 @@ package struct RepositoryPickerActions {
 }
 
 /// The task header's repository chips and their + button, composed only of
-/// plugin atoms. The header presents the picker from the + button
-/// (`picker`) and a chip's settings from that chip (`settings`); both stay
-/// native presentations, like the board's Token Stats sheet. Without them
-/// (the catalog) nothing is presented.
+/// plugin atoms. Past `maxVisible` chips a +N button lists the rest in a
+/// popover. The header presents the picker from the + button (`picker`) and
+/// a chip's settings from that chip, or from the +N button for a chip it
+/// lists (`settings`); both stay native presentations, like the board's
+/// Token Stats sheet. Without them (the catalog) nothing is presented.
 package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHView {
     package let model: RepositoryChipsModel
     package var actions = RepositoryChipsActions()
@@ -283,7 +330,13 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
 
     package var body: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 10)) {
-            PHForEach(model.chips, id: \.id) { chip($0) }
+            PHForEach(model.visibleChips, id: \.id) { chip in
+                self.chip(chip)
+                    .popover(isPresented: settingsPresented(for: [chip])) { settings(chip) }
+            }
+            if !model.overflowChips.isEmpty {
+                overflowButton
+            }
             AtomButton(
                 props: ButtonProps(disabled: model.readOnly, shortcut: addShortcut),
                 common: AtomCommon(testID: "\(prefix)add-conversation-repository-button", label: "Add repository", help: "Add a repository"),
@@ -294,6 +347,59 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
                 }
             }
             .popover(isPresented: isPickerPresented, arrowEdge: .bottom, content: picker)
+        }
+    }
+
+    /// Whether the settings of one of `chips` are open. Opening another chip's
+    /// settings closes these; only their own dismissal clears them.
+    private func settingsPresented(for chips: [RepositoryChipsModel.Chip]) -> PHBinding<Bool> {
+        let ids = chips.map(\.id)
+        return PHBinding(
+            get: { editingPath.wrappedValue.map(ids.contains) ?? false },
+            set: { if !$0, let path = editingPath.wrappedValue, ids.contains(path) { editingPath.wrappedValue = nil } }
+        )
+    }
+
+    /// The +N button and the list of the chips past `maxVisible` it opens. A
+    /// listed chip's settings open from the button once the list closes.
+    private var overflowButton: some PHView {
+        let hidden = model.overflowChips
+        let names = hidden.map(\.name).joined(separator: ", ")
+        let label = "\(hidden.count) more \(hidden.count == 1 ? "repository" : "repositories")"
+        return AtomPopover(
+            props: PopoverProps(isPresented: model.overflowOpen, arrowEdge: "bottom", inset: 12),
+            common: AtomCommon(testID: "\(prefix)conversation-repository-overflow-popover"),
+            onDismiss: actions.dismissOverflow,
+            anchor: {
+                AtomButton(
+                    common: AtomCommon(
+                        testID: "\(prefix)conversation-repository-overflow-button", label: label,
+                        value: names, help: "Show the other repositories: \(names)"
+                    ),
+                    action: actions.toggleOverflow
+                ) {
+                    AtomPanel(
+                        props: PanelProps(fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14),
+                        common: AtomCommon(height: 28, padding: 0)
+                    ) {
+                        AtomText(props: TextProps(text: "+\(hidden.count)", size: 13, weight: "semibold", color: "primary"), common: AtomCommon(paddingX: 10))
+                    }
+                }
+            },
+            content: {
+                // The top and trailing inset leave room for each chip's remove badge.
+                AtomStack(
+                    props: StackProps(axis: "v", spacing: 12, align: "leading"),
+                    common: AtomCommon(testID: "\(prefix)conversation-repository-overflow-list", paddingTop: 6, paddingTrailing: 6)
+                ) {
+                    PHForEach(hidden, id: \.id) { chip($0) }
+                }
+            }
+        )
+        .popover(isPresented: settingsPresented(for: hidden)) {
+            if let chip = hidden.first(where: { $0.id == editingPath.wrappedValue }) {
+                settings(chip)
+            }
         }
     }
 
@@ -314,18 +420,8 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
                     ) {
                         AtomStack(props: StackProps(axis: "h", spacing: 6)) {
                             AtomIcon(props: IconProps(name: PHIcon.arrowTriangleBranch.name, size: 11, weight: "semibold", color: model.accent))
-                            AtomText(props: TextProps(text: chip.branch == nil ? name : chip.title, size: 13, weight: "semibold", color: "primary", lineLimit: 1))
-                            if let branch = chip.branch {
-                                AtomText(props: TextProps(text: branch, size: 11, color: "secondary", lineLimit: 1, truncation: "middle"))
-                            }
+                            AtomText(props: TextProps(text: name, size: 13, weight: "semibold", color: "primary", lineLimit: 1))
                         }
-                    }
-                    .popover(isPresented: PHBinding(
-                        get: { editingPath.wrappedValue == chip.id },
-                        // Opening another chip's settings closes this one; only this chip's own dismissal clears it.
-                        set: { if !$0, editingPath.wrappedValue == chip.id { editingPath.wrappedValue = nil } }
-                    )) {
-                        settings(chip)
                     }
                     PHForEach(chip.pullRequests, id: \.url) { link in
                         PullRequestLink(link: link, prefix: prefix, padding: AtomCommon(paddingY: 7, paddingLeading: 1, paddingTrailing: 7))
@@ -335,7 +431,7 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
         } overlay: {
             if !model.readOnly {
                 AtomButton(
-                    common: AtomCommon(testID: "\(prefix)remove-conversation-repository-\(name)", label: "Remove \(name)", help: "Remove \(name) from this task"),
+                    common: AtomCommon(testID: "\(prefix)remove-conversation-repository-\(name)", label: "Remove \(name)", help: chip.removeHelp),
                     action: { actions.remove(chip.id) }
                 ) {
                     AtomPanel(

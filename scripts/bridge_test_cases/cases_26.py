@@ -19,7 +19,7 @@ class BridgeTestCases26:
         }
         return gh_state, gh_directory / "detect-calls", environment
 
-    # case-contract: test_task_repository_add_worktree_keeps_several_worktrees_per_repository | `task repository add-worktree` gives a task another worktree of a repository it already has, created at once on its own new branch (the given name, or a fresh one from the task title), and adding an already attached repository again does the same, so one repository can hold several worktrees, each listed with its own path and branch and persisted across fresh reads. A second worktree on a branch the task already uses is rejected and leaves the task unchanged. While a repository has several worktrees, `--repo` alone no longer picks one: remove, renew, edit and pr link fail with an error naming each worktree path and asking for `--worktree`, and `--worktree <path>`, like that worktree's chip remove badge, removes just that worktree and its folder. Each worktree's chip opens that worktree's settings. The next agent turn lists every worktree mapping and is told to open pull requests with task pr create or register them with task pr link, never to switch a worktree's branch, and to use add-worktree for another branch. `task create` can list a repository more than once: each entry is its own pending worktree with its own chip, the further automatic ones waiting as auto 2, auto 3 and so on, so each can be edited or removed on its own (with `--worktree-branch` naming it on the CLI), and starting the task gives each its own branch; giving two of them the same branch is rejected as invalid_argument and creates no task.
+    # case-contract: test_task_repository_add_worktree_keeps_several_worktrees_per_repository | `task repository add-worktree` gives a task another worktree of a repository it already has, created at once on its own new branch (the given name, or a fresh one from the task title), and adding an already attached repository again does the same, so one repository can hold several worktrees, each listed with its own path and branch and persisted across fresh reads. A second worktree on a branch the task already uses is rejected and leaves the task unchanged. While a repository has several worktrees, `--repo` alone no longer picks one: remove, renew, edit and pr link fail with an error naming each worktree path and asking for `--worktree`, and `--worktree <path>`, like the Remove worktree button in the repository chip's settings, removes just that worktree and its folder, while `--repo <path> --all-worktrees` (taken with --repo alone), like the chip's remove badge, removes every worktree of the repository, pending or started, and their folders as one change that a worktree with uncommitted changes refuses whole, removing nothing. The task header shows one chip per repository, naming no branch however many worktrees it has: the chip opens the settings of the repository's active worktree (the newest whose pull request is neither merged nor closed, else the newest), and while the repository has several worktrees a branch menu in those settings lists each and shows the chosen one's settings, editable only while it is pending. Past three repositories the header shows a +N button whose popover lists the other chips, each opening its settings from the button or removed by its badge. The next agent turn lists every worktree mapping and is told to open pull requests with task pr create or register them with task pr link, never to switch a worktree's branch, and to use add-worktree for another branch. `task create` can list a repository more than once: each entry is its own pending worktree, chosen from its chip's branch menu, the further automatic ones waiting as auto 2, auto 3 and so on, so each can be edited or removed on its own (with `--worktree-branch` naming it on the CLI), and starting the task gives each its own branch; giving two of them the same branch is rejected as invalid_argument and creates no task.
     def test_task_repository_add_worktree_keeps_several_worktrees_per_repository(self):
         task = self.create_repo_task("Several worktrees", [str(self.primary)], materialize=True)
         first = task["repositoryWorktrees"][0]
@@ -109,12 +109,38 @@ class BridgeTestCases26:
                          [("auto", True), ("repeated-second", True)])
         self.assertEqual([record["branch"] for record in self.assert_success(self.call_cli("task", "get", repeated["id"])[0])["repositoryWorktrees"]],
                          ["auto", "repeated-second"], "The edit and removal persist.")
-        started = self.create_repo_task("Repeated started", [str(self.primary), str(self.primary)], materialize=True)["repositoryWorktrees"]
+        # --all-worktrees removes every worktree of the repository at once, as the header chip's remove badge does.
+        for extra in (("--worktree", str(self.primary)), ("--worktree-branch", "auto")):
+            misused, _ = self.call_cli("task", "repository", "remove", repeated["id"], "--repo", str(self.primary), *extra, "--all-worktrees", expected_status=2)
+            self.assert_failure(misused, "invalid_argument")
+            self.assertIn("--all-worktrees", misused["error"]["message"])
+        cleared = self.assert_success(self.call_cli("task", "repository", "remove", repeated["id"], "--repo", str(self.primary), "--all-worktrees")[0])
+        self.assertEqual(cleared["repositoryWorktrees"], [], "Both pending worktrees go.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", repeated["id"])[0])["repositoryWorktrees"], [])
+        started_task = self.create_repo_task("Repeated started", [str(self.primary), str(self.primary)], materialize=True)
+        started = started_task["repositoryWorktrees"]
         self.assertEqual(len(started), 2)
         self.assertNotEqual(started[0]["branch"], started[1]["branch"], "Each worktree starts on its own branch.")
         self.assertNotEqual(started[0]["worktreePath"], started[1]["worktreePath"])
         for record in started:
             self.assertEqual(self.run_git(Path(record["worktreePath"]), "branch", "--show-current").strip(), record["branch"])
+        # A worktree with uncommitted changes refuses the whole removal, before any worktree goes.
+        dirty = Path(started[1]["worktreePath"]) / "uncommitted.txt"
+        dirty.write_text("keep me\n", encoding="utf-8")
+        refused, _ = self.call_cli("task", "repository", "remove", started_task["id"], "--repo", str(self.primary), "--all-worktrees", expected_status=1)
+        self.assert_failure(refused, "operation_failed")
+        self.assertIn(started[1]["worktreePath"], refused["error"]["message"])
+        kept = self.assert_success(self.call_cli("task", "get", started_task["id"])[0])["repositoryWorktrees"]
+        self.assertEqual([record["worktreePath"] for record in kept], [record["worktreePath"] for record in started], "Nothing is removed.")
+        self.assertTrue(all(Path(record["worktreePath"]).exists() for record in started))
+        dirty.unlink()
+        emptied = self.assert_success(self.call_cli("task", "repository", "remove", started_task["id"], "--repo", str(self.primary), "--all-worktrees")[0])
+        self.assertEqual(emptied["repositoryWorktrees"], [])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", started_task["id"])[0])["repositoryWorktrees"], [], "The removal persists.")
+        deadline = time.monotonic() + 20
+        while any(Path(record["worktreePath"]).exists() for record in started) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(any(Path(record["worktreePath"]).exists() for record in started), "Every worktree folder is removed.")
         tasks_before = len(self.assert_success(self.call_cli("board", "list")[0])["tasks"])
         same_branch, _ = self.call_cli("task", "create", "--title", "Same branch twice", "--prompt", "Fixture task description.",
                                        "--repo", str(self.primary), "--repo", str(self.primary), "--branch", f"{self.primary}=twice", expected_status=2)
@@ -122,7 +148,7 @@ class BridgeTestCases26:
         self.assertIn("needs its own branch", same_branch["error"]["message"])
         self.assertEqual(len(self.assert_success(self.call_cli("board", "list")[0])["tasks"]), tasks_before, "A rejected create adds no task.")
 
-    # case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests.
+    # case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. Once that one merges too, the repository's single chip opens the renewed worktree, the one whose pull request isn't merged, and its branch menu lists the other with its merged pull request, whose settings show read-only. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests.
     def test_task_pr_status_detects_branch_pull_requests_and_switched_branches(self):
         gh_state, detect_log, gh_environment = self.install_detect_gh_fixture("detect-gh-fixture")
         task = self.create_repo_task("Detect pull requests", [str(self.primary)], materialize=True)
