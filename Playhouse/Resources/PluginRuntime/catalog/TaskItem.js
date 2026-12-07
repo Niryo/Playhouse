@@ -40,14 +40,30 @@ function menuItems(task) {
   return items;
 }
 
+// A Backlog card's Send arrow while the pointer is over the card; otherwise a hidden copy of the
+// same size keeps its place, so showing it never moves the row.
+function SendButton(props) {
+  var arrow = h(Icon, { name: "arrow.right", size: 10, weight: "semibold", color: "text" });
+  return props.hovering
+    ? h(Button, {
+      emphasis: 8, overhang: true, testID: "task-start-button-" + props.id,
+      label: "Send", hint: "Start this task with its description", help: "Send for implementation",
+      onPress: props.onPress
+    }, arrow)
+    : h(Button, { emphasis: 8, overhang: true, disabled: true, opacity: 0, passThrough: true, decorative: true, onPress: function () {} }, arrow);
+}
+
 function TaskItem(props) {
   var task = props.task, on = props.on, id = task.id;
   var progress = task.progress;
+  var hovering = React.useState(false);
   return h(Card, {
     menu: menuItems(task), meter: task.cpu ? task.cpu.fraction : undefined,
     meterLabel: task.cpu ? task.cpu.label : undefined, meterTestID: "task-cpu-usage-bar-" + id,
     testID: "task-card-" + id, label: task.title, hint: "Open task", fillWidth: true, padding: 14,
-    onPress: on.open, onMenu: on.menu
+    onPress: on.open, onMenu: on.menu,
+    // The card tracks the pointer itself: a hover handler on its content would take its clicks.
+    onHover: task.canStart ? function (isHovering) { hovering[1](isHovering === true || isHovering === "true"); } : undefined
   },
     h(Stack, { axis: "v", spacing: 10, align: "leading" },
       h(Stack, { axis: "h", spacing: 6, testID: "task-title-" + id, passThrough: true },
@@ -78,13 +94,9 @@ function TaskItem(props) {
           help: task.tokens.description + ". Click for Token Stats", paddingX: 4,
           onPress: on.showTokenStats
         }, h(Text, { size: 10, weight: "medium", design: "monospaced", color: task.tokens.color, numeric: true }, task.tokens.compact)) : null,
-        // A Backlog task that hasn't started shows its Send arrow on the right.
+        // A Backlog task that hasn't started shows its Send arrow on the right while hovered.
         task.canStart ? h(Spacer, { minLength: 8 }) : null,
-        task.canStart ? h(Button, {
-          emphasis: 6, overhang: true, testID: "task-start-button-" + id,
-          label: "Send", hint: "Start this task with its description", help: "Send for implementation", paddingX: 4,
-          onPress: on.start
-        }, h(Icon, { name: "arrow.right", size: 10, weight: "semibold", color: "text" })) : null)));
+        task.canStart ? h(SendButton, { id: id, hovering: hovering[0], onPress: on.start }) : null)));
 }
 
 function Example() {

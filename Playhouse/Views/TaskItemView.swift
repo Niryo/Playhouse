@@ -215,8 +215,12 @@ package struct TaskItemView: PHView {
     @PHState private var hovering = false
 
     package var body: some PHView {
-        AtomCard(props: cardProps, common: AtomCommon(testID: "task-card-\(id)", label: model.title, hint: "Open task", fillWidth: true, padding: 14), onPress: actions.open, onMenu: actions.menu) {
-            AtomStack(props: StackProps(axis: "v", spacing: 10, align: "leading"), onHover: { hovering = $0 }) {
+        // The card tracks the pointer itself, padding included: a hover handler on its content
+        // would make the content take the clicks that open the task.
+        AtomCard(props: cardProps, common: AtomCommon(testID: "task-card-\(id)", label: model.title, hint: "Open task", fillWidth: true, padding: 14), onPress: actions.open, onMenu: actions.menu, onHover: model.canStart ? { inside in
+            phWithAnimation(.easeOut(duration: 0.12)) { hovering = inside }
+        } : nil) {
+            AtomStack(props: StackProps(axis: "v", spacing: 10, align: "leading")) {
                 // Every row but the token counter and the plugin row
                 // lets clicks through to the card.
                 if model.epic != nil || !model.labels.isEmpty {
@@ -308,17 +312,37 @@ package struct TaskItemView: PHView {
             if let tokens = model.tokens {
                 TokenCounterButton(tokens: tokens, testID: "task-token-usage-counter-\(id)", action: actions.showTokenStats)
             }
-            if model.canStart && hovering {
+            if model.canStart {
                 AtomSpacer(props: SpacerProps(minLength: 8))
-                AtomButton(
-                    props: ButtonProps(emphasis: 6, overhang: true),
-                    common: AtomCommon(testID: "task-start-button-\(id)", label: "Send", hint: "Start this task with its description", help: "Send for implementation", paddingX: 4),
-                    action: actions.start
-                ) {
-                    AtomIcon(props: IconProps(name: PHIcon.arrowRight.name, size: 10, weight: "semibold", color: "text"))
-                }
+                sendButton
             }
         }
+    }
+
+    /// A Backlog card's Send arrow, shown while the pointer is over the card. Its place is always
+    /// kept by a hidden copy of the same size that takes no clicks and isn't announced, so showing
+    /// it never moves the row. Its `emphasis` pads the 10 pt arrow to a target about 26 points
+    /// square, and `overhang` lets that target spill past the row rather than heighten it.
+    /// The Plugin Catalog's TaskItem.js builds the same.
+    @PHViewBuilder
+    private var sendButton: some PHView {
+        if hovering {
+            AtomButton(
+                props: ButtonProps(emphasis: 8, overhang: true),
+                common: AtomCommon(testID: "task-start-button-\(id)", label: "Send", hint: "Start this task with its description", help: "Send for implementation"),
+                action: actions.start
+            ) {
+                sendArrow
+            }
+        } else {
+            AtomButton(props: ButtonProps(emphasis: 8, overhang: true, disabled: true), common: AtomCommon(opacity: 0, passThrough: true, decorative: true), action: {}) {
+                sendArrow
+            }
+        }
+    }
+
+    private var sendArrow: some PHView {
+        AtomIcon(props: IconProps(name: PHIcon.arrowRight.name, size: 10, weight: "semibold", color: "text"))
     }
 
     package init(model: TaskItemModel, actions: TaskItemActions = TaskItemActions(), pluginRow: PHAnyView? = nil) {

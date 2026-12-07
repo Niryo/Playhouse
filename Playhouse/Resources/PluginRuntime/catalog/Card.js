@@ -1,8 +1,10 @@
 // Card: the task item's surface. Clicking it calls onPress; right-click shows `menu` and calls onMenu
-// with the item's id; `meter` (0...1) fills the leading edge.
+// with the item's id; `meter` (0...1) fills the leading edge; onHover is told as the pointer enters and
+// leaves the whole card, without taking the clicks that press it.
 function Demo() {
   var pressed = React.useState(0);
   var menu = React.useState("none");
+  var hovering = React.useState(false);
   return h(Stack, { axis: "v", spacing: 10, align: "leading", width: 280 },
     h(Card, {
       testID: "card-demo", label: "Demo card", hint: "Press the card", fillWidth: true,
@@ -12,7 +14,8 @@ function Demo() {
         { id: "delete", title: "Delete", icon: "trash", destructive: true }
       ],
       onPress: function () { pressed[1](pressed[0] + 1); },
-      onMenu: menu[1]
+      onMenu: menu[1],
+      onHover: function (isHovering) { hovering[1](isHovering === true || isHovering === "true"); }
     },
       h(Stack, { axis: "v", spacing: 6, align: "leading", passThrough: true },
         h(Text, { size: 13, weight: "semibold", color: "text" }, "Click or right-click me"),
@@ -22,7 +25,8 @@ function Demo() {
         h(Text, { size: 13, weight: "semibold", color: "text" }, "Click or right-click me"),
         h(Text, { size: 10, color: "secondary" }, "Same short body."))),
     h(Text, { size: 11, color: "secondary", testID: "card-pressed" }, "Pressed ", String(pressed[0]), " times"),
-    h(Text, { size: 11, color: "secondary", testID: "card-menu" }, "Menu: ", menu[0]));
+    h(Text, { size: 11, color: "secondary", testID: "card-menu" }, "Menu: ", menu[0]),
+    h(Text, { size: 11, color: "secondary", testID: "card-hover" }, hovering[0] ? "Hover: hovering" : "Hover: idle"));
 }
 
 Playhouse.render(h(Demo));

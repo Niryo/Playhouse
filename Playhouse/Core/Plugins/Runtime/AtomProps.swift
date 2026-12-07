@@ -47,7 +47,7 @@ package enum AtomType: String, CaseIterable, Sendable {
         case .button: ["onPress"]
         case .stack: ["onHover"]
         case .pillPicker: ["onChange"]
-        case .card: ["onPress", "onMenu"]
+        case .card: ["onPress", "onMenu", "onHover"]
         case .disclosure: ["onToggle"]
         case .choiceBar, .segmented: ["onChange"]
         case .textField: ["onChange", "onSubmit", "onArrow", "onEscape"]

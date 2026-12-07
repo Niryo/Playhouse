@@ -72,7 +72,9 @@ package enum AtomRegistry {
                 events.dispatch(nodeID: node.id, event: "onPress", value: nil)
             }, onMenu: { id in
                 events.dispatch(nodeID: node.id, event: "onMenu", value: .string(id))
-            }) {
+            }, onHover: node.events.contains("onHover") ? { hovering in
+                events.dispatch(nodeID: node.id, event: "onHover", value: .bool(hovering))
+            } : nil) {
                 PluginChildren(node: node, events: events)
             }
         }

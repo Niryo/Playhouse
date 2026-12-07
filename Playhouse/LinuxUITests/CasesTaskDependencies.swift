@@ -211,7 +211,7 @@ extension LinuxUIFixture {
     // The card's Send button and `task start` both reach TaskScheduler.startFromBacklog, which
     // sends through the shared ConversationManager.send as a dependency start does, so one
     // representative provider (Claude) covers it.
-    // case-contract: test_task_start_sends_backlog_task_with_its_description | task start <task-id> starts a Backlog task at once with its saved description: it answers with the task In Progress, its description as the submitted prompt and no unsent draft, the turn runs with the task's provider and the task follows the ordinary lifecycle, keeping its description. Starting it again is refused as invalid_transition and sends nothing; a Backlog task with no description is refused as invalid_argument and stays in Backlog with no turn; an unknown task is not_found. In the window every Backlog card whose task hasn't started shows a Send arrow on its time row only while the pointer is over the card, hiding it when the pointer moves away. Clicking it on a card with no description raises the Couldn't start task alert saying the task has no description, and the task stays in Backlog with no turn; clicking it on a card with a description starts the task without opening it: the card leaves Backlog with no Send arrow and the turn sends the description once. A start whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, which its card shows, and its description back as the unsent draft. The task and chat agents' help lists task start.
+    // case-contract: test_task_start_sends_backlog_task_with_its_description | task start <task-id> starts a Backlog task at once with its saved description: it answers with the task In Progress, its description as the submitted prompt and no unsent draft, the turn runs with the task's provider and the task follows the ordinary lifecycle, keeping its description. Starting it again is refused as invalid_transition and sends nothing; a Backlog task with no description is refused as invalid_argument and stays in Backlog with no turn; an unknown task is not_found. In the window every Backlog card whose task hasn't started shows a Send arrow on its time row only while the pointer is over the card, anywhere on it (its padding and the arrow included), hiding it when the pointer moves away; the arrow's place in the row is kept while it is hidden, so showing it moves neither the card nor its time row, and clicking the middle of the card (its title) still opens the task without starting it. Clicking it on a card with no description raises the Couldn't start task alert saying the task has no description, and the task stays in Backlog with no turn; clicking it on a card with a description, also near its edge, anywhere in its target of at least 24 points each way around the 10-point arrow, starts the task without opening it: the card leaves Backlog with no Send arrow and the turn sends the description once. A start whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, which its card shows, and its description back as the unsent draft. The task and chat agents' help lists task start.
     func test_task_start_sends_backlog_task_with_its_description() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-backlog-start")
         try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
@@ -226,12 +226,42 @@ extension LinuxUIFixture {
         try assert(readyCard.left >= backlog.left && readyCard.right <= backlog.right, "The task waits in Backlog")
         try moveMouseAway()
         try waitForAbsence("task-start-button-\(ready)")
-        try hover(readyCard)
+
+        // Clicking the middle of the card, its title, opens the task: nothing over the card's
+        // open button takes the click.
+        try click(try waitFor("task-title-\(ready)"))
+        _ = try waitFor("back-to-board-button", timeout: .seconds(30))
+        try assert(try taskRecord(id: ready)?["status"] as? String == "Backlog", "Opening the task doesn't start it")
+        try click(try waitFor("back-to-board-button"))
+        _ = try waitFor("board-title", timeout: .seconds(15))
+        try moveMouseAway()
+        try waitForAbsence("task-start-button-\(ready)")
+
+        // The pointer anywhere on the card, its padding included, shows Send, and Send keeps its
+        // place in the row reserved, so the card doesn't move.
+        let cardBefore = try waitFor("task-card-\(ready)")
+        let timeBefore = try waitFor("task-created-time-\(ready)")
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(cardBefore.left + 3), String(cardBefore.midY)])
         let send = try waitFor("task-start-button-\(ready)", timeout: .seconds(10)) { $0.name == "Send" }
         let createdTime = try waitFor("task-created-time-\(ready)")
+        try assert(try waitFor("task-card-\(ready)").bounds == cardBefore.bounds, "Showing Send doesn't resize the card")
+        try assert(createdTime.bounds == timeBefore.bounds, "Showing Send doesn't move the time row")
         try assert(abs(send.midY - createdTime.midY) < 12, "Send sits on the card's time row")
         try assert(send.left > createdTime.right, "Send follows the time, on the right")
+        try assert(send.width >= 24 && send.height >= 24, "Send's target is larger than its 10-point arrow: \(send.bounds)")
+        for (dx, dy) in [(0.3, 0.3), (0.5, 0.5), (0.9, 0.15), (0.5, 0.95)] {
+            _ = try command("/usr/bin/xdotool", ["mousemove", "--sync",
+                                                 String(cardBefore.left + Int(Double(cardBefore.bounds[2]) * dx)),
+                                                 String(cardBefore.top + Int(Double(cardBefore.bounds[3]) * dy))])
+            Thread.sleep(forTimeInterval: 0.3)
+            try assert(try query("task-start-button-\(ready)") != nil, "Send stays while the pointer moves over the card (\(dx), \(dy))")
+        }
+        try hover(readyCard)
         try attach("Hovered Backlog card with its Send arrow", elementID: "task-card-\(ready)")
+        try hover(send)
+        Thread.sleep(forTimeInterval: 0.3)
+        try assert(try query("task-start-button-\(ready)") != nil, "Send stays while the pointer is over it")
+        try attach("Pointer over the Send arrow", elementID: "task-card-\(ready)")
         try hover(try waitFor("task-card-\(blank)"))
         let blankSend = try waitFor("task-start-button-\(blank)", timeout: .seconds(10))
         try waitForAbsence("task-start-button-\(ready)")
@@ -250,10 +280,11 @@ extension LinuxUIFixture {
         try hover(try waitFor("task-card-\(blank)"))
         _ = try waitFor("task-start-button-\(blank)")
 
-        // Send starts the task without opening it, with its saved description, once.
+        // Send starts the task without opening it, with its saved description, once; a click
+        // near the arrow's edge, inside its padded target, still presses it.
         try hover(try waitFor("task-card-\(ready)"))
         let readySend = try waitFor("task-start-button-\(ready)", timeout: .seconds(10))
-        try click(readySend)
+        try click(readySend, atX: 0.85, y: 0.2)
         try waitUntil(timeout: .seconds(15), "Send moves the task out of Backlog") {
             try taskRecord(id: ready)?["status"] as? String != "Backlog"
         }
