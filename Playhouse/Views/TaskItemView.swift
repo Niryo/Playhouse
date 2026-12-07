@@ -103,6 +103,11 @@ package struct TaskItemModel: Codable, Equatable {
         return "\(activeText) (\(Self.shortDuration(workedSeconds + active)) total)"
     }
 
+    /// Outside In Progress the row keeps the total time the task has run, after its date.
+    package var idleTimeText: String {
+        workedSeconds > 0 ? "\(createdText) · \(Self.shortDuration(workedSeconds)) total" : createdText
+    }
+
     package static func shortDuration(_ seconds: TimeInterval) -> String {
         if seconds < 60 { return "\(Int(seconds))s" }
         let minutes = Int(seconds / 60)
@@ -307,7 +312,7 @@ package struct TaskItemView: PHView {
                     AtomText(props: TextProps(text: model.workingDuration(at: context.date), size: 10, color: "tertiary"), common: AtomCommon(testID: "task-working-duration-\(id)", passThrough: true))
                 }
             } else {
-                AtomText(props: TextProps(text: model.createdText, size: 10, color: "tertiary"), common: AtomCommon(testID: "task-created-time-\(id)", passThrough: true))
+                AtomText(props: TextProps(text: model.idleTimeText, size: 10, color: "tertiary"), common: AtomCommon(testID: "task-created-time-\(id)", passThrough: true))
             }
             if let tokens = model.tokens {
                 TokenCounterButton(tokens: tokens, testID: "task-token-usage-counter-\(id)", action: actions.showTokenStats)

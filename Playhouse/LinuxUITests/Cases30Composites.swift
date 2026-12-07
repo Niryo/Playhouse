@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the composite and presentation atom cases in PlayhouseUITests/PlayhouseUITests+Cases30.swift.
 extension LinuxUIFixture {
-    // case-contract: test_plugin_task_item_renders_from_atoms_like_native | The Plugin Catalog's Task Item page shows the task item composed in JavaScript from atoms beside the native SwiftUI task item built from the same atoms and sample data: both show the same title, progress report, status message and token counter with the same sizes, and the JavaScript tree uses only atoms with the native card's identifiers and context menu; neither shows a pull-request mode pill, pull-request link, create button or conflicts button, which are task card plugins and not part of the task item. Blocking the JavaScript item changes only its status message and the toggle's label (one commit: text, update, text on three nodes) while the native item keeps its own state, clicking the JavaScript card runs its onPress handler (Opened 1 times, one text op) without re-rendering the title or the card, and right-clicking the JavaScript card offers the native card's menu, whose Move to Done runs onMenu with its id (Last: menu done). The time row is one flat row: the clock, the created time and the token counter are siblings in one stack, so the time shows in full (Nov 8, 2026), as wide in the JavaScript item as in the native one and left of the counter.
+    // case-contract: test_plugin_task_item_renders_from_atoms_like_native | The Plugin Catalog's Task Item page shows the task item composed in JavaScript from atoms beside the native SwiftUI task item built from the same atoms and sample data: both show the same title, progress report, status message and token counter with the same sizes, and the JavaScript tree uses only atoms with the native card's identifiers and context menu; neither shows a pull-request mode pill, pull-request link, create button or conflicts button, which are task card plugins and not part of the task item. Blocking the JavaScript item changes only its status message and the toggle's label (one commit: text, update, text on three nodes) while the native item keeps its own state, clicking the JavaScript card runs its onPress handler (Opened 1 times, one text op) without re-rendering the title or the card, and right-clicking the JavaScript card offers the native card's menu, whose Move to Done runs onMenu with its id (Last: menu done). The time row is one flat row: the clock, the created time and the token counter are siblings in one stack, so the time shows in full (Nov 8, 2026), as wide in the JavaScript item as in the native one and left of the counter. The sample task is not working and has run 2h 5m, so its time row reads its date followed by that total running time (Nov 8, 2026 · 2h 5m total) in both items, whatever its status.
     func test_plugin_task_item_renders_from_atoms_like_native() throws {
         try launchApp(defaultParent: fixture.parent.path)
         try c30OpenCatalogExample("plugin-catalog-task-item")
@@ -34,10 +34,10 @@ extension LinuxUIFixture {
         try assert(pluginText(try js("task-status-message-")) == "Waiting on CI checks", "The JavaScript status message.")
         try assert(pluginText(try native("task-status-message-")) == "Waiting on CI checks", "The native status message.")
         // Squeezed by the atoms' empty frames, the time wrapped or showed "…"; it must show in full.
-        let createdWidth = Int(try renderedTextWidth("Nov 8, 2026", size: 10).rounded(.up))
+        let createdWidth = Int(try renderedTextWidth("Nov 8, 2026 · 2h 5m total", size: 10).rounded(.up))
         for (time, counter) in [(try js("task-created-time-"), try js("task-token-usage-counter-")),
                                 (try native("task-created-time-"), try native("task-token-usage-counter-"))] {
-            try assert(pluginText(time) == "Nov 8, 2026", "The item shows its created time: \(pluginText(time))")
+            try assert(pluginText(time) == "Nov 8, 2026 · 2h 5m total", "The item shows its created time: \(pluginText(time))")
             try assert(time.width >= createdWidth - 1, "The created time shows in full, not truncated: \(time.width) vs \(createdWidth)")
             try assert(time.right <= counter.midX, "The time sits left of the token counter.")
         }

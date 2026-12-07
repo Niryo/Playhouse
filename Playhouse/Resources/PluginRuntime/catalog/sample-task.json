@@ -9,7 +9,7 @@
     "statusIsBlocked": false,
     "isWorking": false,
     "workingSince": null,
-    "workedSeconds": 0,
+    "workedSeconds": 7500,
     "createdText": "Nov 8, 2026",
     "tokens": { "compact": "1.2M", "color": "#C9A02E", "description": "1.2M tokens sent · 14 calls · 312K final transcript" },
     "cpu": { "fraction": 0.35, "label": "CPU 35%" },

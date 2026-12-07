@@ -551,6 +551,8 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     package var dependencyIDs: [UUID]? = nil
     /// When the task was started because all its dependencies were Done.
     package var dependenciesMetAt: Date? = nil
+    /// Seconds the task has spent In Progress in earlier stretches; the card shows it as its total running time.
+    package var totalInProgressSeconds: Double? = nil
 
     /// Accepts any conversation owner: a board task, or the standalone chat, which reports
     /// empty workspace roots and worktrees because it has none.
@@ -564,6 +566,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         todos = boardTask?.todos ?? []
         dependencyIDs = boardTask?.dependencyIDs ?? []
         dependenciesMetAt = boardTask?.dependenciesMetAt
+        totalInProgressSeconds = task.totalInProgressSeconds
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement
         authoredPluginID = (task as? StandaloneChat)?.authoredPluginID
         pluginAuthoringName = (task as? StandaloneChat)?.pluginAuthoringName
