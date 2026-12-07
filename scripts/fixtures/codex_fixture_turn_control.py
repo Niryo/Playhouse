@@ -161,6 +161,54 @@ def success(runtime, _session_state, message):
                 "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
                 "item": {**command, "status": "completed", "exitCode": 0, "aggregatedOutput": "", "durationMs": 5},
             }})
+        if "-call-tokens-" in _session_state.mode:
+            # Three model calls, each reported once its items have started, as the real app-server
+            # does: commentary alone, then a command, then the answer. Their usage is distinct
+            # (Codex's input count includes the cached part), so a test can tell which item has which.
+            command = {"id": f"item_command_fixture_{_session_state.index}", "type": "commandExecution",
+                       "command": "git status --short", "cwd": runtime.workspace_cwd(), "status": "inProgress"}
+            # The cumulative total is per thread, so each turn's totals start above the last turn's.
+            base = _session_state.index * 10_000
+            runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+                "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
+                "item": {"id": f"item_commentary_fixture_{_session_state.index}", "type": "agentMessage",
+                         "phase": "commentary", "text": "Checking the workspace first."},
+            }})
+            runtime.write(runtime.token_usage_notification(runtime.THREAD_ID, runtime.TURN_ID, runtime.breakdown(800, 700, 10),
+                                                           runtime.breakdown(base + 800, 700, 10)))
+            runtime.write({"jsonrpc": "2.0", "method": "item/started", "params": {
+                "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID, "item": command,
+            }})
+            runtime.write(runtime.token_usage_notification(runtime.THREAD_ID, runtime.TURN_ID, runtime.breakdown(1200, 1000, 30),
+                                                           runtime.breakdown(base + 2000, 1700, 40)))
+            runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+                "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
+                "item": {**command, "status": "completed", "exitCode": 0, "aggregatedOutput": "", "durationMs": 5},
+            }})
+            runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+                "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
+                "item": {"id": f"item_assistant_fixture_{_session_state.index}", "type": "agentMessage", "phase": "final_answer",
+                         "text": runtime.answer_text(_session_state.turn_message)},
+            }})
+            runtime.write(runtime.token_usage_notification(runtime.THREAD_ID, runtime.TURN_ID, runtime.breakdown(1500, 1400, 12),
+                                                           runtime.breakdown(base + 3500, 3100, 52)))
+            # It reports its outcome, so no status nudge adds a turn after it.
+            runtime.SELF_CONTAINED_TURNS = getattr(runtime, "SELF_CONTAINED_TURNS", set()) | {runtime.TURN_ID}
+            saved = _session_state.serial_history()
+            instructions = saved.get("threadStartDeveloperInstructions") or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1]) or ""
+            outcome_line = next((line.strip() for line in instructions.splitlines()
+                                 if line.strip().startswith("'") and " task outcome " in line), None)
+            if outcome_line:
+                completed = runtime.subprocess.run(runtime.shlex.split(outcome_line.replace("<completed|waiting-response|blocked>", "completed")),
+                                                   capture_output=True, text=True, timeout=60)
+                if completed.returncode != 0:
+                    raise RuntimeError(f"Fixture task outcome command failed: {completed.stderr.strip()}")
+            # The turn reports its own usage, so no fixture-wide per-call notifications follow.
+            runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+                "threadId": runtime.THREAD_ID,
+                "turn": {"id": runtime.TURN_ID, "status": "completed"}, "usage": dict(runtime.TURN_USAGE),
+            }})
+            return
         runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
             "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
             "item": {"id": f"item_assistant_fixture_{_session_state.index}", "type": "agentMessage", "phase": "final_answer",

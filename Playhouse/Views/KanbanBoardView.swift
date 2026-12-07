@@ -69,7 +69,8 @@ private struct ShowTokenStatsKey: PHEnvironmentKey {
 }
 
 extension PHEnvironmentValues {
-    /// Set on the standalone chat sidebar; nil where no window-wide Token Stats modal exists.
+    /// Set on an open task's conversation and the standalone chat sidebar; nil where no
+    /// window-wide Token Stats modal exists.
     package var showTokenStats: ShowTokenStatsAction? {
         get { self[ShowTokenStatsKey.self] }
         set { self[ShowTokenStatsKey.self] = newValue }
@@ -327,6 +328,7 @@ package struct KanbanBoardView: PHView {
             self.presentScheduleOnOpen = nil
         }
         .equatable()
+        .environment(\.showTokenStats, ShowTokenStatsAction { taskShowingTokenStats = $0 })
         .id(selectedTask.id)
     }
 

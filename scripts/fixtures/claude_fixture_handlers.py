@@ -89,6 +89,32 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         runtime.text("msg_chat_nudge_reply", runtime.CHAT_NUDGE_REPLY)
     elif user_text.rstrip().endswith(runtime.CHAT_SKIPPED_CLOSE_TURN_PROMPT):
         runtime.text("msg_chat_skipped_close_turn", runtime.CHAT_SKIPPED_CLOSE_TURN_ANSWER)
+    elif user_text.rstrip().endswith(runtime.CALL_TOKENS_PROMPT):
+        # Each send may start a fresh fixture process, so the turn's IDs are numbered on disk.
+        counter = runtime.Path(str(runtime.sys.argv[0]) + ".call-tokens-turns")
+        number = (int(counter.read_text()) if counter.is_file() else 0) + 1
+        counter.write_text(str(number))
+        first, second, answer = (f"msg_call_tokens_{number}_{index}" for index in range(3))
+        read_id, glob_id = f"toolu_call_tokens_read_{number}", f"toolu_call_tokens_glob_{number}"
+        # Claude Code writes one event per content block of a call, each with the call's usage.
+        # README.md is read with a shell call, which collapses in the timeline.
+        runtime.text(first, runtime.CALL_TOKENS_COMMENTARY, runtime.CALL_TOKENS_CALLS[0])
+        runtime.assistant(first, [{"type": "tool_use", "id": read_id, "name": "Bash",
+                                   "input": {"command": "cat README.md", "description": "Read the README"}}],
+                          runtime.CALL_TOKENS_CALLS[0])
+        contents = "\n".join(f"line {index}: fixture README text" for index in range(1, 9))
+        runtime.write({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": read_id, "content": contents, "is_error": False}]}})
+        runtime.assistant(second, [{"type": "tool_use", "id": glob_id, "name": "Glob", "input": {"pattern": "*.md"}}],
+                          runtime.CALL_TOKENS_CALLS[1])
+        runtime.write({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": glob_id, "content": "README.md", "is_error": False}]}})
+        # A task reports its outcome, a standalone chat closes its page's turn; neither is shown.
+        report = (runtime.report_command(instructions, " task outcome ", "completed")
+                  or runtime.report_command(instructions, " chat page close-turn "))
+        if report:
+            commands.append({"command": report, "output": runtime.run_tool(f"toolu_call_tokens_report_{number}", "Bash", {"command": report}, report)})
+        runtime.text(answer, runtime.CALL_TOKENS_ANSWER, runtime.CALL_TOKENS_CALLS[2])
     elif user_text.rstrip().endswith(runtime.CHAT_CLOSE_FIRST_PROMPT):
         close_turn = runtime.report_command(instructions, " chat page close-turn ")
         # `.close-first-new-page` switches topic: close-turn opens a new page the turn is filed on,
@@ -703,6 +729,8 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             if command:
                 commands.append({"command": command, "output": runtime.run_tool(tool_id, "Bash", {"command": command}, command)})
         runtime.text(main_ids[1], runtime.STORY_CLOSING, runtime.STORY_MAIN_CALLS[1])
+        runtime.write_chat_turn_requests("story", user_text, [command for command in (progress_clear, outcome) if command] or ["true"],
+                                         runtime.STORY_CLOSING)
     elif "inspect" in user_text.lower():
         runtime.text("msg_inspect_intent", runtime.INSPECTION_INTENT)
         runtime.run_tool("toolu_read", "Read", {"file_path": runtime.os.path.join(runtime.os.getcwd(), "README.md")})

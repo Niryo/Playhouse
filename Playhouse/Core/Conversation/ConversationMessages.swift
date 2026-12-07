@@ -21,6 +21,9 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
     /// What this message's turn cost, set by a history read on the turn's last reply only
     /// (see `ConversationManager.attachingTurnTokenUsage`); never stored in the transcript.
     package var turnTokenUsage: ConversationTokenUsage?
+    /// What the model calls that produced this message cost, set by a history read on the
+    /// last item each call produced; never stored in the transcript.
+    package var callTokenUsage: ConversationItemTokenUsage?
 
     package init(id: String, role: ConversationRole, text: String, imageDataURLs: [String] = [], phase: String? = nil, turnID: String? = nil, timelineOrder: Int? = nil, asyncQuestions: [ConversationAsyncQuestion]? = nil, provider: ConversationProvider? = nil, createdAt: Date? = .now, modelID: String? = nil) {
         self.id = id
@@ -79,7 +82,7 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
         return false
     }
 
-    private enum CodingKeys: String, CodingKey { case id, role, createdAt, text, imageDataURLs, imagesDeferred, phase, turnID, timelineOrder, asyncQuestions, provider, modelID, turnTokenUsage }
+    private enum CodingKeys: String, CodingKey { case id, role, createdAt, text, imageDataURLs, imagesDeferred, phase, turnID, timelineOrder, asyncQuestions, provider, modelID, turnTokenUsage, callTokenUsage }
     package init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -95,6 +98,51 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
         provider = try container.decodeIfPresent(ConversationProvider.self, forKey: .provider)
         modelID = try container.decodeIfPresent(String.self, forKey: .modelID)
         turnTokenUsage = try container.decodeIfPresent(ConversationTokenUsage.self, forKey: .turnTokenUsage)
+        callTokenUsage = try container.decodeIfPresent(ConversationItemTokenUsage.self, forKey: .callTokenUsage)
+    }
+}
+
+/// The tokens of the model calls a conversation item closes: what they sent (new input,
+/// cache reads and cache writes) and what they wrote. Usually one call; more when items
+/// a call produced are not shown and its tokens join the item before them.
+package struct ConversationItemTokenUsage: Codable, Equatable, Sendable {
+    package var usage: ConversationTokenUsage
+    package var calls: Int
+
+    package init(usage: ConversationTokenUsage, calls: Int = 1) {
+        self.usage = usage
+        self.calls = calls
+    }
+
+    /// The line the conversation shows under the item, such as
+    /// "1.2K tokens (input 5 / 1.2K, output 8)" (see `ConversationTokenUsage.line`).
+    package var summary: String { usage.line(calls: calls) }
+
+    /// The exact counts and what the slash means, for the line's tooltip.
+    package var description: String {
+        usage.lineDescription(subject: calls > 1 ? "The \(calls) model calls that produced this" : "The model call that produced this")
+    }
+}
+
+extension ConversationTokenUsage {
+    /// Input sent to the model fresh rather than read from the cache, cache writes included.
+    package var freshInputTokens: Int { inputTokens + cacheCreationTokens }
+
+    /// The token line a conversation shows under an item or a turn's last reply, such as
+    /// "1.2K tokens (input 5 / 1.2K, output 8)": the total, then the input sent fresh, a slash
+    /// and the input read from the cache, then the output, so the three parts add up to the total.
+    package func line(calls: Int = 1) -> String {
+        let compact = TokenUsageHeatmap.compact
+        return "\(compact(totalTokens)) tokens\(calls > 1 ? " in \(calls) calls" : "") "
+            + "(input \(compact(freshInputTokens)) / \(compact(cacheReadTokens)), output \(compact(outputTokens)))"
+    }
+
+    /// The exact counts behind `line` and what its slash means, for its tooltip.
+    package func lineDescription(subject: String) -> String {
+        "\(subject) used \(totalTokens.formatted()) tokens: input \(freshInputTokens.formatted()) / \(cacheReadTokens.formatted()), "
+            + "output \(outputTokens.formatted()). In input, the number before the slash was sent fresh "
+            + "(\(inputTokens.formatted()) new, \(cacheCreationTokens.formatted()) written to the cache) "
+            + "and the number after the slash was read from the cache."
     }
 }
 
@@ -382,9 +430,9 @@ package struct ConversationProviderBoundary: Codable, Equatable, Identifiable {
 /// One turn's token cost together with the tools, skills, MCP servers and
 /// subagents that ran in it.
 ///
-/// Neither runtime attributes tokens to an individual tool call — usage is
-/// reported once per turn — so the turn is the unit Playhouse records, and the
-/// tool labels say what that turn's tokens were spent on.
+/// The turn is the unit Token Stats totals, and the tool labels say what that
+/// turn's tokens were spent on. Each model call within it is reported as a
+/// `liveCall`, which also names the conversation items that call produced.
 package struct ConversationTurnUsageReport: Sendable {
     package let turnID: String?
     package let usage: ConversationTokenUsage
@@ -414,6 +462,31 @@ package struct ConversationLiveCall: Sendable, Equatable {
     package var cacheWriteTokens: Int
     /// The context size of this call, for the main agent's final transcript size.
     package var contextTokens: Int
+    /// The provider's ID of the call, set when the update attributes the call to the
+    /// conversation items it produced; `callUsage` is then the call's whole usage so far,
+    /// not a delta, because a provider can report one call several times.
+    package var callID: String?
+    package var callUsage = ConversationTokenUsage()
+    /// The provider IDs of the messages and tool calls this call produced, in order.
+    package var itemIDs: [String] = []
+    /// Items recorded under another item's ID: a provider item ID and the ID it is stored
+    /// under, which is `finalAnswerItemID` for the item the turn's next final answer is
+    /// recorded from. The recorder resolves that marker to the answer's own ID.
+    package var itemAliases: [String: String] = [:]
+
+    package static let finalAnswerItemID = "playhouse:final-answer"
+
+    /// An update that only names items stored under other IDs; it carries no tokens.
+    package static func aliases(_ itemAliases: [String: String]) -> Self {
+        var call = Self(calls: 0, sentTokens: 0, outputTokens: 0, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, contextTokens: 0)
+        call.itemAliases = itemAliases
+        return call
+    }
+
+    /// Whether the update changes the agent's call counts, rather than only attributing items.
+    package var carriesTokens: Bool {
+        calls != 0 || sentTokens != 0 || outputTokens != 0 || uncachedInputTokens != 0 || cacheReadTokens != 0 || cacheWriteTokens != 0
+    }
 
     package init(agentID: String? = nil, calls: Int, sentTokens: Int, outputTokens: Int, uncachedInputTokens: Int, cacheReadTokens: Int, cacheWriteTokens: Int, contextTokens: Int) {
         self.agentID = agentID

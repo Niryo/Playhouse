@@ -94,6 +94,36 @@ package struct ConversationTranscript: Codable, Equatable {
         }
     }
 
+    /// One model call of the main agent: its usage, and the provider IDs of the messages and
+    /// tool calls it produced, in order. Kept in a table of its own, read only for the turns a
+    /// history page shows, so a long task's calls never weigh on its other reads.
+    package struct CallTokenUsage: Codable, Equatable, Identifiable {
+        package let id: String
+        package let turnID: String
+        package var usage: ConversationTokenUsage
+        package var itemIDs: [String]
+
+        package init(id: String, turnID: String, usage: ConversationTokenUsage, itemIDs: [String]) {
+            self.id = id
+            self.turnID = turnID
+            self.usage = usage
+            self.itemIDs = itemIDs
+        }
+    }
+
+    /// A turn's calls, oldest first, and the items stored under another item's ID: a provider
+    /// item ID and the ID its item is stored under (a final answer's `<turn>-final-<n>`, or the
+    /// answer a later text joined).
+    package struct TurnCallUsage: Equatable {
+        package var calls: [CallTokenUsage] = []
+        package var itemAliases: [String: String] = [:]
+
+        package init(calls: [CallTokenUsage] = [], itemAliases: [String: String] = [:]) {
+            self.calls = calls
+            self.itemAliases = itemAliases
+        }
+    }
+
     package var version = 1
     package var segments: [Segment] = []
     package var turns: [Turn] = []
@@ -253,6 +283,23 @@ package final class ConversationTranscriptStore {
         payload TEXT NOT NULL,
         PRIMARY KEY (task_id, id)
     );
+    CREATE TABLE IF NOT EXISTS conversation_call_usage (
+        task_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        payload TEXT NOT NULL,
+        PRIMARY KEY (task_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS conversation_call_usage_turn ON conversation_call_usage (task_id, turn_id);
+    CREATE TABLE IF NOT EXISTS conversation_item_aliases (
+        task_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        target TEXT NOT NULL,
+        PRIMARY KEY (task_id, item_id)
+    );
+    CREATE INDEX IF NOT EXISTS conversation_item_aliases_turn ON conversation_item_aliases (task_id, turn_id);
     CREATE TABLE IF NOT EXISTS conversation_turns (
         task_id TEXT NOT NULL,
         id TEXT NOT NULL,
@@ -318,6 +365,112 @@ package final class ConversationTranscriptStore {
             let result = try mutation(&transcript)
             if !Self.isRemoved(taskID) {
                 try Self.save(db, taskID: taskID, from: original, to: transcript)
+            }
+            return result
+        }
+    }
+
+    /// Records one update of a main-agent call: its latest usage, and the items it produced
+    /// so far added to those it already named. One row per call, so the write stays the same
+    /// size however many calls the task has made.
+    package func recordCall(_ taskID: UUID, turnID: String, callID: String, usage: ConversationTokenUsage, itemIDs: [String]) throws {
+        try pool.write { db in
+            let key = taskID.uuidString
+            guard !Self.isRemoved(taskID) else { return }
+            var call = ConversationTranscript.CallTokenUsage(id: callID, turnID: turnID, usage: usage, itemIDs: [])
+            if let payload = try String.fetchOne(db, sql: "SELECT payload FROM conversation_call_usage WHERE task_id = ? AND id = ?", arguments: [key, callID]) {
+                call.itemIDs = try Self.decode(ConversationTranscript.CallTokenUsage.self, payload).itemIDs
+                for item in itemIDs where !call.itemIDs.contains(item) { call.itemIDs.append(item) }
+                try db.execute(
+                    sql: "UPDATE conversation_call_usage SET payload = ? WHERE task_id = ? AND id = ?",
+                    arguments: [try Self.json(call), key, callID]
+                )
+                return
+            }
+            for item in itemIDs where !call.itemIDs.contains(item) { call.itemIDs.append(item) }
+            let position = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_call_usage WHERE task_id = ?", arguments: [key]) ?? 0
+            try db.execute(
+                sql: "INSERT INTO conversation_call_usage (task_id, id, turn_id, position, payload) VALUES (?, ?, ?, ?, ?)",
+                arguments: [key, callID, turnID, position, try Self.json(call)]
+            )
+        }
+    }
+
+    /// The IDs of the items the conversation shows in each of the given turns (assistant
+    /// messages, and tool calls the timeline draws), whichever history page holds them.
+    package func shownItemIDs(_ taskID: UUID, turnIDs: Set<String>) throws -> [String: Set<String>] {
+        guard !turnIDs.isEmpty else { return [:] }
+        let ids = Array(turnIDs)
+        return try pool.read { db in
+            var result: [String: Set<String>] = [:]
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let chunk = Array(ids[start..<min(start + 500, ids.count)])
+                let arguments = StatementArguments([taskID.uuidString] + chunk)
+                for row in try Row.fetchAll(
+                    db,
+                    sql: """
+                    SELECT turn_id, id FROM conversation_messages
+                    WHERE task_id = ? AND turn_id IN (\(Self.placeholders(chunk.count)))
+                    AND json_extract(payload, '$.role') = 'assistant' AND COALESCE(json_extract(payload, '$.phase'), '') != 'subagent_report'
+                    """,
+                    arguments: arguments
+                ) {
+                    result[row["turn_id"], default: []].insert(row["id"])
+                }
+                for row in try Row.fetchAll(
+                    db,
+                    sql: "SELECT turn_id, payload FROM conversation_activities WHERE task_id = ? AND turn_id IN (\(Self.placeholders(chunk.count)))",
+                    arguments: arguments
+                ) {
+                    let activity = try Self.decode(ConversationActivity.self, row["payload"])
+                    if activity.isTimelineToolCall { result[row["turn_id"], default: []].insert(activity.id) }
+                }
+            }
+            return result
+        }
+    }
+
+    /// Records items a turn stores under another item's ID.
+    package func recordItemAliases(_ taskID: UUID, turnID: String, _ aliases: [String: String]) throws {
+        guard !aliases.isEmpty else { return }
+        try pool.write { db in
+            guard !Self.isRemoved(taskID) else { return }
+            for (item, target) in aliases where item != target {
+                try db.execute(
+                    sql: """
+                    INSERT INTO conversation_item_aliases (task_id, item_id, turn_id, target) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(task_id, item_id) DO UPDATE SET target = excluded.target, turn_id = excluded.turn_id
+                    """,
+                    arguments: [taskID.uuidString, item, turnID, target]
+                )
+            }
+        }
+    }
+
+    /// The calls and aliases of the given turns only.
+    package func callUsage(_ taskID: UUID, turnIDs: Set<String>) throws -> [String: ConversationTranscript.TurnCallUsage] {
+        guard !turnIDs.isEmpty else { return [:] }
+        let ids = Array(turnIDs)
+        return try pool.read { db in
+            var result: [String: ConversationTranscript.TurnCallUsage] = [:]
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let chunk = Array(ids[start..<min(start + 500, ids.count)])
+                let arguments = StatementArguments([taskID.uuidString] + chunk)
+                for payload in try String.fetchAll(
+                    db,
+                    sql: "SELECT payload FROM conversation_call_usage WHERE task_id = ? AND turn_id IN (\(Self.placeholders(chunk.count))) ORDER BY position",
+                    arguments: arguments
+                ) {
+                    let call = try Self.decode(ConversationTranscript.CallTokenUsage.self, payload)
+                    result[call.turnID, default: ConversationTranscript.TurnCallUsage()].calls.append(call)
+                }
+                for row in try Row.fetchAll(
+                    db,
+                    sql: "SELECT turn_id, item_id, target FROM conversation_item_aliases WHERE task_id = ? AND turn_id IN (\(Self.placeholders(chunk.count)))",
+                    arguments: arguments
+                ) {
+                    result[row["turn_id"], default: ConversationTranscript.TurnCallUsage()].itemAliases[row["item_id"]] = row["target"]
+                }
             }
             return result
         }
@@ -568,6 +721,9 @@ package final class ConversationTranscriptStore {
             for table in ["conversation_messages", "conversation_activities"] {
                 try db.execute(sql: "UPDATE \(table) SET task_id = ? WHERE task_id = ?", arguments: [target, source])
             }
+            for table in ["conversation_call_usage", "conversation_item_aliases"] {
+                try db.execute(sql: "UPDATE OR IGNORE \(table) SET task_id = ? WHERE task_id = ?", arguments: [target, source])
+            }
             let usagePosition = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_token_usage WHERE task_id = ?", arguments: [target]) ?? 0
             try db.execute(
                 sql: "UPDATE OR IGNORE conversation_token_usage SET task_id = ?, position = position + ? WHERE task_id = ?",
@@ -580,7 +736,7 @@ package final class ConversationTranscriptStore {
     package func remove(_ taskID: UUID) throws {
         _ = Self.removedTaskIDsLock.withLock { Self.removedTaskIDs.insert(taskID) }
         try pool.write { db in
-            for table in ["conversation_state", "conversation_token_usage", "conversation_turns", "conversation_messages", "conversation_activities"] {
+            for table in ["conversation_state", "conversation_token_usage", "conversation_call_usage", "conversation_item_aliases", "conversation_turns", "conversation_messages", "conversation_activities"] {
                 try db.execute(sql: "DELETE FROM \(table) WHERE task_id = ?", arguments: [taskID.uuidString])
             }
         }
@@ -726,7 +882,7 @@ package final class ConversationTranscriptStore {
         let originalTurns = Dictionary(original.turns.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let turnIDs = Set(transcript.turns.map(\.id))
         for turn in original.turns where !turnIDs.contains(turn.id) {
-            for table in ["conversation_turns", "conversation_messages", "conversation_activities"] {
+            for table in ["conversation_turns", "conversation_messages", "conversation_activities", "conversation_call_usage", "conversation_item_aliases"] {
                 let column = table == "conversation_turns" ? "id" : "turn_id"
                 try db.execute(sql: "DELETE FROM \(table) WHERE task_id = ? AND \(column) = ?", arguments: [key, turn.id])
             }

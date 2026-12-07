@@ -678,16 +678,21 @@ extension CodexAppServerClient {
         guard let context = turnContexts[rootID] else { return }
         let call = ConversationTokenUsage(codexPayload: last)
         let sent = call.inputTokens + call.cacheReadTokens + call.cacheCreationTokens
-        if rootID == threadID { context.callUsage = context.callUsage + call }
-        context.onTokenUsage(ConversationTurnUsageReport(
-            turnID: nil, usage: ConversationTokenUsage(), toolLabels: [],
-            liveCall: ConversationLiveCall(
-                agentID: rootID == threadID ? nil : threadID,
-                calls: 1, sentTokens: sent, outputTokens: call.outputTokens,
-                uncachedInputTokens: call.inputTokens, cacheReadTokens: call.cacheReadTokens, cacheWriteTokens: call.cacheCreationTokens,
-                contextTokens: sent
-            )
-        ))
+        var liveCall = ConversationLiveCall(
+            agentID: rootID == threadID ? nil : threadID,
+            calls: 1, sentTokens: sent, outputTokens: call.outputTokens,
+            uncachedInputTokens: call.inputTokens, cacheReadTokens: call.cacheReadTokens, cacheWriteTokens: call.cacheCreationTokens,
+            contextTokens: sent
+        )
+        if rootID == threadID {
+            context.callUsage = context.callUsage + call
+            // The main thread's items since its previous call are this call's.
+            liveCall.callID = "\(threadID):\(totalTokens)"
+            liveCall.callUsage = call
+            liveCall.itemIDs = context.callItemIDs
+            context.callItemIDs = []
+        }
+        context.onTokenUsage(ConversationTurnUsageReport(turnID: nil, usage: ConversationTokenUsage(), toolLabels: [], liveCall: liveCall))
     }
 
     package func flushDeltaLogSummary(for key: String, reason: String) {

@@ -147,6 +147,8 @@ def start_turn(runtime, _session_state, message):
     _session_state.preserve_no_outcome = any(marker in _session_state.mode for marker in ("nonblocking-slow", "nonblocking-restart-question", "hold-release", "question-isolation"))
     if "-background-" in _session_state.mode:
         return _scenarios.background_command(runtime, _session_state, message)
+    if _session_state.mode.endswith("-goal-continuation") and not _session_state.is_outcome_reminder:
+        return _scenarios.goal_continuation(runtime, _session_state, message)
     if _session_state.is_outcome_reminder and "nudged-work" in _session_state.mode:
         # The nudge says to keep working when work remains, so this turn
         # streams commentary and a shell check, answers, and only then

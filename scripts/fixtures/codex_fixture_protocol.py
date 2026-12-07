@@ -1,5 +1,8 @@
 """Thread, model, question, and account protocol handlers."""
 
+import codex_fixture_turn_scenarios as _scenarios
+
+
 def initialize(runtime, _session_state, message):
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"serverInfo": {"name": "playhouse-fixture", "version": "1"}}})
 
@@ -64,6 +67,8 @@ def emit_goal_item(runtime, thread_id, turn_id, item):
 
 
 def get_goal(runtime, _session_state, message):
+    if _session_state.mode.endswith("-goal-continuation"):
+        _scenarios.finish_goal_continuation(runtime, _session_state)
     _session_state.goal = runtime.json.loads(_session_state.goal_path.read_text(encoding="utf-8")) if _session_state.goal_path.is_file() else None
     if _session_state.goal is not None:
         thread_id = _session_state.goal["threadId"]
@@ -349,6 +354,9 @@ def steer_turn(runtime, _session_state, message):
 
 def interrupt_turn(runtime, _session_state, message):
     params = message.get("params", {})
+    if _scenarios.interrupt_goal_continuation(runtime, params):
+        runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {}})
+        return
     thread_id = params.get("threadId")
     turn_id = _session_state.goal_turns.get(thread_id)
     if turn_id and params.get("turnId") == turn_id and _session_state.goal:

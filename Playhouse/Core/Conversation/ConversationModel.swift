@@ -363,6 +363,10 @@ package protocol ConversationProviderClient: AnyObject {
     func rejectUserInput(requestID: String, threadID: String, message: String)
     func isTurnActive(threadID: String) -> Bool
     func isTurnActiveInProcess(threadID: String) -> Bool
+    /// How many turns the provider started on its own on the thread, with no send of
+    /// Playhouse's (a Codex Goal's work turns). A turn whose end finds this count grown since
+    /// it began was superseded by such a turn, which settles the task instead.
+    func selfStartedTurnCount(threadID: String) -> Int
     func canInterruptActiveTurn(threadID: String) -> Bool
     func activeTurnOwnerProcessID(threadID: String) -> Int32?
     func markTurnStarting(threadID: String)
@@ -403,6 +407,8 @@ extension ConversationProviderClient {
     }
     package func stopBackgroundWork(threadID: String) async throws -> Bool { false }
     package func setStoppingOutcomeProbe(_ probe: ProviderStoppingOutcomeProbe?, threadID: String) {}
+    // Claude Code and OpenCode run every turn of a conversation for a send of Playhouse's.
+    package func selfStartedTurnCount(threadID: String) -> Int { 0 }
     package func validateEffort(_ effort: ConversationEffort, modelID: String, workspace: ConversationWorkspaceContext) async throws {}
     package func loadThreadForSend(
         threadID: String, workspace: ConversationWorkspaceContext, modelID: String, developerInstructions: String?,

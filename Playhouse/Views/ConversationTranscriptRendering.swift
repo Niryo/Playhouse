@@ -12,6 +12,33 @@ package final class ToolCallExpansionState {
     package var expandedIDs: Set<String> = []
 }
 
+/// The line naming what the model calls that produced a message or tool call cost, in the same
+/// form and type as the turn's token counter, with what its slash means in its tooltip: beside a
+/// reply's time, or under a tool call. Shared by the task conversation and the standalone chat,
+/// which draw their messages and tool calls with the same rows.
+package struct CallTokenUsageLine: PHView {
+    package let itemID: String
+    package let usage: ConversationItemTokenUsage
+    /// Off where the line shares a row with the time, so it doesn't push the row's other parts away.
+    package var fillsWidth = true
+
+    package var body: some PHView {
+        AtomText(
+            // Beside the time a narrow column wraps the line rather than cutting off its numbers.
+            props: fillsWidth
+                ? TextProps(text: usage.summary, size: 10, weight: "medium", design: "monospaced", color: "secondary", lineLimit: 1, numeric: true, truncation: "tail")
+                : TextProps(text: usage.summary, size: 10, weight: "medium", design: "monospaced", color: "secondary", wrap: true, numeric: true),
+            common: AtomCommon(testID: "conversation-item-token-usage-\(itemID)", label: usage.summary, help: usage.description, fillWidth: fillsWidth, frameAlign: "leading")
+        )
+    }
+
+    package init(itemID: String, usage: ConversationItemTokenUsage, fillsWidth: Bool = true) {
+        self.itemID = itemID
+        self.usage = usage
+        self.fillsWidth = fillsWidth
+    }
+}
+
 /// One tool call in the conversation timeline: the tool's name and what the call was for, then
 /// what it was given (IN) and what it returned (OUT), clipped to a few lines until expanded.
 /// A shell call collapses further, to one line with the start of its command, and shows what it
@@ -132,6 +159,10 @@ package struct ToolCallTimelineRow: PHView {
                             ioRow(label: "OUT", text: output, identifier: "conversation-tool-call-output-\(activity.id)")
                         }
                     }
+                }
+                // A call that collapses shows its tokens only once expanded, at the bottom.
+                if let usage = activity.callTokenUsage, !canExpand || isExpanded {
+                    CallTokenUsageLine(itemID: activity.id, usage: usage)
                 }
             }
         }

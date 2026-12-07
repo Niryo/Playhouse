@@ -151,6 +151,9 @@ package final class CodexAppServerClient: ConversationProviderClient {
     package var isPreparingForApplicationTermination = false
     package final class TurnContext {
         package var turnID: String?
+        /// Set once `turnID` completes. The send removes its context only after it resumes, so a
+        /// turn Codex starts on the thread right away (a Goal's next work turn) is not this one's.
+        package var hasEnded = false
         package let onDelta: (String) -> Void
         package let onFinal: (String) -> Void
         package let onProgress: (ConversationMessage) -> Void
@@ -168,6 +171,12 @@ package final class CodexAppServerClient: ConversationProviderClient {
         /// The main thread's per-call usage so far this turn, reported at
         /// completion when the terminal notification carries no usage itself.
         package var callUsage = ConversationTokenUsage()
+        /// The main thread's items since its last call usage update, in order: Codex reports a
+        /// call's usage once the call's messages and tool calls have started.
+        package var callItemIDs: [String] = []
+        /// Every main-thread item seen this turn, so one that completes after its call was
+        /// reported isn't counted again as the next call's.
+        package var seenCallItemIDs: Set<String> = []
 
         package init(onDelta: @escaping (String) -> Void, onFinal: @escaping (String) -> Void,
              onProgress: @escaping (ConversationMessage) -> Void, onMessageTimestamp: @escaping (String, Date) -> Void, onSteer: @escaping (String, [String]) -> Void,
@@ -207,6 +216,18 @@ package final class CodexAppServerClient: ConversationProviderClient {
     package var contextlessTurnRecorders: [String: (_ turnID: String, _ entries: [[String: Any]]) -> Void] = [:]
     /// The completed items (`{turnId, item}`) of each thread's contextless turn so far.
     package var contextlessTurnEntries: [String: [[String: Any]]] = [:]
+    /// Per task thread, called as Codex starts a turn of its own there, with the turn's ID and
+    /// the thread's count of such turns including it; returns whether the task follows it. The
+    /// task's conversation installs it, so the turn runs as the task's turn whether or not a
+    /// window follows the thread.
+    package var contextlessTurnStartHandlers: [String: (_ turnID: String, _ startCount: Int) -> Bool] = [:]
+    /// How many turns Codex started on its own on each thread that its task followed. A turn
+    /// whose end finds the count grown past what it was when that turn began is superseded.
+    package var contextlessTurnStartCounts: [String: Int] = [:]
+    /// The contextless turns (by turn key) a task follows: their end resumes `waitForTurn`.
+    package var followedContextlessTurnKeys = Set<String>()
+    /// Followed contextless turns that ended interrupted: a Stop, or their Goal paused.
+    package var interruptedContextlessTurnKeys = Set<String>()
     /// Follows a thread's Goal turns for a window. A turn running on another thread keeps its
     /// entry until it completes, so it stays active and interruptible meanwhile.
     package func followGoalTurns(threadID: String) {

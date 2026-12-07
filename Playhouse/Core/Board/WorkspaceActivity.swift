@@ -38,11 +38,14 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
     /// What fired a context compaction and how far it shrank the context;
     /// nil for other activities and for compactions recorded without it.
     package var compaction: ContextCompactionDetails? = nil
+    /// What the model calls that produced this call cost, set by a history read on the last
+    /// item each call produced (see `ConversationManager.attachingCallTokenUsage`); never stored.
+    package var callTokenUsage: ConversationItemTokenUsage? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, title, detail, status, childThreadID, agentPath, model, reasoningEffort
         case toolKind, server, tool, durationMs, startedAt, isContextCompaction, turnID, timelineOrder
-        case backgroundTaskID, backgroundTaskSummary, summary, input, output, afterMessageID, compaction
+        case backgroundTaskID, backgroundTaskSummary, summary, input, output, afterMessageID, compaction, callTokenUsage
     }
 
     package init(
@@ -120,6 +123,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
         output = try values.decodeIfPresent(String.self, forKey: .output)
         afterMessageID = try values.decodeIfPresent(String.self, forKey: .afterMessageID)
         compaction = try values.decodeIfPresent(ContextCompactionDetails.self, forKey: .compaction)
+        callTokenUsage = try values.decodeIfPresent(ConversationItemTokenUsage.self, forKey: .callTokenUsage)
     }
 
     /// Whether the conversation timeline shows this call as a tool row of its

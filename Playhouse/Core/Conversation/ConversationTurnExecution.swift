@@ -21,6 +21,26 @@ extension ConversationManager {
         phase = "review-status-persistence"
         // Only a stopping outcome counts; the legacy `in-progress` parses to none.
         let report = TurnOutcome.parseStoredReport(try await tasks.finishConversationTurnOutcome(taskID) ?? recording.leakedOutcome)
+        // The recovery after this turn (`driveUnsettledTurns`) stops once the provider starts a
+        // turn of its own, compared with the thread's count as this turn began.
+        if let baseline = recording.selfStartedTurnBaseline, let persistedThreadID {
+            Self.settlingTurnBaselines[taskID] = (persistedThreadID, baseline)
+        } else {
+            Self.settlingTurnBaselines.removeValue(forKey: taskID)
+        }
+        if isSuperseded(taskID: taskID, client: client),
+           (try? tasks.conversationSubject(taskID))?.isStandaloneChat == false {
+            // The provider started a turn of its own after this one ended (a Codex Goal's next
+            // work turn), though this end is handled only now. That turn is the task's running
+            // turn and settles it, so this turn's outcome no longer describes the work.
+            lastReportedTurnOutcomeByTaskID.removeValue(forKey: taskID)
+            PlayhouseDiagnostics.record("conversation.turn.outcome_superseded", fields: [
+                "taskID": taskID.uuidString,
+                "threadID": persistedThreadID ?? "",
+                "reportedOutcome": report?.outcome.rawValue ?? "none",
+            ])
+            return
+        }
         let reportedOutcome = report?.outcome.rawValue
         lastReportedTurnOutcomeByTaskID[taskID] = reportedOutcome
         // A chat's settled turn (its close-turn) only stops the recovery loop: a chat has no
@@ -614,6 +634,7 @@ extension ConversationManager {
                 }
             }
             let recording = TurnRecording()
+            if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }
             if let state = resumeCacheState, !compactedBeforeTurn, !state.compactedSinceLastCall {
                 recording.checksResumeCacheMiss = true
                 recording.resumeIdleSeconds = state.lastCallAt.map { Date.now.timeIntervalSince($0) }
@@ -685,7 +706,12 @@ extension ConversationManager {
                 onSteerMessage: callbacks.onSteerMessage,
                 onProgressMessage: callbacks.onProgressMessage,
                 onMessageTimestamp: callbacks.onMessageTimestamp,
-                onTurnStarted: callbacks.onTurnStarted,
+                onTurnStarted: { turnID in
+                    // Counted once this turn exists, after any turn of the provider's own it took
+                    // over: only one the provider starts after this turn supersedes it.
+                    recording.selfStartedTurnBaseline = client.selfStartedTurnCount(threadID: threadID)
+                    callbacks.onTurnStarted(turnID)
+                },
                 onTokenUsage: callbacks.onTokenUsage,
                 onRecordedFinalMessage: callbacks.onRecordedFinalMessage,
                 sensitiveUserInputAnswerValues: sensitiveUserInputAnswerValues,

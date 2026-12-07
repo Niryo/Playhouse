@@ -267,6 +267,9 @@ extension ConversationManager {
 
         package var finalMessageCount = 0
         package var leakedOutcome: String?
+        /// The thread's count of turns the provider started on its own when this turn began
+        /// (`ConversationProviderClient.selfStartedTurnCount`); nil when it isn't checked.
+        package var selfStartedTurnBaseline: Int?
         package var pendingQuestionLifecycleRevision: Int?
         /// Set on a turn that resumes a Claude session with a warm-looking
         /// cache, so its first model call is checked for a cache miss.
@@ -345,6 +348,19 @@ extension ConversationManager {
             // An answer that was only the echo still replaces the streamed text.
             if !message.isEmpty {
                 recording.finalMessageCount += 1
+                // A call that wrote the progress item this answer settles finds the answer instead.
+                if let recordedID {
+                    let finalID = "\(localTurnID)-final-\(recording.finalMessageCount)"
+                    Task { @MainActor in
+                        try? await self.tasks.recordTokenUsage(
+                            taskID: taskID, provider: provider, sourceID: threadID,
+                            report: ConversationTurnUsageReport(
+                                turnID: localTurnID, usage: ConversationTokenUsage(), toolLabels: [],
+                                liveCall: .aliases([recordedID: finalID])
+                            )
+                        )
+                    }
+                }
                 self.recordTurnMessage(
                     taskID: taskID, turnID: localTurnID, provider: provider, modelID: modelID, replacingID: recordedID,
                     ConversationMessage(
@@ -519,11 +535,17 @@ extension ConversationManager {
                 }
             },
             onTokenUsage: { report in
+                // The item the turn's next final answer is recorded from is stored under that answer's ID.
+                var liveCall = report.liveCall
+                if let call = liveCall, call.itemAliases.values.contains(ConversationLiveCall.finalAnswerItemID) {
+                    let finalID = "\(localTurnID)-final-\(recording.finalMessageCount + 1)"
+                    liveCall?.itemAliases = call.itemAliases.mapValues { $0 == ConversationLiveCall.finalAnswerItemID ? finalID : $0 }
+                }
                 let attributed = ConversationTurnUsageReport(
                     turnID: localTurnID,
                     usage: report.usage,
                     toolLabels: report.toolLabels,
-                    liveCall: report.liveCall
+                    liveCall: liveCall
                 )
                 let claudeConfigDirectory = (client as? ClaudeCodeClient)?.configDirectory
                 if recording.checksResumeCacheMiss, let call = report.liveCall, call.agentID == nil, call.calls > 0 {

@@ -5,7 +5,12 @@ extension BoardTaskManager {
         taskID: UUID, provider: ConversationProvider, sourceID: String, report: ConversationTurnUsageReport
     ) async throws {
         if let call = report.liveCall {
-            try await recordLiveCall(taskID: taskID, provider: provider, sourceID: sourceID, call: call)
+            if let turnID = report.turnID, call.agentID == nil, call.callID != nil || !call.itemAliases.isEmpty {
+                try recordCallItems(taskID: taskID, turnID: turnID, call: call)
+            }
+            if call.carriesTokens {
+                try await recordLiveCall(taskID: taskID, provider: provider, sourceID: sourceID, call: call)
+            }
             return
         }
         guard !report.usage.isEmpty else { return }
@@ -40,6 +45,16 @@ extension BoardTaskManager {
             "turnID": report.turnID ?? "",
             "totalTokens": String(report.usage.totalTokens),
         ])
+    }
+
+    /// Keeps one main-agent call's usage with the items it produced, and the items stored under
+    /// another ID, so a history read can show each message and tool call what its call cost.
+    package func recordCallItems(taskID: UUID, turnID: String, call: ConversationLiveCall) throws {
+        let store = try conversationTranscriptStore()
+        if let callID = call.callID {
+            try store.recordCall(taskID, turnID: turnID, callID: callID, usage: call.callUsage, itemIDs: call.itemIDs)
+        }
+        try store.recordItemAliases(taskID, turnID: turnID, call.itemAliases)
     }
 
     /// Adds one streamed model call to the session's snapshot, so the card's
