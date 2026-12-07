@@ -20,13 +20,15 @@ extension BoardTaskManager {
                 if let index = rows.firstIndex(where: { $0.id == turnID }) {
                     rows[index].usage = rows[index].usage + report.usage
                     rows[index].toolLabels = Array(Set(rows[index].toolLabels).union(report.toolLabels)).sorted()
+                    if rows[index].sessionID == nil, rows[index].provider == provider { rows[index].sessionID = sourceID }
                 } else {
                     rows.append(ConversationTranscript.TurnTokenUsage(
                         id: turnID,
                         provider: provider,
                         recordedAt: .now,
                         usage: report.usage,
-                        toolLabels: report.toolLabels.sorted()
+                        toolLabels: report.toolLabels.sorted(),
+                        sessionID: sourceID
                     ))
                 }
                 transcript.tokenUsage = rows
@@ -204,11 +206,20 @@ extension BoardTaskManager {
             ?? subject.conversationProvider
         // A later turn with no start time of its own ends this one when its usage was recorded.
         let end = next.map { startedAt($0) ?? row?.recordedAt ?? start }
-        // A chat turn filed on a page reads that page's session, or none when the page's session is
-        // another provider's; only a turn not yet filed reads the chat's own session, narrowed by the window.
+        // A turn reads the session its usage was recorded from. Older rows have none: a chat turn
+        // filed on a page reads that page's session, or none when the page's session is another
+        // provider's, and only a turn not yet filed reads the chat's own session, narrowed by the window.
         let sessionID: String?
-        if subject.isStandaloneChat, let page = try standaloneChatManager(for: id).pageAssignmentsByTurnID()[turnID] {
-            sessionID = page.conversationID(forProvider: provider.rawValue)
+        if let recorded = row?.sessionID, !recorded.isEmpty {
+            sessionID = recorded
+        } else if subject.isStandaloneChat, case let chat = try standaloneChatManager(for: id), let page = try chat.pageAssignmentsByTurnID()[turnID] {
+            // A turn that opened its page (`close-turn --continues false`, or a fallback move) began
+            // before the page existed, so it ran in the previous page's session.
+            if start < page.createdAt, let previous = try chat.page(createdBefore: page.createdAt) {
+                sessionID = previous.conversationID(forProvider: provider.rawValue)
+            } else {
+                sessionID = page.conversationID(forProvider: provider.rawValue)
+            }
         } else {
             sessionID = subject.conversationID(for: provider)
         }

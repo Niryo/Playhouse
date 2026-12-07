@@ -80,13 +80,17 @@ package struct ConversationTranscript: Codable, Equatable {
         package let recordedAt: Date
         package var usage: ConversationTokenUsage
         package var toolLabels: [String] = []
+        /// The provider session the turn ran in. A chat turn that opens a new page is filed on
+        /// that page but ran in the previous page's session. Absent in rows recorded before it was kept.
+        package var sessionID: String?
 
-        package init(id: String, provider: ConversationProvider, recordedAt: Date, usage: ConversationTokenUsage, toolLabels: [String] = []) {
+        package init(id: String, provider: ConversationProvider, recordedAt: Date, usage: ConversationTokenUsage, toolLabels: [String] = [], sessionID: String? = nil) {
             self.id = id
             self.provider = provider
             self.recordedAt = recordedAt
             self.usage = usage
             self.toolLabels = toolLabels
+            self.sessionID = sessionID
         }
     }
 

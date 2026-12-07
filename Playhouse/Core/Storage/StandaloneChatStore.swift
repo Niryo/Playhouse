@@ -501,6 +501,14 @@ package final class StandaloneChatManager {
         return signals
     }
 
+    /// The newest page created before `date`.
+    package func page(createdBefore date: Date) throws -> StandaloneChatPage? {
+        try queryPages(
+            "SELECT id, chat_id, title, summary, created_at, closed_at, provider, provider_session_id, message_count FROM chat_pages WHERE chat_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT 1;",
+            bindings: [.text(chatID), .text(iso(date))]
+        ).first
+    }
+
     /// Pages created from `start` up to (not including) `end`, oldest first.
     package func pagesCreated(from start: Date, to end: Date) throws -> [StandaloneChatPage] {
         try queryPages(
