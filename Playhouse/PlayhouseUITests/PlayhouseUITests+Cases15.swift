@@ -586,6 +586,10 @@ extension PlayhouseUITests {
         composer.typeText(firstPrompt)
         element("send-message-button").click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready.path) }, timeout: 15), "The first Claude turn should be active before the second conversation starts.")
+        // The earlier turn's call renders inline beside its own message; it must not count as
+        // this turn's progress.
+        XCTAssertTrue(element("conversation-tool-call-toolu_chat_read").waitToExist(timeout: 10),
+                      "The earlier turn's tool call should render inline above the held turn.")
         // Nothing has been reported yet, so Thinking stands in for an empty Working for.
         let thinking = element("codex-activity-thinking")
         XCTAssertTrue(thinking.waitToExist(timeout: 10), "A held turn with no progress yet should show Thinking.")

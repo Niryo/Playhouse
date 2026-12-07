@@ -85,24 +85,41 @@ def prune(cache_root):
 
 def publish(command, cache_root, output):
     cached = cache_root / fingerprint(command, output.name) / output.name
-    if cached.is_file():
-        os.utime(cached.parent)
-    else:
-        prune(cache_root)
-        staging = Path(tempfile.mkdtemp(prefix=".staging.", dir=cache_root))
+    while True:
+        if not cached.is_file():
+            compiled = build(command, cache_root, cached)
+            if compiled != 0:
+                return compiled
         try:
-            compiled = subprocess.run([*command, "-o", str(staging / cached.name)])
-            if compiled.returncode != 0:
-                return compiled.returncode
-            try:
-                os.rename(staging, cached.parent)
-            except OSError:
-                # rename(2) refuses a non-empty target, so a concurrent build that published
-                # the same fingerprint first wins; both outputs are identical.
-                if not cached.is_file():
-                    raise
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            os.utime(cached.parent)
+            install(cached, output)
+            return 0
+        except FileNotFoundError:
+            # Another run's prune removed this week-old entry between the check and the copy,
+            # so build it afresh. The new entry is fresh, so no prune removes it again.
+            continue
+
+
+def build(command, cache_root, cached):
+    prune(cache_root)
+    staging = Path(tempfile.mkdtemp(prefix=".staging.", dir=cache_root))
+    try:
+        compiled = subprocess.run([*command, "-o", str(staging / cached.name)])
+        if compiled.returncode != 0:
+            return compiled.returncode
+        try:
+            os.rename(staging, cached.parent)
+        except OSError:
+            # rename(2) refuses a non-empty target, so a concurrent build that published
+            # the same fingerprint first wins; both outputs are identical.
+            if not cached.is_file():
+                raise
+        return 0
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def install(cached, output):
     # Replace rather than overwrite: macOS keeps the code signature of a binary that has run, so
     # rewriting that file in place gets its next launch killed. A renamed copy is a new file.
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -114,7 +131,6 @@ def publish(command, cache_root, output):
     except BaseException:
         Path(partial).unlink(missing_ok=True)
         raise
-    return 0
 
 
 if __name__ == "__main__":

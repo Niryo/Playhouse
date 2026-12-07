@@ -629,10 +629,15 @@ extension PlayhouseUITests {
                              (native("native-conversation-repository-list"), native("native-conversation-repository-recent-dotfiles"))] {
             XCTAssertTrue(last.waitToExist(timeout: 5))
             XCTAssertGreaterThan(last.frame.maxY, list.frame.maxY + 1, "The last row starts below the list's bottom edge.")
+            let restingMaxY = last.frame.maxY
             list.scroll(byDeltaX: 0, deltaY: -200)
+            XCTAssertTrue(waitUntil({ last.frame.maxY < restingMaxY - 1 }, timeout: 5), "The wheel scroll over the list moves it.")
             XCTAssertTrue(waitUntil({ last.frame.maxY <= list.frame.maxY + 1 && last.isHittable }, timeout: 5), "Scrolling the list reaches its last row.")
             XCTAssertEqual(list.frame.height, 180, accuracy: 1, "Scrolling leaves the list 180 points tall.")
             list.scroll(byDeltaX: 0, deltaY: 200)
+            // The next list's wheel scroll starts only once this one has come to rest at the top.
+            XCTAssertTrue(waitUntil({ last.frame.maxY > list.frame.maxY + 1 }, timeout: 5), "Scrolling back up hides the last row again.")
+            XCTAssertTrue(waitForStableFrame(last), "The list comes to rest after scrolling back up.")
         }
         attachScreenshot(named: "Repository chips: the picker lists scrolled back to the top")
 
