@@ -307,9 +307,11 @@ extension TaskConversationView {
     /// in Working for, which sits above that reply, and shows each later call after the reply or
     /// steer it followed, so a call never renders above a message written before it. Once the
     /// turn finishes and its progress folds into Worked for, its calls fold in with it.
-    package var inlineToolCalls: (byMessageID: [String: [ConversationActivity]], ids: Set<String>) {
+    /// `latestTurnIDs` names only the latest turn's calls shown that way.
+    package var inlineToolCalls: (byMessageID: [String: [ConversationActivity]], ids: Set<String>, latestTurnIDs: Set<String>) {
         var byMessageID: [String: [ConversationActivity]] = [:]
         var ids = Set<String>()
+        var latestTurnIDs = Set<String>()
         let latestTurnID = latestConversationTurnID
         if !timelineActivities.isEmpty {
             var turnByMessageID: [String: String] = [:]
@@ -322,16 +324,17 @@ extension TaskConversationView {
         }
         // The running operation keeps its own row at the bottom of the turn.
         let latestCalls = activities.filter { $0.isTimelineToolCall && $0.afterMessageID != nil && $0.id != activeProcess?.id }
-        guard !latestCalls.isEmpty, let disclosureAnchorID = activityDisclosureAnchorID else { return (byMessageID, ids) }
+        guard !latestCalls.isEmpty, let disclosureAnchorID = activityDisclosureAnchorID else { return (byMessageID, ids, []) }
         let shown = conversationMessages
-        guard let disclosureIndex = shown.firstIndex(where: { $0.id == disclosureAnchorID }) else { return (byMessageID, ids) }
+        guard let disclosureIndex = shown.firstIndex(where: { $0.id == disclosureAnchorID }) else { return (byMessageID, ids, []) }
         let anchorsBelowDisclosure = Set(shown[disclosureIndex...].map(\.id))
         for activity in latestCalls {
             guard let anchor = activity.afterMessageID, anchorsBelowDisclosure.contains(anchor),
                   ids.insert(activity.id).inserted else { continue }
+            latestTurnIDs.insert(activity.id)
             byMessageID[anchor, default: []].append(activity)
         }
-        return (byMessageID, ids)
+        return (byMessageID, ids, latestTurnIDs)
     }
 
     /// The standalone chat's page recalls in the latest turn. They render as their own lines the
@@ -375,7 +378,8 @@ extension TaskConversationView {
 
     @PHViewBuilder
     package var activityList: some PHView {
-        let inlineIDs = inlineToolCalls.ids
+        let inline = inlineToolCalls
+        let inlineIDs = inline.ids
         let activeIDsOutside = Set(activeSubagents.map(\.id) + [activeProcess?.id].compactMap { $0 })
             .union(inlineIDs)
         let expandedActivities = activities.filter {
@@ -385,7 +389,9 @@ extension TaskConversationView {
         let completedAgentActivities = activities.filter { $0.isSubagent && !$0.isActive }
         if isDisplayingActiveResponse && progressMessages.isEmpty && expandedActivities.isEmpty
             && completedAgentActivities.isEmpty && activeProcess == nil && activeSubagents.isEmpty
-            && liveChatPageRecalls.isEmpty && inlineIDs.isEmpty {
+            // Earlier turns' calls sit beside their own messages and say nothing about this
+            // turn's progress; only this turn's calls shown inline replace Thinking.
+            && liveChatPageRecalls.isEmpty && inline.latestTurnIDs.isEmpty {
             thinkingRow
         } else {
             activityDisclosure(expandedActivities: expandedActivities, completedAgentActivities: completedAgentActivities)

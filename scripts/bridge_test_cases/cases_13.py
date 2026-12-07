@@ -1,5 +1,6 @@
 from test_bridge_support import *
 from test_bridge_support import __file__
+from bridge_test_cases.probes import CODEX_QUESTION_PROBE_NAME, codex_question_probe_build
 
 class BridgeTestCases13:
     # case-contract: test_conversation_mode_rejects_unknown_mode_without_starting_a_turn | The composer keeps the committed model and effort stable while the picker is open, then updates when it is dismissed. Its popover lists provider models and includes an accessible discrete effort slider with Low, Medium, High, and Extra High choices, constrained by model-reported effort support when available; the visible opaque white knob has no focus border, the 6-point track is visibly thick, and the slider responds to dragging and keyboard arrows. A saved selection belongs to its conversation, persists through fresh CLI/XPC reads and reopening, and stays isolated between providers; legacy per-conversation selections remain available, while a provider-wide preference supplies the default for conversations without a selection. Effort persists per conversation. Malformed model IDs and unsupported efforts are rejected without replacing prior choices. The UI opens a second conversation, changes its model independently, and restores the first conversation's selection; unsupported modes and malformed model IDs are rejected before creating history.
@@ -870,23 +871,13 @@ class BridgeTestCases13:
         # Standalone CLI connections have distinct XPC service processes. Exercise
         # the GUI's shared-client topology with unchanged production managers,
         # then read the durable result through the real bundled CLI/XPC.
-        root = Path(__file__).resolve().parent.parent
-        probe = self.data_directory / "codex-question-ownership-probe"
+        probe = self.data_directory / CODEX_QUESTION_PROBE_NAME
         if sys.platform.startswith("linux"):
             probe = self.cli.with_name("playhouse-codex-question-probe")
             self.assertTrue(probe.is_file(), f"Missing Linux Playhouse probe: {probe}")
         else:
-            # The probe is compiled with all of PlayhouseCore, as one module, the way the daemon links it.
-            command = ["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "5", "-D", "DEBUG", "-Onone",
-                       "-package-name", "playhouse"]
-            for framework in ("Foundation", "JavaScriptCore"):
-                command.extend(["-framework", framework])
-            grdb = subprocess.run([str(root / "scripts/build-grdb.sh")], capture_output=True, text=True, timeout=600)
-            self.assertEqual(grdb.returncode, 0, grdb.stderr)
-            grdb_module = grdb.stdout.strip().splitlines()[-1]
-            command.extend(["-I", grdb_module, "-I", str(root / "Vendor/GRDB.swift/Sources/GRDBSQLite"), "-L", grdb_module, "-lGRDB"])
-            sources = sorted((root / "Playhouse/Core").rglob("*.swift"))
-            sources.append(root / "Playhouse/Tools/BridgeTestProbes/CodexQuestionOwnership.swift")
+            # The probe links all of PlayhouseCore; scripts/test-e2e.sh compiles it ahead in the background.
+            command, sources = codex_question_probe_build()
             self.compile_swift_cached(command, sources, probe, timeout=180)
         environment = os.environ.copy()
         environment.update({"PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory),

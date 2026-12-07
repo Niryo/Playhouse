@@ -36,6 +36,8 @@ done
 test_output_dir="$(mktemp -d /tmp/playhouse-bridge.XXXXXX)"
 cleanup() {
   local status=$?
+  # A run that ends early still lets the probe compile finish, so no compiler outlives it.
+  if [[ -n "${probe_prewarm_pid:-}" ]]; then wait "${probe_prewarm_pid}" 2>/dev/null || true; fi
   report_phase finished
   printf 'E2E total_seconds=%s exit_status=%s\n' "${SECONDS}" "${status}" >&2
   # A passing run has nothing to inspect, and each run's app data holds full
@@ -85,6 +87,14 @@ bridge_log="${test_output_dir}/bridge-tests.log"
 # The build helper compiles the paired UI test target and reuses this
 # content-matched DerivedData for focused retries and final full verification.
 python3 "${repository_root}/scripts/prepare-e2e-fixture.py" --fixture-root "${fixture_root}"
+# The Codex question case links a probe against all of PlayhouseCore, over a minute of compiling
+# after any Core change. A full run compiles it now, alongside the earlier cases, so the case finds
+# it cached; a focused run reaches that case at once, so the case compiles it itself.
+if (( ${#selected_cases[@]} == 0 )); then
+  python3 "${repository_root}/scripts/bridge_test_cases/probes.py" "${test_output_dir}" \
+    > "${test_output_dir}/probe-prewarm.log" 2>&1 &
+  probe_prewarm_pid=$!
+fi
 # Unit checks built from a few product sources each. scripts/cached-swiftc.py reuses a binary
 # while its sources, flags and toolchain are unchanged; any missing ones compile in parallel,
 # and every check then runs in order.

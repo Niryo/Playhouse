@@ -50,6 +50,7 @@ package enum PlayhouseStore {
             if let open = openContainer(at: storeURL) { return open }
             return try withSchemaRepairLock(at: storeURL) {
                 let container = try PlayhouseModelContainer(storeURL: storeURL)
+                releaseRemovedContainers()
                 openContainers[storeURL.standardizedFileURL.path] = (container, fileNumber(storeURL))
                 return container
             }
@@ -71,6 +72,16 @@ package enum PlayhouseStore {
         guard let open = openContainers[storeURL.standardizedFileURL.path],
               let current = fileNumber(storeURL), current == open.fileNumber else { return nil }
         return open.container
+    }
+
+    /// Drops the containers whose store file was removed or replaced since they opened, so a
+    /// daemon that served many data directories (each test case has its own) stops holding their
+    /// connections. It runs only when a container opens, which is rare.
+    private static func releaseRemovedContainers() {
+        openContainers = openContainers.filter { path, open in
+            guard let current = fileNumber(URL(fileURLWithPath: path)) else { return false }
+            return current == open.fileNumber
+        }
     }
 
     private static func fileNumber(_ url: URL) -> Int? {
