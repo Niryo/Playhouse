@@ -490,6 +490,25 @@ def describe(tree, node, pid):
     }
 
 
+def character_extents(tree, node, pid, offset):
+    """The screen rectangle of the text character at `offset` (counted from the end when
+    negative) of a text control, as `bounds` places an element: a GtkTextView scrolls its text
+    inside its own allocation, so where its text lies shows only through its characters."""
+    count = tree.call_all([(node.path, "org.freedesktop.DBus.Properties", "Get",
+                            GLib.Variant("(ss)", (TEXT, "CharacterCount")))])[0]
+    count = count[0] if count else 0
+    if offset < 0:
+        offset = max(count + offset, 0)
+    result = tree.call_all([(node.path, TEXT, "GetCharacterExtents",
+                             GLib.Variant("(iu)", (offset, int(Atspi.CoordType.WINDOW))))])[0]
+    if not result:
+        return None
+    element = bounds(tree, node, pid)
+    rect = extents(tree, [node])[0] or (0, 0, 0, 0)
+    # The element's window-relative origin maps to its screen origin; the character shares it.
+    return [element[0] - rect[0] + result[0], element[1] - rect[1] + result[1], result[2], result[3]]
+
+
 def capture(pid, output):
     rectangles = x11_windows(pid).values()
     if not rectangles:
@@ -525,6 +544,8 @@ def main(argv=None, bus=None):
     operation.add_argument("--activate", action="store_true")
     operation.add_argument("--wait-absent", action="store_true")
     operation.add_argument("--tree", action="store_true", help="Print the element's subtree: roles, ids and states.")
+    operation.add_argument("--character-extents", type=int, metavar="OFFSET",
+                           help="Print the screen rectangle of a text control's character (negative: from the end).")
     operation.add_argument("--all", action="store_true", help="Print every visible match, in tree order.")
     options = args.parse_args(argv)
     if not options.id and (options.read_visible or options.activate or options.wait_absent):
@@ -563,6 +584,9 @@ def main(argv=None, bus=None):
                     return
                 if node and options.tree:
                     print_tree(tree, node)
+                    return
+                if node and options.character_extents is not None:
+                    print(json.dumps(character_extents(tree, node, options.pid, options.character_extents)))
                     return
                 if node and options.capture and capture_element(tree, node, options.pid, options.capture):
                     return

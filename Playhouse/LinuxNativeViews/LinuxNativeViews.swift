@@ -394,7 +394,8 @@ private struct LinuxChatEditor: GtkWidgetRepresentable {
         gtk_text_view_set_left_margin(asTextView(textView), 4)
         gtk_text_view_set_right_margin(asTextView(textView), 4)
         gtk_scrolled_window_set_child(OpaquePointer(scroll.widgetPointer), textView)
-        gtk_scrolled_window_set_policy(OpaquePointer(scroll.widgetPointer), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC)
+        // The vertical scrollbar shows once the text outgrows the editor (see `updateHeight`).
+        gtk_scrolled_window_set_policy(OpaquePointer(scroll.widgetPointer), GTK_POLICY_NEVER, GTK_POLICY_EXTERNAL)
         gtk_widget_add_css_class(textView, "playhouse-chat-editor")
         context.coordinator.attach(textView: textView, editor: editor)
         return scroll
@@ -412,6 +413,12 @@ private struct LinuxChatEditor: GtkWidgetRepresentable {
     }
 }
 
+/// The paste handler a clipboard image read hands its PNG to.
+private final class PastedImageHandler {
+    let paste: (Data) -> Void
+    init(_ paste: @escaping (Data) -> Void) { self.paste = paste }
+}
+
 @MainActor
 private final class ChatEditorCoordinator {
     private var editor: PHNativeChatEditor?
@@ -425,6 +432,7 @@ private final class ChatEditorCoordinator {
     private var lastFocusRequest = 0
     private var didAutofocus = false
     private var lastHeight: CGFloat = 0
+    private var scrollbarShown = false
     private var handledEditID: Int?
     private var coloredHandles: Set<String> = []
     private var mentionsTitle = ""
@@ -567,9 +575,27 @@ private final class ChatEditorCoordinator {
 
     private func updateHeight() {
         guard let textView, let editor else { return }
-        let width = max(Int(gtk_widget_get_width(textView)), 200)
-        let natural = CGFloat(playhouse_widget_height_for_width(textView, Int32(width)))
-        let height = min(max(natural + 4, 28), 220)
+        let allocated = Int(gtk_widget_get_width(textView))
+        let width = max(allocated, 200)
+        // Laid out at its width, the text's validated height; until then, the measured estimate.
+        let natural = CGFloat(allocated >= 200
+            ? playhouse_text_view_content_height(textView)
+            : playhouse_widget_height_for_width(textView, Int32(width)))
+        // Twelve lines at most, as on macOS, then the text scrolls.
+        let lineHeight = CGFloat(playhouse_text_view_line_height(textView))
+        let cap = lineHeight > 0
+            ? 12 * lineHeight + CGFloat(gtk_text_view_get_top_margin(asTextView(textView)) + gtk_text_view_get_bottom_margin(asTextView(textView))) + 4
+            : 220
+        let height = min(max(natural + 4, 28), cap)
+        // A scrollbar holds the scrolled window to its own minimum height (taller than one line),
+        // so it is there only while the text overflows, as macOS shows its scroller.
+        if let scroll = gtk_widget_get_parent(textView) {
+            let overflows = natural + 4 > cap
+            if overflows != scrollbarShown {
+                scrollbarShown = overflows
+                gtk_scrolled_window_set_policy(OpaquePointer(scroll), GTK_POLICY_NEVER, overflows ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL)
+            }
+        }
         guard abs(height - lastHeight) > 0.5 else { return }
         lastHeight = height
         DispatchQueue.main.async { if editor.height != height { editor.height = height } }
@@ -617,6 +643,18 @@ private final class ChatEditorCoordinator {
         case GDK_KEY_Escape:
             guard let onCancel = editor.onCancel else { return false }
             onCancel()
+            return true
+        case GDK_KEY_v, GDK_KEY_V:
+            // An image on the clipboard attaches to the message, as macOS's paste does; text
+            // pastes as GTK pastes it.
+            guard control, !shift, !alt, editor.isEnabled, playhouse_clipboard_has_image() != 0 else { return false }
+            let paste = Unmanaged.passRetained(PastedImageHandler(editor.onPasteImage)).toOpaque()
+            playhouse_clipboard_read_png({ context, bytes, length in
+                let handler = Unmanaged<PastedImageHandler>.fromOpaque(context!).takeRetainedValue()
+                guard let bytes, length > 0 else { return }
+                let data = Data(bytes: bytes, count: Int(length))
+                MainActor.assumeIsolated { handler.paste(data) }
+            }, paste)
             return true
         default:
             return false

@@ -786,8 +786,14 @@ extension TaskConversationView {
                 if messages.first(where: { $0.id == assistantMessageID })?.text.isEmpty == true {
                     messages.removeAll { $0.id == assistantMessageID }
                 }
-                // A turn that finished despite a late stop has nothing left to continue.
-                if sendGeneration == generation { hasPausedResponse = false }
+                // A turn that finished despite a late stop has nothing left to continue. A
+                // followed turn (one the daemon reattached) ends without an error when the
+                // stop lands, so the daemon's state tells the two apart.
+                if sendGeneration == generation, isPausingResponse { await conversationRuntime.refresh() }
+                if sendGeneration == generation,
+                   !(isPausingResponse && conversationRuntime.wasLastTurnInterrupted(threadID: task.activeConversationID ?? "")) {
+                    hasPausedResponse = false
+                }
                 isStoppingTurnForGoal = false
                 isComposerFocused = true
             } catch {
@@ -827,7 +833,11 @@ extension TaskConversationView {
                     }
                     // Its turn was never filed on the new page, so the next message still starts it.
                     if startsNewPage { startsNewChatPage = true }
-                    errorMessage = error.localizedDescription
+                    // A turn that ended while no daemon followed it, which the next daemon
+                    // settled from the provider's state (recording what it missed), finished.
+                    if !(await sendFinishedWhileDaemonWasDown(error, text: text)) {
+                        errorMessage = error.localizedDescription
+                    }
                 } else {
                     messages.removeAll { $0.id == userMessageID || $0.id == assistantMessageID }
                     if usesComposerDraft {

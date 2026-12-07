@@ -365,6 +365,51 @@ static inline char *playhouse_clipboard_text(void) {
     return wait.text;
 }
 
+/// Whether the clipboard holds an image. Another app offers one by its MIME type, this one
+/// (`playhouse_clipboard_set_png`) by the texture type.
+static inline gboolean playhouse_clipboard_has_image(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return FALSE;
+    GdkContentFormats *formats = gdk_clipboard_get_formats(gdk_display_get_clipboard(display));
+    if (gdk_content_formats_contain_gtype(formats, GDK_TYPE_TEXTURE)) return TRUE;
+    gsize count = 0;
+    const char * const *types = gdk_content_formats_get_mime_types(formats, &count);
+    for (gsize index = 0; index < count; index++) {
+        if (g_str_has_prefix(types[index], "image/")) return TRUE;
+    }
+    return FALSE;
+}
+
+typedef void (*PlayhousePNGHandler)(void *context, const void *bytes, gsize length);
+
+typedef struct {
+    PlayhousePNGHandler handler;
+    void *context;
+} PlayhousePNGRead;
+
+static void playhouse_clipboard_png_ready(GObject *source, GAsyncResult *result, gpointer data) {
+    PlayhousePNGRead *read = data;
+    GdkTexture *texture = gdk_clipboard_read_texture_finish(GDK_CLIPBOARD(source), result, NULL);
+    GBytes *png = texture ? gdk_texture_save_to_png_bytes(texture) : NULL;
+    if (texture) g_object_unref(texture);
+    gsize length = 0;
+    const void *bytes = png ? g_bytes_get_data(png, &length) : NULL;
+    read->handler(read->context, bytes, length);
+    if (png) g_bytes_unref(png);
+    g_free(read);
+}
+
+/// Reads the clipboard's image without blocking and hands `handler` its PNG bytes (none when the
+/// read fails); `handler` is called exactly once.
+static inline void playhouse_clipboard_read_png(PlayhousePNGHandler handler, void *context) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) { handler(context, NULL, 0); return; }
+    PlayhousePNGRead *read = g_new0(PlayhousePNGRead, 1);
+    read->handler = handler;
+    read->context = context;
+    gdk_clipboard_read_texture_async(gdk_display_get_clipboard(display), NULL, playhouse_clipboard_png_ready, read);
+}
+
 static void playhouse_alert_chosen(GObject *source, GAsyncResult *result, gpointer data) {
     PlayhouseWait *wait = data;
     wait->choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL);
@@ -693,6 +738,27 @@ static inline int playhouse_widget_height_for_width(GtkWidget *widget, int width
     int minimum = 0, natural = 0;
     gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, width, &minimum, &natural, NULL, NULL);
     return natural;
+}
+
+/// A text view's text height at its current width, from its last line's validated place: right
+/// after an edit its measured size still holds estimates for the lines GTK hasn't laid out yet.
+static inline int playhouse_text_view_content_height(GtkWidget *widget) {
+    GtkTextView *view = GTK_TEXT_VIEW(widget);
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(gtk_text_view_get_buffer(view), &end);
+    int y = 0, height = 0;
+    gtk_text_view_get_line_yrange(view, &end, &y, &height);
+    return y + height + gtk_text_view_get_top_margin(view) + gtk_text_view_get_bottom_margin(view);
+}
+
+/// The height of a text view's first line, as its font lays it out.
+static inline int playhouse_text_view_line_height(GtkWidget *widget) {
+    GtkTextView *view = GTK_TEXT_VIEW(widget);
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(gtk_text_view_get_buffer(view), &start);
+    int y = 0, height = 0;
+    gtk_text_view_get_line_yrange(view, &start, &y, &height);
+    return height;
 }
 
 static inline int playhouse_widget_natural_width(GtkWidget *widget) {
