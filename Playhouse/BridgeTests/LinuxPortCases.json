@@ -528,7 +528,29 @@
     "test_standalone_chat_separate_model_and_pages_round_trip",
     "test_standalone_chat_page_sessions_isolate_context",
     "test_standalone_chat_claude_fallback_classifier",
-    "test_task_start_sends_backlog_task_with_its_description"
+    "test_task_start_sends_backlog_task_with_its_description",
+    "test_composer_draft_autosaves_during_active_turn",
+    "test_conversation_composer_rejects_blank_and_supports_live_turn_controls",
+    "test_codex_stop_interrupts_thinking_turn_and_waits_for_response",
+    "test_claude_stop_interrupts_thinking_turn_and_waits_for_response",
+    "test_claude_confirms_stop_of_background_process",
+    "test_codex_confirms_stop_of_active_background_terminal",
+    "test_bridge_daemon_starts_on_demand_serves_watchers_and_exits_when_idle",
+    "test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request",
+    "test_codex_background_wait_survives_daemon_restart",
+    "test_codex_turn_reattaches_after_daemon_restart",
+    "test_claude_turn_reattaches_after_daemon_restart",
+    "test_standalone_chat_turn_filed_after_daemon_restart",
+    "test_standalone_chat_orphaned_turn_recovered_on_startup",
+    "test_standalone_chat_codex_turns_survive_daemon_restart",
+    "test_standalone_chat_reattached_turn_without_close_turn_uses_fallback",
+    "test_agent_died_without_result_is_marked_interrupted",
+    "test_stop_kills_reattached_agent",
+    "test_untracked_agent_process_is_stopped_on_startup",
+    "test_agent_finished_while_daemon_was_down_shows_result",
+    "test_codex_stop_rejection_restores_active_task",
+    "test_claude_stop_rejection_restores_active_task",
+    "test_conversation_provider_selection_persists_and_validates"
   ],
   "installed": [
     "test_update_rejects_tampered_release",
@@ -543,14 +565,7 @@
     "test_update_restart_now_keeps_codex_turn_running"
   ],
   "pending": [
-    "test_agent_died_without_result_is_marked_interrupted",
-    "test_agent_finished_while_daemon_was_down_shows_result",
-    "test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request",
-    "test_claude_stop_rejection_restores_active_task",
-    "test_codex_stop_rejection_restores_active_task",
     "test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary",
-    "test_stop_kills_reattached_agent",
-    "test_untracked_agent_process_is_stopped_on_startup",
     "test_codex_steer_during_turn_launch_reaches_started_turn",
     "test_codex_stop_reaches_message_waiting_behind_stopping_turn"
   ]

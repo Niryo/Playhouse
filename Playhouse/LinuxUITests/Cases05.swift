@@ -832,7 +832,7 @@ extension LinuxUIFixture {
 extension LinuxUIFixture {
     /// The luminance of screen pixels in `region` (x, y, width, height), every other row, as the
     /// macOS `luminance(in:of:)` samples a screenshot.
-    fileprivate func screenLuminance(_ region: [Int]) throws -> [Double] {
+    func screenLuminance(_ region: [Int]) throws -> [Double] {
         try luminanceSamples(nil, region)
     }
 
@@ -855,7 +855,7 @@ extension LinuxUIFixture {
         return samples
     }
 
-    fileprivate func largestLuminanceChange(_ first: [Double], _ second: [Double]) -> Double {
+    func largestLuminanceChange(_ first: [Double], _ second: [Double]) -> Double {
         zip(first, second).map { abs($0 - $1) }.max() ?? 0
     }
 
@@ -910,7 +910,7 @@ extension LinuxUIFixture {
     }
 
     /// The strip of the scroll view's vertical scrollbar, inside the scroll view.
-    fileprivate func verticalScrollerStrip(of id: String) throws -> [Int] {
+    func verticalScrollerStrip(of id: String) throws -> [Int] {
         let view = try waitFor(id)
         let bars = try queryInside(id, role: "scroll bar").filter { $0.height > $0.width && $0.width > 0 }
         let bar = try unwrap(bars.first, "\(id) should expose a vertical scroller: \(bars.map(\.bounds))")
@@ -921,7 +921,7 @@ extension LinuxUIFixture {
     }
 
     /// The macOS `assertScrollerRevealsOnlyOnHover`; returns the scroller's strip.
-    fileprivate func assertScrollerRevealsOnlyOnHover(_ id: String, elsewhere: AccessibleElement, named name: String) throws -> [Int] {
+    func assertScrollerRevealsOnlyOnHover(_ id: String, elsewhere: AccessibleElement, named name: String) throws -> [Int] {
         let strip = try verticalScrollerStrip(of: id)
         // Hovering a card re-renders the board, which holds the main thread (and the next frame)
         // for seconds on Linux, so each capture first waits for the app to settle.

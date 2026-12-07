@@ -1070,6 +1070,17 @@ package struct TaskConversationView: PHView {
     /// The composer box's display model, derived from this conversation's state.
 
 
+    /// Whether a send the daemon's death cut off, whose prompt reached the conversation, ended in
+    /// a turn the next daemon settled as finished: every way it settles an unfinished turn (a
+    /// restart notice, a saved question, a prompt returned to the draft) leaves a status message
+    /// or the prompt pending, and a stop is read from the runtime before this.
+    package func sendFinishedWhileDaemonWasDown(_ error: Error, text: String) async -> Bool {
+        guard error is DaemonClientError,
+              let settled = try? await conversationManager.reconcileLifecycleStatusOnOpen(taskID: task.id) else { return false }
+        return settled.status != TaskStatus.inProgress.rawValue && settled.statusMessage == nil
+            && settled.pendingSubmittedPrompt == nil && !(settled.hasUnsentDraft && settled.savedPrompt == text)
+    }
+
     /// The conversation's history when a send that reported failure still added its prompt after
     /// `anchorID`, the newest message shown before the send; nil when it didn't. When the anchor
     /// isn't in the fetched page the answer is nil, so the prompt returns to the composer rather

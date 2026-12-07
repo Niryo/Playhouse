@@ -55,6 +55,8 @@ extension PlayhouseUITests {
         try Data("acknowledge interrupt\n".utf8).write(to: release)
         XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 15))
         XCTAssertTrue(waitForStatus(taskID, "Waiting Response"))
+        assertContinueOutlastsStoppedReattachedTurn(taskID: taskID, threadKey: "codexThreadID", environment: daemonEnvironment)
+        attachScreenshot(named: "daemon-death-reattached-turn-stopped-continue")
         for marker in [ready, received, release] { try? FileManager.default.removeItem(at: marker) }
         sendFromComposer("Hold again on the fresh daemon.")
         XCTAssertTrue(transcriptMessage("Hold again on the fresh daemon.").waitToExist(timeout: 10), "The new message is the one sent.")
@@ -738,6 +740,11 @@ extension PlayhouseUITests {
             XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".reattach-interrupted") }, timeout: 15), "Stop reaches the reattached agent.")
             XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 20))
             XCTAssertTrue(waitForStatus(taskID, "Waiting Response", environment: environment))
+            assertContinueOutlastsStoppedReattachedTurn(
+                taskID: taskID, threadKey: provider == "codex" ? "codexThreadID" : "claudeSessionID", environment: environment
+            )
+            attachScreenshot(named: "\(provider)-reattached-turn-stopped-continue")
+            attachElementScreenshot(element("continue-response-button"), named: "\(provider)-reattached-turn-continue-button")
             if provider == "codex" {
                 XCTAssertTrue(agentIsAlive(agent), "Codex stops the turn and keeps its shared server.")
             } else {
@@ -1029,5 +1036,22 @@ extension PlayhouseUITests {
         let doneSwitch = try runCLI(["conversation", "provider", doneTaskID, "set", "claude"], expectedStatus: 2)
         XCTAssertTrue(((doneSwitch["error"] as? [String: Any])?["message"] as? String ?? "").contains("Done tasks are closed"))
         XCTAssertEqual(try taskRecord(id: doneTaskID)?["conversationProvider"] as? String, "codex")
+    }
+
+    /// A stopped reattached turn's send ends without an error once the daemon settles it; the
+    /// window keeps Continue rather than going back to Send when it does.
+    func assertContinueOutlastsStoppedReattachedTurn(taskID: String, threadKey: String, environment: [String: String]) {
+        let threadID = ((try? taskRecord(id: taskID)?[threadKey] as? String) ?? nil) ?? ""
+        XCTAssertTrue(waitUntil({
+            let runtime = (try? self.runCLI(["conversation", "runtime"], extraEnvironment: environment))?["result"] as? [String: Any]
+            return !(runtime?["activeThreadIDs"] as? [String] ?? [threadID]).contains(threadID)
+                && (runtime?["interruptedThreadIDs"] as? [String] ?? []).contains(threadID)
+        }, timeout: 15), "The daemon settles the stopped reattached turn as interrupted.")
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            XCTAssertTrue(element("continue-response-button").exists, "Continue stays once the stopped reattached turn's send ends.")
+            XCTAssertFalse(element("send-message-button").exists, "Send doesn't replace Continue after a stopped reattached turn.")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
     }
 }
