@@ -183,6 +183,38 @@ private struct PHLayoutValueCarrier<Key: PHLayoutValueKey, Content: View>: View 
 #endif
 
 #if os(Linux)
+/// Its content in a `PlayhouseMinimumBox`, which GTK measures by the content's laid-out size alone:
+/// a popover's content, which nothing above it sizes.
+struct PHMinimumSizeView<Content: View>: View {
+    /// One child, the whole content: a bare body would hand over its own children instead.
+    var body: TupleView1<Content>
+
+    init(body: Content) {
+        self.body = TupleView1(body)
+    }
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        let child = children.widgets(for: backend).first as? Gtk.Widget
+        return Gtk.Widget(playhouse_minimum_box_new(child?.widgetPointer)) as! Backend.Widget
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        layoutableChildren(backend: backend, children: children).first?.computeLayout(proposedSize: proposedSize, environment: environment)
+            ?? .leafView(size: .zero)
+    }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        // No size request of its own: its minimum follows the requests its content's widgets get.
+        _ = layoutableChildren(backend: backend, children: children).first?.commit()
+    }
+}
+
 /// Its content at its own size, drawn moved by the offsets.
 struct PHOffsetView<Content: View>: View {
     /// One child, the whole content: a bare body would hand over its own children instead.

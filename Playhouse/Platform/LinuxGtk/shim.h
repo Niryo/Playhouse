@@ -553,6 +553,13 @@ static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
     if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", dark, NULL);
 }
 
+/// A selectable label never selects all its text as it takes the keyboard (a closing popover
+/// hands it back), as macOS's text views keep their selection empty.
+static inline void playhouse_gtk_disable_label_select_on_focus(void) {
+    GtkSettings *settings = gtk_settings_get_default();
+    if (settings) g_object_set(settings, "gtk-label-select-on-focus", FALSE, NULL);
+}
+
 static inline void playhouse_quit_application(void) {
     GApplication *application = g_application_get_default();
     if (application) g_application_quit(application);
@@ -902,6 +909,61 @@ static inline void playhouse_offset_box_set_escapes(GtkWidget *box, int escapes)
         offset->escapes = escapes;
         gtk_widget_queue_allocate(box);
     }
+}
+
+// MARK: Minimum box
+
+/// A container GTK measures by its one child's minimum size, for its natural size too. SwiftCrossUI
+/// sets each widget's size request to its laid-out size, so a popover holding one takes its
+/// content's laid-out size, and follows it as it grows, rather than the natural width of its
+/// widest text on one line.
+static void playhouse_minimum_box_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
+                                          int *minimum, int *natural, int *minimum_baseline, int *natural_baseline) {
+    GtkWidget *child = gtk_widget_get_first_child(widget);
+    int least = 0, ignored = 0;
+    if (child && gtk_widget_should_layout(child)) gtk_widget_measure(child, orientation, for_size, &least, &ignored, NULL, NULL);
+    *minimum = least;
+    *natural = least;
+}
+
+static void playhouse_minimum_box_allocate(GtkWidget *widget, int width, int height, int baseline) {
+    GtkWidget *child = gtk_widget_get_first_child(widget);
+    if (child && gtk_widget_should_layout(child)) gtk_widget_allocate(child, width, height, -1, NULL);
+}
+
+static void playhouse_minimum_box_dispose(GObject *object) {
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(GTK_WIDGET(object)))) gtk_widget_unparent(child);
+    G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)))->dispose(object);
+}
+
+static gboolean playhouse_minimum_box_contains(GtkWidget *widget, double x, double y) {
+    return FALSE;
+}
+
+static void playhouse_minimum_box_class_init(gpointer klass, gpointer data) {
+    // Only its child takes clicks, as with SwiftCrossUI's containers.
+    GTK_WIDGET_CLASS(klass)->contains = playhouse_minimum_box_contains;
+    GTK_WIDGET_CLASS(klass)->measure = playhouse_minimum_box_measure;
+    GTK_WIDGET_CLASS(klass)->size_allocate = playhouse_minimum_box_allocate;
+    G_OBJECT_CLASS(klass)->dispose = playhouse_minimum_box_dispose;
+}
+
+static inline GType playhouse_minimum_box_get_type(void) {
+    static GType type = 0;
+    if (type == 0) {
+        GTypeInfo info = { sizeof(GtkWidgetClass), NULL, NULL, playhouse_minimum_box_class_init, NULL, NULL,
+                           sizeof(GtkWidget), 0, NULL, NULL };
+        type = g_type_register_static(GTK_TYPE_WIDGET, "PlayhouseMinimumBox", &info, 0);
+    }
+    return type;
+}
+
+/// A minimum box holding `child`.
+static inline GtkWidget *playhouse_minimum_box_new(GtkWidget *child) {
+    GtkWidget *box = g_object_new(playhouse_minimum_box_get_type(), NULL);
+    if (child) gtk_widget_set_parent(child, box);
+    return box;
 }
 
 /// Marks `widget` as clipping on purpose, so positioned descendants don't unclip it.

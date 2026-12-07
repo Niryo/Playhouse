@@ -21,6 +21,11 @@ package struct SideChatBubble: PHView {
     @PHState private var didCopySelection = false
     /// The chat's natural height; the transcript shows all of it up to `maxTranscriptHeight`.
     @PHState private var transcriptContentHeight: CGFloat = 0
+    #if os(Linux)
+    /// Each new value scrolls the transcript to its bottom: GTK's scroll reader can't scroll to an
+    /// identifier, so the Scroll scrolls itself to the bottom marker.
+    @PHState private var bottomScrollRequest = 0
+    #endif
     /// This side chat's own model and effort: choosing them never changes the task's.
     @PHState private var modelID: String
     @PHState private var effort: ConversationEffort
@@ -118,7 +123,7 @@ package struct SideChatBubble: PHView {
     private var transcript: some PHView {
         PHScrollViewReader { proxy in
             AtomStack(common: AtomCommon(height: Double(min(max(transcriptContentHeight, 1), Self.maxTranscriptHeight)))) {
-                AtomScroll(props: ScrollProps(directContent: true)) {
+                AtomScroll(props: transcriptScrollProps) {
                     AtomStack(
                         props: StackProps(spacing: 9, align: "leading"),
                         // The overlay scroller floats over the content's trailing edge; keep the text clear of it.
@@ -153,9 +158,24 @@ package struct SideChatBubble: PHView {
                 }
                 .accessibilityIdentifier("side-chat-transcript")
             }
-            .onChange(of: messages.count) { _, _ in proxy.scrollTo("side-chat-bottom", anchor: .bottom) }
-            .onChange(of: streamingText) { _, _ in proxy.scrollTo("side-chat-bottom", anchor: .bottom) }
+            .onChange(of: messages.count) { _, _ in scrollToBottom(proxy) }
+            .onChange(of: streamingText) { _, _ in scrollToBottom(proxy) }
         }
+    }
+
+    private var transcriptScrollProps: ScrollProps {
+        #if os(Linux)
+        ScrollProps(scrollTo: "side-chat-bottom", scrollRequest: bottomScrollRequest, directContent: true)
+        #else
+        ScrollProps(directContent: true)
+        #endif
+    }
+
+    private func scrollToBottom(_ proxy: PHScrollViewProxy) {
+        proxy.scrollTo("side-chat-bottom", anchor: .bottom)
+        #if os(Linux)
+        bottomScrollRequest += 1
+        #endif
     }
 
     @PHViewBuilder
