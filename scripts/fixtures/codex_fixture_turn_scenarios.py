@@ -669,3 +669,91 @@ def background_terminals_terminate(runtime, _session_state, message):
     state["running"] = {key: job for key, job in state["running"].items() if job["item"]["processId"] != process_id}
     save_background_state(runtime, state)
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"terminated": True}})
+
+
+def goal_continuation(runtime, _session_state, message):
+    """`-goal-continuation`: the sent turn reports waiting-response and ends, and in the same
+    moment Codex starts the thread's next turn on its own, as it does to keep working toward an
+    active Goal; no turn/start asked for it. That turn writes commentary and keeps running until
+    a Stop interrupts it, or until a test writes the outcome it reports (or nothing) to
+    `<executable>.goal-continuation-finish` and reads the Goal (`finish_goal_continuation`).
+    `<executable>.goal-continuation-turns` lists every turn it started."""
+    runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"turn": {"id": runtime.TURN_ID, "status": "inProgress"}}})
+    runtime.write({"jsonrpc": "2.0", "method": "turn/started", "params": {
+        "threadId": runtime.THREAD_ID, "turn": {"id": runtime.TURN_ID, "status": "inProgress"},
+    }})
+    _report_background_outcome(runtime, _session_state, "waiting-response")
+    runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+        "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
+        "item": {"id": f"{runtime.TURN_ID}-final", "type": "agentMessage", "phase": "final_answer",
+                 "text": "Waiting for your review of the first step."},
+    }})
+    runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+        "threadId": runtime.THREAD_ID, "turn": {"id": runtime.TURN_ID, "status": "completed"},
+    }})
+    start_goal_continuation(runtime, runtime.TURN_ID)
+
+
+def start_goal_continuation(runtime, sent_turn_id):
+    continuation = f"turn-goal-continuation-{runtime.uuid.uuid4()}"
+    runtime.GOAL_CONTINUATION_TURNS = {**getattr(runtime, "GOAL_CONTINUATION_TURNS", {}), runtime.THREAD_ID: continuation}
+    runtime.write({"jsonrpc": "2.0", "method": "turn/started", "params": {
+        "threadId": runtime.THREAD_ID, "turn": {"id": continuation, "status": "inProgress"},
+    }})
+    runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+        "threadId": runtime.THREAD_ID, "turnId": continuation,
+        "item": {"id": f"{continuation}-commentary", "type": "agentMessage", "phase": "commentary",
+                 "text": "Continuing toward the goal on my own."},
+    }})
+    with open(str(runtime.sys.argv[0]) + ".goal-continuation-turns", "a", encoding="utf-8") as log:
+        log.write(runtime.json.dumps({"threadId": runtime.THREAD_ID, "sentTurnId": sent_turn_id, "turnId": continuation}) + "\n")
+
+
+def finish_goal_continuation(runtime, _session_state):
+    """Ends the running continuation turn once a test asked for it, reporting the outcome its
+    first line names (`blocked|<reason>` for a blocked one; empty for none). A second line
+    `start-next` then starts the next continuation turn at once, with no turn/start, as Codex
+    does for a Goal it keeps pursuing; both happen in one read, so a window's own Goal reads
+    can't split them. `<executable>.goal-continuation-start` starts one on a thread with none
+    running."""
+    finish = runtime.Path(str(runtime.sys.argv[0]) + ".goal-continuation-finish")
+    start = runtime.Path(str(runtime.sys.argv[0]) + ".goal-continuation-start")
+    turns = getattr(runtime, "GOAL_CONTINUATION_TURNS", {})
+    if finish.exists() and turns:
+        lines = finish.read_text(encoding="utf-8").split("\n")
+        outcome, _, reason = lines[0].strip().partition("|")
+        finish.unlink()
+        _end_goal_continuations(runtime, _session_state, turns, outcome, reason or None)
+        if any(line.strip() == "start-next" for line in lines[1:]):
+            start_goal_continuation(runtime, None)
+    if start.exists() and not turns:
+        start.unlink()
+        start_goal_continuation(runtime, None)
+
+
+def _end_goal_continuations(runtime, _session_state, turns, outcome, reason):
+    for thread_id, turn_id in list(turns.items()):
+        if outcome:
+            _report_background_outcome(runtime, _session_state, outcome, reason)
+        runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+            "threadId": thread_id, "turnId": turn_id,
+            "item": {"id": f"{turn_id}-final", "type": "agentMessage", "phase": "final_answer",
+                     "text": "The goal's next step is done."},
+        }})
+        runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+            "threadId": thread_id, "turn": {"id": turn_id, "status": "completed"},
+        }})
+        turns.pop(thread_id)
+
+
+def interrupt_goal_continuation(runtime, params):
+    """Stops the continuation turn as Codex does: its terminal event says interrupted."""
+    turns = getattr(runtime, "GOAL_CONTINUATION_TURNS", {})
+    thread_id = params.get("threadId")
+    if turns.get(thread_id) != params.get("turnId"):
+        return False
+    turn_id = turns.pop(thread_id)
+    runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+        "threadId": thread_id, "turn": {"id": turn_id, "status": "interrupted"},
+    }})
+    return True

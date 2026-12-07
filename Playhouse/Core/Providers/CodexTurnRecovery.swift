@@ -219,4 +219,28 @@ extension CodexAppServerClient {
     package func isObservingGoal(threadID: String) -> Bool {
         goalObservationThreadID == threadID
     }
+
+    package func selfStartedTurnCount(threadID: String) -> Int {
+        contextlessTurnStartCounts[threadID] ?? 0
+    }
+
+    /// Whether a followed contextless turn ended interrupted; reading it forgets the turn.
+    package func takeContextlessTurnInterruption(threadID: String, turnID: String) -> Bool {
+        interruptedContextlessTurnKeys.remove(Self.turnKey(threadID: threadID, turnID: turnID)) != nil
+    }
+
+    /// Ends the wait on the thread's followed contextless turn without a result of its own: a
+    /// send took the thread over, so that send settles the task.
+    package func releaseFollowedContextlessTurn(threadID: String, turnID: String) {
+        let key = Self.turnKey(threadID: threadID, turnID: turnID)
+        guard followedContextlessTurnKeys.remove(key) != nil else { return }
+        if let waiter = turnWaiters.removeValue(forKey: key) {
+            waiter.resume(throwing: ContextlessTurnTakenOver())
+        } else {
+            completedTurns[key] = .failure(ContextlessTurnTakenOver())
+        }
+    }
 }
+
+/// A contextless turn a task followed that a send of Playhouse's took over before it ended.
+package struct ContextlessTurnTakenOver: Error {}

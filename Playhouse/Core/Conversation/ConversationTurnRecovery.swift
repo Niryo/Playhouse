@@ -320,6 +320,8 @@ extension ConversationManager {
         // since a task runs one turn at a time.
         guard let localTurn = try transcripts.read(taskID, turns: .all, includeImages: false).turns.last else { return false }
         let recording = TurnRecording()
+        recording.selfStartedTurnBaseline = client.selfStartedTurnCount(threadID: threadID)
+        if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }
         // Final answers are numbered within their turn; carry on after the ones already recorded.
         recording.finalMessageCount = localTurn.messages.filter { $0.id.hasPrefix("\(localTurn.id)-final-") }.count
         let modelID = (try? modelID(taskID: taskID)) ?? defaultModelID(provider: provider)
@@ -451,6 +453,11 @@ extension ConversationManager {
         var privateTurnFailed = false
         defer { tasks.setWaitedBackgroundJobs(taskID, []) }
         while true {
+            // A turn the provider started on its own after this one ended settles the task.
+            if isSuperseded(taskID: taskID, client: operationClient) {
+                stoppedForUser = true
+                break
+            }
             // A question the model raised settles the turn on the
             // user; nudging past it would talk over them.
             guard (try? self.transcripts.readState(taskID).pendingUserInputRequest) == nil else { break }
@@ -528,6 +535,11 @@ extension ConversationManager {
                     break
                 }
             }
+            // The provider may have started its own turn while Playhouse waited on background work.
+            if isSuperseded(taskID: taskID, client: operationClient) {
+                stoppedForUser = true
+                break
+            }
             do {
                 _ = try await self.sendReserved(
                     taskID: taskID,
@@ -599,6 +611,9 @@ extension ConversationManager {
             threadID: threadID, timeout: Self.backgroundJobWaitCeiling,
             shouldStop: { [weak self] in
                 guard let self else { return true }
+                // A turn the provider started on its own settles the task; this wait would
+                // only keep it from taking the task's turn.
+                if self.isSuperseded(taskID: taskID, client: client) { return true }
                 return ((try? self.tasks.queuedConversationMessages(taskID: taskID)) ?? []).contains { $0.state == .queued }
             }
         )

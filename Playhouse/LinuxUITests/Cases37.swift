@@ -525,6 +525,122 @@ extension LinuxUIFixture {
         try attach("The todos after a relaunch")
     }
 
+    // Only Codex starts turns of its own: a Claude goal continues inside the turn Playhouse
+    // sent, so this case covers the Codex path alone (see ConversationSelfStartedTurns.swift).
+    // The window is open on the task throughout; the CLI case covers the same with no window.
+    // case-contract: test_codex_self_started_goal_turn_runs_as_the_tasks_turn | When a Codex turn reports waiting-response and ends and Codex at once starts the thread's next turn on its own (a Goal's work turn, which no send asked for), the earlier turn's outcome is superseded: the send returns with the task still In Progress and no status message, and no private outcome nudge is sent. While that turn runs the task stays In Progress across fresh CLI reads, a progress report is accepted and shows on the task (and on its board card, which shows the agent running), and the turn's commentary is in the conversation history. When it ends, the task follows the outcome reported during it (completed moves it to Review, which persists across fresh reads). A Codex-started turn that ends with no outcome as Codex starts the next one gets no recovery prompt, and the newer turn's outcome settles the task (blocked, with its reason); a Codex-started turn that ends with no outcome and no newer turn gets the one private recovery prompt a sent turn gets, whose waiting-response report leaves the task in Waiting Response. Stop during such a turn interrupts it and leaves the task in Waiting Response with no status message, the Stop control goes away, and a progress report afterwards is rejected because the task is no longer In Progress. A Done task stays Done while Codex runs a turn of its own on its thread, with no recovery prompt. All of it works from the CLI alone, with no window open.
+    func test_codex_self_started_goal_turn_runs_as_the_tasks_turn() throws {
+        let executable = try installCodexFixtureExecutable(named: "codex-fixture-unique-turns-goal-continuation")
+        let environment = ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": executable.path]
+        let turnsLog = URL(fileURLWithPath: executable.path + ".goal-continuation-turns")
+        let finish = URL(fileURLWithPath: executable.path + ".goal-continuation-finish")
+        let start = URL(fileURLWithPath: executable.path + ".goal-continuation-start")
+        let startsLog = URL(fileURLWithPath: executable.path + ".turn-starts")
+        func continuationCount() -> Int {
+            ((try? String(contentsOf: turnsLog, encoding: .utf8)) ?? "").split(whereSeparator: \.isNewline).count
+        }
+        func nudgeCount() -> Int {
+            ((try? String(contentsOf: startsLog, encoding: .utf8)) ?? "").lowercased()
+                .components(separatedBy: "playhouse internal outcome nudge:").count - 1
+        }
+        func write(_ text: String, to url: URL) throws { try Data(text.utf8).write(to: url) }
+        try launchApp(defaultParent: fixture.parent.path)
+        let title = "Find the Contrail app source"
+        let taskID = try openTaskAndSend37(title: title, provider: "codex", message: "Find the Contrail app source.", environment: environment)
+        func status() -> String? { (try? taskRecord(id: taskID))?["status"] as? String }
+
+        // The sent turn reports waiting-response and ends; Codex starts its next turn at once.
+        try waitUntil(timeout: .seconds(30), "Codex should start one turn of its own after the sent turn.") { continuationCount() == 1 }
+        try waitFor("assistant-message-*", containing: "Waiting for your review of the first step.", timeout: .seconds(15))
+        let watchUntil = Date().addingTimeInterval(2)
+        while Date() < watchUntil {
+            try assert(status() == "In Progress", "The sent turn's waiting-response outcome must not win over the turn Codex started after it.")
+        }
+        try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == nil, "No status message while Codex works.")
+        try waitFor("pause-response-button", timeout: .seconds(10))
+        let progress = try runCLI(["task", "progress", "publish", taskID, "--type", "testing", "--detail", "Goal turn checks the build"],
+                                  extraEnvironment: environment)
+        try assert((progress["result"] as? [String: Any])?["progressLabel"] as? String == "Testing", "The progress report is accepted.")
+        try assertTaskVisible(title, inColumn: "In Progress")
+        let reportID = "task-progress-report-\(taskID.uppercased())"
+        try waitUntil(timeout: .seconds(10), "The card shows the agent running with the Codex-started turn's progress.") {
+            guard let report = try self.query(reportID) else { return false }
+            let text = [report.name, report.text ?? "", report.value ?? ""].joined(separator: " ")
+            return text.contains("Testing") && text.contains("Goal turn checks the build")
+        }
+        try attach("The card In Progress during a Codex-started goal turn")
+        try attach("The goal turn's progress on its card", elementID: reportID)
+
+        // The turn ends with the outcome it reported.
+        try write("completed", to: finish)
+        _ = try runCLI(["conversation", "goal", taskID, "get"], extraEnvironment: environment)
+        try waitUntil(timeout: .seconds(30), "The completed outcome moves the task to Review.") { status() == "Review" }
+        try assertTaskVisible(title, inColumn: "Review")
+        try assert(nudgeCount() == 0, "A superseded turn and a turn that reported its outcome get no recovery prompt.")
+
+        // Superseded by the next Codex-started turn: no recovery prompt, the newer outcome settles.
+        // The GTK window shows a Codex-started turn's commentary once it reloads the conversation
+        // (here, on reopening it); unlike the macOS window it doesn't refresh to it live yet.
+        try openTask(named: title)
+        try waitFor("assistant-message-*", containing: "Continuing toward the goal on my own.", timeout: .seconds(15))
+        try waitFor("assistant-message-*", containing: "The goal's next step is done.")
+        try sendFromComposer("Continue with the lexer.")
+        try waitUntil(timeout: .seconds(30), "Codex starts its second turn.") { continuationCount() == 2 }
+        // One trigger ends the turn and starts the next, so the window's own Goal reads can't split them.
+        try write("\nstart-next", to: finish)
+        _ = try runCLI(["conversation", "goal", taskID, "get"], extraEnvironment: environment)
+        try waitUntil(timeout: .seconds(10), "Codex chained its next turn right after the last one ended.") { continuationCount() == 3 }
+        Thread.sleep(forTimeInterval: 1)
+        try assert(status() == "In Progress", "The chained turn keeps the task In Progress.")
+        try assert(nudgeCount() == 0, "A Codex-started turn superseded by the next one gets no recovery prompt.")
+        try write("blocked|Needs the staging credentials", to: finish)
+        _ = try runCLI(["conversation", "goal", taskID, "get"], extraEnvironment: environment)
+        try waitUntil(timeout: .seconds(30), "The newer turn's blocked outcome settles the task.") { status() == "Blocked" }
+        try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == "Needs the staging credentials", "The blocked reason shows.")
+        try assertTaskVisible(title, inColumn: "Blocked")
+
+        // No outcome and no newer turn: the one recovery prompt a sent turn gets.
+        try openTask(named: title)
+        try sendFromComposer("Continue with the parser.")
+        try waitUntil(timeout: .seconds(30), "Codex starts its fourth turn.") { continuationCount() == 4 }
+        try waitUntil(timeout: .seconds(10), "The task is In Progress.") { status() == "In Progress" }
+        try write("", to: finish)
+        _ = try runCLI(["conversation", "goal", taskID, "get"], extraEnvironment: environment)
+        try waitUntil(timeout: .seconds(30), "The recovery prompt's waiting-response report settles the task.") { status() == "Waiting Response" }
+        try assert(nudgeCount() == 1, "The Codex-started turn that reported nothing gets exactly one recovery prompt.")
+
+        // Stop interrupts the Codex-started turn and the task waits for the user.
+        try sendFromComposer("Now check the tests.")
+        try waitUntil(timeout: .seconds(30), "Codex starts its fifth turn.") { continuationCount() == 5 }
+        try waitUntil(timeout: .seconds(10), "The task is In Progress.") { status() == "In Progress" }
+        let stop = try waitFor("pause-response-button", timeout: .seconds(10))
+        try attach("A Codex-started turn running in the conversation")
+        try attach("Stop while Codex runs its own turn", elementID: "pause-response-button")
+        try click(stop)
+        try waitForAbsence("pause-response-button", timeout: .seconds(10))
+        try waitUntil(timeout: .seconds(20), "Stop leaves the task waiting for the user.") { status() == "Waiting Response" }
+        try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == nil, "A stopped turn leaves no failure message.")
+        Thread.sleep(forTimeInterval: 1)
+        try assert(status() == "Waiting Response", "Nothing moves the stopped task back afterwards.")
+        try assertCLIError(try runCLI(["task", "progress", "publish", taskID, "--type", "testing"], expectedStatus: 1, extraEnvironment: environment),
+                           code: "invalid_transition")
+        try assertTaskVisible(title, inColumn: "Waiting Response")
+        try attach("The stopped task in Waiting Response")
+        try attach("The stopped task's card", elementID: "task-card-\(taskID)")
+
+        // An archived task stays Done while Codex runs a turn of its own on its thread.
+        try moveTaskToDone(taskID: taskID)
+        try write("", to: start)
+        _ = try runCLI(["conversation", "goal", taskID, "get"], extraEnvironment: environment)
+        try assert(continuationCount() == 6, "Codex starts a turn on the Done task's thread.")
+        Thread.sleep(forTimeInterval: 1)
+        try assert(status() == "Done", "A Codex-started turn doesn't reopen a Done task.")
+        try write("", to: finish)
+        _ = try runCLI(["conversation", "goal", taskID, "get"], extraEnvironment: environment)
+        Thread.sleep(forTimeInterval: 1)
+        try assert(status() == "Done" && nudgeCount() == 1, "The Done task's Codex-started turn gets no recovery prompt.")
+    }
+
     static let cases37: [String: LinuxUICase] = [
         "test_prompt_suggestion_claude_native": { try $0.test_prompt_suggestion_claude_native() },
         "test_prompt_suggestion_codex_inline": { try $0.test_prompt_suggestion_codex_inline() },
@@ -535,5 +651,6 @@ extension LinuxUIFixture {
         "test_opencode_usage_limit_auto_continues": { try $0.test_opencode_usage_limit_auto_continues() },
         "test_usage_limit_continue_skips_unblocked_task": { try $0.test_usage_limit_continue_skips_unblocked_task() },
         "test_task_todos_float_beside_the_conversation": { try $0.test_task_todos_float_beside_the_conversation() },
+        "test_codex_self_started_goal_turn_runs_as_the_tasks_turn": { try $0.test_codex_self_started_goal_turn_runs_as_the_tasks_turn() },
     ]
 }

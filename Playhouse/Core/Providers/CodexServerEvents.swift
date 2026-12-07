@@ -14,7 +14,12 @@ extension CodexAppServerClient {
         if let threadID = params["threadId"] as? String,
            let turnID = (params["turnId"] as? String) ?? (params["turn"] as? [String: Any])?["id"] as? String,
            rejectedTurnKeys.contains(Self.turnKey(threadID: threadID, turnID: turnID)) { return }
-        let context = (params["threadId"] as? String).flatMap { turnContexts[$0] }
+        let context = (params["threadId"] as? String).flatMap { turnContexts[$0] }.flatMap { context in
+            // A send's context outlives its turn until the send resumes; a turn Codex starts on
+            // the thread meanwhile (a Goal's next work turn) is a turn of its own.
+            let notifiedTurnID = (params["turnId"] as? String) ?? (params["turn"] as? [String: Any])?["id"] as? String
+            return context.hasEnded && notifiedTurnID != nil && notifiedTurnID != context.turnID ? nil : context
+        }
         if method == "turn/started" || method == "turn/completed", let threadID = params["threadId"] as? String,
            threadParents[threadID] == nil {
             if method == "turn/started" { runningTurnThreadIDs.insert(threadID) } else { runningTurnThreadIDs.remove(threadID) }
@@ -64,6 +69,21 @@ extension CodexAppServerClient {
                 goalTurnRevision += 1
                 goalTurnStartedThreadID = threadID
                 noteGoalEvent()
+            }
+            // A compaction Playhouse requested runs as a turn too, but it is no work of Codex's own.
+            if context == nil, pendingCompactions[threadID]?.turnID != turnID,
+               let handler = contextlessTurnStartHandlers[threadID] {
+                let selfStartedCount = (contextlessTurnStartCounts[threadID] ?? 0) + 1
+                // Followed from its start, so its end is kept for the task's wait however late that begins.
+                if handler(turnID, selfStartedCount) {
+                    contextlessTurnStartCounts[threadID] = selfStartedCount
+                    followedContextlessTurnKeys.insert(Self.turnKey(threadID: threadID, turnID: turnID))
+                }
+                PlayhouseDiagnostics.record("codex.contextless_turn.started", fields: diagnosticFields([
+                    "threadID": threadID,
+                    "turnID": turnID,
+                    "startCount": String(contextlessTurnStartCounts[threadID] ?? 0),
+                ]))
             }
         case "item/agentMessage/delta", "item/plan/delta":
             guard let context, let delta = params["delta"] as? String else { return }
@@ -207,6 +227,7 @@ extension CodexAppServerClient {
                   let turnID = turn["id"] as? String else { return }
 
             flushDeltaLogSummaries(threadID: threadID, turnID: turnID, reason: "turn_completed")
+            if let context, context.turnID == turnID { context.hasEnded = true }
 
             // The app-server reports a turn's cost on its terminal notification,
             // either beside the turn envelope or inside it.
@@ -286,12 +307,17 @@ extension CodexAppServerClient {
                 return
             }
 
+            // A contextless turn a task follows resumes that task's wait below.
+            let isFollowedContextlessTurn = isContextlessTurn && followedContextlessTurnKeys.remove(key) != nil
+            if isFollowedContextlessTurn, turn["status"] as? String == "interrupted" {
+                interruptedContextlessTurnKeys.insert(key)
+            }
             if goalObservationThreadID == threadID, isContextlessTurn {
                 goalTurnCompletedTurnID = turnID
                 goalTurnRevision += 1
                 goalTurnCompletedRevision += 1
                 noteGoalEvent()
-                return
+                if !isFollowedContextlessTurn { return }
             }
 
             if let waiter = turnWaiters.removeValue(forKey: key) {

@@ -52,6 +52,7 @@ extension CodexAppServerClient {
         wasLastTurnInterrupted = true
         interruptedThreadIDs.insert(threadID)
         if contextlessTurnIDs.removeValue(forKey: threadID) != nil {
+            if followedContextlessTurnKeys.remove(turnKey) != nil { interruptedContextlessTurnKeys.insert(turnKey) }
             let entries = contextlessTurnEntries.removeValue(forKey: threadID) ?? []
             contextlessTurnRecorders[threadID]?(turnID, entries)
             Self.processActiveThreadIDs.remove(threadID)
@@ -353,6 +354,7 @@ extension CodexAppServerClient {
         // This send's own stream follows the thread now. A Goal a window follows on another
         // thread keeps being followed: the CLI sends through the same client.
         if goalObservationThreadID == threadID { goalObservationThreadID = nil }
+        if let takenTurnID = contextlessTurnIDs[threadID] { releaseFollowedContextlessTurn(threadID: threadID, turnID: takenTurnID) }
         contextlessTurnIDs.removeValue(forKey: threadID)
         contextlessTurnEntries.removeValue(forKey: threadID)
         activeThreadID = threadID

@@ -267,6 +267,9 @@ extension ConversationManager {
 
         package var finalMessageCount = 0
         package var leakedOutcome: String?
+        /// The thread's count of turns the provider started on its own when this turn began
+        /// (`ConversationProviderClient.selfStartedTurnCount`); nil when it isn't checked.
+        package var selfStartedTurnBaseline: Int?
         package var pendingQuestionLifecycleRevision: Int?
         /// Set on a turn that resumes a Claude session with a warm-looking
         /// cache, so its first model call is checked for a cache miss.
