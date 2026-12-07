@@ -555,11 +555,13 @@ package final class WorkspaceManager {
     }
 
     @discardableResult
-    package func removeRepository(_ selector: RepositoryWorktreeSelector, from taskID: UUID) async throws -> BoardTaskRecord {
+    /// Removes the selected worktree, or with `allWorktrees` every worktree of its repository.
+    package func removeRepository(_ selector: RepositoryWorktreeSelector, allWorktrees: Bool = false, from taskID: UUID) async throws -> BoardTaskRecord {
         guard let taskManager else { throw BridgeCommandError(code: "internal_error", message: "Task manager is unavailable.") }
         let record = try await taskManager.removeRepository(
             taskID,
             worktree: selector,
+            allWorktrees: allWorktrees,
             duringActiveConversation: true
         )
         try settingsManager.setLastSelectedRepositories(Self.distinctRepositories(record.repositoryWorktrees))

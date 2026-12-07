@@ -381,8 +381,10 @@ package struct TaskConversationView: PHView {
     @PHState package var didOverrideRepositoryDefault = false
     @PHState package var suggestedRepositories: [URL] = []
     @PHState package var expandedRepositoryPath: String?
-    /// The chip whose settings popover is open, by its chip key: unlike the record, the key
-    /// stays the same while a pending worktree's branch is edited.
+    /// The +N button's list of the repository chips past the first three is open.
+    @PHState package var isShowingRepositoryOverflow = false
+    /// The worktree whose settings popover is open, from its repository's chip, by its chip
+    /// key: unlike the record, the key stays the same while a pending worktree's branch is edited.
     @PHState package var repositoryBeingEditedKey: String?
     package var repositoryBeingEdited: RepositoryWorktreeRecord? {
         get { repositoryBeingEditedKey.flatMap { task.repositoryWorktrees.record(chipKey: $0) } }

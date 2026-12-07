@@ -15,14 +15,23 @@
         ]
       },
       {
-        "name": "Playhouse-second-line",
+        "name": "Playhouse",
         "path": "/Users/demo/git/Playhouse",
-        "key": "/Users/demo/worktrees/Playhouse-second-line",
-        "branch": "second-line"
+        "worktreeCount": 2
+      },
+      {
+        "name": "mre",
+        "path": "/Users/demo/git/mre"
+      },
+      {
+        "name": "packer",
+        "path": "/Users/demo/git/packer"
       }
     ],
     "accent": "#007ACC",
-    "readOnly": false
+    "readOnly": false,
+    "maxVisible": 2,
+    "overflowOpen": false
   },
   "repositoryPicker": {
     "prefix": "",

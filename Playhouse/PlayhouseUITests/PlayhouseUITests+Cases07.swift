@@ -598,15 +598,26 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("conversation-repository-badge-primary").exists, "Adding keeps the other selected repositories.")
         XCTAssertEqual(Set(try attachedPaths()), Set([fixture.primary.path, fixture.changes.path, fixture.secondary.path]))
         attachScreenshot(named: "Clicking the row added secondary alongside primary")
-        // Adding an attached repository again gives it another worktree, with a chip per worktree.
+        // Adding an attached repository again gives it another worktree, which shares the repository's one chip.
         let again = try XCTUnwrap((try runCLI(["task", "repository", "add", taskID, "--repo", fixture.secondary.path])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]])
         XCTAssertEqual(again.compactMap { $0["repositoryPath"] as? String }.filter { $0 == fixture.secondary.path }.count, 2)
         let secondaryBranches = again.filter { $0["repositoryPath"] as? String == fixture.secondary.path }.compactMap { $0["branch"] as? String }
         XCTAssertEqual(Set(secondaryBranches).count, 2, "Each worktree of a repository has its own branch.")
+        let chipBadges = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation-repository-badge-"))
+        XCTAssertEqual(try attachedPaths().count, 4)
+        // The secondary chip's settings gain a branch menu once the header holds both worktrees.
+        let secondaryBadge = element("conversation-repository-badge-secondary")
+        secondaryBadge.click()
+        XCTAssertTrue(element("conversation-repository-worktree-menu").waitToExist(timeout: 10), "The one secondary chip holds both worktrees.")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !self.element("conversation-repository-worktree-menu").exists }, timeout: 5))
+        XCTAssertEqual(chipBadges.count, 3, "Both secondary worktrees share the repository's one chip: \(chipBadges.allElementsBoundByIndex.map(\.identifier))")
+        XCTAssertEqual(secondaryBadge.label, "secondary", "The chip names no branch.")
+        attachScreenshot(named: "Two secondary worktrees share one secondary chip")
+        attachElementScreenshot(element("conversation-repository-chip-secondary"), named: "The secondary chip for both worktrees")
         for branch in secondaryBranches {
-            XCTAssertTrue(element("conversation-repository-badge-secondary-\(branch)").waitToExist(timeout: 10), "Each secondary worktree gets its own chip.")
+            XCTAssertFalse(element("conversation-repository-badge-secondary-\(branch)").exists, "No chip per worktree.")
         }
-        XCTAssertFalse(element("conversation-repository-badge-secondary").exists)
         // From the keyboard: Down shows the row's buttons without the pointer, Right and Left step
         // through Replace and Add, and Return on Replace removes every selected repository.
         search("alternate")
@@ -638,13 +649,12 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ keyboardSelection() == [true, false] }, timeout: 5))
         alternateSearch.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(element("conversation-repository-badge-alternate").waitToExist(timeout: 10))
-        // Replace removes the worktrees one by one; the last secondary one is briefly the plain chip.
+        // Replace removes the worktrees one by one.
         XCTAssertTrue(waitUntil({ (try? attachedPaths().map { URL(fileURLWithPath: $0).lastPathComponent }) == ["alternate"] }, timeout: 15),
                       "Replace should leave only alternate attached: \(String(describing: try? attachedPaths()))")
         XCTAssertTrue(waitUntil({ !self.element("conversation-repository-badge-primary").exists
             && !self.element("conversation-repository-badge-secondary").exists
-            && !self.element("conversation-repository-badge-changes").exists
-            && secondaryBranches.allSatisfy { !self.element("conversation-repository-badge-secondary-\($0)").exists } }, timeout: 10), "Replace should remove the previous repository badges.")
+            && !self.element("conversation-repository-badge-changes").exists }, timeout: 10), "Replace should remove the previous repository badges.")
         attachScreenshot(named: "Replace left only alternate attached")
         // Clicking a hovered row's Replace removes every selected repository too.
         search("primary")

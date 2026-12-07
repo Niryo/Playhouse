@@ -419,9 +419,16 @@ extension PlayhouseCLI {
                     }
                     return BridgeRequest(command: "task.repository.add-worktree", arguments: arguments)
                 case "remove", "renew", "resolve":
-                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--repo", "--worktree", "--worktree-branch"])
+                    // remove --all-worktrees takes every worktree of the --repo repository.
+                    let rest = Array(tail.dropFirst(2))
+                    let allWorktrees = tail[0] == "remove" && rest.contains("--all-worktrees")
+                    let flags = try parseFlags(rest.filter { !allWorktrees || $0 != "--all-worktrees" }, valueFlags: ["--repo", "--worktree", "--worktree-branch"])
+                    if allWorktrees, flags["--repo"] == nil || flags["--worktree"] != nil || flags["--worktree-branch"] != nil {
+                        throw CLIError.usage("Use: playhouse task repository remove <task-id> --repo <path> --all-worktrees")
+                    }
                     var arguments = try Self.worktreeArguments(flags, usage: "Use: playhouse task repository \(tail[0]) <task-id> (--repo <path>|--worktree <path>)")
                     arguments["taskID"] = .string(id)
+                    if allWorktrees { arguments["allWorktrees"] = .boolean(true) }
                     return BridgeRequest(command: "task.repository.\(tail[0])", arguments: arguments)
                 case "recent":
                     guard tail.count == 2 else { throw CLIError.usage("Use: playhouse task repository recent <task-id>") }
