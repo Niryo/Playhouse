@@ -91,6 +91,12 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         runtime.text("msg_chat_skipped_close_turn", runtime.CHAT_SKIPPED_CLOSE_TURN_ANSWER)
     elif user_text.rstrip().endswith(runtime.CHAT_CLOSE_FIRST_PROMPT):
         close_turn = runtime.report_command(instructions, " chat page close-turn ")
+        # `.close-first-new-page` switches topic: close-turn opens a new page the turn is filed on,
+        # while the turn itself still runs in the session it was sent to.
+        new_page_marker = runtime.Path(str(runtime.sys.argv[0]) + ".close-first-new-page")
+        if close_turn and new_page_marker.exists():
+            new_page_marker.unlink(missing_ok=True)
+            close_turn = close_turn.replace("--continues true", f"--continues false --new-title {runtime.shlex.quote(runtime.CHAT_CLOSE_FIRST_NEW_PAGE_TITLE)}")
         if close_turn:
             commands.append({"command": close_turn,
                              "output": runtime.run_tool("toolu_close_first", "Bash", {"command": close_turn}, close_turn)})

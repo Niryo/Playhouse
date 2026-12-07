@@ -97,6 +97,7 @@ CHAT_CLOSING = "Tell me if you want the upgrade command."
 # A chat turn that runs close-turn first and answers after it, as the instructions ask.
 CHAT_CLOSE_FIRST_PROMPT = "Name the largest moon of Jupiter."
 CHAT_CLOSE_FIRST_ANSWER = "Ganymede is the largest moon of Jupiter."
+CHAT_CLOSE_FIRST_NEW_PAGE_TITLE = "Jupiter moons"
 # A chat turn the user may send on a page they started with New page. Told so by the page header,
 # it names that page in close-turn, as the instructions ask; otherwise it continues the page.
 CHAT_NEW_PAGE_PROMPT = "Suggest a quick pasta dinner."
