@@ -7,14 +7,17 @@ package struct AtomCard<Content: PHView>: PHView {
     package var common: AtomCommon
     package let onPress: () -> Void
     package let onMenu: (String) -> Void
+    /// Told as the pointer enters and leaves the whole card, as on macOS.
+    private var pointerChanged: ((Bool) -> Void)?
     @PHViewBuilder package var content: () -> Content
 
     package init(props: CardProps = CardProps(), common: AtomCommon = AtomCommon(), onPress: @escaping () -> Void,
-                 onMenu: @escaping (String) -> Void, @PHViewBuilder content: @escaping () -> Content) {
+                 onMenu: @escaping (String) -> Void, onHover: ((Bool) -> Void)? = nil, @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
         self.onPress = onPress
         self.onMenu = onMenu
+        self.pointerChanged = onHover
         self.content = content
     }
 
@@ -32,6 +35,14 @@ package struct AtomCard<Content: PHView>: PHView {
 
     @PHViewBuilder
     private var unhighlighted: some PHView {
+        if let pointerChanged {
+            pressable.phOnHover(perform: pointerChanged)
+        } else {
+            pressable
+        }
+    }
+
+    private var pressable: some PHView {
         AtomButton(props: ButtonProps(style: "plain"), common: buttonCommon, action: onPress) {
             AtomPanel(
                 props: PanelProps(fill: "window", cornerRadius: 12, stroke: "primary", strokeOpacity: 0.07, align: "leading"),

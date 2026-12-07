@@ -18,6 +18,7 @@
     "canMoveToReview": false,
     "canMoveToEpic": false,
     "canEditLabels": false,
+    "canStart": false,
     "labels": []
   },
   "blockedStatusMessage": "Blocked: 2 checks failing"

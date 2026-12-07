@@ -1649,7 +1649,7 @@ extension PlayhouseUITests {
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).hover()
     }
 
-    // case-contract: test_task_start_sends_backlog_task_with_its_description | task start <task-id> starts a Backlog task at once with its saved description: it answers with the task In Progress, its description as the submitted prompt and no unsent draft, the turn runs with the task's provider and the task follows the ordinary lifecycle, keeping its description. Starting it again is refused as invalid_transition and sends nothing; a Backlog task with no description is refused as invalid_argument and stays in Backlog with no turn; an unknown task is not_found. In the window every Backlog card whose task hasn't started shows a Send arrow on its time row only while the pointer is over the card, hiding it when the pointer moves away. Clicking it on a card with no description raises the Couldn't start task alert saying the task has no description, and the task stays in Backlog with no turn; clicking it on a card with a description starts the task without opening it: the card leaves Backlog with no Send arrow and the turn sends the description once. A start whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, which its card shows, and its description back as the unsent draft. The task and chat agents' help lists task start.
+    // case-contract: test_task_start_sends_backlog_task_with_its_description | task start <task-id> starts a Backlog task at once with its saved description: it answers with the task In Progress, its description as the submitted prompt and no unsent draft, the turn runs with the task's provider and the task follows the ordinary lifecycle, keeping its description. Starting it again is refused as invalid_transition and sends nothing; a Backlog task with no description is refused as invalid_argument and stays in Backlog with no turn; an unknown task is not_found. In the window every Backlog card whose task hasn't started shows a Send arrow on its time row only while the pointer is over the card, anywhere on it (its padding and the arrow included), hiding it when the pointer moves away; the arrow's place in the row is kept while it is hidden, so showing it moves neither the card nor its time row, and clicking the middle of the card (its title) still opens the task without starting it. Clicking it on a card with no description raises the Couldn't start task alert saying the task has no description, and the task stays in Backlog with no turn; clicking it on a card with a description, also near its edge, anywhere in its target of at least 24 points each way around the 10-point arrow, starts the task without opening it: the card leaves Backlog with no Send arrow and the turn sends the description once. A start whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, which its card shows, and its description back as the unsent draft. The task and chat agents' help lists task start.
     func test_task_start_sends_backlog_task_with_its_description() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-backlog-start")
         launchApp(defaultParent: fixture.parent.path)
@@ -1664,16 +1664,47 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("column-backlog").waitToExist(timeout: 10))
         XCTAssertTrue(readyCard.waitToExist(timeout: 10) && blankCard.waitToExist(timeout: 10))
         XCTAssertTrue(element("column-backlog").buttons["task-card-\(ready.uppercased())"].waitToExist(timeout: 10), "Both tasks wait in Backlog.")
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).hover()
-        XCTAssertFalse(send.exists, "Send stays hidden until the pointer is over the card.")
-        hoverBoardCard(readyCard)
-        XCTAssertTrue(send.waitToExist(timeout: 10), "A Backlog card whose task has a description shows Send while hovered.")
-        XCTAssertEqual(send.label, "Send")
+        let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+        away.hover()
+        XCTAssertTrue(waitUntil({ !send.exists }, timeout: 5), "Send stays hidden until the pointer is over the card.")
+
+        // Clicking the middle of the card, its title, opens the task: nothing over the card's
+        // open button takes the click.
+        let title = element("task-title-\(ready.uppercased())")
+        XCTAssertTrue(title.waitToExist(timeout: 5))
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(element("back-to-board-button").waitToExist(timeout: 10), "Clicking the card's title opens the task.")
+        XCTAssertEqual(try taskRecord(id: ready)?["status"] as? String, "Backlog", "Opening the task doesn't start it.")
+        element("back-to-board-button").click()
+        XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
+        XCTAssertTrue(readyCard.waitToExist(timeout: 10))
+        away.hover()
+        XCTAssertTrue(waitUntil({ !send.exists }, timeout: 5))
+
+        // The pointer anywhere on the card, its padding included, shows Send, and Send keeps its
+        // place in the row reserved, so the card doesn't move.
         let createdTime = element("task-created-time-\(ready.uppercased())")
         XCTAssertTrue(createdTime.exists)
+        let cardFrameBefore = readyCard.frame
+        let timeFrameBefore = createdTime.frame
+        readyCard.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).hover()
+        XCTAssertTrue(send.waitToExist(timeout: 10), "The pointer in the card's padding shows Send.")
+        XCTAssertEqual(send.label, "Send")
+        XCTAssertEqual(readyCard.frame, cardFrameBefore, "Showing Send doesn't resize the card.")
+        XCTAssertEqual(createdTime.frame, timeFrameBefore, "Showing Send doesn't move the time row.")
         XCTAssertLessThan(abs(send.frame.midY - createdTime.frame.midY), 12, "Send sits on the card's time row.")
         XCTAssertGreaterThan(send.frame.minX, createdTime.frame.maxX, "Send follows the time, on the right.")
+        XCTAssertGreaterThanOrEqual(send.frame.width, 24, "Send's target is wider than its 10-point arrow: \(send.frame).")
+        XCTAssertGreaterThanOrEqual(send.frame.height, 24, "Send's target is taller than its 10-point arrow: \(send.frame).")
+        for point in [CGVector(dx: 0.3, dy: 0.3), CGVector(dx: 0.5, dy: 0.5), CGVector(dx: 0.9, dy: 0.15), CGVector(dx: 0.5, dy: 0.95)] {
+            readyCard.coordinate(withNormalizedOffset: point).hover()
+            XCTAssertFalse(waitUntil({ !send.exists }, timeout: 0.5), "Send stays while the pointer moves over the card (\(point)).")
+        }
+        hoverBoardCard(readyCard)
         attachElementScreenshot(readyCard, named: "Hovered Backlog card with its Send arrow")
+        send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        XCTAssertFalse(waitUntil({ !send.exists }, timeout: 0.5), "Send stays while the pointer is over it.")
+        attachElementScreenshot(readyCard, named: "Pointer over the Send arrow")
         let blankSend = element("task-start-button-\(blank.uppercased())")
         hoverBoardCard(blankCard)
         XCTAssertTrue(blankSend.waitToExist(timeout: 10), "A card with no description shows Send too while hovered.")
@@ -1698,9 +1729,10 @@ extension PlayhouseUITests {
         XCTAssertTrue(blankSend.waitToExist(timeout: 5), "Its card keeps the Send arrow.")
 
         // Send starts the task without opening it, with its saved description, once.
+        // A click near the arrow's edge, inside its padded target, still presses Send.
         hoverBoardCard(readyCard)
         XCTAssertTrue(send.waitToExist(timeout: 5))
-        send.click()
+        send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 9, dy: -6)).click()
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: ready)?["status"] as? String) != "Backlog" }, timeout: 15), "Send moves the task out of Backlog.")
         XCTAssertTrue(element("board-title").exists, "Send doesn't open the task.")
         XCTAssertTrue(waitUntil({ !self.element("column-backlog").buttons["task-card-\(ready.uppercased())"].exists }, timeout: 10), "The card leaves Backlog.")

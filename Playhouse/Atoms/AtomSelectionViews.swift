@@ -109,11 +109,14 @@ package struct AtomPillPicker: PHView {
 /// owns the card chrome, so a click anywhere the content lets through (atoms
 /// with `passThrough`) presses the card. `common.testID`, `label`, `value` and
 /// `hint` describe that button; the card itself is an accessibility container.
+/// `onHover` is told as the pointer enters and leaves the whole card, padding
+/// and children included, without taking any click from its open button.
 package struct AtomCard<Content: PHView>: PHView {
     package var props = CardProps()
     package var common = AtomCommon()
     package let onPress: () -> Void
     package let onMenu: (String) -> Void
+    private var pointerChanged: ((Bool) -> Void)?
     @PHViewBuilder package var content: () -> Content
 
     package var body: some PHView {
@@ -162,6 +165,8 @@ package struct AtomCard<Content: PHView>: PHView {
                 }
             }
             .accessibilityElement(children: .contain)
+            // Its open button already covers the card, so tracking the pointer claims no clicks.
+            .modifier(Applied(when: pointerChanged != nil) { $0.phOnHover { pointerChanged?($0) } })
             .phContextMenu {
                 PHForEach(props.menu ?? [], id: \.id) { item in
                     PHButton(item.title, icon: item.icon.map(PHIcon.init(named:)) ?? .circle, role: item.destructive == true ? .destructive : nil) {
@@ -174,11 +179,12 @@ package struct AtomCard<Content: PHView>: PHView {
             .atomHighlight(.card)
     }
 
-    package init(props: CardProps = CardProps(), common: AtomCommon = AtomCommon(), onPress: @escaping () -> Void, onMenu: @escaping (String) -> Void, @PHViewBuilder content: @escaping () -> Content) {
+    package init(props: CardProps = CardProps(), common: AtomCommon = AtomCommon(), onPress: @escaping () -> Void, onMenu: @escaping (String) -> Void, onHover: ((Bool) -> Void)? = nil, @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
         self.onPress = onPress
         self.onMenu = onMenu
+        self.pointerChanged = onHover
         self.content = content
     }
 }

@@ -157,6 +157,8 @@ struct PluginNodePropsTests {
         for atom in AtomType.allCases {
             expect(atom.propsType.atomType, atom, "\(atom.rawValue)'s props type names it")
         }
+        // A board card tells its pointer's enter and leave, as a Stack does, so a plugin card can reveal controls on hover.
+        expect(AtomType.card.events, ["onPress", "onMenu", "onHover"], "A Card raises onPress, onMenu and onHover")
 
         // A native tree's events reach the Swift handlers registered for each node and event,
         // through the same protocol a plugin's runtime implements, with no JavaScript, and
