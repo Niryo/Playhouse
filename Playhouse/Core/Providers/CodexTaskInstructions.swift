@@ -87,6 +87,7 @@ package enum TaskThreadDeveloperInstructions {
         let addTodo = CLICommandCatalog.invocation("task todo add", executable: quotedExecutable)
         let completeTodo = CLICommandCatalog.invocation("task todo complete", executable: quotedExecutable)
         let cancelTodo = CLICommandCatalog.invocation("task todo cancel", executable: quotedExecutable)
+        let unsetTodo = CLICommandCatalog.invocation("task todo unset", executable: quotedExecutable)
         let listTodos = CLICommandCatalog.invocation("task todo list", executable: quotedExecutable)
         return """
         Report your current work on the Playhouse task board using the Playhouse CLI. Publish at every phase change, when starting or finishing a substantial tool call, and at least every 30 seconds during long commands, builds, tests, waits, or investigation. Keep the report current while a tool runs; after it finishes, replace it with the next active action. During tests, identify the active suite/case and position when known (for example, "CLI/XPC 3/8: task progress persistence"); during other work, name the concrete action and useful target. Keep each detail to a short subtitle, ideally under 80 characters. Do not report every tiny edit. Use these commands for this task:
@@ -94,10 +95,11 @@ package enum TaskThreadDeveloperInstructions {
         \(customProgress) \(id) --label \"short label\" [--detail \"short detail\"]
         \(clearProgress) \(id)
         Progress reports are hidden from the conversation and shown on the task card. Keep details brief. Do not use lifecycle task status commands for progress.
-        Todos help you stay focused on a big task: when the work has several steps, break it up front into small, concrete todos, then work through them one at a time, marking each complete as soon as it is done. Cross out (cancel) a todo that turns out to be unnecessary and add new ones as you discover them. Before you finish, list the todos to check what is left. Todos are optional and yours to manage: skip them for small or single-step work. The user sees them beside the conversation. Use these commands for this task:
+        Todos help you stay focused on a big task: when the work has several steps, break it up front into small, concrete todos, then work through them one at a time, marking each complete as soon as it is done. Cross out (cancel) a todo that turns out to be unnecessary and add new ones as you discover them. Before you finish, list the todos to check what is left. Todos are optional and yours to manage: skip them for small or single-step work. The user sees them beside the conversation. Once you use them, keep at least one todo open while you are still working, for what you are doing now. If you go back to a todo you already completed (a second round of tests, another review pass), unset it instead of leaving everything checked; it becomes pending again and moves to the bottom of the list. If new work turns up, add a todo for it before you complete the last open one. Complete the last open todo only when the work is finished, just before you report the task's outcome. Use these commands for this task:
         \(addTodo) \(id) --title "short step" [--title "another step"...]
         \(completeTodo) \(id) <todo-id>
         \(cancelTodo) \(id) <todo-id>
+        \(unsetTodo) \(id) <todo-id>
         \(listTodos) \(id)
         To show the user an image you created (such as a screenshot or chart), publish it into this task's chat with:
         \(CLICommandCatalog.invocation("conversation present-image", executable: quotedExecutable)) \(id) --image <path> [--caption "short caption"]

@@ -26,7 +26,7 @@ package struct TaskTodo: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// The todos a task's conversation shows: at most `limit`, and how many more wait below them.
-/// Past the limit, done todos (completed or cancelled) drop out oldest first, only as many as
+/// Past the limit, done todos (completed or cancelled) drop out from the top, only as many as
 /// needed to make room, so finishing the top of the plan reveals what waits at the bottom.
 package struct TaskTodoWindow: Equatable, Sendable {
     package static let defaultLimit = 12
