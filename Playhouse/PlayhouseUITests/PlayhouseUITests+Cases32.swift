@@ -2379,7 +2379,338 @@ extension PlayhouseUITests {
         let entries = (try runCLI(["slash-commands", "list", "--task", taskID])["result"] as? [String: Any])?["commands"] as? [[String: Any]] ?? []
         XCTAssertEqual(entries.first { $0["name"] as? String == "plan" }?["pluginID"] as? String, "built-in-commands", "/plan stays the built-in one.")
     }
-    // case-contract: test_standalone_chat_reply_shows_turn_token_usage | A standalone chat shows what each turn cost under the turn's last reply. Providers report usage once per turn, so a history read marks only the last assistant reply of each turn with that turn's recorded usage (input, output, cache read and cache write exactly as the turn's Token Stats row), leaving the user's message and earlier commentary unmarked, and an empty chat has nothing marked. A second turn that replies twice (Claude Code's no-visible-output notice between its answer and a later reply) marks only its last reply, with its own row, while the first reply keeps the first turn's. A history page that ends inside a turn marks none of that turn's messages, because its last reply is on a later page, while an earlier turn whose reply is in the page stays marked, including a reply that ends the page when the next page starts another turn. In the chat, the marked reply shows a small token counter (1.6K tokens) directly beneath it, whose tooltip names the turn's total and its four buckets, while prompts and a turn's earlier replies show none, and clicking it opens the window's usual Token Stats modal for that turn alone, which Done closes. A turn's Token Stats read only the session the turn ran in, its page's own session rather than the page the chat is on now, and only the requests sent from the turn's first message until the next turn's: after a third turn (Saturn again) on a new page, the chat's own map reads the new page's session (3 requests) and its own summary still covers every turn (4,800 tokens), while with --turn the first turn's map reads its 2 requests and each Saturn turn's its 3, each holding the prompt that turn sent and listing, by what it says, the injected reminder that turn was sent and no other turn's, every listed item's preview is the start of the text Show reads for it, the second turn's summary lists only its row (1,600 tokens) with its 3 model calls, Raw Input numbers its requests from 1 to 3 and exports its first request with its prompt, a request past its last is not_found, and an unknown turn is not_found. In the window, after that third turn the second turn's counter opens Token Stats with its total (1,600), only its own turn row and 3 model calls, and the first turn's counter opens Token Stats with its 2 model calls, whose Raw Input single-request scope shows Request 2 of 2 and where Show reads that turn's injected reminder and not the other turn's, and its prompt row the Jupiter prompt and not the Saturn one (on the CLI, the first turn's summary has 2 model calls and its latest request's third and fourth items are that reminder and that Jupiter prompt). Usage is attributed to Playhouse's local turn on the shared recording path for both Claude and Codex, so one representative provider (Claude) covers the case.
+    // case-contract: test_task_reply_shows_turn_token_usage | An ordinary task's conversation shows what each turn cost under the turn's last reply, as the standalone chat does. Before any turn the task's history marks no message; after two Claude fixture turns (Tell me a story.) the history marks only each turn's last assistant reply, with that turn's recorded usage exactly as its Token Stats row (1,000 input, 200 output, 300 cache read, 100 cache write), leaving the prompts and the turns' earlier replies unmarked. `task token-usage --turn` for each task turn lists only that turn's row (1,600 tokens) with the model calls only its own requests made in the task's one session (3 model calls, all main agent), and an unknown turn is not_found. In the open task, each turn sent from the composer shows a token line (1.6K tokens (input 1.1K / 300, output 200)) directly beneath its last reply, below the reply's own call line on the line with its time, whose tooltip names the turn's total and its parts and explains that the number after the slash is the cached input, while the prompts show none, and each turn keeps its own counter after the next turn; clicking the first turn's counter opens the window's Token Stats modal for that turn alone, with its total (1,600, not the task's 3,200), only its own turn row and its 3 model calls, which Done closes, leaving the task open, and the second turn's counter opens its own row. The history marking and the counter are Playhouse-owned and read the turn rows that the shared recording path writes for both Claude and Codex, so one representative provider (Claude) covers the case.
+    func test_task_reply_shows_turn_token_usage() throws {
+        var environment = try installClaudeFixture(named: "claude-fixture-task-turn-token-usage")
+        let executable = try XCTUnwrap(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"])
+        // The fixture logs each turn's requests in the task's session file here, which a turn's Token
+        // Stats read; the window's own bridge requests take the directory from PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR.
+        let claudeConfig = dataDirectory.appendingPathComponent("claude-config").path
+        environment["CLAUDE_CONFIG_DIR"] = claudeConfig
+        environment["PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR"] = claudeConfig
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let title = "Task turn tokens"
+        let taskID = try XCTUnwrap((try runCLI([
+            "task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
+        ])["result"] as? [String: Any])?["id"] as? String)
+        _ = try runCLI(["task", "draft", taskID, "--text", ""])
+        openTask(named: title)
+        waitForConversationLoad()
+        let counters = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "message-token-usage-"))
+        XCTAssertEqual(counters.count, 0, "A task with no turn has no reply to show tokens under.")
+
+        // "Tell me a story." reports its outcome, so each send is exactly one Claude turn.
+        let prompt = "Tell me a story."
+        func send() {
+            let earlier = fixtureTurnCount(URL(fileURLWithPath: executable), containing: prompt)
+            sendFromComposer(prompt)
+            XCTAssertTrue(waitUntil({
+                self.fixtureTurnCount(URL(fileURLWithPath: executable), containing: prompt) > earlier && self.noTurnIsRunning()
+            }, timeout: 30), "The task's turn should finish.")
+        }
+        func markedReplies() throws -> [(id: String, turnID: String, usage: [String: Int])] {
+            let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+            return try XCTUnwrap(history["messages"] as? [[String: Any]]).compactMap { message in
+                guard let usage = message["turnTokenUsage"] as? [String: Int], let id = message["id"] as? String,
+                      let turnID = message["turnID"] as? String else { return nil }
+                return (id, turnID, usage)
+            }
+        }
+        // A counter sits directly beneath its reply: below the reply's bubble and above whatever follows.
+        func assertCounter(_ counter: XCUIElement, under replyID: String) {
+            let reply = element("assistant-message-\(replyID)")
+            XCTAssertTrue(reply.exists, "The marked reply is on screen.")
+            // The reply's own call line sits on its time's line above it. The story's answer always carries its two calls (see test_claude_items_show_call_token_usage).
+            assertCallLineBesideTime(of: replyID, equals: "1.3K tokens in 2 calls (input 300 / 900, output 60)")
+            XCTAssertGreaterThanOrEqual(counter.frame.minY, reply.frame.maxY - 2, "The counter sits under its reply.")
+            XCTAssertLessThan(counter.frame.minY - reply.frame.maxY, 30, "The counter sits right under its reply.")
+        }
+        // Matches TURN_USAGE in scripts/fixtures/claude-code-fixture.py: 1,000 + 200 + 300 + 100, the
+        // input before the slash with its cache write, the cached input after it.
+        let description = "This turn used 1,600 tokens: input 1,100 / 300, output 200. In input, the number before the slash "
+            + "was sent fresh (1,000 new, 100 written to the cache) and the number after the slash was read from the cache"
+
+        send()
+        let first = try XCTUnwrap(try markedReplies().first, "History marks the turn's last reply.")
+        XCTAssertEqual(first.usage, ["inputTokens": 1_000, "outputTokens": 200, "cacheReadTokens": 300, "cacheCreationTokens": 100])
+        let firstCounter = element("message-token-usage-\(first.id)")
+        XCTAssertTrue(firstCounter.waitToExist(timeout: 15), "The task's reply shows its turn's tokens beneath it.")
+        XCTAssertTrue(firstCounter.label.hasPrefix(description), "The counter's label names the turn's total, its parts and the slash: \(firstCounter.label)")
+        // A macOS button folds its text into its own label, so the visible text is read off the screen.
+        XCTAssertTrue(waitUntil({ self.screenTextContains("1.6K tokens (input 1.1K / 300, output 200)") }, timeout: 5), "The counter reads the turn's total and its parts.")
+        XCTAssertEqual(counters.count, 1, "Only the turn's last reply shows tokens; the prompt shows none.")
+        assertCounter(firstCounter, under: first.id)
+        // Hovering the line explains its slash in its tooltip, which ends by offering Token Stats.
+        assertNativeHelpText(for: firstCounter, equals: description)
+        XCTAssertTrue(nativeHelpTextIsVisible("Click for Token Stats"), "The tooltip offers Token Stats.")
+        attachScreenshot(named: "The turn line's tooltip explains the slash")
+
+        send()
+        let marked = try markedReplies()
+        XCTAssertEqual(marked.count, 2, "Each turn marks its own last reply.")
+        XCTAssertEqual(marked.first?.id, first.id, "The first turn's reply keeps its mark.")
+        XCTAssertNotEqual(marked[0].turnID, marked[1].turnID)
+        let secondCounter = element("message-token-usage-\(marked[1].id)")
+        XCTAssertTrue(secondCounter.waitToExist(timeout: 15), "The second reply shows its own turn's tokens.")
+        XCTAssertTrue(waitUntil({ counters.count == 2 }, timeout: 10), "Each reply keeps its own counter.")
+        assertCounter(secondCounter, under: marked[1].id)
+        attachScreenshot(named: "A task's replies show their turn's tokens")
+        attachRegionScreenshot([element("message-time-\(marked[1].id)"), element("assistant-message-\(marked[1].id)"), secondCounter], named: "The task reply's call line beside its time and its turn's counter beneath it")
+
+        // The first turn's counter opens Token Stats for that turn alone, not the whole task (3,200).
+        let calls = element("token-stats-total-calls")
+        let turnRows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "token-stats-turn-"))
+        firstCounter.click()
+        XCTAssertTrue(element("token-stats").waitToExist(timeout: 10), "Clicking the counter opens Token Stats.")
+        assertText("token-stats-total", equals: "1,600")
+        XCTAssertTrue(element("token-stats-turn-\(first.turnID)").waitToExist(timeout: 5), "Token Stats lists the clicked turn.")
+        XCTAssertFalse(element("token-stats-turn-\(marked[1].turnID)").exists, "Token Stats lists no other turn of the task.")
+        XCTAssertEqual(turnRows.count, 1, "Token Stats lists only the clicked turn.")
+        // Its model calls are only its own requests in the task's session, not the later turn's.
+        XCTAssertTrue(calls.waitToExist(timeout: 10), "The turn's model calls are read from the task's session.")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: calls) == "3 model calls · 3 main, 0 across 0 subagents" }, timeout: 10),
+                      "The turn counts only its own requests: \(accessibleLabelOrValue(of: calls))")
+        attachScreenshot(named: "The task reply's counter opens Token Stats for that turn alone")
+        element("close-token-stats-button").click()
+        XCTAssertTrue(waitUntil({ !self.element("token-stats").exists }, timeout: 5), "Done closes Token Stats.")
+        XCTAssertTrue(element("task-view-title").exists, "The task stays open after Token Stats closes.")
+
+        secondCounter.click()
+        XCTAssertTrue(element("token-stats-turn-\(marked[1].turnID)").waitToExist(timeout: 10), "The second counter opens its own turn's row.")
+        XCTAssertFalse(element("token-stats-turn-\(first.turnID)").exists, "The second turn's Token Stats leave out the first turn.")
+        assertText("token-stats-total", equals: "1,600")
+        element("close-token-stats-button").click()
+        XCTAssertTrue(waitUntil({ !self.element("token-stats").exists }, timeout: 5), "Done closes Token Stats.")
+    }
+    // case-contract: test_claude_items_show_call_token_usage | Each message and tool call a Claude model call produced shows what that call cost: its new input, cached input, cache writes and output. After a Claude task turn (Show call tokens.) that writes commentary and reads README.md with a shell command in one call, runs Glob in a second and answers in a third, the history marks each call once, on the last item it produced that the conversation shows: the shell call carries the first call's usage (12 input, 1,000 cached, 0 cache write, 30 output), the Glob call the second's (20, 1,100, 50, 15) and the final answer, stored under its own final ID, the third's (5, 1,200, 0, 8), each as one call, while the commentary and the prompt carry none, a second read returns the same marks, and a second such turn marks its own items the same way. An earlier story turn (Tell me a story.), whose answer joins the text of its two calls, marks only that answer, with both calls summed (2 calls: 220 input, 900 cached, 80 cache write, 60 output). A paged read (--limit) that splits these turns gives every item it holds the same marks as the full read. A standalone chat turn with the same prompt marks its shell call, Glob call and answer the same way, through the same history read. Each line reads its calls' total, then the input sent fresh (cache writes included), a slash and the cached input, then the output, so its parts add up to the total. In the open task an answer shows its own calls' line on the line with its time, above the answer: the story answer's 1.3K tokens in 2 calls (input 300 / 900, output 60) and the call-tokens answer's 1.2K tokens (input 5 / 1.2K, output 8), and an answer that ends its turn also shows the whole turn's token counter directly beneath it; in the turn's Worked for the commentary shows no line, and the shell call's and the Glob call's rows, which are collapsed, show none until expanded, when each shows its call's line at its bottom, beside its duration (1K tokens (input 12 / 1K, output 30); 1.2K tokens (input 70 / 1.1K, output 15)), hidden again once collapsed, and hovering the Glob call's line shows a tooltip with its exact counts that explains the number after the slash is the cached input. After the second turn the first turn's calls, loaded on an earlier page as the reader scrolls up, render inline with the same marks: the Glob call, which does not collapse, shows its line at its bottom, while the shell call, which collapses, shows none until expanded. The standalone chat shows its answer's call line beside its time, wrapped in its narrow column rather than cut off, and its turn's counter beneath the answer the same way. Claude reports each call's usage on the events of its content blocks with the call's message ID, a Claude-specific path, so Codex has its own case.
+    func test_claude_items_show_call_token_usage() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-call-tokens")
+        let executable = try XCTUnwrap(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"])
+        _ = try runCLI(["settings", "set-default-provider", "claude"])
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let title = "Call tokens"
+        let taskID = try XCTUnwrap((try runCLI([
+            "task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
+        ])["result"] as? [String: Any])?["id"] as? String)
+        _ = try runCLI(["task", "draft", taskID, "--text", ""])
+        openTask(named: title)
+        waitForConversationLoad()
+        let prompt = "Show call tokens."
+        func send() {
+            let earlier = fixtureTurnCount(URL(fileURLWithPath: executable), containing: prompt)
+            sendFromComposer(prompt)
+            XCTAssertTrue(waitUntil({
+                self.fixtureTurnCount(URL(fileURLWithPath: executable), containing: prompt) > earlier && self.noTurnIsRunning()
+            }, timeout: 30), "The call-tokens turn should finish.")
+        }
+        // The story's answer joins the text of its two calls, so its line names both.
+        let story = "Tell me a story."
+        let storyTurns = fixtureTurnCount(URL(fileURLWithPath: executable), containing: story)
+        sendFromComposer(story)
+        XCTAssertTrue(waitUntil({
+            self.fixtureTurnCount(URL(fileURLWithPath: executable), containing: story) > storyTurns && self.noTurnIsRunning()
+        }, timeout: 30), "The story turn should finish.")
+        let storyHistory = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        let storyAnswer = try XCTUnwrap((storyHistory["messages"] as? [[String: Any]] ?? []).last {
+            $0["role"] as? String == "assistant" && $0["callTokenUsage"] != nil
+        }?["id"] as? String)
+        // The answer's own calls sit on its time's line; the turn's counter sits under it.
+        let storyCounter = element("message-token-usage-\(storyAnswer)")
+        XCTAssertTrue(storyCounter.waitToExist(timeout: 15), "The story's answer shows its turn's tokens.")
+        let storyLine = assertCallLineBesideTime(of: storyAnswer, equals: "1.3K tokens in 2 calls (input 300 / 900, output 60)")
+        attachRegionScreenshot([storyLine, element("assistant-message-\(storyAnswer)"), storyCounter], named: "An answer two calls wrote names both beside its time")
+
+        send()
+        let turn = try callTokensTurn(conversationID: taskID, prompt: prompt, index: 0)
+        // The answer ends its turn: its own call sits on its time's line, the turn's counter under it.
+        let turnCounter = element("message-token-usage-\(turn.answer)")
+        XCTAssertTrue(turnCounter.waitToExist(timeout: 15), "The answer shows its turn's tokens.")
+        XCTAssertFalse(turnCounter.label.contains("own call"), "The turn's counter names only the turn: \(turnCounter.label)")
+        let answerLine = assertCallLineBesideTime(of: turn.answer, equals: "1.2K tokens (input 5 / 1.2K, output 8)")
+        let answer = element("assistant-message-\(turn.answer)")
+        XCTAssertGreaterThanOrEqual(turnCounter.frame.minY, answer.frame.maxY - 2, "The turn's line sits under its answer.")
+        XCTAssertLessThan(turnCounter.frame.minY - answer.frame.maxY, 30, "The turn's line sits right under its answer.")
+        attachRegionScreenshot([answerLine, answer, turnCounter], named: "The answer's call tokens beside its time and the turn's beneath it")
+
+        // The finished turn folds its commentary and calls into Worked for, where each row is collapsed.
+        let disclosure = element("codex-activity-disclosure")
+        XCTAssertTrue(disclosure.waitToExist(timeout: 10))
+        disclosure.click()
+        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for expands.")
+        XCTAssertFalse(element("conversation-item-token-usage-\(turn.commentary)").exists, "The commentary's call is shown on its Read call.")
+        for (call, label) in [(turn.read, "1K tokens (input 12 / 1K, output 30)"), (turn.glob, "1.2K tokens (input 70 / 1.1K, output 15)")] {
+            let line = element("conversation-item-token-usage-\(call)")
+            XCTAssertTrue(element("codex-activity-row-\(call)").waitToExist(timeout: 5), "Worked for lists the call.")
+            XCTAssertFalse(line.exists, "A collapsed row shows no tokens.")
+            element("codex-activity-toggle-\(call)").click()
+            XCTAssertTrue(line.waitToExist(timeout: 5), "An expanded row shows its call's tokens.")
+            XCTAssertEqual(accessibleLabelOrValue(of: line), label)
+            let row = element("codex-activity-row-\(call)")
+            XCTAssertLessThan(row.frame.maxY - line.frame.maxY, 16, "The line sits at the bottom of the expanded row.")
+            XCTAssertLessThan(abs(element("codex-activity-duration-\(call)").frame.midY - line.frame.midY), 4, "The line sits beside the row's duration.")
+            if call == turn.glob {
+                // Hovering the line explains its slash; the Glob call wrote 50 tokens to the cache.
+                // The tooltip wraps over several lines, so it is read off the screen by its exact
+                // count, which only it shows; the pointer rests on the line's text, not past it.
+                app.activate()
+                movePointerToHelpRunway(below: line)
+                Thread.sleep(forTimeInterval: 1.5)
+                line.hover()
+                for dx in [0.1, 0.2, 0.15, 0.12] {
+                    Thread.sleep(forTimeInterval: 0.2)
+                    line.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).hover()
+                }
+                XCTAssertTrue(waitUntil({
+                    // Phrases from single tooltip lines: the tooltip covers the next row, whose text OCR can interleave.
+                    self.screenTextContains("produced this used 1,185") && self.screenTextContains("the slash was read from the cache")
+                }, timeout: 8), "Hovering the line shows its tooltip, which explains the slash.")
+                attachScreenshot(named: "A call line's tooltip explains the slash")
+                attachRegionScreenshot([row, line], named: "An expanded Worked for row with its call tokens at the bottom")
+            }
+            element("codex-activity-toggle-\(call)").click()
+            XCTAssertTrue(waitUntil({ !line.exists }, timeout: 5), "Collapsing the row hides its tokens again.")
+        }
+        disclosure.click()
+
+        // A later turn leaves the first one's calls inline, where only a call that collapses hides its tokens.
+        send()
+        XCTAssertTrue(revealWholeTranscript(), "The earlier turn should load as the reader scrolls up.")
+        let globRow = element("conversation-tool-call-\(turn.glob)")
+        XCTAssertTrue(scrollTranscriptUntilExists(globRow), "The first turn's Glob call renders inline.")
+        let globLine = element("conversation-item-token-usage-\(turn.glob)")
+        XCTAssertTrue(globLine.waitToExist(timeout: 5), "A call that does not collapse shows its tokens.")
+        XCTAssertEqual(accessibleLabelOrValue(of: globLine), "1.2K tokens (input 70 / 1.1K, output 15)")
+        XCTAssertLessThan(globRow.frame.maxY - globLine.frame.maxY, 12, "The line sits at the bottom of the call.")
+        let readRow = element("conversation-tool-call-\(turn.read)")
+        XCTAssertTrue(scrollTranscriptUntilExists(readRow), "The first turn's Read call renders inline.")
+        let readLine = element("conversation-item-token-usage-\(turn.read)")
+        XCTAssertFalse(readLine.exists, "A collapsed call shows no tokens.")
+        element("conversation-tool-call-toggle-\(turn.read)").click()
+        XCTAssertTrue(readLine.waitToExist(timeout: 5), "Expanding the call shows its tokens.")
+        XCTAssertEqual(accessibleLabelOrValue(of: readLine), "1K tokens (input 12 / 1K, output 30)")
+        XCTAssertLessThan(readRow.frame.maxY - readLine.frame.maxY, 12, "The line sits at the bottom of the expanded call.")
+        attachScreenshot(named: "Inline tool calls show their call tokens")
+        attachRegionScreenshot([readRow, globRow], named: "The expanded Read call and the Glob call with their tokens")
+        element("conversation-tool-call-toggle-\(turn.read)").click()
+        XCTAssertTrue(waitUntil({ !readLine.exists }, timeout: 5), "Collapsing the call hides its tokens again.")
+
+        // The standalone chat draws its messages with the same rows; its entry is on the board.
+        element("back-to-board-button").click()
+        XCTAssertTrue(element("chat-sidebar-button").waitToExist(timeout: 10), "The board shows its Chat entry.")
+        element("chat-sidebar-button").click()
+        XCTAssertTrue(element("chat-sidebar").waitToExist(timeout: 10))
+        let chatID = try XCTUnwrap((try runCLI(["chat", "open"])["result"] as? [String: Any])?["id"] as? String)
+        let composer = element("message-composer")
+        XCTAssertTrue(composer.waitToExist(timeout: 10))
+        let earlier = fixtureTurnCount(URL(fileURLWithPath: executable), containing: prompt)
+        typeIntoField(composer, text: prompt)
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({
+            self.fixtureTurnCount(URL(fileURLWithPath: executable), containing: prompt) > earlier && self.noTurnIsRunning()
+        }, timeout: 30), "The chat turn should finish.")
+        let chatTurn = try callTokensTurn(conversationID: chatID, prompt: prompt, index: 0)
+        let chatLine = element("message-token-usage-\(chatTurn.answer)")
+        XCTAssertTrue(chatLine.waitToExist(timeout: 15), "The chat's answer shows its turn's tokens.")
+        let chatCallLine = assertCallLineBesideTime(of: chatTurn.answer, equals: "1.2K tokens (input 5 / 1.2K, output 8)")
+        // The chat's column is narrow: the line wraps rather than cutting off its output, which the label alone wouldn't show.
+        XCTAssertTrue(waitUntil({ self.screenTextContains("output 8)") }, timeout: 5), "The chat's call line shows all its numbers.")
+        let chatAnswer = element("assistant-message-\(chatTurn.answer)")
+        XCTAssertGreaterThanOrEqual(chatLine.frame.minY, chatAnswer.frame.maxY - 2, "The turn's line sits under the chat's answer.")
+        XCTAssertLessThan(chatLine.frame.minY - chatAnswer.frame.maxY, 30, "The turn's line sits right under the chat's answer.")
+        attachScreenshot(named: "The standalone chat's answer shows its call tokens")
+        attachRegionScreenshot([chatCallLine, chatAnswer, chatLine], named: "The chat answer's call tokens beside its time and the turn's beneath it")
+    }
+
+    /// A reply's own call line: on the line with its time, above the reply's bubble.
+    @discardableResult
+    func assertCallLineBesideTime(of messageID: String, equals label: String? = nil, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let callLine = element("conversation-item-token-usage-\(messageID)")
+        XCTAssertTrue(callLine.waitToExist(timeout: 10), "The reply shows its own call's tokens.", file: file, line: line)
+        if let label { XCTAssertEqual(accessibleLabelOrValue(of: callLine), label, file: file, line: line) }
+        let time = element("message-time-\(messageID)")
+        XCTAssertTrue(time.exists, "The reply shows its time.", file: file, line: line)
+        XCTAssertLessThan(abs(time.frame.midY - callLine.frame.midY), 4, "The call line sits on the time's line.", file: file, line: line)
+        XCTAssertLessThanOrEqual(callLine.frame.maxY, element("assistant-message-\(messageID)").frame.minY + 2, "The call line sits above the reply.", file: file, line: line)
+        return callLine
+    }
+
+    /// The items of one call-tokens turn, read from the conversation's history.
+    func callTokensTurn(conversationID: String, prompt: String, index: Int) throws -> (answer: String, commentary: String, read: String, glob: String) {
+        let history = try XCTUnwrap(try runCLI(["conversation", "history", conversationID])["result"] as? [String: Any])
+        let messages = try XCTUnwrap(history["messages"] as? [[String: Any]])
+        let activities = history["timelineActivities"] as? [[String: Any]] ?? []
+        var turnIDs: [String] = []
+        for message in messages where message["role"] as? String == "user" && message["text"] as? String == prompt {
+            if let id = message["turnID"] as? String, !turnIDs.contains(id) { turnIDs.append(id) }
+        }
+        let turnID = try XCTUnwrap(turnIDs.indices.contains(index) ? turnIDs[index] : nil, "The conversation has the turn.")
+        func message(_ phase: String) throws -> String {
+            try XCTUnwrap(messages.first { $0["turnID"] as? String == turnID && $0["phase"] as? String == phase }?["id"] as? String)
+        }
+        func activity(_ prefix: String) throws -> String {
+            try XCTUnwrap(activities.first { $0["turnID"] as? String == turnID && ($0["id"] as? String)?.hasPrefix(prefix) == true }?["id"] as? String)
+        }
+        return (try message("final_answer"), try message("commentary"), try activity("toolu_call_tokens_read_"), try activity("toolu_call_tokens_glob_"))
+    }
+    // case-contract: test_codex_items_show_call_token_usage | Each message and tool call a Codex model call produced shows what that call cost. After a Codex task turn whose app-server streams commentary and reports a first call's usage, streams a command and reports a second call's, then streams the answer and reports a third call's, the history marks the commentary with the first call (100 input, 700 cached, 0 cache write, 10 output; Codex's input count includes its cached part), the command with the second (200, 1,000, 0, 30) and the final answer, stored under its own final ID, with the third (100, 1,400, 0, 12), each as one call, while the prompt carries none, and a second such turn marks its own items the same way. In the open task the answer, which ends its turn, shows its own call's line on the line with its time, above the answer (1.5K tokens (input 100 / 1.4K, output 12)), and the turn's token counter directly beneath it (1,050 tokens: input 650 / 250, output 150); in the turn's Worked for, which is collapsed, the commentary's progress panel shows 810 tokens (input 100 / 700, output 10) at its bottom once Worked for is expanded, and the command row shows no line until expanded, when it shows 1.2K tokens (input 200 / 1K, output 30) at its bottom, beside its duration. Codex reports a call's usage once its items have started, without naming the call, so its items are attributed by order, a Codex-specific path.
+    func test_codex_items_show_call_token_usage() throws {
+        _ = try installCodexFixture(named: "codex-fixture-call-tokens-unique-turns-success")
+        launchApp(defaultParent: fixture.parent.path)
+        let prompt = "Check the workspace."
+        let taskID = try openTaskAndSend(title: "Codex call tokens", provider: "codex", message: prompt)
+        XCTAssertTrue(waitUntil({
+            let history = (try? self.runCLI(["conversation", "history", taskID]))?["result"] as? [String: Any]
+            let messages = history?["messages"] as? [[String: Any]] ?? []
+            return messages.contains { $0["phase"] as? String == "final_answer" } && self.noTurnIsRunning()
+        }, timeout: 30), "The Codex turn should finish with an answer.")
+        let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        let messages = try XCTUnwrap(history["messages"] as? [[String: Any]])
+        let turnID = try XCTUnwrap(messages.first { $0["role"] as? String == "user" && $0["text"] as? String == prompt }?["turnID"] as? String)
+        let answerID = try XCTUnwrap(messages.first { $0["turnID"] as? String == turnID && $0["phase"] as? String == "final_answer" }?["id"] as? String)
+        let commentaryID = try XCTUnwrap(messages.first { $0["turnID"] as? String == turnID && $0["phase"] as? String == "commentary" }?["id"] as? String)
+        let commandID = try XCTUnwrap((history["timelineActivities"] as? [[String: Any]] ?? []).first {
+            ($0["id"] as? String)?.hasPrefix("item_command_fixture_") == true
+        }?["id"] as? String)
+
+        // The answer ends its turn: its own call sits on its time's line, and the turn's line under it
+        // (TURN_USAGE in the Codex fixture: 900 input, 250 of it cached, 150 output).
+        let answerLine = element("message-token-usage-\(answerID)")
+        XCTAssertTrue(answerLine.waitToExist(timeout: 15), "The answer shows its turn's tokens.")
+        XCTAssertTrue(answerLine.label.hasPrefix("This turn used 1,050 tokens: input 650 / 250, output 150."), answerLine.label)
+        XCTAssertFalse(answerLine.label.contains("own call"), "The turn's counter names only the turn: \(answerLine.label)")
+        let answerCallLine = assertCallLineBesideTime(of: answerID, equals: "1.5K tokens (input 100 / 1.4K, output 12)")
+        let answer = element("assistant-message-\(answerID)")
+        XCTAssertGreaterThanOrEqual(answerLine.frame.minY, answer.frame.maxY - 2, "The turn's line sits under its answer.")
+        XCTAssertLessThan(answerLine.frame.minY - answer.frame.maxY, 30, "The turn's line sits right under its answer.")
+        attachRegionScreenshot([answerCallLine, answer, answerLine], named: "The Codex answer's call tokens beside its time and the turn's beneath it")
+
+        // Worked for is itself collapsed: the commentary's line shows only once it is expanded.
+        let commentaryLine = element("conversation-item-token-usage-\(commentaryID)")
+        XCTAssertFalse(commentaryLine.exists, "Collapsed Worked for shows no progress tokens.")
+        let disclosure = element("codex-activity-disclosure")
+        XCTAssertTrue(disclosure.waitToExist(timeout: 10))
+        disclosure.click()
+        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for expands.")
+        XCTAssertTrue(commentaryLine.waitToExist(timeout: 5), "The expanded progress message shows its call's tokens.")
+        XCTAssertEqual(accessibleLabelOrValue(of: commentaryLine), "810 tokens (input 100 / 700, output 10)")
+        let progress = element("codex-progress-message-\(commentaryID)")
+        XCTAssertTrue(progress.exists, "The commentary is in Worked for's progress.")
+        XCTAssertGreaterThanOrEqual(commentaryLine.frame.minY, progress.frame.maxY - 2, "The line sits at the bottom of the progress message.")
+        XCTAssertLessThan(commentaryLine.frame.minY - progress.frame.maxY, 20, "The line sits right under the progress text.")
+        attachRegionScreenshot([progress, commentaryLine], named: "A Codex progress message with its call tokens")
+        let commandLine = element("conversation-item-token-usage-\(commandID)")
+        XCTAssertTrue(element("codex-activity-row-\(commandID)").waitToExist(timeout: 5), "Worked for lists the command.")
+        XCTAssertFalse(commandLine.exists, "A collapsed row shows no tokens.")
+        element("codex-activity-toggle-\(commandID)").click()
+        XCTAssertTrue(commandLine.waitToExist(timeout: 5), "The expanded command shows its call's tokens.")
+        XCTAssertEqual(accessibleLabelOrValue(of: commandLine), "1.2K tokens (input 200 / 1K, output 30)")
+        let row = element("codex-activity-row-\(commandID)")
+        XCTAssertLessThan(row.frame.maxY - commandLine.frame.maxY, 16, "The line sits at the bottom of the expanded row.")
+        XCTAssertLessThan(abs(element("codex-activity-duration-\(commandID)").frame.midY - commandLine.frame.midY), 4, "The line sits beside the row's duration.")
+        attachScreenshot(named: "A Codex turn's answer and expanded command show their call tokens")
+        attachRegionScreenshot([row, commandLine], named: "The expanded Codex command with its call tokens")
+    }
+    // case-contract: test_standalone_chat_reply_shows_turn_token_usage | A standalone chat shows what each turn cost under the turn's last reply. Providers report usage once per turn, so a history read marks only the last assistant reply of each turn with that turn's recorded usage (input, output, cache read and cache write exactly as the turn's Token Stats row), leaving the user's message and earlier commentary unmarked, and an empty chat has nothing marked. A second turn that replies twice (Claude Code's no-visible-output notice between its answer and a later reply) marks only its last reply, with its own row, while the first reply keeps the first turn's. A history page that ends inside a turn marks none of that turn's messages, because its last reply is on a later page, while an earlier turn whose reply is in the page stays marked, including a reply that ends the page when the next page starts another turn. In the chat, the marked reply shows a token line (1.6K tokens (input 1.1K / 300, output 200)) directly beneath it, whose tooltip names the turn's total and its parts and explains that the number after the slash is the cached input, while prompts and a turn's earlier replies show none, and clicking it opens the window's usual Token Stats modal for that turn alone, which Done closes. A turn's Token Stats read only the session the turn ran in, its page's own session rather than the page the chat is on now, and only the requests sent from the turn's first message until the next turn's: after a third turn (Saturn again) on a new page, the chat's own map reads the new page's session (3 requests) and its own summary still covers every turn (4,800 tokens), while with --turn the first turn's map reads its 2 requests and each Saturn turn's its 3, each holding the prompt that turn sent and listing, by what it says, the injected reminder that turn was sent and no other turn's, every listed item's preview is the start of the text Show reads for it, the second turn's summary lists only its row (1,600 tokens) with its 3 model calls, Raw Input numbers its requests from 1 to 3 and exports its first request with its prompt, a request past its last is not_found, and an unknown turn is not_found. In the window, after that third turn the second turn's counter opens Token Stats with its total (1,600), only its own turn row and 3 model calls, and the first turn's counter opens Token Stats with its 2 model calls, whose Raw Input single-request scope shows Request 2 of 2 and where Show reads that turn's injected reminder and not the other turn's, and its prompt row the Jupiter prompt and not the Saturn one (on the CLI, the first turn's summary has 2 model calls and its latest request's third and fourth items are that reminder and that Jupiter prompt). Usage is attributed to Playhouse's local turn on the shared recording path for both Claude and Codex, so one representative provider (Claude) covers the case.
     func test_standalone_chat_reply_shows_turn_token_usage() throws {
         var environment = try installClaudeFixture(named: "claude-fixture-chat-token-usage")
         let executable = try XCTUnwrap(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"])
@@ -2418,6 +2749,14 @@ extension PlayhouseUITests {
         func assertCounter(_ counter: XCUIElement, under replyID: String) {
             let reply = element("assistant-message-\(replyID)")
             XCTAssertTrue(reply.exists, "The marked reply is on screen.")
+            // The reply's own call line, when history gives it one, sits on its time's line above it.
+            let history = (try? runCLI(["conversation", "history", chatID]))?["result"] as? [String: Any]
+            let entry = (history?["messages"] as? [[String: Any]] ?? []).first { $0["id"] as? String == replyID }
+            if entry?["callTokenUsage"] != nil {
+                assertCallLineBesideTime(of: replyID)
+            } else {
+                XCTAssertFalse(element("conversation-item-token-usage-\(replyID)").exists, "A reply without call usage shows no call line.")
+            }
             XCTAssertGreaterThanOrEqual(counter.frame.minY, reply.frame.maxY - 2, "The counter sits under its reply.")
             XCTAssertLessThan(counter.frame.minY - reply.frame.maxY, 30, "The counter sits right under its reply.")
         }
@@ -2429,17 +2768,19 @@ extension PlayhouseUITests {
                 return (id, turnID, usage)
             }
         }
-        // Matches TURN_USAGE in scripts/fixtures/claude-code-fixture.py: 1,000 + 200 + 300 + 100.
-        let description = "This turn used 1,600 tokens: 1,000 input, 200 output, 300 cache read, 100 cache write"
+        // Matches TURN_USAGE in scripts/fixtures/claude-code-fixture.py: 1,000 + 200 + 300 + 100, the
+        // input before the slash with its cache write, the cached input after it.
+        let description = "This turn used 1,600 tokens: input 1,100 / 300, output 200. In input, the number before the slash "
+            + "was sent fresh (1,000 new, 100 written to the cache) and the number after the slash was read from the cache"
 
         send("Name the largest moon of Jupiter.")
         let first = try XCTUnwrap(try markedReplies().first, "History marks the turn's last reply.")
         XCTAssertEqual(first.usage, ["inputTokens": 1_000, "outputTokens": 200, "cacheReadTokens": 300, "cacheCreationTokens": 100])
         let firstCounter = element("message-token-usage-\(first.id)")
         XCTAssertTrue(firstCounter.waitToExist(timeout: 15), "The reply shows its turn's tokens beneath it.")
-        XCTAssertEqual(firstCounter.label, description, "The counter's label names the turn's total and its buckets.")
+        XCTAssertTrue(firstCounter.label.hasPrefix(description), "The counter's label names the turn's total, its parts and the slash: \(firstCounter.label)")
         // A macOS button folds its text into its own label, so the visible text is read off the screen.
-        XCTAssertTrue(waitUntil({ self.screenTextContains("1.6K tokens") }, timeout: 5), "The counter reads the turn's compact total.")
+        XCTAssertTrue(waitUntil({ self.screenTextContains("1.6K tokens (input 1.1K / 300, output 200)") }, timeout: 5), "The counter reads the turn's total and its parts.")
         XCTAssertEqual(counters.count, 1, "Only the turn's last reply shows tokens; the prompt shows none.")
         assertCounter(firstCounter, under: first.id)
 

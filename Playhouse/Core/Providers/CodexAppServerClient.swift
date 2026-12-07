@@ -168,6 +168,12 @@ package final class CodexAppServerClient: ConversationProviderClient {
         /// The main thread's per-call usage so far this turn, reported at
         /// completion when the terminal notification carries no usage itself.
         package var callUsage = ConversationTokenUsage()
+        /// The main thread's items since its last call usage update, in order: Codex reports a
+        /// call's usage once the call's messages and tool calls have started.
+        package var callItemIDs: [String] = []
+        /// Every main-thread item seen this turn, so one that completes after its call was
+        /// reported isn't counted again as the next call's.
+        package var seenCallItemIDs: Set<String> = []
 
         package init(onDelta: @escaping (String) -> Void, onFinal: @escaping (String) -> Void,
              onProgress: @escaping (ConversationMessage) -> Void, onMessageTimestamp: @escaping (String, Date) -> Void, onSteer: @escaping (String, [String]) -> Void,

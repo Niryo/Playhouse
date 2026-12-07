@@ -435,13 +435,16 @@ extension TaskConversationView {
                         AtomText(props: TextProps(text: "Progress", size: 10, weight: "semibold", color: "secondary"), common: AtomCommon(paddingTop: 4))
                         PHForEach(progressMessages) { message in
                             AtomStack(
-                                props: StackProps(fill: "panel", cornerRadius: 8),
+                                props: StackProps(axis: "v", spacing: 6, align: "leading", fill: "panel", cornerRadius: 8),
                                 common: AtomCommon(fillWidth: true, frameAlign: "leading", padding: 9)
                             ) {
                                 AtomMarkdown(
                                     props: MarkdownProps(text: Self.displayableAssistantText(message.text), size: 12, color: "text", selectable: true),
                                     common: AtomCommon(testID: "codex-progress-message-\(message.id)", fixedHeight: true)
                                 )
+                                if let usage = message.callTokenUsage {
+                                    CallTokenUsageLine(itemID: message.id, usage: usage)
+                                }
                             }
                         }
                     }

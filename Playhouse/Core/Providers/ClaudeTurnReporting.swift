@@ -1,35 +1,47 @@
 import Foundation
 
 extension ClaudeSessionRunner {
-    package func reportLiveCall(_ body: [String: Any], agentID: String?) {
+    /// Reports a model call's usage as its message streams. Claude Code writes one event per
+    /// content block of a call, each with the call's usage so far, so a repeat reports only what
+    /// changed, plus the main agent's text and tool calls that block produced (`itemIDs`) and any
+    /// text recorded under an earlier text's ID (`itemAliases`).
+    package func reportLiveCall(_ body: [String: Any], agentID: String?, itemIDs: [String] = [], itemAliases: [String: String] = [:]) {
         guard let id = body["id"] as? String, let payload = body["usage"] as? [String: Any] else { return }
         let usage = ConversationTokenUsage(providerPayload: payload)
         let sent = usage.inputTokens + usage.cacheReadTokens + usage.cacheCreationTokens
         guard sent + usage.outputTokens > 0 else { return }
         let previous = liveCallUsage[id]
-        guard previous?.sent != sent || previous?.output != usage.outputTokens else { return }
+        let usageChanged = previous?.sent != sent || previous?.output != usage.outputTokens
+        guard usageChanged || !itemIDs.isEmpty || !itemAliases.isEmpty else { return }
         liveCallUsage[id] = (sent, usage.outputTokens, usage)
-        tokenUsageHandler?(ConversationTurnUsageReport(
-            turnID: nil, usage: ConversationTokenUsage(), toolLabels: [],
-            liveCall: ConversationLiveCall(
-                agentID: agentID,
-                calls: previous == nil ? 1 : 0,
-                sentTokens: sent - (previous?.sent ?? 0),
-                outputTokens: usage.outputTokens - (previous?.output ?? 0),
-                uncachedInputTokens: usage.inputTokens - (previous?.usage.inputTokens ?? 0),
-                cacheReadTokens: usage.cacheReadTokens - (previous?.usage.cacheReadTokens ?? 0),
-                cacheWriteTokens: usage.cacheCreationTokens - (previous?.usage.cacheCreationTokens ?? 0),
-                contextTokens: sent
-            )
-        ))
+        var call = ConversationLiveCall(
+            agentID: agentID,
+            calls: previous == nil ? 1 : 0,
+            sentTokens: sent - (previous?.sent ?? 0),
+            outputTokens: usage.outputTokens - (previous?.output ?? 0),
+            uncachedInputTokens: usage.inputTokens - (previous?.usage.inputTokens ?? 0),
+            cacheReadTokens: usage.cacheReadTokens - (previous?.usage.cacheReadTokens ?? 0),
+            cacheWriteTokens: usage.cacheCreationTokens - (previous?.usage.cacheCreationTokens ?? 0),
+            contextTokens: sent
+        )
+        if agentID == nil {
+            call.callID = id
+            call.callUsage = usage
+            call.itemIDs = itemIDs
+            call.itemAliases = itemAliases
+        }
+        tokenUsageHandler?(ConversationTurnUsageReport(turnID: nil, usage: ConversationTokenUsage(), toolLabels: [], liveCall: call))
     }
 
     package func handleAssistant(_ message: [String: Any]) {
         guard let body = message["message"] as? [String: Any],
               let content = body["content"] as? [[String: Any]] else { return }
         let parentToolID = message["parent_tool_use_id"] as? String
-        reportLiveCall(body, agentID: parentToolID)
         let messageID = body["id"] as? String ?? UUID().uuidString
+        // The call's usage is reported after its blocks, with the items they produced.
+        var itemIDs: [String] = []
+        var itemAliases: [String: String] = [:]
+        defer { reportLiveCall(body, agentID: parentToolID, itemIDs: itemIDs, itemAliases: itemAliases) }
         if parentToolID == nil { noteParentResponseStarted() }
         for (index, block) in content.enumerated() {
             switch block["type"] as? String {
@@ -42,10 +54,13 @@ extension ClaudeSessionRunner {
                     // line; the answer must not be demoted to commentary.
                     pendingAssistantText = (pending.id, pending.text + "\n\n" + text, false)
                     pendingTextSpansOutcomeReport = false
+                    itemIDs.append(pending.id)
+                    itemAliases["\(messageID)-\(index)"] = pending.id
                     continue
                 }
                 closePendingAssistantText()
                 pendingAssistantText = ("\(messageID)-\(index)", text, false)
+                itemIDs.append("\(messageID)-\(index)")
             case "tool_use":
                 guard let toolID = block["id"] as? String, let name = block["name"] as? String else { continue }
                 if let parentToolID {
@@ -53,6 +68,7 @@ extension ClaudeSessionRunner {
                     continue
                 }
                 if name == "AskUserQuestion" || (name == "ExitPlanMode" && activeMode == .plan) { continue }
+                itemIDs.append(toolID)
                 let input = block["input"] as? [String: Any] ?? [:]
                 // Playhouse's own progress, outcome, and chat page reports are
                 // bookkeeping, not work, so they don't turn the answer written
@@ -366,6 +382,11 @@ extension ClaudeSessionRunner {
         if pending.recorded, let recordedFinalHandler {
             recordedFinalHandler(pending.text, pending.id)
         } else {
+            // The calls that wrote the answer named its text's ID; the answer is stored under its own.
+            tokenUsageHandler?(ConversationTurnUsageReport(
+                turnID: nil, usage: ConversationTokenUsage(), toolLabels: [],
+                liveCall: .aliases([pending.id: ConversationLiveCall.finalAnswerItemID])
+            ))
             finalMessageHandler?(pending.text)
         }
     }

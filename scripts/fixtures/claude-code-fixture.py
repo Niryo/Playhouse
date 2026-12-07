@@ -356,6 +356,15 @@ def call_usage(input_tokens, cache_read, cache_creation, output_tokens):
 
 
 STORY_MAIN_CALLS = [call_usage(100, 400, 50, 20), call_usage(120, 500, 30, 40)]
+# The call-tokens turn ("Show call tokens."): three main-agent calls, each producing items the
+# conversation shows, with distinct usage so a test can tell which item carries which call.
+# The first writes commentary then reads README.md with a shell call (which collapses), the
+# second runs Glob (which does not), the third answers.
+CALL_TOKENS_PROMPT = "Show call tokens."
+CALL_TOKENS_CALLS = [call_usage(12, 1000, 0, 30), call_usage(20, 1100, 50, 15), call_usage(5, 1200, 0, 8)]
+CALL_TOKENS_COMMENTARY = "Checking the files first."
+CALL_TOKENS_ANSWER = "The files are checked."
+
 STORY_SUBAGENT_CALLS = [call_usage(200, 80, 20, 10), call_usage(240, 90, 10, 15)]
 
 
@@ -693,13 +702,15 @@ def write_request_log(path, prefix, shape, steps, sidechain=False, params=None, 
 
 
 def write_chat_turn_requests(prefix, user_text, commands, answer):
-    """The chat token-usage fixture logs each chat turn's requests in its page's session, as
-    Claude Code does, timestamped now: the prompt Playhouse sent, then one request after each
-    command's result. Token Stats for one turn must read only these, not the page's other turns
-    or another page's session. The prompt follows a reminder naming the turn."""
+    """The chat token-usage fixture logs each chat turn's requests in its page's session, and the
+    task turn-token-usage fixture each story turn's in the task's, as Claude Code does, timestamped
+    now: the prompt Playhouse sent, then one request after each command's result. Token Stats for
+    one turn must read only these, not the session's other turns or another page's session. The
+    prompt follows a reminder naming the turn."""
     config = os.environ.get("CLAUDE_CONFIG_DIR")
     session_id = argument("--session-id") or argument("--resume")
-    if "chat-token-usage" not in Path(sys.argv[0]).name or not config or not session_id:
+    name = Path(sys.argv[0]).name
+    if not ("chat-token-usage" in name or "turn-token-usage" in name) or not config or not session_id:
         return
     project = Path(config) / "projects" / "-fixture-project"
     project.mkdir(parents=True, exist_ok=True)
