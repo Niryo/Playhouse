@@ -298,7 +298,7 @@ class BridgeTestCases26:
         self.assertEqual(self.assert_success(self.call_cli("task", "move", task["id"], "Done", extra_environment=gh_environment)[0])["status"], "Done")
         done, _ = self.call_cli(*link, "https://github.com/playhouse-test/fixture/pull/621", expected_status=1, extra_environment=gh_environment)
         self.assert_failure(done, "invalid_transition")
-    # case-contract: test_standalone_chat_reply_shows_turn_token_usage | A standalone chat shows what each turn cost under the turn's last reply. Providers report usage once per turn, so a history read marks only the last assistant reply of each turn with that turn's recorded usage (input, output, cache read and cache write exactly as the turn's Token Stats row), leaving the user's message and earlier commentary unmarked, and an empty chat has nothing marked. A second turn that replies twice (Claude Code's no-visible-output notice between its answer and a later reply) marks only its last reply, with its own row, while the first reply keeps the first turn's. A history page that ends inside a turn marks none of that turn's messages, because its last reply is on a later page, while an earlier turn whose reply is in the page stays marked, including a reply that ends the page when the next page starts another turn. In the chat, the marked reply shows a small token counter (1.6K tokens) directly beneath it, whose tooltip names the turn's total and its four buckets, while prompts and a turn's earlier replies show none, and clicking it opens the window's usual Token Stats modal for that turn alone, which Done closes. A turn's Token Stats read only the session the turn ran in, its page's own session rather than the page the chat is on now, and only the requests sent from the turn's first message until the next turn's: after a third turn (Saturn again) on a new page, the chat's own map reads the new page's session (3 requests) and its own summary still covers every turn (4,800 tokens), while with --turn the first turn's map reads its 2 requests and each Saturn turn's its 3, each holding the prompt that turn sent and listing, by what it says, the injected reminder that turn was sent and no other turn's, every listed item's preview is the start of the text Show reads for it, the second turn's summary lists only its row (1,600 tokens) with its 3 model calls, Raw Input numbers its requests from 1 to 3 and exports its first request with its prompt, a request past its last is not_found, and an unknown turn is not_found. In the window, after that third turn the second turn's counter opens Token Stats with its total (1,600), only its own turn row and 3 model calls, and the first turn's counter opens Token Stats with its 2 model calls, whose Raw Input single-request scope shows Request 2 of 2 and where Show reads that turn's injected reminder and not the other turn's, and its prompt row the Jupiter prompt and not the Saturn one (on the CLI, the first turn's summary has 2 model calls and its latest request's third and fourth items are that reminder and that Jupiter prompt). Usage is attributed to Playhouse's local turn on the shared recording path for both Claude and Codex, so one representative provider (Claude) covers the case.
+    # case-contract: test_standalone_chat_reply_shows_turn_token_usage | A standalone chat shows what each turn cost under the turn's last reply. Providers report usage once per turn, so a history read marks only the last assistant reply of each turn with that turn's recorded usage (input, output, cache read and cache write exactly as the turn's Token Stats row), leaving the user's message and earlier commentary unmarked, and an empty chat has nothing marked. A second turn that replies twice (Claude Code's no-visible-output notice between its answer and a later reply) marks only its last reply, with its own row, while the first reply keeps the first turn's. A history page that ends inside a turn marks none of that turn's messages, because its last reply is on a later page, while an earlier turn whose reply is in the page stays marked, including a reply that ends the page when the next page starts another turn. In the chat, the marked reply shows a token line (1.6K tokens (input 1.1K / 300, output 200)) directly beneath it, whose tooltip names the turn's total and its parts and explains that the number after the slash is the cached input, while prompts and a turn's earlier replies show none, and clicking it opens the window's usual Token Stats modal for that turn alone, which Done closes. A turn's Token Stats read only the session the turn ran in, its page's own session rather than the page the chat is on now, and only the requests sent from the turn's first message until the next turn's: after a third turn (Saturn again) on a new page, the chat's own map reads the new page's session (3 requests) and its own summary still covers every turn (4,800 tokens), while with --turn the first turn's map reads its 2 requests and each Saturn turn's its 3, each holding the prompt that turn sent and listing, by what it says, the injected reminder that turn was sent and no other turn's, every listed item's preview is the start of the text Show reads for it, the second turn's summary lists only its row (1,600 tokens) with its 3 model calls, Raw Input numbers its requests from 1 to 3 and exports its first request with its prompt, a request past its last is not_found, and an unknown turn is not_found. In the window, after that third turn the second turn's counter opens Token Stats with its total (1,600), only its own turn row and 3 model calls, and the first turn's counter opens Token Stats with its 2 model calls, whose Raw Input single-request scope shows Request 2 of 2 and where Show reads that turn's injected reminder and not the other turn's, and its prompt row the Jupiter prompt and not the Saturn one (on the CLI, the first turn's summary has 2 model calls and its latest request's third and fourth items are that reminder and that Jupiter prompt). Usage is attributed to Playhouse's local turn on the shared recording path for both Claude and Codex, so one representative provider (Claude) covers the case.
     def test_standalone_chat_reply_shows_turn_token_usage(self):
         self.assert_success(self.call_cli("settings", "set-default-provider", "claude")[0])
         self.assert_success(self.call_cli("settings", "clear-parent")[0])
@@ -445,6 +445,146 @@ class BridgeTestCases26:
         unknown, _ = self.call_cli("task", "token-waste", chat_id, "--turn", "no-such-turn", expected_status=3, extra_environment=environment)
         self.assert_failure(unknown, "not_found")
         self.assertIn("That turn is not in this conversation.", unknown["error"]["message"])
+    # case-contract: test_task_reply_shows_turn_token_usage | An ordinary task's conversation shows what each turn cost under the turn's last reply, as the standalone chat does. Before any turn the task's history marks no message; after two Claude fixture turns (Tell me a story.) the history marks only each turn's last assistant reply, with that turn's recorded usage exactly as its Token Stats row (1,000 input, 200 output, 300 cache read, 100 cache write), leaving the prompts and the turns' earlier replies unmarked. `task token-usage --turn` for each task turn lists only that turn's row (1,600 tokens) with the model calls only its own requests made in the task's one session (3 model calls, all main agent), and an unknown turn is not_found. In the open task, each turn sent from the composer shows a token line (1.6K tokens (input 1.1K / 300, output 200)) directly beneath its last reply, below the reply's own call line on the line with its time, whose tooltip names the turn's total and its parts and explains that the number after the slash is the cached input, while the prompts show none, and each turn keeps its own counter after the next turn; clicking the first turn's counter opens the window's Token Stats modal for that turn alone, with its total (1,600, not the task's 3,200), only its own turn row and its 3 model calls, which Done closes, leaving the task open, and the second turn's counter opens its own row. The history marking and the counter are Playhouse-owned and read the turn rows that the shared recording path writes for both Claude and Codex, so one representative provider (Claude) covers the case.
+    def test_task_reply_shows_turn_token_usage(self):
+        environment = self.install_claude_fixture("claude-fixture-task-turn-token-usage")
+        # The session files a turn's Token Stats read live under Claude Code's config directory.
+        environment = {**environment, "CLAUDE_CONFIG_DIR": str(self.data_directory / "claude-config")}
+        task_id = self.assert_success(self.call_cli(
+            "task", "create", "--title", "Task turn tokens", "--prompt", "Fixture task description.", "--root", self.primary, "--provider", "claude"
+        )[0])["id"]
+        # Matches TURN_USAGE in scripts/fixtures/claude-code-fixture.py.
+        turn_usage = {"inputTokens": 1000, "outputTokens": 200, "cacheReadTokens": 300, "cacheCreationTokens": 100}
+
+        def messages():
+            return self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=environment)[0])["messages"]
+
+        def marked(listed):
+            return [message for message in listed if message.get("turnTokenUsage")]
+
+        self.assertEqual(marked(messages()), [], "A task with no turn has no reply to mark.")
+        # "Tell me a story." reports its outcome, so each send is exactly one Claude turn.
+        prompt = "Tell me a story."
+        for _ in range(2):
+            self.assert_success(self.call_cli("conversation", "send", task_id, "--message", prompt, extra_environment=environment)[0])
+
+        listed = messages()
+        rows = {turn["id"]: turn["usage"] for turn in self.assert_success(self.call_cli("task", "token-usage", task_id)[0])["turns"]}
+        turn_ids = list(dict.fromkeys(message["turnID"] for message in listed if message["role"] == "user" and message["text"] == prompt))
+        self.assertEqual(len(turn_ids), 2, "Each send starts its own turn.")
+        for turn_id in turn_ids:
+            self.assertEqual(rows.get(turn_id), turn_usage, "Token Stats records the task turn under the turn its messages carry.")
+            turn = [message for message in listed if message.get("turnID") == turn_id]
+            replies = [message for message in turn if message["role"] == "assistant" and message.get("phase") != "subagent_report"]
+            self.assertTrue(replies, "The fixture turn should reply.")
+            self.assertEqual([message["id"] for message in marked(turn)], [replies[-1]["id"]],
+                             "Only the turn's last reply carries the turn's tokens; the prompt and earlier replies none.")
+            self.assertEqual(replies[-1]["turnTokenUsage"], rows[turn_id], "The reply shows exactly its turn's Token Stats row.")
+        self.assertEqual(len(marked(listed)), 2, "No other message is marked.")
+
+        # A reply's counter opens Token Stats for its turn alone: that row and the model calls its
+        # requests made. The fixture logs 3 requests per story turn (its prompt, then one after
+        # each of its two commands) in the task's one session, so each turn counts only its own.
+        for turn_id in turn_ids:
+            summary = self.assert_success(self.call_cli("task", "token-usage", task_id, "--turn", turn_id, extra_environment=environment)[0])
+            self.assertEqual([turn["id"] for turn in summary["turns"]], [turn_id], "A turn's Token Stats list only that turn.")
+            self.assertEqual(summary["totalTokens"], 1600, "A turn's Token Stats total only that turn.")
+            self.assertTrue(summary["callUsage"]["available"], "The turn's model calls are read from the task's session.")
+            self.assertEqual(summary["callUsage"]["totalCalls"], 3, f"The turn counts only its own requests: {summary['callUsage']}")
+            self.assertEqual(summary["callUsage"]["mainAgent"]["calls"], 3, summary["callUsage"])
+        missing, _ = self.call_cli("task", "token-usage", task_id, "--turn", "no-such-turn", expected_status=3, extra_environment=environment)
+        self.assert_failure(missing, "not_found")
+        self.assertEqual(missing["error"]["message"], "That turn is not in this conversation.")
+    # case-contract: test_claude_items_show_call_token_usage | Each message and tool call a Claude model call produced shows what that call cost: its new input, cached input, cache writes and output. After a Claude task turn (Show call tokens.) that writes commentary and reads README.md with a shell command in one call, runs Glob in a second and answers in a third, the history marks each call once, on the last item it produced that the conversation shows: the shell call carries the first call's usage (12 input, 1,000 cached, 0 cache write, 30 output), the Glob call the second's (20, 1,100, 50, 15) and the final answer, stored under its own final ID, the third's (5, 1,200, 0, 8), each as one call, while the commentary and the prompt carry none, a second read returns the same marks, and a second such turn marks its own items the same way. An earlier story turn (Tell me a story.), whose answer joins the text of its two calls, marks only that answer, with both calls summed (2 calls: 220 input, 900 cached, 80 cache write, 60 output). A paged read (--limit) that splits these turns gives every item it holds the same marks as the full read. A standalone chat turn with the same prompt marks its shell call, Glob call and answer the same way, through the same history read. Each line reads its calls' total, then the input sent fresh (cache writes included), a slash and the cached input, then the output, so its parts add up to the total. In the open task an answer shows its own calls' line on the line with its time, above the answer: the story answer's 1.3K tokens in 2 calls (input 300 / 900, output 60) and the call-tokens answer's 1.2K tokens (input 5 / 1.2K, output 8), and an answer that ends its turn also shows the whole turn's token counter directly beneath it; in the turn's Worked for the commentary shows no line, and the shell call's and the Glob call's rows, which are collapsed, show none until expanded, when each shows its call's line at its bottom, beside its duration (1K tokens (input 12 / 1K, output 30); 1.2K tokens (input 70 / 1.1K, output 15)), hidden again once collapsed, and hovering the Glob call's line shows a tooltip with its exact counts that explains the number after the slash is the cached input. After the second turn the first turn's calls, loaded on an earlier page as the reader scrolls up, render inline with the same marks: the Glob call, which does not collapse, shows its line at its bottom, while the shell call, which collapses, shows none until expanded. The standalone chat shows its answer's call line beside its time, wrapped in its narrow column rather than cut off, and its turn's counter beneath the answer the same way. Claude reports each call's usage on the events of its content blocks with the call's message ID, a Claude-specific path, so Codex has its own case.
+    def test_claude_items_show_call_token_usage(self):
+        self.assert_success(self.call_cli("settings", "set-default-provider", "claude")[0])
+        self.assert_success(self.call_cli("settings", "clear-parent")[0])
+        environment = self.install_claude_fixture("claude-fixture-call-tokens")
+        task_id = self.assert_success(self.call_cli(
+            "task", "create", "--title", "Call tokens", "--prompt", "Fixture task description.", "--root", self.primary, "--provider", "claude"
+        )[0])["id"]
+        prompt = "Show call tokens."
+        for message in ["Tell me a story.", prompt, prompt]:
+            self.assert_success(self.call_cli("conversation", "send", task_id, "--message", message, extra_environment=environment)[0])
+
+        def usage(input_tokens, cached, written, output, calls=1):
+            return {"usage": {"inputTokens": input_tokens, "outputTokens": output, "cacheReadTokens": cached, "cacheCreationTokens": written}, "calls": calls}
+
+        def read_history(conversation_id):
+            return self.assert_success(self.call_cli("conversation", "history", conversation_id, extra_environment=environment)[0])
+
+        def turn_marks(history, turn_id):
+            items = [*history["messages"], *history.get("timelineActivities", [])]
+            return {item["id"]: item["callTokenUsage"] for item in items if item.get("turnID") == turn_id and item.get("callTokenUsage")}
+
+        def assert_call_tokens_turn(history, turn_id):
+            read = next(activity["id"] for activity in history["timelineActivities"]
+                        if activity.get("turnID") == turn_id and activity["id"].startswith("toolu_call_tokens_read_"))
+            glob = next(activity["id"] for activity in history["timelineActivities"]
+                        if activity.get("turnID") == turn_id and activity["id"].startswith("toolu_call_tokens_glob_"))
+            answer = next(message for message in history["messages"] if message.get("turnID") == turn_id and message.get("phase") == "final_answer")
+            self.assertEqual(answer["text"], "The files are checked.")
+            self.assertEqual(answer["id"], f"{turn_id}-final-1", "The answer is stored under its own final ID.")
+            self.assertEqual(turn_marks(history, turn_id), {
+                read: usage(12, 1000, 0, 30),
+                glob: usage(20, 1100, 50, 15),
+                answer["id"]: usage(5, 1200, 0, 8),
+            }, "Each call marks the last item it produced that the conversation shows, and nothing else.")
+            commentary = [message["text"] for message in history["messages"] if message.get("turnID") == turn_id and message.get("phase") == "commentary"]
+            self.assertEqual(commentary, ["Checking the files first."], "The commentary is shown, unmarked.")
+            self.assertTrue(answer.get("turnTokenUsage"), "The answer still carries its turn's counter.")
+            return read
+
+        history = read_history(task_id)
+        turn_ids = list(dict.fromkeys(message["turnID"] for message in history["messages"] if message["role"] == "user" and message["text"] == prompt))
+        self.assertEqual(len(turn_ids), 2, "Each send starts its own turn.")
+        reads = [assert_call_tokens_turn(history, turn_id) for turn_id in turn_ids]
+        self.assertNotEqual(reads[0], reads[1], "Each turn marks its own items.")
+        self.assertFalse([message for message in history["messages"] if message["role"] == "user" and message.get("callTokenUsage")], "No prompt is marked.")
+        self.assertEqual(read_history(task_id)["messages"], history["messages"], "A second read returns the same marks from the stored rows.")
+        # A page that splits a turn marks each item it holds as the full read does.
+        full = {item["id"]: item.get("callTokenUsage") for item in [*history["messages"], *history.get("timelineActivities", [])]}
+        for limit in range(1, 7):
+            page = self.assert_success(self.call_cli("conversation", "history", task_id, "--limit", str(limit), extra_environment=environment)[0])
+            for item in [*page["messages"], *page.get("timelineActivities", [])]:
+                self.assertEqual(item.get("callTokenUsage"), full.get(item["id"]), f"A {limit}-message page marks {item['id']} as the full read does.")
+
+        story_turn = next(message["turnID"] for message in history["messages"] if message["role"] == "user" and message["text"] == "Tell me a story.")
+        story_answer = [message for message in history["messages"] if message.get("turnID") == story_turn and message["role"] == "assistant"][-1]
+        self.assertEqual(turn_marks(history, story_turn), {story_answer["id"]: usage(220, 900, 80, 60, calls=2)},
+                         "The story's answer joins the text of both its calls, so it carries both.")
+
+        chat_id = self.assert_success(self.call_cli("chat", "open", extra_environment=environment)[0])["id"]
+        self.assert_success(self.call_cli("conversation", "send", chat_id, "--message", prompt, extra_environment=environment)[0])
+        chat_history = read_history(chat_id)
+        chat_turn = next(message["turnID"] for message in chat_history["messages"] if message["role"] == "user" and message["text"] == prompt)
+        assert_call_tokens_turn(chat_history, chat_turn)
+    # case-contract: test_codex_items_show_call_token_usage | Each message and tool call a Codex model call produced shows what that call cost. After a Codex task turn whose app-server streams commentary and reports a first call's usage, streams a command and reports a second call's, then streams the answer and reports a third call's, the history marks the commentary with the first call (100 input, 700 cached, 0 cache write, 10 output; Codex's input count includes its cached part), the command with the second (200, 1,000, 0, 30) and the final answer, stored under its own final ID, with the third (100, 1,400, 0, 12), each as one call, while the prompt carries none, and a second such turn marks its own items the same way. In the open task the answer, which ends its turn, shows its own call's line on the line with its time, above the answer (1.5K tokens (input 100 / 1.4K, output 12)), and the turn's token counter directly beneath it (1,050 tokens: input 650 / 250, output 150); in the turn's Worked for, which is collapsed, the commentary's progress panel shows 810 tokens (input 100 / 700, output 10) at its bottom once Worked for is expanded, and the command row shows no line until expanded, when it shows 1.2K tokens (input 200 / 1K, output 30) at its bottom, beside its duration. Codex reports a call's usage once its items have started, without naming the call, so its items are attributed by order, a Codex-specific path.
+    def test_codex_items_show_call_token_usage(self):
+        environment = self.install_codex_fixture("codex-fixture-call-tokens-unique-turns-success")
+        task_id = self.assert_success(self.call_cli(
+            "task", "create", "--title", "Codex call tokens", "--prompt", "Fixture task description.", "--root", self.primary, "--provider", "codex"
+        )[0])["id"]
+        prompt = "Check the workspace."
+        for _ in range(2):
+            self.assert_success(self.call_cli("conversation", "send", task_id, "--message", prompt, extra_environment=environment)[0])
+        history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=environment)[0])
+        turn_ids = list(dict.fromkeys(message["turnID"] for message in history["messages"] if message["role"] == "user" and message["text"] == prompt))
+        self.assertEqual(len(turn_ids), 2, "Each send starts its own turn.")
+        for turn_id in turn_ids:
+            items = [item for item in [*history["messages"], *history.get("timelineActivities", [])] if item.get("turnID") == turn_id]
+            marked = {item["id"]: item["callTokenUsage"] for item in items if item.get("callTokenUsage")}
+            command = next(item["id"] for item in items if item["id"].startswith("item_command_fixture_"))
+            answer = next(item for item in items if item.get("phase") == "final_answer")
+            self.assertEqual(answer["id"], f"{turn_id}-final-1", "The answer is stored under its own final ID.")
+            commentary = [item for item in items if item.get("phase") == "commentary"]
+            self.assertEqual([item["text"] for item in commentary], ["Checking the workspace first."])
+            self.assertEqual(marked, {
+                commentary[0]["id"]: {"usage": {"inputTokens": 100, "outputTokens": 10, "cacheReadTokens": 700, "cacheCreationTokens": 0}, "calls": 1},
+                command: {"usage": {"inputTokens": 200, "outputTokens": 30, "cacheReadTokens": 1000, "cacheCreationTokens": 0}, "calls": 1},
+                answer["id"]: {"usage": {"inputTokens": 100, "outputTokens": 12, "cacheReadTokens": 1400, "cacheCreationTokens": 0}, "calls": 1},
+            }, "Each Codex call marks the last item it produced, and nothing else.")
+        self.assertFalse([message for message in history["messages"] if message["role"] == "user" and message.get("callTokenUsage")], "No prompt is marked.")
     # case-contract: test_transcript_rows_stay_with_older_messages | A provider divider and a goal achievement stay right after the message they were recorded after. A long Claude history whose switch from Codex sits on its older page, with a switch to Claude and back that sent nothing stored on the same message, has one Codex-to-Claude divider after the last Codex message in complete and paged CLI/XPC history, the empty switch pair dropped, and the newest page leaves that message out; another turn leaves the divider where it was. Opened on its newest page, the visible transcript draws neither that divider nor a goal achievement recorded after the last Codex message, at the bottom or anywhere after a newer message, and they stay hidden after a new message is sent from the composer; a goal achievement recorded after the latest turn's folded commentary follows that turn's question, above its answer, not the newest message. Scrolling up loads the older page and shows the one divider, then that goal achievement, right after the last Codex message and before the next question, with no Switched to Codex divider. The placement is Playhouse-owned and the same for both providers, so one switch from Codex to Claude covers the case.
     def test_transcript_rows_stay_with_older_messages(self):
         claude = self.install_provider_fixture("claude", "claude-fixture-row-anchors")

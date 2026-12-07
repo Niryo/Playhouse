@@ -87,6 +87,10 @@ extension CodexAppServerClient {
                 }
             }
             guard let context, var item = params["item"] as? [String: Any] else { return }
+            if let id = (item["type"] as? String == "subAgentActivity" ? item["agentThreadId"] as? String : nil) ?? item["id"] as? String,
+               item["type"] as? String != "userMessage", context.seenCallItemIDs.insert(id).inserted {
+                context.callItemIDs.append(id)
+            }
             if let id = item["id"] as? String,
                let type = item["type"] as? String,
                ["userMessage", "agentMessage", "plan"].contains(type) {
@@ -122,6 +126,13 @@ extension CodexAppServerClient {
                         turnID: params["turnId"] as? String
                     ))
                 } else {
+                    // The answer is stored under its own ID, which the call that wrote it must find.
+                    if let id = item["id"] as? String {
+                        context.onTokenUsage(ConversationTurnUsageReport(
+                            turnID: nil, usage: ConversationTokenUsage(), toolLabels: [],
+                            liveCall: .aliases([id: ConversationLiveCall.finalAnswerItemID])
+                        ))
+                    }
                     context.onFinal(text)
                 }
             }

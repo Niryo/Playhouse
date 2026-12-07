@@ -383,6 +383,7 @@ extension TaskConversationView {
                 hasher.combine(tool.id)
                 hasher.combine(tool.status)
                 hasher.combine(tool.output?.utf16.count ?? 0)
+                hasher.combine(tool.callTokenUsage?.summary)
             }
             hasher.combine(context.boundariesByAnchorID[message.id]?.count ?? 0)
             hasher.combine(context.goalEntriesByAnchorID[message.id]?.count ?? 0)
@@ -393,6 +394,7 @@ extension TaskConversationView {
             hasher.combine(isResponding && message.role == .assistant && message.text.isEmpty)
             hasher.combine(compactionCount)
             hasher.combine(turnTokenUsageShown(for: message)?.totalTokens)
+            hasher.combine(message.callTokenUsage?.summary)
             return hasher.finalize()
         }
     }
@@ -468,6 +470,11 @@ extension TaskConversationView {
         }
         transcriptEntry(message)
             .id(message.id)
+        // A reply's own call shows beside its time (see `assistantBubble`); entries drawn without
+        // that line show it under them. A turn's last reply adds the whole turn's line below.
+        if let usage = message.callTokenUsage, !drawsCallTokenUsageBesideTime(message) {
+            CallTokenUsageLine(itemID: message.id, usage: usage)
+        }
         if let usage = turnTokenUsageShown(for: message) {
             turnTokenUsageRow(message, usage: usage)
         }
@@ -493,24 +500,28 @@ extension TaskConversationView {
                 .id("parallel-chat-placeholder-\(placeholder.id.uuidString)")
         }
     }
-    /// The standalone chat shows each turn's tokens under the turn's last reply, where the
-    /// window can open Token Stats from it.
+    /// A task's conversation and the standalone chat show each turn's tokens under the turn's
+    /// last reply, wherever the window can open Token Stats from it.
     package func turnTokenUsageShown(for message: ConversationMessage) -> ConversationTokenUsage? {
-        guard task.isStandaloneChat, showTokenStats != nil else { return nil }
+        guard showTokenStats != nil else { return nil }
         return message.turnTokenUsage
     }
 
-    /// A reply's small token counter, the task item's counter button, opening Token Stats for that turn alone.
+    /// Whether `transcriptEntry` draws the message as a reply with a time line, which carries its call's tokens.
+    package func drawsCallTokenUsageBesideTime(_ message: ConversationMessage) -> Bool {
+        guard message.role == .assistant, message.asyncQuestions == nil else { return false }
+        return !(message.phase == "subagent_report" && message.id.hasPrefix(ConversationTranscriptStore.backgroundAgentReportMessagePrefix))
+    }
+
+    /// A turn's last reply's token line for its whole turn, in the same form as an item's call line, on
+    /// the task item's counter button, opening Token Stats for that turn alone. Its tooltip explains the slash.
     package func turnTokenUsageRow(_ message: ConversationMessage, usage: ConversationTokenUsage) -> some PHView {
-        let number = IntegerFormatStyle<Int>().grouping(.automatic)
-        let description = "This turn used \(usage.totalTokens.formatted(number)) tokens: "
-            + "\(usage.inputTokens.formatted(number)) input, \(usage.outputTokens.formatted(number)) output, "
-            + "\(usage.cacheReadTokens.formatted(number)) cache read, \(usage.cacheCreationTokens.formatted(number)) cache write"
+        var description = usage.lineDescription(subject: "This turn")
+        // The counter's tooltip adds its own sentence after this one.
+        if description.hasSuffix(".") { description.removeLast() }
         return AtomStack(props: StackProps(axis: "h"), common: AtomCommon(fillWidth: true)) {
             TokenCounterButton(
-                tokens: TaskItemModel.Tokens(
-                    compact: "\(TokenUsageHeatmap.compact(usage.totalTokens)) tokens", color: "secondary", description: description
-                ),
+                tokens: TaskItemModel.Tokens(compact: usage.line(), color: "secondary", description: description),
                 testID: "message-token-usage-\(message.id)",
                 action: { showTokenStats?(TokenStatsTarget(id: task.id, title: task.title, turnID: message.turnID)) }
             )
@@ -677,7 +688,13 @@ extension TaskConversationView {
                         .accessibilityIdentifier("codex-activity-detail-\(activity.id)")
                         .accessibilityLabel(displayDetail)
                 }
-                activityDurationText(activity)
+                // A collapsed row shows its call's tokens only once expanded, beside its duration.
+                AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                    activityDurationText(activity)
+                    if let usage = activity.callTokenUsage {
+                        CallTokenUsageLine(itemID: activity.id, usage: usage, fillsWidth: false)
+                    }
+                }
             }
         }
         .accessibilityElement(children: .contain)

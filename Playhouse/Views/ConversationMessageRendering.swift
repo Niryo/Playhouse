@@ -213,6 +213,10 @@ extension TaskConversationView {
                         props: TextProps(text: assistantLabel(for: message), size: 11, weight: "semibold", color: "secondary"),
                         common: AtomCommon(testID: "assistant-provider-\(message.id)")
                     )
+                    // The reply's own call sits on its time's line; a turn's total goes under its last reply.
+                    if let usage = message.callTokenUsage {
+                        CallTokenUsageLine(itemID: message.id, usage: usage, fillsWidth: false)
+                    }
                     if !displayText.isEmpty {
                         CopyMessageButton(markdown: displayText, messageID: message.id, isRevealed: isHovering)
                     }

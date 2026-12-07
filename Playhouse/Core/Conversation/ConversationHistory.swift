@@ -60,6 +60,16 @@ extension ConversationManager {
         history.messages = Self.attachingTurnTokenUsage(
             history.messages, rows: (try? transcripts.readState(taskID))?.tokenUsage ?? [], turnIDAfterPage: turnIDAfterPage
         )
+        // Only the page's turns are read; each call's item is chosen from its whole turn, so a
+        // turn split across pages marks each item the same on either page.
+        let callUsage = (try? transcripts.callUsage(taskID, turnIDs: Set(history.messages.compactMap(\.turnID)))) ?? [:]
+        if !callUsage.isEmpty {
+            let shown = (try? transcripts.shownItemIDs(taskID, turnIDs: Set(callUsage.keys))) ?? [:]
+            (history.messages, history.activities, history.timelineActivities) = Self.attachingCallTokenUsage(
+                messages: history.messages, activities: history.activities, timelineActivities: history.timelineActivities,
+                callUsage: callUsage, shownItemIDs: shown
+            )
+        }
         // Durations Playhouse measured are also saved with the task when the turn settles; they
         // fill in activities recorded before an update kept its duration (older transcripts).
         let savedDurations = tasks.conversationActivityDurations(taskID: taskID)
@@ -588,6 +598,63 @@ extension ConversationManager {
             }
             return message
         }
+    }
+
+    /// Marks each message and tool call with the model calls that produced it. A call that
+    /// produced several items is marked once, on the last of them the conversation shows; a call
+    /// whose items are all hidden (a Playhouse report command, say) joins the item the turn's
+    /// previous call marked, or the next one when it came first, so no call's tokens go unshown.
+    /// `shownItemIDs` holds each turn's shown items, from the store rather than the page.
+    package static func attachingCallTokenUsage(
+        messages: [ConversationMessage], activities: [ConversationActivity], timelineActivities: [ConversationActivity],
+        callUsage: [String: ConversationTranscript.TurnCallUsage], shownItemIDs: [String: Set<String>]
+    ) -> (messages: [ConversationMessage], activities: [ConversationActivity], timelineActivities: [ConversationActivity]) {
+        var usageByItem: [String: ConversationItemTokenUsage] = [:]
+        func adding(_ usage: ConversationItemTokenUsage, to existing: ConversationItemTokenUsage?) -> ConversationItemTokenUsage {
+            existing.map { ConversationItemTokenUsage(usage: $0.usage + usage.usage, calls: $0.calls + usage.calls) } ?? usage
+        }
+        for (turnID, turn) in callUsage {
+            let shown = shownItemIDs[turnID] ?? []
+            func resolved(_ item: String) -> String {
+                var current = item
+                var seen: Set<String> = [item]
+                while let next = turn.itemAliases[current], seen.insert(next).inserted { current = next }
+                return current
+            }
+            var previousTarget: String?
+            var unplaced: ConversationItemTokenUsage?
+            for call in turn.calls {
+                let own = ConversationItemTokenUsage(usage: call.usage)
+                guard let target = call.itemIDs.map(resolved).last(where: shown.contains) ?? previousTarget else {
+                    unplaced = adding(own, to: unplaced)
+                    continue
+                }
+                var usage = adding(own, to: usageByItem[target])
+                if let earlier = unplaced {
+                    usage = adding(earlier, to: usage)
+                    unplaced = nil
+                }
+                usageByItem[target] = usage
+                previousTarget = target
+            }
+        }
+        guard !usageByItem.isEmpty else { return (messages, activities, timelineActivities) }
+        func marked(_ activity: ConversationActivity) -> ConversationActivity {
+            guard let usage = usageByItem[activity.id] else { return activity }
+            var activity = activity
+            activity.callTokenUsage = usage
+            return activity
+        }
+        return (
+            messages.map { message in
+                guard message.role == .assistant, let usage = usageByItem[message.id] else { return message }
+                var message = message
+                message.callTokenUsage = usage
+                return message
+            },
+            activities.map(marked),
+            timelineActivities.map(marked)
+        )
     }
 
     /// Reads a subagent's work without resuming or changing its turn.
