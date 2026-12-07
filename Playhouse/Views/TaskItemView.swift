@@ -201,7 +201,7 @@ package struct TaskItemActions {
 /// plugin building the same item from the same atoms looks identical.
 /// Rows, top to bottom: the tags (the epic's, then the task's labels), the title, the live progress report, the schedule,
 /// the status message, the time with the token counter (and, on a Backlog card
-/// that hasn't started, its Send arrow on the right), then the row of
+/// that hasn't started, its Send arrow on the right while the pointer is over the card), then the row of
 /// task card plugins (`PluginPlacement.taskItem`) on the right, among them
 /// the built-in pull request controls and mode pill.
 package struct TaskItemView: PHView {
@@ -211,10 +211,12 @@ package struct TaskItemView: PHView {
     package var pluginRow: PHAnyView?
 
     private var id: String { model.id }
+    /// The pointer is over the card; a Backlog card's Send arrow shows only then.
+    @PHState private var hovering = false
 
     package var body: some PHView {
         AtomCard(props: cardProps, common: AtomCommon(testID: "task-card-\(id)", label: model.title, hint: "Open task", fillWidth: true, padding: 14), onPress: actions.open, onMenu: actions.menu) {
-            AtomStack(props: StackProps(axis: "v", spacing: 10, align: "leading")) {
+            AtomStack(props: StackProps(axis: "v", spacing: 10, align: "leading"), onHover: { hovering = $0 }) {
                 // Every row but the token counter and the plugin row
                 // lets clicks through to the card.
                 if model.epic != nil || !model.labels.isEmpty {
@@ -306,7 +308,7 @@ package struct TaskItemView: PHView {
             if let tokens = model.tokens {
                 TokenCounterButton(tokens: tokens, testID: "task-token-usage-counter-\(id)", action: actions.showTokenStats)
             }
-            if model.canStart {
+            if model.canStart && hovering {
                 AtomSpacer(props: SpacerProps(minLength: 8))
                 AtomButton(
                     props: ButtonProps(emphasis: 6, overhang: true),
