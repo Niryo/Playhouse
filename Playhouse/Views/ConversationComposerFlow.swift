@@ -1019,8 +1019,9 @@ extension TaskConversationView {
                 let finalAnswer = history.messages.last { (message: ConversationMessage) -> Bool in
                     message.role == .assistant && message.phase == "final_answer"
                 }
-                let completedTurnID: String? = finalAnswer?.turnID ?? history.messages.last?.turnID
-                if let completedTurnID {
+                // Only an answered turn folds, as when the history loads: a turn that recorded only
+                // commentary would otherwise hide every reply it gave until the task is reopened.
+                if let completedTurnID = finalAnswer?.turnID {
                     collapsedProgressTurnIDs.insert(completedTurnID)
                 }
                 Task { await refreshWorkspaceChanges() }

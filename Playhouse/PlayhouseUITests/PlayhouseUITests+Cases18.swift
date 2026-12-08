@@ -321,10 +321,11 @@ extension PlayhouseUITests {
         XCTAssertNil(full["earlierMessageCount"], "Default history is complete, not a page.")
         let allMessages = try XCTUnwrap(full["messages"] as? [[String: Any]])
         // The status nudges Playhouse sent are messages too, so the window counts include them.
+        // The long-history turns report their outcome; only "Say hello." gets a nudge.
         let messages = ordinaryMessages(allMessages)
         XCTAssertEqual(messages.count, 95)
         let total = allMessages.count
-        XCTAssertEqual(total, 99)
+        XCTAssertEqual(total, 96)
         let latestStart = try XCTUnwrap(allMessages.lastIndex { ($0["role"] as? String) == "user" && !(($0["text"] as? String) ?? "").contains("Playhouse internal outcome nudge:") })
         let latestWindow = total - latestStart
         XCTAssertEqual(messages.first?["text"] as? String, "Long history turn 1.")
@@ -358,8 +359,8 @@ extension PlayhouseUITests {
             return pages
         }
         let pages = try readPages(matching: full)
-        XCTAssertEqual(pages.map { ($0["messages"] as? [Any])?.count ?? -1 }, [19, 40, 40])
-        XCTAssertEqual(pages.map { $0["earlierMessageCount"] as? Int ?? -1 }, [0, 19, 59])
+        XCTAssertEqual(pages.map { ($0["messages"] as? [Any])?.count ?? -1 }, [16, 40, 40])
+        XCTAssertEqual(pages.map { $0["earlierMessageCount"] as? Int ?? -1 }, [0, 16, 56])
         for limit in ["0", "-3", "many"] {
             assertCLIError(try runCLI(["conversation", "history", taskID, "--limit", limit], expectedStatus: 2), code: "invalid_argument")
         }

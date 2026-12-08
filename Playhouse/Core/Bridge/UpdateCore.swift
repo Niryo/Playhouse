@@ -218,9 +218,13 @@ package enum ReleaseManifestVerifier {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = Hashing.SHA256Hasher()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        // Each chunk is autoreleased; without a pool per read, the whole archive stays in
+        // memory until the detached task's thread drains its pool.
+        while try POSIX.withAutoreleasePool({
+            guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return false }
             hasher.update(data: chunk)
-        }
+            return true
+        }) {}
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

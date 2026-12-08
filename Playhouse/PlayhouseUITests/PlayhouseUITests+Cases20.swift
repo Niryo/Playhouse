@@ -103,7 +103,8 @@ extension PlayhouseUITests {
             return (stalled, sockets)
         }
         func codexManifestPaths() -> [String] { agentManifests().filter { $0.kind == "codex" }.map(\.path.path).sorted() }
-        let environment = ["PLAYHOUSE_E2E_CODEX_SERVER_CONNECT_SECONDS": "5"]
+        // No periodic usage refresh: a refresh is one more read that would start servers of its own.
+        let environment = ["PLAYHOUSE_E2E_CODEX_SERVER_CONNECT_SECONDS": "5", "PLAYHOUSE_E2E_USAGE_REFRESH_SECONDS": "3600"]
 
         let (stalled, sockets) = try useStallingFixture("codex-fixture-single-server-stall-listen-success")
         let created = try XCTUnwrap(try runCLI([
@@ -159,14 +160,27 @@ extension PlayhouseUITests {
         ])["result"] as? [String: Any])
         launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
         openTask(named: "Codex server that never listens")
+        // Opening the window reads Codex too (usage, models), and each read that finds no server
+        // makes its own attempt: a server and one replacement. A send during that attempt waits
+        // for it, one after it makes its own, so let those reads fail first and count only the
+        // send's servers. An odd count means the hung server is stopped but its replacement has
+        // not recorded itself yet.
+        var launchServers: [Int] = []
+        var unchangedSince = Date()
+        XCTAssertTrue(waitUntil({
+            let servers = allSockets()
+            if servers != launchServers { launchServers = servers; unchangedSince = Date() }
+            return servers.count % 2 == 0 && servers.allSatisfy { kill(pid_t($0), 0) != 0 } && Date().timeIntervalSince(unchangedSince) >= 2
+        }, timeout: 30), "The window's own Codex reads finish before the send: \(allSockets())")
+        XCTAssertTrue([0, 2].contains(launchServers.count), "The window's reads share one attempt: \(launchServers)")
         sendFromComposer("Never reaches a server.")
         let error = element("codex-chat-error")
         XCTAssertTrue(error.waitToExist(timeout: 40), "The window shows that the send failed.")
         let errorText = error.label + (error.value as? String ?? "")
         XCTAssertTrue(errorText.contains("never started listening"), errorText)
-        let failedServers = allSockets()
+        let failedServers = allSockets().filter { !launchServers.contains($0) }
         XCTAssertEqual(failedServers.count, 2, "Playhouse starts one replacement and no more: \(failedServers)")
-        XCTAssertEqual(allStalled(), failedServers, "Neither server ever listened.")
+        XCTAssertEqual(allStalled(), allSockets(), "No server ever listened.")
         for pid in failedServers {
             XCTAssertTrue(waitUntil({ kill(pid_t(pid), 0) != 0 }, timeout: 10), "Every server that never listened is stopped.")
         }
