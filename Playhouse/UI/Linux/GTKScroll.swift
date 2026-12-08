@@ -91,9 +91,11 @@ final class PHScrollEndWatch {
     private var adjustment: UnsafeMutablePointer<GtkAdjustment>?
     private var wasAtEnd = false
     private var generation = 0
+    private var scrolledWindow: UnsafeMutablePointer<GtkWidget>?
 
     func attach(to scrolledWindow: OpaquePointer?) {
         guard onEndReached != nil, adjustment == nil, let scrolledWindow else { return }
+        self.scrolledWindow = UnsafeMutablePointer(scrolledWindow)
         let adjustment = gtk_scrolled_window_get_vadjustment(scrolledWindow)
         self.adjustment = adjustment
         // Retained for the adjustment's lifetime: its signals can outlive this view's state.
@@ -118,6 +120,9 @@ final class PHScrollEndWatch {
     /// As macOS's `AtomScroll.checkEnd`, the end counts as reached only while it is still in
     /// view 0.15 s later: GTK can lay the content out once before the rows its model already
     /// holds are built (the board's archive then read as fitting and asked for a second page).
+    /// Building those rows can hold the main loop past the 0.15 s, and the timer's continuation
+    /// then runs ahead of the layout that adds them, so the end is read again only once two
+    /// frames have started: the second begins after the first one's layout has finished.
     private func check() {
         guard let atEnd = isAtEnd, atEnd != wasAtEnd else { return }
         wasAtEnd = atEnd
@@ -127,8 +132,32 @@ final class PHScrollEndWatch {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(150))
             guard self.generation == generation, self.isAtEnd == true else { return }
-            self.onEndReached?()
+            self.afterNextLayout {
+                guard self.generation == generation, self.isAtEnd == true else { return }
+                self.onEndReached?()
+            }
         }
+    }
+
+    /// Runs `action` at the start of the second frame from now, once the frame clock has laid
+    /// out whatever was pending. A scroll view that goes away first drops it.
+    private func afterNextLayout(_ action: @escaping @MainActor () -> Void) {
+        guard adjustment != nil, let scrolledWindow else { return }
+        final class Pending {
+            let action: @MainActor () -> Void
+            var frames = 0
+            init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+        }
+        let pending = Unmanaged.passRetained(Pending(action)).toOpaque()
+        _ = gtk_widget_add_tick_callback(scrolledWindow, { _, _, context in
+            let pending = Unmanaged<Pending>.fromOpaque(context!).takeUnretainedValue()
+            pending.frames += 1
+            guard pending.frames >= 2 else { return 1 }
+            MainActor.assumeIsolated { pending.action() }
+            return 0
+        }, pending, { context in
+            Unmanaged<Pending>.fromOpaque(context!).release()
+        })
     }
 
     private var isAtEnd: Bool? {
