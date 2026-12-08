@@ -601,9 +601,9 @@ extension ConversationManager {
     }
 
     /// Marks each message and tool call with the model calls that produced it. A call that
-    /// produced several items is marked once, on the last of them the conversation shows; a call
-    /// whose items are all hidden (a Playhouse report command, say) joins the item the turn's
-    /// previous call marked, or the next one when it came first, so no call's tokens go unshown.
+    /// produced several items is marked once, on the last of them the conversation shows, so no
+    /// call is counted twice. A call's tokens are only ever shown on its own items: one that
+    /// produced nothing the conversation shows marks nothing, and never joins another call's item.
     /// `shownItemIDs` holds each turn's shown items, from the store rather than the page.
     package static func attachingCallTokenUsage(
         messages: [ConversationMessage], activities: [ConversationActivity], timelineActivities: [ConversationActivity],
@@ -621,21 +621,9 @@ extension ConversationManager {
                 while let next = turn.itemAliases[current], seen.insert(next).inserted { current = next }
                 return current
             }
-            var previousTarget: String?
-            var unplaced: ConversationItemTokenUsage?
             for call in turn.calls {
-                let own = ConversationItemTokenUsage(usage: call.usage)
-                guard let target = call.itemIDs.map(resolved).last(where: shown.contains) ?? previousTarget else {
-                    unplaced = adding(own, to: unplaced)
-                    continue
-                }
-                var usage = adding(own, to: usageByItem[target])
-                if let earlier = unplaced {
-                    usage = adding(earlier, to: usage)
-                    unplaced = nil
-                }
-                usageByItem[target] = usage
-                previousTarget = target
+                guard let target = call.itemIDs.map(resolved).last(where: shown.contains) else { continue }
+                usageByItem[target] = adding(ConversationItemTokenUsage(usage: call.usage), to: usageByItem[target])
             }
         }
         guard !usageByItem.isEmpty else { return (messages, activities, timelineActivities) }

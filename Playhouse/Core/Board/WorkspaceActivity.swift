@@ -127,11 +127,11 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
     }
 
     /// Whether the conversation timeline shows this call as a tool row of its
-    /// own: agents and context compaction have dedicated rows instead, and
-    /// Playhouse's own progress and outcome reports are bookkeeping, not work.
+    /// own: agents and context compaction have dedicated rows instead. Every
+    /// other call is shown, Playhouse's own CLI calls included, so each call's
+    /// tokens are seen on the call that spent them.
     package var isTimelineToolCall: Bool {
         !isSubagent && !isContextCompaction
-            && input.map { TaskProgressReportInstructions.reportCommand(in: $0) == nil } != false
     }
 
     /// The standalone chat page this call loads into the agent's context, when the call is the

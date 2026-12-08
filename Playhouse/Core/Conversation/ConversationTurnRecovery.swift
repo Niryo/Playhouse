@@ -563,7 +563,8 @@ extension ConversationManager {
                 // A Stop lands as a thrown turn, so the throw alone
                 // can't tell a user takeover from a provider failure.
                 // Only the latter is Playhouse's to report.
-                if ConversationTurnLaunch.isStoppedBeforeStart(error) || self.userTookOverConversation(taskID: taskID, client: operationClient) {
+                if ConversationTurnLaunch.isStoppedBeforeStart(error) || ConversationTurnLaunch.isSupersededBeforeStart(error)
+                    || self.userTookOverConversation(taskID: taskID, client: operationClient) {
                     stoppedForUser = true
                 } else {
                     privateTurnFailed = true
