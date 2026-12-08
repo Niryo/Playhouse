@@ -570,7 +570,19 @@
     "test_standalone_chat_page_labels_search",
     "test_standalone_chat_stays_loaded_behind_open_task",
     "test_side_chat_forks_claude_conversation_read_only",
-    "test_conversation_adds_ordered_text_annotations"
+    "test_conversation_adds_ordered_text_annotations",
+    "test_conversation_persists_unsent_comments",
+    "test_side_chat_and_comment_reopen_from_highlighted_text",
+    "test_side_chat_keeps_answering_after_bubble_closes",
+    "test_claude_auto_branch_uses_generated_title_and_fallback",
+    "test_conversation_runs_concurrent_claude_sends_in_parallel",
+    "test_conversation_isolates_failing_claude_turn_from_parallel_send",
+    "test_claude_stop_leaves_parallel_conversation_running",
+    "test_conversation_serializes_concurrent_sends",
+    "test_conversation_steers_and_queues_active_turn",
+    "test_conversation_sends_image_attachments",
+    "test_claude_agent_image_published_during_active_turn",
+    "test_claude_large_image_message_reaches_idle_agent"
   ],
   "installed": [
     "test_update_rejects_tampered_release",

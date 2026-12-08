@@ -16,9 +16,20 @@ package struct AtomImage: PHView {
         let image = suppliedImage ?? source.flatMap { source in
             loaded?.url == source ? loaded?.image : AtomImageLoader.shared.cached(source)
         }
-        let side = props.size ?? common.width
+        // Bounded only by a maximum, the picture fits its box at its aspect ratio, as macOS's
+        // aspect-fit frame grows it (a tiny picture would otherwise draw at its pixel size).
+        let fitted = props.size == nil && common.width == nil && common.height == nil && (common.maxWidth != nil || common.maxHeight != nil)
+            ? image.flatMap { picture -> (width: Double, height: Double)? in
+                let pixelWidth = Double(picture.size.width), pixelHeight = Double(picture.size.height)
+                guard pixelWidth > 0, pixelHeight > 0 else { return nil }
+                let scale = min(common.maxWidth.map { $0 / pixelWidth } ?? .infinity,
+                                common.maxHeight.map { $0 / pixelHeight } ?? .infinity)
+                return (pixelWidth * scale, pixelHeight * scale)
+            }
+            : nil
+        let side = props.size ?? common.width ?? fitted?.width
         let width = side ?? image.map { picture in (props.size ?? common.height).map { $0 * picture.size.width / max(1, picture.size.height) } ?? picture.size.width }
-        let height = props.size ?? common.height ?? image.map { picture in (width ?? picture.size.width) * picture.size.height / max(1, picture.size.width) }
+        let height = props.size ?? common.height ?? fitted?.height ?? image.map { picture in (width ?? picture.size.width) * picture.size.height / max(1, picture.size.width) }
         return PHGroup {
             if let image {
                 PHGtkPicture(image: image, fill: props.contentMode != "fit")

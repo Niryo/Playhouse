@@ -23,6 +23,12 @@ let coreForbiddenImports: [SwiftSetting] = [
     ]),
 ]
 
+/// Keeps the image libraries SwiftCrossUI links into a GTK executable from interposing on GTK's
+/// own; see the map.
+let bundledImageLibrariesHidden: [LinkerSetting] = [
+    .unsafeFlags(["-Xlinker", "--version-script=\(Context.packageDirectory)/Platform/LinuxLink/bundled-image-libraries.map"]),
+]
+
 var targets: [Target] = [
     .target(
         name: "PlayhouseCore",
@@ -170,7 +176,8 @@ targets += [
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
         ],
-        path: "LinuxApp"
+        path: "LinuxApp",
+        linkerSettings: bundledImageLibrariesHidden
     ),
     .systemLibrary(
         name: "CGtkPlayhouse",
@@ -196,7 +203,8 @@ targets += [
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
         ],
-        path: "Tools/AtomSnapshots/Linux"
+        path: "Tools/AtomSnapshots/Linux",
+        linkerSettings: bundledImageLibrariesHidden
     ),
     .executableTarget(
         name: "CodexQuestionOwnershipProbe",

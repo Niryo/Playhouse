@@ -437,7 +437,10 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             runtime.Path(str(runtime.sys.argv[0]) + ".stop-child").write_text(str(child.pid), encoding="utf-8")
         ready = runtime.Path(str(runtime.sys.argv[0]) + ".interrupt-ready")
         ready.write_text("The Claude fixture turn is active and waiting for an interrupt.\n", encoding="utf-8")
-        deadline = runtime.time.monotonic() + 30
+        # A case whose steps while the turn is held take longer (the Linux GTK suite) writes
+        # the seconds to wait into `<fixture>.interrupt-hold-seconds`.
+        hold_seconds = runtime.Path(str(runtime.sys.argv[0]) + ".interrupt-hold-seconds")
+        deadline = runtime.time.monotonic() + (float(hold_seconds.read_text().strip()) if hold_seconds.exists() else 30)
         received_interrupt = False
         while runtime.time.monotonic() < deadline:
             line = runtime.STDIN.readline(0.02)
