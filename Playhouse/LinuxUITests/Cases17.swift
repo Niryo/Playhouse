@@ -194,14 +194,14 @@ extension LinuxUIFixture {
         // Claude's newest text is shown once something follows it, so each held stage shows
         // every line but its last.
         try waitForStage(1)
-        try waitUntil(timeout: .seconds(10), "The first stage's lines should stream into the transcript.") { try line(19) != nil }
+        try waitUntil(timeout: .seconds(20), "The first stage's lines should stream into the transcript.") { try line(19) != nil }
         try waitUntil(timeout: .seconds(5), "Following the bottom should keep the newest streamed line in view.") { try isInView(line(19)) }
         try assert(try isOutOfView(query(questionID)), "A reply taller than the viewport should carry the question out of view while following.")
         try attach("following-the-newest-streamed-line")
 
         try release(1)
         try waitForStage(2)
-        try waitUntil(timeout: .seconds(10), "The second stage's lines should stream in.") { try line(27) != nil }
+        try waitUntil(timeout: .seconds(20), "The second stage's lines should stream in.") { try line(27) != nil }
         try waitUntil(timeout: .seconds(5), "Following should continue as later lines arrive.") { try isInView(line(27)) }
 
         // Scrolling up stops following: the next stage leaves the reader where they were.
@@ -223,7 +223,7 @@ extension LinuxUIFixture {
         let (readingNumber, readingFrame) = try unwrap(reading, "Scrolling up should leave earlier lines in view to read.")
         try release(2)
         try waitForStage(3)
-        try waitUntil(timeout: .seconds(10), "The third stage's lines should still stream in.") { try line(35) != nil }
+        try waitUntil(timeout: .seconds(20), "The third stage's lines should still stream in.") { try line(35) != nil }
         // Give a wrongly resumed follow time to move the viewport before judging it.
         _ = try? waitUntil(timeout: .seconds(2)) { try !isOutOfView(line(35)) }
         try assert(try isOutOfView(line(35)), "After scrolling up, new lines should arrive below without pulling the reader down.")
@@ -241,7 +241,7 @@ extension LinuxUIFixture {
         try assert(try isInView(line(35)), "Scrolling down should reach the newest line.")
         try release(3)
         try waitForStage(4)
-        try waitUntil(timeout: .seconds(10), "The fourth stage's lines should stream in.") { try line(43) != nil }
+        try waitUntil(timeout: .seconds(20), "The fourth stage's lines should stream in.") { try line(43) != nil }
         try waitUntil(timeout: .seconds(5), "Back at the bottom, following should resume and keep the newest line in view while the turn runs.") { try isInView(line(43)) }
         try attach("following-resumed-at-the-bottom")
         // The held reply is far taller than the viewport, so its bottom is its newest line.

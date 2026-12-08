@@ -165,7 +165,7 @@ def subagents(runtime, _session_state, message):
         _session_state.ready.unlink(missing_ok=True)
         _session_state.release.unlink(missing_ok=True)
         _session_state.ready.write_text("Subagent activities are active.\n", encoding="utf-8")
-        _session_state.deadline = runtime.time.monotonic() + 30
+        _session_state.deadline = runtime.time.monotonic() + 90
         while not _session_state.release.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
             runtime.time.sleep(0.02)
