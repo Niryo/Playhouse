@@ -63,6 +63,13 @@ class BridgeTestCases12:
             self.assertTrue(active_rows["item_fixture_active_long_command"]["title"].startswith("Running long-command-name"))
             self.assertGreater(len(active_rows["item_fixture_active_long_command"]["title"]), 200)
             self.assertTrue(all(row.get("startedAt") for row in active_rows.values()), "Every active call should report its start time.")
+            # A start keeps its milliseconds, live and from the store: in whole ISO 8601 seconds
+            # it read up to a second early, and the window showed a call that had just started
+            # as one that had already run for a second.
+            for source, rows in (("live", active_rows), ("history", held_activities)):
+                for tool_id in expected_tool_ids:
+                    self.assertRegex(rows[tool_id].get("startedAt") or "", r"T\d\d:\d\d:\d\d\.\d{3}Z$",
+                                     f"The {source} start of {tool_id} should keep its milliseconds.")
             release_latest.write_text("Finish the newest call first.\n", encoding="utf-8")
             latest_deadline = time.monotonic() + 20
             while "item_fixture_active_long_command" not in completed_rows and time.monotonic() < latest_deadline:

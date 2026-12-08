@@ -62,10 +62,786 @@ extension LinuxUIFixture {
         }
         try attach("finished-turn-folds-calls-into-worked-for")
     }
+
+    // case-contract: test_codex_agent_image_published_during_active_turn | While a Codex turn is active, CLI/XPC image publication avoids requesting provider history; the assistant image is tied to that turn, is recorded in Playhouse's store when published, so it follows the turn's prompt and precedes the answer that arrives later and the next turn in ordered history, as for Claude, and remains visible after reopening the conversation.
+    func test_codex_agent_image_published_during_active_turn() throws {
+        let executable = try installCodexFixtureExecutable(named: "codex-fixture-image-serial-success-wait")
+        let ready = URL(fileURLWithPath: executable.path + ".resolve-ready")
+        let release = URL(fileURLWithPath: executable.path + ".resolve-continue")
+        let observeHistory = URL(fileURLWithPath: executable.path + ".observe-history-while-active")
+        let historyRead = URL(fileURLWithPath: executable.path + ".history-read-while-active")
+        for marker in [ready, release, observeHistory, historyRead] { try? FileManager.default.removeItem(at: marker) }
+        defer { try? Data("Release Codex's turn.\n".utf8).write(to: release) }
+        try launchApp(defaultParent: fixture.parent.path)
+        try createTaskFixture(title: "Codex active image", roots: [fixture.primary.path])
+        try openTask(named: "Codex active image")
+        try sendTranscriptPrompt("Please publish-image-during-active-turn.")
+        try waitUntil(timeout: .seconds(15), "Codex should hold the active turn before its native response.") {
+            FileManager.default.fileExists(atPath: ready.path)
+        }
+
+        let image = dataDirectory.appendingPathComponent("active-codex-agent-image.png")
+        try Self.onePixelPNG.write(to: image)
+        try Data().write(to: observeHistory)
+        let taskID = try taskID(named: "Codex active image")
+        let published = try cli(["conversation", "present-image", taskID, "--image", image.path, "--caption", "Generated while Codex was responding"])
+        let imageID = try unwrap(published["id"] as? String, "published image ID")
+        let publishedTurnID = try unwrap(published["turnID"] as? String, "published image turn ID")
+        try assert(!publishedTurnID.isEmpty, "The published image should carry the active Codex turn ID.")
+        try assert(!FileManager.default.fileExists(atPath: historyRead.path), "Publishing during a Codex turn must not request its busy provider history.")
+        try FileManager.default.removeItem(at: observeHistory)
+        try Data("Release Codex's turn.\n".utf8).write(to: release)
+        _ = try waitFor("chat-image-\(imageID)-0", timeout: .seconds(20))
+
+        let followupText = "Start a later turn after the generated image."
+        try sendTranscriptPrompt(followupText)
+        var visibleFollowup: AccessibleElement?
+        try waitUntil(timeout: .seconds(10), "The later user turn should be visible in the transcript.") {
+            visibleFollowup = try queryAll("user-message-*", containing: followupText).first
+            return visibleFollowup != nil
+        }
+        let visibleImage = try waitFor("chat-image-\(imageID)-0")
+        try assert(visibleImage.top < (try unwrap(visibleFollowup)).top, "The rendered generated image should appear before the later user turn.")
+
+        let messages = try cli(["conversation", "history", taskID])["messages"] as? [[String: Any]] ?? []
+        let imageIndex = try unwrap(messages.firstIndex { $0["id"] as? String == imageID }, "image message")
+        let answerIndex = try unwrap(messages.firstIndex { $0["text"] as? String == "Answers received: Blue / fixture-secret." }, "answer")
+        let followupIndex = try unwrap(messages.firstIndex { $0["role"] as? String == "user" && $0["text"] as? String == followupText }, "follow-up")
+        let promptIndex = try unwrap(messages.firstIndex {
+            $0["role"] as? String == "user" && $0["text"] as? String == "Please publish-image-during-active-turn."
+        }, "prompt")
+        try assert(imageIndex > promptIndex, "The image should follow the prompt of the turn it was published in.")
+        try assert(imageIndex < answerIndex, "Playhouse records the image when it is published, before the answer that arrives later.")
+        try assert(publishedTurnID == messages[answerIndex]["turnID"] as? String, "The published image should share the active Codex response's turn ID.")
+        try assert(messages[imageIndex]["turnID"] as? String == publishedTurnID, "History should preserve the published image's turn ID.")
+        try assert(imageIndex < followupIndex, "The image should remain before the next Codex turn.")
+        try attach("codex-active-turn-image")
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Codex active image")
+        try assert(try revealWholeTranscript(), "The reopened conversation should load its earlier turns as the reader scrolls up.")
+        try assert(try scrollTranscriptUntilExists("chat-image-\(imageID)-0") != nil, "Reopening the Codex conversation should render the exact published image.")
+    }
+
+    // case-contract: test_claude_turn_progress_reaches_other_windows_mid_turn | While a Claude Code fixture turn started by another caller is still running, its commentary and tool activity raise the task's conversation revision in the daemon's runtime snapshot, a held turn with no visible output yet leaves that revision unchanged, and mid-turn history, read from Playhouse's own Claude transcript, already returns the prompt, the commentary, and the in-progress tool activity before any final answer. A conversation reopened after its send, and so no longer reading that turn's stream, shows the commentary and the running tool row while the turn is still held, then the final answer once it settles; the revision rises again when the turn ends. Reopening it while the turn holds reads the newest page once: that read, with the task, already holds the running turn's prompt, so following the turn reads no second page.
+    func test_claude_turn_progress_reaches_other_windows_mid_turn() throws {
+        try assertTurnProgressReachesReopenedConversation(
+            provider: "claude", fixtureSource: "claude-fixture-ui",
+            executableName: "claude-fixture-follow-active-turn", activityID: "toolu_follow_active_step"
+        )
+    }
+
+    // case-contract: test_codex_turn_progress_reaches_other_windows_mid_turn | While a Codex app-server fixture turn started by another caller is still running, its commentary and tool activity raise the task's conversation revision in the daemon's runtime snapshot, a held turn with no visible output yet leaves that revision unchanged, and mid-turn history, read from Playhouse's own transcript store while the turn holds, already returns the prompt, the commentary, and the in-progress tool activity before any final answer. A conversation reopened after its send, and so no longer reading that turn's stream, shows the commentary and the running tool row while the turn is still held, then the final answer once it settles; the revision rises again when the turn ends. With a non-default model selected, those mid-turn history reads never send thread/resume, since history comes from Playhouse's store. Reopening it while the turn holds reads the newest page once: that read, with the task, already holds the running turn's prompt, so following the turn reads no second page.
+    func test_codex_turn_progress_reaches_other_windows_mid_turn() throws {
+        try assertTurnProgressReachesReopenedConversation(
+            provider: "codex", fixtureSource: "codex-fixture-ui",
+            executableName: "codex-fixture-follow-active-turn", activityID: "item_follow_active_command", modelID: "gpt-6-sol"
+        )
+    }
+
+    // case-contract: test_conversation_follows_latest_streamed_messages | While a Claude Code fixture reply streams in held stages below its question, mid-turn CLI/XPC history holds every streamed line before the newest, which Claude may still extend as its answer, once each and in order after the question, with no final line until the reply is released, and the settled turn ends with its final line after every streamed line. In the visible transcript, a reader at the bottom follows the reply: once it outgrows the viewport, the newest streamed line stays in view and the question scrolls away. Scrolling up stops following, so the next stage leaves the reader's position unchanged and its lines out of view; scrolling back to the bottom resumes following, so the next stage's newest line is in view while the turn is still running; reopening the conversation while that turn is still running opens it at that newest line instead of at the question and keeps following, so the next stage's newest line is in view while the turn is still running and the settled turn leaves its final line in view. A short follow-up with a tool call then becomes the newest turn, and the newest history page ends with its question, tool call, and answer after the streamed turn. Scrolled as far down as it goes, the transcript has no blank overscroll: while the held reply outgrows the viewport it ends at its newest line, and the settled reply, whose streamed lines fold into Worked for, and the short follow-up, both once it settles and after the settled conversation is reopened, keep the newest question pinned near the top. Following is shared transcript presentation, so one representative provider covers it.
+    func test_conversation_follows_latest_streamed_messages() throws {
+        let executable = try installClaudeFixtureExecutable(named: "claude-fixture-stream-follow")
+        func ready(_ stage: Int) -> String { executable.path + ".stream-follow-ready-\(stage)" }
+        func release(_ stage: Int) throws {
+            try Data("Continue.\n".utf8).write(to: URL(fileURLWithPath: executable.path + ".stream-follow-release-\(stage)"))
+        }
+        defer {
+            for stage in 1...5 where fileExists(ready(stage)) { try? release(stage) }
+        }
+        let title = "Streamed follow turn"
+        let prompt = "Please stream-follow-latest."
+        let scrollView = "conversation-scroll-view"
+        try launchApp(defaultParent: fixture.parent.path)
+        try cli(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude"])
+        let taskID = try taskID(named: title)
+        // The opening history load re-pins the newest turn when it lands; `openTask` waits for it
+        // before the message is sent.
+        try openTask(named: title)
+        try sendTranscriptPrompt(prompt)
+        // Every streamed line on screen, by its number, in one read of the tree.
+        func lines() throws -> [Int: AccessibleElement] {
+            var found: [Int: AccessibleElement] = [:]
+            for element in try queryAll("assistant-message-*", containing: "Streamed follow line ") {
+                for piece in element.label.components(separatedBy: "Streamed follow line ").dropFirst() {
+                    if let number = Int(piece.prefix(2)), found[number] == nil || element.height < found[number]!.height { found[number] = element }
+                }
+            }
+            return found
+        }
+        func line(_ number: Int) throws -> AccessibleElement? {
+            try queryAll("assistant-message-*", containing: String(format: "Streamed follow line %02d:", number)).min { $0.height < $1.height }
+        }
+        func isInView(_ element: AccessibleElement?) throws -> Bool {
+            guard let element, let viewport = try query(scrollView) else { return false }
+            return element.top >= viewport.top - 2 && element.bottom <= viewport.bottom + 2
+        }
+        func isOutOfView(_ element: AccessibleElement?) throws -> Bool {
+            guard let element, let viewport = try query(scrollView) else { return true }
+            return element.bottom <= viewport.top || element.top >= viewport.bottom
+        }
+        func waitForStage(_ stage: Int) throws {
+            try waitUntil(timeout: .seconds(20), "The fixture should hold streamed stage \(stage).") { fileExists(ready(stage)) }
+        }
+        var questionID = ""
+        try waitUntil(timeout: .seconds(10), "History should hold the sent question.") {
+            let messages = try cli(["conversation", "history", taskID])["messages"] as? [[String: Any]] ?? []
+            guard let id = messages.last(where: { $0["role"] as? String == "user" && $0["text"] as? String == prompt })?["id"] as? String else { return false }
+            questionID = "user-message-" + id
+            return true
+        }
+
+        // At the bottom when the reply starts, the transcript follows it past its question.
+        // Claude's newest text is shown once something follows it, so each held stage shows
+        // every line but its last.
+        try waitForStage(1)
+        try waitUntil(timeout: .seconds(10), "The first stage's lines should stream into the transcript.") { try line(19) != nil }
+        try waitUntil(timeout: .seconds(5), "Following the bottom should keep the newest streamed line in view.") { try isInView(line(19)) }
+        try assert(try isOutOfView(query(questionID)), "A reply taller than the viewport should carry the question out of view while following.")
+        try attach("following-the-newest-streamed-line")
+
+        try release(1)
+        try waitForStage(2)
+        try waitUntil(timeout: .seconds(10), "The second stage's lines should stream in.") { try line(27) != nil }
+        try waitUntil(timeout: .seconds(5), "Following should continue as later lines arrive.") { try isInView(line(27)) }
+
+        // Scrolling up stops following: the next stage leaves the reader where they were.
+        for _ in 0..<10 {
+            guard try !isOutOfView(line(27)) else { break }
+            try scroll(over: try waitFor(scrollView), clicks: -4)
+        }
+        try assert(try isOutOfView(line(27)), "Scrolling up should move the newest line out of view.")
+        // The lowest line still in view marks the reader's position; record it once the wheel settles.
+        func readingLine() throws -> (Int, AccessibleElement)? {
+            try lines().filter { $0.key <= 26 }.sorted { $0.key > $1.key }.first { try isInView($0.value) }.map { ($0.key, $0.value) }
+        }
+        var reading = try readingLine()
+        _ = try? waitUntil(timeout: .seconds(3)) {
+            let current = try readingLine()
+            defer { reading = current }
+            return current?.0 == reading?.0 && current?.1.top == reading?.1.top
+        }
+        let (readingNumber, readingFrame) = try unwrap(reading, "Scrolling up should leave earlier lines in view to read.")
+        try release(2)
+        try waitForStage(3)
+        try waitUntil(timeout: .seconds(10), "The third stage's lines should still stream in.") { try line(35) != nil }
+        // Give a wrongly resumed follow time to move the viewport before judging it.
+        _ = try? waitUntil(timeout: .seconds(2)) { try !isOutOfView(line(35)) }
+        try assert(try isOutOfView(line(35)), "After scrolling up, new lines should arrive below without pulling the reader down.")
+        let readingAfter = try unwrap(try line(readingNumber), "the line being read")
+        try assert(abs(readingAfter.top - readingFrame.top) <= 4,
+                   "The line being read should stay where it was while new lines arrive below; before=\(readingFrame.bounds), after=\(readingAfter.bounds).")
+        try attach("scrolled-up-while-the-reply-keeps-streaming")
+
+        // Scrolling back to the bottom resumes following.
+        for _ in 0..<30 {
+            guard try !isInView(line(35)) else { break }
+            try scroll(over: try waitFor(scrollView), clicks: 6)
+        }
+        for _ in 0..<3 { try scroll(over: try waitFor(scrollView), clicks: 6) }
+        try assert(try isInView(line(35)), "Scrolling down should reach the newest line.")
+        try release(3)
+        try waitForStage(4)
+        try waitUntil(timeout: .seconds(10), "The fourth stage's lines should stream in.") { try line(43) != nil }
+        try waitUntil(timeout: .seconds(5), "Back at the bottom, following should resume and keep the newest line in view while the turn runs.") { try isInView(line(43)) }
+        try attach("following-resumed-at-the-bottom")
+        // The held reply is far taller than the viewport, so its bottom is its newest line.
+        let line43ID = try unwrap(try line(43)?.id, "line 43's row")
+        try assertTranscriptEndsWithoutOverscroll(questionID: questionID, lastRowID: line43ID, turnFitsViewport: false)
+        // A conversation reopened while its turn is still running opens at the newest line, not at
+        // the turn's question, and follows the reply from there.
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("board-title", timeout: .seconds(10))
+        try openTask(named: title)
+        try waitUntil(timeout: .seconds(15), "A conversation reopened mid-turn should open at its newest line.") { try isInView(line(43)) }
+        try assert(try isOutOfView(query(questionID)), "A conversation reopened mid-turn should open at the end of the reply, past its question.")
+        try attach("reopened-running-conversation-opens-at-its-newest-line")
+        // Nothing scrolls from here on: only following keeps the next stage's lines in view.
+        try release(4)
+        try waitForStage(5)
+        try waitUntil(timeout: .seconds(10), "The fifth stage's lines should stream into the reopened conversation.") { try line(51) != nil }
+        try waitUntil(timeout: .seconds(5), "A conversation reopened mid-turn should keep following the reply while it runs.") { try isInView(line(51)) }
+        try assert(try isOutOfView(line(35)), "Following the reopened reply should carry its earlier lines out of view.")
+        try attach("reopened-running-conversation-keeps-following")
+        try release(5)
+        let finalLine = { try self.queryAll("assistant-message-*", containing: "Streamed follow reply finished.").min { $0.height < $1.height } }
+        try waitUntil(timeout: .seconds(30), "The final line should arrive once the reply is released.") { try finalLine() != nil }
+        try waitUntil(timeout: .seconds(10), "The settled turn should leave its final line in view.") { try isInView(finalLine()) }
+        // Settling folds the streamed lines into Worked for, so the settled turn fits the viewport
+        // again and its question returns to the top.
+        try assertTranscriptEndsWithoutOverscroll(questionID: questionID, lastRowID: try latestMessageRowID(titled: title), turnFitsViewport: false)
+        try attach("scrolled-to-the-bottom-of-the-settled-reply")
+
+        // A follow-up whose turn fits the viewport is pinned to the top, and the space below it is
+        // sized from the turn as it settles, tool row and answer included.
+        let followUp = "Summarize the release notes."
+        try sendTranscriptPrompt(followUp)
+        try waitUntil(timeout: .seconds(30), "The follow-up turn should finish.") {
+            try fixtureTurnCount(executable, containing: followUp) > 0 && noTurnIsRunning()
+        }
+        try waitUntil(timeout: .seconds(10), "The follow-up's answer should render.") { transcriptContains("Tell me if you want the upgrade command.") }
+        let followUpMessages = try cli(["conversation", "history", taskID])["messages"] as? [[String: Any]] ?? []
+        let followUpID = "user-message-" + (try unwrap(followUpMessages.last { $0["role"] as? String == "user" && $0["text"] as? String == followUp }?["id"] as? String))
+        try assertTranscriptEndsWithoutOverscroll(questionID: followUpID, lastRowID: try latestMessageRowID(titled: title), turnFitsViewport: false)
+        try attach("scrolled-to-the-bottom-after-a-short-follow-up")
+
+        // Reopening the settled conversation is a fresh view that opens on the newest turn, with
+        // the earlier one held back above it; scrolling straight down must reach the same end.
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: title)
+        try waitUntil(timeout: .seconds(10), "The reopened conversation should show the newest answer.") { transcriptContains("Tell me if you want the upgrade command.") }
+        try assertTranscriptEndsWithoutOverscroll(questionID: followUpID, lastRowID: try latestMessageRowID(titled: title), turnFitsViewport: false)
+        try attach("reopened-conversation-scrolled-to-the-bottom")
+    }
+
+    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents only the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. Scrolling upward reveals earlier messages automatically, a few at a time, starting from a reader already at the top of the rendered messages; they are revealed while the reader is near the oldest rendered message and stop once the reader rests away from it, while the message the reader is on stays in place and chronological order is preserved. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, renders only the messages above it that fill the viewport (more than the six it opens with, fewer than 40) and not the turn's question, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
+    func test_conversation_loads_newest_messages_before_older_history() throws {
+        let fixtureCopy = codexFixture(named: "codex-fixture-long-history-success")
+        try assert(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the long-history fixture before launch.")
+        codexFixtureExecutable = fixtureCopy.path
+        // The case switches provider to reload history in place; the Claude fixture keeps that
+        // switch from reaching an installed Claude CLI.
+        let claudeExecutable = fixture.root.appendingPathComponent("claude-fixture-ui")
+        try assert(FileManager.default.isExecutableFile(atPath: claudeExecutable.path), "The UI runner must prepare the Claude fixture before launch.")
+        claudeFixtureExecutable = claudeExecutable.path
+        let title = "Long conversation history"
+        try launchApp(defaultParent: fixture.primary.path)
+        try createTaskFixture(title: title, roots: [fixture.primary.path])
+        try openTask(named: title)
+        try sendTranscriptPrompt("Create a long history.")
+
+        let scrollView = "conversation-scroll-view"
+        let latest = "assistant-message-item_long_history_assistant_60"
+        let latestQuestion = "user-message-item_long_history_user_60"
+        let oldest = "user-message-item_long_history_user_1"
+        func value() -> String { (((try? query(scrollView)) ?? nil)?.value) ?? "" }
+        func isVisible(_ id: String) throws -> Bool {
+            guard let viewport = try query(scrollView), let element = try query(id) else { return false }
+            return element.bottom > viewport.top && element.top < viewport.bottom
+        }
+        func scrollTranscript(clicks: Int, until condition: () throws -> Bool, limit: Int = 40, settle: Duration = .zero) throws {
+            for _ in 0..<limit {
+                guard try !condition() else { break }
+                try scroll(over: try waitFor(scrollView), clicks: clicks)
+                // Revealing messages and restoring their anchor is asynchronous; scrolling again
+                // before it lands would move past the anchor.
+                if settle > .zero { _ = try? waitUntil(timeout: settle) { try condition() } }
+            }
+        }
+        // A conversation that was empty when it opened establishes no window, so the sent turn's
+        // sixty replies keep the newest batch rendered rather than collapsing to the turn being answered.
+        try waitUntil(timeout: .seconds(20), "A live session should keep the newest batch rendered, not collapse to the latest turn; value=\(value()).") {
+            value() == "Showing latest 40 of 61 messages"
+        }
+        try waitUntil(timeout: .seconds(10), "The newest live reply is rendered.") { try transcriptMessage("Live long history reply 60.") != nil }
+        try attach("long-history-0-live-newest-batch")
+        try waitUntil(timeout: .seconds(20), "The sent turn should settle before earlier history is seeded.") {
+            try query("codex-working-duration") == nil && noTurnIsRunning()
+        }
+        // The settled turn's sixty replies are its own, so the newest turn is far longer than what
+        // a conversation renders when it opens. Reopened, it opens at its end on its newest messages.
+        let taskID = try taskID(named: title)
+        let liveMessages = try cli(["conversation", "history", taskID])["messages"] as? [[String: Any]] ?? []
+        let liveQuestion = "user-message-" + (try unwrap(liveMessages.first?["id"] as? String, "the live turn's question"))
+        try openTask(named: title)
+        func newestLiveReply() throws -> AccessibleElement? { try queryAll("assistant-message-*", containing: "Live long history reply 60.").first }
+        try waitUntil(timeout: .seconds(20), "Reopening a long newest turn should show its newest reply; value=\(value()).") {
+            guard value().hasSuffix(" of 61 messages"), let reply = try newestLiveReply(), let viewport = try query(scrollView) else { return false }
+            return reply.bottom > viewport.top && reply.top < viewport.bottom
+        }
+        // The window fills the viewport a few messages at a time, then rests.
+        var settledCount = renderedMessageCount()
+        var settledSince = Date()
+        try waitUntil(timeout: .seconds(15), "The opening window should stop growing once the viewport is full.") {
+            let count = renderedMessageCount()
+            if count != settledCount { settledCount = count; settledSince = Date() }
+            return Date().timeIntervalSince(settledSince) >= 1.5
+        }
+        // Six messages open the window; one-line replies that short leave the viewport to fill.
+        try assert(settledCount > 6, "The messages above the newest few should render until they fill the viewport; rendered=\(settledCount).")
+        try assert(settledCount < 40, "Opening should not render the whole long turn; rendered=\(settledCount).")
+        try assert(try query(liveQuestion) == nil, "The long turn's question stays unrendered until the reader scrolls up to it.")
+        let reply = try unwrap(try newestLiveReply()), liveViewport = try waitFor(scrollView)
+        try assert(reply.bottom >= liveViewport.bottom - 140, "The long turn opens at its end; reply=\(reply.bounds), viewport=\(liveViewport.bounds).")
+        try assert(reply.bottom <= liveViewport.bottom + 4, "The newest reply is fully in view; reply=\(reply.bounds), viewport=\(liveViewport.bounds).")
+        try attach("long-history-1-long-turn-opens-at-end")
+        try scroll(over: liveViewport, clicks: -30)
+        try waitUntil(timeout: .seconds(10), "Scrolling up should reveal the long turn's earlier replies.") { renderedMessageCount() > settledCount }
+        try scroll(over: try waitFor(scrollView), clicks: -150)
+        for _ in 0..<40 {
+            guard try query(liveQuestion) == nil else { break }
+            try scroll(over: try waitFor(scrollView), clicks: -30)
+            _ = try? waitUntil(timeout: .milliseconds(500)) { try query(liveQuestion) != nil }
+        }
+        _ = try waitFor(liveQuestion, timeout: .seconds(5))
+        try attach("long-history-2-long-turn-question-revealed")
+        // Earlier sessions' turns are already in Playhouse's own store; the provider holds none of them.
+        try assert(terminateAppAndWait(), "Playhouse must stop before its stored history is seeded.")
+        try seedStoredLongHistory(taskID, tallLatestAnswer: true)
+        try launchApp(defaultParent: fixture.primary.path)
+        try openTask(named: title)
+        try waitUntil(timeout: .seconds(20), "Reopening should render only the latest user turn; value=\(value()).") { value() == "Showing latest 2 of 120 messages" }
+        try assert(try isVisible(latestQuestion), "The latest question should be visible immediately.")
+        try assert(try isVisible(latest), "The newest message should be visible as soon as the latest page loads.")
+        // The newest answer is taller than the viewport, so a conversation opened at its end
+        // rather than on its question would have carried the question out of view.
+        func assertPinnedToLatestQuestion(_ context: String) throws {
+            let viewport = try waitFor(scrollView), question = try waitFor(latestQuestion), answer = try waitFor(latest)
+            let topGap = question.top - viewport.top
+            try assert(topGap >= -30, "\(context): the latest question should not start above the viewport; gap=\(topGap).")
+            try assert(topGap <= 120, "\(context): the latest question should be pinned to the top of the viewport; gap=\(topGap).")
+            try assert(answer.top > question.top, "\(context): the latest answer should be rendered below the latest question.")
+            try assert(answer.bottom > viewport.bottom, "\(context): the latest answer should run on past the bottom of the viewport; answer=\(answer.bounds), viewport=\(viewport.bounds).")
+        }
+        try assertPinnedToLatestQuestion("Reopening")
+        try assert(try query(oldest) == nil, "Older messages should not be rendered in the initial message window.")
+        let allMessages = try unwrap(try cli(["conversation", "history", taskID])["messages"] as? [[String: Any]])
+        try assert(allMessages.count == 120, "The CLI should retain complete history while the UI renders a recent window.")
+        let newestPage = try cli(["conversation", "history", taskID, "--limit", "80"])
+        let newestMessages = try unwrap(newestPage["messages"] as? [[String: Any]])
+        try assert(newestPage["earlierMessageCount"] as? Int == 40, "A paged read reports the messages left before it.")
+        try assert(newestMessages.compactMap { $0["text"] as? String } == allMessages[40...].compactMap { $0["text"] as? String }, "The newest page holds the newest 80 messages.")
+        let olderPage = try cli(["conversation", "history", taskID, "--limit", "80", "--before", try unwrap(newestMessages.first?["id"] as? String)])
+        try assert(olderPage["earlierMessageCount"] as? Int == 0, "The older page is the first.")
+        try assert((olderPage["messages"] as? [[String: Any]])?.compactMap { $0["text"] as? String } == allMessages[..<40].compactMap { $0["text"] as? String },
+                   "Paging backward returns the earlier messages in order.")
+
+        let intermediate = "user-message-item_long_history_user_21"
+        let firstLoadedUser = "user-message-item_long_history_user_40"
+        try assert(value() == "Showing latest 2 of 120 messages", "Opening the conversation must not render earlier turns.")
+        try assert(try query(intermediate) == nil, "The first message in the excluded prior page should not be rendered before scrolling.")
+        try attach("reopened-on-the-latest-question")
+        try scroll(over: try waitFor(scrollView), clicks: -4)
+        try waitUntil(timeout: .seconds(10), "An upward scroll should reveal older messages when the reader is already at the top of the rendered messages.") {
+            renderedMessageCount() > 2
+        }
+        try waitUntil(timeout: .seconds(5), "Revealing older messages should keep the message the reader was on in view instead of jumping.") { try isVisible(latestQuestion) }
+        // Older messages are revealed a few at a time and only while the reader is near the oldest
+        // rendered one, so a short scroll reveals a short stretch of them.
+        try assert(abs(try waitFor(latestQuestion).top - waitFor(scrollView).top) <= 350,
+                   "The message that was at the top should stay where the scroll left it when older messages are inserted above it.")
+        try assert(renderedMessageCount() < 80, "A short scroll should not reveal the history far above the reader; rendered=\(renderedMessageCount()).")
+        try assert(try !isVisible(oldest), "The first older messages should not yet reach the oldest message.")
+        try attach("older-messages-revealed-above-the-latest-question")
+
+        try scrollTranscript(clicks: -8, until: { try isVisible(firstLoadedUser) }, limit: 80, settle: .milliseconds(300))
+        try waitUntil(timeout: .seconds(5), "Scrolling toward the top should keep revealing older messages to scroll into.") { try isVisible(firstLoadedUser) }
+        // Messages keep being revealed above the reader while one they can see stays where it is.
+        try waitUntil(timeout: .seconds(5), "The messages above the one the reader reached should be rendered ahead of them; rendered=\(renderedMessageCount()).") {
+            renderedMessageCount() > 42
+        }
+        let restingTop = try waitFor(firstLoadedUser).top
+        let restingCount = renderedMessageCount()
+        try assert(staysFalse(for: 2) { abs(((try? self.query(firstLoadedUser)) ?? nil).map { $0.top - restingTop } ?? Int.max) > 20 },
+                   "Revealing older messages should not move the message the reader is on.")
+        try assert(renderedMessageCount() >= restingCount, "Revealed messages stay rendered.")
+        try assert(renderedMessageCount() < 120, "Automatic pagination should stop while the reader rests away from the top; rendered=\(renderedMessageCount()).")
+        try assert(try !isVisible(oldest), "The oldest page should still be out of view.")
+        try attach("older-messages-keep-revealing-above-the-reader")
+        try scrollTranscript(clicks: -30, until: { value() == "Showing latest 120 of 120 messages" }, limit: 80, settle: .milliseconds(500))
+        try assert(value() == "Showing latest 120 of 120 messages", "Scrolling up reveals every message; value=\(value()).")
+        try scrollTranscript(clicks: -30, until: { try isVisible(oldest) })
+        try waitUntil(timeout: .seconds(5), "Scrolling to the top should bring the oldest message into view.") { try isVisible(oldest) }
+        let firstAssistant = "assistant-message-item_long_history_assistant_1"
+        try waitUntil(timeout: .seconds(5), "The first answer is in view.") { try isVisible(firstAssistant) }
+        try assert(try waitFor(oldest).top < waitFor(firstAssistant).top, "Older messages should retain chronological order after they are inserted.")
+        let lastOlderAssistant = "assistant-message-item_long_history_assistant_59"
+        // Step by less than the overlap between adjacent rows so a large scroll cannot jump past
+        // the position where the last older answer and latest turn are both visible.
+        try scrollTranscript(clicks: 4, until: { try isVisible(lastOlderAssistant) && isVisible(latestQuestion) }, limit: 60, settle: .milliseconds(200))
+        try waitUntil(timeout: .seconds(5), "The last earlier answer should remain reachable after all pages load.") { try isVisible(lastOlderAssistant) }
+        try waitUntil(timeout: .seconds(5), "The start of the initially rendered latest turn should be reachable.") { try isVisible(latestQuestion) }
+        try assert(try waitFor(lastOlderAssistant).top < waitFor(latestQuestion).top,
+                   "Earlier history should remain in chronological order across the boundary into the latest turn.")
+        try attach("older-answer-remains-ordered-above-the-latest-question")
+        // macOS steps by 1500 points, which lands at the end; here the newest answer can already
+        // reach into view, so the reader scrolls on to the end, where following starts.
+        try scrollTranscript(clicks: 30, until: { try isVisible(latest) })
+        try scroll(over: try waitFor(scrollView), clicks: 30)
+        try waitUntil(timeout: .seconds(5), "Loading earlier messages should preserve and return to the newest content.") { try isVisible(latest) }
+
+        // A provider switch only decides who runs the next turn, so the transcript stays as the
+        // reader left it: every revealed message, with the reader still at the newest one.
+        func providerLabel() -> String { accessibleLabelOrValue(of: (try? query("conversation-provider-menu")) ?? nil) }
+        try click(waitFor("conversation-provider-menu", timeout: .seconds(10)) { $0.enabled })
+        try click(waitFor("conversation-provider-claude", timeout: .seconds(5)))
+        try moveMouseAway()
+        try waitUntil(timeout: .seconds(10), "The conversation switches to Claude in place.") { providerLabel().contains("Claude") }
+        try assert(staysFalse(for: 3) { value() != "Showing latest 120 of 120 messages" }, "Switching providers keeps the revealed history; value=\(value()).")
+        let divider = "provider-boundary-claude"
+        try waitUntil(timeout: .seconds(5), "The switch's divider shows at the end of the transcript.") { try isVisible(divider) }
+        try assert(try isVisible(latest), "Switching providers keeps the reader on the newest message.")
+        let dividerFrame = try waitFor(divider), viewport = try waitFor(scrollView)
+        try assert(dividerFrame.top > (try waitFor(latest)).bottom - 1, "The divider sits below the newest message.")
+        try assert(dividerFrame.bottom <= viewport.bottom + 1, "The view stays at the end, with the divider fully in view; divider=\(dividerFrame.bounds), viewport=\(viewport.bounds).")
+        // The menu shows a switch before it is saved and returns to Codex if saving fails, so the
+        // switch counts only once the task records it and the menu still reads Claude.
+        try waitUntil(timeout: .seconds(10), "The task records the switch to Claude.") {
+            try taskRecord(id: taskID)?["conversationProvider"] as? String == "claude"
+        }
+        try assert(providerLabel().contains("Claude"), "The switch holds once saved.")
+        try assert(try query("codex-chat-error") == nil, "The switch saves without an error.")
+        try assert(value() == "Showing latest 120 of 120 messages", "Saving the switch keeps the revealed history too.")
+        try attach("a-provider-switch-keeps-the-revealed-history")
+
+        // Reopened, the conversation opens on the latest turn again and upward paging works from
+        // that fresh window.
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: title)
+        try waitUntil(timeout: .seconds(20), "Reopening after the switch should open on the latest turn; value=\(value()).") {
+            value() == "Showing latest 2 of 120 messages"
+        }
+        try assert(providerLabel().contains("Claude"), "The reopened conversation keeps the saved switch.")
+        try waitUntil(timeout: .seconds(5), "The latest question should be visible again after reopening.") { try isVisible(latestQuestion) }
+        try assertPinnedToLatestQuestion("Reopening after the switch")
+        try attach("reopening-after-the-switch-opens-on-the-latest-question")
+        try assert(try query(oldest) == nil, "Reopening should not keep older messages rendered.")
+        try scroll(over: try waitFor(scrollView), clicks: -4)
+        try waitUntil(timeout: .seconds(10), "Upward scrolling must still reveal earlier messages after reopening.") { renderedMessageCount() > 2 }
+        // Long upward scrolls each land on the oldest rendered message and reveal the messages
+        // above it, including the page still in the store, until the first messages are reached.
+        try assert(try revealWholeTranscript(clicks: 40, timeout: .seconds(150)), "Scrolling on to the top of the history should reveal every message above the window.")
+        try assert(value() == "Showing latest 120 of 120 messages", "Every message is revealed; value=\(value()).")
+        try scrollTranscript(clicks: -150, until: { try isVisible(oldest) }, limit: 5, settle: .seconds(1))
+        try waitUntil(timeout: .seconds(5), "Scrolling on to the top of the history should land on its first messages.") { try isVisible(oldest) }
+        try attach("scrolling-to-the-top-of-the-history-lands-on-the-first-messages")
+    }
+
+    // case-contract: test_claude_earlier_turn_tool_calls_render_inline | A Claude Code fixture turn that writes commentary, runs shell commands (one failing) and an MCP call, then answers keeps each call in Playhouse's own transcript placed after the message written before it. Once a later turn starts, CLI/XPC history still returns the earlier turn's calls as timeline activities, apart from the latest turn's activities: each shell call carries its stated purpose, its exact command and the output it returned, the failing call reports failed, and the MCP call exposes neither its arguments nor its raw result. A history page returns only the calls placed on its own messages, so the newest page carries none of them and the page before it carries them all. While its turn is the latest, a call stays in Worked for and is not shown inline. Once a later turn starts, the visible conversation shows each earlier call inline between those messages, in order, each shell call as one line with the tool's name and the start of its command, a command longer than the row or spanning several lines cut to its first line with an ellipsis, which expands to its purpose and full IN and OUT blocks; the MCP row has no IN or OUT block, the turn's answer renders a numbered list written right under a paragraph line as separate items whose inline code text is unchanged, and the rows are still there after reopening the task.
+    func test_claude_earlier_turn_tool_calls_render_inline() throws {
+        try assertEarlierTurnToolCallsRenderInline(
+            provider: "claude", executableName: "claude-fixture-timeline-tools",
+            callIDs: ["toolu_timeline_status", "toolu_timeline_list", "toolu_timeline_fail", "toolu_timeline_mcp"],
+            summaries: ["Check repository status", "List fixture files"]
+        )
+    }
+
+    // case-contract: test_codex_earlier_turn_tool_calls_render_inline | A Codex app-server fixture thread whose earlier turn reports commentary, command executions (one failing) and an MCP call between its messages keeps those items in their place in history: once a later turn starts, CLI/XPC history returns each earlier call as a timeline activity placed after the message the thread listed before it, with its working directory, exact command and aggregated output, the failing command reports failed, and the MCP call exposes neither its arguments nor its raw result. Commentary on either side of a call stays a separate message instead of merging across it. A history page returns only the calls placed on its own messages, so the newest page carries none of them and the page before it carries them all. While its turn is the latest, a call stays in Worked for and is not shown inline. Once a later turn starts, the visible conversation shows each earlier call inline between those messages, in order, each shell call as one line with the tool's name and the start of its command, a command longer than the row or spanning several lines cut to its first line with an ellipsis, which expands to its working directory and full IN and OUT blocks; the MCP row has no IN or OUT block, the turn's answer renders a numbered list written right under a paragraph line as separate items whose inline code text is unchanged, and the rows are still there after reopening the task.
+    func test_codex_earlier_turn_tool_calls_render_inline() throws {
+        try assertEarlierTurnToolCallsRenderInline(
+            provider: "codex", executableName: "codex-fixture-unique-turns-timeline-tool-calls",
+            callIDs: ["item_timeline_status", "item_timeline_list", "item_timeline_fail", "item_timeline_mcp"],
+            summaries: ["in /tmp/playhouse-fixture", "in /tmp/playhouse-fixture"]
+        )
+    }
+
+    // case-contract: test_conversation_rejects_invalid_image_attachments | Malformed image data is rejected with a visible composer error and an invalid_argument bridge response, without creating conversation history or advancing task status.
+    func test_conversation_rejects_invalid_image_attachments() throws {
+        try launchApp(defaultParent: fixture.parent.path)
+        try createTaskFixture(title: "Invalid image conversation", roots: [fixture.primary.path])
+        try openTask(named: "Invalid image conversation")
+        let invalid = dataDirectory.appendingPathComponent("invalid-chat-image.png")
+        try Data("not an image".utf8).write(to: invalid)
+        let composer = try waitFor("message-composer")
+        try setClipboardPNG(Data("not an image".utf8))
+        try click(composer)
+        try keys("ctrl+v")
+        let error = try waitFor("codex-chat-error", timeout: .seconds(5))
+        try assert("\(error.label) \(error.value ?? "")".lowercased().contains("valid images"),
+                   "Pasting malformed image bytes should show a visible validation error: \(error.label)")
+        try assert(try waitFor("send-message-button").enabled == false, "An invalid image must not enable send.")
+        try attach("invalid-image-rejected")
+
+        let taskID = try taskID(named: "Invalid image conversation")
+        let bridgeResult = try runCLI(["conversation", "send", taskID, "--image", invalid.path], expectedStatus: 2)
+        try assert((bridgeResult["error"] as? [String: Any])?["code"] as? String == "invalid_argument", "The bridge should reject the image: \(bridgeResult)")
+        try assert(try taskRecord(id: taskID)?["status"] as? String == "Backlog", "Rejecting the image must not advance the task.")
+        let history = try cli(["conversation", "history", taskID])
+        try assert((history["messages"] as? [Any])?.count == 0, "Rejecting the image must not create history.")
+    }
+
+    // case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The latest active process, including a long command, appears outside Working for on one truncated line once it has run for a second, and in the window it is first listed inside until then, so a process reported started and finished together never flashes outside; older active processes remain inside, and completion moves it inside. The conversation header has no live activity line while responding. Working for renders open while the turn runs, so its progress is visible without a click and lists the in-flight calls instead of a Thinking row, and it is still open after leaving and reopening the task mid-turn; every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer closes the section back into a clean collapsed Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
+    func test_conversation_shows_mcp_and_dynamic_tool_activity() throws {
+        let executable = codexFixture(named: "codex-fixture-tool-activity")
+        try assert(FileManager.default.isExecutableFile(atPath: executable.path), "The tool activity fixture should be installed.")
+        codexFixtureExecutable = executable.path
+        // Codex holds the long command's start until the window is watched, to see where it first lands.
+        let commandStart = executable.path + ".tool-command-start"
+        for suffix in ["-ready", "-release"] { try? FileManager.default.removeItem(atPath: commandStart + suffix) }
+        try Data("hold\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-pause"))
+        let toolReady = URL(fileURLWithPath: executable.path + ".tool-ready")
+        let toolReleaseLatest = URL(fileURLWithPath: executable.path + ".tool-release-latest")
+        let toolRelease = URL(fileURLWithPath: executable.path + ".tool-release")
+        defer {
+            try? Data("release\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-release"))
+            try? FileManager.default.removeItem(atPath: commandStart + "-pause")
+            try? Data("Release newest tool after assertion failure.\n".utf8).write(to: toolReleaseLatest)
+            try? Data("Release tool completions after assertion failure.\n".utf8).write(to: toolRelease)
+        }
+        try launchApp(defaultParent: fixture.primary.path)
+        try cli(["task", "create", "--title", "Tool activity", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
+        let taskID = try taskID(named: "Tool activity")
+        try openTask(named: "Tool activity")
+        try sendTranscriptPrompt("Show tool activity.")
+
+        let latestActiveID = "codex-activity-row-item_fixture_active_long_command"
+        // Its text holds live durations that change on every read, so it is waited for by presence
+        // rather than by `waitFor`, which waits for two identical reads.
+        let details = "codex-activity-details"
+        // One read of the section's subtree: the command stays listed in it for only a second.
+        func listed(_ id: String) throws -> AccessibleElement? {
+            (try? queryInside(details, id: "codex-activity-row-\(id)"))?.first
+        }
+        // A running command takes the live row only once it has run for a second; until then
+        // Working for lists it, so one reported started and finished at once never flashes there.
+        try waitUntil(timeout: .seconds(20), "The other tool calls should have started.") { fileExists(commandStart + "-ready") }
+        _ = try waitForPresence("codex-activity-row-item_fixture_mcp_call", timeout: .seconds(10))
+        // The command is listed for less than a second, shorter than a one-shot accessibility
+        // read takes here, so a watcher already following the open list catches where it first
+        // lands. Codex reports the start only once the watcher follows the list.
+        let watch = try LinuxAccessibilityWatch(fixture: self, inside: details, id: "codex-activity-row-item_fixture_active_long_command")
+        try waitUntil(timeout: .seconds(20), "The watcher should follow Working for before the command starts.") { watch.isReady }
+        try Data("release\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-release"))
+        try waitUntil(timeout: .seconds(10), "A command that has just started is first listed inside Working for, not given the live row.") {
+            watch.matched
+        }
+        watch.stop()
+        try waitUntil(timeout: .seconds(20), "The fixture should pause after the tool start notifications.") { fileExists(toolReady.path) }
+        try waitUntil(timeout: .seconds(5), "Once it has run for a second the still-running command leaves Working for for its live row.") {
+            try listed("item_fixture_active_long_command") == nil && query(latestActiveID) != nil
+        }
+        try assert(try query("current-activity-indicator") == nil, "The conversation header should not show a live activity line while responding.")
+        // The open Working for list can outgrow the viewport, and then the transcript follows
+        // the live activity. Either way the viewport must show the turn, never blank space.
+        try waitUntil(timeout: .seconds(5), "While the sent turn is still held active, the transcript must show the submitted message, or the latest live activity below it, instead of blank space.") {
+            guard let viewport = try query("conversation-scroll-view"),
+                  let message = try queryAll("user-message-*", containing: "Show tool activity.").first else { return false }
+            if message.top >= viewport.top && message.bottom <= viewport.bottom { return true }
+            guard let latest = try query(latestActiveID) else { return false }
+            return message.bottom <= latest.top && latest.top >= viewport.top && latest.bottom <= viewport.bottom
+        }
+        try assert(try waitForPresence(latestActiveID).height < 45, "The long active command should remain a single truncated line.")
+        _ = try waitFor("codex-activity-disclosure", timeout: .seconds(10)) { ($0.value ?? "").hasPrefix("Expanded") }
+        try waitUntil(timeout: .seconds(5), "Working for should list its activity.") { try query(details) != nil }
+        _ = try waitForPresence("codex-activity-row-item_fixture_mcp_call", timeout: .seconds(10))
+        try assert(try query("codex-activity-thinking") == nil, "Thinking should give way once Working for lists activity.")
+        try attach("working-for-stays-open-while-the-turn-runs")
+        // Activity rows stay one line until expanded; their details and durations are child
+        // texts of the expanded row, so reading them expands it.
+        func rowText(_ id: String) throws -> String {
+            if let toggle = try query("codex-activity-toggle-\(id)"), toggle.value == "collapsed" {
+                _ = try revealInConversation("codex-activity-toggle-\(id)")
+                try click(waitFor("codex-activity-toggle-\(id)"))
+                _ = try waitFor("codex-activity-duration-\(id)", timeout: .seconds(5))
+            }
+            return [try waitForPresence("codex-activity-row-\(id)").label,
+                    // A static text's string is its value to XCUITest; GTK names it with the label.
+                    try query("codex-activity-detail-\(id)").map { $0.value ?? $0.label } ?? "",
+                    try query("codex-activity-duration-\(id)")?.value ?? ""].joined(separator: " ")
+        }
+        func containsPositiveDuration(_ value: String) -> Bool {
+            value.range(of: #"Duration · [1-9][0-9]* ms"#, options: .regularExpression) != nil
+        }
+        func containsPositiveRunningDuration(_ value: String) -> Bool {
+            value.range(of: #"Running · [1-9][0-9]* ms"#, options: .regularExpression) != nil
+        }
+        for id in ["item_fixture_mcp_call", "item_fixture_dynamic_call", "item_fixture_dynamic_legacy"] {
+            try waitUntil(timeout: .seconds(10), "Older calls should remain inside expanded Working for: \(id)") { try listed(id) != nil }
+        }
+        try assert(try listed("item_fixture_active_long_command") == nil, "The active command should stay outside expanded Working for.")
+        try assert(try waitForPresence(latestActiveID).label.contains("In progress"), "The live command reads in progress.")
+        for id in ["item_fixture_mcp_call", "item_fixture_dynamic_call"] {
+            let liveDuration = try queryInside(details, id: "codex-activity-duration-\(id)").first
+            try assert(liveDuration != nil, "Expanded Working for should show a live duration for \(id).")
+            try assert(containsPositiveRunningDuration(liveDuration?.value ?? liveDuration?.label ?? ""),
+                       "The live duration for \(id) should contain positive elapsed time in milliseconds: \(String(describing: liveDuration))")
+        }
+        try waitUntil(timeout: .seconds(5), "The MCP call reads in progress.") { try listed("item_fixture_mcp_call")?.label.contains("In progress") == true }
+        try waitUntil(timeout: .seconds(5), "The dynamic call reads in progress.") { try listed("item_fixture_dynamic_call")?.label.contains("In progress") == true }
+        // Leaving and reopening the task mid-turn lands on the same open section, with this
+        // turn's calls still readable; a cold reopen cannot reconstruct the live elapsed time.
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("board-title", timeout: .seconds(10))
+        try openTask(named: "Tool activity")
+        _ = try waitFor("codex-activity-disclosure", timeout: .seconds(20))
+        _ = try waitFor("codex-activity-disclosure", timeout: .seconds(15)) { ($0.value ?? "").hasPrefix("Expanded") }
+        try waitUntil(timeout: .seconds(10), "Working for should list its activity.") { try query(details) != nil }
+        for id in ["item_fixture_mcp_call", "item_fixture_dynamic_call", "item_fixture_dynamic_legacy"] {
+            try waitUntil(timeout: .seconds(10), "Reopening mid-turn should still show in-flight calls inside Working for: \(id)") { try listed(id) != nil }
+        }
+        try waitUntil(timeout: .seconds(5), "A reopened in-flight call should still read as in progress.") { try listed("item_fixture_mcp_call")?.label.contains("In progress") == true }
+        _ = try waitForPresence(latestActiveID, timeout: .seconds(10))
+        try waitUntil(timeout: .seconds(5), "The active command should stay outside expanded Working for after reopening.") {
+            try listed("item_fixture_active_long_command") == nil
+        }
+        // The open section is a default, not a lock: a reader can fold it mid-turn, and it must
+        // stay folded across the activity updates that follow.
+        try assert(try revealInConversation("codex-activity-disclosure"), "The open section's disclosure should be in view before folding it.")
+        try toggleDisclosure("codex-activity-disclosure", to: "Collapsed")
+        try waitForAbsence(details, timeout: .seconds(5))
+        try assert(try query("codex-activity-row-item_fixture_mcp_call") == nil, "Folding hides the MCP row.")
+        try assert(try query("codex-activity-row-item_fixture_dynamic_call") == nil, "Folding hides the dynamic row.")
+        try attach("a-reader-can-fold-the-section-while-the-turn-runs")
+        try Data("Finish the newest call first.\n".utf8).write(to: toolReleaseLatest)
+        // The finished command leaves the live slot outside the section; while the section is
+        // folded it is rendered nowhere, which is the observable signal that the update landed.
+        try waitForAbsence(latestActiveID, timeout: .seconds(10))
+        try assert((try waitFor("codex-activity-disclosure").value ?? "").hasPrefix("Collapsed"),
+                   "An activity update arriving mid-turn must not reopen a section the reader folded.")
+        try assert(try query(details) == nil, "The reader's mid-turn collapse should survive the completing command.")
+        try toggleDisclosure("codex-activity-disclosure", to: "Expanded")
+        try waitUntil(timeout: .seconds(5), "Working for should list its activity.") { try query(details) != nil }
+        try waitUntil(timeout: .seconds(10), "A completed command should move inside Working for.") {
+            try listed("item_fixture_active_long_command") != nil
+        }
+        try waitUntil(timeout: .seconds(5),
+                   "The command should read Completed once the section is reopened.") { try listed("item_fixture_active_long_command")?.label.contains("Completed") == true }
+        for id in ["item_fixture_mcp_call", "item_fixture_dynamic_call", "item_fixture_dynamic_legacy"] {
+            try assert(try queryAll("codex-activity-row-\(id)").count == 1, "One row for \(id).")
+        }
+        try Data("Release tool completions.\n".utf8).write(to: toolRelease)
+        func activityRowShows(_ id: String, _ status: String) throws -> Bool {
+            try queryAll("codex-activity-row-\(id)").contains { $0.label.contains(status) }
+        }
+        try waitUntil(timeout: .seconds(15), "The long command should complete inside Working for.") {
+            try activityRowShows("item_fixture_active_long_command", "Completed")
+        }
+        // The final answer folds the turn's activity into Worked for; reopen it once settled.
+        let workedFor = try waitFor("codex-activity-disclosure", timeout: .seconds(30)) {
+            $0.label.hasPrefix("Worked for") || $0.name.hasPrefix("Worked for")
+        }
+        try assert((workedFor.value ?? "").hasPrefix("Collapsed"), "The final answer should fold the open section back into a clean Worked for: \(workedFor.value ?? "")")
+        try attach("worked-for-closes-when-the-final-answer-arrives")
+        var reopenCount = 0
+        try waitUntil(timeout: .seconds(30), "Lifecycle completions should update the existing rows.") {
+            if try query(details) == nil, reopenCount < 3 {
+                _ = try revealInConversation("codex-activity-disclosure")
+                try click(waitFor("codex-activity-disclosure"))
+                reopenCount += 1
+                return false
+            }
+            let shown = try activityRowShows("item_fixture_mcp_call", "Completed")
+                && activityRowShows("item_fixture_dynamic_call", "Failed")
+                && activityRowShows("item_fixture_dynamic_legacy", "Completed")
+            // Expanded rows can extend below the visible transcript.
+            if !shown, let view = try query("conversation-scroll-view") { try scroll(over: view, clicks: 4) }
+            return shown
+        }
+        // A finished row is one line; expanding it shows its detail and duration.
+        _ = try revealInConversation("codex-activity-row-item_fixture_dynamic_call")
+        var listedDynamic: AccessibleElement?
+        try waitUntil(timeout: .seconds(5), "The finished dynamic call should be listed inside Working for.") {
+            listedDynamic = try listed("item_fixture_dynamic_call")
+            return listedDynamic != nil
+        }
+        let collapsedDynamic = try unwrap(listedDynamic)
+        try assert(collapsedDynamic.height < 45, "A collapsed tool row is a single line: \(collapsedDynamic.bounds)")
+        try assert(try query("codex-activity-detail-item_fixture_dynamic_call") == nil, "A collapsed row hides its detail.")
+        try assert(try query("codex-activity-duration-item_fixture_dynamic_call") == nil, "A collapsed row hides its duration.")
+        let dynamicToggle = "codex-activity-toggle-item_fixture_dynamic_call"
+        try assert(try waitFor(dynamicToggle).value == "collapsed", "The finished row's toggle reads collapsed: \(try waitFor(dynamicToggle).value ?? "nil")")
+        try attach("collapsed-tool-row-is-one-line", elementID: "codex-activity-row-item_fixture_dynamic_call")
+        try click(waitFor(dynamicToggle))
+        let dynamicDetail = try waitFor("codex-activity-detail-item_fixture_dynamic_call", timeout: .seconds(5))
+        try assert("\(dynamicDetail.label) \(dynamicDetail.value ?? "")".contains("Tool call failed"), "The detail says the call failed: \(dynamicDetail.label)")
+        let duration = try waitFor("codex-activity-duration-item_fixture_dynamic_call")
+        try assert((duration.value ?? duration.label) == "Duration · 37 ms", "Expanding a row shows its duration: \(duration.value ?? duration.label)")
+        let expandedDynamic = try waitFor("codex-activity-row-item_fixture_dynamic_call")
+        try assert(expandedDynamic.height > 45, "The expanded row grows past one line: \(expandedDynamic.bounds)")
+        try attach("expanded-tool-row-shows-its-detail-and-duration", elementID: "codex-activity-row-item_fixture_dynamic_call")
+        try click(waitFor(dynamicToggle))
+        try waitUntil(timeout: .seconds(5), "Collapsing returns the row to one line.") {
+            try query("codex-activity-detail-item_fixture_dynamic_call") == nil
+                && (query("codex-activity-row-item_fixture_dynamic_call")?.height ?? 100) < 45
+        }
+        func assertCompletedRows(_ context: String) throws {
+            let mcp = try waitFor("codex-activity-row-item_fixture_mcp_call", timeout: .seconds(20))
+            let dynamic = try waitFor("codex-activity-row-item_fixture_dynamic_call", timeout: .seconds(10))
+            let legacy = try waitFor("codex-activity-row-item_fixture_dynamic_legacy", timeout: .seconds(10))
+            try assert(mcp.label.contains("MCP · lookup") && mcp.label.contains("Completed"), "\(context): the MCP row: \(mcp.label)")
+            let mcpText = try rowText("item_fixture_mcp_call")
+            try assert(mcpText.contains("fixture-server"), "\(context): the MCP row names its server: \(mcpText)")
+            try assert(mcpText.contains("Returned 1 result item"), "\(context): the MCP row summarizes its result: \(mcpText)")
+            try assert(containsPositiveDuration(mcpText), "\(context): the completed MCP call should display its positive measured duration: \(mcpText)")
+            try assert(dynamic.label.contains("Tool · summarize") && dynamic.label.contains("Failed"), "\(context): the dynamic row: \(dynamic.label)")
+            let dynamicText = try rowText("item_fixture_dynamic_call")
+            try assert(dynamicText.contains("Tool call failed"), "\(context): the dynamic row's detail: \(dynamicText)")
+            try assert(dynamicText.contains("Duration · 37 ms"), "\(context): the dynamic row's duration: \(dynamicText)")
+            try assert(legacy.label.contains("Tool · legacySummary") && legacy.label.contains("Completed"), "\(context): the legacy row: \(legacy.label)")
+            let legacyText = try rowText("item_fixture_dynamic_legacy")
+            try assert(legacyText.contains("Returned 1 result item"), "\(context): the legacy row's summary: \(legacyText)")
+            try assert(containsPositiveDuration(legacyText), "\(context): the legacy call's positive duration: \(legacyText)")
+            let rendered = [mcp.label, mcpText, dynamic.label, dynamicText, legacy.label, legacyText].joined(separator: " ")
+            try assert(!rendered.contains("RAW_ARGUMENT_SECRET") && !rendered.contains("RAW_RESULT_SECRET"), "\(context): arguments and raw results stay private.")
+            try assert(!transcriptContains("RAW_ARGUMENT_SECRET") && !transcriptContains("RAW_RESULT_SECRET"), "\(context): the transcript shows no raw text.")
+            for id in ["item_fixture_mcp_call", "item_fixture_dynamic_call", "item_fixture_dynamic_legacy"] {
+                try assert(try queryAll("codex-activity-row-\(id)").count == 1, "\(context): one row for \(id).")
+            }
+        }
+        try assertCompletedRows("Live turn")
+
+        let savedActivities = try cli(["conversation", "history", taskID])["activities"] as? [[String: Any]] ?? []
+        try assert(savedActivities.filter { $0["id"] as? String == "item_fixture_mcp_call" }.count == 1, "History holds one MCP call.")
+        try assert(savedActivities.filter { $0["id"] as? String == "item_fixture_dynamic_call" }.count == 1, "History holds one dynamic call.")
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Tool activity")
+        _ = try revealInConversation("codex-activity-disclosure")
+        try toggleDisclosure("codex-activity-disclosure", to: "Expanded")
+        try waitUntil(timeout: .seconds(5), "Working for should list its activity.") { try query(details) != nil }
+        try assertCompletedRows("Reloaded history")
+        try attach("tool-activity-after-history-reload")
+    }
+
+    // case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering.
+    func test_conversation_shows_context_compaction() throws {
+        let executable = codexFixture(named: "codex-fixture-context-compaction")
+        try assert(FileManager.default.isExecutableFile(atPath: executable.path), "The context compaction fixture should be installed.")
+        codexFixtureExecutable = executable.path
+        let ready = URL(fileURLWithPath: executable.path + ".compaction-ready")
+        let release = URL(fileURLWithPath: executable.path + ".compaction-release")
+        defer { try? Data("Release compaction after assertion failure.\n".utf8).write(to: release) }
+        try launchApp(defaultParent: fixture.primary.path)
+        try cli(["task", "create", "--title", "Context compaction", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
+        let taskID = try taskID(named: "Context compaction")
+        try openTask(named: "Context compaction")
+        try sendTranscriptPrompt("Compact the context.")
+
+        let rowID = "context-compaction-row-item_playhouse_compaction"
+        let sentinel = "COMPACTION_OPAQUE_SENTINEL"
+        try waitUntil(timeout: .seconds(20), "The fixture should hold the compaction.") { FileManager.default.fileExists(atPath: ready.path) }
+        let row = try waitFor(rowID, timeout: .seconds(10))
+        try assert(row.label.contains("In progress"), "The running compaction reads in progress: \(row.label)")
+        try assert(try queryAll(rowID).count == 1, "The compaction is one row.")
+        try assert(!"\(row.label) \(row.value ?? "")".contains(sentinel), "The compaction row must not render its opaque payload.")
+        try assert(!transcriptContains(sentinel), "The transcript must not render the opaque payload.")
+        try attach("compaction-in-progress")
+        try Data("Release context compaction.\n".utf8).write(to: release)
+        _ = try waitFor(rowID, timeout: .seconds(20)) { $0.label.contains("Completed") }
+        // The turn's end reloads the transcript; the row is briefly absent while that happens.
+        try waitUntil(timeout: .seconds(5), "The completed compaction should remain exactly one row after the transcript reloads.") {
+            try queryAll(rowID).count == 1
+        }
+        let completed = try waitFor(rowID)
+        try assert(!"\(completed.label) \(completed.value ?? "")".contains(sentinel), "The completed row must not render its opaque payload.")
+        try assert(!transcriptContains(sentinel), "The transcript must not render the opaque payload once completed.")
+        let finalMessage = try waitFor("assistant-message-*", containing: "Context compaction completed.", timeout: .seconds(10))
+        try assert(completed.top < finalMessage.top, "The compaction precedes the answer.")
+        try attach("compaction-completed")
+        let activities = try cli(["conversation", "history", taskID])["activities"] as? [[String: Any]] ?? []
+        try assert(activities.filter { $0["isContextCompaction"] as? Bool == true }.count == 1, "History holds one compaction.")
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Context compaction")
+        let reloaded = try waitFor(rowID, timeout: .seconds(20))
+        try assert(reloaded.label.contains("Completed"), "The reloaded compaction reads completed: \(reloaded.label)")
+        try assert(try queryAll(rowID).count == 1, "The reloaded compaction is one row.")
+        try assert(!"\(reloaded.label) \(reloaded.value ?? "")".contains(sentinel), "The reloaded row must not render its opaque payload.")
+        try assert(!transcriptContains(sentinel), "The reloaded transcript must not render the opaque payload.")
+        let reloadedAnswer = try waitFor("assistant-message-*", containing: "Context compaction completed.")
+        try assert(reloaded.top < reloadedAnswer.top, "The reloaded compaction precedes the answer.")
+    }
 }
 
 extension LinuxUIFixture {
     static let cases17: [String: LinuxUICase] = [
+        "test_codex_agent_image_published_during_active_turn": { try $0.test_codex_agent_image_published_during_active_turn() },
+        "test_conversation_rejects_invalid_image_attachments": { try $0.test_conversation_rejects_invalid_image_attachments() },
+        "test_conversation_shows_context_compaction": { try $0.test_conversation_shows_context_compaction() },
+        "test_conversation_shows_mcp_and_dynamic_tool_activity": { try $0.test_conversation_shows_mcp_and_dynamic_tool_activity() },
+        "test_conversation_follows_latest_streamed_messages": { try $0.test_conversation_follows_latest_streamed_messages() },
+        "test_conversation_loads_newest_messages_before_older_history": { try $0.test_conversation_loads_newest_messages_before_older_history() },
+        "test_claude_turn_progress_reaches_other_windows_mid_turn": { try $0.test_claude_turn_progress_reaches_other_windows_mid_turn() },
+        "test_codex_turn_progress_reaches_other_windows_mid_turn": { try $0.test_codex_turn_progress_reaches_other_windows_mid_turn() },
+        "test_claude_earlier_turn_tool_calls_render_inline": { try $0.test_claude_earlier_turn_tool_calls_render_inline() },
+        "test_codex_earlier_turn_tool_calls_render_inline": { try $0.test_codex_earlier_turn_tool_calls_render_inline() },
         "test_claude_running_turn_shows_tool_calls_after_their_messages": { try $0.test_claude_running_turn_shows_tool_calls_after_their_messages() },
     ]
 }
