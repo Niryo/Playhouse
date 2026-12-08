@@ -1048,18 +1048,65 @@ private final class PlainTextCoordinator {
 /// editor replaces it.
 private struct LinuxDiffText: PHView {
     let editor: PHNativeDiffEditor
+    /// Whether a diff was already shown this session. The two text columns take no load, but the
+    /// presentation reports them as one editor kept for the session, as macOS keeps Monaco warm.
+    @MainActor private static var hasPresented = false
 
     var body: some PHView {
-        AtomStack(props: StackProps(axis: "h", spacing: 12, align: "top"), common: AtomCommon(testID: "diff-editor", fillWidth: true, fillHeight: true)) {
+        AtomStack(
+            props: StackProps(axis: "h", spacing: 12, align: "top"),
+            common: AtomCommon(testID: "diff-editor", value: Self.accessibilityValue(editor.diff), fillWidth: true, fillHeight: true)
+        ) {
             column(editor.diff.original ?? "", testID: "diff-editor-original")
             column(editor.diff.modified ?? editor.diff.message ?? "", testID: "diff-editor-modified")
         }
-        .onAppear {
-            editor.isReady = true
-            let original = (editor.diff.original ?? "").components(separatedBy: "\n")
-            let modified = (editor.diff.modified ?? "").components(separatedBy: "\n")
-            editor.diffChangeCount = modified.difference(from: original).count
+        .onAppear { present(editor.diff) }
+        .onChange(of: editor.diff) { _, diff in present(diff) }
+    }
+
+    private func present(_ diff: WorkspaceFileDiff) {
+        editor.isReady = true
+        editor.diffChangeCount = Self.changedLineGroups(diff)
+        editor.presentation = DiffEditorPresentation(editorTag: "1", path: diff.path, reusedWarmEditor: Self.hasPresented)
+        Self.hasPresented = true
+    }
+
+    /// The diff as macOS's Monaco view reports it to accessibility.
+    private static func accessibilityValue(_ diff: WorkspaceFileDiff) -> String {
+        guard diff.isText else { return diff.message ?? "Text diff unavailable." }
+        return "Original:\n\(diff.original ?? "")\nModified:\n\(diff.modified ?? "")"
+    }
+
+    /// The number of separate runs of changed lines, as Monaco counts a diff's line changes: a
+    /// line replaced by another is one change, not a removal and an insertion.
+    private static func changedLineGroups(_ diff: WorkspaceFileDiff) -> Int {
+        let original = (diff.original ?? "").components(separatedBy: "\n")
+        let modified = (diff.modified ?? "").components(separatedBy: "\n")
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        for change in modified.difference(from: original) {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
         }
+        // Walk both sides together; a run ends where an unchanged line is reached on both.
+        var groups = 0
+        var inGroup = false
+        var oldIndex = 0
+        var newIndex = 0
+        while oldIndex < original.count || newIndex < modified.count {
+            if removed.contains(oldIndex) || inserted.contains(newIndex) {
+                if !inGroup { groups += 1; inGroup = true }
+                if removed.contains(oldIndex) { oldIndex += 1 }
+                if inserted.contains(newIndex) { newIndex += 1 }
+            } else {
+                inGroup = false
+                oldIndex += 1
+                newIndex += 1
+            }
+        }
+        return groups
     }
 
     private func column(_ text: String, testID: String) -> some PHView {

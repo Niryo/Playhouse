@@ -84,7 +84,13 @@ for case in "${selected[@]}"; do
   mkdir -m 700 "$XDG_RUNTIME_DIR" "$TMPDIR"
   mkdir -m 700 "$PLAYHOUSE_DATA_DIRECTORY"
   export PLAYHOUSE_E2E_DEFAULTS_SUITE="$PLAYHOUSE_DATA_DIRECTORY/preferences"
-  python3 /src/scripts/prepare-e2e-fixture.py --fixture-root "$case_root/fixtures"
+  # The staged/unstaged diffs case reads the changes repository with its edits in place, as
+  # scripts/test-ui.sh prepares it for macOS; every case has its own fixture root.
+  fixture_options=()
+  if [[ "$case" == test_task_workspace_changes_group_staged_and_unstaged_diffs ]]; then
+    fixture_options=(--workspace-changes)
+  fi
+  python3 /src/scripts/prepare-e2e-fixture.py --fixture-root "$case_root/fixtures" "${fixture_options[@]}"
   bash /src/scripts/install-ui-provider-fixtures.sh "$case_root/fixtures"
   # These cases read their provider fixture from the runner's environment; every other case
   # picks its fixture in Swift, as the macOS suite does.
@@ -128,7 +134,8 @@ for case in "${selected[@]}"; do
     if [[ "$1" == test_settings_status_sounds_toggle_mutes_task_sounds ||
           "$1" == test_waiting_response_task_moves_to_review_manually ||
           "$1" == test_waiting_and_blocked_tasks_move_directly_to_review_and_done ||
-          "$1" == test_task_progress_reports_publish_persist_and_clear ]]; then
+          "$1" == test_task_progress_reports_publish_persist_and_clear ||
+          "$1" == test_codex_interrupted_turn_blocks_with_reason_and_can_retry ]]; then
       pulseaudio -n --log-target=stderr --daemonize=yes --disable-shm=true --exit-idle-time=-1 \
         --load=module-native-protocol-unix --load=module-null-sink
       audio=true

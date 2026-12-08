@@ -51,6 +51,35 @@ package struct AtomCard<Content: PHView>: PHView {
             )
         }
         .phGtkContextMenu(props.menu ?? [], onSelect: onMenu)
+        .overlay(alignment: .leading) {
+            if let fraction = props.meter { meter(fraction) }
+        }
+    }
+
+    /// The card's leading-edge meter (a running task's CPU use), as macOS draws it: a faint
+    /// track along the card's edge, filled from the bottom by `fraction`. macOS reveals a
+    /// green-to-red gradient up to the fill's top; GTK draws the fill in the gradient's color at
+    /// that height, so a low reading stays green and a full one reads red.
+    private func meter(_ fraction: Double) -> some PHView {
+        let filled = min(1, max(0, fraction))
+        let stops = CPUUsageHeatmap.gradientStops
+        let bottom = stops[0], top = stops[stops.count - 1]
+        let fill = PHColor(hue: bottom.hue + (top.hue - bottom.hue) * filled,
+                           saturation: bottom.saturation, brightness: bottom.brightness)
+        let track = PHColor(hue: bottom.hue, saturation: bottom.saturation, brightness: bottom.brightness, opacity: 0.15)
+        return PHGeometryReader { proxy in
+            PHVStack(spacing: 0) {
+                PHSpacer(minLength: 0)
+                fill.frame(width: 4, height: proxy.size.height.isFinite ? proxy.size.height * filled : 0)
+            }
+            .frame(width: 4, height: proxy.size.height.isFinite ? proxy.size.height : 0)
+            .background(track)
+        }
+        .frame(width: 4)
+        .padding(.vertical, 1)
+        // As macOS's `allowsHitTesting(false)`: the card's own button takes clicks on its edge.
+        .phPassesPointerThrough()
+        .phAccessibility(AtomCommon(testID: props.meterTestID, label: props.meterLabel))
     }
 }
 #endif
