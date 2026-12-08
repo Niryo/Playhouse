@@ -229,9 +229,10 @@ extension PlayhouseUITests {
                        "The backfilled reply is recorded exactly once.")
         XCTAssertEqual(try historyTexts(taskID: taskID, environment: environment).filter { $0.contains("After restart.") },
                        ["After restart.", "After restart."], "The backfilled answer is recorded without the outcome command it echoed.")
-        XCTAssertTrue(waitUntil({
-            self.app.groups.matching(NSPredicate(format: "label == %@", "After restart.")).count == 2
-        }, timeout: 15), "The window shows the backfilled reply once, after the earlier one.")
+        // Count message rows only: a message's markdown paragraph is a group with the same label.
+        let afterRestartRows = app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "assistant-message-", "After restart."))
+        XCTAssertTrue(waitUntil({ afterRestartRows.count == 2 }, timeout: 15),
+                      "The window shows the backfilled reply once, after the earlier one: \(afterRestartRows.allElementsBoundByIndex.map(\.identifier))")
         attachScreenshot(named: "codex-reattach-4-backfilled-while-down")
         XCTAssertFalse(element("codex-chat-error").exists)
     }
@@ -381,8 +382,8 @@ extension PlayhouseUITests {
         XCTAssertEqual(agentManifest(kind: "codex", service: environment)?.manifest["process"] as? NSDictionary, server as NSDictionary, "The tick follows the turn on the same app-server.")
         XCTAssertEqual(agentManifests().filter { $0.kind == "codex" && $0.manifest["serviceName"] as? String == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] }.count, 1, "No second app-server is started.")
         touch(executable + ".reattach-release")
-        // The fixture writes "After restart." as commentary, which folds into Worked for as the
-        // turn ends; the settled transcript below shows it once.
+        // The fixture writes "After restart." as commentary; with no final answer the turn does not
+        // fold, so it stays a visible reply, and the settled transcript below shows it once.
         XCTAssertTrue(waitForStatus(taskID, "Waiting Response", environment: environment))
         let settled = try runCLI(["task", "get", taskID], extraEnvironment: environment)["result"] as? [String: Any]
         XCTAssertFalse((settled?["statusMessage"] as? String ?? "").contains("restarting"), "A followed turn shows no restart notice.")
