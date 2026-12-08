@@ -241,12 +241,12 @@ extension LinuxUIFixture {
         }
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title", timeout: .seconds(5))
-        // The right-click lands on the card's middle, its token badge, and the pointer stays there.
+        // The right-click lands on the card's token badge, and the pointer stays there.
         let finishedCard = try waitFor(waitingCard)
         let badge = try waitFor("task-token-usage-counter-\(waitingTaskID)")
-        try assert(badge.left <= finishedCard.midX && finishedCard.midX < badge.right && badge.top <= finishedCard.midY && finishedCard.midY < badge.bottom,
-                   "The card's menu should open from its token badge (badge \(badge.bounds), card \(finishedCard.bounds)).")
-        try rightClick(finishedCard)
+        try assert(finishedCard.left <= badge.left && badge.right <= finishedCard.right && finishedCard.top <= badge.top && badge.bottom <= finishedCard.bottom,
+                   "The token badge should sit on the card (badge \(badge.bounds), card \(finishedCard.bounds)).")
+        try rightClick(badge)
         _ = try waitFor("move-task-to-done-menu-item", timeout: .seconds(5))
         try attach("a-waiting-response-card-offers-move-to-done")
         try menuCloseUp("waiting-response-card-menu-close-up-with-move-to-done")

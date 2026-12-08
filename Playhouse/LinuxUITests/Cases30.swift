@@ -198,8 +198,13 @@ extension LinuxUIFixture {
         // The same branch again is rejected in the window and leaves the task unchanged.
         let firstBranchField = try waitFor("conversation-repository-new-worktree-branch", timeout: .seconds(5))
         try replaceText(in: firstBranchField, with: "second-line")
-        try click(waitFor("conversation-repository-add-worktree-button"))
-        let error = try waitFor("codex-chat-error", timeout: .seconds(10))
+        // Right after the popover re-renders for the chosen branch, GTK can take the first press
+        // for the old button (see openWorktreeMenu); pressing again is rejected the same way.
+        for _ in 0..<3 {
+            try click(waitForStableFrame("conversation-repository-add-worktree-button", timeout: .seconds(5)))
+            if (try? waitFor("codex-chat-error", timeout: .seconds(4))) != nil { break }
+        }
+        let error = try waitFor("codex-chat-error", timeout: .seconds(6))
         let errorText = accessibleLabelOrValue(of: error) + (error.value ?? "")
         try assert(errorText.contains("already has a worktree on branch 'second-line'"), errorText)
         try assert(try worktreeRecords30(taskID).count == 2, "A rejected worktree changes nothing")
@@ -347,7 +352,10 @@ extension LinuxUIFixture {
             _ = try waitFor("conversation-repository-worktree-\(branch)", timeout: .seconds(10))
         }
         try attach("Both started worktrees of the repeated repository in its branch menu")
+        // The first Escape closes the menu and the second the settings. Pressed before the menu
+        // has closed, the second goes to the closing menu and the settings stay open.
         try keys("Escape")
+        try waitForAbsence("conversation-repository-worktree-\(startedBranches[0])", timeout: .seconds(5))
         try keys("Escape")
         try waitForAbsence("conversation-repository-branch-value", timeout: .seconds(5))
 
