@@ -83,8 +83,19 @@ private struct GtkPopoverModifier<Anchor: PHView, Content: PHView>: PHView {
             gtk_widget_set_parent(popover.widgetPointer, anchor.widgetPointer)
             popover.parentWidget = anchor
             playhouse_popover_track_escape(popover.widgetPointer)
+            if autohide { playhouse_popover_forward_outside_scroll(popover.widgetPointer) }
+            playhouse_popover_keep_anchor_in_window(popover.widgetPointer)
+            playhouse_popover_track_layout_close(popover.widgetPointer)
             popover.closed = { [weak children, weak popover, weak anchor] _ in
                 // Only GTK's own closes (an outside click, Escape) get here; `close()` detaches this first.
+                if let popover, playhouse_popover_closed_by_layout(popover.widgetPointer) != 0, children?.reopensAfterLayoutClose() == true {
+                    // GTK closed it on its own, not the person: it opens again, as it never closed on macOS.
+                    Task { @MainActor [weak popover] in
+                        guard let popover else { return }
+                        gtk_popover_popup(UnsafeMutableRawPointer(popover.widgetPointer).assumingMemoryBound(to: GtkPopover.self))
+                    }
+                    return
+                }
                 if let popover, let anchor {
                     playhouse_popover_focus_text_under_pointer(popover.widgetPointer, anchor.widgetPointer)
                 }
@@ -112,8 +123,17 @@ private final class GtkPopoverChildren<Anchor: PHView, Content: PHView>: ViewGra
     let anchor: AnyViewGraphNode<Anchor>
     var content: AnyViewGraphNode<Content>?
     var popover: Gtk.Popover?
+    /// When GTK last closed the popover on its own, to stop opening it again should the popup
+    /// never fit (content taller than the screen) rather than reopening it every frame.
+    var layoutCloses: [Date] = []
 
     init(anchor: AnyViewGraphNode<Anchor>) { self.anchor = anchor }
+
+    func reopensAfterLayoutClose() -> Bool {
+        let now = Date()
+        layoutCloses = layoutCloses.filter { now.timeIntervalSince($0) < 2 } + [now]
+        return layoutCloses.count <= 5
+    }
 
     isolated deinit { close() }
 

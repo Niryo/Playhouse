@@ -112,15 +112,26 @@ private struct PHLayoutContainer<Layout: PHLayout, Content: View>: View {
         return container
     }
 
+    /// The layout's subviews, as SwiftUI flattens them: one per `ForEach` element and per view
+    /// of a tuple, `Group`, `if` or `AnyView` (see SwiftCrossUI's `FlatLayoutSession`).
     @MainActor
-    private func subviews<Backend: BaseAppBackend>(
-        _ children: any ViewGraphNodeChildren, backend: Backend, environment: EnvironmentValues, placements: PHPlacements
+    private func collect<Backend: BaseAppBackend>(
+        _ children: any ViewGraphNodeChildren, backend: Backend, proposedSize: ProposedViewSize, environment: EnvironmentValues
+    ) -> FlatLayoutSession {
+        FlatLayoutSession.collect(
+            children: layoutableChildren(backend: backend, children: children), proposedSize: proposedSize, environment: environment
+        )
+    }
+
+    @MainActor
+    private func subviews(
+        _ session: FlatLayoutSession, environment: EnvironmentValues, placements: PHPlacements
     ) -> PHLayoutSubviews {
         // Probing with caching on lets a subview that hasn't changed answer from its cached
         // layouts. Probing with it off laid every subview out again at each proposal, so every
         // pass over the transcript re-laid out all of its messages.
         let probing = environment.with(\.allowLayoutCaching, true)
-        return layoutableChildren(backend: backend, children: children).enumerated().map { index, child in
+        return session.leaves.enumerated().map { index, child in
             // The child's layout result carries the layout values it reports, cached with it.
             let values = child.computeLayout(proposedSize: .unspecified, environment: probing).preferences.layoutValues
             return PHLayoutSubview(index: index, child: child, environment: environment, values: values, placements: placements)
@@ -131,7 +142,8 @@ private struct PHLayoutContainer<Layout: PHLayout, Content: View>: View {
         _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
         environment: EnvironmentValues, backend: Backend
     ) -> ViewLayoutResult {
-        let subviews = subviews(children, backend: backend, environment: environment, placements: PHPlacements())
+        let session = collect(children, backend: backend, proposedSize: proposedSize, environment: environment)
+        let subviews = subviews(session, environment: environment, placements: PHPlacements())
         var cache = layout.makeCache(subviews: subviews)
         let proposal = PHProposedViewSize(width: proposedSize.width.map { CGFloat($0) }, height: proposedSize.height.map { CGFloat($0) })
         let size = layout.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
@@ -142,8 +154,11 @@ private struct PHLayoutContainer<Layout: PHLayout, Content: View>: View {
         _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout result: ViewLayoutResult,
         environment: EnvironmentValues, backend: Backend
     ) {
+        // Collected again for this commit, so the containers the subviews sit in place them from it.
+        let final = environment.with(\.allowLayoutCaching, false)
+        let session = collect(children, backend: backend, proposedSize: ProposedViewSize(result.size), environment: final)
         let placements = PHPlacements()
-        let subviews = subviews(children, backend: backend, environment: environment, placements: placements)
+        let subviews = subviews(session, environment: final, placements: placements)
         var cache = layout.makeCache(subviews: subviews)
         let bounds = CGRect(x: 0, y: 0, width: result.size.width, height: result.size.height)
         layout.placeSubviews(in: bounds, proposal: PHProposedViewSize(bounds.size), subviews: subviews, cache: &cache)
@@ -151,11 +166,23 @@ private struct PHLayoutContainer<Layout: PHLayout, Content: View>: View {
         for subview in subviews {
             let placement = placements.items[subview.index]
                 ?? PHPlacement(position: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: .unspecified)
-            let measured = subview.child.computeLayout(proposedSize: placement.proposal.scui, environment: environment).size
-            _ = subview.child.commit()
+            let measured = subview.child.computeLayout(proposedSize: placement.proposal.scui, environment: final).size
             let x = Double(placement.position.x) - placement.anchor.x * measured.width
             let y = Double(placement.position.y) - placement.anchor.y * measured.height
-            backend.setPosition(ofChildAt: subview.index, in: widget, to: SIMD2(Int(x.rounded()), Int(y.rounded())))
+            session.setFrame(
+                FlatLayoutSession.Frame(
+                    x: Int(x.rounded()), y: Int(y.rounded()),
+                    width: Int(measured.width.rounded(.up)), height: Int(measured.height.rounded(.up))
+                ),
+                ofLeaf: subview.index
+            )
+        }
+        // Each child commits its subviews, a container placing them where the layout put them.
+        for (index, child) in layoutableChildren(backend: backend, children: children).enumerated() {
+            _ = child.commit()
+            if let origin = session.origin(ofChild: index) {
+                backend.setPosition(ofChildAt: index, in: widget, to: origin)
+            }
         }
     }
 }

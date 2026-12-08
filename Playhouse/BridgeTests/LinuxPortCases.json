@@ -582,7 +582,20 @@
     "test_conversation_steers_and_queues_active_turn",
     "test_conversation_sends_image_attachments",
     "test_claude_agent_image_published_during_active_turn",
-    "test_claude_large_image_message_reaches_idle_agent"
+    "test_claude_large_image_message_reaches_idle_agent",
+    "test_codex_agent_image_published_during_active_turn",
+    "test_conversation_rejects_invalid_image_attachments",
+    "test_conversation_shows_context_compaction",
+    "test_claude_turn_progress_reaches_other_windows_mid_turn",
+    "test_codex_turn_progress_reaches_other_windows_mid_turn",
+    "test_claude_earlier_turn_tool_calls_render_inline",
+    "test_codex_earlier_turn_tool_calls_render_inline",
+    "test_conversation_follows_latest_streamed_messages",
+    "test_sent_prompt_stays_out_of_composer_past_history_page",
+    "test_conversation_shows_subagent_delegation",
+    "test_conversation_history_pages_claude_transcript_from_store",
+    "test_conversation_loads_newest_messages_before_older_history",
+    "test_conversation_settled_history_renders_lazily"
   ],
   "installed": [
     "test_update_rejects_tampered_release",
@@ -599,6 +612,7 @@
   "pending": [
     "test_codex_steer_during_turn_launch_reaches_started_turn",
     "test_codex_stop_reaches_message_waiting_behind_stopping_turn",
-    "test_standalone_chat_page_anchors_jump_and_recall"
+    "test_standalone_chat_page_anchors_jump_and_recall",
+    "test_conversation_shows_mcp_and_dynamic_tool_activity"
   ]
 }

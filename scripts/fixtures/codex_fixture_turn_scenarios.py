@@ -165,7 +165,7 @@ def subagents(runtime, _session_state, message):
         _session_state.ready.unlink(missing_ok=True)
         _session_state.release.unlink(missing_ok=True)
         _session_state.ready.write_text("Subagent activities are active.\n", encoding="utf-8")
-        _session_state.deadline = runtime.time.monotonic() + 30
+        _session_state.deadline = runtime.time.monotonic() + 90
         while not _session_state.release.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
             runtime.time.sleep(0.02)
@@ -213,7 +213,7 @@ def subagents(runtime, _session_state, message):
                 base = str(runtime.sys.argv[0])
                 if runtime.Path(base + ".tool-command-start-pause").exists():
                     runtime.Path(base + ".tool-command-start-ready").write_text("The other tool calls started.\n", encoding="utf-8")
-                    _session_state.deadline = runtime.time.monotonic() + 30
+                    _session_state.deadline = runtime.time.monotonic() + 90
                     while not runtime.Path(base + ".tool-command-start-release").exists() and runtime.time.monotonic() < _session_state.deadline:
                         _session_state.drain_pending_stdin()
                         runtime.time.sleep(0.02)
@@ -229,7 +229,7 @@ def subagents(runtime, _session_state, message):
         _session_state.ready.write_text("Tool lifecycle starts are visible.\n", encoding="utf-8")
         _session_state.release_latest = runtime.Path(str(runtime.sys.argv[0]) + ".tool-release-latest")
         _session_state.release_latest.unlink(missing_ok=True)
-        _session_state.deadline = runtime.time.monotonic() + 30
+        _session_state.deadline = runtime.time.monotonic() + 90
         while not _session_state.release_latest.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
             runtime.time.sleep(0.02)
