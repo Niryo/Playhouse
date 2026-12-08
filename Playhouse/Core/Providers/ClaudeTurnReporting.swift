@@ -2,15 +2,34 @@ import Foundation
 
 extension ClaudeSessionRunner {
     /// Reports a model call's usage as its message streams. Claude Code writes one event per
-    /// content block of a call, each with the call's usage so far, so a repeat reports only what
-    /// changed, plus the main agent's text and tool calls that block produced (`itemIDs`) and any
-    /// text recorded under an earlier text's ID (`itemAliases`).
-    package func reportLiveCall(_ body: [String: Any], agentID: String?, itemIDs: [String] = [], itemAliases: [String: String] = [:]) {
+    /// content block of a call, each with the call's usage as it stood when the call started (its
+    /// output count still partial), so a repeat reports only what changed, plus the main agent's
+    /// text and tool calls that block produced (`itemIDs`) and any text recorded under an earlier
+    /// text's ID (`itemAliases`). The call's `final` usage, once its stream ends, replaces the
+    /// partial one; a count it leaves out keeps its earlier value, and no later block's partial
+    /// usage replaces it again.
+    package func reportLiveCall(_ body: [String: Any], agentID: String?, itemIDs: [String] = [], itemAliases: [String: String] = [:], final: Bool = false) {
         guard let id = body["id"] as? String, let payload = body["usage"] as? [String: Any] else { return }
-        let usage = ConversationTokenUsage(providerPayload: payload)
+        let previous = liveCallUsage[id]
+        var usage = ConversationTokenUsage(providerPayload: payload)
+        if let earlier = previous?.usage {
+            if final {
+                if payload["input_tokens"] == nil { usage.inputTokens = earlier.inputTokens }
+                if payload["output_tokens"] == nil { usage.outputTokens = earlier.outputTokens }
+                if payload["cache_read_input_tokens"] == nil { usage.cacheReadTokens = earlier.cacheReadTokens }
+                if payload["cache_creation_input_tokens"] == nil { usage.cacheCreationTokens = earlier.cacheCreationTokens }
+            } else if finalCallIDs.contains(id) {
+                // Only a count the final usage didn't carry is taken from a later block.
+                let partial = usage
+                usage = earlier
+                if usage.inputTokens == 0 { usage.inputTokens = partial.inputTokens }
+                if usage.cacheReadTokens == 0 { usage.cacheReadTokens = partial.cacheReadTokens }
+                if usage.cacheCreationTokens == 0 { usage.cacheCreationTokens = partial.cacheCreationTokens }
+            }
+        }
+        if final { finalCallIDs.insert(id) }
         let sent = usage.inputTokens + usage.cacheReadTokens + usage.cacheCreationTokens
         guard sent + usage.outputTokens > 0 else { return }
-        let previous = liveCallUsage[id]
         let usageChanged = previous?.sent != sent || previous?.output != usage.outputTokens
         guard usageChanged || !itemIDs.isEmpty || !itemAliases.isEmpty else { return }
         liveCallUsage[id] = (sent, usage.outputTokens, usage)
@@ -38,6 +57,7 @@ extension ClaudeSessionRunner {
               let content = body["content"] as? [[String: Any]] else { return }
         let parentToolID = message["parent_tool_use_id"] as? String
         let messageID = body["id"] as? String ?? UUID().uuidString
+        if let id = body["id"] as? String { streamingCallIDs[parentToolID ?? ""] = id }
         // The call's usage is reported after its blocks, with the items they produced.
         var itemIDs: [String] = []
         var itemAliases: [String: String] = [:]
@@ -90,6 +110,21 @@ extension ClaudeSessionRunner {
             default:
                 continue
             }
+        }
+    }
+
+    /// Follows the call an agent is streaming, and reports its final usage, which Claude Code
+    /// sends only in the `message_delta` that ends the call's stream.
+    package func noteCallStream(_ event: [String: Any], agentID: String?) {
+        let key = agentID ?? ""
+        switch event["type"] as? String {
+        case "message_start":
+            if let id = (event["message"] as? [String: Any])?["id"] as? String { streamingCallIDs[key] = id }
+        case "message_delta":
+            guard let id = streamingCallIDs[key], let usage = event["usage"] as? [String: Any] else { return }
+            reportLiveCall(["id": id, "usage": usage], agentID: agentID, final: true)
+        default:
+            break
         }
     }
 

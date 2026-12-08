@@ -363,6 +363,10 @@ STORY_MAIN_CALLS = [call_usage(100, 400, 50, 20), call_usage(120, 500, 30, 40)]
 # second runs Glob (which does not), the third answers.
 CALL_TOKENS_PROMPT = "Show call tokens."
 CALL_TOKENS_CALLS = [call_usage(12, 1000, 0, 30), call_usage(20, 1100, 50, 15), call_usage(5, 1200, 0, 8)]
+# The first call's output count on its content blocks' events, before its stream ends.
+CALL_TOKENS_PARTIAL_OUTPUT = 2
+# The call that runs the turn's Playhouse report command (task outcome or chat page close-turn).
+CALL_TOKENS_REPORT_CALL = call_usage(9, 1300, 0, 4)
 CALL_TOKENS_COMMENTARY = "Checking the files first."
 CALL_TOKENS_ANSWER = "The files are checked."
 
@@ -730,8 +734,8 @@ def write_chat_turn_requests(prefix, user_text, commands, answer):
     }, steps, timestamp=timestamp)
 
 
-def run_tool(tool_id, name, tool_input, command=None):
-    assistant(f"msg_{tool_id}", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}])
+def run_tool(tool_id, name, tool_input, command=None, usage=None):
+    assistant(f"msg_{tool_id}", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}], usage)
     output = ""
     if command:
         completed = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, timeout=60)

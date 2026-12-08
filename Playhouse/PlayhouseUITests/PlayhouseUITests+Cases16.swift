@@ -322,8 +322,8 @@ extension PlayhouseUITests {
         let targetedID = try XCTUnwrap(targetedRow["id"] as? String)
         try "hold targeted delivery\n".write(to: URL(fileURLWithPath: sharedFixture.path + ".hold-next-queued-turn"), atomically: true, encoding: .utf8)
         XCTAssertTrue(element("steer-queued-message-\(targetedID)").waitToExist(timeout: 5))
-        element("steer-queued-message-\(targetedID)").click()
         let targetedReady = URL(fileURLWithPath: sharedFixture.path + ".queued-turn-ready")
+        steerQueuedRow(targetedID, taskID: taskID, untilExists: targetedReady)
         let targetedRelease = URL(fileURLWithPath: sharedFixture.path + ".queued-turn-release")
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: targetedReady.path) }, timeout: 10), "A row steer with no active turn should start a targeted own-turn delivery.")
         let deliveringRow = try XCTUnwrap((try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.first(where: { $0["id"] as? String == targetedID }))
@@ -360,7 +360,7 @@ extension PlayhouseUITests {
         let targetedRowID = try XCTUnwrap(targetedRowOverlap["id"] as? String)
         try "hold targeted row delivery\n".write(to: URL(fileURLWithPath: sharedFixture.path + ".hold-next-queued-turn"), atomically: true, encoding: .utf8)
         XCTAssertTrue(element("steer-queued-message-\(targetedRowID)").waitToExist(timeout: 5))
-        element("steer-queued-message-\(targetedRowID)").click()
+        steerQueuedRow(targetedRowID, taskID: taskID, untilExists: targetedReady)
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: targetedReady.path) }, timeout: 10), "The targeted row turn should be held while a second row steer is submitted.")
         let missedRowOverlapText = "Queue this missed row steer behind targeted dispatch."
         composer.click()
@@ -940,5 +940,18 @@ extension PlayhouseUITests {
         let answers = app.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", "OK.", "OK."))
         XCTAssertTrue(waitUntil({ answers.count >= 2 }, timeout: 20), "A later text turn in the same conversation should still complete.")
         attachScreenshot(named: "A later text turn completes after the screenshot")
+    }
+
+    /// Clicks a queued row's Steer until its own turn starts. A click that lands while the
+    /// queue re-renders reaches no button and sends nothing, leaving the row queued; a click
+    /// the app did take claims the row, so it is never clicked again.
+    private func steerQueuedRow(_ rowID: String, taskID: String, untilExists started: URL) {
+        let steer = element("steer-queued-message-\(rowID)")
+        for _ in 0..<3 {
+            steer.click()
+            if waitUntil({ FileManager.default.fileExists(atPath: started.path) }, timeout: 4) { return }
+            let rows = (try? runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]) ?? []
+            guard rows.first(where: { $0["id"] as? String == rowID })?["state"] as? String == "queued", steer.exists else { return }
+        }
     }
 }

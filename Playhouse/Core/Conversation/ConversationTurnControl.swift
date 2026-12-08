@@ -845,6 +845,18 @@ package enum ConversationTurnLaunch {
         (error as? BridgeCommandError)?.code == stoppedBeforeStartCode
     }
 
+    /// Thrown when a private nudge is about to start but the provider has started a turn of its
+    /// own since the nudge was decided on (a Codex Goal's next work turn): that turn settles the
+    /// task, so the nudge is dropped rather than taking it over.
+    package static let supersededBeforeStartCode = "turn_superseded"
+    package static var supersededBeforeStart: BridgeCommandError {
+        BridgeCommandError(code: supersededBeforeStartCode, message: "The provider started a turn of its own before this reminder.")
+    }
+
+    package static func isSupersededBeforeStart(_ error: Error) -> Bool {
+        (error as? BridgeCommandError)?.code == supersededBeforeStartCode
+    }
+
     /// Waits for the launching turn to start or for its send to end without one. A task that
     /// isn't launching reports a started turn, so callers go on to ask the provider.
     package static func settled(_ taskID: UUID) async -> End {

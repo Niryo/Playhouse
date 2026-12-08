@@ -423,7 +423,9 @@ package final class ConversationTranscriptStore {
                     arguments: arguments
                 ) {
                     let activity = try Self.decode(ConversationActivity.self, row["payload"])
-                    if activity.isTimelineToolCall { result[row["turn_id"], default: []].insert(activity.id) }
+                    // The rule `visibleTimelineActivities` draws by: a call recorded without its place
+                    // (a report command from before every call was shown) is not on screen.
+                    if activity.isTimelineToolCall, activity.afterMessageID != nil { result[row["turn_id"], default: []].insert(activity.id) }
                 }
             }
             return result

@@ -23,6 +23,9 @@ extension ClaudeSessionRunner {
             pendingCommandUUIDs.remove(uuid)
             completeTurnIfSettled()
         case "stream_event":
+            if let event = message["event"] as? [String: Any] {
+                noteCallStream(event, agentID: message["parent_tool_use_id"] as? String)
+            }
             guard message["parent_tool_use_id"] is NSNull || message["parent_tool_use_id"] == nil else { return }
             noteParentResponseStarted()
             // A new parent request carries any notification queued before it.

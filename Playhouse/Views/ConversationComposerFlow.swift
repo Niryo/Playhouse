@@ -768,6 +768,10 @@ extension TaskConversationView {
                 followedTurnStreams -= 1
                 streamedReplyTargets[assistantMessageID] = nil
                 streamedRepliesAboveSteers[assistantMessageID] = nil
+                // A turn the provider started on its own as this one ended (a Codex Goal's next
+                // work turn) keeps the agent active, so no change of `providerTurnIsActive`
+                // announces it, and its writes while this send streamed were not reloaded.
+                if followedTurnStreams == 0, providerTurnIsActive { watchRunningTurnIfNeeded() }
             }
             do {
                 _ = try await conversationManager.setEffort(taskID: task.id, effort: selectedEffort)
