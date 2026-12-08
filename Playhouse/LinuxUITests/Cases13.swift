@@ -220,7 +220,8 @@ extension LinuxUIFixture {
 
         try relaunchApp()
         try openTask(named: "Claude resume recovery UI")
-        try assert(try revealWholeTranscript(), "The reopened conversation should load its earlier turns as the reader scrolls up.")
+        // A relaunched debug build reads the earlier turns slower than one already running.
+        try assert(try revealWholeTranscript(timeout: .seconds(45)), "The reopened conversation should load its earlier turns as the reader scrolls up.")
         try waitUntil(timeout: .seconds(10), "The first Claude answer should restore from Playhouse's persisted transcript.") { self.transcriptContains(story) }
         try waitUntil(timeout: .seconds(10), "The previous user prompt should remain in the reopened transcript.") {
             try self.transcriptMessage("Please inspect the workspace.") != nil
@@ -289,7 +290,8 @@ extension LinuxUIFixture {
         try restartFixtureProvider13(executable)
         try relaunchApp()
         try openTask(named: title)
-        try assert(try revealWholeTranscript(), "The reopened conversation should load its earlier turns as the reader scrolls up.")
+        // A relaunched debug build reads the earlier turns slower than one already running.
+        try assert(try revealWholeTranscript(timeout: .seconds(45)), "The reopened conversation should load its earlier turns as the reader scrolls up.")
         try assert(try scrollTranscriptUntilExists("user-message-*", containing: "Start with Codex.") != nil, "The first prompt should restore from Playhouse's persisted transcript.")
         try assert(try scrollTranscriptUntilExists("user-message-*", containing: "Continue normally.") != nil, "The second prompt should restore from Playhouse's persisted transcript.")
         try attach("Codex conversation reopened before its thread went missing")
@@ -325,7 +327,8 @@ extension LinuxUIFixture {
 
         try relaunchApp()
         try openTask(named: title)
-        try assert(try revealWholeTranscript(), "The reopened conversation should load its earlier turns as the reader scrolls up.")
+        // A relaunched debug build reads the earlier turns slower than one already running.
+        try assert(try revealWholeTranscript(timeout: .seconds(45)), "The reopened conversation should load its earlier turns as the reader scrolls up.")
         let prompts = ["Start with Codex.", "Continue normally.", "What happened earlier?", "And after that?"]
         for prompt in prompts {
             try assert(try scrollTranscriptUntilExists("user-message-*", containing: prompt) != nil, "\(prompt) should remain in the reopened transcript.")
@@ -443,7 +446,8 @@ extension LinuxUIFixture {
 
         try relaunchApp()
         try openTask(named: "Claude answer UI")
-        try assert(try revealWholeTranscript(), "The reopened conversation should load its earlier turns as the reader scrolls up.")
+        // A relaunched debug build reads the earlier turns slower than one already running.
+        try assert(try revealWholeTranscript(timeout: .seconds(45)), "The reopened conversation should load its earlier turns as the reader scrolls up.")
         // Earlier turns render only near the viewport, so scroll to each row as a reader would.
         try assert(try transcriptScan { !(try visibleTexts(containing: story)).isEmpty }, "The saved Claude answer should persist across a relaunch.")
         try assert(try scrollTranscriptUntilExists("provider-boundary-codex") != nil, "The Codex boundary persists across a relaunch.")

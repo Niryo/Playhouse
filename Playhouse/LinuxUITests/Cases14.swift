@@ -415,7 +415,7 @@ extension LinuxUIFixture {
         }
 
         try attach("Comment test conversation before hover")
-        try assert(try revealWholeTranscript(), "The source turn should load as the reader scrolls up.")
+        try assert(try revealWholeTranscript(timeout: .seconds(45)), "The source turn should load as the reader scrolls up.")
         try assert(try scrollTranscriptUntilExists("user-message-\(sourceID)") != nil, "The source message is reachable.")
         // The message is the transcript's first, so its top is the transcript's.
         try assert(try scrollTranscriptToTop14(), "The transcript should scroll to its top.")
@@ -735,7 +735,7 @@ extension LinuxUIFixture {
         // The cross-paragraph highlight is restored from the sent payload after reopening.
         try click(waitFor("back-to-board-button"))
         try openTask(named: "Comment source")
-        try assert(try revealWholeTranscript(), "The reopened conversation loads its earlier turns.")
+        try assert(try revealWholeTranscript(timeout: .seconds(45)), "The reopened conversation loads its earlier turns.")
         try assert(try scrollTranscriptUntilExists("assistant-message-\(annotatedAssistantID)") != nil, "The commented reply should be reachable after reopening.")
         func restoredReply() throws -> AccessibleElement {
             try unwrap(try queryInside("assistant-message-\(annotatedAssistantID)", role: "label").first, "the reply's text")
@@ -902,7 +902,7 @@ extension LinuxUIFixture {
 
     /// Scrolls the whole transcript to its top, as the macOS `scrollTranscriptToTop`.
     fileprivate func scrollTranscriptToTop14() throws -> Bool {
-        let revealed = try revealWholeTranscript()
+        let revealed = try revealWholeTranscript(timeout: .seconds(45))
         for _ in 0..<40 {
             guard let first = try query("conversation-scroll-view").flatMap({ _ in try queryAll("user-message-*").sorted { $0.top < $1.top }.first }),
                   let view = try query("conversation-scroll-view"), first.top > view.top + 4 else { break }
