@@ -309,6 +309,9 @@ extension LinuxUIFixture {
         let singleLineHeight = try waitFor("text-field-multiline").height
         let wrappedNote = "A long note that wraps across several lines in the narrow field."
         try click(focusNote)
+        // The button moves the keyboard to the note on a later turn of the main loop; under load,
+        // keys typed at once reached the field after its first letter.
+        Thread.sleep(forTimeInterval: 0.3)
         try type(wrappedNote)
         _ = try waitFor("text-field-multiline") { self.r30FieldText($0) == wrappedNote }
         try assert(try waitFor("text-field-multiline").height > singleLineHeight, "The control expands to hold the wrapped lines.")

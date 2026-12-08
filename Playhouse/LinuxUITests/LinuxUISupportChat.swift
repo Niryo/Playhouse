@@ -216,7 +216,7 @@ extension LinuxUIFixture {
     /// `waitForSideChatBubble`. `isUserText` marks a user message's text, whose hint sits 16 points higher.
     @discardableResult
     func waitForSideChatBubble(at selection: AccessibleElement? = nil, isUserText: Bool = false, centered: Bool = false,
-                               hintScreenshot: String? = nil) throws -> AccessibleElement {
+                               hintScreenshot: String? = nil, columnsWithin container: AccessibleElement? = nil) throws -> AccessibleElement {
         let pill = try waitForSelectionActionsPill()
         let hint = pill.sideChat
         if let selection {
@@ -238,8 +238,12 @@ extension LinuxUIFixture {
                 try assert(hint.top <= max(selection.top + 4, transcriptTop + 12),
                            "The Side chat hint should start above the selected text (hint \(hint.bounds), selection \(selection.bounds)).")
             }
-            try assert(hint.right > selection.left - 60 && hint.left < selection.right + 60,
-                       "The Side chat hint should be over the selected text's columns (hint \(hint.bounds), selection \(selection.bounds)).")
+            // A short text's pill is clamped 107 points from its text view's leading edge; macOS reports the
+            // hint's frame clipped to that view, which spans the reply's bubble, so `container` (the reply's
+            // message row, as wide as that bubble) stands for the columns.
+            let columns = container ?? selection
+            try assert(hint.right > columns.left - 60 && hint.left < columns.right + 60,
+                       "The Side chat hint should be over the selected text's columns (hint \(hint.bounds), selection \(columns.bounds)).")
             if centered {
                 let pillMidX = (pill.comment.left + hint.right) / 2
                 try assert(abs(pillMidX - selection.midX) < 70,

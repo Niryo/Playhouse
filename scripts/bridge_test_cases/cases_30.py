@@ -296,7 +296,14 @@ class BridgeTestCases30:
         )
         goal_turn = next(turn for turn in fixture_turns() if turn.get("goalCommand") == objective)
         self.assertEqual(goal_turn["userText"], f"/goal {objective}", "The prompt is exactly the /goal command.")
-        title_turns = [turn for turn in fixture_turns() if turn.get("userText", "").startswith("Write a concise task title")]
+        # The title is generated in the background once the goal is set, so it may land after the goal returns.
+        title_turns = []
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            title_turns = [turn for turn in fixture_turns() if turn.get("userText", "").startswith("Write a concise task title")]
+            if title_turns and self.assert_success(self.call_cli("task", "get", task_id)[0])["title"] == "Generated Claude title":
+                break
+            time.sleep(0.1)
         self.assertTrue(title_turns and objective in title_turns[-1]["userText"], "The title is generated from the objective.")
         self.assertNotIn("/goal", title_turns[-1]["userText"], "The title request leaves out the command.")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["title"], "Generated Claude title")
