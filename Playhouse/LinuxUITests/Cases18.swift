@@ -368,7 +368,7 @@ extension LinuxUIFixture {
             return pages
         }
         let pages = try readPages(matching: full)
-        // [19, 40, 40] and [0, 19, 59] for macOS's 99 messages.
+        // [16, 40, 40] and [0, 16, 56] for macOS's 96 messages.
         try assert(pages.map { ($0["messages"] as? [Any])?.count ?? -1 } == [total - 80, 40, 40], "The page sizes: \(total).")
         try assert(pages.map { $0["earlierMessageCount"] as? Int ?? -1 } == [0, total - 80, total - 40], "The earlier counts: \(total).")
         for limit in ["0", "-3", "many"] {
