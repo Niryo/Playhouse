@@ -82,10 +82,33 @@ package struct PHAccessibilityHitTestAnchor: SwiftCrossUI.View {
     package var body: some SwiftCrossUI.View { SwiftCrossUI.EmptyView() }
 }
 
-/// Closes a sheet on a click outside it; GTK dialogs close on Escape instead.
+/// Closes a sheet on a click outside it, on the window the sheet belongs to.
 package struct PHSheetOutsideClickDismissal: SwiftCrossUI.View {
-    package init(onDismiss: @escaping () -> Void) {}
-    package var body: some SwiftCrossUI.View { SwiftCrossUI.EmptyView() }
+    private let onDismiss: () -> Void
+    @State private var handler = DismissHandler()
+
+    package init(onDismiss: @escaping () -> Void) {
+        self.onDismiss = onDismiss
+    }
+
+    package var body: some SwiftCrossUI.View {
+        // The latest closure answers, though the monitor is installed once.
+        handler.onDismiss = onDismiss
+        let handler = handler
+        return inspectedNode(SwiftCrossUI.Color.clear) { widget in
+            playhouse_gtk_sheet_outside_click(widget.widgetPointer, Unmanaged.passRetained(handler).toOpaque(), { context in
+                guard let context else { return }
+                let handler = Unmanaged<DismissHandler>.fromOpaque(context).takeUnretainedValue()
+                MainActor.assumeIsolated { handler.onDismiss?() }
+            }, { context in
+                if let context { Unmanaged<DismissHandler>.fromOpaque(context).release() }
+            })
+        }
+    }
+
+    private final class DismissHandler {
+        var onDismiss: (() -> Void)?
+    }
 }
 
 /// Calls `onEscape` when Escape is pressed in the view's window.

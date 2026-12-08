@@ -262,7 +262,10 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
         let natural = Double(playhouse_widget_natural_width(gtkWidget.widgetPointer))
-        let width = proposal.width.map { $0.isFinite ? min($0, natural) : natural } ?? natural
+        // Markdown prose fills the width it is offered, as macOS's text view does, so what is
+        // drawn over a short reply (the selection's Comment and Side chat pill) is placed in the
+        // reply's column rather than squeezed into its few characters.
+        let width = proposal.width.map { $0.isFinite ? (text.isAssistantText ? $0 : min($0, natural)) : natural } ?? natural
         let height = Double(playhouse_widget_height_for_width(gtkWidget.widgetPointer, Int32(max(1, width.rounded(.up)))))
         return ViewSize(width, height)
     }
@@ -691,7 +694,7 @@ private final class ChatEditorCoordinator {
         if currentText() == editor.text {
             boundText = editor.text
             pushedTexts.removeAll()
-        } else if editor.text == boundText || pushedTexts.contains(editor.text) {
+        } else if !pushedTexts.isEmpty, editor.text == boundText || pushedTexts.contains(editor.text) {
             // A binding that stores asynchronously (the plugin preview's) still reports text this
             // editor has since typed past; writing it back would drop the keystrokes typed after.
             // macOS's editor likewise never takes the binding's text while it owns the editing.
@@ -752,8 +755,11 @@ private final class ChatEditorCoordinator {
         colorMentions()
         let text = currentText()
         if editor.text != text {
-            pushedTexts.append(text)
             editor.text = text
+            // Only a binding that stores asynchronously can echo older text back; a synchronous
+            // one (a view's state) that is set to text this editor once held, such as the empty
+            // draft after a send, is a real change.
+            if editor.text != text { pushedTexts.append(text) }
         }
         updateHeight()
         // Typing moves the caret without "mark-set", so report the caret as macOS reports each
@@ -857,6 +863,10 @@ private final class ChatEditorCoordinator {
         switch Int32(keyval) {
         case GDK_KEY_Return, GDK_KEY_KP_Enter:
             guard editor.isEnabled, !shift else { return false }
+            // A send replaces the text (clearing the draft), so the binding's next text is the
+            // owner's, never an echo of what was typed: the empty draft must not read as lag.
+            boundText = nil
+            pushedTexts.removeAll()
             if control { editor.onSteerSubmit() } else { editor.onSubmit() }
             return true
         case GDK_KEY_Escape:

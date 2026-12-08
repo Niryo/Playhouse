@@ -340,8 +340,9 @@ def serial_steer(runtime, _session_state, message):
     _session_state.ready.write_text("The first serialized fixture turn is active.\n", encoding="utf-8")
     # The UI case exercises several XPC/UI round trips while the
     # turn remains active. Keep the deterministic fixture held
-    # long enough for that interaction sequence in Tart.
-    _session_state.deadline = runtime.time.monotonic() + 120
+    # long enough for that interaction sequence in Tart and in the
+    # Linux GTK suite, whose accessibility reads are slower.
+    _session_state.deadline = runtime.time.monotonic() + 300
     _session_state.steer_requests = []
     _session_state.rejected_steer_requests = []
     while not _session_state.resume.exists() and runtime.time.monotonic() < _session_state.deadline:

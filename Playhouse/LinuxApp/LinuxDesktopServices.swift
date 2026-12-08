@@ -109,7 +109,9 @@ final class LinuxDesktopServices: PlatformServices {
     }
 
     func attachmentImage(from data: Data) -> AttachmentImage? {
-        guard data.count <= 10 * 1024 * 1024, let image = PHPlatformImage(data: data), image.isValid,
+        // A picture too large to send as it is is decoded at a bounded size and sent as JPEG.
+        guard data.count <= Self.attachmentLimit else { return Self.compressedAttachment(data) }
+        guard let image = PHPlatformImage(data: data), image.isValid,
               let preview = image.pngData else { return nil }
         let mimeType: String
         if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { mimeType = "image/png" }
@@ -118,6 +120,35 @@ final class LinuxDesktopServices: PlatformServices {
         else if data.count > 12, data[8..<12].elementsEqual("WEBP".utf8) { mimeType = "image/webp" }
         else { return AttachmentImage(data: preview, mimeType: "image/png", previewData: preview) }
         return AttachmentImage(data: data, mimeType: mimeType, previewData: preview)
+    }
+
+    private static let attachmentLimit = 10_000_000
+
+    /// The picture as JPEG, at most 1600 pixels on its longer side, then smaller and at lower
+    /// qualities until it fits the limit, as macOS's `encodedImage` shrinks it.
+    private static func compressedAttachment(_ data: Data) -> AttachmentImage? {
+        func jpeg(maxSide: Int, quality: Int) -> Data? {
+            data.withUnsafeBytes { raw -> Data? in
+                guard let bytes = playhouse_image_encode_jpeg(raw.baseAddress, gsize(raw.count), Int32(maxSide), Int32(quality)) else { return nil }
+                defer { g_bytes_unref(bytes) }
+                var length: gsize = 0
+                guard let start = g_bytes_get_data(bytes, &length) else { return nil }
+                return Data(bytes: start, count: Int(length))
+            }
+        }
+        guard var encoded = jpeg(maxSide: 1600, quality: 80) else { return nil }
+        var side = 1600
+        search: while encoded.count > attachmentLimit {
+            for quality in stride(from: 85, through: 35, by: -10) {
+                guard let smaller = jpeg(maxSide: side, quality: quality) else { return nil }
+                encoded = smaller
+                if encoded.count <= attachmentLimit { break search }
+            }
+            guard side > 1 else { return nil }
+            side = max(1, Int(Double(side) * 0.85))
+        }
+        guard let preview = PHPlatformImage(data: encoded)?.pngData else { return nil }
+        return AttachmentImage(data: encoded, mimeType: "image/jpeg", previewData: preview)
     }
 
     func activateApp() {

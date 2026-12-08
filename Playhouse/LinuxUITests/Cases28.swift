@@ -207,9 +207,10 @@ extension LinuxUIFixture {
         try attach("Mention menu showing recent mentions", elementID: "mention-menu")
         // Moving the keyboard out of the composer closes the menu; typing there again reopens it.
         // The nudge can push the sent message above the viewport, so click whichever
-        // transcript message is in view.
+        // transcript message is in view, selectable text first: a collapsed automatic message
+        // shows a preview that can't take the keyboard.
         let viewport = try waitFor("conversation-scroll-view")
-        let inView = try unwrap((try queryAll("user-message-*") + queryAll("playhouse-message-*") + queryAll("assistant-message-*")).first {
+        let inView = try unwrap((try queryAll("assistant-message-*") + queryAll("user-message-*") + queryAll("playhouse-message-*")).first {
             $0.midY > viewport.top && $0.midY < viewport.bottom && $0.midX > viewport.left && $0.midX < viewport.right
         }, "A transcript message is in view.")
         try click(inView)
