@@ -207,12 +207,12 @@ extension LinuxUIFixture {
         try attach("Mention menu showing recent mentions", elementID: "mention-menu")
         // Moving the keyboard out of the composer closes the menu; typing there again reopens it.
         // The nudge can push the sent message above the viewport, so click whichever
-        // transcript message is in view. As on macOS, which clicks only a text view, it has to be
-        // selectable text: a collapsed nudge shows a plain preview that takes no focus.
+        // transcript message is in view, selectable text first. As on macOS, which clicks only a
+        // text view, it has to take the keyboard: a collapsed automatic message shows a preview
+        // that can't, and `playhouse-message-*` also matches its header label.
         let viewport = try waitFor("conversation-scroll-view")
-        let inView = try unwrap((try queryAll("user-message-*") + queryAll("playhouse-message-*") + queryAll("assistant-message-*")).first { message in
+        let inView = try unwrap((try queryAll("assistant-message-*") + queryAll("user-message-*") + queryAll("playhouse-message-*")).first { message in
             guard message.midY > viewport.top, message.midY < viewport.bottom, message.midX > viewport.left, message.midX < viewport.right else { return false }
-            // `playhouse-message-*` also matches the automatic message's header label.
             guard let id = message.id else { return true }
             guard !id.hasPrefix("playhouse-message-label-") else { return false }
             return try queryInside(id, id: "automatic-message-preview-*").isEmpty

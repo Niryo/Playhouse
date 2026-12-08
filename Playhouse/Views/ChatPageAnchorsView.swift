@@ -505,8 +505,9 @@ package struct ChatPageAnchorsHandle: PHView {
             ) {
                 // A wider, taller target than the line itself, so it is easy to find, reaching
                 // left to the transcript column's edge, which is the window's edge when the chat
-                // is against it.
-                AtomStack(common: AtomCommon(paddingLeading: ChatPageAnchorsLayout.handleInset), onHover: {
+                // is against it. The invisible fill makes all of it the target on GTK too, whose
+                // containers take the pointer only over what they draw.
+                AtomStack(props: StackProps(fill: "primary", fillOpacity: 0), common: AtomCommon(paddingLeading: ChatPageAnchorsLayout.handleInset), onHover: {
                     isHovering = $0
                     hover($0)
                 }) {

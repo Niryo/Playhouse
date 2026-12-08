@@ -558,7 +558,31 @@
     "test_agent_finished_while_daemon_was_down_shows_result",
     "test_codex_stop_rejection_restores_active_task",
     "test_claude_stop_rejection_restores_active_task",
-    "test_conversation_provider_selection_persists_and_validates"
+    "test_conversation_provider_selection_persists_and_validates",
+    "test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary",
+    "test_claude_resume_recovers_visible_history",
+    "test_codex_resume_recovers_visible_history",
+    "test_claude_answer_stays_final_around_outcome_report",
+    "test_transcript_rows_stay_with_older_messages",
+    "test_codex_standalone_chat_resume_recovers_page_history",
+    "test_conversation_provider_switch_hands_pending_async_answer_to_new_provider",
+    "test_side_chat_forks_codex_conversation_read_only",
+    "test_standalone_chat_page_labels_search",
+    "test_standalone_chat_stays_loaded_behind_open_task",
+    "test_side_chat_forks_claude_conversation_read_only",
+    "test_conversation_adds_ordered_text_annotations",
+    "test_conversation_persists_unsent_comments",
+    "test_side_chat_and_comment_reopen_from_highlighted_text",
+    "test_side_chat_keeps_answering_after_bubble_closes",
+    "test_claude_auto_branch_uses_generated_title_and_fallback",
+    "test_conversation_runs_concurrent_claude_sends_in_parallel",
+    "test_conversation_isolates_failing_claude_turn_from_parallel_send",
+    "test_claude_stop_leaves_parallel_conversation_running",
+    "test_conversation_serializes_concurrent_sends",
+    "test_conversation_steers_and_queues_active_turn",
+    "test_conversation_sends_image_attachments",
+    "test_claude_agent_image_published_during_active_turn",
+    "test_claude_large_image_message_reaches_idle_agent"
   ],
   "installed": [
     "test_update_rejects_tampered_release",
@@ -573,8 +597,8 @@
     "test_update_restart_now_keeps_codex_turn_running"
   ],
   "pending": [
-    "test_conversation_provider_switch_waits_for_settled_turn_and_records_boundary",
     "test_codex_steer_during_turn_launch_reaches_started_turn",
-    "test_codex_stop_reaches_message_waiting_behind_stopping_turn"
+    "test_codex_stop_reaches_message_waiting_behind_stopping_turn",
+    "test_standalone_chat_page_anchors_jump_and_recall"
   ]
 }

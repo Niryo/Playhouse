@@ -14,7 +14,9 @@ extension PHView {
         autohide: Bool = true,
         @PHViewBuilder content: @escaping () -> Content
     ) -> some PHView {
-        GtkPopoverModifier(body: self, isPresented: isPresented, edge: edge, autohide: autohide, popoverContent: content)
+        // In a box GTK measures by the content's laid-out size: the popover then takes that size, and
+        // follows it as the content grows, not the natural width of its widest text on one line.
+        GtkPopoverModifier(body: self, isPresented: isPresented, edge: edge, autohide: autohide, popoverContent: { PHMinimumSizeView(body: content()) })
     }
 }
 

@@ -5,6 +5,7 @@ import GtkBackend
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
+import PlayhouseViews
 @_spi(Backends) import SwiftCrossUI
 
 /// The GTK views behind the `PHNative…` stand-ins: a GtkTextView for the composer and the
@@ -23,7 +24,14 @@ package struct LinuxNativeViews: NativeViewFactory {
         }))
     }
 
-    package func selectableText(_ text: PHNativeSelectableText) -> PHAnyView { PHAnyView(LinuxRichLabel(text: text)) }
+    package func selectableText(_ text: PHNativeSelectableText) -> PHAnyView {
+        // Only text with a resolved comment marker carries the hover card's host, so the rest of
+        // the transcript lays out exactly as before.
+        guard let formatted = text.formattedText, LinuxCommentedRichLabel.hasComments(formatted) else {
+            return PHAnyView(LinuxRichLabel(text: text))
+        }
+        return PHAnyView(LinuxCommentedRichLabel(text: text))
+    }
 
     package func codeBlockText(_ text: PHNativeCodeBlockText) -> PHAnyView {
         PHAnyView(LinuxRichLabel(text: PHNativeSelectableText(
@@ -76,14 +84,14 @@ enum LinuxTextOffsets {
 @MainActor
 enum LinuxPangoMarkup {
     static func markup(_ text: NSAttributedString, baseFont: PHPlatformFont, baseColor: PHPlatformColor,
-                       highlights: [(NSRange, String)], foregrounds: [(NSRange, String)] = [], environment: EnvironmentValues) -> String {
+                       foregrounds: [(NSRange, String)] = [], environment: EnvironmentValues) -> String {
         let string = text.string as NSString
         var boundaries = Set([0, string.length])
         text.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, range, _ in
             boundaries.insert(range.location)
             boundaries.insert(NSMaxRange(range))
         }
-        for (range, _) in highlights + foregrounds {
+        for (range, _) in foregrounds {
             boundaries.insert(max(0, min(range.location, string.length)))
             boundaries.insert(max(0, min(NSMaxRange(range), string.length)))
         }
@@ -99,16 +107,15 @@ enum LinuxPangoMarkup {
                 if font.isItalic { span.append("style=\"italic\"") }
                 if font.isMonospaced { span.append("font_family=\"monospace\"") }
             }
-            if let foreground = foregrounds.last(where: { NSIntersectionRange($0.0, range).length > 0 }) {
+            // A comment's number keeps its own color, as macOS draws it over the highlights.
+            if attributes[PHNativeSelectableText.responseCommentTextKey] == nil,
+               let foreground = foregrounds.last(where: { NSIntersectionRange($0.0, range).length > 0 }) {
                 span.append("foreground=\"\(foreground.1)\"")
             } else if let color = attributes[.foregroundColor] as? PHPlatformColor {
                 span.append("foreground=\"\(color.hex(in: environment))\"")
             }
             if let background = (attributes[InlineCodeStyle.attribute] ?? attributes[.backgroundColor]) as? PHPlatformColor {
                 span.append("background=\"\(background.hex(in: environment))\"")
-            }
-            if let highlight = highlights.last(where: { NSIntersectionRange($0.0, range).length > 0 }) {
-                span.append("background=\"\(highlight.1)\"")
             }
             if attributes[.link] != nil {
                 // A link in the link color and underlined, as GTK draws an `<a>` link.
@@ -149,8 +156,59 @@ enum LinuxPangoMarkup {
 
 /// Selectable rich text: a wrapping GtkLabel. A selection made with the pointer is reported to
 /// `onSelection`, as the transcript's comments and side chats need.
+/// A resolved comment marker under the pointer: what its card shows, and where it is drawn in
+/// the label's own coordinates.
+private struct LinuxCommentHover: Equatable {
+    let sourceID: String
+    let selectedText: String
+    let comment: String
+    let anchor: CGRect
+}
+
+/// Rich text whose comment markers open their comment card above them once the pointer has
+/// rested on one for 200 ms and close it as soon as the pointer leaves, as macOS's text view
+/// opens its popover. The card hangs from a pointer-transparent anchor laid over the marker.
+private struct LinuxCommentedRichLabel: View {
+    let text: PHNativeSelectableText
+    @State private var hover: LinuxCommentHover?
+
+    /// How far above the marker's line the card's arrow ends.
+    private static let cardGap = 6.0
+
+    static func hasComments(_ formatted: NSAttributedString) -> Bool {
+        var found = false
+        formatted.enumerateAttribute(PHNativeSelectableText.responseCommentTextKey,
+                                     in: NSRange(location: 0, length: formatted.length)) { value, _, stop in
+            if value != nil { found = true; stop.pointee = true }
+        }
+        return found
+    }
+
+    var body: some View {
+        SwiftCrossUI.ZStack(alignment: .topLeading) {
+            LinuxRichLabel(text: text, onCommentHover: { hover = $0 })
+            if let hover {
+                // The card points at a spot a little above the marker's line, so it never lies
+                // under a pointer resting in the line's inset, which would leave the text and
+                // close it, as macOS's popover sits above the marker's bounds.
+                SwiftCrossUI.Color.clear
+                    .frame(width: max(1, Int(hover.anchor.width.rounded())), height: 1)
+                    .phGtkPopover(isPresented: SwiftCrossUI.Binding(get: { self.hover != nil }, set: { if !$0 { self.hover = nil } }),
+                                  edge: .top, autohide: false) {
+                        ResponseCommentHoverCard(selectedText: hover.selectedText, comment: hover.comment)
+                    }
+                    .phOffset(y: -Self.cardGap)
+                    .padding(.leading, Int(hover.anchor.minX.rounded()))
+                    .padding(.top, Int(hover.anchor.minY.rounded()))
+                    .phPassesPointerThrough()
+            }
+        }
+    }
+}
+
 private struct LinuxRichLabel: GtkWidgetRepresentable {
     let text: PHNativeSelectableText
+    var onCommentHover: ((LinuxCommentHover?) -> Void)?
 
     func makeCoordinator() -> RichLabelCoordinator { RichLabelCoordinator() }
 
@@ -168,21 +226,30 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
 
     func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
         context.coordinator.text = text
+        context.coordinator.onCommentHover = onCommentHover
         let label = OpaquePointer(widget.widgetPointer)
-        let highlightColor = "#FF950055"
-        let chatColor = "#AF52DE44"
-        let highlights = text.chatRanges.map { ($0, chatColor) } + text.highlightedRanges.map { ($0, highlightColor) }
         let formatted = text.formattedText ?? NSAttributedString(string: text.text)
-        // `@` mentions in the accent color, as macOS draws them.
+        // `@` mentions in the accent color, then side-chatted text in purple and commented text in
+        // orange, so a range that is commented as well ends up orange, as macOS draws them.
         let length = (formatted.string as NSString).length
-        let mentions = text.mentionRanges.filter { $0.location >= 0 && $0.length > 0 && NSMaxRange($0) <= length }
+        let valid = { (range: NSRange) in range.location >= 0 && range.length > 0 && NSMaxRange(range) <= length }
+        let mentions = text.mentionRanges.filter(valid)
         let accent = PHPlatformColor.controlAccentColor.hex(in: context.environment)
+        let purple = PHPlatformColor.systemPurple.hex(in: context.environment)
+        let orange = PHPlatformColor.systemOrange.hex(in: context.environment)
+        let foregrounds = mentions.map { ($0, accent) } + text.chatRanges.filter(valid).map { ($0, purple) }
+            + text.highlightedRanges.filter(valid).map { ($0, orange) }
         let markup = LinuxPangoMarkup.markup(formatted, baseFont: text.font, baseColor: text.textColor,
-                                             highlights: highlights, foregrounds: mentions.map { ($0, accent) },
+                                             foregrounds: foregrounds,
                                              environment: context.environment)
         if context.coordinator.markup != markup {
             context.coordinator.markup = markup
             gtk_label_set_markup(label, markup)
+            context.coordinator.commentContentDidChange()
+            // New text or highlights clear the drawn selection, as macOS's text view does on each
+            // update, so a commented range shows its color; the open comment or side chat keeps its
+            // selection, which is not reported cleared.
+            context.coordinator.clearDrawnSelection()
             // The mentions drawn in the accent color, as macOS's text view titles them.
             let drawn = mentions.map { (formatted.string as NSString).substring(with: $0) }
             playhouse_gtk_set_accessible_help(widget.widgetPointer, drawn.isEmpty ? "" : "Mentions " + drawn.joined(separator: ", "))
@@ -195,7 +262,10 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
         let natural = Double(playhouse_widget_natural_width(gtkWidget.widgetPointer))
-        let width = proposal.width.map { $0.isFinite ? min($0, natural) : natural } ?? natural
+        // Markdown prose fills the width it is offered, as macOS's text view does, so what is
+        // drawn over a short reply (the selection's Comment and Side chat pill) is placed in the
+        // reply's column rather than squeezed into its few characters.
+        let width = proposal.width.map { $0.isFinite ? (text.isAssistantText ? $0 : min($0, natural)) : natural } ?? natural
         let height = Double(playhouse_widget_height_for_width(gtkWidget.widgetPointer, Int32(max(1, width.rounded(.up)))))
         return ViewSize(width, height)
     }
@@ -226,6 +296,7 @@ private final class RichLabelCoordinator {
                 let point = coordinator.labelPoint(of: event)
                 if type == GDK_MOTION_NOTIFY {
                     coordinator.updateLinkCursor(at: point)
+                    coordinator.updateCommentHover(at: point)
                 } else {
                     coordinator.scheduleReport(clearing: type == GDK_BUTTON_RELEASE, click: type == GDK_BUTTON_RELEASE ? point : nil)
                 }
@@ -235,15 +306,133 @@ private final class RichLabelCoordinator {
         _ = g_signal_connect_data(UnsafeMutableRawPointer(legacy), "event", unsafeBitCast(handler, to: GCallback.self),
                                   Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
         gtk_widget_add_controller(widget.widgetPointer, legacy)
+        // The legacy controller sees no crossing events, so leaving the label closes the card here.
+        // GTK also sends a leave when the card's anchor joins the view, with the pointer still over
+        // the text; that one keeps the card.
+        guard let motion = gtk_event_controller_motion_new() else { return }
+        let leave: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void = { _, context in
+            guard let context else { return }
+            let coordinator = Unmanaged<RichLabelCoordinator>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                if let widget = coordinator.widget, playhouse_pointer_inside(widget.widgetPointer) != 0 { return }
+                coordinator.updateCommentHover(at: nil)
+            }
+        }
+        _ = g_signal_connect_data(UnsafeMutableRawPointer(motion), "leave", unsafeBitCast(leave, to: GCallback.self),
+                                  Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
+        gtk_widget_add_controller(widget.widgetPointer, motion)
     }
 
-    private weak var widget: Gtk.Widget?
+    fileprivate weak var widget: Gtk.Widget?
+    var onCommentHover: ((LinuxCommentHover?) -> Void)?
+    private var shownCommentID: String?
+    private var pendingCommentID: String?
+    private var pendingCommentTask: Task<Void, Never>?
+    private var lastPointer: (Double, Double)?
+
+    /// Opens the card of the comment marker under the pointer after it has rested there for
+    /// 200 ms, and closes it as soon as the pointer is off every marker, as macOS's text view does.
+    fileprivate func updateCommentHover(at point: (Double, Double)?) {
+        lastPointer = point
+        guard let hit = point.flatMap({ comment(at: $0) }) else {
+            cancelPendingComment()
+            closeComment()
+            return
+        }
+        if hit.sourceID == pendingCommentID || hit.sourceID == shownCommentID { return }
+        cancelPendingComment()
+        closeComment()
+        pendingCommentID = hit.sourceID
+        pendingCommentTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self, !Task.isCancelled, self.pendingCommentID == hit.sourceID else { return }
+            self.pendingCommentID = nil
+            self.pendingCommentTask = nil
+            // The pointer may have moved on without an event reaching here.
+            guard let current = self.lastPointer.flatMap({ self.comment(at: $0) }), current.sourceID == hit.sourceID else { return }
+            self.shownCommentID = current.sourceID
+            self.onCommentHover?(current)
+        }
+    }
+
+    /// New text closes the card, as its markers may have moved or gone.
+    fileprivate func commentContentDidChange() {
+        cancelPendingComment()
+        closeComment()
+    }
+
+    private func cancelPendingComment() {
+        pendingCommentTask?.cancel()
+        pendingCommentTask = nil
+        pendingCommentID = nil
+    }
+
+    private func closeComment() {
+        guard shownCommentID != nil else { return }
+        shownCommentID = nil
+        onCommentHover?(nil)
+    }
+
+    /// The comment marker drawn under a point in the label's coordinates, including the line's
+    /// inset just above and below its glyphs, with the marker's rectangle on that line.
+    private func comment(at point: (Double, Double)) -> LinuxCommentHover? {
+        // A point in the gap between lines belongs to the nearer one, so the inset above and
+        // below a marker's line is tried as part of that line.
+        for dy in [0.0, 4.0, -4.0] {
+            if let hit = comment(exactlyAt: (point.0, point.1 + dy), insetFromPoint: abs(dy)) { return hit }
+        }
+        return nil
+    }
+
+    private func comment(exactlyAt point: (Double, Double), insetFromPoint: Double) -> LinuxCommentHover? {
+        guard onCommentHover != nil, let widget, let text, let formatted = text.formattedText else { return nil }
+        let label = OpaquePointer(widget.widgetPointer)
+        guard let layout = gtk_label_get_layout(label), let characters = gtk_label_get_text(label) else { return nil }
+        var offsetX: Int32 = 0, offsetY: Int32 = 0, index: Int32 = 0, trailing: Int32 = 0
+        gtk_label_get_layout_offsets(label, &offsetX, &offsetY)
+        let scale = Double(PANGO_SCALE)
+        let x = point.0 - Double(offsetX), y = point.1 - Double(offsetY)
+        _ = pango_layout_xy_to_index(layout, Int32(x * scale), Int32(y * scale), &index, &trailing)
+        var hitRect = PangoRectangle()
+        pango_layout_index_to_pos(layout, index, &hitRect)
+        let inset = 4.0 - insetFromPoint
+        guard x >= Double(hitRect.x) / scale - 1, x <= Double(hitRect.x + hitRect.width) / scale + 1,
+              y >= Double(hitRect.y) / scale - inset, y <= Double(hitRect.y + hitRect.height) / scale + inset else { return nil }
+        let character = Int(g_utf8_pointer_to_offset(characters, characters + Int(index)))
+        let location = LinuxTextOffsets.utf16Offset(character, in: formatted.string)
+        guard location < formatted.length else { return nil }
+        var range = NSRange()
+        guard let selectedText = formatted.attribute(PHNativeSelectableText.responseCommentTextKey, at: location, effectiveRange: &range) as? String,
+              let comment = formatted.attribute(PHNativeSelectableText.responseCommentBodyKey, at: location, effectiveRange: nil) as? String,
+              range.length > 0 else { return nil }
+        // The marker's glyphs on the hovered line.
+        let shown = formatted.string
+        let first = LinuxTextOffsets.characterOffset(range.location, in: shown)
+        let last = LinuxTextOffsets.characterOffset(NSMaxRange(range), in: shown)
+        var minX = Double.greatestFiniteMagnitude, maxX = -Double.greatestFiniteMagnitude
+        for offset in first..<max(first + 1, last) {
+            let byte = Int32(UnsafeRawPointer(g_utf8_offset_to_pointer(characters, glong(offset))) - UnsafeRawPointer(characters))
+            var rect = PangoRectangle()
+            pango_layout_index_to_pos(layout, byte, &rect)
+            guard rect.y == hitRect.y else { continue }
+            minX = min(minX, Double(min(rect.x, rect.x + rect.width)) / scale)
+            maxX = max(maxX, Double(max(rect.x, rect.x + rect.width)) / scale)
+        }
+        guard minX <= maxX else { return nil }
+        let anchor = CGRect(x: Double(offsetX) + minX, y: Double(offsetY) + Double(hitRect.y) / scale,
+                            width: max(1, maxX - minX), height: max(1, Double(hitRect.height) / scale))
+        return LinuxCommentHover(sourceID: "\(text.responseCommentSourcePrefix):\(range.location)",
+                                 selectedText: selectedText, comment: comment, anchor: anchor)
+    }
 
     private func scheduleReport(clearing: Bool, click: (Double, Double)? = nil) {
         Task { @MainActor [weak self] in
             guard let self, let widget = self.widget else { return }
             self.reportSelection(widget, clearing: clearing)
-            if let click { self.openLink(at: click) }
+            if let click {
+                self.openLink(at: click)
+                self.clickHighlight(at: click)
+            }
         }
     }
 
@@ -287,6 +476,29 @@ private final class RichLabelCoordinator {
         PlayhouseDiagnostics.record("rich_text.link.opened", fields: ["url": url.absoluteString, "opened": String(opened)])
     }
 
+    /// A click (with no selection made) on commented or side-chatted text reopens its comment or
+    /// side chat, as macOS's text view reports a click without a selection: the commented ranges
+    /// first, then the side-chatted ones.
+    private func clickHighlight(at point: (Double, Double)) {
+        guard let widget, let text, let onHighlightClick = text.onHighlightClick else { return }
+        let label = OpaquePointer(widget.widgetPointer)
+        var start: Int32 = 0, end: Int32 = 0
+        if gtk_label_get_selection_bounds(label, &start, &end) != 0, end > start { return }
+        guard let layout = gtk_label_get_layout(label), let characters = gtk_label_get_text(label) else { return }
+        var offsetX: Int32 = 0, offsetY: Int32 = 0, index: Int32 = 0, trailing: Int32 = 0
+        gtk_label_get_layout_offsets(label, &offsetX, &offsetY)
+        guard pango_layout_xy_to_index(layout, Int32((point.0 - Double(offsetX)) * Double(PANGO_SCALE)),
+                                       Int32((point.1 - Double(offsetY)) * Double(PANGO_SCALE)), &index, &trailing) != 0 else { return }
+        let shown = text.formattedText?.string ?? text.text
+        let location = LinuxTextOffsets.utf16Offset(Int(g_utf8_pointer_to_offset(characters, characters + Int(index))), in: shown)
+        let length = (shown as NSString).length
+        guard let range = (text.highlightedRanges + text.chatRanges).first(where: { NSLocationInRange(location, $0) }),
+              NSMaxRange(range) <= length else { return }
+        let first = Int32(LinuxTextOffsets.characterOffset(range.location, in: shown))
+        let last = Int32(LinuxTextOffsets.characterOffset(NSMaxRange(range), in: shown))
+        onHighlightClick(range, Self.selectionBounds(label, start: first, end: last))
+    }
+
     /// The pointing hand over a link, as GTK draws over `<a>` links.
     fileprivate func updateLinkCursor(at point: (Double, Double)?) {
         guard let widget else { return }
@@ -297,6 +509,16 @@ private final class RichLabelCoordinator {
     }
 
     private var showsLinkCursor = false
+
+    fileprivate func clearDrawnSelection() {
+        guard let widget else { return }
+        let label = OpaquePointer(widget.widgetPointer)
+        var start: Int32 = 0, end: Int32 = 0
+        guard gtk_label_get_selection_bounds(label, &start, &end) != 0, end > start else { return }
+        gtk_label_select_region(label, 0, 0)
+        // Selecting the same range again is a new selection.
+        reportedRange = nil
+    }
 
     private func reportSelection(_ widget: Gtk.Widget, clearing: Bool) {
         guard let text else { return }
@@ -472,7 +694,7 @@ private final class ChatEditorCoordinator {
         if currentText() == editor.text {
             boundText = editor.text
             pushedTexts.removeAll()
-        } else if editor.text == boundText || pushedTexts.contains(editor.text) {
+        } else if !pushedTexts.isEmpty, editor.text == boundText || pushedTexts.contains(editor.text) {
             // A binding that stores asynchronously (the plugin preview's) still reports text this
             // editor has since typed past; writing it back would drop the keystrokes typed after.
             // macOS's editor likewise never takes the binding's text while it owns the editing.
@@ -533,8 +755,11 @@ private final class ChatEditorCoordinator {
         colorMentions()
         let text = currentText()
         if editor.text != text {
-            pushedTexts.append(text)
             editor.text = text
+            // Only a binding that stores asynchronously can echo older text back; a synchronous
+            // one (a view's state) that is set to text this editor once held, such as the empty
+            // draft after a send, is a real change.
+            if editor.text != text { pushedTexts.append(text) }
         }
         updateHeight()
         // Typing moves the caret without "mark-set", so report the caret as macOS reports each
@@ -638,6 +863,10 @@ private final class ChatEditorCoordinator {
         switch Int32(keyval) {
         case GDK_KEY_Return, GDK_KEY_KP_Enter:
             guard editor.isEnabled, !shift else { return false }
+            // A send replaces the text (clearing the draft), so the binding's next text is the
+            // owner's, never an echo of what was typed: the empty draft must not read as lag.
+            boundText = nil
+            pushedTexts.removeAll()
             if control { editor.onSteerSubmit() } else { editor.onSubmit() }
             return true
         case GDK_KEY_Escape:

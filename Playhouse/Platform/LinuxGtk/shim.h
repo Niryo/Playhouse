@@ -410,6 +410,33 @@ static inline void playhouse_clipboard_read_png(PlayhousePNGHandler handler, voi
     gdk_clipboard_read_texture_async(gdk_display_get_clipboard(display), NULL, playhouse_clipboard_png_ready, read);
 }
 
+/// The picture in `data`, scaled down to at most `max_side` pixels on its longer side and
+/// encoded as JPEG at `quality` (0–100), as macOS sends a picture too large to attach as it is;
+/// NULL when `data` isn't a picture. Transparent pixels are flattened onto white.
+static inline GBytes *playhouse_image_encode_jpeg(const void *data, gsize length, int max_side, int quality) {
+    GBytes *input = g_bytes_new(data, length);
+    GInputStream *stream = g_memory_input_stream_new_from_bytes(input);
+    g_bytes_unref(input);
+    GdkPixbuf *full = gdk_pixbuf_new_from_stream(stream, NULL, NULL);
+    g_object_unref(stream);
+    if (!full) return NULL;
+    int width = gdk_pixbuf_get_width(full), height = gdk_pixbuf_get_height(full);
+    double scale = MIN(1.0, (double)max_side / MAX(width, height));
+    int scaled_width = MAX(1, (int)(width * scale + 0.5)), scaled_height = MAX(1, (int)(height * scale + 0.5));
+    GdkPixbuf *picture = gdk_pixbuf_get_has_alpha(full)
+        ? gdk_pixbuf_composite_color_simple(full, scaled_width, scaled_height, GDK_INTERP_BILINEAR, 255, 8, 0xffffffff, 0xffffffff)
+        : (scale < 1.0 ? gdk_pixbuf_scale_simple(full, scaled_width, scaled_height, GDK_INTERP_BILINEAR) : g_object_ref(full));
+    g_object_unref(full);
+    if (!picture) return NULL;
+    char quality_text[8];
+    g_snprintf(quality_text, sizeof quality_text, "%d", CLAMP(quality, 0, 100));
+    gchar *buffer = NULL;
+    gsize size = 0;
+    gboolean saved = gdk_pixbuf_save_to_buffer(picture, &buffer, &size, "jpeg", NULL, "quality", quality_text, NULL);
+    g_object_unref(picture);
+    return saved ? g_bytes_new_take(buffer, size) : NULL;
+}
+
 static void playhouse_alert_chosen(GObject *source, GAsyncResult *result, gpointer data) {
     PlayhouseWait *wait = data;
     wait->choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL);
@@ -551,6 +578,13 @@ static inline void playhouse_present_active_window(void) {
 static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
     GtkSettings *settings = gtk_settings_get_default();
     if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", dark, NULL);
+}
+
+/// A selectable label never selects all its text as it takes the keyboard (a closing popover
+/// hands it back), as macOS's text views keep their selection empty.
+static inline void playhouse_gtk_disable_label_select_on_focus(void) {
+    GtkSettings *settings = gtk_settings_get_default();
+    if (settings) g_object_set(settings, "gtk-label-select-on-focus", FALSE, NULL);
 }
 
 static inline void playhouse_quit_application(void) {
@@ -902,6 +936,61 @@ static inline void playhouse_offset_box_set_escapes(GtkWidget *box, int escapes)
         offset->escapes = escapes;
         gtk_widget_queue_allocate(box);
     }
+}
+
+// MARK: Minimum box
+
+/// A container GTK measures by its one child's minimum size, for its natural size too. SwiftCrossUI
+/// sets each widget's size request to its laid-out size, so a popover holding one takes its
+/// content's laid-out size, and follows it as it grows, rather than the natural width of its
+/// widest text on one line.
+static void playhouse_minimum_box_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
+                                          int *minimum, int *natural, int *minimum_baseline, int *natural_baseline) {
+    GtkWidget *child = gtk_widget_get_first_child(widget);
+    int least = 0, ignored = 0;
+    if (child && gtk_widget_should_layout(child)) gtk_widget_measure(child, orientation, for_size, &least, &ignored, NULL, NULL);
+    *minimum = least;
+    *natural = least;
+}
+
+static void playhouse_minimum_box_allocate(GtkWidget *widget, int width, int height, int baseline) {
+    GtkWidget *child = gtk_widget_get_first_child(widget);
+    if (child && gtk_widget_should_layout(child)) gtk_widget_allocate(child, width, height, -1, NULL);
+}
+
+static void playhouse_minimum_box_dispose(GObject *object) {
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(GTK_WIDGET(object)))) gtk_widget_unparent(child);
+    G_OBJECT_CLASS(g_type_class_peek_parent(G_OBJECT_GET_CLASS(object)))->dispose(object);
+}
+
+static gboolean playhouse_minimum_box_contains(GtkWidget *widget, double x, double y) {
+    return FALSE;
+}
+
+static void playhouse_minimum_box_class_init(gpointer klass, gpointer data) {
+    // Only its child takes clicks, as with SwiftCrossUI's containers.
+    GTK_WIDGET_CLASS(klass)->contains = playhouse_minimum_box_contains;
+    GTK_WIDGET_CLASS(klass)->measure = playhouse_minimum_box_measure;
+    GTK_WIDGET_CLASS(klass)->size_allocate = playhouse_minimum_box_allocate;
+    G_OBJECT_CLASS(klass)->dispose = playhouse_minimum_box_dispose;
+}
+
+static inline GType playhouse_minimum_box_get_type(void) {
+    static GType type = 0;
+    if (type == 0) {
+        GTypeInfo info = { sizeof(GtkWidgetClass), NULL, NULL, playhouse_minimum_box_class_init, NULL, NULL,
+                           sizeof(GtkWidget), 0, NULL, NULL };
+        type = g_type_register_static(GTK_TYPE_WIDGET, "PlayhouseMinimumBox", &info, 0);
+    }
+    return type;
+}
+
+/// A minimum box holding `child`.
+static inline GtkWidget *playhouse_minimum_box_new(GtkWidget *child) {
+    GtkWidget *box = g_object_new(playhouse_minimum_box_get_type(), NULL);
+    if (child) gtk_widget_set_parent(child, box);
+    return box;
 }
 
 /// Marks `widget` as clipping on purpose, so positioned descendants don't unclip it.
@@ -1404,6 +1493,88 @@ static inline void playhouse_gtk_escape_monitor(GtkWidget *anchor, void *context
     g_signal_connect(anchor, "map", G_CALLBACK(playhouse_escape_monitor_mapped), monitor);
     g_signal_connect_data(anchor, "unmap", G_CALLBACK(playhouse_escape_monitor_unmapped), monitor, playhouse_escape_monitor_free, 0);
     if (gtk_widget_get_mapped(anchor)) playhouse_escape_monitor_mapped(anchor, monitor);
+}
+
+/// Calls `clicked` when a mouse button is pressed outside the sheet window holding `anchor`, on
+/// the window the sheet belongs to, as a click outside a macOS sheet dismisses it. A modal sheet
+/// holds GTK's grab, so a press on its parent window is delivered through the sheet: the press is
+/// told apart by the surface it happened on. `release` frees `context` with the monitor.
+typedef struct {
+    void *context;
+    playhouse_escape_fn clicked;
+    playhouse_release_fn release;
+    GtkWidget *sheet;
+    GtkWidget *parent;
+    GtkEventController *sheetController;
+    GtkEventController *parentController;
+} PlayhouseSheetOutsideClick;
+
+static void playhouse_sheet_outside_pressed(GtkGestureClick *gesture, int presses, double x, double y, gpointer data) {
+    PlayhouseSheetOutsideClick *monitor = data;
+    if (!monitor->sheet) return;
+    GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(gesture));
+    GdkSurface *surface = event ? gdk_event_get_surface(event) : NULL;
+    if (surface && surface == gtk_native_get_surface(GTK_NATIVE(monitor->sheet))) return;
+    monitor->clicked(monitor->context);
+}
+
+static GtkEventController *playhouse_sheet_outside_controller(GtkWidget *widget, PlayhouseSheetOutsideClick *monitor) {
+    GtkGesture *gesture = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(gesture), 0);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(gesture), GTK_PHASE_CAPTURE);
+    g_signal_connect(gesture, "pressed", G_CALLBACK(playhouse_sheet_outside_pressed), monitor);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(gesture));
+    return GTK_EVENT_CONTROLLER(gesture);
+}
+
+static void playhouse_sheet_outside_detach(PlayhouseSheetOutsideClick *monitor) {
+    if (monitor->sheet) {
+        if (monitor->sheetController) gtk_widget_remove_controller(monitor->sheet, monitor->sheetController);
+        g_object_remove_weak_pointer(G_OBJECT(monitor->sheet), (gpointer *)&monitor->sheet);
+    }
+    if (monitor->parent) {
+        if (monitor->parentController) gtk_widget_remove_controller(monitor->parent, monitor->parentController);
+        g_object_remove_weak_pointer(G_OBJECT(monitor->parent), (gpointer *)&monitor->parent);
+    }
+    monitor->sheet = monitor->parent = NULL;
+    monitor->sheetController = monitor->parentController = NULL;
+}
+
+static void playhouse_sheet_outside_mapped(GtkWidget *anchor, gpointer data) {
+    PlayhouseSheetOutsideClick *monitor = data;
+    playhouse_sheet_outside_detach(monitor);
+    GtkRoot *root = gtk_widget_get_root(anchor);
+    if (!root || !GTK_IS_WINDOW(root)) return;
+    monitor->sheet = GTK_WIDGET(root);
+    g_object_add_weak_pointer(G_OBJECT(monitor->sheet), (gpointer *)&monitor->sheet);
+    monitor->sheetController = playhouse_sheet_outside_controller(monitor->sheet, monitor);
+    GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(root));
+    if (parent) {
+        monitor->parent = GTK_WIDGET(parent);
+        g_object_add_weak_pointer(G_OBJECT(monitor->parent), (gpointer *)&monitor->parent);
+        monitor->parentController = playhouse_sheet_outside_controller(monitor->parent, monitor);
+    }
+}
+
+static void playhouse_sheet_outside_unmapped(GtkWidget *anchor, gpointer data) {
+    playhouse_sheet_outside_detach(data);
+}
+
+static void playhouse_sheet_outside_free(gpointer data, GClosure *closure) {
+    PlayhouseSheetOutsideClick *monitor = data;
+    playhouse_sheet_outside_detach(monitor);
+    if (monitor->release) monitor->release(monitor->context);
+    g_free(monitor);
+}
+
+static inline void playhouse_gtk_sheet_outside_click(GtkWidget *anchor, void *context, playhouse_escape_fn clicked, playhouse_release_fn release) {
+    PlayhouseSheetOutsideClick *monitor = g_new0(PlayhouseSheetOutsideClick, 1);
+    monitor->context = context;
+    monitor->clicked = clicked;
+    monitor->release = release;
+    g_signal_connect(anchor, "map", G_CALLBACK(playhouse_sheet_outside_mapped), monitor);
+    g_signal_connect_data(anchor, "unmap", G_CALLBACK(playhouse_sheet_outside_unmapped), monitor, playhouse_sheet_outside_free, 0);
+    if (gtk_widget_get_mapped(anchor)) playhouse_sheet_outside_mapped(anchor, monitor);
 }
 
 /// Calls `changed` with 1 as the pointer enters `widget` (or one of its children) and 0 as it

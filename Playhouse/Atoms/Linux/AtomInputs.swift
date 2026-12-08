@@ -100,6 +100,15 @@ package struct AtomEditor: PHView {
     package var mentions = ChatEditorMentions()
     @PHState private var text: String
     @PHState private var height: CGFloat = 28
+    /// The sends from the keyboard so far. A send replaces the owner's text (clearing its draft),
+    /// and the render after it takes the owner's text even when typing outran every render, so
+    /// the owner's text before the typing and after the send look the same.
+    @PHState private var sends = 0
+
+    private struct OwnedText: Equatable {
+        var text: String
+        var sends: Int
+    }
 
     package init(
         props: EditorProps, common: AtomCommon = AtomCommon(), onChange: @escaping (String) -> Void,
@@ -133,8 +142,8 @@ package struct AtomEditor: PHView {
             accessibilityHelp: common.hint ?? "",
             inputTestID: props.inputTestID,
             inputLabel: props.inputLabel,
-            onSubmit: onSubmit,
-            onSteerSubmit: onSteerSubmit,
+            onSubmit: { sends += 1; onSubmit() },
+            onSteerSubmit: { sends += 1; onSteerSubmit() },
             onPasteImage: onPasteImage,
             onCancel: onCancel,
             onSelectionChange: onSelectionChange,
@@ -149,8 +158,8 @@ package struct AtomEditor: PHView {
                 )
             }
         }
-        .onChange(of: props.text) { _, owned in
-            if owned != text { text = owned }
+        .onChange(of: OwnedText(text: props.text, sends: sends)) { _, owned in
+            if owned.text != text { text = owned.text }
         }
         .atomCommon(common.withoutHint, atom: .editor)
     }

@@ -1,0 +1,14 @@
+/* SwiftCrossUI's image decoding statically links its own libjpeg-turbo (API version 62),
+   libpng, libwebp and zlib into the app. A Swift executable exports every symbol, so those
+   copies interposed on the system libraries GTK is linked against: GTK's JPEG loader reached
+   the bundled libjpeg and failed ("Wrong JPEG library version: library is 62, caller expects
+   80"), and no JPEG could be shown. Keeping them out of the dynamic symbol table leaves GTK
+   on its own libraries; the app's statically linked code still binds to the bundled ones. */
+{
+  global: *;
+  local:
+    jpeg_*; jpeg12_*; jpeg16_*; jinit_*; jsimd_*; jcopy_*; j12*; j16*; jdiv_round_up; jround_up; jzero_far; tj*; TJBUFSIZE*;
+    png_*;
+    WebP*; VP8*; SharpYuv*;
+    inflate*; deflate*; gz*; z_*; zlib*; crc32*; adler32*; compress*; uncompress*; get_crc_table; _tr_*; _dist_code; _length_code;
+};
