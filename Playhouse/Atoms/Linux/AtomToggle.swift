@@ -3,6 +3,7 @@ import PlayhouseCore
 import PlayhouseUI
 
 package struct AtomToggle: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package let props: ToggleProps
     package let common: AtomCommon
     package let onToggle: () -> Void
@@ -26,7 +27,11 @@ package struct AtomToggle: PHView {
                 AtomText(props: TextProps(text: label))
                 AtomSpacer()
             }
-            PHGtkSwitch(props: props, common: common, onToggle: onToggle)
+            PHGtkSwitch(props: props, common: common, onToggle: {
+                PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID, state: [
+                    "kind": "toggle", "isOn": String(props.isOn), "disabled": String(props.disabled == true)
+                ]).activate(perform: onToggle)
+            })
         }
     }
 

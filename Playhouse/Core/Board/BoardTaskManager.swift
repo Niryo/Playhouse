@@ -258,6 +258,27 @@ package final class BoardTaskManager {
             let previousStatus = task.status
             let providerName = task.conversationProvider.displayName
             let client = clients.client(for: task.conversationProvider)
+            @MainActor
+            func saveReconciliation(reason: String) async throws {
+                var fields = [
+                    "taskID": id.uuidString, "reason": reason,
+                    "previousStatus": previousStatus.rawValue, "status": task.status.rawValue
+                ]
+                let started = DispatchTime.now().uptimeNanoseconds
+                PlayhouseDiagnostics.record("task.lifecycle_reconcile.started", fields: fields)
+                do {
+                    try await saveTaskContext(taskID: id)
+                    fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+                    PlayhouseDiagnostics.record("task.lifecycle_reconcile.succeeded", fields: fields)
+                } catch {
+                    let underlying = error as NSError
+                    fields["errorDomain"] = underlying.domain
+                    fields["errorCode"] = String(underlying.code)
+                    fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+                    PlayhouseDiagnostics.record("task.lifecycle_reconcile.failed", fields: fields)
+                    throw error
+                }
+            }
             if try ConversationTurnLaunch.isLaunching(id) || ConversationTurnLaunch.hasWaitingSend(id)
                 || hasConversationTurnReservation(id) {
                 PlayhouseDiagnostics.record("conversation.reconcile.skipped", fields: [
@@ -273,7 +294,7 @@ package final class BoardTaskManager {
                         task.statusMessage = "Playhouse restarted before \(providerName) started this turn. Your prompt is saved; review it and continue when ready."
                     }
                     returnSubmittedPromptToDraft(task, submittedPrompt: submittedPrompt)
-                    try await saveTaskContext(taskID: id)
+                    try await saveReconciliation(reason: "restore_submitted_draft")
                     playStatusSound(for: task, from: previousStatus)
                 }
                 return BoardTaskRecord(task: task)
@@ -292,7 +313,7 @@ package final class BoardTaskManager {
                     task.status = pendingStatus
                     task.statusMessage = pendingStatusMessage
                     clearProgressReport(task)
-                    try await saveTaskContext(taskID: id)
+                    try await saveReconciliation(reason: "restore_pending_question")
                     playStatusSound(for: task, from: previousStatus)
                 }
                 return BoardTaskRecord(task: task)
@@ -313,7 +334,7 @@ package final class BoardTaskManager {
             task.statusMessage = message
             task.pendingSubmittedPrompt = nil
             clearProgressReport(task)
-            try await saveTaskContext(taskID: id)
+            try await saveReconciliation(reason: "interrupted_by_restart")
             playStatusSound(for: task, from: previousStatus)
             return BoardTaskRecord(task: task)
         }
@@ -446,6 +467,7 @@ package final class BoardTaskManager {
             PlayhouseDiagnostics.record("task.delete.succeeded", fields: fields)
         } catch {
             fields["phase"] = phase
+            fields["taskTitle"] = task.title
             fields.merge(
                 PlayhouseDiagnostics.errorFields(error, redacting: [task.title, task.savedPrompt ?? "", task.pendingSubmittedPrompt ?? ""])
             ) { _, new in new }

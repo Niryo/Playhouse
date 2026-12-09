@@ -264,7 +264,11 @@ extension SwiftCrossUI.Text {
 #endif
 
 #if os(Linux)
-public typealias PHButton = SwiftCrossUI.Button
+@MainActor
+package func phInputSource() -> String { "gtk_activation" }
+
+@MainActor
+package func phDiagnosticWindow() -> String? { nil }
 public typealias PHTextAlignment = SwiftCrossUI.HorizontalAlignment
 
 /// SwiftUI's `Image` for a Playhouse icon: the freedesktop icon a GTK image draws.

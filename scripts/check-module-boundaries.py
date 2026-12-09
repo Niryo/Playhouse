@@ -134,6 +134,68 @@ def check_imports(path: Path, source: str, errors: list[str], allowed: set[str],
         errors.append(f"{where}: imports {module}, which this module must not use")
 
 
+# These are the native controls behind logged abstractions. Cap each construction
+# count so a new raw handler in the same file still needs review.
+INPUT_CONSTRUCTORS = {
+    "UI/SwiftUI/PlayhouseUIShims.swift": (3, 1),
+    "UI/Linux/GTKPresentation.swift": (2, 1),
+    "UI/Linux/GTKAtomControls.swift": (1, 0),
+    "UI/Linux/GTKContextMenu.swift": (1, 0),
+    "UI/Linux/GTKMenuTree.swift": (1, 0),
+    "UI/Linux/GTKPullDown.swift": (1, 0),
+}
+
+
+# Native modifier sites whose inputs are handled in their callback or the
+# control's binding. Add new handlers through these logged paths.
+INPUT_MODIFIER_LIMITS = {
+    "App/PlayhouseApp.swift": 1,
+    "Atoms/AtomButton.swift": 1,
+    "Atoms/AtomInputViews.swift": 2,
+    "Atoms/AtomTextField.swift": 2,
+    "Atoms/ComposerControls.swift": 3,
+    "UI/Linux/GTKInputs.swift": 1,
+    "Views/ConversationCommentPopover.swift": 1,
+    "Views/KanbanBoardComponents.swift": 4,
+    "Views/TaskConversationPanels.swift": 1,
+}
+INPUT_MODIFIER = re.compile(
+    r"\.(?:onKeyPress|onExitCommand|onSubmit|onDrop|onDrag|gesture|simultaneousGesture|highPriorityGesture|keyboardShortcut)\s*(?=[({])"
+)
+
+
+def check_diagnostics(errors):
+    patterns = (r"\b(?:NSButton|Button)\s*(?:(?:<[^>]+>\s*)?\(|\{)", r"\.onTapGesture\b")
+    for folder in ("App", "LinuxApp", "Atoms", "UI", "Views"):
+        for path in sorted((SOURCES / folder).rglob("*.swift")):
+            code = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+            limits = INPUT_CONSTRUCTORS.get(str(path.relative_to(SOURCES)), (0, 0))
+            for pattern, limit in zip(patterns, limits):
+                for match in list(re.finditer(pattern, code))[limit:]:
+                    line = code.count("\n", 0, match.start()) + 1
+                    errors.append(f"{path.relative_to(ROOT)}:{line}: route {match.group(0)} through a logged input wrapper")
+
+            limit = INPUT_MODIFIER_LIMITS.get(str(path.relative_to(SOURCES)), 0)
+            for match in list(INPUT_MODIFIER.finditer(code))[limit:]:
+                line = code.count("\n", 0, match.start() + 1) + 1
+                errors.append(f"{path.relative_to(ROOT)}:{line}: instrument the new input handler before registering it")
+
+    desktop = (SOURCES / "LinuxApp/PlayhouseLinuxApp.swift").read_text(encoding="utf-8")
+    if desktop.count("playhouse_gtk_add_window_shortcut(") != 1:
+        errors.append("Playhouse/LinuxApp/PlayhouseLinuxApp.swift: instrument new window shortcuts")
+
+    # Keep command dispatch behind the two entry points that record both
+    # outcomes. Command cases added inside the dispatcher inherit the logs.
+    for filename, dispatch, required in (
+        ("CLI/PlayhouseCLI.swift", "run(arguments, requestID: requestID)", ("cli.command.started", "cli.command.failed", "cli.command.succeeded")),
+        ("Core/Bridge/PlayhouseBridgeRuntime.swift", "performRequest(request, eventHandler: eventHandler)",
+         ("bridge.request.started", "bridge.request.failed", "bridge.request.succeeded")),
+    ):
+        text = (SOURCES / filename).read_text(encoding="utf-8")
+        if text.count(dispatch) != 1 or any(text.count(f'"{event}"') != 1 for event in required):
+            errors.append(f"Playhouse/{filename}: command dispatch must record start and both outcomes")
+
+
 def main() -> int:
     errors: list[str] = []
     counts = {"core": 0, "ui": 0, "views": 0}
@@ -209,6 +271,8 @@ def main() -> int:
             found = set(re.findall(r'"(Playhouse\w+)"', declaration))
             if found != dependencies:
                 errors.append(f"Playhouse/Package.swift: {target} depends on {sorted(found)}, expected {sorted(dependencies)}")
+
+    check_diagnostics(errors)
 
     if errors:
         print("Module boundary check failed:", file=sys.stderr)

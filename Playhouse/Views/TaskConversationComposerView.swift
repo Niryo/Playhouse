@@ -402,7 +402,7 @@ extension TaskConversationView {
                             props: StackProps(fill: "black", fillOpacity: 0.28, hitSurface: true),
                             common: AtomCommon(fillWidth: true, fillHeight: true, decorative: true)
                         ) {}
-                            .onTapGesture {}
+                            .phLoggedTap("composer-overlay") {}
                             // no-pointer: the modal backdrop only blocks clicks.
                             .transition(.opacity)
                         AtomStack(

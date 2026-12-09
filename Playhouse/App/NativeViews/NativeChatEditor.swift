@@ -315,7 +315,11 @@ final class ChatEditorTextView: NSTextView {
             case 53: .dismiss
             default: nil
             }
-            if let key, onMentionKey(key) { return }
+            if let key, onMentionKey(key) {
+                PHControlDiagnostic(control: accessibilityIdentifier().isEmpty ? "chat-editor" : accessibilityIdentifier(),
+                                    state: ["kind": "mention", "key": String(describing: key)]).activate(source: "keyboard") {}
+                return
+            }
         }
         if (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText(), isEditable {
             if event.modifierFlags.contains(.shift) {

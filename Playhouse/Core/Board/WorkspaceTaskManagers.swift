@@ -150,15 +150,17 @@ package final class WorkspaceSettingsManager {
     package var statusSoundsEnabled: Bool { WorkspaceSettings.statusSoundsEnabled(in: defaults) }
 
     package func setStatusSoundsEnabled(_ enabled: Bool) {
-        defaults.set(enabled, forKey: WorkspaceSettings.statusSoundsEnabledKey)
-        PlayhouseDiagnostics.record("settings.write.succeeded", fields: ["setting": "statusSounds", "value": String(enabled)])
+        PlayhouseDiagnostics.operation("settings.write", fields: ["setting": "statusSounds", "value": String(enabled)]) {
+            defaults.set(enabled, forKey: WorkspaceSettings.statusSoundsEnabledKey)
+        }
     }
 
     package var promptSuggestionsEnabled: Bool { WorkspaceSettings.promptSuggestionsEnabled(in: defaults) }
 
     package func setPromptSuggestionsEnabled(_ enabled: Bool) {
-        defaults.set(enabled, forKey: WorkspaceSettings.promptSuggestionsEnabledKey)
-        PlayhouseDiagnostics.record("settings.write.succeeded", fields: ["setting": "promptSuggestions", "value": String(enabled)])
+        PlayhouseDiagnostics.operation("settings.write", fields: ["setting": "promptSuggestions", "value": String(enabled)]) {
+            defaults.set(enabled, forKey: WorkspaceSettings.promptSuggestionsEnabledKey)
+        }
     }
 
     /// The token total a task's usage dot reaches full red at. Everything below
@@ -282,8 +284,9 @@ package final class WorkspaceSettingsManager {
     }
 
     package func resetSystemPrompt(_ kind: SystemPromptKind) {
-        removeSystemPromptOverride(kind)
-        PlayhouseDiagnostics.record("settings.write.succeeded", fields: ["setting": "systemPrompt", "prompt": kind.rawValue, "reset": "true"])
+        PlayhouseDiagnostics.operation("settings.write", fields: ["setting": "systemPrompt", "prompt": kind.rawValue, "reset": "true"]) {
+            removeSystemPromptOverride(kind)
+        }
     }
 
     private func removeSystemPromptOverride(_ kind: SystemPromptKind) {

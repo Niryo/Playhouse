@@ -573,7 +573,7 @@ extension TaskConversationView {
                 ) {
                     AtomIcon(props: IconProps(asset: "SubagentIcon", original: true), common: AtomCommon(label: "\(activity.title) agent icon", width: 20, height: 20))
                 }
-                .onTapGesture { openSubagent(activity) }
+                .phLoggedTap("open-subagent") { openSubagent(activity) }
                 .hoverCursor(.pointingHand) // no-pointer: the gesture uses the same pointing-hand cursor over the atom.
             }
             // Filling the row as its label does, so the row's middle opens the agent on Linux too.
@@ -600,7 +600,7 @@ extension TaskConversationView {
             ) {
                 AtomIcon(props: IconProps(name: PHIcon.chevronRight.name, size: 11, weight: "semibold", color: "secondary"))
             }
-            .onTapGesture { openSubagent(activity) }
+            .phLoggedTap("open-subagent") { openSubagent(activity) }
             .hoverCursor(.pointingHand) // no-pointer: the gesture uses the same pointing-hand cursor over the atom.
         }
         .accessibilityElement(children: .contain)

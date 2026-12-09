@@ -751,10 +751,10 @@ package struct TaskConversationView: PHView {
         }
         .alert("Stop background work?", isPresented: $confirmsStoppingBackgroundWork, presenting: backgroundStopConfirmationID) { confirmationID in
             // ATOM-GAP: an alert's actions must be plain Buttons with roles (Cancel has no atom role).
-            PHButton("Keep Running", role: .cancel) {}
+            PHButton("Keep Running", role: .cancel, diagnostic: .init(control: "keep-background-work", taskID: task.id, state: ["kind": "stop_confirmation", "confirmed": "false"])) {}
                 .buttonHoverPointer() // ATOM-GAP: alert action, see above.
                 .nativeHelp("Leave the turn and its background work running") // ATOM-GAP: alert action, see above.
-            PHButton("Stop All", role: .destructive) { pauseResponse(confirmationID: confirmationID) } // ATOM-GAP: alert action, see above.
+            PHButton("Stop All", role: .destructive, diagnostic: .init(control: "stop-all-background-work", taskID: task.id, state: ["kind": "stop_confirmation", "confirmed": "true"])) { pauseResponse(confirmationID: confirmationID) } // ATOM-GAP: alert action, see above.
                 .buttonHoverPointer() // ATOM-GAP: alert action, see above.
                 .nativeHelp("Stop the turn and end its background work") // ATOM-GAP: alert action, see above.
         } message: { _ in
@@ -896,6 +896,8 @@ package struct TaskConversationView: PHView {
         } overlay: {
             skillsPage
         }
+        .environment(\.diagnosticTaskID, task.id)
+        .environment(\.diagnosticChatPageID, activeChatPageID)
         .onChange(of: task.conversationProvider) { _, saved in
             // The saved switch reached this window's task, or another client switched it since.
             if !isSwitchingProvider || saved == switchedProvider { switchedProvider = nil }

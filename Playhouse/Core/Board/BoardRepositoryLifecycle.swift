@@ -710,13 +710,20 @@ extension BoardTaskManager {
         allowDiscardingUncommittedChanges: Bool = false,
         skipMergeVerification: Bool = false
     ) async throws -> BoardTaskRecord {
-        PlayhouseDiagnostics.record("task.move.started", fields: [
+        let started = DispatchTime.now().uptimeNanoseconds
+        var fields = [
             "taskID": id.uuidString,
-            "requestedStatus": statusName,
+            "requestedStatus": TaskStatus(rawValue: statusName)?.rawValue ?? "invalid",
             "allowUnmergedPullRequests": String(allowUnmergedPullRequests),
             "allowDiscardingUncommittedChanges": String(allowDiscardingUncommittedChanges),
             "skipMergeVerification": String(skipMergeVerification)
-        ])
+        ]
+        PlayhouseDiagnostics.record("task.move.started", fields: fields)
+        var outcome = "failed"
+        defer {
+            fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+            PlayhouseDiagnostics.record("task.move.\(outcome)", fields: fields)
+        }
         guard let status = TaskStatus(rawValue: statusName) else {
             throw PlayhouseManagerError.invalidStatus(statusName)
         }
@@ -799,19 +806,22 @@ extension BoardTaskManager {
             }
             clearProgressReport(task)
             try await saveTaskContext(taskID: id)
-            PlayhouseDiagnostics.record("task.move.succeeded", fields: [
-                "taskID": id.uuidString,
-                "status": task.status.rawValue
-            ])
             return BoardTaskRecord(task: task)
         } }
-        guard requestedSource != .review, TaskStatus.manualDoneSources.contains(requestedSource) else { return try await moveToDone() }
+        if requestedSource == .review || !TaskStatus.manualDoneSources.contains(requestedSource) {
+            let moved = try await moveToDone()
+            outcome = "succeeded"
+            fields["status"] = moved.status
+            return moved
+        }
         // A blocking question shows Waiting Response while its turn still runs, and a reply
         // can start one mid-move; hold the reservation so no turn uses the worktrees this
         // move removes.
         guard let moved = try await withConversationTurnReservationIfFree(id, operation: moveToDone) else {
             throw PlayhouseManagerError.invalidTransition("This task's conversation turn is still running. Answer or stop it before moving the task to Done.")
         }
+        outcome = "succeeded"
+        fields["status"] = moved.status
         return moved
     }
 }

@@ -67,7 +67,12 @@ struct PlayhouseLinuxApp: App {
     @MainActor
     private static func addSearchTasksShortcut(to widget: UnsafeMutablePointer<GtkWidget>) {
         playhouse_gtk_add_window_shortcut(widget, UInt32(GDK_KEY_f), GDK_CONTROL_MASK, nil) { _ in
-            NotificationCenter.default.post(name: .playhouseShowBoardSearch, object: nil)
+            MainActor.assumeIsolated {
+                PHControlDiagnostic(control: "search-tasks", state: ["kind": "command"])
+                    .activate(source: "keyboard_shortcut") {
+                        NotificationCenter.default.post(name: .playhouseShowBoardSearch, object: nil)
+                    }
+            }
         }
     }
 

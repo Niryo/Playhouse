@@ -1198,8 +1198,12 @@ extension TaskConversationView {
     }
 
     package func setConversationMode(_ mode: ConversationMode) {
-        conversationMode = mode
-        WorkspaceSettings.preferencesStore.set(mode.rawValue, forKey: conversationModeDefaultsKey)
+        PlayhouseDiagnostics.operation("app.conversation_mode", fields: [
+            "taskID": task.id.uuidString, "previousMode": conversationMode.rawValue, "mode": mode.rawValue
+        ]) {
+            conversationMode = mode
+            WorkspaceSettings.preferencesStore.set(mode.rawValue, forKey: conversationModeDefaultsKey)
+        }
     }
 
     /// Plan mode and goal entry are never on together: turning one on turns the other off.

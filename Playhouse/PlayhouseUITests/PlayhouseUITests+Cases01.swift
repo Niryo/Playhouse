@@ -457,7 +457,7 @@ extension PlayhouseUITests {
         openTask(named: "Protected store")
         XCTAssertEqual(element("message-composer").value as? String, "Protected draft")
     }
-    // case-contract: test_worktree_app_profiles_isolate_identity_and_store | The primary and linked source worktrees resolve to stable, distinct app and XPC identities, build paths, data stores, logs, and managed worktree roots, each worktree root inside its data directory. The run.sh launch resolver replaces a PLAYHOUSE_DATA_DIRECTORY inherited from another Playhouse app's profile directory with the launching worktree's own and rejects any other foreign data directory, and run.sh drops PLAYHOUSE_BRIDGE_SERVICE_NAME and PLAYHOUSE_BRIDGE_SOCKET_PATH inherited from another Playhouse app, saying so, while keeping the launching worktree's own bridge. run.sh keeps this worktree's running app open during its build and stops this worktree's app and bridge daemon only once, after the build and right before it opens the app, so a daemon started from the previous build during the build cannot serve the new app. A saved conversation remains visible after an app restart.
+    // case-contract: test_worktree_app_profiles_isolate_identity_and_store | The primary and linked source worktrees resolve to stable, distinct app and XPC identities, build paths, data stores, logs, and managed worktree roots, with each log file and worktree root inside its data directory. The run.sh launch resolver replaces a PLAYHOUSE_DATA_DIRECTORY inherited from another Playhouse app's profile directory with the launching worktree's own and rejects any other foreign data directory, and run.sh drops PLAYHOUSE_BRIDGE_SERVICE_NAME and PLAYHOUSE_BRIDGE_SOCKET_PATH inherited from another Playhouse app, saying so, while keeping the launching worktree's own bridge. run.sh keeps this worktree's running app open during its build and stops this worktree's app and bridge daemon only once, after the build and right before it opens the app, so a daemon started from the previous build during the build cannot serve the new app. A saved conversation remains visible after an app restart.
     func test_worktree_app_profiles_isolate_identity_and_store() throws {
         let script = repositoryRoot.appendingPathComponent("scripts/app-profile.sh")
         func profileScriptEnvironment() throws -> [String: String] {
@@ -503,6 +503,9 @@ extension PlayhouseUITests {
             XCTAssertEqual(appProfile["worktreeRoot"], appProfile["dataDirectory"].map {
                 URL(fileURLWithPath: $0).appendingPathComponent("task-worktrees").path
             }, "Task worktrees must live inside the profile's data directory.")
+            XCTAssertEqual(appProfile["logFile"], appProfile["dataDirectory"].map {
+                URL(fileURLWithPath: $0).appendingPathComponent("Diagnostics.jsonl").path
+            }, "Diagnostics must live inside the profile's data directory.")
         }
         XCTAssertEqual(linked["bridgeID"], linked["bundleID"].map { $0 + ".bridge" })
         XCTAssertEqual(linked["dataDirectory"], linked["key"].map {

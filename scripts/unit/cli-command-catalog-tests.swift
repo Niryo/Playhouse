@@ -26,7 +26,7 @@ struct CLICommandCatalogTests {
     /// or the bare command parses into a request (a command that takes no ID, like `chat open`).
     static func isHandled(_ args: [String]) -> Bool {
         do {
-            if try PlayhouseCLI.runLocally(args + ["--unit-check"]) != nil { return true }
+            if try PlayhouseCLI.runLocally(args + ["--unit-check"], requestID: UUID().uuidString) != nil { return true }
         } catch CLIError.unknownCommand {
             return false
         } catch {

@@ -36,11 +36,11 @@ package struct AtomSegmented: PHView {
                 if props.showsLabel == true, let label = common.label {
                     AtomText(props: TextProps(text: label))
                 }
-                PHForEach(props.options, id: \.value) { option in
+                PHForEach(Array(props.options.enumerated()), id: \.element.value) { index, option in
                     let selected = option.value == props.selected
                     AtomButton(
                         props: ButtonProps(style: "bordered", disabled: props.disabled, selected: selected, title: option.label),
-                        common: AtomCommon(testID: common.testID.map { "\($0)-\(option.value)" }, label: option.label, help: option.label),
+                        common: common.childControl(AtomCommon(testID: common.testID.map { "\($0)-\(option.value)" }, label: option.label, help: option.label), index: index),
                         action: { if !selected { onChange(option.value) } }
                     ) {
                         AtomText(props: TextProps(text: option.label, size: 12, weight: selected ? "semibold" : "regular", color: selected ? "accent" : nil))
@@ -88,6 +88,7 @@ package struct AtomSegmented: PHView {
 /// The composer's multiline editor: the platform's native chat editor, with
 /// the placeholder over it while the text is empty.
 package struct AtomEditor: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: EditorProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
@@ -142,10 +143,10 @@ package struct AtomEditor: PHView {
             accessibilityHelp: common.hint ?? "",
             inputTestID: props.inputTestID,
             inputLabel: props.inputLabel,
-            onSubmit: { sends += 1; onSubmit() },
-            onSteerSubmit: { sends += 1; onSteerSubmit() },
+            onSubmit: { logEditorAction("submit", source: "return") { sends += 1; onSubmit() } },
+            onSteerSubmit: { logEditorAction("steer", source: "command_return") { sends += 1; onSteerSubmit() } },
             onPasteImage: onPasteImage,
-            onCancel: onCancel,
+            onCancel: onCancel.map { cancel in { logEditorAction("cancel", source: "escape", cancel) } },
             onSelectionChange: onSelectionChange,
             mentions: mentions
         )
@@ -162,6 +163,14 @@ package struct AtomEditor: PHView {
             if owned.text != text { text = owned.text }
         }
         .atomCommon(common.withoutHint, atom: .editor)
+    }
+
+    private func logEditorAction(_ kind: String, source: String, _ action: () -> Void) {
+        PHControlDiagnostic(control: common.diagnosticID ?? props.inputTestID ?? common.testID ?? props.inputLabel ?? "chat-editor",
+                            taskID: diagnosticTaskID, state: [
+                                "kind": kind, "disabled": String(props.enabled == false),
+                                "draftUTF8Bytes": String(text.utf8.count)
+                            ]).activate(source: source, perform: action)
     }
 }
 
@@ -184,6 +193,7 @@ final class AtomPopoverHoverGeneration {
 /// pointing at the anchor from `arrowEdge`. A hover popover opens after its
 /// delay while the pointer is over the anchor.
 package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: PopoverProps
     package var common = AtomCommon()
     package let onDismiss: () -> Void
@@ -218,7 +228,7 @@ package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
                 set: { shown in
                     if !shown {
                         hoverShown = false
-                        if props.isPresented && props.hover != true { onDismiss() }
+                        if props.isPresented && props.hover != true { dismissWithDiagnostics() }
                     }
                 }
             ), edge: edge, autohide: props.hover != true) {
@@ -254,6 +264,11 @@ package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
         self.onDismiss = onDismiss
         self.anchor = anchor
         self.content = content
+    }
+
+    private func dismissWithDiagnostics() {
+        PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID,
+                            state: ["kind": "popover_dismiss"]).activate(perform: onDismiss)
     }
 }
 

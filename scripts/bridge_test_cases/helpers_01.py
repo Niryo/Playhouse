@@ -255,6 +255,16 @@ class BridgeTestHelpers01:
         sender.join(timeout=20)
         self.assertFalse(sender.is_alive(), f"The {provider} send should finish after its active turn is interrupted.")
         self.assertEqual(send_failures, [])
+        diagnostics = self.diagnostic_events()
+        for command, outcome in (("conversation.send", "failed"), ("conversation.stop", "succeeded")):
+            invocation = next(event for event in diagnostics if
+                              event.get("event") == "cli.command.started"
+                              and event.get("taskID") == task["id"] and event.get("command") == command)
+            related = {event["event"] for event in diagnostics if event.get("requestID") == invocation["requestID"]}
+            self.assertIn("bridge.request.started", related)
+            self.assertTrue(related & {"bridge.request.succeeded", "bridge.request.failed"})
+            self.assertIn(f"cli.command.{outcome}", related)
+        self.assertNotIn("Hold until stopped.", json.dumps(diagnostics))
         self.assertTrue(received.is_file(), f"The {provider} fixture should confirm it received the native interrupt.")
         persisted = self.assert_success(self.call_cli("task", "get", task["id"])[0])
         self.assertEqual(persisted["status"], "Waiting Response")

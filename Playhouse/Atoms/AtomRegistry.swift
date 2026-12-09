@@ -12,6 +12,23 @@ import PlayhouseUI
 package enum AtomRegistry {
     package typealias Builder = (PluginNode, ResolvedAtomProps, any AtomEventHandler) throws -> PHAnyView
 
+    private static func dispatch(_ events: any AtomEventHandler, node: PluginNode, common: AtomCommon,
+                                 event: String, value: PluginValue?) {
+        // Continuous changes (including editor text), hover and scrolling are intentionally quiet.
+        switch event {
+        case "onHover", "onEndReached", "onDrag":
+            events.dispatch(nodeID: node.id, event: event, value: value)
+        case "onChange" where node.type == AtomType.editor.rawValue || node.type == AtomType.textField.rawValue:
+            events.dispatch(nodeID: node.id, event: event, value: value)
+        default:
+            PHControlDiagnostic(control: events is PluginRuntime ? "\(node.type)#\(node.id)" : common.diagnosticControl ?? node.type, state: [
+                "kind": "atom_event", "atom": node.type, "nodeID": String(node.id), "handler": event
+            ]).activate {
+                events.dispatch(nodeID: node.id, event: event, value: value)
+            }
+        }
+    }
+
     package static let builders: [String: Builder] = {
         var builders: [String: Builder] = [:]
         func register<Props: AtomProps, Content: PHView>(_: Props.Type, _ build: @escaping (PluginNode, Props, AtomCommon, any AtomEventHandler) -> Content) {
@@ -19,12 +36,14 @@ package enum AtomRegistry {
                 guard let props = resolved.atom as? Props else {
                     throw PluginTreeError(message: "<\(node.type)> holds \(type(of: resolved.atom)), not \(Props.self).")
                 }
-                return PHAnyView(build(node, props, resolved.common, events))
+                var common = resolved.common
+                if events is PluginRuntime { common.diagnosticID = "\(node.type)#\(node.id)" }
+                return PHAnyView(build(node, props, common, events))
             }
         }
         register(StackProps.self) { node, props, common, events in
             AtomStack(props: props, common: common, onHover: node.events.contains("onHover") ? { hovering in
-                events.dispatch(nodeID: node.id, event: "onHover", value: .bool(hovering))
+                dispatch(events, node: node, common: common, event: "onHover", value: .bool(hovering))
             } : nil) {
                 PluginChildren(node: node, events: events)
             }
@@ -46,7 +65,7 @@ package enum AtomRegistry {
         }
         register(ButtonProps.self) { node, props, common, events in
             AtomButton(props: props, common: common, action: {
-                events.dispatch(nodeID: node.id, event: "onPress", value: nil)
+                dispatch(events, node: node, common: common, event: "onPress", value: nil)
             }) {
                 PluginChildren(node: node, events: events)
             }
@@ -64,23 +83,23 @@ package enum AtomRegistry {
         }
         register(PillPickerProps.self) { node, props, common, events in
             AtomPillPicker(props: props, common: common) { value in
-                events.dispatch(nodeID: node.id, event: "onChange", value: .string(value))
+                dispatch(events, node: node, common: common, event: "onChange", value: .string(value))
             }
         }
         register(CardProps.self) { node, props, common, events in
             AtomCard(props: props, common: common, onPress: {
-                events.dispatch(nodeID: node.id, event: "onPress", value: nil)
+                dispatch(events, node: node, common: common, event: "onPress", value: nil)
             }, onMenu: { id in
-                events.dispatch(nodeID: node.id, event: "onMenu", value: .string(id))
+                dispatch(events, node: node, common: common, event: "onMenu", value: .string(id))
             }, onHover: node.events.contains("onHover") ? { hovering in
-                events.dispatch(nodeID: node.id, event: "onHover", value: .bool(hovering))
+                dispatch(events, node: node, common: common, event: "onHover", value: .bool(hovering))
             } : nil) {
                 PluginChildren(node: node, events: events)
             }
         }
         register(DisclosureProps.self) { node, props, common, events in
             AtomDisclosure(props: props, common: common, onToggle: {
-                events.dispatch(nodeID: node.id, event: "onToggle", value: nil)
+                dispatch(events, node: node, common: common, event: "onToggle", value: nil)
             }) {
                 PluginChildren(node: node, events: events)
             }
@@ -95,7 +114,7 @@ package enum AtomRegistry {
         }
         register(ScrollProps.self) { node, props, common, events in
             AtomScroll(props: props, common: common, onEndReached: node.events.contains("onEndReached") ? {
-                events.dispatch(nodeID: node.id, event: "onEndReached", value: nil)
+                dispatch(events, node: node, common: common, event: "onEndReached", value: nil)
             } : nil) {
                 PluginChildren(node: node, events: events)
             }
@@ -105,60 +124,60 @@ package enum AtomRegistry {
         }
         register(ChoiceBarProps.self) { node, props, common, events in
             AtomChoiceBar(props: props, common: common) { value in
-                events.dispatch(nodeID: node.id, event: "onChange", value: .string(value))
+                dispatch(events, node: node, common: common, event: "onChange", value: .string(value))
             }
         }
         register(ToggleProps.self) { node, props, common, events in
             AtomToggle(props: props, common: common) {
-                events.dispatch(nodeID: node.id, event: "onToggle", value: nil)
+                dispatch(events, node: node, common: common, event: "onToggle", value: nil)
             }
         }
         register(TextFieldProps.self) { node, props, common, events in
             // Return and the arrows stay the field's own unless the plugin handles them.
             AtomTextField(props: props, common: common, onChange: { text in
-                events.dispatch(nodeID: node.id, event: "onChange", value: .string(text))
+                dispatch(events, node: node, common: common, event: "onChange", value: .string(text))
             }, onSubmit: node.events.contains("onSubmit") ? {
-                events.dispatch(nodeID: node.id, event: "onSubmit", value: nil)
+                dispatch(events, node: node, common: common, event: "onSubmit", value: nil)
             } : nil, onArrow: node.events.contains("onArrow") ? { direction in
-                events.dispatch(nodeID: node.id, event: "onArrow", value: .string(direction))
+                dispatch(events, node: node, common: common, event: "onArrow", value: .string(direction))
             } : nil, onEscape: node.events.contains("onEscape") ? {
-                events.dispatch(nodeID: node.id, event: "onEscape", value: nil)
+                dispatch(events, node: node, common: common, event: "onEscape", value: nil)
             } : nil)
         }
         register(SegmentedProps.self) { node, props, common, events in
             AtomSegmented(props: props, common: common) { value in
-                events.dispatch(nodeID: node.id, event: "onChange", value: .string(value))
+                dispatch(events, node: node, common: common, event: "onChange", value: .string(value))
             }
         }
         register(MenuProps.self) { node, props, common, events in
             AtomMenu(props: props, common: common) { id in
-                events.dispatch(nodeID: node.id, event: "onMenu", value: .string(id))
+                dispatch(events, node: node, common: common, event: "onMenu", value: .string(id))
             }
         }
         register(PressAreaProps.self) { node, props, common, events in
             AtomPressArea(props: props, common: common, onPress: {
-                events.dispatch(nodeID: node.id, event: "onPress", value: nil)
+                dispatch(events, node: node, common: common, event: "onPress", value: nil)
             }, onLongPress: {
-                events.dispatch(nodeID: node.id, event: "onLongPress", value: nil)
+                dispatch(events, node: node, common: common, event: "onLongPress", value: nil)
             }) {
                 PluginChildren(node: node, events: events)
             }
         }
         register(EditorProps.self) { node, props, common, events in
             AtomEditor(props: props, common: common, onChange: { text in
-                events.dispatch(nodeID: node.id, event: "onChange", value: .string(text))
+                dispatch(events, node: node, common: common, event: "onChange", value: .string(text))
             }, onSubmit: {
-                events.dispatch(nodeID: node.id, event: "onSubmit", value: nil)
+                dispatch(events, node: node, common: common, event: "onSubmit", value: nil)
             }, onSteerSubmit: {
-                events.dispatch(nodeID: node.id, event: "onSteerSubmit", value: nil)
+                dispatch(events, node: node, common: common, event: "onSteerSubmit", value: nil)
             }, onFocusChange: { focused in
-                events.dispatch(nodeID: node.id, event: "onFocusChange", value: .bool(focused))
+                dispatch(events, node: node, common: common, event: "onFocusChange", value: .bool(focused))
             })
         }
         register(PopoverProps.self) { node, props, common, events in
             let children = node.children.filter { $0.type != PluginNode.textType }
             return AtomPopover(props: props, common: common, onDismiss: {
-                events.dispatch(nodeID: node.id, event: "onDismiss", value: nil)
+                dispatch(events, node: node, common: common, event: "onDismiss", value: nil)
             }, anchor: {
                 if let anchor = children.first { PluginNodeView(node: anchor, events: events) }
             }, content: {
@@ -168,7 +187,7 @@ package enum AtomRegistry {
         register(ModalProps.self) { node, props, common, events in
             let children = node.children.filter { $0.type != PluginNode.textType }
             return AtomModal(props: props, common: common, onDismiss: {
-                events.dispatch(nodeID: node.id, event: "onDismiss", value: nil)
+                dispatch(events, node: node, common: common, event: "onDismiss", value: nil)
             }, base: {
                 if let base = children.first { PluginNodeView(node: base, events: events) }
             }, content: {
@@ -193,7 +212,7 @@ package enum AtomRegistry {
         }
         register(StepSliderProps.self) { node, props, common, events in
             AtomStepSlider(props: props, common: common) { value in
-                events.dispatch(nodeID: node.id, event: "onChange", value: .string(value))
+                dispatch(events, node: node, common: common, event: "onChange", value: .string(value))
             }
         }
         register(OverlayProps.self) { node, props, common, events in
@@ -208,14 +227,14 @@ package enum AtomRegistry {
         }
         register(ResizeHandleProps.self) { node, props, common, events in
             AtomResizeHandle(props: props, common: common, onDrag: { translation in
-                events.dispatch(nodeID: node.id, event: "onDrag", value: .number(translation))
+                dispatch(events, node: node, common: common, event: "onDrag", value: .number(translation))
             }, onDragEnd: {
-                events.dispatch(nodeID: node.id, event: "onDragEnd", value: nil)
+                dispatch(events, node: node, common: common, event: "onDragEnd", value: nil)
             })
         }
         register(DatePickerProps.self) { node, props, common, events in
             AtomDatePicker(props: props, common: common) { value in
-                events.dispatch(nodeID: node.id, event: "onChange", value: .number(value))
+                dispatch(events, node: node, common: common, event: "onChange", value: .number(value))
             }
         }
         assert(Set(builders.keys) == Set(AtomType.allCases.map(\.rawValue)), "Every atom needs exactly one registry entry.")

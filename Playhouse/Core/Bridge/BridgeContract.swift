@@ -162,6 +162,7 @@ package struct BridgeRequest: Codable, Sendable {
     package var version = BridgeContract.currentVersion
     package var id = UUID().uuidString
     package var command: String
+    package var actionID: UUID?
     package var arguments: [String: BridgeValue] = [:]
     package var dataDirectory: String?
     package var defaultsSuite: String?

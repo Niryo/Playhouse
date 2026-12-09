@@ -100,8 +100,10 @@ package final class DaemonClient: @unchecked Sendable {
         #endif
     }
 
+    @MainActor
     private func configuredRequest(_ command: String, _ arguments: [String: BridgeValue]) -> BridgeRequest {
         var request = BridgeRequest(command: command, arguments: arguments)
+        request.actionID = PlayhouseDiagnostics.actionID.flatMap(UUID.init(uuidString:))
         request.arguments["__guiRuntime"] = .boolean(true)
         if let codex = configuration.codexExecutable { request.arguments["__codexExecutable"] = .string(codex) }
         if let claude = configuration.claudeExecutable { request.arguments["__claudeExecutable"] = .string(claude) }
@@ -145,6 +147,15 @@ package final class DaemonClient: @unchecked Sendable {
         onEvent: (BridgeEvent) -> Void = { _ in }
     ) async throws -> BridgeValue {
         let request = configuredRequest(command, arguments)
+        let started = DispatchTime.now().uptimeNanoseconds
+        var fields = PlayhouseBridgeRuntime.diagnosticRequestFields(request)
+        var errorCode: String? = "transport_error"
+        PlayhouseDiagnostics.record("app.command.started", fields: fields)
+        defer {
+            fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+            fields["errorCode"] = errorCode
+            PlayhouseDiagnostics.record(errorCode == nil ? "app.command.succeeded" : "app.command.failed", fields: fields)
+        }
         let configuration = configuration
         let call = Call()
         let (stream, continuation) = AsyncStream<Item>.makeStream()
@@ -193,18 +204,28 @@ package final class DaemonClient: @unchecked Sendable {
                 case .message(.response(let response)):
                     guard response.ok else {
                         let failure = response.error
+                        errorCode = failure?.code ?? "operation_failed"
                         throw BridgeCommandError(
                             code: failure?.code ?? "operation_failed",
                             message: failure?.message ?? "The Playhouse bridge request failed."
                         )
                     }
-                    return response.result ?? .null
+                    errorCode = nil
+                    let result = response.result ?? .null
+                    fields.merge(PlayhouseBridgeRuntime.diagnosticResultFields(result)) { current, _ in current }
+                    return result
                 case .failure(let error):
-                    if Task.isCancelled { throw CancellationError() }
+                    if Task.isCancelled {
+                        errorCode = "cancelled"
+                        throw CancellationError()
+                    }
                     throw DaemonClientError.unavailable(error.localizedDescription)
                 }
             }
-            if Task.isCancelled { throw CancellationError() }
+            if Task.isCancelled {
+                errorCode = "cancelled"
+                throw CancellationError()
+            }
             throw DaemonClientError.unavailable("The Playhouse bridge daemon closed the connection.")
         } onCancel: {
             call.cancel()
