@@ -127,7 +127,11 @@ extension LinuxUIFixture {
         try type("An unsent draft stays here.")
         try click(waitFor(submitID) { $0.enabled })
 
-        try waitUntil(timeout: .seconds(10), "The full two-answer reply must be sent.") { self.transcriptContains("Additional detail: Keep the draft intact.") }
+        // The transcript renders only the rows near the reader, and the answer's turn can push the
+        // sent reply out of them, so scan for it as for the response below.
+        var replySent = (try? waitUntil(timeout: .seconds(20)) { self.transcriptContains("Additional detail: Keep the draft intact.") }) != nil
+        if !replySent { replySent = try transcriptScan { self.transcriptContains("Additional detail: Keep the draft intact.") } }
+        try assert(replySent, "The full two-answer reply must be sent.")
         // Playhouse names stored messages after its own turns, so find the steered answer by content.
         let firstAnswer = "Answers received: Test and verify: Yes, update paired tests and run required verification"
         var response: AccessibleElement?
@@ -158,7 +162,9 @@ extension LinuxUIFixture {
         try attach("Both async questions answered with their responses")
         try click(waitFor("back-to-board-button"))
         try openTask(named: "Async Codex question")
-        try assert(try revealWholeTranscript(), "The reopened conversation should load its earlier turns as the reader scrolls up.")
+        try waitForTranscriptCounts23()
+        // Fast strides, as Cases18 reveals a reopened transcript: each only has to reach the oldest rendered message.
+        try assert(try revealWholeTranscript(clicks: 40, timeout: .seconds(150)), "The reopened conversation should load its earlier turns as the reader scrolls up.")
         try assert(try transcriptScan { try self.cardShows23(cardID, "Answered") }, "The first question must stay answered after reopening.")
         try assert(try transcriptScan { try self.cardShows23(laterCardID, "Answered") }, "The later question must stay answered after reopening.")
         try assert(try waitFor("message-composer").text == "An unsent draft stays here.", "The draft survives reopening.")
@@ -323,7 +329,11 @@ extension LinuxUIFixture {
 
         try click(waitFor("back-to-board-button"))
         try openTask(named: "Skipped async question")
-        try assert(try revealWholeTranscript(), "The reopened conversation loads its earlier turns.")
+        // The reopened transcript can mount again after the conversation loads; wait until it
+        // reports how many messages it shows, which `revealWholeTranscript` reads.
+        try waitForTranscriptCounts23()
+        try assert(try revealWholeTranscript(clicks: 40, timeout: .seconds(150)),
+                   "The reopened conversation loads its earlier turns: \(String(describing: try query("conversation-scroll-view")?.value))")
         try assertSkipped("after reopening")
     }
 
@@ -852,6 +862,13 @@ extension LinuxUIFixture {
     func cardShows23(_ cardID: String, _ text: String) throws -> Bool {
         guard try query(cardID) != nil else { return false }
         return try queryInside(cardID, role: "label").contains { $0.label == text || $0.name == text }
+    }
+
+    /// Waits for the open transcript to report the messages it shows ("… 7 of 7 …").
+    func waitForTranscriptCounts23() throws {
+        _ = try waitFor("conversation-scroll-view", timeout: .seconds(20)) {
+            ($0.value ?? "").split(separator: " ").compactMap { Int($0) }.count == 2
+        }
     }
 
     func waitStatus23(taskName: String, _ status: String, timeout: Duration) throws {
