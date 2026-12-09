@@ -365,8 +365,20 @@ public enum PHScrollAnchorRole: Sendable { case alignment, initialOffset, sizeCh
 public enum PHScrollContentBackgroundVisibility: Sendable { case automatic, visible, hidden }
 
 extension SwiftCrossUI.View {
+    /// GTK clips only to a widget's bounds, so a shape inside them clips to the bounds, and a
+    /// shape reaching past them (the chat sidebar's clip widened for its Skills page) doesn't clip
+    /// at all, rather than cutting off what it was meant to reveal.
     public func clipShape<S: PHShape>(_ shape: S) -> some SwiftCrossUI.View {
-        inspect(.afterUpdate) { widget in playhouse_mark_clips(widget.widgetPointer) }
+        inspect(.afterUpdate) { widget in
+            var width: Int32 = -1, height: Int32 = -1
+            playhouse_widget_size_request(widget.widgetPointer, &width, &height)
+            let bounds = CGRect(x: 0, y: 0, width: Double(max(0, width)), height: Double(max(0, height)))
+            let clip = shape.path(in: bounds).rect
+            let reachesPast = width >= 0 && height >= 0
+                && (clip.minX < bounds.minX - 0.5 || clip.minY < bounds.minY - 0.5
+                    || clip.maxX > bounds.maxX + 0.5 || clip.maxY > bounds.maxY + 0.5)
+            if reachesPast { playhouse_unmark_shape_clips(widget.widgetPointer) } else { playhouse_mark_shape_clips(widget.widgetPointer) }
+        }
     }
 
     public func offset(x: CGFloat = 0, y: CGFloat = 0) -> some SwiftCrossUI.View {

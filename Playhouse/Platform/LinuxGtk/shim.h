@@ -1009,6 +1009,31 @@ static inline void playhouse_mark_clips(GtkWidget *widget) {
     gtk_widget_set_overflow(widget, GTK_OVERFLOW_HIDDEN);
 }
 
+/// Marks a container clipped by a `clipShape` shape (see `playhouse_mark_clips`), remembering that
+/// the shape set it, so `playhouse_unmark_shape_clips` lifts only a clip it set itself.
+static inline void playhouse_mark_shape_clips(GtkWidget *widget) {
+    if (!g_object_get_data(G_OBJECT(widget), "playhouse-clips")) {
+        g_object_set_data(G_OBJECT(widget), "playhouse-shape-clips", GINT_TO_POINTER(1));
+    }
+    playhouse_mark_clips(widget);
+}
+
+/// Lets a container its clip shape marked draw outside its bounds again, for a shape reaching past
+/// them (GTK clips only to a widget's bounds). A clip set by anything else stays.
+static inline void playhouse_unmark_shape_clips(GtkWidget *widget) {
+    if (!g_object_get_data(G_OBJECT(widget), "playhouse-shape-clips")) {
+        if (g_object_get_data(G_OBJECT(widget), "playhouse-clips")) return;
+    }
+    g_object_set_data(G_OBJECT(widget), "playhouse-shape-clips", NULL);
+    g_object_set_data(G_OBJECT(widget), "playhouse-clips", NULL);
+    gtk_widget_set_overflow(widget, GTK_OVERFLOW_VISIBLE);
+}
+
+/// The size SwiftCrossUI laid the widget out at (its size request).
+static inline void playhouse_widget_size_request(GtkWidget *widget, int *width, int *height) {
+    gtk_widget_get_size_request(widget, width, height);
+}
+
 /// Turns the tooltips of `widget` and its descendants off (and back on), so a context menu opened
 /// over them isn't covered by a tooltip that takes the clicks meant for its items, as macOS hides
 /// tooltips while a menu is open. Only the tooltips this turned off are turned back on.
