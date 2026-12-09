@@ -207,11 +207,13 @@ package final class PullRequestModeService: PluginService {
         let key = key(taskID, context)
         guard pollScheduled.insert(key).inserted else { return }
         let interval = delay ?? Self.pollInterval
-        Task { @MainActor [weak self] in
+        // Keep the bridge alive across the delay. Only the active pass counts
+        // as work for Linux's idle update reservation.
+        BridgeBackgroundWork.start(countsAsWorkForUpdate: false) { [weak self] in
             try? await Task.sleep(for: .seconds(interval))
             guard let self else { return }
             pollScheduled.remove(key)
-            await followNow(taskID, trigger: "poll", context: context, resetAttempts: false)
+            follow(taskID, trigger: "poll", context: context)
         }
     }
 }

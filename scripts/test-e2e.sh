@@ -154,10 +154,11 @@ compile_unit "${markdown_document_tests}" -O \
   "${repository_root}/Playhouse/Core/Platform/Hashing.swift" \
   "${repository_root}/scripts/unit/markdown-document-tests.swift"
 # Checks that plugin nodes decode their props once per op, never when read, and that native
-# typed props are never decoded and round-trip through Codable. Built from all of the plugin
-# core, which so also builds with no SwiftUI or AppKit.
+# typed props are never decoded and round-trip through Codable. Builds the plugin runtime
+# and its background-work hooks with no SwiftUI or AppKit.
 plugin_node_props_tests="${test_output_dir}/plugin-node-props-tests"
 compile_unit "${plugin_node_props_tests}" -O -D PLAYHOUSE_ATOM_BENCHMARK \
+  "${repository_root}/Playhouse/Core/Bridge/BridgeBackgroundWork.swift" \
   "${repository_root}"/Playhouse/Core/Plugins/Runtime/*.swift \
   "${repository_root}/scripts/unit/plugin-node-props-tests.swift"
 # The CLI's command catalog against its parser: no handled command without a help entry, and

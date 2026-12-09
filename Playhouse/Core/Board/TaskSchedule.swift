@@ -97,33 +97,6 @@ package struct ScheduleTickResult: Codable, Equatable {
     }
 }
 
-/// Work the bridge daemon must stay alive for although no request is running: a scheduled
-/// turn started by a tick outlives the tick's own request. The daemon installs the hooks;
-/// in any other process they're no-ops.
-package enum BridgeBackgroundWork {
-    package nonisolated(unsafe) static var onBegin: (() -> Void)?
-    package nonisolated(unsafe) static var onEnd: (() -> Void)?
-    #if os(Linux)
-    package nonisolated(unsafe) static var onBeginInstallWork: (() -> Void)?
-    package nonisolated(unsafe) static var onEndInstallWork: (() -> Void)?
-    #endif
-
-    @MainActor
-    package static func start(countsAsWorkForUpdate: Bool = true, _ operation: @escaping @MainActor () async -> Void) {
-        onBegin?()
-        #if os(Linux)
-        if countsAsWorkForUpdate { onBeginInstallWork?() }
-        #endif
-        Task { @MainActor in
-            await operation()
-            #if os(Linux)
-            if countsAsWorkForUpdate { onEndInstallWork?() }
-            #endif
-            onEnd?()
-        }
-    }
-}
-
 /// Fires due schedules. Every run becomes an ordinary board task: a one-time schedule's own
 /// task, or a new task per recurring occurrence. A run more than `gracePeriod` late is not
 /// started; it's left Blocked so the user can choose to run it.

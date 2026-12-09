@@ -496,7 +496,13 @@ class BridgeTestCases05:
         followed = self.create_repo_task("PR autopilot service", [self.secondary], merge_targets={self.secondary: "main"}, materialize=True)
         self.seed_done_task_pull_request(followed["id"], number=802)
         gh_state.write_text("802=unmerged\n802.checks=pending\n", encoding="utf-8")
-        service_environment = {**gh_environment, "PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS": "2", "PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS": "3"}
+        service_environment = {
+            **gh_environment,
+            "PLAYHOUSE_BRIDGE_SERVICE_NAME": f"{arguments.service_name}.pr-{uuid.uuid4().hex[:8]}",
+            "PLAYHOUSE_BRIDGE_IDLE_GRACE_SECONDS": "3",
+            "PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS": "6",
+            "PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS": "3",
+        }
 
         def follows(trigger):
             return [event for event in self.diagnostic_events() if event.get("event") == "plugin.pull_request_mode.follow"
@@ -509,8 +515,12 @@ class BridgeTestCases05:
             self.assertGreaterEqual(len(follows(trigger)), count, f"The plugin follows the task on {trigger}.")
 
         self.set_pull_request_mode(followed["id"], "autopilot", extra_environment=service_environment)
+        service = service_environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"]
+        daemon_pid, = self.daemon_log_pids(service)
         wait_for_follows("mode", 1)
         self.assertEqual(follows("mode")[0]["mode"], "autopilot")
+        # Observe the first poll without any client requests. Its delay exceeds
+        # the daemon's idle grace, so the queued poll must keep the daemon alive.
         wait_for_follows("poll", 1)
         # A turn that waits for the user leaves the task where the user moves it to Review.
         self.complete_fixture_turn(followed["id"], executable_name="codex-fixture-follow", outcome="waiting-response",
@@ -534,27 +544,13 @@ class BridgeTestCases05:
         # A poll runs `gh` twice, and a host busy booting a VM or running other suites and
         # Docker builds has held one run of the fixture past 60 seconds; the wait ends as
         # soon as a poll reads green.
-        # The daemon exits 10 seconds after its last client request, and the service's own polls
-        # don't count, so a slow host could outlast that between polls; a status read every few
-        # seconds keeps it running, as an open window's watchers do.
-        deadline = time.monotonic() + 180
-        last_status = 0.0
-        while time.monotonic() < deadline and not green_polls():
-            if time.monotonic() - last_status > 3:
-                self.assert_success(self.call_cli("status", extra_environment=service_environment)[0])
-                last_status = time.monotonic()
-            time.sleep(0.25)
-        self.assertTrue(green_polls(), "A poll should read the green checks.")
-        # The daemon stays connected here too, so no poll is missing only because it exited.
-        def wait_connected(seconds):
-            end = time.monotonic() + seconds
-            while time.monotonic() < end:
-                self.assert_success(self.call_cli("status", extra_environment=service_environment)[0])
-                time.sleep(min(1.5, max(0, end - time.monotonic())))
-        wait_connected(3)
+        self.wait_for(green_polls, "A poll should read the green checks without a client.", timeout=180)
         polls_when_green = len(follows("poll"))
-        wait_connected(3)
+        self.assertTrue(self.wait_until_process_exits(daemon_pid, timeout=30),
+                        "The daemon should exit once the green checks end polling.")
         self.assertEqual(len(follows("poll")), polls_when_green, "A green PR isn't polled.")
+        self.assertEqual(self.daemon_log_pids(service), {daemon_pid},
+                         "One daemon should handle the entire polling loop.")
         self.complete_fixture_turn(followed["id"], executable_name="codex-fixture-follow-review", extra_environment=service_environment)
         wait_for_follows("review", 2)
 
@@ -567,7 +563,7 @@ class BridgeTestCases05:
             time.sleep(0.25)
         self.assertEqual(len(review_outcomes()), 2, "The review pass reports its outcome.")
         if review_outcomes()[1] == "inactive":
-            # Generous: the review pass and the next 2s poll can lag when the host is busy.
+            # The review pass and the next poll can lag when the host is busy.
             wait_for_follows("poll", polls_when_green + 1, timeout=30)
         else:
             # On a busy host the turn can let go of the task before the pass reads it; the
@@ -581,7 +577,7 @@ class BridgeTestCases05:
         # starts), which turns this pass away before it asks; ask again once that pass ends.
         def merge_pass():
             outcome = self.assert_success(self.call_cli(
-                "task", "pr", "autopilot", followed["id"], "--merge", "--confirm-with", "pull-request-mode", extra_environment=gh_environment,
+                "task", "pr", "autopilot", followed["id"], "--merge", "--confirm-with", "pull-request-mode", extra_environment=service_environment,
             )[0])
             return None if outcome.get("reason") == "Autopilot is already handling this task." else outcome
         declined = self.wait_for(merge_pass, "A merge pass should run once the plugin's pass ends.")
@@ -591,7 +587,7 @@ class BridgeTestCases05:
         self.wait_for(lambda: any(event.get("event") == "plugin.pull_request_mode.declined" and event.get("taskID") == followed["id"] and event.get("action") == "merge"
                                   for event in self.diagnostic_events()), "The plugin declined the merge.")
         self.assert_failure(self.call_cli("task", "pr", "autopilot", followed["id"], "--confirm-with", expected_status=2)[0], "invalid_argument")
-        self.set_pull_request_mode(followed["id"], None)
+        self.set_pull_request_mode(followed["id"], None, extra_environment=service_environment)
     # case-contract: test_green_mode_fixes_pull_request_conflicts_with_custom_prompts | Green mode fixes a pull request's merge conflicts, so the task card needs no separate conflict action: an autopilot pass for a task in Review whose linked pull request conflicts with its base branch, with passing checks and one unresolved review thread, sends one visible Playhouse autopilot fix turn through the task's provider that names the merge conflicts and the thread, carries the Green prompt's guidance, states that an unresolved review thread keeps the pull request red until it is resolved on GitHub even when the Green prompt is changed, tells the agent to merge the pull request's base branch into the task branch and resolve the conflicts by the Merge conflict resolution prompt, and keeps Playhouse's commit and waiting-response rules after them. With both prompts changed in Settings, the turn carries the changed guidance instead of the defaults. The task is In Progress during the turn and returns to Review when it reports completed, and a red pull request without conflicts or review threads gets no merge conflict or review thread instructions. In the window, the conflicting pull request's number shows red with no conflict action beside it, choosing Green for the task sends that fix turn, and the conversation shows it as an automatic Playhouse message.
     def test_green_mode_fixes_pull_request_conflicts_with_custom_prompts(self):
         task = self.create_repo_task("Green conflicts", [self.primary], merge_targets={self.primary: "main"}, materialize=True)

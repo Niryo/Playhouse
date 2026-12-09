@@ -31,9 +31,7 @@ package final class JavaScriptPluginService: PluginService {
             return
         }
         throttle.run("\(pluginID)|\(event.name)", interval: Self.focusInterval) { [weak self] in
-            BridgeBackgroundWork.onBegin?()
             await self?.deliver(event, context: context)
-            BridgeBackgroundWork.onEnd?()
         }
     }
 
