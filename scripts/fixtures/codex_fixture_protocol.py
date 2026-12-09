@@ -27,6 +27,12 @@ def models(runtime, _session_state, message):
         models = runtime.json.loads(models_override.read_text(encoding="utf-8"))
     if runtime.Path(str(runtime.sys.argv[0]) + ".models-delay").exists():
         runtime.time.sleep(1)
+    # `<executable>.models-hold` holds the list until the test removes it (at most 60 s), for a
+    # window that reads the cached list more slowly than the one-second delay.
+    hold = runtime.Path(str(runtime.sys.argv[0]) + ".models-hold")
+    deadline = runtime.time.time() + 60
+    while hold.exists() and runtime.time.time() < deadline:
+        runtime.time.sleep(0.1)
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"data": models}})
 
 

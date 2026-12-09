@@ -13,6 +13,14 @@ extension View {
     }
 }
 
+extension View {
+    /// Tells `onChange` when the pointer enters (true) and leaves (false) the view, tracked by
+    /// AppKit, so it holds through a press (SwiftUI's hover ends when a press begins).
+    package func phHoverTracking(_ onChange: @escaping (Bool) -> Void) -> some View {
+        background { PHHoverTracker(onChange: onChange).accessibilityHidden(true) }
+    }
+}
+
 package struct PHHoverTracker: NSViewRepresentable {
     package var onChange: (Bool) -> Void
 

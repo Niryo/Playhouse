@@ -203,7 +203,7 @@ extension TaskConversationView {
             ? displayText
             : "Response from \((message.provider ?? provider).displayName)"
         let responseAnnotations = responseAnnotationReferences(for: message)
-        return AssistantReplyHoverScope { isHovering in
+        return AssistantReplyHoverScope { hover in
             AtomStack(props: StackProps(spacing: 6, align: "leading"), common: AtomCommon(maxWidth: 620, frameAlign: "leading")) {
                 AtomStack(props: StackProps(axis: "h", spacing: 6)) {
                     if let createdAt = message.createdAt {
@@ -218,7 +218,7 @@ extension TaskConversationView {
                         CallTokenUsageLine(itemID: message.id, usage: usage, fillsWidth: false)
                     }
                     if !displayText.isEmpty {
-                        CopyMessageButton(markdown: displayText, messageID: message.id, isRevealed: isHovering)
+                        CopyMessageButton(markdown: displayText, messageID: message.id, hover: hover)
                     }
                 }
 

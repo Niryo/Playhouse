@@ -24,7 +24,26 @@ package struct PHGtkStepSlider: GtkWidgetRepresentable {
         let scale = Gtk.Scale(range: GTK_ORIENTATION_HORIZONTAL, min: 0, max: 1, step: 1)
         scale.drawValue = false
         scale.roundDigits = 0
+        Self.installStyle()
+        gtk_widget_add_css_class(scale.widgetPointer, "playhouse-step-slider")
         return scale
+    }
+
+    /// As macOS's effort slider: an opaque white knob over a 6-point accent track, with no focus
+    /// ring, in a control only a little taller than the knob.
+    private static var styleInstalled = false
+    private static func installStyle() {
+        guard !styleInstalled else { return }
+        styleInstalled = true
+        playhouse_gtk_add_app_css("""
+            scale.playhouse-step-slider { padding: 7px 12px; outline: none; }
+            scale.playhouse-step-slider trough { min-height: 6px; outline: none; }
+            scale.playhouse-step-slider slider {
+                min-width: 20px; min-height: 20px; margin: -7px;
+                background-color: #ffffff; background-image: none; outline: none;
+                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+            }
+            """)
     }
 
     package func updateGtkWidget(_ scale: Gtk.Scale, context: Context) {
@@ -43,6 +62,15 @@ package struct PHGtkStepSlider: GtkWidgetRepresentable {
             if abs(range.value - Double(step)) > 0.001 { range.value = Double(step) }
             report(step)
         }
+    }
+
+    /// Takes the width offered, as SwiftUI's `Slider` does: GTK's natural width for a scale is
+    /// only its knob, so the track would otherwise never show.
+    package func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Scale, context: Context) -> ViewSize {
+        let natural = Double(playhouse_widget_natural_width(gtkWidget.widgetPointer))
+        let width = proposal.width.flatMap { $0.isFinite ? max($0, natural) : nil } ?? natural
+        let height = Double(playhouse_widget_height_for_width(gtkWidget.widgetPointer, Int32(max(1, width.rounded(.up)))))
+        return ViewSize(width, height)
     }
 }
 

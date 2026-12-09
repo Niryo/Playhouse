@@ -934,6 +934,9 @@ extension LinuxUIFixture {
         try type("other")
         try assert(composerText().contains("other"), "The editor's own composer takes typing.")
         try click(unwrap(try queryInside("plugin-creation-preview", id: "plugin-focus").first))
+        // The preview composer takes the keyboard on the render after the click; under load a key
+        // typed at once reached the editor's own composer.
+        Thread.sleep(forTimeInterval: 1)
         try type("?")
         try waitUntil(timeout: .seconds(10), "focus moves typing to the preview composer.") { textOf("plugin-preview-composer")?.contains("?") == true }
 
