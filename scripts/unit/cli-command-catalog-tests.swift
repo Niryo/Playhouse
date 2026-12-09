@@ -127,7 +127,7 @@ struct CLICommandCatalogTests {
             expect(!chatUsages.contains { $0.contains(taskOnly) }, "The chat's help lists \(taskOnly).")
         }
         let taskUsages = CLICommandCatalog.commands(selecting: [], for: .task).map(\.usage)
-        for todo in ["task todo add", "task todo complete", "task todo cancel", "task todo unset", "task todo list"] {
+        for todo in ["task todo add", "task todo start", "task todo complete", "task todo cancel", "task todo unset", "task todo list"] {
             expect(taskUsages.contains { $0.hasPrefix(todo) }, "The task agent's help doesn't list \(todo).")
         }
         for needed in ["task create", "schedule set", "schedule list", "chat page close-turn"] {

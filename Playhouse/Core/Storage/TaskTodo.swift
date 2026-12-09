@@ -1,10 +1,15 @@
 import Foundation
 
-/// Where a task todo stands: still to do, done, or crossed out as no longer needed.
+/// Where a task todo stands: still to do, being worked on now, done, or crossed out as no longer
+/// needed.
 package enum TaskTodoStatus: String, Codable, CaseIterable, Sendable {
     case pending
+    case inProgress = "in_progress"
     case completed
     case cancelled
+
+    /// Whether the todo is finished with: completed or cancelled.
+    package var isDone: Bool { self == .completed || self == .cancelled }
 }
 
 /// A checkpoint the task's agent sets itself through `task todo`, so it can see what is left of
@@ -26,7 +31,7 @@ package struct TaskTodo: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// The todos a task's conversation shows: at most `limit`, and how many more wait below them.
-/// Past the limit, done todos (completed or cancelled) drop out from the top, only as many as
+/// Past the limit, done todos (completed or cancelled, never in-progress ones) drop out from the top, only as many as
 /// needed to make room, so finishing the top of the plan reveals what waits at the bottom.
 package struct TaskTodoWindow: Equatable, Sendable {
     package static let defaultLimit = 12
@@ -38,7 +43,7 @@ package struct TaskTodoWindow: Equatable, Sendable {
         var excess = todos.count - limit
         var kept: [TaskTodo] = []
         for todo in todos {
-            if excess > 0, todo.status != .pending {
+            if excess > 0, todo.status.isDone {
                 excess -= 1
             } else {
                 kept.append(todo)
