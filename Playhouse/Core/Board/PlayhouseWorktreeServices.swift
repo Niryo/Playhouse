@@ -981,21 +981,37 @@ package enum PlayhouseProcessRunner {
 
 package enum PlayhouseBackgroundOperation {
     /// Runs synchronous, possibly slow work (git, `gh`) off the main actor.
-    /// `Task.detached` drops task-local values, so without restoring the
-    /// calling request's environment and diagnostics scope here, this work
-    /// would see the daemon's own bare process environment instead of its
-    /// caller's (for example a worktree-relative `PATH` override, or a test
-    /// harness's `PLAYHOUSE_E2E_*` fixture overrides).
+    /// The work runs on a thread of its own, with no task context, so the
+    /// calling request's environment and diagnostics scope are restored here;
+    /// without them it would see the daemon's own bare process environment
+    /// instead of its caller's (for example a worktree-relative `PATH`
+    /// override, or a test harness's `PLAYHOUSE_E2E_*` fixture overrides).
+    ///
+    /// Never Swift's cooperative pool: this work blocks on subprocesses, and the pool has one
+    /// thread per CPU. Once as many subprocess waits as CPUs blocked it at the same time, they
+    /// never finished, and with them every other request the daemon was serving.
     package static func run<Value: Sendable>(
         priority: TaskPriority = .utility,
         _ operation: @escaping @Sendable () throws -> Value
     ) async throws -> Value {
         let requestContext = await PlayhouseRequestContext.capture()
-        return try await Task.detached(priority: priority) {
-            try await requestContext.run {
-                try operation()
+        return try await withCheckedThrowingContinuation { continuation in
+            let thread = Thread {
+                continuation.resume(with: Result { try requestContext.runSynchronously(operation) })
             }
-        }.value
+            thread.name = "playhouse.background-operation"
+            thread.qualityOfService = qualityOfService(for: priority)
+            thread.start()
+        }
+    }
+
+    private static func qualityOfService(for priority: TaskPriority) -> QualityOfService {
+        switch priority {
+        case .high, .userInitiated: .userInitiated
+        case .medium: .default
+        case .background: .background
+        default: .utility
+        }
     }
 }
 

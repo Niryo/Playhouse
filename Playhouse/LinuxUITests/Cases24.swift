@@ -180,6 +180,48 @@ extension LinuxUIFixture {
         try attach("At the limit the files are listed again")
     }
 
+    // case-contract: test_task_changes_reads_in_parallel_keep_the_daemon_responsive | Four times as many change reads at once as the machine has CPUs, as a window opening several task views together sends, all complete with the same full list of the task's changes across its repositories, and the bridge then still answers other requests at once, so an open task view still gets its list of changes.
+    func test_task_changes_reads_in_parallel_keep_the_daemon_responsive() throws {
+        // The shared fixture holds no changes, so this case changes a repository of its own.
+        let changed = try makeBaselineRepository("parallel-changes")
+        try "Untracked change.\n".write(to: changed.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+        // Four repositories make each read several Git runs long, so the reads overlap.
+        _ = try runCLI(["task", "create", "--title", "Parallel change reads", "--prompt", Self.fixtureTaskPrompt]
+            + [changed, fixture.primary, fixture.secondary, fixture.alternate].flatMap { ["--root", $0.path] })
+        try launchApp(defaultParent: fixture.parent.path)
+        try openTask(named: "Parallel change reads")
+        _ = try waitFor("workspace-change-unviewed-shared.txt", timeout: .seconds(15))
+        let taskID = try unwrap(try taskRecord(named: "Parallel change reads")?["id"] as? String, "the task id")
+        let expected = changePaths(try runCLI(["task", "changes", "list", taskID])["result"] as? [String: Any]).compactMap { $0 }.sorted()
+        try assert(expected.contains("shared.txt"), "The task lists its changes: \(expected)")
+
+        let count = 4 * ProcessInfo.processInfo.activeProcessorCount
+        final class Reads: @unchecked Sendable {
+            private let lock = NSLock()
+            private var paths: [[String]] = []
+            func add(_ read: [String]) { lock.lock(); paths.append(read); lock.unlock() }
+            var all: [[String]] { lock.lock(); defer { lock.unlock() }; return paths }
+        }
+        let together = DispatchGroup()
+        let reads = Reads()
+        for _ in 0..<count {
+            together.enter()
+            Thread {
+                let inventory = (try? self.runCLI(["task", "changes", "list", taskID]))?["result"] as? [String: Any]
+                reads.add(self.changePaths(inventory).compactMap { $0 }.sorted())
+                together.leave()
+            }.start()
+        }
+        try assert(together.wait(timeout: .now() + 60) == .success, "Every one of \(count) parallel change reads completes.")
+        try assert(reads.all == Array(repeating: expected, count: count), "Every read lists the same changes: \(reads.all)")
+        // The window's own requests are answered too: reopening the task lists its changes again.
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Parallel change reads")
+        _ = try waitFor("workspace-change-unviewed-shared.txt", timeout: .seconds(15))
+        try assert(try runCLI(["status"])["ok"] as? Bool == true, "The bridge still answers.")
+        try attach("Changes still listed after parallel change reads")
+    }
+
     // MARK: - Task terminal
 
     /// The number printed right after `marker` and ended by `;` in a terminal's text, as the
@@ -988,6 +1030,7 @@ extension LinuxUIFixture {
     static let cases24: [String: LinuxUICase] = [
         "test_external_git_edits_and_commit_refresh_workspace_changes": { try $0.test_external_git_edits_and_commit_refresh_workspace_changes() },
         "test_task_workspace_changes_over_limit_show_notice": { try $0.test_task_workspace_changes_over_limit_show_notice() },
+        "test_task_changes_reads_in_parallel_keep_the_daemon_responsive": { try $0.test_task_changes_reads_in_parallel_keep_the_daemon_responsive() },
         "test_task_terminal_opens_shell_in_task_worktree": { try $0.test_task_terminal_opens_shell_in_task_worktree() },
         "test_task_terminal_splits_per_repository_worktree": { try $0.test_task_terminal_splits_per_repository_worktree() },
         "test_schedule_recurring_template_hidden_and_spawns_runs": { try $0.test_schedule_recurring_template_hidden_and_spawns_runs() },

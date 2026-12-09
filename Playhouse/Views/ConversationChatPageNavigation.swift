@@ -140,9 +140,7 @@ extension TaskConversationView {
         messages = incoming + messages
         earlierStoredMessageCount = windowStart
         mergeTimelineActivities(window.timelineActivities)
-        collapsedProgressTurnIDs.formUnion(incoming.lazy
-            .filter { $0.role == .assistant && $0.phase == "final_answer" }
-            .compactMap(\.turnID))
+        collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: incoming))
         restoreAnnotations(from: messages, keepingPending: true)
     }
 
@@ -237,9 +235,7 @@ extension TaskConversationView {
                 historyGap = nil
             }
             mergeTimelineActivities(page.timelineActivities)
-            collapsedProgressTurnIDs.formUnion(filling.lazy
-                .filter { $0.role == .assistant && $0.phase == "final_answer" }
-                .compactMap(\.turnID))
+            collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: filling))
             restoreAnnotations(from: messages, keepingPending: true)
             return true
         } catch {

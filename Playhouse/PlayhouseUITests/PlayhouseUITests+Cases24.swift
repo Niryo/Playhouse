@@ -173,6 +173,53 @@ extension PlayhouseUITests {
         XCTAssertEqual((underLimit?["unviewed"] as? [[String: Any]])?.count, 1000)
         attachScreenshot(named: "At the limit the files are listed again")
     }
+    // case-contract: test_task_changes_reads_in_parallel_keep_the_daemon_responsive | Four times as many change reads at once as the machine has CPUs, as a window opening several task views together sends, all complete with the same full list of the task's changes across its repositories, and the bridge then still answers other requests at once, so an open task view still gets its list of changes.
+    func test_task_changes_reads_in_parallel_keep_the_daemon_responsive() throws {
+        // The shared fixture holds changes only for the staged/unstaged case, so this case
+        // changes a repository of its own.
+        let changed = runDirectory.appendingPathComponent("parallel-changes", isDirectory: true)
+        try FileManager.default.createDirectory(at: changed, withIntermediateDirectories: true)
+        try "Shared baseline.\n".write(to: changed.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+        try runGit(changed, "init", "--initial-branch=main")
+        try runGit(changed, "config", "user.name", "Playhouse UI Test")
+        try runGit(changed, "config", "user.email", "playhouse-ui-test@example.invalid")
+        try runGit(changed, "add", "shared.txt")
+        try runGit(changed, "commit", "-m", "Baseline")
+        try "Shared working version.\n".write(to: changed.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+        // Four repositories make each read several Git runs long, so the reads overlap.
+        _ = try runCLI(["task", "create", "--title", "Parallel change reads", "--prompt", "Fixture task description."]
+            + [changed, fixture.primary, fixture.secondary, fixture.alternate].flatMap { ["--root", $0.path] })
+        launchApp(defaultParent: fixture.parent.path)
+        openTask(named: "Parallel change reads")
+        XCTAssertTrue(element("workspace-change-unviewed-shared.txt").waitToExist(timeout: 10))
+        let taskID = try taskID(named: "Parallel change reads")
+        let paths = { (response: [String: Any]) in
+            ((response["result"] as? [String: Any])?["unviewed"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String }.sorted()
+        }
+        let expected = paths(try runCLI(["task", "changes", "list", taskID]))
+        XCTAssertTrue(expected.contains("shared.txt"))
+
+        let count = 4 * ProcessInfo.processInfo.activeProcessorCount
+        let together = DispatchGroup()
+        let results = NSMutableArray()
+        // Threads of their own: each read blocks, and runCLI drains stderr on the global queue.
+        for _ in 0..<count {
+            together.enter()
+            Thread {
+                let read = (try? self.runCLI(["task", "changes", "list", taskID])).map(paths) ?? []
+                objc_sync_enter(results); results.add(read); objc_sync_exit(results)
+                together.leave()
+            }.start()
+        }
+        XCTAssertEqual(together.wait(timeout: .now() + 60), .success, "Every one of \(count) parallel change reads completes.")
+        XCTAssertEqual(results as? [[String]], Array(repeating: expected, count: count))
+        // The window's own requests are answered too: reopening the task lists its changes again.
+        element("back-to-board-button").click()
+        openTask(named: "Parallel change reads")
+        XCTAssertTrue(element("workspace-change-unviewed-shared.txt").waitToExist(timeout: 10), "The window still gets its change list after the parallel reads.")
+        XCTAssertEqual(try runCLI(["status"])["ok"] as? Bool, true)
+        attachScreenshot(named: "Changes still listed after parallel change reads")
+    }
     // case-contract: test_task_terminal_opens_shell_in_task_worktree | Each task's sidebar ends in a command row whose buttons sit at its right edge; it holds a terminal button. The terminal only ever opens in the task's created repository worktree, never in its source repository or a context folder, and never creates a worktree itself: while the task's worktree is still pending, or the task has no repository, the button is disabled and the CLI reports terminal_unavailable without creating the worktree, and the button enables in the open conversation once the worktree is created. The CLI reports how the terminal starts: the account's executable login shell with -l in that worktree, with TERM=xterm-256color and PLAYHOUSE_TASK_ID set, and the same answer on a fresh CLI/XPC connection; running that shell in that folder prints the worktree path and the task ID. Clicking the button slides a terminal panel in from the window's right edge, floating over the conversation's right side without moving or resizing the conversation, whose shell runs in the task's worktree with the task ID in its environment and which uses macOS Terminal's Clear Dark ANSI palette (such as its blue, distinct from the emulator's own default) on a solid black background, switching to the Clear Light profile's white background and blue when the app's appearance turns light and back when it returns to dark; hiding the panel keeps the same shell, so reopening it reaches the same process. Hovering the panel's left border shows the left-right resize cursor, and dragging it resizes the panel against the right edge, between a 320-point minimum and leaving 260 points of conversation uncovered, without resizing the conversation, and reopening the panel keeps the dragged width. Typing exit shows that the shell exited, and Restart starts a new shell, with a different process, in the same worktree. A task whose worktree no longer exists reports terminal_unavailable from the CLI, and the panel shows that error with a Try Again action that opens the shell once the worktree is back; an unknown task ID and the standalone chat's ID are not_found, and the standalone chat offers no terminal button.
     func test_task_terminal_opens_shell_in_task_worktree() throws {
         let repository = runDirectory.appendingPathComponent("terminal-repository", isDirectory: true)

@@ -357,6 +357,18 @@ package struct PlayhouseRequestContext: Sendable {
         }
     }
 
+    /// The same values as `run`, for synchronous work on a thread of its own, outside any task.
+    /// A value added to one belongs in the other.
+    package func runSynchronously<T>(_ operation: () throws -> T) rethrows -> T {
+        try PlayhouseProcessEnvironment.$requestEnvironment.withValue(environment) {
+            try Self.$diagnosticsScope.withValue(scope) {
+                try PluginServiceHost.$origin.withValue(origin) {
+                    try operation()
+                }
+            }
+        }
+    }
+
     package init(environment: [String: String]?, scope: PlayhouseDiagnosticsScope?, origin: BridgeRequest? = nil) {
         self.environment = environment
         self.scope = scope

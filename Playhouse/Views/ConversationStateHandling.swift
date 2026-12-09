@@ -170,13 +170,7 @@ extension TaskConversationView {
                 defaults.removeObject(forKey: responseStartedAtDefaultsKey)
             }
             let activeTurnID = history.messages.last(where: { $0.turnID != nil })?.turnID
-            collapsedProgressTurnIDs = Set(history.messages.lazy
-                .filter {
-                    $0.role == .assistant
-                        && $0.phase == "final_answer"
-                        && (!isResponding || $0.turnID != activeTurnID)
-                }
-                .compactMap(\.turnID))
+            collapsedProgressTurnIDs = Self.answeredTurnIDs(in: history.messages, excluding: isResponding ? activeTurnID : nil)
             // Open on the newest turn. Progress-message collapsing above changes
             // which rows the transcript renders, so resolve the window start here.
             oldestRenderedMessageID = openingWindowStartID

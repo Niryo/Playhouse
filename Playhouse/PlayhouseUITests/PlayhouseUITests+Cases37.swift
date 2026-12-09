@@ -1346,15 +1346,20 @@ extension PlayhouseUITests {
         let replies = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "assistant-message-"))
         var lastReply = replies.firstMatch
         XCTAssertTrue(waitUntil({
-            guard let identifier = replies.allElementsBoundByIndex.last?.identifier, !identifier.isEmpty else { return false }
+            // The transcript reloads as each turn ends and its rows are briefly gone: reading a
+            // bound reply then records a failure, so it is read from a snapshot, which throws
+            // instead, and a sample taken mid-reload is retried.
+            guard let identifier = (try? replies.allElementsBoundByIndex.last?.snapshot())?.identifier,
+                  !identifier.isEmpty else { return false }
             lastReply = self.element(identifier)
             return self.waitForStableFrame(lastReply, timeout: 2)
         }, timeout: 20), "The long turns' last reply settles.")
         XCTAssertTrue(waitForStableFrame(card))
         let cardFrame = card.frame
-        let replyTop = lastReply.frame.minY
+        let replyTop = try XCTUnwrap((try? lastReply.snapshot())?.frame.minY, "The settled reply is still shown.")
         for _ in 0..<6 { transcript.scroll(byDeltaX: 0, deltaY: 120) }
-        XCTAssertTrue(waitUntil({ !lastReply.exists || lastReply.frame.minY > replyTop + 200 }, timeout: 5), "The transcript scrolls.")
+        // A reply scrolled out of the lazy list is gone, which counts as scrolled.
+        XCTAssertTrue(waitUntil({ (try? lastReply.snapshot()).map { $0.frame.minY > replyTop + 200 } ?? true }, timeout: 5), "The transcript scrolls.")
         XCTAssertTrue(waitForStableFrame(card))
         XCTAssertEqual(card.frame, cardFrame, "The todo list doesn't move with the transcript.")
         attachScreenshot(named: "The todo list stays in place over a scrolled transcript")
