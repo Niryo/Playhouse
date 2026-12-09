@@ -431,7 +431,7 @@ extension LinuxUIFixture {
 }
 
 extension LinuxUIFixture {
-    // case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, giving the add, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, and orders done todos above pending ones, each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos drop off the top, only as many as needed, so no pending todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list.
+    // case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, start a todo (mark it in progress) when they begin it and unset one they set aside unfinished, giving the add, start, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), start marks a todo in progress in place until it is completed, cancelled or unset (starting a completed one moves it to the bottom, in progress), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (an in-progress one turns pending in place and a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out and an in-progress one's circle a spinner, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, a started todo in progress, an unset in-progress todo pending again in place, and an in-progress todo checked once completed, and orders done todos above the rest (pending or in progress), each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos (never in-progress ones) drop off the top, only as many as needed, so no undone todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list.
     func test_task_todos_float_beside_the_conversation() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-todos")
         let executable = URL(fileURLWithPath: environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] ?? "")
@@ -509,6 +509,28 @@ extension LinuxUIFixture {
         }
         try attach("Done todos sit above the pending ones", elementID: "conversation-todos")
 
+        // Starting a todo turns its circle into a spinner until it is unset or completed; an
+        // in-progress todo isn't done and stays in place.
+        _ = try cli(["task", "todo", "start", taskID, "4"])
+        try waitUntil(timeout: .seconds(10), "The started todo shows in progress.") { cardValue() == "2/4" && rowStatus(4) == "in_progress" }
+        try assert(try waitFor("conversation-todo-4").name == "In progress: Ship it", "The started todo reads as in progress.")
+        try waitUntil(timeout: .seconds(5), "The in-progress todo stays below the done ones.") {
+            guard let started = try self.query("conversation-todo-4"), let third = try self.query("conversation-todo-3"),
+                  let cancelled = try self.query("conversation-todo-2") else { return false }
+            return third.top >= cancelled.bottom && started.top >= third.bottom
+        }
+        try attach("The started todo's circle is a spinner", elementID: "conversation-todos")
+        _ = try cli(["task", "todo", "unset", taskID, "4"])
+        try waitUntil(timeout: .seconds(10), "Unsetting it shows its circle again, in place.") {
+            guard cardValue() == "2/4", rowStatus(4) == "pending", let unset = try self.query("conversation-todo-4"),
+                  let third = try self.query("conversation-todo-3"), let cancelled = try self.query("conversation-todo-2") else { return false }
+            return unset.top >= third.bottom && third.top >= cancelled.bottom
+        }
+        try attach("Unsetting the in-progress todo shows its empty circle again", elementID: "conversation-todos")
+        // Todo 3 stays in progress until the 12-todo window below completes it.
+        _ = try cli(["task", "todo", "start", taskID, "3"])
+        try waitUntil(timeout: .seconds(10), "Todo 3 shows in progress.") { cardValue() == "2/4" && rowStatus(3) == "in_progress" }
+
         try assert(try query("conversation-todos-toggle") == nil, "The list has no header to fold it.")
 
         // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
@@ -518,6 +540,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "Done todos 1 and 2 make room, todos 3 to 14 show and 2 more wait below.") {
             cardValue() == "2/16" && shows(3...14) && more() == "2"
         }
+        try assert(rowStatus(3) == "in_progress", "An in-progress todo doesn't drop off the top like a done one.")
         let lastRow = try waitFor("conversation-todo-14")
         try assert(try waitFor("conversation-todos-more").top >= lastRow.bottom, "The count sits below the last todo shown.")
         try assert(lastRow.top - (try waitFor("conversation-todo-13")).bottom >= 14, "The todos have room between them.")
@@ -526,7 +549,7 @@ extension LinuxUIFixture {
 
         // Finishing the top todos reveals the bottom ones.
         _ = try cli(["task", "todo", "complete", taskID, "3"])
-        try waitUntil(timeout: .seconds(10), "Completing todo 3 reveals todo 15.") { cardValue() == "3/16" && shows(4...15) && more() == "1" }
+        try waitUntil(timeout: .seconds(10), "Completing the in-progress todo 3 checks it, and it makes room for todo 15.") { cardValue() == "3/16" && shows(4...15) && more() == "1" }
         try attach("Completing the top todo reveals the next one below", elementID: "conversation-todos")
         _ = try cli(["task", "todo", "complete", taskID, "4"])
         try waitUntil(timeout: .seconds(10), "Completing todo 4 reveals the last todo.") { cardValue() == "4/16" && shows(5...16) && more() == nil }
@@ -538,6 +561,16 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(15), "The todos persist across a relaunch.") { cardValue() == "4/16" && shows(5...16) }
         try assert(rowStatus(5) == "pending", "The rows keep their statuses.")
         try attach("The todos after a relaunch")
+
+        // A todo started after the relaunch spins until it is completed, then shows its check.
+        _ = try cli(["task", "todo", "start", taskID, "5"])
+        try waitUntil(timeout: .seconds(10), "Todo 5 shows in progress.") { cardValue() == "4/16" && rowStatus(5) == "in_progress" }
+        _ = try cli(["task", "todo", "complete", taskID, "5"])
+        try waitUntil(timeout: .seconds(10), "Completing the in-progress todo checks it in place.") {
+            cardValue() == "5/16" && shows(5...16) && rowStatus(5) == "completed"
+        }
+        try assert(try waitFor("conversation-todo-5").name == "Completed: Step 5", "The completed todo reads as completed.")
+        try attach("The completed todo's spinner turned into a check", elementID: "conversation-todos")
     }
 
     // Only Codex starts turns of its own: a Claude goal continues inside the turn Playhouse

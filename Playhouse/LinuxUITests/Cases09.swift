@@ -571,7 +571,8 @@ extension LinuxUIFixture {
         }
 
         // Page sessions rotate, so earlier pages must stay visible rather than disappearing.
-        try assert(try revealWholeTranscript(), "The reopened chat should load its earlier pages as the reader scrolls up.")
+        // Fast strides, as Cases18 reveals a reopened transcript since its paging change.
+        try assert(try revealWholeTranscript(clicks: 40, timeout: .seconds(150)), "The reopened chat should load its earlier pages as the reader scrolls up.")
         // Earlier pages render only near the viewport, so scroll to them as a reader would.
         try assert(try transcriptScan { chatPageSeparatorIsVisible("Dinner recipes") }, "An earlier page stays visible after its session rotated.")
         try assert(try scrollTranscriptUntilExists("user-message-*", containing: "What's a good side dish?") != nil,

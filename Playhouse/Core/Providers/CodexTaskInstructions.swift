@@ -85,6 +85,7 @@ package enum TaskThreadDeveloperInstructions {
         let customProgress = CLICommandCatalog.invocation("task progress custom", executable: quotedExecutable)
         let clearProgress = CLICommandCatalog.invocation("task progress clear", executable: quotedExecutable)
         let addTodo = CLICommandCatalog.invocation("task todo add", executable: quotedExecutable)
+        let startTodo = CLICommandCatalog.invocation("task todo start", executable: quotedExecutable)
         let completeTodo = CLICommandCatalog.invocation("task todo complete", executable: quotedExecutable)
         let cancelTodo = CLICommandCatalog.invocation("task todo cancel", executable: quotedExecutable)
         let unsetTodo = CLICommandCatalog.invocation("task todo unset", executable: quotedExecutable)
@@ -95,8 +96,9 @@ package enum TaskThreadDeveloperInstructions {
         \(customProgress) \(id) --label \"short label\" [--detail \"short detail\"]
         \(clearProgress) \(id)
         Progress reports are hidden from the conversation and shown on the task card. Keep details brief. Do not use lifecycle task status commands for progress.
-        Todos help you stay focused on a big task: when the work has several steps, break it up front into small, concrete todos, then work through them one at a time, marking each complete as soon as it is done. Cross out (cancel) a todo that turns out to be unnecessary and add new ones as you discover them. Before you finish, list the todos to check what is left. Todos are optional and yours to manage: skip them for small or single-step work. The user sees them beside the conversation. Once you use them, keep at least one todo open while you are still working, for what you are doing now. If you go back to a todo you already completed (a second round of tests, another review pass), unset it instead of leaving everything checked; it becomes pending again and moves to the bottom of the list. If new work turns up, add a todo for it before you complete the last open one. Complete the last open todo only when the work is finished, just before you report the task's outcome. Use these commands for this task:
+        Todos help you stay focused on a big task: when the work has several steps, break it up front into small, concrete todos, then work through them one at a time: start a todo (mark it in progress) when you begin it, and mark it complete as soon as it is done. If you set a todo aside before finishing it, unset it so it no longer shows as in progress. Cross out (cancel) a todo that turns out to be unnecessary and add new ones as you discover them. Before you finish, list the todos to check what is left. Todos are optional and yours to manage: skip them for small or single-step work. The user sees them beside the conversation. Once you use them, keep at least one todo open while you are still working, for what you are doing now. If you go back to a todo you already completed (a second round of tests, another review pass), unset it instead of leaving everything checked; it becomes pending again and moves to the bottom of the list. If new work turns up, add a todo for it before you complete the last open one. Complete the last open todo only when the work is finished, just before you report the task's outcome. Use these commands for this task:
         \(addTodo) \(id) --title "short step" [--title "another step"...]
+        \(startTodo) \(id) <todo-id>
         \(completeTodo) \(id) <todo-id>
         \(cancelTodo) \(id) <todo-id>
         \(unsetTodo) \(id) <todo-id>
