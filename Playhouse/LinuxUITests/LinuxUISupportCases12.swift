@@ -99,11 +99,18 @@ extension LinuxUIFixture {
     /// How many times the transcript shows `text` as an agent message: as an answer, or as a
     /// progress message inside the turn's work.
     func shownAgentTexts(_ text: String) throws -> Int {
-        let progress = Set(try queryAll("codex-progress-message-*", containing: text).compactMap { element -> String? in
-            guard element.label == text || element.value == text || element.name == text else { return nil }
-            return element.id?.components(separatedBy: "-prose-").first
+        try openCodeShownAnswers(text) + shownProgressMessages(text).count
+    }
+
+    /// The progress messages showing `text`, by message: its prose and each of its Markdown
+    /// blocks (`…-paragraph-0`, …) carry the text, and all count as one message.
+    func shownProgressMessages(_ text: String) throws -> Set<String> {
+        Set(try queryAll("codex-progress-message-*", containing: text).compactMap { element -> String? in
+            guard element.label == text || element.value == text || element.name == text, let id = element.id else { return nil }
+            let cut = ["-prose-", "-paragraph-", "-heading-", "-list-item-", "-ordered-list-item-", "-quote-"]
+                .compactMap { id.range(of: $0)?.lowerBound }.min()
+            return cut.map { String(id[..<$0]) } ?? id
         })
-        return try openCodeShownAnswers(text) + progress.count
     }
 
     /// A stopped reattached turn's send ends without an error once the daemon settles it; the

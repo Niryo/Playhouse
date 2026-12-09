@@ -571,13 +571,21 @@ extension LinuxUIFixture {
             guard let user = try query("user-message-\(sourceID)"), let assistant = try query("assistant-message-\(assistantID)") else { return false }
             return [user, assistant].allSatisfy { $0.top >= reloadedTranscript.top + 8 && $0.top < reloadedTranscript.bottom - 40 }
         }
-        for _ in 0..<8 {
+        for _ in 0..<12 {
             guard !(try restoredTopsInView()) else { break }
+            // A wheel click scrolls about 50 points; step by the distance left, as `revealInConversation` does.
             let userTop = try query("user-message-\(sourceID)")?.top ?? reloadedTranscript.top
-            try scroll(over: reloadedTranscript, clicks: userTop < reloadedTranscript.top + 8 ? -1 : 1)
+            let assistantTop = try query("assistant-message-\(assistantID)")?.top ?? reloadedTranscript.bottom
+            let up = userTop < reloadedTranscript.top + 8
+            let distance = up ? reloadedTranscript.top + 8 - userTop : assistantTop - (reloadedTranscript.bottom - 40)
+            let clicks = max(1, min(4, distance / 50))
+            try scroll(over: reloadedTranscript, clicks: up ? -clicks : clicks)
             Thread.sleep(forTimeInterval: 0.2)
         }
-        try assert(try restoredTopsInView(), "The restored user and assistant messages should start inside the transcript.")
+        if !(try restoredTopsInView()) { try? attach("failure-window") }
+        try assert(try restoredTopsInView(), "The restored user and assistant messages should start inside the transcript: user "
+                   + "\(String(describing: try? query("user-message-\(sourceID)")?.bounds)), assistant "
+                   + "\(String(describing: try? query("assistant-message-\(assistantID)")?.bounds)), transcript \(reloadedTranscript.bounds)")
         let restoredUserText = try unwrap(try queryInside("user-message-\(sourceID)", role: "label").first, "the restored user text")
         try assert(accessibleLabelOrValue(of: try waitFor("user-message-\(sourceID)")).contains("Literal # Response comments: stays visible.")
                    || accessibleLabelOrValue(of: restoredUserText).contains("Literal # Response comments: stays visible."),
@@ -587,6 +595,8 @@ extension LinuxUIFixture {
         try assert(try orangePixelCount(restoredAssistantText) > 5, "Reloading history should restore the assistant's orange range.")
         _ = reloadedTranscript
         var legacyCommentLink: AccessibleElement?
+        // The transcript renders only the messages near the viewport; bring the legacy reply within reach first.
+        try assert(try scrollTranscriptUntilExists("assistant-message-\(restoredLegacyAssistantID)") != nil, "The legacy reply restores.")
         try waitUntil(timeout: .seconds(5), "The legacy comment link restores.") { legacyCommentLink = try commentLink(in: restoredLegacyAssistantID); return legacyCommentLink != nil }
         let legacyRestored = try unwrap(legacyCommentLink, "the legacy link")
         try assert(try scrollFullyIntoView("assistant-message-\(restoredLegacyAssistantID)", in: "conversation-scroll-view"), "The legacy reply scrolls into view.")
@@ -903,10 +913,16 @@ extension LinuxUIFixture {
     /// Scrolls the whole transcript to its top, as the macOS `scrollTranscriptToTop`.
     fileprivate func scrollTranscriptToTop14() throws -> Bool {
         let revealed = try revealWholeTranscript(timeout: .seconds(45))
+        // Wheel up until the first message sits inside the top edge and another scroll no longer moves it.
+        // A message cut off above the edge, or one the last scroll still moved, needs another.
+        var lastTop: Int?
         for _ in 0..<40 {
-            guard let first = try query("conversation-scroll-view").flatMap({ _ in try queryAll("user-message-*").sorted { $0.top < $1.top }.first }),
-                  let view = try query("conversation-scroll-view"), first.top > view.top + 4 else { break }
+            guard let view = try query("conversation-scroll-view"),
+                  let first = try queryAll("user-message-*").min(by: { $0.top < $1.top }) else { break }
+            if first.top >= view.top, first.top == lastTop { break }
+            lastTop = first.top
             try scroll(over: view, clicks: -20)
+            Thread.sleep(forTimeInterval: 0.3)
         }
         return revealed
     }

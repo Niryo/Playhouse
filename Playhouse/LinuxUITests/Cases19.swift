@@ -52,7 +52,10 @@ extension LinuxUIFixture {
             !(($0["userMessage"] as? String) ?? "").lowercased().contains("playhouse internal outcome nudge:")
         }?["userMessage"] as? String ?? ""
         try assert(lastPrompt.contains(handoff), "The provider receives the draft with the handoff: \(lastPrompt)")
-        try waitUntil(timeout: .seconds(30), "The transcript shows the draft in the sent message.") { transcriptContains(instructions) }
+        // Playhouse's automatic outcome message can follow the turn and push the sent message above the viewport.
+        try waitUntil(timeout: .seconds(30), "The transcript shows the draft in the sent message.") {
+            try transcriptContains(instructions) || scrollTranscriptUntilExists("user-message-*", containing: instructions) != nil
+        }
         try attach("Start Implementing sent the draft in Code mode")
     }
 }
