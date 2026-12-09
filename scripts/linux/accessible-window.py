@@ -141,7 +141,7 @@ def packed_states(words):
 class Tree:
     """The accessible tree of one application."""
 
-    def __init__(self, bus, bus_name):
+    def __init__(self, bus, bus_name, subtree_path=None):
         self.bus = bus
         self.bus_name = bus_name
         self.nodes = {}
@@ -175,7 +175,10 @@ class Tree:
             children.sort(key=lambda child: child[0])
             if [index for index, _ in children] == list(range(node.child_count)):
                 node.children = [child for _, child in children]
-        self.read(list(self.nodes.values()))
+        # A known path lets the reader resolve identifiers only in the part of
+        # the window it needs. The cache still supplies realized child lists.
+        nodes = list(self.descendants(self.node(subtree_path))) if subtree_path else list(self.nodes.values())
+        self.read(nodes)
         self.bus.tree_seconds += time.monotonic() - started
 
     def call_all(self, calls):
@@ -191,7 +194,9 @@ class Tree:
         """Reads the identifiers of `nodes` and the child lists the cache couldn't give, then the
         same for the accessibles among those children the cache didn't list, and so on: one
         batch for everything GTK has realized, then one per level of what it hasn't."""
+        seen = set()
         while nodes:
+            seen.update(node.path for node in nodes)
             calls = []
             unread = [node.role == 0 and node is not self.root for node in nodes]
             listed = [node.children is None and (node.child_count != 0 or node.role == 0) for node in nodes]
@@ -231,7 +236,7 @@ class Tree:
                     node.children = []
                 for child in node.children:
                     child.parent = node.path
-                    if child.role == 0 and child.children is None:
+                    if child.path not in seen:
                         unknown[child.path] = child
             nodes = list(unknown.values())
 
@@ -459,6 +464,17 @@ def find_element(tree, start, identifier, contains=None):
     return found[0] if found else None
 
 
+def enabled_at_path(bus, bus_name, path, identifier):
+    """Checks a known control directly without asking GTK to list its children."""
+    actual, states = bus.call_all([
+        (bus_name, path, "org.freedesktop.DBus.Properties", "Get", ACCESSIBLE_ID, decode_string_property),
+        (bus_name, path, ACCESSIBLE, "GetState", None),
+    ])
+    flags = packed_states(states[0]) if states else 0
+    required = SHOWING | VISIBLE | SENSITIVE
+    return bool(actual and actual[0] == identifier and flags & required == required)
+
+
 def attributes(tree, nodes):
     results = tree.call_all([(node.path, ACCESSIBLE, "GetAttributes", None) for node in nodes])
     return [result[0] if result else {} for result in results]
@@ -473,6 +489,7 @@ def describe(tree, node, pid):
         node.help = result[0] if result else ""
     return {
         "id": node.accessible_id,
+        "accessibilityPath": node.path,
         "name": node.name,
         # GTK carries an atom's value in its description (AT-SPI has no value for
         # non-range widgets), and its help in the help text. GTK withholds a description
@@ -536,6 +553,7 @@ def main(argv=None, bus=None):
     args.add_argument("--contains", help="Match only an element whose text contains this.")
     args.add_argument("--role", help="With --all, match only elements of this AT-SPI role (\"progress bar\").")
     args.add_argument("--inside", help="Search only inside the first visible element with this identifier.")
+    args.add_argument("--subtree", help="Read only the widget at this AT-SPI path and its descendants.")
     args.add_argument("--each", action="append", help="Print, as one object keyed by identifier, the first visible match of each "
                       "--each identifier, from one read of the tree (a page's many checks without a read each).")
     operation = args.add_mutually_exclusive_group()
@@ -547,24 +565,34 @@ def main(argv=None, bus=None):
     operation.add_argument("--character-extents", type=int, metavar="OFFSET",
                            help="Print the screen rectangle of a text control's character (negative: from the end).")
     operation.add_argument("--all", action="store_true", help="Print every visible match, in tree order.")
+    operation.add_argument("--enabled-at-path", help="Check the exact --id at this known AT-SPI path.")
     options = args.parse_args(argv)
     if not options.id and (options.read_visible or options.activate or options.wait_absent):
         args.error("Reading or activating a visible control requires --id.")
+    if options.enabled_at_path:
+        if not options.id:
+            args.error("--enabled-at-path requires --id.")
+        bus = bus or Bus()
+        bus_name = application(bus, options.pid)
+        print(json.dumps(bool(bus_name and enabled_at_path(bus, bus_name, options.enabled_at_path, options.id))))
+        return
     bus = bus or Bus()
     # Allow fresh processes and windows to appear without guessing a startup delay.
     required = options.capture or options.read_visible or options.activate or options.wait_absent
     deadline = time.monotonic() + (20 if required else 0.25)
     while True:
         try:
+            if options.capture and not options.id and capture(options.pid, options.capture):
+                return
             bus_name = application(bus, options.pid)
-            tree = Tree(bus, bus_name) if bus_name else None
-            start = tree.root if tree else None
+            tree = Tree(bus, bus_name, options.subtree) if bus_name else None
+            start = None
+            if tree:
+                start = tree.node(options.subtree) if options.subtree else tree.root
             if start and options.inside:
                 # Searching one element's subtree (a message's text labels, which carry no
                 # identifier) reads far fewer nodes than the whole window.
                 start = find_element(tree, start, options.inside)
-            if start and options.capture and not options.id and capture(options.pid, options.capture):
-                return
             if start and options.each:
                 found = {}
                 for node in tree.descendants(start, showing_only=True):
