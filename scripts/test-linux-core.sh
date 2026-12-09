@@ -35,6 +35,10 @@ if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
   playhouse_docker_build "${image}" "${repository_root}/scripts/linux"
 fi
 
+# The builds take this worktree's identity, which the container can't read from Git.
+source "${repository_root}/scripts/linux/source-worktree.sh"
+playhouse_source_worktree_docker_env "${repository_root}"
+
 scratch=/tmp/playhouse-build
 volume=()
 if [[ -n "${PLAYHOUSE_LINUX_CACHE:-}" ]]; then
@@ -49,6 +53,7 @@ docker_arguments=(
   -v "${repository_root}/Vendor:/src/Vendor:ro"
   -v "${repository_root}/scripts:/src/scripts:ro"
   ${volume[@]+"${volume[@]}"}
+  "${playhouse_source_worktree_env[@]}"
   -w /src/Playhouse
   "${image}"
   bash /src/scripts/linux/test-in-container.sh "${scratch}" "${mode}" "$@"

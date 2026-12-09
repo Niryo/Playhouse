@@ -9,6 +9,11 @@ dev_image="${PLAYHOUSE_LINUX_IMAGE:-playhouse-linux-dev}"
 dev_state="/tmp/playhouse-linux-dev/$dev_key"
 mkdir -p "$dev_state/logs"
 source "$dev_root/scripts/linux/docker-cleanup.sh"
+# Every docker exec passes this worktree's identity (`dev_source_env`), which the container can't
+# read from Git; the builds and the cases take it from there.
+source "$dev_root/scripts/linux/source-worktree.sh"
+playhouse_source_worktree_docker_env "$dev_root"
+dev_source_env=("${playhouse_source_worktree_env[@]}")
 
 # Starts this worktree's container, building the image or creating the container when missing.
 # The worktree is mounted read-only at /src; builds copy it to /work inside the container.
@@ -68,7 +73,7 @@ exec 9>/build/dev.lock; flock 9
 mkdir -p /work && tar -C /src --exclude=Playhouse/.build --exclude=Playhouse/.swiftpm -cf - Playhouse Vendor | tar -C /work -xf -
 cp /src/scripts/linux/Package.resolved /work/Playhouse/Package.resolved
 key=$( { cd /work && find Playhouse Vendor -type f ! -path "Playhouse/LinuxUITests/*" ! -path "Playhouse/.build/*" ! -path "Playhouse/.swiftpm/*" -print0 \
-  | sort -z | xargs -0 sha1sum; sha1sum /src/scripts/linux/stage-desktop-assets.sh; swift --version 2>&1; echo build-v1 -DPLAYHOUSE_LINUX_BRIDGE_TESTS "${build[@]}"; } | sha1sum | cut -c1-16)
+  | sort -z | xargs -0 sha1sum; sha1sum /src/scripts/linux/stage-desktop-assets.sh /src/scripts/app-profile.sh; swift --version 2>&1; echo build-v2 "${build[@]}" "$PLAYHOUSE_SOURCE_WORKTREE" "$PLAYHOUSE_SOURCE_PRIMARY_WORKTREE"; } | sha1sum | cut -c1-16)
 app=/build/snapshots/app-$key
 # The per-run snapshots of earlier versions of this script.
 rm -rf /build/runs
@@ -80,7 +85,7 @@ else
   if [ /work/Playhouse/Platform/LinuxGtk/shim.h -nt $scratch/.shim-stamp ]; then grep -rl "import CGtkPlayhouse" /work/Playhouse --include=*.swift | xargs touch; touch $scratch/.shim-stamp; fi
   cd /work/Playhouse
   for p in playhouse playhouse-cli playhouse-daemon; do
-    swift build "${build[@]}" --force-resolved-versions -Xswiftc -DPLAYHOUSE_LINUX_BRIDGE_TESTS --product $p >/tmp/dev-build.log 2>&1 \
+    swift build "${build[@]}" --force-resolved-versions --product $p >/tmp/dev-build.log 2>&1 \
       || { grep -E "error:" -A3 /tmp/dev-build.log | head -60; echo "BUILD FAILED: $p"; exit 3; }
   done
   b=$(swift build "${build[@]}" --show-bin-path)
@@ -89,6 +94,12 @@ else
   rm -rf "$app"; mkdir -p "$app"
   cp -a $b/playhouse $b/playhouse-cli $b/playhouse-daemon $b/Assets $b/GRDB_GRDB.bundle "$app/"
   cp -a /work/Playhouse/Resources/PluginRuntime "$app/PluginRuntime"
+  # The binaries carry this worktree'"'"'s test identity (scripts/app-profile.sh).
+  (
+    source /src/scripts/app-profile.sh
+    playhouse_load_app_profile /src
+    playhouse_write_linux_build_identity "$app" "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.linux"
+  )
   chmod -R a+rX "$app"
   touch "$app/.complete"
   echo "Built snapshot $key"

@@ -7,37 +7,123 @@ playhouse_load_app_profile() {
   local requested_root="${1:?Expected a Playhouse source worktree path}"
   local common_git_dir primary_root profile_hash
   PLAYHOUSE_PROFILE_ROOT="$(cd "${requested_root}" && pwd -P)"
-  common_git_dir="$(git -C "${PLAYHOUSE_PROFILE_ROOT}" rev-parse --git-common-dir)"
-  if [[ "${common_git_dir}" != /* ]]; then
-    common_git_dir="${PLAYHOUSE_PROFILE_ROOT}/${common_git_dir}"
+  if [[ -n "${PLAYHOUSE_SOURCE_CHECKOUT:-}" &&
+        "${PLAYHOUSE_PROFILE_ROOT}" == "$(cd "${PLAYHOUSE_SOURCE_CHECKOUT}" 2>/dev/null && pwd -P)" ]]; then
+    # A Linux Docker run copies or mounts the checkout without usable Git metadata, so the host
+    # names the worktree it came from and that worktree's primary checkout
+    # (scripts/linux/source-worktree.sh); the build is then that worktree's.
+    if [[ -z "${PLAYHOUSE_SOURCE_WORKTREE:-}" || -z "${PLAYHOUSE_SOURCE_PRIMARY_WORKTREE:-}" ]]; then
+      printf 'PLAYHOUSE_SOURCE_CHECKOUT needs PLAYHOUSE_SOURCE_WORKTREE and PLAYHOUSE_SOURCE_PRIMARY_WORKTREE.\n' >&2
+      return 1
+    fi
+    PLAYHOUSE_PROFILE_ROOT="${PLAYHOUSE_SOURCE_WORKTREE}"
+    primary_root="${PLAYHOUSE_SOURCE_PRIMARY_WORKTREE}"
+  else
+    common_git_dir="$(git -C "${PLAYHOUSE_PROFILE_ROOT}" rev-parse --git-common-dir)"
+    if [[ "${common_git_dir}" != /* ]]; then
+      common_git_dir="${PLAYHOUSE_PROFILE_ROOT}/${common_git_dir}"
+    fi
+    common_git_dir="$(cd "${common_git_dir}" && pwd -P)"
+    primary_root="$(cd "${common_git_dir}/.." && pwd -P)"
   fi
-  common_git_dir="$(cd "${common_git_dir}" && pwd -P)"
-  primary_root="$(cd "${common_git_dir}/.." && pwd -P)"
+
+  if [[ "$(uname -s)" == Linux ]]; then
+    PLAYHOUSE_PROFILE_PLATFORM="linux"
+    # The app's XDG data folder (PlayhouseAppIdentity.linuxDataDirectory), which ignores a relative XDG_DATA_HOME.
+    if [[ "${XDG_DATA_HOME:-}" == /* ]]; then
+      PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY="${XDG_DATA_HOME%/}/playhouse"
+    else
+      PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY="${HOME}/.local/share/playhouse"
+    fi
+    if [[ "${XDG_CACHE_HOME:-}" == /* ]]; then
+      PLAYHOUSE_PROFILE_DERIVED_DATA="${XDG_CACHE_HOME%/}/playhouse/build"
+    else
+      PLAYHOUSE_PROFILE_DERIVED_DATA="${HOME}/.cache/playhouse/build"
+    fi
+  else
+    PLAYHOUSE_PROFILE_PLATFORM="macos"
+    PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY="${HOME}/Library/Application Support/Playhouse"
+    PLAYHOUSE_PROFILE_DERIVED_DATA="${TMPDIR:-/tmp}"
+    PLAYHOUSE_PROFILE_DERIVED_DATA="${PLAYHOUSE_PROFILE_DERIVED_DATA%/}/Playhouse-DerivedData"
+  fi
 
   if [[ "${PLAYHOUSE_PROFILE_ROOT}" == "${primary_root}" ]]; then
     PLAYHOUSE_PROFILE_KIND="primary"
     PLAYHOUSE_PROFILE_KEY="primary"
     PLAYHOUSE_PROFILE_BUNDLE_ID="com.playhouse.app"
-    PLAYHOUSE_PROFILE_DERIVED_DATA="${TMPDIR:-/tmp}"
-    PLAYHOUSE_PROFILE_DERIVED_DATA="${PLAYHOUSE_PROFILE_DERIVED_DATA%/}/Playhouse-DerivedData"
-    PLAYHOUSE_PROFILE_DATA_DIRECTORY="${HOME}/Library/Application Support/Playhouse"
-    PLAYHOUSE_PROFILE_LOG_FILE="${HOME}/Library/Logs/Playhouse/Diagnostics.jsonl"
-    PLAYHOUSE_PROFILE_WORKTREE_ROOT="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/task-worktrees"
+    PLAYHOUSE_PROFILE_DATA_DIRECTORY="${PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY}"
+    if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
+      PLAYHOUSE_PROFILE_LOG_FILE="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/Diagnostics.jsonl"
+    else
+      PLAYHOUSE_PROFILE_LOG_FILE="${HOME}/Library/Logs/Playhouse/Diagnostics.jsonl"
+    fi
   else
-    profile_hash="$(printf '%s' "${PLAYHOUSE_PROFILE_ROOT}" | shasum -a 256 | cut -c 1-16)"
+    if command -v shasum >/dev/null; then
+      profile_hash="$(printf '%s' "${PLAYHOUSE_PROFILE_ROOT}" | shasum -a 256 | cut -c 1-16)"
+    else
+      profile_hash="$(printf '%s' "${PLAYHOUSE_PROFILE_ROOT}" | sha256sum | cut -c 1-16)"
+    fi
     PLAYHOUSE_PROFILE_KIND="linked"
     PLAYHOUSE_PROFILE_KEY="w${profile_hash}"
     PLAYHOUSE_PROFILE_BUNDLE_ID="com.playhouse.app.worktree.${PLAYHOUSE_PROFILE_KEY}"
-    PLAYHOUSE_PROFILE_DERIVED_DATA="${TMPDIR:-/tmp}"
-    PLAYHOUSE_PROFILE_DERIVED_DATA="${PLAYHOUSE_PROFILE_DERIVED_DATA%/}/Playhouse-DerivedData-${PLAYHOUSE_PROFILE_KEY}"
-    PLAYHOUSE_PROFILE_DATA_DIRECTORY="${HOME}/Library/Application Support/Playhouse/Worktrees/${PLAYHOUSE_PROFILE_KEY}"
+    if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
+      PLAYHOUSE_PROFILE_DERIVED_DATA="${PLAYHOUSE_PROFILE_DERIVED_DATA}-${PLAYHOUSE_PROFILE_KEY}"
+    else
+      PLAYHOUSE_PROFILE_DERIVED_DATA="${TMPDIR:-/tmp}"
+      PLAYHOUSE_PROFILE_DERIVED_DATA="${PLAYHOUSE_PROFILE_DERIVED_DATA%/}/Playhouse-DerivedData-${PLAYHOUSE_PROFILE_KEY}"
+    fi
+    PLAYHOUSE_PROFILE_DATA_DIRECTORY="${PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY}/Worktrees/${PLAYHOUSE_PROFILE_KEY}"
     PLAYHOUSE_PROFILE_LOG_FILE="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/Diagnostics.jsonl"
-    PLAYHOUSE_PROFILE_WORKTREE_ROOT="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/task-worktrees"
   fi
+  PLAYHOUSE_PROFILE_WORKTREE_ROOT="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/task-worktrees"
   PLAYHOUSE_PROFILE_BRIDGE_ID="${PLAYHOUSE_PROFILE_BUNDLE_ID}.bridge"
-  export PLAYHOUSE_PROFILE_ROOT PLAYHOUSE_PROFILE_KIND PLAYHOUSE_PROFILE_KEY
-  export PLAYHOUSE_PROFILE_BUNDLE_ID PLAYHOUSE_PROFILE_BRIDGE_ID PLAYHOUSE_PROFILE_DERIVED_DATA
-  export PLAYHOUSE_PROFILE_DATA_DIRECTORY PLAYHOUSE_PROFILE_LOG_FILE PLAYHOUSE_PROFILE_WORKTREE_ROOT
+  # The built app: a macOS bundle, or on Linux the folder holding the app, CLI, daemon and their
+  # playhouse-identity.json (scripts/linux/run.sh links it to SwiftPM's binary folder).
+  if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
+    PLAYHOUSE_PROFILE_APP_PATH="${PLAYHOUSE_PROFILE_DERIVED_DATA}/app"
+  else
+    PLAYHOUSE_PROFILE_APP_PATH="${PLAYHOUSE_PROFILE_DERIVED_DATA}/Build/Products/Debug/Playhouse.app"
+  fi
+  export PLAYHOUSE_PROFILE_ROOT PLAYHOUSE_PROFILE_KIND PLAYHOUSE_PROFILE_KEY PLAYHOUSE_PROFILE_PLATFORM
+  export PLAYHOUSE_PROFILE_BUNDLE_ID PLAYHOUSE_PROFILE_BRIDGE_ID PLAYHOUSE_PROFILE_DERIVED_DATA PLAYHOUSE_PROFILE_APP_PATH
+  export PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY PLAYHOUSE_PROFILE_DATA_DIRECTORY PLAYHOUSE_PROFILE_LOG_FILE
+  export PLAYHOUSE_PROFILE_WORKTREE_ROOT
+}
+
+# Write the identity a Linux build carries beside its binaries, the counterpart of the macOS
+# Info.plist keys (PlayhouseAppIdentity.LinuxBuildIdentity reads it). A test build passes its
+# own application identifier, which must extend this profile's with .e2e.
+playhouse_write_linux_build_identity() {
+  local directory="${1:?Expected the binary folder of a build}"
+  local application_id="${2:-${PLAYHOUSE_PROFILE_BUNDLE_ID}}"
+  if [[ "${application_id}" != "${PLAYHOUSE_PROFILE_BUNDLE_ID}" &&
+        "${application_id}" != "${PLAYHOUSE_PROFILE_BUNDLE_ID}".e2e.* ]]; then
+    printf 'Application ID %s does not belong to this worktree profile (%s).\n' "${application_id}" "${PLAYHOUSE_PROFILE_BUNDLE_ID}" >&2
+    return 1
+  fi
+  python3 - "${directory}" "${application_id}" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+directory, application_id = Path(sys.argv[1]), sys.argv[2]
+key = os.environ["PLAYHOUSE_PROFILE_KEY"]
+identity = {
+    "applicationIdentifier": application_id,
+    "bridgeIdentifier": application_id + ".bridge",
+    "worktreeKey": None if key == "primary" else key,
+    "dataDirectory": os.environ["PLAYHOUSE_PROFILE_DATA_DIRECTORY"],
+    "sourceWorktree": os.environ["PLAYHOUSE_PROFILE_ROOT"],
+    "storeCompatibilityVersion": "2",
+}
+target = directory / "playhouse-identity.json"
+staged = directory / ".playhouse-identity.json.tmp"
+staged.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+staged.chmod(0o644)
+# Replace rather than rewrite, so a snapshot hard-linked to an older build keeps its own file.
+staged.replace(target)
+PY
 }
 
 playhouse_verify_build_identity() {
@@ -57,7 +143,7 @@ playhouse_verify_build_identity() {
 # Any other foreign override is rejected, because the app refuses to open it.
 playhouse_resolve_launch_data_directory() {
   local requested="${PLAYHOUSE_DATA_DIRECTORY:-}"
-  local playhouse_support="${HOME}/Library/Application Support/Playhouse"
+  local playhouse_support="${PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY}"
   local worktree_key
   while [[ "${requested}" == */ && "${requested}" != / ]]; do
     requested="${requested%/}"
@@ -103,8 +189,24 @@ playhouse_clear_inherited_bridge_overrides() {
 
 # Return only GUI and bridge daemon processes launched from the selected worktree's app.
 playhouse_profile_processes() {
-  local app_bundle="${PLAYHOUSE_PROFILE_DERIVED_DATA}/Build/Products/Debug/Playhouse.app"
-  local process_name process_id process_command
+  local app_bundle="${PLAYHOUSE_PROFILE_APP_PATH}"
+  local process_name process_id process_command process_prefix
+  if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
+    # The binaries run from SwiftPM's folder inside the profile's build folder, whatever links to it.
+    process_prefix="$(cd "${PLAYHOUSE_PROFILE_DERIVED_DATA}" 2>/dev/null && pwd -P)/" || return 0
+    # Linux process names are limited to 15 bytes. Verify the full executable
+    # path after looking up both process names.
+    for process_name in playhouse playhouse-daemo; do
+      while IFS= read -r process_id; do
+        [[ -n "${process_id}" ]] || continue
+        process_command="$(readlink "/proc/${process_id}/exe" 2>/dev/null || true)"
+        if [[ "${process_command}" == "${process_prefix}"* ]]; then
+          printf '%s\n' "${process_id}"
+        fi
+      done < <(pgrep -x "${process_name}" || true)
+    done
+    return 0
+  fi
   if [[ "${app_bundle}" == /private/var/* ]]; then
     app_bundle="/var/${app_bundle#/private/var/}"
   fi
@@ -122,6 +224,49 @@ playhouse_profile_processes() {
   done
 }
 
+# Stop this worktree's app and bridge daemon, politely first.
+playhouse_stop_profile_processes() {
+  local reason="$1"
+  local running_pids process_id attempt
+  running_pids="$(playhouse_profile_processes)"
+  if [[ -z "${running_pids}" ]]; then
+    return
+  fi
+
+  printf 'Closing Playhouse instance(s) from this worktree %s...\n' "${reason}"
+  while IFS= read -r process_id; do
+    if [[ -n "${process_id}" ]]; then
+      kill -TERM "${process_id}" 2>/dev/null || true
+    fi
+  done <<< "${running_pids}"
+
+  for ((attempt = 0; attempt < 50; attempt++)); do
+    if [[ -z "$(playhouse_profile_processes)" ]]; then
+      return
+    fi
+    sleep 0.1
+  done
+
+  running_pids="$(playhouse_profile_processes)"
+  if [[ -n "${running_pids}" ]]; then
+    printf 'Playhouse did not exit after SIGTERM; forcing it to stop.\n' >&2
+    while IFS= read -r process_id; do
+      if [[ -n "${process_id}" ]]; then
+        kill -KILL "${process_id}" 2>/dev/null || true
+      fi
+    done <<< "${running_pids}"
+
+    for ((attempt = 0; attempt < 20; attempt++)); do
+      if [[ -z "$(playhouse_profile_processes)" ]]; then
+        return
+      fi
+      sleep 0.1
+    done
+    printf 'Could not stop the running Playhouse process(es).\n' >&2
+    return 1
+  fi
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   if (( $# != 1 )); then
     printf 'Usage: %s <source-worktree>\n' "$0" >&2
@@ -134,6 +279,9 @@ import os
 print(json.dumps({
     "root": os.environ["PLAYHOUSE_PROFILE_ROOT"],
     "kind": os.environ["PLAYHOUSE_PROFILE_KIND"],
+    "platform": os.environ["PLAYHOUSE_PROFILE_PLATFORM"],
+    "appPath": os.environ["PLAYHOUSE_PROFILE_APP_PATH"],
+    "supportDirectory": os.environ["PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY"],
     "key": os.environ["PLAYHOUSE_PROFILE_KEY"],
     "bundleID": os.environ["PLAYHOUSE_PROFILE_BUNDLE_ID"],
     "bridgeID": os.environ["PLAYHOUSE_PROFILE_BRIDGE_ID"],

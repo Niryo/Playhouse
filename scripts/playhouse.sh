@@ -4,10 +4,17 @@ set -euo pipefail
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "${repository_root}/scripts/app-profile.sh"
 playhouse_load_app_profile "${repository_root}"
-app_bundle="${PLAYHOUSE_APP_PATH:-${PLAYHOUSE_PROFILE_DERIVED_DATA}/Build/Products/Debug/Playhouse.app}"
-cli_path="${app_bundle}/Contents/MacOS/playhouse-cli"
+# On Linux the app is the folder holding the app, CLI, daemon and their playhouse-identity.json.
+app_bundle="${PLAYHOUSE_APP_PATH:-${PLAYHOUSE_PROFILE_APP_PATH}}"
+if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
+  cli_path="${app_bundle}/playhouse-cli"
+else
+  cli_path="${app_bundle}/Contents/MacOS/playhouse-cli"
+fi
 
-if [[ -z "${PLAYHOUSE_APP_PATH:-}" && -z "$(playhouse_profile_processes)" ]]; then
+if [[ -z "${PLAYHOUSE_APP_PATH:-}" && -z "$(playhouse_profile_processes)" && "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
+  bash "${repository_root}/scripts/linux/build-app.sh" >&2
+elif [[ -z "${PLAYHOUSE_APP_PATH:-}" && -z "$(playhouse_profile_processes)" ]]; then
   architecture="$(uname -m)"
   xcodebuild build -quiet \
     -project "${repository_root}/Playhouse.xcodeproj" \
@@ -29,7 +36,7 @@ if [[ ! -x "${cli_path}" ]]; then
 fi
 
 PLAYHOUSE_DATA_DIRECTORY="$(python3 "${repository_root}/scripts/validate-app-launch.py" \
-  "${app_bundle}" "${repository_root}" "${PLAYHOUSE_PROFILE_BUNDLE_ID}" "${PLAYHOUSE_PROFILE_DATA_DIRECTORY}")"
+  "${app_bundle}" "${PLAYHOUSE_PROFILE_ROOT}" "${PLAYHOUSE_PROFILE_BUNDLE_ID}" "${PLAYHOUSE_PROFILE_DATA_DIRECTORY}")"
 export PLAYHOUSE_DATA_DIRECTORY
 # The CLI resolves its own bridge identity from the app bundle's Info.plist via
 # `Bundle.main` (it lives at Contents/MacOS alongside the app executable), the

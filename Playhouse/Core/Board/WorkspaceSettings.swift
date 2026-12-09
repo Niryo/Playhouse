@@ -165,7 +165,7 @@ package enum WorkspaceSettings {
     /// daemon separate files. Both use the suite the daemon opens, the app's identifier, which
     /// is what `.standard` is in the macOS app.
     package static let applicationPreferences: UserDefaults = WriteThroughDefaults(
-        suiteName: Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String ?? "com.playhouse.app"
+        suiteName: PlayhouseAppIdentity.preferencesSuiteName
     ) ?? .standard
     #else
     package static var applicationPreferences: UserDefaults { .standard }
@@ -384,16 +384,57 @@ package enum PlayhouseAppIdentity {
     }
     #endif
 
+    #if os(Linux)
+    /// The identity scripts/app-profile.sh gives a Linux dev build in `playhouse-identity.json`
+    /// beside its binaries, the counterpart of the Info.plist keys a macOS build carries. The app,
+    /// CLI and daemon each read it at startup. A build without one, such as the installed package,
+    /// is the primary app.
+    package struct LinuxBuildIdentity: Decodable, Equatable {
+        package static let fileName = "playhouse-identity.json"
+        package var applicationIdentifier: String
+        package var bridgeIdentifier: String
+        package var worktreeKey: String?
+        package var dataDirectory: String
+        package var sourceWorktree: String
+        package var storeCompatibilityVersion: String
+    }
+
+    package static let linuxBuildIdentity: LinuxBuildIdentity? = {
+        guard let url = siblingExecutable(LinuxBuildIdentity.fileName),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        // A build whose identity can't be read must not fall back to the primary app's store.
+        guard let data = try? Data(contentsOf: url),
+              let identity = try? JSONDecoder().decode(LinuxBuildIdentity.self, from: data),
+              identity.storeCompatibilityVersion == "2",
+              identity.dataDirectory.hasPrefix("/"), identity.sourceWorktree.hasPrefix("/"),
+              identity.worktreeKey == worktreeKey(for: identity.applicationIdentifier),
+              identity.applicationIdentifier == "com.playhouse.app"
+                || BridgeContract.isTestBundle(identity.applicationIdentifier)
+                || identity.worktreeKey != nil,
+              identity.bridgeIdentifier == BridgeContract.serviceName(forApplication: identity.applicationIdentifier) else {
+            FileHandle.standardError.write(Data("Playhouse cannot read its build identity at \(url.path). Rebuild it with scripts/run.sh.\n".utf8))
+            exit(78)
+        }
+        return identity
+    }()
+    #endif
+
     package static var applicationIdentifier: String {
         #if os(Linux)
-        #if DEBUG && PLAYHOUSE_LINUX_BRIDGE_TESTS
-        "com.playhouse.app.e2e.linux"
-        #else
-        "com.playhouse.app"
-        #endif
+        linuxBuildIdentity?.applicationIdentifier ?? "com.playhouse.app"
         #else
         Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
             ?? Bundle.main.bundleIdentifier ?? ""
+        #endif
+    }
+
+    /// The preferences domain the app and its daemon share: the app's identifier, so each
+    /// worktree's app keeps its own settings.
+    package static var preferencesSuiteName: String {
+        #if os(Linux)
+        applicationIdentifier
+        #else
+        Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String ?? "com.playhouse.app"
         #endif
     }
 
@@ -402,6 +443,10 @@ package enum PlayhouseAppIdentity {
     }
 
     package static var worktreeKey: String? {
+        worktreeKey(for: applicationIdentifier)
+    }
+
+    private static func worktreeKey(for applicationIdentifier: String) -> String? {
         let prefix = "com.playhouse.app.worktree."
         guard applicationIdentifier.hasPrefix(prefix) else { return nil }
         let remainder = String(applicationIdentifier.dropFirst(prefix.count))
@@ -409,13 +454,16 @@ package enum PlayhouseAppIdentity {
         guard key.count == 17, key.first == "w",
               key.dropFirst().allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return nil }
         let suffix = remainder.dropFirst(key.count)
-        guard suffix.isEmpty || (isTestBundle && suffix.hasPrefix(".e2e.")) else { return nil }
+        guard suffix.isEmpty || (BridgeContract.isTestBundle(applicationIdentifier) && suffix.hasPrefix(".e2e.")) else { return nil }
         return key
     }
 
     package static func defaultDataDirectory() throws -> URL {
         #if os(Linux)
-        return linuxDataDirectory(dataHome: ProcessInfo.processInfo.environment["XDG_DATA_HOME"])
+        let base = linuxDataDirectory(dataHome: ProcessInfo.processInfo.environment["XDG_DATA_HOME"])
+        guard let worktreeKey else { return base }
+        return base.appendingPathComponent("Worktrees", isDirectory: true)
+            .appendingPathComponent(worktreeKey, isDirectory: true)
         #else
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory,

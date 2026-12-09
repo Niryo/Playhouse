@@ -109,6 +109,15 @@ package enum PlayhouseStore {
         guard allowedRoots.contains(where: { path.hasPrefix($0 + "/") }) else {
             throw StoreSchemaRepairError("A Playhouse test bundle requires an isolated temporary data directory.")
         }
+        #if os(Linux)
+        let profileDirectories = [
+            PlayhouseAppIdentity.linuxDataDirectory(dataHome: ProcessInfo.processInfo.environment["XDG_DATA_HOME"]),
+            PlayhouseAppIdentity.linuxBuildIdentity.map { URL(fileURLWithPath: $0.dataDirectory, isDirectory: true) },
+        ].compactMap { $0 }.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+        guard !profileDirectories.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else {
+            throw StoreSchemaRepairError("A Playhouse test bundle requires an isolated temporary data directory.")
+        }
+        #endif
         for suffix in ["", "-wal", "-shm"] {
             let candidate = URL(fileURLWithPath: dataDirectory, isDirectory: true)
                 .appendingPathComponent(storeFileName + suffix)

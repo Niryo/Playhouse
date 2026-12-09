@@ -13,17 +13,18 @@ start)
   "$0" stop >/dev/null 2>&1
   dev_ensure_container; dev_check_disk
   docker exec -e N="$N" -e SNAPSHOT="/tmp/phsandbox$N/bin" "$dev_container" bash -c 'rm -rf /tmp/phsandbox$N'
-  docker exec -e N="$N" -e SNAPSHOT="/tmp/phsandbox$N/bin" "$dev_container" bash -c "$dev_build_snapshot_script"'
+  docker exec "${dev_source_env[@]}" -e N="$N" -e SNAPSHOT="/tmp/phsandbox$N/bin" "$dev_container" bash -c "$dev_build_snapshot_script"'
     mkdir -p "$SNAPSHOT"; cp -a "$app/." "$SNAPSHOT/"; dev_unlock
     d=/tmp/phsandbox$N
     mkdir -m 700 $d/data $d/runtime
+    bridge=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[\"bridgeIdentifier\"])" "$SNAPSHOT/playhouse-identity.json")
     python3 /src/scripts/prepare-e2e-fixture.py --fixture-root $d/fixtures >/dev/null
     bash /src/scripts/install-ui-provider-fixtures.sh $d/fixtures
     cat > $d/env <<ENV
 export DISPLAY=:7$N
 export PLAYHOUSE_DATA_DIRECTORY=$d/data
 export PLAYHOUSE_E2E_DEFAULTS_SUITE=$d/data/preferences
-export PLAYHOUSE_BRIDGE_SERVICE_NAME=com.playhouse.app.e2e.linux.sandbox$N
+export PLAYHOUSE_BRIDGE_SERVICE_NAME=$bridge.sandbox$N
 export PLAYHOUSE_MUTE_SOUNDS=1
 export XDG_RUNTIME_DIR=$d/runtime
 export XDG_CONFIG_HOME=$d/config

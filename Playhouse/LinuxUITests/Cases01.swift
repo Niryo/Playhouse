@@ -858,6 +858,219 @@ extension LinuxUIFixture {
                        "Logo at \(point.0): \(pixels[12]) vs \(point.1)")
         }
     }
+
+    /// The checkout the runner's scripts come from (`/src` in Docker), whose identity the test
+    /// build carries, and the folder of the app, CLI and daemon with their playhouse-identity.json.
+    fileprivate var sourceCheckout: URL {
+        URL(fileURLWithPath: scripts).deletingLastPathComponent().deletingLastPathComponent()
+    }
+    fileprivate var appDirectory: URL { URL(fileURLWithPath: cliPath).deletingLastPathComponent() }
+
+    /// Runs a script with the runner's environment, which names the worktree the Docker checkout
+    /// came from (PLAYHOUSE_SOURCE_*), and returns its status, output and errors.
+    fileprivate func runCapturing(_ arguments: [String], environment overrides: [String: String?] = [:]) throws -> (status: Int32, output: String, error: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: arguments[0])
+        process.arguments = Array(arguments.dropFirst())
+        var environment = ProcessInfo.processInfo.environment
+        for (name, value) in overrides { environment[name] = value }
+        process.environment = environment
+        let output = Pipe()
+        let error = Pipe()
+        process.standardOutput = output
+        process.standardError = error
+        try process.run()
+        final class Box: @unchecked Sendable { var data = Data() }
+        let errorBox = Box()
+        let drained = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            errorBox.data = error.fileHandleForReading.readDataToEndOfFile()
+            drained.signal()
+        }
+        let outputData = output.fileHandleForReading.readDataToEndOfFile()
+        drained.wait()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: outputData, as: UTF8.self), String(decoding: errorBox.data, as: UTF8.self))
+    }
+
+    // case-contract: test_app_override_rejects_incompatible_bundles | Explicit app overrides reject obsolete compatibility metadata, foreign worktree or bridge identities, test IDs that do not match the current worktree, and nonisolated test data before launching; the current app preserves a saved draft across restart.
+    func test_app_override_rejects_incompatible_bundles() throws {
+        // Saving the untitled draft starts a title-generation turn; without a fixture that turn
+        // runs an installed Codex CLI, whose retries keep writing diagnostics while the
+        // launch-contract check compares them.
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        try launchApp(defaultParent: fixture.parent.path)
+        try openNewTaskConversation()
+        try chooseRepositorySuggestion("primary")
+        try saveNewTaskPromptAndReturnToBoard("Protected store", prompt: "Protected draft")
+        terminateApp()
+        // The bridge daemon outlives the window; let work it already accepted finish logging
+        // before the check snapshots diagnostics.
+        let diagnosticsURL = dataDirectory.appendingPathComponent("Diagnostics.jsonl")
+        func diagnosticsSize() -> Int { ((try? FileManager.default.attributesOfItem(atPath: diagnosticsURL.path))?[.size] as? Int) ?? -1 }
+        var settledSize = diagnosticsSize()
+        var settledSince = Date()
+        try waitUntil(timeout: .seconds(20), "Bridge diagnostics should settle after the window quits.") {
+            let size = diagnosticsSize()
+            if size != settledSize { settledSize = size; settledSince = Date() }
+            return Date().timeIntervalSince(settledSince) >= 3
+        }
+        // The app is the folder holding the app, CLI, daemon and the identity they read.
+        let check = try runCapturing([
+            "/usr/bin/python3", sourceCheckout.appendingPathComponent("scripts/check-app-launch-contract.py").path,
+            appDirectory.path, sourceCheckout.path, dataDirectory.path,
+        ])
+        try assert(check.status == 0, "App launch contract check failed: \(check.output)\n\(check.error)")
+        try launchApp(defaultParent: fixture.parent.path)
+        try openTask(named: "Protected store")
+        try assert(try waitFor("message-composer").label == "Protected draft", "The current app keeps the saved draft across the restart.")
+        try attach("protected-draft-after-restart")
+    }
+
+    // case-contract: test_worktree_app_profiles_isolate_identity_and_store | The primary and linked source worktrees resolve to stable, distinct app and XPC identities, build paths, data stores, logs, and managed worktree roots, each worktree root inside its data directory. The run.sh launch resolver replaces a PLAYHOUSE_DATA_DIRECTORY inherited from another Playhouse app's profile directory with the launching worktree's own and rejects any other foreign data directory, and run.sh drops PLAYHOUSE_BRIDGE_SERVICE_NAME and PLAYHOUSE_BRIDGE_SOCKET_PATH inherited from another Playhouse app, saying so, while keeping the launching worktree's own bridge. run.sh keeps this worktree's running app open during its build and stops this worktree's app and bridge daemon only once, after the build and right before it opens the app, so a daemon started from the previous build during the build cannot serve the new app. A saved conversation remains visible after an app restart.
+    func test_worktree_app_profiles_isolate_identity_and_store() throws {
+        let script = sourceCheckout.appendingPathComponent("scripts/app-profile.sh")
+        func profile(for worktree: URL) throws -> [String: String] {
+            let result = try runCapturing(["/bin/bash", script.path, worktree.path])
+            try assert(result.status == 0, "Failed to resolve the worktree app profile: \(result.error)")
+            return try unwrap(try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: String], "the profile")
+        }
+
+        let primary = try profile(for: fixture.primary)
+        let linked = try profile(for: fixture.existingWorktree)
+        try assert(primary["bundleID"] == "com.playhouse.app", "The primary checkout is the primary app: \(primary)")
+        try assert(linked["kind"] == "linked", "The existing worktree is a linked profile: \(linked)")
+        try assert(linked == (try profile(for: fixture.existingWorktree)), "A worktree's profile is stable.")
+        for key in ["bundleID", "bridgeID", "derivedData", "dataDirectory", "logFile", "worktreeRoot"] {
+            try assert(primary[key] != linked[key], "Separate source worktrees must isolate \(key).")
+        }
+        for appProfile in [primary, linked] {
+            try assert(appProfile["worktreeRoot"] == appProfile["dataDirectory"].map {
+                URL(fileURLWithPath: $0).appendingPathComponent("task-worktrees").path
+            }, "Task worktrees must live inside the profile's data directory.")
+        }
+        try assert(linked["bridgeID"] == linked["bundleID"].map { $0 + ".bridge" }, "The linked bridge is its app's.")
+        // The app's XDG data folder, which ignores a relative XDG_DATA_HOME.
+        let dataHome = ProcessInfo.processInfo.environment["XDG_DATA_HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share").path
+        let support = URL(fileURLWithPath: dataHome).appendingPathComponent("playhouse").path
+        try assert(primary["dataDirectory"] == support, "The primary app keeps the XDG data folder: \(primary)")
+        try assert(linked["dataDirectory"] == linked["key"].map { support + "/Worktrees/" + $0 },
+                   "A linked app keeps its data under Worktrees/<key>: \(linked)")
+        // scripts/run.sh launches with this resolver's directory. A value inherited from another
+        // Playhouse app's agent session gives way to the profile's own.
+        func launchDirectory(for worktree: URL, inherited: String?) throws -> (status: Int32, output: String, error: String) {
+            try runCapturing([
+                "/bin/bash", "-c", "source \"$1\"; playhouse_load_app_profile \"$2\"; playhouse_resolve_launch_data_directory",
+                "launch-check", script.path, worktree.path,
+            ], environment: ["PLAYHOUSE_DATA_DIRECTORY": inherited])
+        }
+        let primaryDirectory = try unwrap(primary["dataDirectory"])
+        let linkedDirectory = try unwrap(linked["dataDirectory"])
+        let otherLinkedDirectory = URL(fileURLWithPath: linkedDirectory).deletingLastPathComponent()
+            .appendingPathComponent("w0123456789abcdef").path
+        let acceptedLaunches: [(URL, String, String?, Bool)] = [
+            (fixture.existingWorktree, linkedDirectory, nil, false),
+            (fixture.existingWorktree, linkedDirectory, linkedDirectory, false),
+            (fixture.existingWorktree, linkedDirectory, primaryDirectory, true),
+            (fixture.existingWorktree, linkedDirectory, primaryDirectory + "/", true),
+            (fixture.existingWorktree, linkedDirectory, otherLinkedDirectory, true),
+            (fixture.primary, primaryDirectory, linkedDirectory, true),
+        ]
+        for (worktree, expected, inherited, ignored) in acceptedLaunches {
+            let result = try launchDirectory(for: worktree, inherited: inherited)
+            try assert(result.status == 0, result.error)
+            try assert(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == expected, "Inherited \(inherited ?? "nil"): \(result.output)")
+            try assert(result.error.contains("inherited from another Playhouse app") == ignored, result.error)
+        }
+        let notAProfile = URL(fileURLWithPath: linkedDirectory).deletingLastPathComponent()
+            .appendingPathComponent("not-a-profile").path
+        for (worktree, inherited) in [
+            (fixture.existingWorktree, dataDirectory.path),
+            (fixture.existingWorktree, notAProfile),
+            (fixture.primary, dataDirectory.path),
+        ] {
+            let result = try launchDirectory(for: worktree, inherited: inherited)
+            try assert(result.status == 2, result.output)
+            try assert(result.output.isEmpty, result.output)
+            try assert(result.error.contains("PLAYHOUSE_DATA_DIRECTORY points elsewhere"), result.error)
+        }
+        // The launched app inherits run.sh's whole environment, so run.sh drops a bridge daemon
+        // override inherited from another Playhouse app.
+        func clearedBridge(service: String?, socket: String?) throws -> (status: Int32, output: String, error: String) {
+            try runCapturing([
+                "/bin/bash", "-c", "source \"$1\"; playhouse_load_app_profile \"$2\"; playhouse_clear_inherited_bridge_overrides; printf \"%s|%s\" \"${PLAYHOUSE_BRIDGE_SERVICE_NAME:-}\" \"${PLAYHOUSE_BRIDGE_SOCKET_PATH:-}\"",
+                "bridge-check", script.path, fixture.existingWorktree.path,
+            ], environment: ["PLAYHOUSE_BRIDGE_SERVICE_NAME": service, "PLAYHOUSE_BRIDGE_SOCKET_PATH": socket])
+        }
+        let ownBridge = try unwrap(linked["bridgeID"])
+        let bridgeCases: [(String?, String?, String, Bool)] = [
+            (try unwrap(primary["bridgeID"]), "/tmp/parent-bridge.sock", "|", true),
+            (nil, "/tmp/parent-bridge.sock", "|", true),
+            (ownBridge, "/tmp/own-bridge.sock", "\(ownBridge)|/tmp/own-bridge.sock", false),
+            (nil, nil, "|", false),
+        ]
+        for (service, socket, expected, ignored) in bridgeCases {
+            let result = try clearedBridge(service: service, socket: socket)
+            try assert(result.status == 0, result.error)
+            try assert(result.output == expected, "Inherited \(service ?? "nil") / \(socket ?? "nil"): \(result.output)")
+            try assert(result.error.contains("inherited from another Playhouse app") == ignored, result.error)
+        }
+        // On Linux run.sh hands over to scripts/linux/run.sh, which builds with SwiftPM and starts
+        // the GTK app in its own session, with the same order of steps as on macOS.
+        let scripts = script.deletingLastPathComponent()
+        let topRunScript = try String(contentsOf: scripts.appendingPathComponent("run.sh"), encoding: .utf8)
+        try assert(topRunScript.contains("exec bash \"${repository_root}/scripts/linux/run.sh\""), "run.sh must hand over to the Linux launcher.")
+        let runScript = try String(contentsOf: scripts.appendingPathComponent("linux/run.sh"), encoding: .utf8)
+        try assert(runScript.contains("playhouse_clear_inherited_bridge_overrides\nsetsid -f env"),
+                   "run.sh must clear inherited bridge overrides right before it opens the app.")
+        try assert(runScript.contains("terminate_running_playhouse \"now that the new build is ready\"\nplayhouse_clear_inherited_bridge_overrides\nsetsid -f env"),
+                   "run.sh must stop a daemon started from the previous build right before it opens the app.")
+        let buildIndex = try unwrap(runScript.range(of: "bash \"${repository_root}/scripts/linux/build-app.sh\"")).lowerBound
+        let relaunchStopIndex = try unwrap(runScript.range(of: "terminate_running_playhouse \"now that the new build is ready\"")).lowerBound
+        try assert(buildIndex < relaunchStopIndex, "run.sh must stop the previous build's processes after the build finishes.")
+        try assert(runScript.components(separatedBy: "\nterminate_running_playhouse ").count - 1 == 1,
+                   "run.sh must keep the running app open during the build and stop it only once, after the build.")
+        // The app, CLI and daemon read the identity scripts/app-profile.sh wrote beside them.
+        let identityData = try Data(contentsOf: appDirectory.appendingPathComponent("playhouse-identity.json"))
+        let identity = try unwrap(try JSONSerialization.jsonObject(with: identityData) as? [String: Any], "the build identity")
+        let launchedIdentifier = try unwrap(identity["applicationIdentifier"] as? String, "the application identifier")
+        let sourceProfile = try profile(for: sourceCheckout)
+        try assert(launchedIdentifier.hasPrefix(try unwrap(sourceProfile["bundleID"]) + ".e2e."),
+                   "The test app must use the actual source checkout's identity, not a repository fixture's identity.")
+        try assert(identity["sourceWorktree"] as? String == sourceProfile["root"], "The build names its source worktree: \(identity)")
+        let serviceName = launchedIdentifier + ".bridge"
+        try assert(identity["bridgeIdentifier"] as? String == serviceName, "The build names that bridge: \(identity)")
+        try assert(ProcessInfo.processInfo.environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] == nil, "Use the build's default bridge service.")
+        let runtime = try unwrap(ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"])
+        let digest = String(decoding: try command("/usr/bin/sha256sum", [], status: 0, input: Data(serviceName.utf8)), as: UTF8.self)
+        let socket = URL(fileURLWithPath: runtime).appendingPathComponent("playhouse").appendingPathComponent(String(digest.prefix(32)) + ".sock")
+        try assert(dataDirectory.path != primary["dataDirectory"], "The test app must not use the primary data folder.")
+        try assert(dataDirectory.path != linked["dataDirectory"], "The test app must not use the linked data folder.")
+
+        try launchApp(defaultParent: fixture.parent.path)
+        let gtkIdentity = try runCapturing([
+            "/usr/bin/gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+            "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner",
+            launchedIdentifier,
+        ], environment: [:])
+        try assert(gtkIdentity.status == 0 && gtkIdentity.output.contains("true"), "GTK must register the build identity: \(gtkIdentity)")
+        try openNewTaskConversation()
+        try chooseRepositorySuggestion("primary")
+        try saveNewTaskPromptAndReturnToBoard("Worktree profile", prompt: "Keep this draft after restart.")
+        try assert(FileManager.default.fileExists(atPath: socket.path), "The daemon must serve the identity-derived socket.")
+        try assert(try taskRecord(named: "Worktree profile")?["status"] as? String == "Backlog", "The saved draft is a Backlog task.")
+        try relaunchApp()
+        try openTask(named: "Worktree profile")
+        try assert(try waitFor("message-composer").label == "Keep this draft after restart.", "The draft stays after the restart.")
+        try attach("worktree-profile-draft-after-restart")
+        let store = dataDirectory.appendingPathComponent("Playhouse-v3.sqlite")
+        try assert(FileManager.default.fileExists(atPath: store.path), "The isolated store exists.")
+        let loggedStorePaths = try diagnosticEvents().compactMap { $0["storePath"] as? String }
+        try assert(loggedStorePaths.contains(store.path), "The test app's bridge log must name its isolated store.")
+        let primaryDataDirectory = try unwrap(primary["dataDirectory"])
+        try assert(!loggedStorePaths.contains(where: { $0.hasPrefix(primaryDataDirectory) }), "The test app's log must not route to the primary store.")
+    }
 }
 
 extension LinuxUIFixture {
@@ -871,5 +1084,7 @@ extension LinuxUIFixture {
         "test_task_creation_reuses_existing_branch_worktree": { try $0.test_task_creation_reuses_existing_branch_worktree() },
         "test_task_creation_creates_worktrees_in_multiple_repositories": { try $0.test_task_creation_creates_worktrees_in_multiple_repositories() },
         "test_rootless_claude_resume_keeps_session_working_folder": { try $0.test_rootless_claude_resume_keeps_session_working_folder() },
+        "test_app_override_rejects_incompatible_bundles": { try $0.test_app_override_rejects_incompatible_bundles() },
+        "test_worktree_app_profiles_isolate_identity_and_store": { try $0.test_worktree_app_profiles_isolate_identity_and_store() },
     ]
 }
