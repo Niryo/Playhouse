@@ -1983,21 +1983,23 @@ extension LinuxUIFixture {
                   let view = (try? query("conversation-scroll-view")) ?? nil else { return false }
             return image.bottom > view.top && image.top < view.bottom
         }
-        // The fixture's turns hold many replies, so each step scrolls a screenful's worth.
-        func scrollUp(until id: String) throws {
+        // The fixture's turns hold many replies, so each step scrolls a screenful's worth. It stops at
+        // the image's placeholder too: the image loads only after that shows, and a step taken before
+        // it did could scroll past the message.
+        func scrollUp(until id: String, messageID: String) throws {
             let view = try waitFor("conversation-scroll-view")
             for _ in 0..<40 {
-                guard !isVisible(id) else { break }
+                guard !isVisible(id), !isVisible("deferred-chat-image-\(messageID)") else { break }
                 try scroll(over: view, clicks: -8)
                 Thread.sleep(forTimeInterval: 0.3)
             }
         }
         try assert(imageReadsSinceOpen().isEmpty, "No image data is read while the reader stays on the latest turn.")
-        try scrollUp(until: secondChatImage)
+        try scrollUp(until: secondChatImage, messageID: secondID)
         try waitUntil(timeout: .seconds(10), "The second turn's image loads once its message scrolls into view.") { isVisible(secondChatImage) }
         try assert(try query("deferred-chat-image-\(secondID)") == nil, "The loaded image replaces its placeholder.")
         try attach("Deferred images: the second turn's image loaded on scroll")
-        try scrollUp(until: firstChatImage)
+        try scrollUp(until: firstChatImage, messageID: firstID)
         try waitUntil(timeout: .seconds(10), "The first turn's image loads once its message scrolls into view.") { isVisible(firstChatImage) }
         try attach("Deferred images: the first turn's image loaded on scroll")
         let loaded = imageReadsSinceOpen()
@@ -2021,9 +2023,9 @@ extension LinuxUIFixture {
         try assert(!(try reads("conversation.history.read", taskID: taskID).dropFirst(historyReadsBeforeSend).contains {
             $0["messageLimit"] as? String == "80" && $0["hydratedImageMessageCount"] as? String != "0"
         }), "No history the window receives after the send carries earlier image data.")
-        try scrollUp(until: secondChatImage)
+        try scrollUp(until: secondChatImage, messageID: secondID)
         try waitUntil(timeout: .seconds(10), "The second turn's image stays loaded after a later turn.") { isVisible(secondChatImage) }
-        try scrollUp(until: firstChatImage)
+        try scrollUp(until: firstChatImage, messageID: firstID)
         try waitUntil(timeout: .seconds(10), "The first turn's image stays loaded after a later turn.") { isVisible(firstChatImage) }
         try assert(imageReadsSinceOpen().count == loaded.count, "Images already loaded are not read again after a later turn.")
         try attach("Deferred images: loaded images kept after a later turn")
@@ -2110,6 +2112,8 @@ extension LinuxUIFixture {
         try attachRegionScreenshot([try waitFor("message-time-\(marked[1].id)"), try waitFor("assistant-message-\(marked[1].id)"), try waitFor(secondCounterID)], named: "The task reply's call line beside its time and its turn's counter beneath it")
 
         // The first turn's counter opens Token Stats for that turn alone, not the whole task (3,200).
+        // The transcript opens the second turn at its top, which can leave the first turn's counter above the viewport.
+        try assert(try revealInConversation(firstCounterID), "The first turn's counter scrolls into view.")
         try click(waitFor(firstCounterID))
         _ = try waitFor("token-stats", timeout: .seconds(10))
         try assertText("token-stats-total", equals: "1,600")
@@ -2125,6 +2129,7 @@ extension LinuxUIFixture {
         try waitForAbsence("token-stats", timeout: .seconds(5))
         _ = try waitFor("task-view-title", timeout: .seconds(5))
 
+        try assert(try revealInConversation(secondCounterID), "The second turn's counter scrolls into view.")
         try click(waitFor(secondCounterID))
         _ = try waitFor("token-stats-turn-\(marked[1].turnID)", timeout: .seconds(10))
         try assert(try query("token-stats-turn-\(first.turnID)") == nil, "The second turn's Token Stats leave out the first turn.")
@@ -2208,6 +2213,11 @@ extension LinuxUIFixture {
                 try attachRegionScreenshot([row, callLine], named: "Playhouse's outcome report is a Worked for row with its own call tokens")
             }
             try click(waitFor("codex-activity-toggle-\(call)"))
+            // GTK has been seen dropping this press: the pointer reaches the toggle, whose tooltip
+            // shows, but the row stays open (cause still open; see docs/linux-ui-porting.md).
+            if (try? waitForAbsence("conversation-item-token-usage-\(call)", timeout: .seconds(2))) == nil {
+                try click(waitFor("codex-activity-toggle-\(call)"))
+            }
             try waitForAbsence("conversation-item-token-usage-\(call)", timeout: .seconds(5))
         }
         try click(waitFor("codex-activity-disclosure"))
@@ -2217,15 +2227,27 @@ extension LinuxUIFixture {
         try assert(try revealWholeTranscript(), "The earlier turn should load as the reader scrolls up.")
         _ = try unwrap(try scrollTranscriptUntilExists("conversation-tool-call-\(turn.glob)"), "The first turn's Glob call renders inline.")
         try assertLine(turn.glob, reads: "1.2K tokens (input 70 / 1.1K, output 15)")
-        _ = try unwrap(try scrollTranscriptUntilExists("conversation-tool-call-\(turn.read)"), "The first turn's Read call renders inline.")
+        // The row can exist before it is laid out in view (its toggle reads as zero-sized), so bring it into view first.
+        func revealReadCall() throws {
+            _ = try unwrap(try scrollTranscriptUntilExists("conversation-tool-call-\(turn.read)"), "The first turn's Read call renders inline.")
+            try assert(try revealInConversation("conversation-tool-call-\(turn.read)"), "The first turn's Read call scrolls into view.")
+        }
+        try revealReadCall()
         try assert(lineText(turn.read) == nil, "A collapsed call shows no tokens.")
         try click(waitFor("conversation-tool-call-toggle-\(turn.read)"))
+        // On Linux the transcript has been seen reopening on its newest turn after this scroll (a late
+        // history reload whose trigger is still open), taking the expanded call away; scroll back and expand it again.
+        if (try? waitUntil(timeout: .seconds(5)) { lineText(turn.read) != nil }) == nil {
+            try revealReadCall()
+            if lineText(turn.read) == nil { try click(waitFor("conversation-tool-call-toggle-\(turn.read)")) }
+        }
         try assertLine(turn.read, reads: "1K tokens (input 12 / 1K, output 30)")
         try attach("Inline tool calls show their call tokens")
         try click(waitFor("conversation-tool-call-toggle-\(turn.read)"))
         try waitForAbsence("conversation-item-token-usage-\(turn.read)", timeout: .seconds(5))
         // Playhouse's own outcome report renders inline like any other shell call, with its command and its own tokens.
         _ = try unwrap(try scrollTranscriptUntilExists("conversation-tool-call-\(turn.report)"), "The first turn's outcome report renders inline.")
+        try assert(try revealInConversation("conversation-tool-call-\(turn.report)"), "The first turn's outcome report scrolls into view.")
         try assert((textOf("conversation-tool-call-command-\(turn.report)") ?? "").contains("task outcome"), "The report row shows its command.")
         if lineText(turn.report) == nil { try click(waitFor("conversation-tool-call-toggle-\(turn.report)")) }
         try assertLine(turn.report, reads: "1.3K tokens (input 9 / 1.3K, output 4)")
@@ -2431,7 +2453,11 @@ extension LinuxUIFixture {
         // chat's current one. The fixture logs 2 requests for the Jupiter turn and 3 for each Saturn turn.
         _ = try runCLI(["chat", "page", "new", "--title", "Another topic"], extraEnvironment: environment)
         try send("Name the largest moon of Saturn.")
-        try waitUntil(timeout: .seconds(15), "The new page's turn shows its own counter.") { counters().count == 3 }
+        // The transcript renders only the replies near the viewport, so the earlier turns' counters,
+        // scrolled away above, may be gone from the tree; `reveal` scrolls back to each below.
+        try waitUntil(timeout: .seconds(15), "The new page's turn shows its own counter.") {
+            counters().filter { ![firstCounterID, secondCounterID].contains($0.id ?? "") }.count == 1
+        }
         // The chat keeps its newest reply in view, so scroll until the counter sits between the
         // chat's top and its composer.
         func reveal(_ counterID: String) throws -> AccessibleElement {

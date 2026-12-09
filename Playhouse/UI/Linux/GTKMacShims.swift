@@ -257,7 +257,6 @@ public final class PHScrollSurface {
     /// SwiftCrossUI lays out the scrolled content at instead, as AppKit reports a document view's frame.
     fileprivate func watchContent(_ content: UnsafeMutablePointer<GtkWidget>) {
         guard content != document else { return }
-        if ProcessInfo.processInfo.environment["PH_NO_DOC_WATCH"] != nil { return } // TEMP-E
         stopWatchingContent()
         g_object_ref(content)
         document = content

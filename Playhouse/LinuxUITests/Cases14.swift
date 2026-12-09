@@ -577,13 +577,19 @@ extension LinuxUIFixture {
         // The source message is the transcript's first, so the transcript's top puts both tops in
         // view; single wheel clicks from wherever the reopen left it didn't always get there.
         if try !restoredTopsInView() { _ = try scrollTranscriptToTop14() }
-        for _ in 0..<8 {
+        for _ in 0..<12 {
             guard !(try restoredTopsInView()) else { break }
+            // A wheel click scrolls about 50 points; step by the distance left, as `revealInConversation` does.
             let transcript = try query("conversation-scroll-view") ?? reloadedTranscript
             let userTop = try query("user-message-\(sourceID)")?.top ?? transcript.top
-            try scroll(over: transcript, clicks: userTop < transcript.top + 8 ? -1 : 1)
+            let assistantTop = try query("assistant-message-\(assistantID)")?.top ?? transcript.bottom
+            let up = userTop < transcript.top + 8
+            let distance = up ? transcript.top + 8 - userTop : assistantTop - (transcript.bottom - 40)
+            let clicks = max(1, min(4, distance / 50))
+            try scroll(over: transcript, clicks: up ? -clicks : clicks)
             Thread.sleep(forTimeInterval: 0.2)
         }
+        if !(try restoredTopsInView()) { try? attach("failure-window") }
         try assert(try restoredTopsInView(), "The restored user and assistant messages should start inside the transcript: user \(String(describing: try query("user-message-\(sourceID)")?.bounds)), assistant \(String(describing: try query("assistant-message-\(assistantID)")?.bounds)), transcript \(String(describing: try query("conversation-scroll-view")?.bounds))")
         let restoredUserText = try unwrap(try queryInside("user-message-\(sourceID)", role: "label").first, "the restored user text")
         try assert(accessibleLabelOrValue(of: try waitFor("user-message-\(sourceID)")).contains("Literal # Response comments: stays visible.")
@@ -595,7 +601,7 @@ extension LinuxUIFixture {
         _ = reloadedTranscript
         var legacyCommentLink: AccessibleElement?
         // The Linux tree lists only what is on screen, so the legacy reply is brought into view first.
-        _ = try scrollTranscriptUntilExists("assistant-message-\(restoredLegacyAssistantID)")
+        try assert(try scrollTranscriptUntilExists("assistant-message-\(restoredLegacyAssistantID)") != nil, "The legacy reply restores.")
         _ = try scrollFullyIntoView("assistant-message-\(restoredLegacyAssistantID)", in: "conversation-scroll-view")
         try waitUntil(timeout: .seconds(5), "The legacy comment link restores.") { legacyCommentLink = try commentLink(in: restoredLegacyAssistantID); return legacyCommentLink != nil }
         let legacyRestored = try unwrap(legacyCommentLink, "the legacy link")

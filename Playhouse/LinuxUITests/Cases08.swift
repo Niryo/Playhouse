@@ -359,10 +359,15 @@ extension LinuxUIFixture {
     }
 
     /// Opens the card's context menu and chooses Delete, as the macOS helper.
+    /// A card re-rendered just before the press (a queued follow-up, a status change) can swallow
+    /// the right-click, so a menu that doesn't open is asked for once more.
     fileprivate func deleteTaskFromContextMenu(_ title: String) throws {
         let id = try taskID(named: title)
         try rightClick(waitFor("task-card-\(id)", timeout: .seconds(5)))
-        try click(waitFor("delete-task-menu-item", timeout: .seconds(5)))
+        if (try? waitFor("delete-task-menu-item", timeout: .seconds(5))) == nil {
+            try rightClick(waitFor("task-card-\(id)", timeout: .seconds(5)))
+        }
+        try click(waitFor("delete-task-menu-item", timeout: .seconds(10)))
     }
 
     private func taskCardIsShown(_ title: String) -> Bool {
@@ -671,6 +676,8 @@ extension LinuxUIFixture {
                 if scenario.name == "question" { try Data("ask at once\n".utf8).write(to: URL(fileURLWithPath: executable + ".turn-release")) }
                 codexFixtureExecutable = executable
             } else {
+                // Under load the steps before the delete can outlast the fixture's default 30 s hold.
+                try Data(Self.linuxFixtureHoldSeconds.utf8).write(to: URL(fileURLWithPath: executable + ".interrupt-hold-seconds"))
                 claudeFixtureExecutable = executable
             }
             if index == 0 { try launchApp(defaultParent: fixture.parent.path) } else if provider == "codex" { try relaunchApp() }

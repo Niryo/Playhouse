@@ -29,6 +29,16 @@ struct AccessibleElement: Decodable, Equatable {
     var bottom: Int { top + height }
     var midX: Int { left + width / 2 }
     var midY: Int { top + height / 2 }
+
+    /// Whether `previous` is this element read again with nothing but its text changed. A
+    /// ticking label ("Working for 16s") changes its text every second, so two reads slower
+    /// than that never agree on it, while the element itself has settled.
+    func settled(since previous: AccessibleElement?) -> Bool {
+        guard let previous else { return false }
+        return id == previous.id && name == previous.name && value == previous.value && help == previous.help
+            && placeholder == previous.placeholder && bounds == previous.bounds && enabled == previous.enabled
+            && selected == previous.selected && checked == previous.checked
+    }
 }
 
 /// The committed Git fixtures `prepare-e2e-fixture.py` writes for each case, under the same
@@ -397,7 +407,7 @@ final class LinuxUIFixture {
             let started = ContinuousClock.now
             let current = try query(id, containing: containing)
             slowestRead = max(slowestRead, ContinuousClock.now - started)
-            if let current, current == previous, current.bounds.count == 4,
+            if let current, current.settled(since: previous), current.bounds.count == 4,
                current.bounds[2] > 0, current.bounds[3] > 0, predicate(current) {
                 return current
             }

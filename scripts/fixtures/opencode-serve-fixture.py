@@ -424,7 +424,9 @@ class Turn:
             self.tool("call_question", "question", {"questions": [{"question": "Which color?"}]}, "")
             emit("form.created", {"form": form})
             reply = None
-            deadline = time.monotonic() + 120
+            # Generous: on a loaded host the Linux GTK case's reads alone have taken two minutes
+            # before its answer was sent. No case waits for this deadline.
+            deadline = time.monotonic() + 300
             while time.monotonic() < deadline and not self.interrupted():
                 with LOCK:
                     reply = FORMS[form_id]["reply"]

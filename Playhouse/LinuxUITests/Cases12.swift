@@ -233,12 +233,16 @@ extension LinuxUIFixture {
         try? waitUntil(timeout: .seconds(5), "The settled turn's work appears.") { try self.query("codex-activity-disclosure") != nil }
         if try query("codex-activity-disclosure") != nil { try assert(try openCodeExpandActivity(), "The settled turn's work opens.") }
         for text in ["Before restart.", "After restart."] {
-            try waitUntil(timeout: .seconds(15), "The window shows \(text) exactly once.") {
-                let progress = Set(try self.queryAll("codex-progress-message-*", containing: text).compactMap { element -> String? in
-                    guard element.label == text || element.value == text || element.name == text else { return nil }
-                    return element.id?.components(separatedBy: "-prose-").first
-                })
-                return try self.openCodeShownAnswers(text) + progress.count == 1
+            var seen = ""
+            do {
+                try waitUntil(timeout: .seconds(15)) {
+                    let progress = try self.shownProgressMessages(text)
+                    let answers = try self.openCodeShownAnswers(text)
+                    seen = "answers \(answers), progress \(progress.sorted())"
+                    return answers + progress.count == 1
+                }
+            } catch {
+                throw LinuxUITestFailure(message: "The window shows \(text) exactly once: \(seen)")
             }
         }
         try attach("\(provider)-held-elsewhere-2-followed-and-settled")

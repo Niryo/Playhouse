@@ -591,6 +591,8 @@ extension LinuxUIFixture {
         let executable = fixture.root.appendingPathComponent("claude-fixture-ui").path
         let childMarker = executable + ".stop-child"
         try? FileManager.default.removeItem(atPath: childMarker)
+        // Two confirmation alerts pass before Stop All; under load they outlast the fixture's default 30 s hold.
+        try Data(Self.linuxFixtureHoldSeconds.utf8).write(to: URL(fileURLWithPath: executable + ".interrupt-hold-seconds"))
         claudeFixtureExecutable = executable
         try launchApp(defaultParent: fixture.parent.path)
         try openTask(named: title)
