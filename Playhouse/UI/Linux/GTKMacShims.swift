@@ -63,6 +63,29 @@ private struct PHActionButtonHoverEmphasis<Content: SwiftCrossUI.View>: SwiftCro
     }
 }
 
+extension SwiftCrossUI.View {
+    /// Tells `onChange` when the pointer enters (true) and leaves (false) the view. GTK tells
+    /// pointer crossings only to the hovered widget and its ancestors, so a tracker drawn behind
+    /// the content (macOS's) would lose the pointer to whatever covers it; the view's own hover
+    /// target sees it over every part of the content.
+    package func phHoverTracking(_ onChange: @escaping (Bool) -> Void) -> some SwiftCrossUI.View {
+        modifier(PHHoverTrackingModifier(onChange: onChange))
+    }
+}
+
+/// `phHoverTracking` on the content's own widget (`phTrackHover`), not SwiftCrossUI's hover
+/// target, which looks its motion controller up on a widget a redraw can replace. The stack
+/// gives the content a node of its own, so its inspection runs.
+private struct PHHoverTrackingModifier: PHViewModifier {
+    let onChange: (Bool) -> Void
+    @State private var tracker = PHWidgetHover()
+
+    func body(content: Content) -> some SwiftCrossUI.View {
+        tracker.changed = onChange
+        return SwiftCrossUI.VStack(spacing: 0) { content.phTrackHover(tracker) }
+    }
+}
+
 /// Tells `onChange` when the pointer enters (true) and leaves (false) the space it fills.
 package struct PHHoverTracker: SwiftCrossUI.View {
     private let onChange: (Bool) -> Void

@@ -934,7 +934,9 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             summary_ready = runtime.Path(str(runtime.sys.argv[0]) + ".background-summary-ready")
             summary_release = runtime.Path(str(runtime.sys.argv[0]) + ".background-summary-release")
             summary_ready.write_text("Status-only completion sent.\n", encoding="utf-8")
-            summary_deadline = runtime.time.monotonic() + 30
+            # The GTK suite inspects the running agent's window between these markers, which
+            # takes longer than the macOS suite's 30 seconds.
+            summary_deadline = runtime.time.monotonic() + 120
             while not summary_release.exists() and runtime.time.monotonic() < summary_deadline:
                 runtime.time.sleep(0.02)
             if not summary_release.exists():

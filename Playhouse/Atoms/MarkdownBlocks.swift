@@ -106,10 +106,21 @@ package struct TableBlockView: PHView {
                 }
             }
         }
-        .overlay(PHRoundedRectangle.phContinuous(cornerRadius: 10).strokeBorder(.secondary.opacity(0.25)))
+        .overlay(border)
         .clipShape(PHRoundedRectangle.phContinuous(cornerRadius: 10))
         .accessibilityElement(children: .contain)
         .cardIdentifier(identifierPrefix.map { "\($0)-table-\(blockID)" })
+    }
+
+    /// The table's rounded outline. GTK draws a shape as a widget over its whole frame, which
+    /// would take the clicks meant for the cells under it (a SwiftUI stroke takes only its line),
+    /// so on Linux the pointer passes through to them.
+    private var border: some PHView {
+        #if os(Linux)
+        PHRoundedRectangle.phContinuous(cornerRadius: 10).strokeBorder(.secondary.opacity(0.25)).phPassesPointerThrough()
+        #else
+        PHRoundedRectangle.phContinuous(cornerRadius: 10).strokeBorder(.secondary.opacity(0.25))
+        #endif
     }
 
     package init(blockID: Int, headers: [String], alignments: [MarkdownTableColumnAlignment], rows: [[String]], font: PHPlatformFont, identifierPrefix: String? = "assistant-markdown") {

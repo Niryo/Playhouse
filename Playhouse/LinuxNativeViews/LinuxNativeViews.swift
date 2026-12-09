@@ -316,6 +316,13 @@ private final class RichLabelCoordinator {
         _ = g_signal_connect_data(UnsafeMutableRawPointer(legacy), "event", unsafeBitCast(handler, to: GCallback.self),
                                   Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
         gtk_widget_add_controller(widget.widgetPointer, legacy)
+        // As macOS's text view: copying the whole prose run (Ctrl-A, then Ctrl-C) copies the whole
+        // message, its code blocks and tables included, which are cards beside the label.
+        playhouse_gtk_add_key_handler(widget.widgetPointer, Unmanaged.passUnretained(self).toOpaque(), { context, keyval, state in
+            MainActor.assumeIsolated {
+                Unmanaged<RichLabelCoordinator>.fromOpaque(context!).takeUnretainedValue().copyWholeMessage(keyval: keyval, state: state)
+            } ? 1 : 0
+        }, { _ in })
         // The legacy controller sees no crossing events, so leaving the label closes the card here.
         // GTK also sends a leave when the card's anchor joins the view, with the pointer still over
         // the text; that one keeps the card.
@@ -334,6 +341,20 @@ private final class RichLabelCoordinator {
     }
 
     fileprivate weak var widget: Gtk.Widget?
+
+    /// Copies the message's whole text for Ctrl-C while the label's entire text is selected.
+    private func copyWholeMessage(keyval: guint, state: GdkModifierType) -> Bool {
+        guard keyval == guint(GDK_KEY_c) || keyval == guint(GDK_KEY_C),
+              state.rawValue & GDK_CONTROL_MASK.rawValue != 0,
+              state.rawValue & (GDK_ALT_MASK.rawValue | GDK_SHIFT_MASK.rawValue) == 0,
+              let whole = text?.wholeMessageText, let widget = labelWidget,
+              let characters = gtk_label_get_text(OpaquePointer(widget.widgetPointer)) else { return false }
+        var start: Int32 = 0, end: Int32 = 0
+        guard gtk_label_get_selection_bounds(OpaquePointer(widget.widgetPointer), &start, &end) != 0,
+              start == 0, end > 0, Int(end) == g_utf8_strlen(characters, -1) else { return false }
+        Platform.services.copyToClipboard(whole)
+        return true
+    }
     var onCommentHover: ((LinuxCommentHover?) -> Void)?
     private var shownCommentID: String?
     private var pendingCommentID: String?
@@ -1048,18 +1069,65 @@ private final class PlainTextCoordinator {
 /// editor replaces it.
 private struct LinuxDiffText: PHView {
     let editor: PHNativeDiffEditor
+    /// Whether a diff was already shown this session. The two text columns take no load, but the
+    /// presentation reports them as one editor kept for the session, as macOS keeps Monaco warm.
+    @MainActor private static var hasPresented = false
 
     var body: some PHView {
-        AtomStack(props: StackProps(axis: "h", spacing: 12, align: "top"), common: AtomCommon(testID: "diff-editor", fillWidth: true, fillHeight: true)) {
+        AtomStack(
+            props: StackProps(axis: "h", spacing: 12, align: "top"),
+            common: AtomCommon(testID: "diff-editor", value: Self.accessibilityValue(editor.diff), fillWidth: true, fillHeight: true)
+        ) {
             column(editor.diff.original ?? "", testID: "diff-editor-original")
             column(editor.diff.modified ?? editor.diff.message ?? "", testID: "diff-editor-modified")
         }
-        .onAppear {
-            editor.isReady = true
-            let original = (editor.diff.original ?? "").components(separatedBy: "\n")
-            let modified = (editor.diff.modified ?? "").components(separatedBy: "\n")
-            editor.diffChangeCount = modified.difference(from: original).count
+        .onAppear { present(editor.diff) }
+        .onChange(of: editor.diff) { _, diff in present(diff) }
+    }
+
+    private func present(_ diff: WorkspaceFileDiff) {
+        editor.isReady = true
+        editor.diffChangeCount = Self.changedLineGroups(diff)
+        editor.presentation = DiffEditorPresentation(editorTag: "1", path: diff.path, reusedWarmEditor: Self.hasPresented)
+        Self.hasPresented = true
+    }
+
+    /// The diff as macOS's Monaco view reports it to accessibility.
+    private static func accessibilityValue(_ diff: WorkspaceFileDiff) -> String {
+        guard diff.isText else { return diff.message ?? "Text diff unavailable." }
+        return "Original:\n\(diff.original ?? "")\nModified:\n\(diff.modified ?? "")"
+    }
+
+    /// The number of separate runs of changed lines, as Monaco counts a diff's line changes: a
+    /// line replaced by another is one change, not a removal and an insertion.
+    private static func changedLineGroups(_ diff: WorkspaceFileDiff) -> Int {
+        let original = (diff.original ?? "").components(separatedBy: "\n")
+        let modified = (diff.modified ?? "").components(separatedBy: "\n")
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        for change in modified.difference(from: original) {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
         }
+        // Walk both sides together; a run ends where an unchanged line is reached on both.
+        var groups = 0
+        var inGroup = false
+        var oldIndex = 0
+        var newIndex = 0
+        while oldIndex < original.count || newIndex < modified.count {
+            if removed.contains(oldIndex) || inserted.contains(newIndex) {
+                if !inGroup { groups += 1; inGroup = true }
+                if removed.contains(oldIndex) { oldIndex += 1 }
+                if inserted.contains(newIndex) { newIndex += 1 }
+            } else {
+                inGroup = false
+                oldIndex += 1
+                newIndex += 1
+            }
+        }
+        return groups
     }
 
     private func column(_ text: String, testID: String) -> some PHView {

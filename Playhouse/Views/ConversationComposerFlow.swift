@@ -1020,14 +1020,8 @@ extension TaskConversationView {
                     WorkspaceSettings.preferencesStore.set(duration, forKey: completedResponseDurationDefaultsKey)
                     WorkspaceSettings.preferencesStore.removeObject(forKey: responseStartedAtDefaultsKey)
                 }
-                let finalAnswer = history.messages.last { (message: ConversationMessage) -> Bool in
-                    message.role == .assistant && message.phase == "final_answer"
-                }
-                // Only an answered turn folds, as when the history loads: a turn that recorded only
-                // commentary would otherwise hide every reply it gave until the task is reopened.
-                if let completedTurnID = finalAnswer?.turnID {
-                    collapsedProgressTurnIDs.insert(completedTurnID)
-                }
+                // Fold by the same rule as a load, so a commentary-only turn keeps its replies.
+                collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: history.messages))
                 Task { await refreshWorkspaceChanges() }
             }
         case "queue_changed":

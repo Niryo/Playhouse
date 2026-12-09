@@ -68,7 +68,6 @@ RAW_COLOR = re.compile(r"\b(?:PHColor|WorkspaceTheme)\.\w+")
 ALLOWLIST = {
     ("Views/KanbanBoardView.swift", ".clipShape"): ".clipShape(ChatSidebarClip(",
     ("Views/PluginCatalogView.swift", "PHNavigationSplitView"): "PHNavigationSplitView {",
-    ("Views/TaskConversationRendering.swift", ".background"): ".background {",
     ("Views/TaskConversationTranscriptView.swift", "PHScrollView"): "PHScrollView {",
     ("Views/TranscriptLayout.swift", "PHColor.clear"): "PHColor.clear.accessibilityHidden(true)",
     ("Views/WorkspaceSettingsView.swift", "PHTabView"): "PHTabView {",

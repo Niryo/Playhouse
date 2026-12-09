@@ -567,25 +567,30 @@ extension LinuxUIFixture {
         try assert(try scrollTranscriptUntilExists("user-message-\(sourceID)") != nil, "The source message restores.")
         let reloadedTranscript = try waitFor("conversation-scroll-view")
         // Both restored messages' tops in view before their colors are read, as the macOS case scrolls to them.
+        // The transcript is read again each time: the window can still be laying it out after the
+        // reopen, which moves its frame.
         func restoredTopsInView() throws -> Bool {
-            guard let user = try query("user-message-\(sourceID)"), let assistant = try query("assistant-message-\(assistantID)") else { return false }
-            return [user, assistant].allSatisfy { $0.top >= reloadedTranscript.top + 8 && $0.top < reloadedTranscript.bottom - 40 }
+            guard let user = try query("user-message-\(sourceID)"), let assistant = try query("assistant-message-\(assistantID)"),
+                  let transcript = try query("conversation-scroll-view") else { return false }
+            return [user, assistant].allSatisfy { $0.top >= transcript.top + 8 && $0.top < transcript.bottom - 40 }
         }
+        // The source message is the transcript's first, so the transcript's top puts both tops in
+        // view; single wheel clicks from wherever the reopen left it didn't always get there.
+        if try !restoredTopsInView() { _ = try scrollTranscriptToTop14() }
         for _ in 0..<12 {
             guard !(try restoredTopsInView()) else { break }
             // A wheel click scrolls about 50 points; step by the distance left, as `revealInConversation` does.
-            let userTop = try query("user-message-\(sourceID)")?.top ?? reloadedTranscript.top
-            let assistantTop = try query("assistant-message-\(assistantID)")?.top ?? reloadedTranscript.bottom
-            let up = userTop < reloadedTranscript.top + 8
-            let distance = up ? reloadedTranscript.top + 8 - userTop : assistantTop - (reloadedTranscript.bottom - 40)
+            let transcript = try query("conversation-scroll-view") ?? reloadedTranscript
+            let userTop = try query("user-message-\(sourceID)")?.top ?? transcript.top
+            let assistantTop = try query("assistant-message-\(assistantID)")?.top ?? transcript.bottom
+            let up = userTop < transcript.top + 8
+            let distance = up ? transcript.top + 8 - userTop : assistantTop - (transcript.bottom - 40)
             let clicks = max(1, min(4, distance / 50))
-            try scroll(over: reloadedTranscript, clicks: up ? -clicks : clicks)
+            try scroll(over: transcript, clicks: up ? -clicks : clicks)
             Thread.sleep(forTimeInterval: 0.2)
         }
         if !(try restoredTopsInView()) { try? attach("failure-window") }
-        try assert(try restoredTopsInView(), "The restored user and assistant messages should start inside the transcript: user "
-                   + "\(String(describing: try? query("user-message-\(sourceID)")?.bounds)), assistant "
-                   + "\(String(describing: try? query("assistant-message-\(assistantID)")?.bounds)), transcript \(reloadedTranscript.bounds)")
+        try assert(try restoredTopsInView(), "The restored user and assistant messages should start inside the transcript: user \(String(describing: try query("user-message-\(sourceID)")?.bounds)), assistant \(String(describing: try query("assistant-message-\(assistantID)")?.bounds)), transcript \(String(describing: try query("conversation-scroll-view")?.bounds))")
         let restoredUserText = try unwrap(try queryInside("user-message-\(sourceID)", role: "label").first, "the restored user text")
         try assert(accessibleLabelOrValue(of: try waitFor("user-message-\(sourceID)")).contains("Literal # Response comments: stays visible.")
                    || accessibleLabelOrValue(of: restoredUserText).contains("Literal # Response comments: stays visible."),
@@ -595,8 +600,9 @@ extension LinuxUIFixture {
         try assert(try orangePixelCount(restoredAssistantText) > 5, "Reloading history should restore the assistant's orange range.")
         _ = reloadedTranscript
         var legacyCommentLink: AccessibleElement?
-        // The transcript renders only the messages near the viewport; bring the legacy reply within reach first.
+        // The Linux tree lists only what is on screen, so the legacy reply is brought into view first.
         try assert(try scrollTranscriptUntilExists("assistant-message-\(restoredLegacyAssistantID)") != nil, "The legacy reply restores.")
+        _ = try scrollFullyIntoView("assistant-message-\(restoredLegacyAssistantID)", in: "conversation-scroll-view")
         try waitUntil(timeout: .seconds(5), "The legacy comment link restores.") { legacyCommentLink = try commentLink(in: restoredLegacyAssistantID); return legacyCommentLink != nil }
         let legacyRestored = try unwrap(legacyCommentLink, "the legacy link")
         try assert(try scrollFullyIntoView("assistant-message-\(restoredLegacyAssistantID)", in: "conversation-scroll-view"), "The legacy reply scrolls into view.")
@@ -913,14 +919,14 @@ extension LinuxUIFixture {
     /// Scrolls the whole transcript to its top, as the macOS `scrollTranscriptToTop`.
     fileprivate func scrollTranscriptToTop14() throws -> Bool {
         let revealed = try revealWholeTranscript(timeout: .seconds(45))
-        // Wheel up until the first message sits inside the top edge and another scroll no longer moves it.
-        // A message cut off above the edge, or one the last scroll still moved, needs another.
+        // Scrolls up until the topmost message holds still: where revealing the earlier turns
+        // stopped can leave the first message partly above the viewport.
         var lastTop: Int?
         for _ in 0..<40 {
-            guard let view = try query("conversation-scroll-view"),
-                  let first = try queryAll("user-message-*").min(by: { $0.top < $1.top }) else { break }
-            if first.top >= view.top, first.top == lastTop { break }
-            lastTop = first.top
+            guard let view = try query("conversation-scroll-view") else { break }
+            let first = try queryAll("user-message-*").sorted { $0.top < $1.top }.first
+            if let first, first.top == lastTop, first.top >= view.top { break }
+            lastTop = first?.top
             try scroll(over: view, clicks: -20)
             Thread.sleep(forTimeInterval: 0.3)
         }

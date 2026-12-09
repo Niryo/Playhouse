@@ -525,6 +525,15 @@ package struct TaskConversationView: PHView {
         return messages.last(where: { $0.turnID != nil })?.turnID
     }
 
+    /// The turns whose progress folds: each turn with a final answer, except `activeTurnID`
+    /// while it is still being answered. A turn that recorded only commentary never folds,
+    /// so its replies stay visible. Every load, page and live completion folds by this rule.
+    package static func answeredTurnIDs(in messages: some Sequence<ConversationMessage>, excluding activeTurnID: String? = nil) -> Set<String> {
+        Set(messages.lazy
+            .filter { $0.role == .assistant && $0.phase == "final_answer" && (activeTurnID == nil || $0.turnID != activeTurnID) }
+            .compactMap(\.turnID))
+    }
+
     package var progressMessageIDs: Set<String> {
         guard let latestConversationTurnID,
               collapsedProgressTurnIDs.contains(latestConversationTurnID) else { return [] }
