@@ -123,8 +123,9 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "The fixture should acknowledge the answer and hold final completion.") {
             FileManager.default.fileExists(atPath: outcomeActive.path)
         }
-        try assert(try taskRecord(id: questionTaskID)?["status"] as? String == "In Progress",
-                   "Answering should leave the active turn In Progress until it finishes.")
+        try waitUntil(timeout: .seconds(10), "Answering should leave the active turn In Progress until it finishes.") {
+            try taskRecord(id: questionTaskID)?["status"] as? String == "In Progress"
+        }
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title", timeout: .seconds(5))
         try assertTaskVisible("Progress question", inColumn: "In Progress")
