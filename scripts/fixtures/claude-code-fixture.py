@@ -220,8 +220,24 @@ def argument(name):
     return arguments[arguments.index(name) + 1] if name in arguments else None
 
 
+# Whether the todo state Playhouse sent with the current turn lists a todo still open.
+TURN_STATE = {"open_todos": False}
+
+
+def has_open_todos(user_text):
+    """Whether the turn's `<playhouse-todo-state>` block lists a pending or in-progress todo."""
+    start, close = "<playhouse-todo-state>", "</playhouse-todo-state>"
+    if start not in user_text or close not in user_text.split(start, 1)[1]:
+        return False
+    state = user_text.split(start, 1)[1].split(close, 1)[0]
+    return "[pending]" in state or "[in_progress]" in state
+
+
 def report_command(instructions, marker, replacement=None):
     """Returns the CLI command line Playhouse's instructions give for `marker`."""
+    # Playhouse rejects `completed` while a todo is open, so the agent stops partway instead.
+    if replacement == "completed" and TURN_STATE["open_todos"]:
+        replacement = "waiting-response"
     for line in instructions.splitlines():
         command = line.strip()
         # Command lines start with the quoted CLI path; prose may mention the same words.
@@ -1334,6 +1350,7 @@ def main():
                 if user_text.startswith("<playhouse-handoff-context>\nPlayhouse optimized context") \
                         and "</playhouse-handoff-context>" in user_text:
                     respond_text = user_text.split("</playhouse-handoff-context>", 1)[1].strip()
+                TURN_STATE["open_todos"] = has_open_todos(user_text)
                 if respond_text.startswith("<playhouse-todo-state>") and "</playhouse-todo-state>" in respond_text:
                     respond_text = respond_text.split("</playhouse-todo-state>", 1)[1].strip()
                 turn["reportCommands"] = respond(respond_text, instructions, preserve_no_outcome=preserve_no_outcome,

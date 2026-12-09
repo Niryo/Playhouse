@@ -152,6 +152,7 @@ extension PlayhouseBridgeRuntime {
                 "outcome": .string(report.outcome),
                 "taskStatus": .string(try taskManager.conversationSubject(taskID).status.rawValue),
                 "recorded": .boolean(report.message == nil),
+                "todos": try Self.value(try taskManager.todos(taskID)),
             ]
             if let message = report.message { result["message"] = .string(message) }
             return .object(result)

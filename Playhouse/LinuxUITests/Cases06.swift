@@ -617,7 +617,7 @@ extension LinuxUIFixture {
         try relaunchApp()
         try assertTaskVisible("Progress reports", inColumn: "Review")
     }
-    // case-contract: test_task_stopping_outcomes_and_single_recovery_prompt | A turn has three stopping outcomes and none for unfinished work. A blocked report needs a reason and settles the task in Blocked with that reason; a blocked report without one, or with one longer than 500 characters, is rejected, as is a reason on any other outcome; a legacy in-progress report is answered with guidance, records nothing, withdraws an outcome staged earlier in the turn, and leaves the task In Progress. A turn that ends with no stopping outcome and nothing running gets exactly one private recovery prompt, during which the task stays In Progress; a completed report in that turn settles the task in Review, and a recovery turn that also ends unsettled leaves the task Blocked with a missing-outcome reason and no further prompts. The recovery prompt and its reply appear in the conversation history as a Playhouse-sent message and its reply. The user taking the work back ends Playhouse's private driving: stopping the recovery turn keeps the Stop's Waiting Response with no failure reason, and a queued follow-up runs next instead of a recovery prompt.
+    // case-contract: test_task_stopping_outcomes_and_single_recovery_prompt | A turn has three stopping outcomes and none for unfinished work. A blocked report needs a reason and settles the task in Blocked with that reason; a blocked report without one, or with one longer than 500 characters, is rejected, as is a reason on any other outcome; a completed report is rejected while any todo is pending or in progress, with an error that lists each open todo by number and title and says to complete or cancel them, and is accepted once every todo is completed or cancelled or when the task has none, while waiting-response and blocked reports are accepted with open todos, and each accepted report returns the task's todos; a legacy in-progress report is answered with guidance, records nothing, withdraws an outcome staged earlier in the turn, and leaves the task In Progress. A turn that ends with no stopping outcome and nothing running gets exactly one private recovery prompt, during which the task stays In Progress; a completed report in that turn settles the task in Review, and a recovery turn that also ends unsettled leaves the task Blocked with a missing-outcome reason and no further prompts. The recovery prompt and its reply appear in the conversation history as a Playhouse-sent message and its reply. The user taking the work back ends Playhouse's private driving: stopping the recovery turn keeps the Stop's Waiting Response with no failure reason, and a queued follow-up runs next instead of a recovery prompt.
     func test_task_stopping_outcomes_and_single_recovery_prompt() throws {
         let recoveryMarker = "ended without reporting a task outcome"
         func fixtureExecutable(_ name: String) throws -> URL {
@@ -667,8 +667,21 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(15), "The fixture should hold the first turn open.") { exists(turn.activeMarker) }
         // A legacy in-progress report withdraws an outcome staged earlier in the turn: the
         // recovery prompt below is only sent because nothing is left staged.
+        let untracked = try unwrap(try runCLI(["task", "outcome", taskID, "completed"])["result"] as? [String: Any], "untracked outcome")
+        try assert(untracked["recorded"] as? Bool == true, "A task with no todos can report completed.")
+        try assert((untracked["todos"] as? [[String: Any]])?.isEmpty == true, "The report returns no todos")
+        _ = try runCLI(["task", "todo", "add", taskID, "--title", "Write the fix", "--title", "Run the checks", "--title", "Update the docs"])
+        func todoCount() -> String? { ((try? query("conversation-todos")) ?? nil)?.value }
+        try openTask(named: "Recovers once")
+        try waitUntil(timeout: .seconds(15), "The task's open todos float beside the conversation.") { todoCount() == "0/3" }
         let staged = try unwrap(try runCLI(["task", "outcome", taskID, "waiting-response"])["result"] as? [String: Any], "staged outcome")
-        try assert(staged["recorded"] as? Bool == true, "The waiting outcome is staged")
+        try assert(staged["recorded"] as? Bool == true, "Open todos don't hold back a waiting-response outcome.")
+        try assert((staged["todos"] as? [[String: Any]])?.compactMap { $0["status"] as? String } == ["pending", "pending", "pending"], "A report returns the task's todos.")
+        let unfinished = try unwrap(try runCLI(["task", "outcome", taskID, "completed"], expectedStatus: 2)["error"] as? [String: Any], "unfinished outcome")
+        try assert(unfinished["code"] as? String == "invalid_argument", "Open todos reject a completed outcome")
+        try assert((unfinished["message"] as? String)?.contains("3 todos are still open: #1 Write the fix, #2 Run the checks, #3 Update the docs.") == true, "The error lists the open todos: \(unfinished)")
+        try assert((unfinished["message"] as? String)?.contains("Complete each one that is done, cancel each one that no longer applies") == true, "The error says how to resolve them")
+        try attach("Open todos beside the conversation hold back a completed outcome", elementID: "conversation-todos")
         let legacy = try unwrap(try runCLI(["task", "outcome", taskID, "in-progress"])["result"] as? [String: Any], "legacy outcome")
         try assert(legacy["recorded"] as? Bool == false, "in-progress is no longer an outcome, so nothing is staged for it.")
         try assert(legacy["taskStatus"] as? String == "In Progress", "The legacy report leaves the task In Progress")
@@ -686,9 +699,20 @@ extension LinuxUIFixture {
         try assert(try taskRecord(id: taskID)?["status"] as? String == "In Progress", "The task stays In Progress while the recovery turn is running.")
         try assertTaskVisible("Recovers once", inColumn: "In Progress")
         try attach("task-stays-in-progress-while-its-recovery-turn-runs")
+        try openTask(named: "Recovers once")
+        _ = try runCLI(["task", "todo", "complete", taskID, "1"])
+        _ = try runCLI(["task", "todo", "start", taskID, "2"])
+        _ = try runCLI(["task", "todo", "cancel", taskID, "3"])
+        let inProgress = try unwrap(try runCLI(["task", "outcome", taskID, "completed"], expectedStatus: 2)["error"] as? [String: Any], "in-progress outcome")
+        try assert((inProgress["message"] as? String)?.contains("1 todo is still open: #2 Run the checks.") == true,
+                   "An in-progress todo is still open; completed and cancelled ones are not.")
+        _ = try runCLI(["task", "todo", "complete", taskID, "2"])
+        try waitUntil(timeout: .seconds(15), "Every todo shows as done.") { todoCount() == "3/3" }
+        try attach("Completed outcome accepted once every todo is done", elementID: "conversation-todos")
         let completed = try unwrap(try runCLI(["task", "outcome", taskID, "completed"])["result"] as? [String: Any], "completed outcome")
         try assert(completed["outcome"] as? String == "completed", "The completed outcome is reported")
-        try assert(completed["recorded"] as? Bool == true, "The completed outcome is recorded")
+        try assert(completed["recorded"] as? Bool == true, "Completed succeeds once every todo is completed or cancelled.")
+        try assert((completed["todos"] as? [[String: Any]])?.compactMap { $0["status"] as? String } == ["completed", "completed", "cancelled"], "The report returns the done todos")
         try assert(completed["taskStatus"] as? String == "In Progress", "The outcome is staged until the turn completes.")
         release(turn.releaseMarker, "Release the recovery turn.")
         _ = try finishHeldCLI(turn.held, "The recovery conversation should finish successfully.")
@@ -709,8 +733,10 @@ extension LinuxUIFixture {
             }
         }
         try waitUntil(timeout: .seconds(15), "The blocked fixture should hold its turn open.") { exists(blocked.activeMarker) }
+        _ = try runCLI(["task", "todo", "add", blockedID, "--title", "Sign the build"])
         let reported = try unwrap(
             try runCLI(["task", "outcome", blockedID, "blocked", "--reason", "The signing certificate expired."])["result"] as? [String: Any], "blocked outcome")
+        try assert(reported["recorded"] as? Bool == true, "Open todos don't hold back a blocked outcome.")
         try assert(reported["outcome"] as? String == "blocked", "The blocked outcome is reported")
         try assert(reported["taskStatus"] as? String == "In Progress", "A blocked outcome is staged until the turn completes.")
         release(blocked.releaseMarker, "Release the blocked turn.")
