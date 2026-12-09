@@ -258,8 +258,16 @@ package final class BoardTaskManager {
             let previousStatus = task.status
             let providerName = task.conversationProvider.displayName
             let client = clients.client(for: task.conversationProvider)
+            if try ConversationTurnLaunch.isLaunching(id) || ConversationTurnLaunch.hasWaitingSend(id)
+                || hasConversationTurnReservation(id) {
+                PlayhouseDiagnostics.record("conversation.reconcile.skipped", fields: [
+                    "taskID": id.uuidString,
+                    "reason": "send_in_flight"
+                ])
+                return BoardTaskRecord(task: task)
+            }
             guard let threadID = task.activeConversationID else {
-                if let submittedPrompt = task.pendingSubmittedPrompt, !(try hasConversationTurnReservation(id)) {
+                if let submittedPrompt = task.pendingSubmittedPrompt {
                     if task.status == .inProgress {
                         task.status = .waitingResponse
                         task.statusMessage = "Playhouse restarted before \(providerName) started this turn. Your prompt is saved; review it and continue when ready."
@@ -270,10 +278,8 @@ package final class BoardTaskManager {
                 }
                 return BoardTaskRecord(task: task)
             }
-            let hasActiveReservation = try hasConversationTurnReservation(id)
             guard !client.isTurnActive(threadID: threadID),
-                  !client.isTurnActiveInProcess(threadID: threadID),
-                  !hasActiveReservation else {
+                  !client.isTurnActiveInProcess(threadID: threadID) else {
                 return BoardTaskRecord(task: task)
             }
             let pendingQuestion = try conversationTranscriptStore().readState(id).pendingUserInputRequest

@@ -515,6 +515,9 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     package let savedPrompt: String?
     package let pendingSubmittedPrompt: String?
     package let hasUnsentDraft: Bool
+    // Numeric so bridge date formatting cannot truncate a draft revision to whole seconds.
+    package let draftRevision: Double?
+    package var draftEditedAt: Date? { draftRevision.map(Date.init(timeIntervalSinceReferenceDate:)) }
     /// Unsent review comments saved with the draft.
     package let pendingCommentCount: Int
     package let workspaceRoots: [String]
@@ -588,6 +591,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
         savedPrompt = task.savedPrompt
         pendingSubmittedPrompt = task.pendingSubmittedPrompt
         hasUnsentDraft = task.hasUnsentDraft
+        draftRevision = task.hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt).timeIntervalSinceReferenceDate : nil
         pendingCommentCount = PersistedAnnotations.decode(task.pendingAnnotationsData).count
         workspaceRoots = task.workspaceRootPaths
         repositoryWorktrees = task.repositoryWorktrees

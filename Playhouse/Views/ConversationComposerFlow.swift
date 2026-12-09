@@ -635,6 +635,7 @@ extension TaskConversationView {
         }
         if usesComposerDraft && isEnteringGoal && pendingAnnotations.isEmpty {
             isPreparingSubmittedMessage = true
+            composerDraft.stopProtection.didSend()
             draft = ""
             isEnteringGoal = false
             isResponding = true
@@ -665,7 +666,6 @@ extension TaskConversationView {
         draftAutosaveTask = nil
         let userMessageID = UUID().uuidString
         let assistantMessageID = UUID().uuidString
-        let previousResponseDuration = completedResponseDuration
         isComposerFocused = false
         let hadExistingMessages = !messages.isEmpty
         // The newest message shown before this send; a failed send's prompt counts as delivered
@@ -676,6 +676,7 @@ extension TaskConversationView {
         if !hadExistingMessages {
             messages.append(ConversationMessage(id: assistantMessageID, role: .assistant, text: ""))
         }
+        composerDraft.stopProtection.didSend()
         isResponding = true
         let startedAt = Date()
         responseStartedAt = startedAt
@@ -706,7 +707,6 @@ extension TaskConversationView {
         // Any send, typed or a clicked suggestion, answers the suggested next prompt.
         promptSuggestion = nil
         isPreparingSubmittedMessage = true
-        let statusBeforeSubmission = task.status
         sendsInFlight += 1
         sendsAwaitingDispatch += 1
 
@@ -730,38 +730,9 @@ extension TaskConversationView {
             }
             // A switch the window already shows runs this turn once it is saved.
             await providerSwitch?.value
-            let saved = await saveDraftAndGenerateTitle(
-                status: .inProgress,
-                prompt: text,
-                generateTitle: false,
-                reserveTitleForSend: true,
-                sendsComposerDraft: usesComposerDraft
-            )
-            isPreparingSubmittedMessage = false
-            guard saved else {
-                messages.removeAll { $0.id == userMessageID || $0.id == assistantMessageID }
-                if usesComposerDraft {
-                    draft = restorableDraft
-                    recalledChatPages = recalledPages
-                    if startsNewPage { startsNewChatPage = true }
-                    pendingImages = imageDataURLs.compactMap { dataURL in
-                        guard let image = Self.image(fromDataURL: dataURL) else { return nil }
-                        return PendingImage(dataURL: dataURL, image: image)
-                    }
-                    persistDraft()
-                }
-                isResponding = false
-                hasPausedResponse = false
-                responseStartedAt = nil
-                WorkspaceSettings.preferencesStore.removeObject(forKey: responseStartedAtDefaultsKey)
-                completedResponseDuration = previousResponseDuration
-                if let previousResponseDuration {
-                    WorkspaceSettings.preferencesStore.set(previousResponseDuration, forKey: completedResponseDurationDefaultsKey)
-                } else {
-                    WorkspaceSettings.preferencesStore.removeObject(forKey: completedResponseDurationDefaultsKey)
-                }
-                return
-            }
+            // A previously scheduled draft write must finish before the daemon submits it.
+            await composerDraft.draftWriteTask?.value
+            defer { if sendGeneration == generation { isPreparingSubmittedMessage = false } }
             followedTurnStreams += 1
             streamedReplyTargets[assistantMessageID] = assistantMessageID
             defer {
@@ -774,14 +745,28 @@ extension TaskConversationView {
                 if followedTurnStreams == 0, providerTurnIsActive { watchRunningTurnIfNeeded() }
             }
             do {
+                if usesComposerDraft, !restorableDraft.isEmpty || !imageDataURLs.isEmpty {
+                    // Until the daemon submits the turn, the original editor content is a draft.
+                    let saved = try await BoardTaskManager(modelContext: modelContext).saveDraft(
+                        task.id, prompt: restorableDraft, imageDataURLs: imageDataURLs
+                    )
+                    composerDraft.lastSavedDraftEdit = saved.draftEditedAt
+                }
+                let submission = ConversationComposerSubmission(
+                    text: usesComposerDraft ? restorableDraft : nil,
+                    draftRevision: usesComposerDraft ? composerDraft.lastSavedDraftEdit?.timeIntervalSinceReferenceDate : nil
+                )
                 _ = try await conversationManager.setEffort(taskID: task.id, effort: selectedEffort)
                 awaitsDispatch = false
                 sendsAwaitingDispatch -= 1
-                _ = try await conversationManager.send(taskID: task.id, text: text, imageDataURLs: imageDataURLs, mode: conversationMode, modelID: selectedModelID, statusBeforeSubmission: statusBeforeSubmission, contextPageIDs: contextPageIDs, startsNewChatPage: startsNewPage, onTurnStarting: {
+                _ = try await conversationManager.send(taskID: task.id, text: text, imageDataURLs: imageDataURLs, mode: conversationMode, modelID: selectedModelID, composerSubmission: submission, contextPageIDs: contextPageIDs, startsNewChatPage: startsNewPage, onTurnStarting: {
                     // A turn the user already stopped, or one a newer send replaced, starts
                     // only to be stopped.
                     if sendGeneration == generation, !isPausingResponse { isResponding = true }
                 }, onUpdate: { update in
+                    if sendGeneration == generation, update.type == "started" {
+                        isPreparingSubmittedMessage = false
+                    }
                     applyStreamedUpdate(update, assistantMessageID: assistantMessageID, pendingAnnotations: pendingAnnotations)
                 }, onUserInput: { request in
                     showUserInputRequest(request)
@@ -845,27 +830,45 @@ extension TaskConversationView {
                 } else {
                     messages.removeAll { $0.id == userMessageID || $0.id == assistantMessageID }
                     if usesComposerDraft {
-                        // A steer stopped with this message may have returned to the composer already.
-                        draft = [restorableDraft, draft].filter { !$0.isEmpty }.joined(separator: "\n")
+                        let restored = stoppedBeforeStart
+                            ? try? await conversationManager.reconcileLifecycleStatusOnOpen(taskID: task.id)
+                            : nil
+                        guard sendGeneration == generation else { return }
+                        let savedText = restored?.hasUnsentDraft == true ? restored?.savedPrompt ?? "" : ""
+                        let localText = draft
+                        // A steer stopped with this message may already have returned locally or
+                        // been merged with the daemon's restored draft. Keep text from both.
+                        if savedText.isEmpty || savedText == localText || savedText == restorableDraft + "\n\n" + localText {
+                            draft = [restorableDraft, localText].filter { !$0.isEmpty }.joined(separator: "\n")
+                        } else if localText.isEmpty || savedText.hasSuffix("\n" + localText) {
+                            draft = savedText
+                        } else {
+                            draft = [savedText, localText].joined(separator: "\n")
+                        }
                         for page in recalledPages where !recalledChatPages.contains(where: { $0.id == page.id }) {
                             recalledChatPages.append(page)
                         }
-                        // The message goes back to the composer, so does its new page.
                         if startsNewPage { startsNewChatPage = true }
-                        pendingImages = imageDataURLs.compactMap { dataURL in
+                        let savedImages = restored?.hasUnsentDraft == true ? restored?.draftImageDataURLs ?? [] : []
+                        var seenImages: Set<String> = []
+                        let draftImages = Array((imageDataURLs + savedImages + pendingImages.map(\.dataURL))
+                            .filter { seenImages.insert($0).inserted }.prefix(8))
+                        pendingImages = draftImages.compactMap { dataURL in
                             guard let image = Self.image(fromDataURL: dataURL) else { return nil }
                             return PendingImage(dataURL: dataURL, image: image)
                         }
-                        persistDraft()
+                        if restored != nil, draft == savedText, draftImages == savedImages {
+                            composerDraft.settledText = draft
+                            composerDraft.lastSavedDraftEdit = restored?.draftEditedAt
+                        } else {
+                            persistDraft(ifCurrentDraftEditedAt: restored?.draftEditedAt)
+                        }
                     }
                     // A stop before the agent started is what the user asked for: the message
                     // is back in the composer and the conversation is where it was before it,
                     // still resumable when this was the Continue of an earlier stopped turn.
                     if stoppedBeforeStart {
                         hasPausedResponse = wasPausedBeforeSend
-                        // The daemon returned the stopped prompt to the saved draft. One the
-                        // user never typed (Continue) is not a draft: save the composer as it is.
-                        if !usesComposerDraft { persistDraft() }
                     } else {
                         errorMessage = error.localizedDescription
                     }

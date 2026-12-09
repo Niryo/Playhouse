@@ -92,7 +92,7 @@ extension TaskConversationView {
             // but before that request has been persisted. Keep the live request
             // visible instead of letting that older snapshot clear it.
             userInputRequest = savedUserInputRequest ?? liveUserInputRequest
-            restoreAnnotations(from: history.messages)
+            restoreAnnotations(from: history.messages, keepingPending: sendsInFlight > 0)
             loadSideChats()
             answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
             activities = history.activities
@@ -127,14 +127,17 @@ extension TaskConversationView {
             let restoresDraftImages = hasUnsentDraft
             // Unsent composer text is never replaced by a saved draft, which can only be older.
             // A composer the user just cleared is unsaved, and stays cleared.
-            if draft == draftAtLoadStart, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isDraftUnsaved {
+            if !isPreparingSubmittedMessage, draft == draftAtLoadStart,
+               draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isDraftUnsaved {
+                composerDraft.lastSavedDraftEdit = reconciled?.draftEditedAt
+                    ?? (hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt) : nil)
                 composerDraft.settledText = savedDraft
                 draft = savedDraft
             } else if isDraftUnsaved {
                 // Autosave skips a reload, so save text that was still waiting for it.
                 persistDraft()
             }
-            if restoresDraftImages && pendingImages.isEmpty {
+            if !isPreparingSubmittedMessage, restoresDraftImages, pendingImages.isEmpty {
                 pendingImages = (reconciled?.draftImageDataURLs ?? task.draftImageDataURLs).compactMap { dataURL in
                     guard let comma = dataURL.firstIndex(of: ","),
                           let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
@@ -142,7 +145,7 @@ extension TaskConversationView {
                     return PendingImage(dataURL: dataURL, image: image)
                 }
             }
-            isResponding = (hasPendingSubmittedPrompt
+            isResponding = (sendsInFlight > 0 && !isPausingResponse) || (hasPendingSubmittedPrompt
                 && (status == .inProgress || status == .waitingResponse)) || providerTurnIsActive
             if let threadID = task.activeConversationID {
                 isResponding = isResponding || conversationRuntime.isTurnActive(threadID: threadID)
@@ -657,7 +660,7 @@ extension TaskConversationView {
     /// Saves the composer's text and images together as the task's draft, during a turn
     /// as well as between turns. Values are captured now, so a save still completes after
     /// the view goes away.
-    package func persistDraft(reportingErrors: Bool = true) {
+    package func persistDraft(reportingErrors: Bool = true, ifCurrentDraftEditedAt: Date? = nil) {
         draftAutosaveTask?.cancel()
         draftAutosaveTask = nil
         let text = draft
@@ -667,17 +670,16 @@ extension TaskConversationView {
         composerDraft.settledText = text
         let previousWrite = composerDraft.draftWriteTask
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
-        let clearsPendingDraft = isNewTask && isEmpty
+        let expectedEdit = ifCurrentDraftEditedAt ?? (isEmpty ? composerDraft.lastSavedDraftEdit : nil)
+        if isEmpty && expectedEdit == nil { return }
         let editedAt = Date()
+        composerDraft.lastSavedDraftEdit = isEmpty ? nil : editedAt
         composerDraft.draftWriteTask = Task { @MainActor in
             await previousWrite?.value
-            let expectedEdit = clearsPendingDraft ? composerDraft.lastSavedDraftEdit : nil
-            if clearsPendingDraft && expectedEdit == nil { return }
             do {
                 _ = try await taskManager.saveDraft(
                     taskID, prompt: text, imageDataURLs: images, editedAt: editedAt, ifCurrentDraftEditedAt: expectedEdit
                 )
-                composerDraft.lastSavedDraftEdit = isEmpty ? nil : editedAt
             } catch {
                 if reportingErrors { errorMessage = error.localizedDescription }
             }
@@ -749,19 +751,14 @@ extension TaskConversationView {
             return
         }
         if isDraftUnsaved, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let images = pendingImages.map(\.dataURL)
+            persistDraft()
             Task { @MainActor in
-                do {
-                    _ = try await BoardTaskManager(modelContext: modelContext).saveDraft(task.id, prompt: "", imageDataURLs: images)
-                    composerDraft.settledText = draft
-                    await saveDraftAndGenerateTitle(status: nil, then: onBack)
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
+                await composerDraft.draftWriteTask?.value
+                await saveDraftAndGenerateTitle(then: onBack)
             }
             return
         }
-        Task { @MainActor in _ = await saveDraftAndGenerateTitle(status: nil, then: onBack) }
+        Task { @MainActor in _ = await saveDraftAndGenerateTitle(then: onBack) }
     }
 
     package static var hiddenRecoveryReplyText: String { "[Response to private answer hidden]" }
@@ -897,31 +894,12 @@ extension TaskConversationView {
     }
 
     @discardableResult
-    package func saveDraftAndGenerateTitle(
-        status: TaskStatus?,
-        prompt submittedPrompt: String? = nil,
-        generateTitle: Bool = true,
-        reserveTitleForSend: Bool = false,
-        sendsComposerDraft: Bool = false,
-        then completion: (() -> Void)? = nil
-    ) async -> Bool {
-        let prompt = (submittedPrompt ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+    package func saveDraftAndGenerateTitle(then completion: (() -> Void)? = nil) async -> Bool {
+        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else {
-            // An image-only send has no prompt to submit, but its draft is no longer unsent. Its
-            // images leave the draft once the turn starts.
-            if sendsComposerDraft {
-                do {
-                    _ = try await BoardTaskManager(modelContext: modelContext).savePrompt(task.id, prompt: "", replacingDraft: true)
-                } catch {
-                    errorMessage = error.localizedDescription
-                    return false
-                }
-            }
             if task.title == "Generating title…", task.pendingSubmittedPrompt == nil {
                 _ = try? await BoardTaskManager(modelContext: modelContext).renameIfTitleMatches(
-                    task.id,
-                    expectedTitle: "Generating title…",
-                    title: "Untitled task"
+                    task.id, expectedTitle: "Generating title…", title: "Untitled task"
                 )
             }
             completion?()
@@ -930,18 +908,10 @@ extension TaskConversationView {
         let taskManager = BoardTaskManager(modelContext: modelContext)
         var shouldGenerateTitle = false
         do {
-            // Without a status change this saves the composer's draft, text and images together.
-            let savedTask = status == nil && !reserveTitleForSend
-                ? try await taskManager.saveDraft(task.id, prompt: prompt, imageDataURLs: pendingImages.map(\.dataURL))
-                : try await taskManager.savePrompt(
-                    task.id,
-                    prompt: prompt,
-                    status: status,
-                    submitted: reserveTitleForSend,
-                    replacingDraft: sendsComposerDraft
-                )
-            if status == nil && !reserveTitleForSend { composerDraft.settledText = draft }
-            if generateTitle, ["Generating title…", "Untitled task"].contains(savedTask.title) {
+            let savedTask = try await taskManager.saveDraft(task.id, prompt: prompt, imageDataURLs: pendingImages.map(\.dataURL))
+            composerDraft.lastSavedDraftEdit = savedTask.draftEditedAt
+            composerDraft.settledText = draft
+            if ["Generating title…", "Untitled task"].contains(savedTask.title) {
                 shouldGenerateTitle = try await taskManager.renameIfTitleMatches(
                     task.id,
                     expectedTitle: savedTask.title,

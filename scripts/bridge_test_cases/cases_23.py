@@ -2,7 +2,7 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases23:
-    # case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error.
+    # case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. Reading history before dispatch and during launch leaves the task free of a restart notice. A stale empty draft save does not erase the restored draft. The window can read history and Stop before dispatching a follow-up with a response comment; after the Stop catches the launch, the text and comment return to the composer. In the window double-clicking Send leaves one launch active. A later Stop replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error.
     def test_codex_stop_during_turn_launch_stops_before_agent_starts(self):
         task = self.create_task("Codex stop during launch", provider="codex")
         executable = self.install_provider_fixture("codex", "codex-fixture-launch-hold-interrupt")
@@ -10,10 +10,30 @@ class BridgeTestCases23:
         prior_status = self.assert_success(self.call_cli("task", "get", task["id"])[0])["status"]
         prompt = "Hold until stopped."
 
+        # The editor's draft survives a history read and Stop arriving before dispatch.
+        self.assert_success(self.call_cli("task", "draft", task["id"], "--text", prompt)[0])
+        self.assert_success(self.call_cli("conversation", "history", task["id"])[0])
+        self.assertFalse(self.assert_success(self.call_cli("conversation", "stop", task["id"])[0])["interrupted"])
+        draft = self.assert_success(self.call_cli("task", "get", task["id"])[0])
+        self.assertEqual(draft["status"], prior_status)
+        self.assertEqual(draft["savedPrompt"], prompt)
+        self.assertIsNone(draft.get("statusMessage"))
+
         # Stopped while the thread is starting: nothing was sent yet.
         self.launch_marker(executable, "thread-start-pause").write_text("hold\n", encoding="utf-8")
-        send = self.start_background_cli("conversation", "send", task["id"], "--message", prompt, expected_status=1, environment=environment)
+        provider_prompt = prompt + "\n\nAdditional response comment instructions."
+        send = self.start_background_cli(
+            "conversation", "send", task["id"], "--message", provider_prompt,
+            "--submit-draft", prompt, "--draft-revision", str(draft["draftRevision"]),
+            expected_status=1, environment=environment,
+        )
         self.wait_for(self.launch_marker(executable, "thread-start-ready").is_file, "Codex should be held while starting the thread.")
+        self.assert_success(self.call_cli("conversation", "history", task["id"])[0])
+        launching = self.assert_success(self.call_cli("task", "get", task["id"])[0])
+        self.assertEqual(launching["status"], "In Progress")
+        self.assertEqual(launching["pendingSubmittedPrompt"], provider_prompt)
+        self.assertIsNone(launching.get("statusMessage"))
+        self.assertFalse(launching["hasUnsentDraft"])
         steer_text = "Steer the message that is about to be stopped."
         steer = self.start_background_cli("conversation", "steer", task["id"], "--message", steer_text, expected_status=1, environment=environment)
         follow_up_text = "Run this follow-up after the stopped message."
@@ -40,9 +60,18 @@ class BridgeTestCases23:
         returned = self.assert_success(self.call_cli("task", "get", task["id"])[0])
         self.assertEqual(returned["status"], prior_status, "A message stopped before it was sent leaves the task where it was.")
         self.assertTrue(returned["hasUnsentDraft"], "The stopped message returns to the draft.")
-        self.assertTrue(returned["savedPrompt"].startswith(prompt), "The draft should hold the stopped message again.")
+        self.assertEqual(returned["savedPrompt"], prompt, "The draft restores editor text without provider instructions.")
         self.assertIsNone(returned.get("pendingSubmittedPrompt"))
         self.assertIsNone(returned.get("statusMessage"), "A user's stop leaves no failure reason.")
+        stale_clear = self.assert_success(self.call_cli(
+            "task", "draft", task["id"], "--text", "", "--if-draft-revision", str(draft["draftRevision"]),
+        )[0])
+        self.assertEqual(stale_clear["savedPrompt"], prompt, "A queued clear from before the send cannot erase the restored draft.")
+        invalid_revision, _ = self.call_cli(
+            "task", "draft", task["id"], "--text", "", "--if-draft-revision", "invalid", expected_status=2,
+        )
+        self.assertEqual(invalid_revision["error"]["code"], "invalid_argument")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["savedPrompt"], prompt)
         self.assertFalse(self.launch_marker(executable, "interrupt-ready").exists(), "No Codex turn may start for a message stopped before it was sent.")
 
         # Stopped after turn/start was sent, before Codex acknowledged the turn.

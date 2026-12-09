@@ -303,23 +303,25 @@ extension BoardTaskManager {
         let draft = task.hasUnsentDraft ? task.savedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" : ""
         let submittedText = submittedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if submittedText.isEmpty {
-            // An image-only send returns through its images, still in the draft.
+            // Image-only and comment-only sends restore no editor text.
+            if !task.hasUnsentDraft { task.savedPrompt = nil }
         } else if draft.isEmpty {
             task.savedPrompt = submittedPrompt
         } else if draft != submittedText {
             task.savedPrompt = submittedPrompt + "\n\n" + (task.savedPrompt ?? "")
         }
         task.hasUnsentDraft = task.savedPrompt != nil || !task.draftImageDataURLs.isEmpty
+        task.draftEditedAt = task.hasUnsentDraft ? Date() : nil
         task.pendingSubmittedPrompt = nil
     }
 
     /// A send that failed before any turn started has not delivered its prompt, so the prompt
     /// returns to the composer as the unsent draft rather than staying as the last sent prompt.
-    package func returnUnsentSubmittedPromptToDraft(_ id: UUID) async throws {
+    package func returnUnsentSubmittedPromptToDraft(_ id: UUID, composerText: String? = nil) async throws {
         try await withTaskOperationLock(id) {
             let task = try requireSubject(id)
             guard let submittedPrompt = task.pendingSubmittedPrompt else { return }
-            returnSubmittedPromptToDraft(task, submittedPrompt: submittedPrompt)
+            returnSubmittedPromptToDraft(task, submittedPrompt: composerText ?? submittedPrompt)
             try await saveTaskContext(taskID: id)
         }
     }

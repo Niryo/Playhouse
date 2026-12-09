@@ -123,7 +123,7 @@ package struct RemoteConversationManager {
         imageDataURLs: [String] = [],
         mode: ConversationMode = .code,
         modelID: String? = nil,
-        statusBeforeSubmission: TaskStatus? = nil,
+        composerSubmission: ConversationComposerSubmission? = nil,
         contextPageIDs: [String] = [],
         startsNewChatPage: Bool = false,
         onTurnStarting: (() -> Void)? = nil,
@@ -142,7 +142,7 @@ package struct RemoteConversationManager {
             "deferImages": .boolean(true),
         ]
         if let modelID { arguments["model"] = .string(modelID) }
-        if let statusBeforeSubmission { arguments["statusBeforeSubmission"] = .string(statusBeforeSubmission.rawValue) }
+        if let composerSubmission { arguments["composerSubmission"] = try BridgeValue.encoding(composerSubmission) }
         // Standalone chat only: pages an annotation quotes, carried for this turn.
         if !contextPageIDs.isEmpty { arguments["contextPages"] = .array(contextPageIDs.map(BridgeValue.string)) }
         // Standalone chat only: the turn opens a new page, without the last page's context.

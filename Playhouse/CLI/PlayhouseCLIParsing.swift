@@ -498,13 +498,15 @@ extension PlayhouseCLI {
             case "draft":
                 // Saves the composer draft as a whole: text plus every attached image.
                 guard let id = tail.first else { throw CLIError.usage("Use: playhouse task draft <task-id> --text <draft> [--image <path>...]") }
-                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--text", "--image"])
+                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--text", "--image", "--if-draft-revision"])
                 let prompt = try requiredFlag("--text", flags: flags).first!
-                return BridgeRequest(command: "task.draft.save", arguments: [
+                var arguments: [String: BridgeValue] = [
                     "taskID": .string(id),
                     "prompt": .string(prompt),
                     "images": .array(try (flags["--image"] ?? []).map(draftImageDataURL))
-                ])
+                ]
+                if let revision = flags["--if-draft-revision"]?.first { arguments["draftRevision"] = .string(revision) }
+                return BridgeRequest(command: "task.draft.save", arguments: arguments)
             case "comments":
                 guard let id = tail.first else { throw CLIError.usage("Use: playhouse task comments <task-id> --json <comments-array> [--append]") }
                 let rest = Array(tail.dropFirst())
@@ -1530,7 +1532,7 @@ extension PlayhouseCLI {
                 let options = Array(tail.dropFirst())
                 let flags = try parseFlags(
                     options.filter { $0 != "--defer-images" && $0 != "--new-page" },
-                    valueFlags: ["--message", "--mode", "--model", "--answer", "--image", "--context-page"]
+                    valueFlags: ["--message", "--mode", "--model", "--answer", "--image", "--context-page", "--submit-draft", "--draft-revision"]
                 )
                 var answers: [String: [String]] = [:]
                 for pair in flags["--answer"] ?? [] {
@@ -1552,6 +1554,15 @@ extension PlayhouseCLI {
                     "answers": .object(answers.mapValues { BridgeValue.array($0.map(BridgeValue.string)) }),
                     "images": .array(images)
                 ]
+                let draftRevision = flags["--draft-revision"]?.first.flatMap(Double.init)
+                if flags["--draft-revision"] != nil, draftRevision?.isFinite != true || flags["--submit-draft"] == nil {
+                    throw CLIError.usage("Use --draft-revision <revision> with --submit-draft <text>.")
+                }
+                if let text = flags["--submit-draft"]?.first {
+                    var submission: [String: BridgeValue] = ["text": .string(text)]
+                    if let draftRevision { submission["draftRevision"] = .decimal(draftRevision) }
+                    sendArguments["composerSubmission"] = .object(submission)
+                }
                 // Without --model, the task's provider chooses its default model.
                 if let model = flags["--model"]?.first { sendArguments["model"] = .string(model) }
                 // Standalone chat only: pages an annotation points at, carried for this turn.

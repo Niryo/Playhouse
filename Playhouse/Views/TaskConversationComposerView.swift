@@ -222,9 +222,17 @@ extension TaskConversationView {
             },
             dismissSchedule: { isSchedulePopoverPresented = false },
             sendInParallel: sendDraftInParallel,
-            primary: {
-                switch composerModel.primary.kind {
-                case "stop": pauseResponse()
+            primary: { kind in
+                switch kind {
+                case "stop":
+                    guard !composerDraft.stopProtection.ignoresStop() else {
+                        PlayhouseDiagnostics.record("conversation.stop.ignored", fields: [
+                            "taskID": task.id.uuidString,
+                            "reason": "recent_send"
+                        ])
+                        return
+                    }
+                    pauseResponse()
                 case "continue": continueResponse()
                 case "schedule": confirmSchedule()
                 default: submitDraft()

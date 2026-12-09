@@ -3,6 +3,16 @@ import XCTest
 @testable import PlayhouseCore
 
 final class ConversationTurnEventsTests: XCTestCase {
+    func testStopProtectionExpiresExactlyTwoHundredMillisecondsAfterSend() {
+        var protection = ComposerStopProtection()
+        let sentAt = ContinuousClock.now
+        XCTAssertFalse(protection.ignoresStop(at: sentAt))
+        protection.didSend(at: sentAt)
+        XCTAssertTrue(protection.ignoresStop(at: sentAt + .milliseconds(199)))
+        XCTAssertFalse(protection.ignoresStop(at: sentAt + .milliseconds(200)))
+        XCTAssertFalse(protection.ignoresStop(at: sentAt + .milliseconds(201)))
+    }
+
     @MainActor
     func testNestedWorkSharesGenerationAndAdjacentTurnsUseDifferentGenerations() async throws {
         let taskID = UUID()

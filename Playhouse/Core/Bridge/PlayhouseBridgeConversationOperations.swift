@@ -28,6 +28,7 @@ extension PlayhouseBridgeRuntime {
                 modelID: request.arguments["model"]?.string,
                 userInputAnswers: try request.optionalStringArrays("answers"),
                 statusBeforeSubmission: request.arguments["statusBeforeSubmission"]?.string.flatMap(TaskStatus.init(rawValue:)),
+                composerSubmission: try request.arguments["composerSubmission"]?.decoded(ConversationComposerSubmission.self),
                 contextPageIDs: request.arguments["contextPages"]?.strings ?? [],
                 startsNewChatPage: request.arguments["newPage"]?.bool == true,
                 onTurnStarting: reportsTurnStarting ? {
