@@ -531,9 +531,10 @@ class BridgeTestCases05:
         def green_polls():
             return [event for event in self.diagnostic_events() if event.get("event") == "plugin.pull_request_mode.followed"
                     and event.get("taskID") == followed["id"] and event.get("trigger") == "poll" and event.get("action") == "green"]
-        # A poll runs `gh` twice, and a host busy booting a VM has held one run of the
-        # fixture past 20 seconds; the wait ends as soon as a poll reads green.
-        deadline = time.monotonic() + 60
+        # A poll runs `gh` twice, and a host busy booting a VM or running other suites and
+        # Docker builds has held one run of the fixture past 60 seconds; the wait ends as
+        # soon as a poll reads green.
+        deadline = time.monotonic() + 180
         while time.monotonic() < deadline and not green_polls():
             time.sleep(0.25)
         self.assertTrue(green_polls(), "A poll should read the green checks.")
