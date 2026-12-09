@@ -4,9 +4,10 @@ import XCTest
 
 /// The conversation shows at most 12 todos; finishing the top ones reveals the bottom ones.
 final class TaskTodoWindowTests: XCTestCase {
-    private func todos(_ count: Int, done: Set<Int> = [], cancelled: Set<Int> = []) -> [TaskTodo] {
+    private func todos(_ count: Int, done: Set<Int> = [], cancelled: Set<Int> = [], inProgress: Set<Int> = []) -> [TaskTodo] {
         (1...count).map { id in
-            TaskTodo(id: id, title: "Step \(id)", status: done.contains(id) ? .completed : cancelled.contains(id) ? .cancelled : .pending)
+            let status: TaskTodoStatus = done.contains(id) ? .completed : cancelled.contains(id) ? .cancelled : inProgress.contains(id) ? .inProgress : .pending
+            return TaskTodo(id: id, title: "Step \(id)", status: status)
         }
     }
 
@@ -37,6 +38,12 @@ final class TaskTodoWindowTests: XCTestCase {
     func testDoneTodosDropOutOfOrderToo() {
         let window = TaskTodoWindow(todos(13, done: [7]))
         XCTAssertEqual(window.shown.map(\.id), Array(1...13).filter { $0 != 7 })
+        XCTAssertEqual(window.moreCount, 0)
+    }
+
+    func testInProgressTodosNeverDropLikeDoneOnes() {
+        let window = TaskTodoWindow(todos(14, done: [3, 4], inProgress: [1, 2]))
+        XCTAssertEqual(window.shown.map(\.id), [1, 2] + Array(5...14), "Only the done todos 3 and 4 make room.")
         XCTAssertEqual(window.moreCount, 0)
     }
 }

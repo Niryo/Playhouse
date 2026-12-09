@@ -6,8 +6,8 @@ import PlayhouseUI
 /// The task agent's todos (`task todo`), as a bare list floating at the transcript's leading edge,
 /// centered on its height, outside its scroll view, so the plan stays in sight while the reader scrolls. It shows
 /// at most 12 todos (`TaskTodoWindow`) and counts the rest below them; past that, finished todos
-/// drop off the top to reveal the ones waiting at the bottom. Completed todos fade and cancelled
-/// ones are crossed out. A task with no todos shows nothing. It reads the task's todos in its own
+/// drop off the top to reveal the ones waiting at the bottom. An in-progress todo's circle is a
+/// spinner, completed todos fade and cancelled ones are crossed out. A task with no todos shows nothing. It reads the task's todos in its own
 /// body, so a todo change redraws the list alone, not the transcript under it.
 package struct TaskTodosOverlay: PHView {
     package let task: BoardTask
@@ -47,7 +47,7 @@ package struct TaskTodosOverlay: PHView {
     }
 
     private func list(_ todos: [TaskTodo]) -> some PHView {
-        let done = todos.filter { $0.status != .pending }.count
+        let done = todos.filter(\.status.isDone).count
         let window = TaskTodoWindow(todos)
         return AtomStack(
             props: StackProps(axis: "v", spacing: 16, align: "leading", group: true),
@@ -76,7 +76,7 @@ package struct TaskTodosOverlay: PHView {
         ) {
             marker(todo.status)
             AtomText(props: TextProps(
-                text: todo.title, size: 13, color: todo.status == .pending ? "text" : "secondary",
+                text: todo.title, size: 13, color: todo.status.isDone ? "secondary" : "text",
                 wrap: true, strikethrough: todo.status == .cancelled
             ))
         }
@@ -85,7 +85,8 @@ package struct TaskTodosOverlay: PHView {
     private static let markerSize: Double = 14
     private static let markerSpacing: Double = 8
 
-    /// The status mark before a title: an empty circle to do, a black check on a white disc when
+    /// The status mark before a title: an empty circle to do, a spinner in its place while in
+    /// progress, a black check on a white disc when
     /// completed, and the empty circle crossed by a line that runs on into the title's
     /// strikethrough when cancelled.
     @PHViewBuilder
@@ -93,6 +94,10 @@ package struct TaskTodosOverlay: PHView {
         switch status {
         case .pending:
             circle
+        case .inProgress:
+            AtomStack(props: StackProps(axis: "z"), common: AtomCommon(width: Self.markerSize, height: Self.markerSize)) {
+                AtomSpinner(props: SpinnerProps(size: "mini"))
+            }
         case .completed:
             AtomStack(
                 props: StackProps(axis: "z", fill: "white", capsule: true, stroke: "secondary", strokeOpacity: 0.5),
@@ -120,6 +125,7 @@ package struct TaskTodosOverlay: PHView {
     package static func statusName(_ status: TaskTodoStatus) -> String {
         switch status {
         case .pending: "To do"
+        case .inProgress: "In progress"
         case .completed: "Completed"
         case .cancelled: "Cancelled"
         }

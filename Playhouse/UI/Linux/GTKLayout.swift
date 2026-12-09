@@ -252,15 +252,24 @@ struct PHOffsetView<Content: View>: View {
     /// far its top leading corner moves.
     var centered = false
     /// Whether the content may draw and take the pointer outside its parent's bounds, as a
-    /// positioned view or an overlay hanging off its base does in SwiftUI.
+    /// positioned view or an overlay hanging off its base does in SwiftUI. Escaping content
+    /// takes no room: SwiftUI never sizes anything by an overlay or a positioned view, while
+    /// GtkFixed measures each container by the size requests of its children, so a box laid out
+    /// at its content's size grew every container above it (an overlay measuring a long text
+    /// under a short preview held the whole text's height open below it). The box lays out at
+    /// zero size and places its content around its own point by `anchor` instead.
     var escapes = false
+    /// For escaping content, which point of it (as fractions of its width and height) sits at
+    /// the box's point before the offsets: the overlay's alignment, or the center for `position`.
+    var anchor: (x: Double, y: Double) = (0, 0)
 
-    init(body: Content, x: Double, y: Double, centered: Bool = false, escapes: Bool = false) {
+    init(body: Content, x: Double, y: Double, centered: Bool = false, escapes: Bool = false, anchor: (x: Double, y: Double) = (0, 0)) {
         self.body = TupleView1(body)
         self.x = x
         self.y = y
         self.centered = centered
         self.escapes = escapes || centered
+        self.anchor = centered ? (0.5, 0.5) : anchor
     }
 
     func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
@@ -277,7 +286,8 @@ struct PHOffsetView<Content: View>: View {
         environment: EnvironmentValues, backend: Backend
     ) -> ViewLayoutResult {
         let child = layoutableChildren(backend: backend, children: children).first
-        return child?.computeLayout(proposedSize: proposedSize, environment: environment) ?? .leafView(size: .zero)
+        guard let result = child?.computeLayout(proposedSize: proposedSize, environment: environment) else { return .leafView(size: .zero) }
+        return escapes ? ViewLayoutResult(size: .zero, childResults: [result]) : result
     }
 
     func commit<Backend: BaseAppBackend>(
@@ -285,12 +295,13 @@ struct PHOffsetView<Content: View>: View {
         environment: EnvironmentValues, backend: Backend
     ) {
         guard let child = layoutableChildren(backend: backend, children: children).first else { return }
-        _ = child.commit()
+        let content = child.commit().size
+        // The box allocates its child at the child's own size whatever it requests itself.
         backend.setSize(of: widget, to: layout.size.vector)
-        if let box = widget as? Gtk.Widget, let content = children.widgets(for: backend).first as? Gtk.Widget {
-            let anchorX = centered ? layout.size.width / 2 : 0
-            let anchorY = centered ? layout.size.height / 2 : 0
-            playhouse_offset_box_set(box.widgetPointer, content.widgetPointer, (x - anchorX).rounded(), (y - anchorY).rounded())
+        if let box = widget as? Gtk.Widget, let contentWidget = children.widgets(for: backend).first as? Gtk.Widget {
+            let anchorX = escapes ? content.width * anchor.x : 0
+            let anchorY = escapes ? content.height * anchor.y : 0
+            playhouse_offset_box_set(box.widgetPointer, contentWidget.widgetPointer, (x - anchorX).rounded(), (y - anchorY).rounded())
         }
     }
 }

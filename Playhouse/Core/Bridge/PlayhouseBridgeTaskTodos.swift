@@ -9,6 +9,8 @@ extension PlayhouseBridgeRuntime {
         switch request.command {
         case "task.todo.add":
             todos = try await taskManager.addTodos(taskID, titles: request.requiredStrings("titles"))
+        case "task.todo.start":
+            todos = try await taskManager.setTodoStatus(taskID, todoID: Self.todoID(request), status: .inProgress)
         case "task.todo.complete":
             todos = try await taskManager.setTodoStatus(taskID, todoID: Self.todoID(request), status: .completed)
         case "task.todo.cancel":
