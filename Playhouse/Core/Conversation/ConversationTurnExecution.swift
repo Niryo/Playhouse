@@ -691,13 +691,20 @@ extension ConversationManager {
             try tasks.activateConversationTurnOutcome(taskID)
             installStoppingOutcomeProbe(taskID: taskID, client: client, threadID: threadID)
             if let claudeGoalObjective { beginClaudeGoal(taskID: taskID, objective: claudeGoalObjective) }
+            // Claude Code needs the bare command, including on a resumed session.
+            let sendsClaudeGoalCommand = provider == .claude && ClaudeGoal.isCommand(normalizedText)
+            let todoContext: String?
+            if !sendsClaudeGoalCommand, !task.isStandaloneChat, task.authoringPluginID == nil {
+                todoContext = ConversationHandoff.todoState((try? tasks.todos(taskID)) ?? [])
+            } else {
+                todoContext = nil
+            }
             // The recovered transcript already holds what a provider-switch handoff carries.
             // An optimized seed already holds every visible turn a provider switch would hand off.
-            let turnContext = [missingThreadRecoveryContext ?? optimizedSeedContext ?? segment?.handoff, standaloneChatSeedContext]
+            let turnContext = [missingThreadRecoveryContext ?? optimizedSeedContext ?? segment?.handoff, standaloneChatSeedContext, todoContext]
                 .compactMap { $0 }.joined(separator: "\n\n").nilWhenBlank
             // Claude Code runs a `/goal` command only from the very start of the prompt, so such a
             // turn carries its context in the instructions it launches with instead.
-            let sendsClaudeGoalCommand = provider == .claude && ClaudeGoal.isCommand(normalizedText)
             let turnInstructions = TaskThreadDeveloperInstructions.make(
                 taskID: taskID,
                 repositories: turnRepositories,

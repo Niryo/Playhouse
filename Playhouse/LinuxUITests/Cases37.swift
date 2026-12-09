@@ -431,7 +431,7 @@ extension LinuxUIFixture {
 }
 
 extension LinuxUIFixture {
-    // case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, start a todo (mark it in progress) when they begin it and unset one they set aside unfinished, giving the add, start, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), start marks a todo in progress in place until it is completed, cancelled or unset (starting a completed one moves it to the bottom, in progress), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (an in-progress one turns pending in place and a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out and an in-progress one's circle a spinner, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, a started todo in progress, an unset in-progress todo pending again in place, and an in-progress todo checked once completed, and orders done todos above the rest (pending or in progress), each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos (never in-progress ones) drop off the top, only as many as needed, so no undone todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list.
+    // case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, start a todo (mark it in progress) when they begin it and unset one they set aside unfinished, giving the add, start, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), start marks a todo in progress in place until it is completed, cancelled or unset (starting a completed one moves it to the bottom, in progress), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (an in-progress one turns pending in place and a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out and an in-progress one's circle a spinner, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, a started todo in progress, an unset in-progress todo pending again in place, and an in-progress todo checked once completed, and orders done todos above the rest (pending or in progress), each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos (never in-progress ones) drop off the top, only as many as needed, so no undone todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list. Board turns receive a hidden snapshot of the current todo IDs, titles and statuses. A turn without todos, a standalone chat turn and an active steer have no snapshot. An optimized queued follow-up gets the updated status and no earlier snapshot in its seed. The transcript shows the actual messages, and long lists summarize completed and cancelled todos by count while keeping the open rows.
     func test_task_todos_float_beside_the_conversation() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-todos")
         let executable = URL(fileURLWithPath: environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] ?? "")
@@ -443,6 +443,10 @@ extension LinuxUIFixture {
         try waitForConversationLoad()
         try assert(try query("conversation-todos") == nil, "A task with no todos shows no todo list.")
 
+        let todoTag = "<playhouse-todo-state>"
+        func input(ending text: String) -> String? {
+            fixtureHistoryTurns(executable).compactMap { $0["userText"] as? String }.last { $0.hasSuffix(text) }
+        }
         func send(_ text: String) throws {
             try sendFromComposer(text)
             try waitUntil(timeout: .seconds(60), "The Claude turn \"\(text)\" should run and finish.") {
@@ -455,6 +459,7 @@ extension LinuxUIFixture {
 
         // The agent adds three todos, completes the first and crosses out the second.
         try send("Keep todo checkpoints for this work.")
+        try assert(input(ending: "Keep todo checkpoints for this work.")?.contains(todoTag) == false, "The empty list is omitted.")
         try waitUntil(timeout: .seconds(15), "The agent's todos float beside the conversation.") { cardValue() == "2/3" }
         try assert([rowStatus(1), rowStatus(2), rowStatus(3)] == ["completed", "cancelled", "pending"], "Each row is valued by its status.")
         try assert(try waitFor("conversation-todo-2").name == "Cancelled: Rewrite the parser", "A row reads as its status and title.")
@@ -472,7 +477,45 @@ extension LinuxUIFixture {
         try attach("Todos: one completed, one crossed out, one pending", elementID: "conversation-todos")
 
         // The list stays put while the transcript scrolls under it.
-        for turn in 1...5 { try send("long history turn \(turn)") }
+        _ = try cli(["settings", "set-default-provider", "claude"])
+        let chat = try cli(["chat", "open"])
+        let chatID = try unwrap(chat["id"] as? String, "The standalone chat ID.")
+        let chatText = "Say hello in the chat."
+        _ = try cli(["conversation", "send", chatID, "--message", chatText], extraEnvironment: environment)
+        try assert(input(ending: chatText)?.contains(todoTag) == false, "The standalone chat has no todo snapshot.")
+
+        _ = try cli(["conversation", "context-mode", taskID, "set", "optimized"])
+        let heldText = "Hold for a steer during the todo check."
+        let queuedText = "Long history turn 1"
+        try sendFromComposer(heldText)
+        try waitUntil(timeout: .seconds(30), "Claude is waiting for the steer.") {
+            FileManager.default.fileExists(atPath: executable.path + ".steer-ready")
+        }
+        _ = try cliEnvelope(["conversation", "queue", taskID, "--message", queuedText])
+        _ = try cli(["task", "todo", "start", taskID, "3"])
+        try steerFromComposer("Keep going.")
+        try waitUntil(timeout: .seconds(60), "The queued turn runs after the steer.") {
+            guard input(ending: queuedText) != nil else { return false }
+            return try noTurnIsRunning()
+        }
+        let heldInput = try unwrap(input(ending: heldText), "The held turn input.")
+        for line in ["#1 [completed] \"Read the fixture\"", "#2 [cancelled] \"Rewrite the parser\"", "#3 [pending] \"Run the checks\""] {
+            try assert(heldInput.contains(line), "The held task snapshot includes \(line)")
+        }
+        let queuedInput = try unwrap(input(ending: queuedText), "The queued turn input.")
+        let parts = queuedInput.components(separatedBy: "</playhouse-handoff-context>")
+        try assert(parts.count == 2 && parts.first?.contains(todoTag) == false, "The seed has no old snapshot.")
+        try assert(parts.last?.contains("#3 [in_progress] \"Run the checks\"") == true, "The queued turn sees the updated todo.")
+        for text in [heldText, "Keep going.", queuedText] {
+            try assert(try transcriptScan { try self.queryAll("user-message-*").contains { $0.name == text } },
+                       "The user bubble shows exactly \(text)")
+        }
+        try assert(try transcriptScan { self.transcriptContains("STEERED: Keep going.") }, "Claude received the steer as written.")
+        try assert(try !transcriptScan { self.transcriptContains(todoTag) }, "The transcript hides the todo context.")
+        try attach("Queued follow-up with the updated todo beside the transcript")
+        _ = try cli(["task", "todo", "unset", taskID, "3"])
+        _ = try cli(["conversation", "context-mode", taskID, "set", "full"])
+        for turn in 2...5 { try send("long history turn \(turn)") }
         let lastReply = try unwrap(try queryAll("assistant-message-*").last, "The long turn's replies show.")
         let lastReplyID = try unwrap(lastReply.id, "The last reply's identifier")
         Thread.sleep(forTimeInterval: 0.5)
@@ -537,6 +580,11 @@ extension LinuxUIFixture {
         func more() -> String? { ((try? query("conversation-todos-more")) ?? nil)?.value }
         func shows(_ numbers: ClosedRange<Int>) -> Bool { (1...16).allSatisfy { (rowStatus($0) != nil) == numbers.contains($0) } }
         _ = try cli(["task", "todo", "add", taskID] + (5...16).flatMap { ["--title", "Step \($0)"] })
+        try send("long history turn 6")
+        let summary = try unwrap(input(ending: "long history turn 6"), "The long todo snapshot.")
+        try assert(summary.contains("Completed: 1. Cancelled: 1.") && summary.contains("#16 [pending] \"Step 16\""),
+                   "The long snapshot counts done todos and keeps every open one.")
+        try assert(!summary.contains("[completed]") && !summary.contains("[cancelled]"), "Done rows are summarized.")
         try waitUntil(timeout: .seconds(10), "Done todos 1 and 2 make room, todos 3 to 14 show and 2 more wait below.") {
             cardValue() == "2/16" && shows(3...14) && more() == "2"
         }

@@ -973,6 +973,32 @@ package final class ConversationTranscriptStore {
 package enum ConversationHandoff {
     package static let openTag = "<playhouse-handoff-context>"
     package static let closeTag = "</playhouse-handoff-context>"
+    private static let todoOpenTag = "<playhouse-todo-state>"
+    private static let todoCloseTag = "</playhouse-todo-state>"
+
+    /// Keep every open todo visible to the agent even when the task has a long list.
+    package static func todoState(_ todos: [TaskTodo]) -> String? {
+        guard !todos.isEmpty else { return nil }
+        let summarizeDone = todos.count > 12
+        let shown = summarizeDone ? todos.filter { !$0.status.isDone } : todos
+        var lines = [todoOpenTag, """
+        Written by Playhouse, not part of the user's message. Complete finished todos, \
+        cancel those that no longer apply, and add todos for new work.
+        """]
+        let encoder = JSONEncoder()
+        for todo in shown {
+            // Keep each title on one line and prevent it from closing the context block.
+            let title = (try? encoder.encode(todo.title)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+            lines.append("- #\(todo.id) [\(todo.status.rawValue)] \(title.replacingOccurrences(of: "<", with: "\\u003c"))")
+        }
+        if summarizeDone {
+            let completed = todos.count { $0.status == .completed }
+            let cancelled = todos.count { $0.status == .cancelled }
+            lines.append("Completed: \(completed). Cancelled: \(cancelled).")
+        }
+        lines.append(todoCloseTag)
+        return lines.joined(separator: "\n")
+    }
     private static let characterLimit = 40_000
 
     package static let defaultPreamble = "This Playhouse task continued with another assistant while you were not active. These are the visible turns you have not seen, provided as context. Tool history and hidden reasoning are not included; inspect the workspace for the current state of files."
@@ -1104,9 +1130,18 @@ package enum ConversationHandoff {
         return text.isEmpty ? context : "\(context)\n\n\(text)"
     }
 
-    /// Removes a handoff block that a native transcript stored with the prompt.
+    /// Removes leading Playhouse context that a native transcript stored with the prompt.
     package static func stripContext(from text: String) -> String {
-        guard text.hasPrefix(openTag), let close = text.range(of: closeTag) else { return text }
+        stripPrefix(from: stripHandoff(from: text), open: todoOpenTag, end: todoCloseTag)
+    }
+
+    /// A recovered session replaces its handoff, keeping other current-turn context.
+    package static func stripHandoff(from text: String) -> String {
+        stripPrefix(from: text, open: openTag, end: closeTag)
+    }
+
+    private static func stripPrefix(from text: String, open: String, end: String) -> String {
+        guard text.hasPrefix(open), let close = text.range(of: end) else { return text }
         return String(text[close.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

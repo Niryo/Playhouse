@@ -1334,6 +1334,8 @@ def main():
                 if user_text.startswith("<playhouse-handoff-context>\nPlayhouse optimized context") \
                         and "</playhouse-handoff-context>" in user_text:
                     respond_text = user_text.split("</playhouse-handoff-context>", 1)[1].strip()
+                if respond_text.startswith("<playhouse-todo-state>") and "</playhouse-todo-state>" in respond_text:
+                    respond_text = respond_text.split("</playhouse-todo-state>", 1)[1].strip()
                 turn["reportCommands"] = respond(respond_text, instructions, preserve_no_outcome=preserve_no_outcome,
                                                 previous_prompt=previous_prompt)
             if (os.environ.get("PLAYHOUSE_E2E_CLAUDE_FIXTURE_REPORT_OUTCOME") == "1"

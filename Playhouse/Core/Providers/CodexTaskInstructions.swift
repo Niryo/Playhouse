@@ -103,6 +103,7 @@ package enum TaskThreadDeveloperInstructions {
         \(cancelTodo) \(id) <todo-id>
         \(unsetTodo) \(id) <todo-id>
         \(listTodos) \(id)
+        A hidden <playhouse-todo-state> block from Playhouse gives you the current todos when a turn starts.
         To show the user an image you created (such as a screenshot or chart), publish it into this task's chat with:
         \(CLICommandCatalog.invocation("conversation present-image", executable: quotedExecutable)) \(id) --image <path> [--caption "short caption"]
         This adds a durable assistant image message to the chat. Use PNG or JPEG files smaller than 10 MB.
