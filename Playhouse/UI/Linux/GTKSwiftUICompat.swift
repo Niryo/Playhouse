@@ -353,8 +353,12 @@ extension SwiftCrossUI.View {
     public func hoverRevealScrollers() -> some SwiftCrossUI.View {
         inspectedNode(self) { widget in playhouse_gtk_hover_reveal_scrollers(widget.widgetPointer) }
     }
-    public func scrollIndicators(_ visibility: PHScrollIndicatorVisibility) -> some SwiftCrossUI.View { self }
-    public func defaultScrollAnchor(_ anchor: PHUnitPoint?) -> some SwiftCrossUI.View { self }
+    public func scrollIndicators(_ visibility: PHScrollIndicatorVisibility) -> some SwiftCrossUI.View {
+        environment(\.phGtkScrollIndicators, visibility)
+    }
+    public func defaultScrollAnchor(_ anchor: PHUnitPoint?) -> some SwiftCrossUI.View {
+        environment(\.phGtkInitialScrollAnchor, anchor.map { Double($0.y) })
+    }
 }
 #endif
 

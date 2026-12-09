@@ -293,11 +293,8 @@ package struct ChatPageAnchorsView: PHView {
                             // The marker's place, not its appearing: the stack builds rows just outside the
                             // column, so the marker can appear while the reader is still at the newest labels.
                             let labelCount = model.shownPages.count
-                            AtomStack(common: AtomCommon(height: 1, fillWidth: true)) { PHEmptyView() }
+                            olderMarker(labelCount, proxy)
                                 .id("older-\(labelCount)")
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.scrollSpace)).maxY } action: { maxY in
-                                    olderEdgeMoved(labelCountInView: maxY > 0 ? labelCount : nil, proxy)
-                                }
                                 // A marker leaving the stack no longer counts as in view, unless the
                                 // marker that replaced it already took its place.
                                 .onDisappear {
@@ -311,7 +308,9 @@ package struct ChatPageAnchorsView: PHView {
                                 isLoading: page.id == model.loadingPageID,
                                 action: { jump(page) }
                             )
+                            #if !os(Linux)
                             .id(page.id)
+                            #endif
                         }
                         if model.shownPages.isEmpty {
                             AtomText(
@@ -329,6 +328,12 @@ package struct ChatPageAnchorsView: PHView {
             .accessibilityLabel("Chat pages")
             .accessibilityValue("\(model.shownPages.count) pages\(model.hasOlderShownPages ? ", older pages above" : "")")
             .accessibilityIdentifier("chat-page-anchors")
+            #if os(Linux)
+            .phOnScrollUpToTop {
+                guard model.hasOlderShownPages, !proxy.isRestoringPrepend else { return }
+                loadOlder(proxy)
+            }
+            #endif
             .onChange(of: model.currentPageID) { _, pageID in
                 guard let pageID else { return }
                 // Slow enough to read as the labels following the transcript.
@@ -340,6 +345,18 @@ package struct ChatPageAnchorsView: PHView {
                 proxy.scrollTo(newestMatchID, anchor: .bottom)
             }
         }
+    }
+
+    private func olderMarker(_ labelCount: Int, _ proxy: PHScrollViewProxy) -> some PHView {
+        let marker = AtomStack(common: AtomCommon(height: 1, fillWidth: true)) { PHEmptyView() }
+        #if os(Linux)
+        // The marker adds room to scroll to the start. GTK requests more on upward input there.
+        return marker
+        #else
+        return marker.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.scrollSpace)).maxY } action: { maxY in
+            olderEdgeMoved(labelCountInView: maxY > 0 ? labelCount : nil, proxy)
+        }
+        #endif
     }
 
     /// Reads older labels once each time a marker comes into view. A lazy stack sizes itself
@@ -366,8 +383,12 @@ package struct ChatPageAnchorsView: PHView {
         let firstID = model.shownPages.first?.id
         model.loadOlder()
         // The label the reader reached stays where it was while older ones lay out above it.
-        guard let firstID, model.shownPages.first?.id != firstID else { return }
+        guard let firstID, let newFirstID = model.shownPages.first?.id, newFirstID != firstID else { return }
+        #if os(Linux)
+        proxy.scrollTo(firstID, anchor: .top, afterLayoutOf: newFirstID)
+        #else
         DispatchQueue.main.async { proxy.scrollTo(firstID, anchor: .top) }
+        #endif
     }
 
     package init(model: ChatPageAnchorsModel, width: CGFloat, jump: @escaping (StandaloneChatPage) -> Void, jumpToBottom: @escaping () -> Void, searchFocusChanged: @escaping (Bool) -> Void = { _ in }) {
@@ -426,6 +447,14 @@ private struct ChatPageAnchorLabel: PHView {
     @PHState private var isHovering = false
 
     var body: some PHView {
+        #if os(Linux)
+        AtomStack(props: StackProps(scrollID: page.id)) { button }
+        #else
+        button
+        #endif
+    }
+
+    private var button: some PHView {
         AtomButton(
             common: AtomCommon(
                 testID: "chat-page-anchor-\(page.id)", label: page.title,
