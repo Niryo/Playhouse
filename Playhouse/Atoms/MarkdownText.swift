@@ -240,6 +240,20 @@ package struct MarkdownProseLayout {
                     .paragraphStyle: paragraph,
                 ]))
             }
+            #if os(Linux)
+            if case .quote = block.kind {
+                // GTK's label can't indent one paragraph or draw beside its lines, where macOS's
+                // `MarkdownLayoutManager` draws the bar in the indent, so the quote's line starts
+                // with its bar, a thin space painted in the bar's color, and a space filling the
+                // rest of the indent. Like a list's marker, both sit before the block's content.
+                text.append(NSAttributedString(string: "\u{2009}", attributes: [
+                    .font: font, .backgroundColor: MarkdownQuoteStyle.barColor, .paragraphStyle: paragraph,
+                ]))
+                text.append(NSAttributedString(string: "\u{2003}", attributes: [
+                    .font: PHPlatformFont.systemFont(ofSize: style.quoteIndent - MarkdownQuoteStyle.barWidth), .paragraphStyle: paragraph,
+                ]))
+            }
+            #endif
             let content = NSMutableAttributedString(
                 attributedString: MarkdownInlineText.nsAttributedString(block.text, baseFont: font)
             )

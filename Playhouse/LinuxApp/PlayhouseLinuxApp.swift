@@ -94,6 +94,7 @@ struct PlayhouseLinuxApp: App {
                     .environment(pluginRegistry)
                     .inspect(.onCreate) { widget in
                         Self.addSearchTasksShortcut(to: widget.widgetPointer)
+                        playhouse_gtk_disable_inspector_keys(widget.widgetPointer)
                         Self.addScrollerStyles()
                     }
             }

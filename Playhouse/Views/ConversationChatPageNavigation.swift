@@ -342,13 +342,18 @@ extension TaskConversationView {
     @PHViewBuilder
     package var newChatPageRuleButton: some PHView {
         if showsNewChatPageButton {
-            AtomStack(props: StackProps(axis: "h", spacing: 8, group: true), common: AtomCommon(testID: "new-chat-page-rule", height: 22)) {
+            // Fixed gaps rather than stack spacing: SwiftCrossUI shares a stack's free room between
+            // its flexible children before taking out the spacing still to come, which put the
+            // plus 8 points left of the rule's middle on Linux.
+            AtomStack(props: StackProps(axis: "h", spacing: 0, group: true), common: AtomCommon(testID: "new-chat-page-rule", height: 22)) {
                 transcriptRule(opacity: Self.conversationDividerOpacity)
+                AtomStack(common: AtomCommon(width: 8, height: 1)) {}
                 NewChatPageButton {
                     startsNewChatPage = true
                     returnToLatestMessages()
                     isComposerFocused = true
                 }
+                AtomStack(common: AtomCommon(width: 8, height: 1)) {}
                 transcriptRule(opacity: Self.conversationDividerOpacity)
             }
         }

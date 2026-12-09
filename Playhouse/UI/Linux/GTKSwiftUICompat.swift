@@ -137,7 +137,11 @@ extension SwiftCrossUI.View {
 
     /// The platform's hover tooltip.
     public func nativeHelp(_ text: String) -> some SwiftCrossUI.View {
-        inspect(.afterUpdate) { widget in playhouse_set_tooltip_text(widget.widgetPointer, text) }
+        inspect(.afterUpdate) { widget in
+            playhouse_set_tooltip_text(widget.widgetPointer, text)
+            // As macOS's `help`, which is also the control's accessibility help.
+            playhouse_gtk_set_accessible_help(widget.widgetPointer, text)
+        }
     }
 
     public func accessibilityIdentifier(_ identifier: String) -> some SwiftCrossUI.View {
