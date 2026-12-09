@@ -135,15 +135,15 @@ package struct TaskScheduler {
         return result
     }
 
-    /// Starts every Backlog task whose dependencies are all Done, sending its saved description
+    /// Starts every Backlog task whose dependencies are satisfied, sending its saved description
     /// with its own provider and model, as Send would. The bridge runs this after anything that
-    /// can finish a dependency (a move to Done, a dependency change) and on each tick.
-    package func startTasksWithFinishedDependencies(now: Date = .now) async -> (started: [UUID], failed: [String]) {
+    /// can finish a dependency (a PR merge, a move to Done, or a dependency change) and on each tick.
+    package func startTasksWithFinishedDependencies(now: Date = .now, dependingOn dependencyID: UUID? = nil) async -> (started: [UUID], failed: [String]) {
         var started: [UUID] = []
         var failed: [String] = []
         let ready: [UUID]
         do {
-            ready = try tasks.tasksReadyAfterDependencies()
+            ready = try tasks.tasksReadyAfterDependencies(dependingOn: dependencyID)
         } catch {
             return ([], [error.localizedDescription])
         }

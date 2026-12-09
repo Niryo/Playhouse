@@ -73,6 +73,58 @@ class BridgeTestCases37:
         self.assertEqual(started["startedTaskIDs"], [late], "A task whose dependencies are all Done already starts at once.")
         self.wait_for_task_status(late, {"Review", "Waiting Response"})
 
+    # case-contract: test_task_dependencies_start_after_all_pull_requests_merge | A task waits in Backlog while any linked pull request on its prerequisite remains unmerged, even after another pull request has merged. Refreshing the final merge starts the dependent exactly once with its saved description and persists its dependency claim while the prerequisite stays in Review. The board refresh shows the green checkmark on the prerequisite and the dependent leaves Backlog without clicking the checkmark. A closed unmerged pull request still prevents readiness and the checkmark, even if the prerequisite is moved to Done.
+    def test_task_dependencies_start_after_all_pull_requests_merge(self):
+        state, _, environment = self.install_detect_gh_fixture("dependency-gh-fixture")
+        environment.update(self.install_claude_fixture("claude-fixture-merge-dependency"))
+        environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_REPORT_OUTCOME"] = "1"
+        executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
+        prerequisite = self.create_task("Merge prerequisite", provider="claude")["id"]
+        dependent = self.create_task("After merge", provider="claude")["id"]
+        base = "https://github.com/playhouse-test/linked/pull/"
+        heads = "head.first=731\nhead.second=732\nhead.abandoned=733\n733.closed=true\n"
+
+        def refresh(first, second):
+            state.write_text(heads + f"731={first}\n732={second}\n", encoding="utf-8")
+            prs = self.assert_success(self.call_cli("task", "pr", "status", prerequisite, extra_environment=environment)[0])
+            return {pr["number"]: pr["merged"] for pr in prs}
+
+        state.write_text(heads, encoding="utf-8")
+        self.assert_success(self.call_cli("task", "pr", "link", prerequisite, "--url", base + "731", extra_environment=environment)[0])
+        self.assert_success(self.call_cli("task", "repository", "add-worktree", prerequisite, "--repo", str(self.primary),
+                                          "--branch", "second", extra_environment=environment)[0])
+        linked = self.assert_success(self.call_cli("task", "pr", "link", prerequisite, "--repo", str(self.primary),
+                                                   "--url", "https://github.com/playhouse-test/fixture/pull/732", extra_environment=environment)[0])
+        self.assertEqual(linked["repositoryWorktrees"][0]["pullRequestNumber"], 732)
+        self.assert_success(self.call_cli("task", "dependency", "add", dependent, "--on", prerequisite, extra_environment=environment)[0])
+
+        self.seed_task_status("Review", prerequisite)
+        self.assertEqual(refresh("merged", "unmerged"), {731: True, 732: False})
+        self.assertTrue(self.dependencies(dependent)["waiting"])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", dependent)[0])["status"], "Backlog")
+        self.assertEqual(self.fixture_user_prompts(executable), [])
+
+        self.assertEqual(refresh("merged", "merged"), {731: True, 732: True})
+        finished = self.wait_for_task_status(dependent, {"Review", "Waiting Response"})
+        self.assertIsNotNone(finished.get("dependenciesMetAt"))
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", prerequisite)[0])["status"], "Review")
+        self.assertFalse(self.dependencies(dependent)["waiting"])
+        refresh("merged", "merged")
+        self.assertEqual(self.fixture_user_prompts(executable), ["Fixture task description."])
+
+        abandoned = self.create_task("Abandoned prerequisite", provider="claude")["id"]
+        still_waiting = self.create_task("Wait for abandoned prerequisite", provider="claude")["id"]
+        for number in (731, 733):
+            self.assert_success(self.call_cli("task", "pr", "link", abandoned, "--url", base + str(number), extra_environment=environment)[0])
+        self.assert_success(self.call_cli("task", "dependency", "add", still_waiting, "--on", abandoned, extra_environment=environment)[0])
+        self.seed_task_status("Review", abandoned)
+        self.assertTrue(self.dependencies(still_waiting)["waiting"])
+        done = self.assert_success(self.call_cli("task", "move", abandoned, "Done", "--allow-unmerged", extra_environment=environment)[0])
+        self.assertEqual(done["status"], "Done")
+        self.assertTrue(self.dependencies(still_waiting)["waiting"])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", still_waiting)[0])["status"], "Backlog")
+        self.assertEqual(self.fixture_user_prompts(executable), ["Fixture task description."])
+
     # case-contract: test_task_dependencies_reject_cycles_and_can_be_removed | A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the window's header drops the removed link, and a task with no dependencies shows no Depends on:. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts.
     def test_task_dependencies_reject_cycles_and_can_be_removed(self):
         environment = self.install_claude_fixture("claude-fixture-dependency-removal")
