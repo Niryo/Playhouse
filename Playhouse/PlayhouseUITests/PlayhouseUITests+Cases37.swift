@@ -1358,9 +1358,10 @@ extension PlayhouseUITests {
         }, timeout: 20), "The long turns' last reply settles.")
         XCTAssertTrue(waitForStableFrame(card))
         let cardFrame = card.frame
-        let replyTop = lastReply.frame.minY
+        let replyTop = try XCTUnwrap((try? lastReply.snapshot())?.frame.minY, "The settled reply is still shown.")
         for _ in 0..<6 { transcript.scroll(byDeltaX: 0, deltaY: 120) }
-        XCTAssertTrue(waitUntil({ !lastReply.exists || lastReply.frame.minY > replyTop + 200 }, timeout: 5), "The transcript scrolls.")
+        // A reply scrolled out of the lazy list is gone, which counts as scrolled.
+        XCTAssertTrue(waitUntil({ (try? lastReply.snapshot()).map { $0.frame.minY > replyTop + 200 } ?? true }, timeout: 5), "The transcript scrolls.")
         XCTAssertTrue(waitForStableFrame(card))
         XCTAssertEqual(card.frame, cardFrame, "The todo list doesn't move with the transcript.")
         attachScreenshot(named: "The todo list stays in place over a scrolled transcript")

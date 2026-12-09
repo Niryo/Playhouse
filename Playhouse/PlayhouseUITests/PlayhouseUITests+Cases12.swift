@@ -392,6 +392,13 @@ extension PlayhouseUITests {
         for text in ["Before restart.", "After restart."] {
             XCTAssertEqual(texts.filter { $0 == text }.count, 1, "\(text) appears exactly once: \(texts)")
         }
+        // Before Worked for is opened: a folded reply would still count once in the check below.
+        for text in ["Before restart.", "After restart."] {
+            XCTAssertTrue(waitUntil({
+                !self.element("pause-response-button").exists
+                    && self.app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "assistant-message-", text)).count == 1
+            }, timeout: 15), "A turn with no final answer keeps \(text) as a visible reply once it settles.")
+        }
         assertSettledTurnShowsOnce(["Before restart.", "After restart."])
         attachScreenshot(named: "codex-held-elsewhere-2-followed-and-settled")
     }

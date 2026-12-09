@@ -389,7 +389,25 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: commandStart + "-ready") }, timeout: 20), "The other tool calls should have started.")
         XCTAssertTrue(element("codex-activity-row-item_fixture_mcp_call").waitToExist(timeout: 10), "Working for should list the calls that started before the command.")
         try "release\n".write(toFile: commandStart + "-release", atomically: true, encoding: .utf8)
-        XCTAssertTrue(listedCommandRow.waitToExist(timeout: 10), "A command that has just started is first listed inside Working for, not given the live row.")
+        // The daemon stamps the start as it hears it, and the window lists the command for the rest
+        // of that second. How much of it is left once the window shows the command and a read finds
+        // it varies (sometimes none), so the check is on the live row: the first time it shows the
+        // command, the command has already run for a second. One given the row at once, and seen
+        // there before its run time first ticks, would show a younger run time.
+        let commandDuration = element("codex-activity-duration-item_fixture_active_long_command")
+        var firstLiveDuration: String?
+        XCTAssertTrue(waitUntil({
+            guard latestActiveRow.exists else { return false }
+            if listedCommandRow.exists { return true }
+            firstLiveDuration = commandDuration.value as? String ?? commandDuration.label
+            return true
+        }, timeout: 10), "The command that has just started should show in the window.")
+        if let firstLiveDuration {
+            let milliseconds = try XCTUnwrap(firstLiveDuration.range(of: #"[0-9]+(?= ms)"#, options: .regularExpression).flatMap { Int(firstLiveDuration[$0]) },
+                                             "The live row shows the command's run time: \(firstLiveDuration)")
+            XCTAssertGreaterThanOrEqual(milliseconds, 1000,
+                                        "A command that has just started is first listed inside Working for, not given the live row: \(firstLiveDuration)")
+        }
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: toolReady.path) }, timeout: 20), "The fixture should pause after the tool start notifications.")
         XCTAssertTrue(waitUntil({ !listedCommandRow.exists && latestActiveRow.exists }, timeout: 5),
                       "Once it has run for a second the still-running command leaves Working for for its live row.")

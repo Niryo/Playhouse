@@ -227,7 +227,10 @@ extension PlayhouseUITests {
         var previousDocumentTop = documentTopBeforeLineBreak
         // No trailing space: autosave trims the draft, as it does to tell a blank draft apart.
         let wrapText = String(repeating: "First characters stay visible across wrapped lines. ", count: 3).trimmingCharacters(in: .whitespaces)
-        let wrapChunks = stride(from: 0, to: wrapText.count, by: 2).map { String(wrapText.dropFirst($0).prefix(2)) }
+        // A word at a time keeps several checkpoints on every wrapped line; a scroll back that
+        // hides the caret stays wrong after it happens, so the next checkpoint still sees it.
+        let wrapWords = wrapText.split(separator: " ")
+        let wrapChunks = wrapWords.indices.map { String(wrapWords[$0]) + ($0 == wrapWords.count - 1 ? "" : " ") }
         for chunk in wrapChunks {
             draftEditor.typeText(chunk)
             typedAfterLineBreak += chunk
