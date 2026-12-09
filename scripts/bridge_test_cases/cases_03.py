@@ -238,8 +238,11 @@ class BridgeTestCases03:
         task = self.assert_success(self.call_cli("task", "create", "--title", "Protected store", "--prompt", "Fixture task description.", "--root", self.primary)[0])
         self.assert_success(self.call_cli("task", "prompt", task["id"], "--text", "Protected draft", "--status", "Backlog")[0])
         root = Path(__file__).resolve().parent.parent
+        # The app is the .app bundle on macOS, and on Linux the folder holding the app, CLI,
+        # daemon and the playhouse-identity.json they read.
+        app = self.cli.parent if sys.platform.startswith("linux") else self.cli.parent.parent.parent
         launch_contract = subprocess.run(
-            ["python3", str(root / "scripts/check-app-launch-contract.py"), str(self.cli.parent.parent.parent), str(root), str(self.data_directory)],
+            ["python3", str(root / "scripts/check-app-launch-contract.py"), str(app), str(root), str(self.data_directory)],
             check=False,
             capture_output=True,
             text=True,
@@ -249,6 +252,10 @@ class BridgeTestCases03:
             0,
             f"App launch contract check failed: {launch_contract.stdout}\n{launch_contract.stderr}",
         )
+        if sys.platform.startswith("linux"):
+            previous_pid = self.assert_success(self.call_cli("status")[0])["processID"]
+            self.assert_success(self.call_cli("daemon", "shutdown")[0])
+            self.assertNotEqual(self.assert_success(self.call_cli("status")[0])["processID"], previous_pid)
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["savedPrompt"], "Protected draft")
     # case-contract: test_worktree_app_profiles_isolate_identity_and_store | The primary and linked source worktrees resolve to stable, distinct app and XPC identities, build paths, data stores, logs, and managed worktree roots, each worktree root inside its data directory. The run.sh launch resolver replaces a PLAYHOUSE_DATA_DIRECTORY inherited from another Playhouse app's profile directory with the launching worktree's own and rejects any other foreign data directory, and run.sh drops PLAYHOUSE_BRIDGE_SERVICE_NAME and PLAYHOUSE_BRIDGE_SOCKET_PATH inherited from another Playhouse app, saying so, while keeping the launching worktree's own bridge. run.sh keeps this worktree's running app open during its build and stops this worktree's app and bridge daemon only once, after the build and right before it opens the app, so a daemon started from the previous build during the build cannot serve the new app. A saved conversation remains visible after an app restart.
     def test_worktree_app_profiles_isolate_identity_and_store(self):
@@ -259,11 +266,18 @@ class BridgeTestCases03:
             result = subprocess.run(["bash", str(script), str(path)], check=True, capture_output=True, text=True)
             return json.loads(result.stdout)
 
+        linux = sys.platform.startswith("linux")
+        # The app's data folder: Application Support on macOS, the XDG data folder on Linux.
+        if linux:
+            data_home = os.environ.get("XDG_DATA_HOME", "")
+            support = (Path(data_home) if data_home.startswith("/") else Path.home() / ".local/share") / "playhouse"
+        else:
+            support = Path.home() / "Library/Application Support/Playhouse"
         primary_profile = profile(self.primary)
         linked_profile = profile(linked)
         self.assertEqual(primary_profile["kind"], "primary")
         self.assertEqual(primary_profile["bundleID"], "com.playhouse.app")
-        self.assertEqual(primary_profile["dataDirectory"], str(Path.home() / "Library/Application Support/Playhouse"))
+        self.assertEqual(primary_profile["dataDirectory"], str(support))
         self.assertEqual(linked_profile, profile(linked))
         self.assertEqual(linked_profile["kind"], "linked")
         self.assertNotEqual(primary_profile["bundleID"], linked_profile["bundleID"])
@@ -276,10 +290,7 @@ class BridgeTestCases03:
             self.assertEqual(app_profile["worktreeRoot"], str(Path(app_profile["dataDirectory"]) / "task-worktrees"))
         self.assertTrue(linked_profile["bundleID"].endswith(linked_profile["key"]))
         self.assertEqual(linked_profile["bridgeID"], linked_profile["bundleID"] + ".bridge")
-        self.assertEqual(
-            linked_profile["dataDirectory"],
-            str(Path.home() / "Library/Application Support/Playhouse/Worktrees" / linked_profile["key"]),
-        )
+        self.assertEqual(linked_profile["dataDirectory"], str(support / "Worktrees" / linked_profile["key"]))
         verify_build = 'source "$1"; playhouse_load_app_profile "$2"; playhouse_verify_build_identity "$3"'
         self.assertEqual(subprocess.run(
             ["bash", "-c", verify_build, "profile-check", str(script), str(linked), linked_profile["bundleID"]],
@@ -354,13 +365,21 @@ class BridgeTestCases03:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, expected, f"Inherited {service!r} / {socket!r}")
             self.assertEqual("inherited from another Playhouse app" in result.stderr, ignored, result.stderr)
-        self.assertIn("playhouse_clear_inherited_bridge_overrides\nopen -n", (Path(script).parent / "run.sh").read_text(encoding="utf-8"),
+        # On Linux run.sh hands over to scripts/linux/run.sh, which builds with SwiftPM and
+        # starts the GTK app in its own session, with the same order of steps.
+        if linux:
+            self.assertIn('exec bash "${repository_root}/scripts/linux/run.sh"', (Path(script).parent / "run.sh").read_text(encoding="utf-8"))
+            run_script = (Path(script).parent / "linux/run.sh").read_text(encoding="utf-8")
+            build_command, open_command = 'bash "${repository_root}/scripts/linux/build-app.sh"', "setsid -f env"
+        else:
+            run_script = (Path(script).parent / "run.sh").read_text(encoding="utf-8")
+            build_command, open_command = "xcodebuild build", "open -n"
+        self.assertIn(f"playhouse_clear_inherited_bridge_overrides\n{open_command}", run_script,
                       "run.sh must clear inherited bridge overrides right before it opens the app.")
-        run_script = (Path(script).parent / "run.sh").read_text(encoding="utf-8")
-        self.assertIn('terminate_running_playhouse "now that the new build is ready"\nplayhouse_clear_inherited_bridge_overrides\nopen -n', run_script,
+        self.assertIn(f'terminate_running_playhouse "now that the new build is ready"\nplayhouse_clear_inherited_bridge_overrides\n{open_command}', run_script,
                       "run.sh must stop a daemon started from the previous build right before it opens the app.")
-        self.assertLess(run_script.index("xcodebuild build"), run_script.index('terminate_running_playhouse "now that the new build is ready"'),
-                        "run.sh must stop the previous build's processes after xcodebuild finishes.")
+        self.assertLess(run_script.index(build_command), run_script.index('terminate_running_playhouse "now that the new build is ready"'),
+                        "run.sh must stop the previous build's processes after the build finishes.")
         self.assertEqual(run_script.count("\nterminate_running_playhouse "), 1,
                          "run.sh must keep the running app open during the build and stop it only once, after the build.")
         # The bridge daemon and CLI ship flat in Contents/MacOS and resolve
@@ -368,8 +387,21 @@ class BridgeTestCases03:
         # separate XPC bundle/Info.plist to cross-check anymore); the service
         # name is just that identifier plus ".bridge", matching
         # `BridgeContract.serviceName(forApplication:)`.
-        app_info = plistlib.loads((self.cli.parent.parent / "Info.plist").read_bytes())
-        self.assertEqual(arguments.service_name, app_info["CFBundleIdentifier"] + ".bridge")
+        # On Linux they read the identity scripts/app-profile.sh writes beside them instead.
+        if linux:
+            identity = json.loads((self.cli.parent / "playhouse-identity.json").read_text(encoding="utf-8"))
+            application_identifier = identity["applicationIdentifier"]
+            self.assertEqual(identity["bridgeIdentifier"], application_identifier + ".bridge")
+            source_profile = profile(Path(__file__).resolve().parent.parent)
+            self.assertEqual(identity["sourceWorktree"], source_profile["root"])
+            self.assertTrue(application_identifier.startswith(source_profile["bundleID"] + ".e2e."),
+                            "The test build must use the actual source checkout's identity, not a repository fixture's identity.")
+            self.assertEqual(self.assert_success(self.call_cli("version")[0])["bundleIdentifier"], application_identifier)
+            self.assert_linux_profile_stores(script, (self.primary, linked))
+        else:
+            app_info = plistlib.loads((self.cli.parent.parent / "Info.plist").read_bytes())
+            application_identifier = app_info["CFBundleIdentifier"]
+        self.assertEqual(arguments.service_name, application_identifier + ".bridge")
 
         task = self.assert_success(self.call_cli("task", "create", "--title", "Profile restart", "--prompt", "Fixture task description.", "--root", self.primary)[0])
         saved = self.assert_success(self.call_cli(
@@ -377,9 +409,62 @@ class BridgeTestCases03:
         )[0])
         self.assertEqual(saved["savedPrompt"], "Keep this draft after restart.")
         self.assertTrue((self.data_directory / "Playhouse-v3.sqlite").is_file())
+        if sys.platform.startswith("linux"):
+            previous_pid = self.assert_success(self.call_cli("status")[0])["processID"]
+            self.assert_success(self.call_cli("daemon", "shutdown")[0])
+            self.assertNotEqual(self.assert_success(self.call_cli("status")[0])["processID"], previous_pid)
         reopened = self.assert_success(self.call_cli("task", "get", task["id"])[0])
         self.assertEqual(reopened["title"], "Profile restart")
         self.assertEqual(reopened["savedPrompt"], "Keep this draft after restart.")
+    def assert_linux_profile_stores(self, profile_script, worktrees):
+        environment = os.environ.copy()
+        for name in ("PLAYHOUSE_DATA_DIRECTORY", "PLAYHOUSE_BRIDGE_SERVICE_NAME", "PLAYHOUSE_BRIDGE_SOCKET_PATH"):
+            environment.pop(name, None)
+        directory = self.data_directory / "profile-builds"
+        environment["XDG_DATA_HOME"] = str(directory / "xdg-data")
+        clients = []
+        pids = []
+        try:
+            for index, worktree in enumerate(worktrees):
+                binaries = directory / str(index)
+                binaries.mkdir(parents=True)
+                for name in ("playhouse-cli", "playhouse-daemon"):
+                    shutil.copy2(self.cli.parent / name, binaries / name)
+                subprocess.run(
+                    ["bash", "-c", 'source "$1"; playhouse_load_app_profile "$2"; playhouse_write_linux_build_identity "$3"',
+                     "write-profile", str(profile_script), str(worktree), str(binaries)],
+                    env=environment, check=True, capture_output=True, text=True,
+                )
+                identity = json.loads((binaries / "playhouse-identity.json").read_text(encoding="utf-8"))
+
+                def invoke(*command, cli=binaries / "playhouse-cli"):
+                    result = subprocess.run([str(cli), *command], env=environment, capture_output=True, text=True, timeout=40)
+                    self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+                    return self.assert_success(json.loads(result.stdout))
+
+                clients.append(invoke)
+                pids.append(invoke("status")["processID"])
+                socket_name = hashlib.sha256(identity["bridgeIdentifier"].encode()).hexdigest()[:32] + ".sock"
+                self.assertTrue((Path(environment["XDG_RUNTIME_DIR"]) / "playhouse" / socket_name).is_socket())
+                processes = subprocess.run(
+                    ["bash", "-c", 'source "$1"; playhouse_load_app_profile "$2"; '
+                     'PLAYHOUSE_PROFILE_DERIVED_DATA="$3"; playhouse_profile_processes',
+                     "profile-processes", str(profile_script), str(worktree), str(binaries)],
+                    env=environment, check=True, capture_output=True, text=True,
+                )
+                self.assertEqual(processes.stdout.split(), [str(pids[-1])])
+                self.assertEqual(invoke("version")["bundleIdentifier"], identity["applicationIdentifier"])
+                self.assertEqual(invoke("task", "list")["tasks"], [])
+                task = invoke("task", "create", "--title", f"Profile {index}", "--prompt", "Isolated draft", "--root", str(worktree))
+                self.assertEqual([item["id"] for item in invoke("task", "list")["tasks"]], [task["id"]])
+                self.assertTrue((Path(identity["dataDirectory"]) / "Playhouse-v3.sqlite").is_file())
+            self.assertNotEqual(*pids)
+            for index, invoke in enumerate(clients):
+                self.assertEqual([item["title"] for item in invoke("task", "list")["tasks"]], [f"Profile {index}"])
+        finally:
+            for invoke in clients:
+                invoke("daemon", "shutdown")
+
     # case-contract: test_task_creation_rejects_invalid_title_roots_and_missing_folder | New Task opens with the repository picker closed and composer focused; no selected repository is valid and shows no red missing-folder warning when the required repository root is configured. A standalone conversation can be sent without repository roots, while the CLI rejects sends if the configured repository root is missing and the GUI asks for it in the Suggestions from prompt instead of sending. The UI and CLI accept standalone sends after the root is configured, and such a send runs its provider in the configured repository root rather than the home folder, with instructions saying so. The CLI accepts empty-root tasks and rejects blank titles, missing folders, unavailable roots, and invalid merge targets.
     def test_task_creation_rejects_invalid_title_roots_and_missing_folder(self):
         response, _ = self.call_cli(

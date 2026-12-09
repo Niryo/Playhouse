@@ -71,14 +71,10 @@ package final class PlayhouseBridgeRuntime {
             if let suite = request.defaultsSuite, let isolated = WorkspaceSettings.testSuite(named: suite) {
                 preferences = isolated
             } else {
-                let applicationIdentifier = Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
-                    ?? "com.playhouse.app"
-                preferences = UserDefaults(suiteName: applicationIdentifier) ?? .standard
+                preferences = UserDefaults(suiteName: PlayhouseAppIdentity.preferencesSuiteName) ?? .standard
             }
             #else
-            let applicationIdentifier = Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
-                ?? "com.playhouse.app"
-            preferences = UserDefaults(suiteName: applicationIdentifier) ?? .standard
+            preferences = UserDefaults(suiteName: PlayhouseAppIdentity.preferencesSuiteName) ?? .standard
             #endif
             #if os(Linux)
             // Linux Foundation caches preference suites in this process. Refresh

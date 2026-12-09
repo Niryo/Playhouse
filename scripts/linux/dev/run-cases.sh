@@ -30,7 +30,7 @@ dev_ensure_container; dev_check_disk
 # are kept while recently used; each case's own folder is removed when it ends.
 # Case artifacts are kept a day, for copying out a failure's evidence.
 trap 'docker exec "$dev_container" bash -c "find /tmp -maxdepth 1 -name '"'"'playhouse-linux-ui.*'"'"' -mmin +90 -exec rm -rf {} + 2>/dev/null; find /ui-results -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null; true"' EXIT
-snapshot=$(docker exec -e FILES="$files" -e RELEASE="$release" "$dev_container" bash -c "$dev_build_snapshot_script"'
+snapshot=$(docker exec "${dev_source_env[@]}" -e FILES="$files" -e RELEASE="$release" "$dev_container" bash -c "$dev_build_snapshot_script"'
 runner_key=$( { cd /work/Playhouse/LinuxUITests && sha1sum *.swift; swift --version 2>&1; echo "files=$FILES layout=2"; } | sha1sum | cut -c1-16)
 d=/build/snapshots/run-${app#/build/snapshots/app-}-$runner_key
 if [ ! -e $d/.complete ]; then
@@ -69,7 +69,7 @@ for c in "$@"; do
   (
     log="$dev_state/logs/$c.log"
     rm -f "$dev_state/logs/$c.status"
-    docker exec -e PLAYHOUSE_LINUX_UI_PREBUILT="$snapshot" ${PLAYHOUSE_TRACE:+-e PLAYHOUSE_TRACE=1} ${PLAYHOUSE_LINUX_UI_PROFILE:+-e PLAYHOUSE_LINUX_UI_PROFILE=1} ${PLAYHOUSE_GTK_DUMP:+-e PLAYHOUSE_GTK_DUMP=$PLAYHOUSE_GTK_DUMP} -w /work/Playhouse "$dev_container" \
+    docker exec "${dev_source_env[@]}" -e PLAYHOUSE_LINUX_UI_PREBUILT="$snapshot" ${PLAYHOUSE_TRACE:+-e PLAYHOUSE_TRACE=1} ${PLAYHOUSE_LINUX_UI_PROFILE:+-e PLAYHOUSE_LINUX_UI_PROFILE=1} ${PLAYHOUSE_GTK_DUMP:+-e PLAYHOUSE_GTK_DUMP=$PLAYHOUSE_GTK_DUMP} -w /work/Playhouse "$dev_container" \
       bash -c "touch $snapshot; rm -rf /ui-results/${c#test_}; mkdir -p /ui-results; bash /src/scripts/linux/test-visible.sh /build/dev --case $c 2>&1" \
       | sed "s/\x1b\[[0-9;]*m//g" > "$log"
     st=${PIPESTATUS[0]}

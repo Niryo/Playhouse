@@ -11,7 +11,8 @@ import SwiftCrossUI
 
 @main
 struct PlayhouseLinuxApp: App {
-    let backend = GtkBackend(appIdentifier: "com.playhouse.app")
+    // Each worktree's dev build has its own application ID, so its window never activates another build's.
+    let backend = GtkBackend(appIdentifier: PlayhouseAppIdentity.applicationIdentifier)
     private let container: PlayhouseModelContainer
     private let updates: LinuxUpdateController
     @State private var conversationRuntime = ConversationRuntimeModel(client: DaemonClient(configuration: .fromEnvironment()))

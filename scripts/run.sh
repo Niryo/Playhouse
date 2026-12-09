@@ -2,6 +2,9 @@
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "$(uname -s)" == Linux ]]; then
+  exec bash "${repository_root}/scripts/linux/run.sh" "$@"
+fi
 source "${repository_root}/scripts/app-profile.sh"
 playhouse_load_app_profile "${repository_root}"
 derived_data_dir="${PLAYHOUSE_PROFILE_DERIVED_DATA}"
@@ -15,45 +18,7 @@ if [[ -z "${worktree_label}" ]]; then
 fi
 
 terminate_running_playhouse() {
-  local reason="$1"
-  local running_pids process_id attempt
-  running_pids="$(playhouse_profile_processes)"
-  if [[ -z "${running_pids}" ]]; then
-    return
-  fi
-
-  printf 'Closing Playhouse instance(s) from this worktree %s...\n' "${reason}"
-  while IFS= read -r process_id; do
-    if [[ -n "${process_id}" ]]; then
-      kill -TERM "${process_id}" 2>/dev/null || true
-    fi
-  done <<< "${running_pids}"
-
-  for ((attempt = 0; attempt < 50; attempt++)); do
-    if [[ -z "$(playhouse_profile_processes)" ]]; then
-      return
-    fi
-    sleep 0.1
-  done
-
-  running_pids="$(playhouse_profile_processes)"
-  if [[ -n "${running_pids}" ]]; then
-    printf 'Playhouse did not exit after SIGTERM; forcing it to stop.\n' >&2
-    while IFS= read -r process_id; do
-      if [[ -n "${process_id}" ]]; then
-        kill -KILL "${process_id}" 2>/dev/null || true
-      fi
-    done <<< "${running_pids}"
-
-    for ((attempt = 0; attempt < 20; attempt++)); do
-      if [[ -z "$(playhouse_profile_processes)" ]]; then
-        return
-      fi
-      sleep 0.1
-    done
-    printf 'Could not stop the running Playhouse process(es).\n' >&2
-    return 1
-  fi
+  playhouse_stop_profile_processes "$1"
 }
 
 # Older builds placed the lowercase CLI at Contents/MacOS/playhouse. On the
