@@ -192,6 +192,13 @@ extension LinuxUIFixture {
         return try pluginsMenuRow(item)
     }
 
+    /// Lets GTK process the pointer entering a newly opened submenu before pressing its action.
+    func clickInstalledPluginAction(_ action: String, pluginRow: String) throws {
+        try hover(openPluginSubmenu(pluginRow, showing: action))
+        Thread.sleep(forTimeInterval: 0.2)
+        try click(pluginsMenuRow(action))
+    }
+
     /// Clicks `id` inside `side` once it is on screen.
     func press(_ side: String, _ id: String) throws {
         try click(waitInside(side, id, timeout: .seconds(5)))

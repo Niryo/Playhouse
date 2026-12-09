@@ -132,7 +132,7 @@ package final class PluginThrottle {
                 entry.pending = true
                 if !entry.timerScheduled {
                     entry.timerScheduled = true
-                    Task { @MainActor [weak self] in
+                    BridgeBackgroundWork.start(countsAsWorkForUpdate: false) { [weak self] in
                         try? await Task.sleep(for: .seconds(remaining))
                         self?.fireTrailing(key)
                     }
@@ -167,7 +167,7 @@ package final class PluginThrottle {
         entry.pending = false
         entries[key] = entry
         guard let operation = operations[key] else { return }
-        Task { @MainActor [weak self] in
+        BridgeBackgroundWork.start(countsAsWorkForUpdate: false) { [weak self] in
             await operation()
             guard let self, var entry = entries[key] else { return }
             entry.running = false

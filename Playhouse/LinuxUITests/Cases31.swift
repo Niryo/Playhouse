@@ -333,14 +333,6 @@ extension LinuxUIFixture {
                 return element?.label == expected || element?.value == expected || element?.name == expected
             }
         }
-        func clickInstalledPluginAction(_ action: String, pluginRow: String) throws {
-            // The pointer rests on the action before the press, as a person's does: under load, a
-            // press synthesized in the instant the pointer entered the just-opened submenu's row
-            // never reached it (Enable after a relaunch wrote no setting).
-            try hover(openPluginSubmenu(pluginRow, showing: action))
-            Thread.sleep(forTimeInterval: 0.2)
-            try click(pluginsMenuRow(action))
-        }
         let initial = try unwrap((try runCLI(["plugin", "list"])["result"] as? [String: Any])?["plugins"] as? [[String: Any]])
         try assert(initial.map { $0["id"] as? String } == ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands"],
                    "Only the built-ins are listed before any plugin is installed.")
@@ -1562,7 +1554,7 @@ extension LinuxUIFixture {
         try openPluginsMenu()
         _ = try pluginsMenuRow("Pull requests — Task card")
         try keys("Escape")
-        try click(openPluginSubmenu("Pull request mode — Task card", showing: "Disable"))
+        try clickInstalledPluginAction("Disable", pluginRow: "Pull request mode — Task card")
         try waitUntil(timeout: .seconds(10), "Disabling the built-in Pull request mode removes the card's mode pill.") { inRow("task-pr-mode-\(taskID)") == nil }
         try assert(inRow("plugin-surface-card-probe") != nil, "The installed task card plugin stays.")
         try attach("Task card with the Pull request mode built-in disabled", elementID: cardID)
