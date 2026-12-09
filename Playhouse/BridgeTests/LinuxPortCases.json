@@ -587,6 +587,7 @@
     "test_claude_large_image_message_reaches_idle_agent",
     "test_codex_agent_image_published_during_active_turn",
     "test_conversation_rejects_invalid_image_attachments",
+    "test_conversation_shows_mcp_and_dynamic_tool_activity",
     "test_conversation_shows_context_compaction",
     "test_claude_turn_progress_reaches_other_windows_mid_turn",
     "test_codex_turn_progress_reaches_other_windows_mid_turn",
@@ -674,7 +675,6 @@
   "pending": [
     "test_codex_steer_during_turn_launch_reaches_started_turn",
     "test_codex_stop_reaches_message_waiting_behind_stopping_turn",
-    "test_standalone_chat_page_anchors_jump_and_recall",
-    "test_conversation_shows_mcp_and_dynamic_tool_activity"
+    "test_standalone_chat_page_anchors_jump_and_recall"
   ]
 }
