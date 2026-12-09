@@ -646,7 +646,18 @@
     "test_task_cpu_usage_reports_claude_process_tree_load",
     "test_task_cpu_usage_attributes_codex_load_by_worktree",
     "test_skills_catalog_lists_repo_global_and_builtin_skills",
-    "test_skills_create_update_move_and_delete_on_disk"
+    "test_skills_create_update_move_and_delete_on_disk",
+    "test_claude_optimized_follow_up_starts_fresh_seeded_session",
+    "test_codex_optimized_follow_up_starts_fresh_seeded_session",
+    "test_conversation_read_positions_messages_and_tools",
+    "test_optimized_context_steer_and_queued_follow_ups",
+    "test_conversation_open_reads_reconciled_history_and_shows_loading",
+    "test_parallel_chat_bubble_close_refused_while_generating",
+    "test_parallel_chat_bubbles_persist_across_restart",
+    "test_standalone_chat_new_page_skips_last_page_context",
+    "test_markdown_atom_renders_formatted_markdown",
+    "test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints",
+    "test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder"
   ],
   "installed": [
     "test_update_rejects_tampered_release",

@@ -1308,7 +1308,7 @@ static inline gboolean playhouse_popover_closed_by_layout(void *popover) {
 /// with `modifiers` activates it while its window has focus. A unicode `character` (non-zero)
 /// names the key instead of `keyval`; both zero removes the shortcut. Re-applying the same
 /// shortcut keeps the existing controller.
-static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval, guint32 character, GdkModifierType modifiers) {
+static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval, guint32 character, GdkModifierType modifiers, int beforeFocus) {
     if (character != 0) keyval = gdk_unicode_to_keyval(character);
     GObject *object = G_OBJECT(button);
     guint current = GPOINTER_TO_UINT(g_object_get_data(object, "playhouse-shortcut-keyval"));
@@ -1326,6 +1326,12 @@ static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval,
                                              g_object_ref(gtk_activate_action_get()));
     GtkEventController *controller = gtk_shortcut_controller_new();
     gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
+    // `beforeFocus` takes the key before the focused widget, as a macOS key equivalent, for a
+    // chord the focused widget would otherwise keep (the terminal toggle's Ctrl+`, Stop's Ctrl+.,
+    // which a text view keeps for its emoji chooser). Other shortcuts wait for the focused
+    // widget, since on Linux their Ctrl chords (Ctrl+N, Ctrl+[) are also a shell's and a text
+    // field's keys.
+    if (beforeFocus) gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
     gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
     gtk_widget_add_controller(GTK_WIDGET(button), controller);
     g_object_set_data(object, "playhouse-shortcut-controller", controller);
@@ -1615,6 +1621,27 @@ static inline void playhouse_gtk_add_window_shortcut(GtkWidget *widget, guint ke
     gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
     gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(controller), shortcut);
     gtk_widget_add_controller(widget, controller);
+}
+
+static gboolean playhouse_window_skip_debugging(GtkWindow *window, gboolean toggle, gpointer data) {
+    // Not handled: the key goes on to the window's own shortcuts.
+    g_signal_stop_emission_by_name(window, "enable-debugging");
+    return FALSE;
+}
+
+static void playhouse_disable_inspector_keys_on_root(GtkWidget *widget, GParamSpec *pspec, gpointer data) {
+    GtkRoot *root = gtk_widget_get_root(widget);
+    if (!GTK_IS_WINDOW(root) || g_object_get_data(G_OBJECT(root), "playhouse-inspector-keys-off")) return;
+    g_object_set_data(G_OBJECT(root), "playhouse-inspector-keys-off", GINT_TO_POINTER(1));
+    g_signal_connect(root, "enable-debugging", G_CALLBACK(playhouse_window_skip_debugging), NULL);
+}
+
+/// GTK's own Ctrl+Shift+D and Ctrl+Shift+I open its Inspector (where no GSettings schema turns
+/// them off), which takes those keys from the app: Ctrl+Shift+D is the Done archive's shortcut,
+/// macOS's Shift-Command-D. `widget`'s window passes them on to its shortcuts instead.
+static inline void playhouse_gtk_disable_inspector_keys(GtkWidget *widget) {
+    playhouse_disable_inspector_keys_on_root(widget, NULL, NULL);
+    g_signal_connect(widget, "notify::root", G_CALLBACK(playhouse_disable_inspector_keys_on_root), NULL);
 }
 
 /// A menu row's checkmark state, read as a checked control (macOS's checked menu item).

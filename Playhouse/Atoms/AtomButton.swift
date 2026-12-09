@@ -13,7 +13,7 @@ package struct AtomButton<Content: PHView>: PHView {
         #if os(Linux)
         // As on macOS, a minimum size frames the label inside the button, so the button itself
         // (its click target and accessible frame) is at least that large.
-        PHGtkButton(props: props, common: common, action: action) {
+        PHGtkButton(props: props, common: helpNamingShortcut, action: action) {
             linuxLabel
         }
         .atomCommon(outsideButton, atom: .button, accessibility: false)
@@ -99,6 +99,8 @@ package struct AtomButton<Content: PHView>: PHView {
 
     private var shortcut: AtomShortcut? { props.shortcut.flatMap(AtomShortcut.init) }
 
+    #endif
+
     /// The hover hint ends by naming the shortcut.
     private var helpNamingShortcut: AtomCommon {
         var common = common
@@ -106,6 +108,7 @@ package struct AtomButton<Content: PHView>: PHView {
         return common
     }
 
+    #if !os(Linux)
     private var isFixedSize: Bool { common.width != nil || common.height != nil }
     /// A fixed-size capsule already spills past its slot.
     private var overhangs: Bool { props.overhang == true && !isFixedSize }

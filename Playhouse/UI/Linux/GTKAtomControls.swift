@@ -93,7 +93,7 @@ package struct PHGtkButton<Label: PHView>: PHView {
         playhouse_gtk_set_default_button(widget, role == .default ? 1 : 0)
         playhouse_gtk_set_cancel_button(widget, role == .cancel ? 1 : 0)
         guard let spec, let shortcut = AtomShortcut(spec), shortcut.role == nil else {
-            playhouse_gtk_set_button_shortcut(widget, 0, 0, GdkModifierType(rawValue: 0))
+            playhouse_gtk_set_button_shortcut(widget, 0, 0, GdkModifierType(rawValue: 0), 0)
             return
         }
         var modifiers: UInt32 = 0
@@ -119,7 +119,11 @@ package struct PHGtkButton<Label: PHView>: PHView {
             case .delete: UInt32(GDK_KEY_BackSpace)
             }
         }
-        playhouse_gtk_set_button_shortcut(widget, keyval, character, GdkModifierType(rawValue: modifiers))
+        // These take their key ahead of the focused widget, which would keep it: a terminal with
+        // the keyboard keeps the toggle's Ctrl+`, and GTK's text views keep Ctrl+. for their
+        // emoji chooser, which Stop's Command-. becomes on Linux.
+        let beforeFocus: Int32 = [AppShortcut.terminal, AppShortcut.stopResponse].contains(spec) ? 1 : 0
+        playhouse_gtk_set_button_shortcut(widget, keyval, character, GdkModifierType(rawValue: modifiers), beforeFocus)
     }
 
     private func setGTKClass(_ name: String, on widget: Gtk.Widget, active: Bool) {
