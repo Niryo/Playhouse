@@ -321,7 +321,7 @@ extension TaskConversationView {
                 props: StackProps(fill: "clear", hitSurface: true),
                 common: AtomCommon(fillWidth: true, fillHeight: true, decorative: true)
             ) {}
-            .onTapGesture { cancelRepositoryFieldEdit(repository) }
+            .phLoggedTap("cancel-repository-field-edit") { cancelRepositoryFieldEdit(repository) }
             // no-pointer: a click in otherwise empty space dismisses the edit.
         }
     }

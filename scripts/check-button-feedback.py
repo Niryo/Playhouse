@@ -163,6 +163,14 @@ def main() -> int:
         for match in CONTROL.finditer(source):
             kind = match.group(1)
             start = match.start()
+            declaration_prefix = source[source.rfind("\n", 0, start) + 1:start]
+            if declaration_prefix.rstrip().endswith("func"):
+                continue
+            if ((name == "SwiftUI/PlayhouseUIShims.swift" and declaration_prefix.rstrip().endswith("SwiftUI."))
+                    or (name == "Linux/GTKPresentation.swift" and declaration_prefix.rstrip().endswith("SwiftCrossUI."))):
+                # Native constructors in PHButton have no styling. Check the caller's
+                # PHButton expression, where the pointer and help modifiers belong.
+                continue
             end = control_end(source, kind, start)
             location = f"{name}:{source.count(chr(10), 0, start) + 1}"
             if end is None:

@@ -25,11 +25,11 @@ package struct AtomChoiceBar: PHView {
             props: StackProps(axis: "h", spacing: 2, group: true, fill: "primary", fillOpacity: 0.06, cornerRadius: 7),
             common: surface
         ) {
-            PHForEach(props.options, id: \.value) { option in
+            PHForEach(Array(props.options.enumerated()), id: \.element.value) { index, option in
                 let selected = option.value == props.selected
                 AtomButton(
                     props: ButtonProps(selected: selected),
-                    common: AtomCommon(testID: option.testID, label: option.label, help: option.label),
+                    common: common.childControl(AtomCommon(testID: option.testID, label: option.label, help: option.label), index: index),
                     action: { if !selected { onChange(option.value) } }
                 ) {
                     AtomStack(

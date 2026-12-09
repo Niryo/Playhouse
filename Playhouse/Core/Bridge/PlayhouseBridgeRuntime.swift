@@ -12,7 +12,27 @@ package final class PlayhouseBridgeRuntime {
         // A change this request saves raises plugin events whose services run
         // their bridge commands as this request: same store, settings and fixtures.
         await PluginServiceHost.$origin.withValue(request) {
-            await performRequest(request, eventHandler: eventHandler)
+            await PlayhouseDiagnostics.$actionID.withValue(request.actionID?.uuidString) {
+                await PlayhouseDiagnostics.$bridgeRequestID.withValue(request.id) {
+                    let started = DispatchTime.now().uptimeNanoseconds
+                    var fields = Self.diagnosticRequestFields(request)
+                    PlayhouseDiagnostics.record("bridge.request.started", fields: fields)
+                    let response = await performRequest(request, eventHandler: eventHandler)
+                    fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+                    if let error = response.error {
+                        fields["errorCode"] = error.code
+                        if error.message.hasPrefix("Couldn't open the task-store-write lock (errno ") {
+                            fields["errorDescription"] = "Couldn't open the task-store-write lock."
+                        }
+                    }
+                    if let result = response.result {
+                        fields.merge(Self.diagnosticResultFields(result)) { current, _ in current }
+                    }
+                    PlayhouseDiagnostics.record(response.ok ? "bridge.request.succeeded" : "bridge.request.failed", fields: fields)
+                    await PlayhouseDiagnostics.endBatch()
+                    return response
+                }
+            }
         }
     }
 
@@ -20,21 +40,12 @@ package final class PlayhouseBridgeRuntime {
         _ request: BridgeRequest,
         eventHandler: @escaping (BridgeEvent) -> Void
     ) async -> BridgeResponse {
-        let requestStartedAt = DispatchTime.now().uptimeNanoseconds
-        let requestFields = Self.diagnosticRequestFields(request)
-        PlayhouseDiagnostics.record("bridge.request.started", fields: requestFields)
         guard request.version == BridgeContract.currentVersion else {
-            let response = BridgeResponse.failure(
+            return .failure(
                 request,
                 code: "unsupported_version",
                 message: "Unsupported bridge version \(request.version). This service supports version \(BridgeContract.currentVersion)."
             )
-            PlayhouseDiagnostics.record("bridge.request.failed", fields: requestFields.merging([
-                "errorCode": "unsupported_version",
-                "durationMilliseconds": Self.elapsedMilliseconds(since: requestStartedAt)
-            ]) { _, new in new })
-            await PlayhouseDiagnostics.endBatch()
-            return response
         }
 
         // Turn state lives in this process's memory, so reading it needs no store.
@@ -1334,29 +1345,10 @@ package final class PlayhouseBridgeRuntime {
                 SchedulerAgent.syncInstalledStore(container.storeURL, tasks: taskManager)
             }
             #endif
-            let response = BridgeResponse.success(request, result: result)
-            PlayhouseDiagnostics.record("bridge.request.succeeded", fields: requestFields.merging(
-                Self.diagnosticResultFields(result).merging([
-                    "durationMilliseconds": Self.elapsedMilliseconds(since: requestStartedAt)
-                ]) { _, new in new }
-            ) { _, new in new })
-            await PlayhouseDiagnostics.endBatch()
-            return response
+            return .success(request, result: result)
         } catch let error as ReleaseVerificationError {
-            PlayhouseDiagnostics.record("bridge.request.failed", fields: requestFields.merging([
-                "errorCode": error.code,
-                "errorDescription": error.message,
-                "durationMilliseconds": Self.elapsedMilliseconds(since: requestStartedAt)
-            ]) { _, new in new })
-            await PlayhouseDiagnostics.endBatch()
             return .failure(request, code: error.code, message: error.message)
         } catch let error as BridgeCommandError {
-            PlayhouseDiagnostics.record("bridge.request.failed", fields: requestFields.merging([
-                "errorCode": error.code,
-                "errorDescription": error.message,
-                "durationMilliseconds": Self.elapsedMilliseconds(since: requestStartedAt)
-            ]) { _, new in new })
-            await PlayhouseDiagnostics.endBatch()
             return .failure(request, code: error.code, message: error.message)
         } catch let error as PlayhouseManagerError {
             let code: String
@@ -1366,23 +1358,9 @@ package final class PlayhouseBridgeRuntime {
             case .invalidTransition: code = "invalid_argument"
             case .unmergedPullRequests, .uncommittedChanges: code = "invalid_transition"
             }
-            PlayhouseDiagnostics.record("bridge.request.failed", fields: requestFields.merging([
-                "errorCode": code,
-                "errorDescription": error.localizedDescription,
-                "durationMilliseconds": Self.elapsedMilliseconds(since: requestStartedAt)
-            ]) { _, new in new })
-            await PlayhouseDiagnostics.endBatch()
             return .failure(request, code: code, message: error.localizedDescription)
         } catch {
-            var fields = requestFields
-            fields.merge(PlayhouseDiagnostics.errorFields(error, includeUserInfoDetails: true)) { _, new in new }
-            fields["errorCode"] = "operation_failed"
-            fields["durationMilliseconds"] = Self.elapsedMilliseconds(since: requestStartedAt)
-            PlayhouseDiagnostics.record("bridge.request.failed", fields: fields)
-            await PlayhouseDiagnostics.endBatch()
             return .failure(request, code: "operation_failed", message: error.localizedDescription)
         }
     }
-
-
 }

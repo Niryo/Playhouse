@@ -162,6 +162,30 @@ extension LinuxUIFixture {
             }
             try Data("acknowledge interrupt\n".utf8).write(to: release)
         }
+        try waitUntil(timeout: .seconds(10), "Send and Stop clicks correlate with daemon outcomes.") {
+            let events = (try? self.diagnosticEvents()) ?? []
+            let actions = [("send", "send-message-button"), ("stop", "pause-response-button")].compactMap { kind, control -> String? in
+                guard let input = events.first(where: {
+                    $0["event"] as? String == "ui.interaction.started" &&
+                    ($0["control"] as? String)?.hasSuffix(control) == true &&
+                    $0["kind"] as? String == kind && $0["taskID"] as? String == taskID &&
+                    $0["disabled"] as? String == "false" && $0["inputSource"] is String && $0["view"] is String
+                }), let actionID = input["actionID"] as? String,
+                    let bridgeStart = events.first(where: {
+                        $0["event"] as? String == "bridge.request.started" &&
+                        $0["command"] as? String == "conversation.\(kind)" &&
+                        $0["actionID"] as? String == actionID && $0["argument.taskID"] as? String == taskID
+                    }), let requestID = bridgeStart["requestID"] as? String else { return nil }
+                return events.contains {
+                    $0["requestID"] as? String == requestID && $0["actionID"] as? String == actionID &&
+                    ["bridge.request.succeeded", "bridge.request.failed"].contains($0["event"] as? String ?? "") &&
+                    $0["durationMilliseconds"] is String
+                } ? actionID : nil
+            }
+            return Set(actions).count == 2
+        }
+        let recorded = try String(contentsOf: dataDirectory.appendingPathComponent("Diagnostics.jsonl"), encoding: .utf8)
+        try assert(!recorded.contains("Hold until stopped."), "Diagnostics omit the submitted text")
         try click(waitFor("back-to-board-button"))
         try assertTaskVisible(title, inColumn: "Waiting Response")
         try openTask(named: title)

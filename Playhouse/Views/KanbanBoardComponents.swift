@@ -101,7 +101,9 @@ private struct DoneDrawerDropDelegate: PHDropDelegate {
         guard isOpen, let provider = info.itemProviders(for: [.plainText]).first else { return false }
         _ = provider.loadObject(ofClass: NSString.self) { value, _ in
             guard let value = value as? String, let id = UUID(uuidString: value) else { return }
-            DispatchQueue.main.async { onDrop(id) }
+            DispatchQueue.main.async {
+                PHControlDiagnostic(control: "board.done.drop", taskID: id).activate(source: "drag_drop") { onDrop(id) }
+            }
         }
         return true
     }
@@ -225,7 +227,12 @@ package struct KanbanColumnView: PHView {
                     draggedTaskID = nil
                     _ = provider.loadObject(ofClass: NSString.self) { value, _ in
                         guard let value = value as? String, let id = UUID(uuidString: value) else { return }
-                        DispatchQueue.main.async { onMoveTask(id, status) }
+                        DispatchQueue.main.async {
+                            PHControlDiagnostic(control: "board.column.drop", taskID: id,
+                                                state: ["destination": status.rawValue]).activate(source: "drag_drop") {
+                                onMoveTask(id, status)
+                            }
+                        }
                     }
                     return true
                 }
@@ -233,7 +240,10 @@ package struct KanbanColumnView: PHView {
             columnContent
         } else if #available(macOS 26.0, *) {
             PHMoveDropDestination { taskID in
-                onMoveTask(taskID, status)
+                PHControlDiagnostic(control: "board.column.drop", taskID: taskID,
+                                    state: ["destination": status.rawValue]).activate(source: "drag_drop") {
+                    onMoveTask(taskID, status)
+                }
             } content: {
                 columnContent
             }
@@ -292,8 +302,11 @@ package struct KanbanColumnView: PHView {
         )
         if TaskStatus.manualDoneSources.contains(task.status) {
             card.onDrag {
-                draggedTaskID = task.id
-                return NSItemProvider(object: task.id.uuidString as NSString)
+                PHControlDiagnostic(control: "board.card.drag", taskID: task.id,
+                                    state: ["status": task.status.rawValue]).activate(source: "drag_drop") {
+                    draggedTaskID = task.id
+                    return NSItemProvider(object: task.id.uuidString as NSString)
+                }
             }
         } else {
             card
@@ -338,8 +351,11 @@ private struct KanbanTaskDropDelegate: PHDropDelegate {
 
     func performDrop(info: PHDropInfo) -> Bool {
         guard let id = draggedTaskID else { return false }
-        onMoveTask(id, status)
-        draggedTaskID = nil
+        PHControlDiagnostic(control: "board.column.drop", taskID: id,
+                            state: ["destination": status.rawValue]).activate(source: "drag_drop") {
+            onMoveTask(id, status)
+            draggedTaskID = nil
+        }
         return true
     }
 }
@@ -389,6 +405,7 @@ private struct TaskCardView: PHView {
         ), pluginRow: PHAnyView(TaskItemPluginRow(
             task: task, hasBuiltInControls: model.hasPluginRow, actions: pluginActions, open: onOpenPlugin, add: onAddPlugin
         )))
+        .environment(\.diagnosticTaskID, task.id)
     }
 
     /// For Codex the CPU share is the task's working-directory share of the

@@ -291,6 +291,15 @@ package enum AtomCounters {
 
 /// Props every atom takes: accessibility, tooltip and frame.
 package struct AtomCommon: AtomPropsCodable, Equatable, Sendable {
+    // Assigned by the host for a script-rendered atom. Excluded from plugin props.
+    package var diagnosticID: String? = nil
+    package var diagnosticControl: String? { diagnosticID ?? testID ?? label }
+
+    package func childControl(_ child: AtomCommon, index: Int) -> AtomCommon {
+        var child = child
+        child.diagnosticID = diagnosticID.map { "\($0).option.\(index)" }
+        return child
+    }
     /// The accessibility identifier.
     package var testID: String?
     /// The accessibility label, value and hint.

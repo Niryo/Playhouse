@@ -88,7 +88,14 @@ final class LinuxDesktopServices: PlatformServices {
     }
 
     func confirmAlert(title: String, message: String, confirmTitle: String, destructive: Bool) -> Bool {
-        playhouse_alert(title, message, "Cancel", confirmTitle) == 1
+        let confirmed = playhouse_alert(title, message, "Cancel", confirmTitle) == 1
+
+        Task { @MainActor in
+            PlayhouseDiagnostics.interaction("native.confirmation", source: "system_dialog", fields: [
+                "confirmed": String(confirmed), "destructive": String(destructive)
+            ]) {}
+        }
+        return confirmed
     }
 
     @discardableResult

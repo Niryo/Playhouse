@@ -66,7 +66,9 @@ package struct AtomHighlightMenuItem: PHView {
     @PHAppStorage(AtomHighlight.defaultsKey) private var enabled = false
 
     package var body: some PHView {
-        PHToggle("Highlight Native Atoms", isOn: $enabled)
+        AtomToggle(props: ToggleProps(isOn: enabled, style: "menuItem"),
+                   common: AtomCommon(testID: "highlight-native-atoms", label: "Highlight Native Atoms"),
+                   onToggle: { enabled.toggle() })
             // no-pointer: a Debug menu-bar item, not a control in the window.
     }
 

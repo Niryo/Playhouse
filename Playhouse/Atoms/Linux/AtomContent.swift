@@ -86,7 +86,7 @@ package struct AtomLink<Content: PHView>: PHView {
     package var body: some PHView {
         if let url = URL(string: props.url) {
             // As on macOS, `emphasis` gives the link the hover capsule an action button has.
-            AtomButton(props: ButtonProps(style: "link", emphasis: props.emphasis), common: common, action: { Platform.services.open(url) }, content: content)
+            AtomButton(props: ButtonProps(style: "link", emphasis: props.emphasis), common: common, diagnosticKind: "link", action: { Platform.services.open(url) }, content: content)
                 .atomHighlight(.link)
         } else {
             content().atomCommon(common, atom: .link)
@@ -123,17 +123,17 @@ package struct AtomPillPicker: PHView {
     private var unhighlighted: some PHView {
         PHHStack(spacing: 0) {
             if isExpanded {
-                PHForEach(props.options, id: \.value) { option in
-                    optionButton(option)
+                PHForEach(Array(props.options.enumerated()), id: \.element.value) { index, option in
+                    optionButton(option, index: index)
                 }
             } else {
                 AtomButton(
                     props: ButtonProps(style: "plain"),
-                    common: AtomCommon(
+                    common: common.childControl(AtomCommon(
                         testID: common.testID, label: common.label ?? shownOption?.label ?? shown, value: shown,
                         help: (common.help ?? "{help}").replacingOccurrences(of: "{help}", with: shownOption?.help ?? ""),
                         minHeight: 30
-                    ),
+                    ), index: -1),
                     action: { isExpanded = true }
                 ) {
                     AtomStack(props: StackProps(axis: "h", spacing: 3, fill: "primary", fillOpacity: 0.14, capsule: true),
@@ -157,12 +157,12 @@ package struct AtomPillPicker: PHView {
         }
     }
 
-    private func optionButton(_ option: PillPickerProps.Option) -> some PHView {
+    private func optionButton(_ option: PillPickerProps.Option, index: Int) -> some PHView {
         let isSelected = option.value == shown
         return AtomButton(
             props: ButtonProps(style: "plain", selected: isSelected),
             // As on macOS, the 17-point capsule sits in a 30-point tall hit target.
-            common: AtomCommon(testID: option.testID, label: option.label, value: isSelected ? "selected" : "", help: option.help ?? option.label, minHeight: 30),
+            common: common.childControl(AtomCommon(testID: option.testID, label: option.label, value: isSelected ? "selected" : "", help: option.help ?? option.label, minHeight: 30), index: index),
             action: {
                 if !isSelected {
                     chosen = option.value
@@ -197,11 +197,11 @@ package struct AtomDisclosure<Content: PHView>: PHView {
         PHVStack(alignment: .leading, spacing: Int((props.spacing ?? 6).rounded())) {
             AtomButton(
                 props: ButtonProps(style: "plain"),
-                common: AtomCommon(
+                common: common.childControl(AtomCommon(
                     testID: props.toggleTestID, label: props.title, value: props.collapsed ? "Collapsed" : "Expanded",
                     help: props.collapsed ? "Expand \(props.title)" : "Collapse \(props.title)", fillWidth: true
-                ),
-                action: onToggle
+                ), index: 0),
+                diagnosticKind: "disclosure", action: onToggle
             ) {
                 AtomStack(props: StackProps(axis: "h", spacing: 4), common: AtomCommon(fillWidth: true)) {
                     AtomIcon(props: IconProps(name: (props.collapsed ? PHIcon.chevronUp : PHIcon.chevronDown).sfSymbolName, size: 8, color: "secondary"))

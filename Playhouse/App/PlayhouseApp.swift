@@ -92,7 +92,7 @@ struct PlayhouseApp: App {
                 CheckForUpdatesMenuItem(updates: updateController)
             }
             CommandGroup(after: .textEditing) {
-                Button("Search Tasks") {
+                PHButton("Search Tasks", diagnostic: .init(control: "search-tasks")) {
                     NotificationCenter.default.post(name: .playhouseShowBoardSearch, object: nil)
                 }
                 .help("Search tasks")
@@ -141,6 +141,7 @@ private final class PlayhouseApplicationDelegate: NSObject, NSApplicationDelegat
     static var terminationHandler: (() async -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        PHInputOrigin.install()
         // Monaco loads once per session, so the first diff opens into a warm editor.
         MonacoDiffWebViewHost.shared.prewarm()
         // The first open of a conversation otherwise builds its view's type metadata on the main thread.
@@ -355,7 +356,7 @@ struct CheckForUpdatesMenuItem: View {
     var updates: UpdateController
 
     var body: some View {
-        Button("Check for Updates…") { Task { await updates.checkNow() } }
+        PHButton("Check for Updates…", diagnostic: .init(control: "check-for-updates")) { Task { await updates.checkNow() } }
             .help("Check GitHub for a newer Playhouse release")
             .disabled(!updates.isRelease || updates.isWorking)
     }

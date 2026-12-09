@@ -13,21 +13,39 @@ public enum PHButtonRole: Sendable { case cancel, destructive }
 
 public enum PHVisibility: Sendable { case automatic, visible, hidden }
 
-extension SwiftCrossUI.Button where Label == TupleView1<SwiftCrossUI.Text> {
-    /// A text button; a destructive role is drawn with GTK's destructive style.
-    public init(_ title: String, role: PHButtonRole?, action: @escaping @MainActor @Sendable () -> Void) {
-        self.init(title, action: action)
+@MainActor
+package func PHButton(
+    _ title: String, role: PHButtonRole? = nil, diagnostic: PHControlDiagnostic = .init(),
+    file: StaticString = #fileID, line: UInt = #line, action: @escaping () -> Void
+) -> SwiftCrossUI.Button<TupleView1<SwiftCrossUI.Text>> {
+    SwiftCrossUI.Button(title) {
+        var details = diagnostic
+        details.control = details.control ?? title
+        details.state["disabled"] = details.state["disabled"] ?? "false"
+        if let role { details.state["role"] = String(describing: role) }
+        details.activate(file: file, line: line, perform: action)
     }
 }
 
-extension SwiftCrossUI.Button where Label: SwiftCrossUI.View {
-    @MainActor
-    public init(role: PHButtonRole?, action: @escaping @MainActor @Sendable () -> Void, @SwiftCrossUI.ViewBuilder label: @escaping @MainActor @Sendable () -> Label) {
-        self.init(action: action, label: label)
-    }
+@MainActor
+package func PHButton<Label: PHView>(
+    role: PHButtonRole? = nil, diagnostic: PHControlDiagnostic = .init(),
+    file: StaticString = #fileID, line: UInt = #line, action: @escaping () -> Void,
+    @PHViewBuilder label: @escaping @MainActor @Sendable () -> Label
+) -> SwiftCrossUI.Button<Label> {
+    SwiftCrossUI.Button(action: {
+        diagnostic.activate(file: file, line: line, perform: action)
+    }, label: label)
 }
 
 extension SwiftCrossUI.View {
+    package func phLoggedTap(_ control: String, file: StaticString = #fileID, line: UInt = #line,
+                             perform: @escaping () -> Void) -> some PHView {
+        onTapGesture {
+            PHControlDiagnostic(control: control).activate(file: file, line: line, perform: perform)
+        }
+    }
+
     /// SwiftUI's alert: a modal dialog with the title, the message and the action buttons, which
     /// closes after any of its buttons is pressed.
     public func alert<Actions: SwiftCrossUI.View, Message: SwiftCrossUI.View>(

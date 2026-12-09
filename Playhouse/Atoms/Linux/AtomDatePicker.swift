@@ -5,6 +5,7 @@ import PlayhouseUI
 
 /// A compact GTK field that uses the DatePicker atom's controlled interval.
 package struct AtomDatePicker: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: DatePickerProps
     package var common: AtomCommon
     package let onValidityChange: (Bool) -> Void
@@ -37,7 +38,10 @@ package struct AtomDatePicker: PHView {
                 let date = acceptedDate(value, replacing: current)
                 onValidityChange(date != nil)
                 if let date, date.timeIntervalSince1970 != props.date {
-                    onChange(date.timeIntervalSince1970)
+                    PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID,
+                                        state: ["kind": "date_picker"]).activate(source: "date_edit") {
+                        onChange(date.timeIntervalSince1970)
+                    }
                 }
             },
             onSubmit: {

@@ -1304,6 +1304,73 @@ static inline gboolean playhouse_popover_closed_by_layout(void *popover) {
     return closed;
 }
 
+/* Keep only the origin of a button activation. No key codes or text are retained. */
+typedef struct {
+    int source;
+    gint64 marked_at;
+} PlayhouseButtonOrigin;
+
+static inline PlayhouseButtonOrigin *playhouse_button_origin(void *button) {
+    return g_object_get_data(G_OBJECT(button), "playhouse-button-origin");
+}
+
+static inline void playhouse_mark_button_origin(void *button, int source) {
+    PlayhouseButtonOrigin *origin = playhouse_button_origin(button);
+    if (!origin) return;
+    origin->source = source;
+    origin->marked_at = g_get_monotonic_time();
+}
+
+static gboolean playhouse_button_input(GtkEventControllerLegacy *controller, GdkEvent *event, gpointer data) {
+    switch (gdk_event_get_event_type(event)) {
+    case GDK_BUTTON_RELEASE:
+    case GDK_TOUCH_END:
+        playhouse_mark_button_origin(data, 1);
+        break;
+    case GDK_KEY_PRESS:
+        switch (gdk_key_event_get_keyval(event)) {
+        case GDK_KEY_Return:
+        case GDK_KEY_KP_Enter:
+            playhouse_mark_button_origin(data, 3);
+            break;
+        case GDK_KEY_space:
+            playhouse_mark_button_origin(data, 2);
+            break;
+        default:
+            break;
+        }
+        break;
+    default:
+        break;
+    }
+    return FALSE;
+}
+
+static inline void playhouse_track_button_origin(void *button) {
+    if (playhouse_button_origin(button)) return;
+    PlayhouseButtonOrigin *origin = g_new0(PlayhouseButtonOrigin, 1);
+    g_object_set_data_full(G_OBJECT(button), "playhouse-button-origin", origin, g_free);
+    GtkEventController *controller = gtk_event_controller_legacy_new();
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    g_signal_connect(controller, "event", G_CALLBACK(playhouse_button_input), button);
+    gtk_widget_add_controller(GTK_WIDGET(button), controller);
+}
+
+static inline int playhouse_consume_button_origin(void *button) {
+    PlayhouseButtonOrigin *origin = playhouse_button_origin(button);
+    if (!origin) return 0;
+    int source = g_get_monotonic_time() - origin->marked_at <= 500 * G_TIME_SPAN_MILLISECOND ? origin->source : 0;
+    origin->source = 0;
+    return source;
+}
+
+static gboolean playhouse_shortcut_button_activate(GtkWidget *widget, GVariant *args, gpointer data) {
+    GtkWidget *button = data;
+    if (!gtk_widget_get_mapped(button) || !gtk_widget_is_sensitive(button)) return FALSE;
+    playhouse_mark_button_origin(button, 4);
+    return gtk_widget_activate(button);
+}
+
 /// Gives `button` a window-wide keyboard shortcut (as SwiftUI's `keyboardShortcut`): `keyval`
 /// with `modifiers` activates it while its window has focus. A unicode `character` (non-zero)
 /// names the key instead of `keyval`; both zero removes the shortcut. Re-applying the same
@@ -1323,7 +1390,7 @@ static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval,
     g_object_set_data(object, "playhouse-shortcut-modifiers", GUINT_TO_POINTER((guint)modifiers));
     if (keyval == 0) return;
     GtkShortcut *shortcut = gtk_shortcut_new(gtk_keyval_trigger_new(keyval, modifiers),
-                                             g_object_ref(gtk_activate_action_get()));
+                                             gtk_callback_action_new(playhouse_shortcut_button_activate, button, NULL));
     GtkEventController *controller = gtk_shortcut_controller_new();
     gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
     // `beforeFocus` takes the key before the focused widget, as a macOS key equivalent, for a
@@ -1343,6 +1410,7 @@ static gboolean playhouse_default_button_return(GtkWidget *widget, GVariant *arg
     GtkWidget *focus = gtk_root_get_focus(gtk_widget_get_root(button));
     // A text control keeps its own Return (its submit action).
     if (focus && (GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus))) return FALSE;
+    playhouse_mark_button_origin(button, 3);
     return gtk_widget_activate(button);
 }
 
@@ -1400,6 +1468,7 @@ static gboolean playhouse_cancel_button_escape(GtkWidget *widget, GVariant *args
         int depth = playhouse_widget_depth(other);
         if (depth > chosenDepth) { chosen = other; chosenDepth = depth; }
     }
+    playhouse_mark_button_origin(chosen, 5);
     return gtk_widget_activate(chosen);
 }
 

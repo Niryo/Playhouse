@@ -3,6 +3,7 @@ import PlayhouseCore
 import PlayhouseUI
 
 package struct AtomPillPicker: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: PillPickerProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
@@ -27,7 +28,8 @@ package struct AtomPillPicker: PHView {
                         .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .opacity))
                 }
             } else {
-                PHButton {
+                PHButton(diagnostic: .init(control: common.diagnosticControl, taskID: diagnosticTaskID,
+                                           state: ["kind": "pill_picker", "expanded": "false"])) {
                     phWithAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { isExpanded = true }
                 } label: {
                     PHHStack(spacing: 3) {
@@ -69,7 +71,8 @@ package struct AtomPillPicker: PHView {
 
     private func optionButton(_ option: PillPickerProps.Option) -> some PHView {
         let isSelected = option.value == shown
-        return PHButton {
+        return PHButton(diagnostic: .init(control: common.diagnosticID ?? option.testID ?? option.label, taskID: diagnosticTaskID,
+                                          state: ["kind": "pill_picker_option", "selected": String(isSelected)])) {
             if !isSelected {
                 chosen = option.value
                 onChange(option.value)
@@ -112,6 +115,7 @@ package struct AtomPillPicker: PHView {
 /// `onHover` is told as the pointer enters and leaves the whole card, padding
 /// and children included, without taking any click from its open button.
 package struct AtomCard<Content: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props = CardProps()
     package var common = AtomCommon()
     package let onPress: () -> Void
@@ -124,7 +128,8 @@ package struct AtomCard<Content: PHView>: PHView {
             .padding(CGFloat(common.padding ?? CardProps.defaultPadding))
             .frame(maxWidth: common.fillWidth == true ? .infinity : nil, alignment: .leading)
             .background {
-                PHButton(action: { DispatchQueue.main.async(execute: onPress) }) {
+                PHButton(diagnostic: .init(control: common.diagnosticControl, taskID: diagnosticTaskID,
+                                           state: ["kind": "card"]), action: { Task { @MainActor in onPress() } }) {
                     PHRoundedRectangle.phContinuous(cornerRadius: 12)
                         .fill(WorkspaceTheme.windowBackground)
                         .phShadow(color: .black.opacity(0.035), radius: 5, x: 0, y: 2)
@@ -169,7 +174,9 @@ package struct AtomCard<Content: PHView>: PHView {
             .modifier(Applied(when: pointerChanged != nil) { $0.phOnHover { pointerChanged?($0) } })
             .phContextMenu {
                 PHForEach(props.menu ?? [], id: \.id) { item in
-                    PHButton(item.title, icon: item.icon.map(PHIcon.init(named:)) ?? .circle, role: item.destructive == true ? .destructive : nil) {
+                    PHButton(item.title, icon: item.icon.map(PHIcon.init(named:)) ?? .circle, role: item.destructive == true ? .destructive : nil,
+                             diagnostic: .init(control: common.diagnosticID ?? item.testID ?? item.title, taskID: diagnosticTaskID,
+                                               state: ["kind": "context_menu_item"])) {
                         onMenu(item.id)
                     }
                     .help(item.title.replacingOccurrences(of: "…", with: ""))

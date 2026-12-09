@@ -373,6 +373,10 @@ package struct ReleaseInstaller {
 
     package let options: Options
 
+    package init(options: Options) {
+        self.options = options
+    }
+
     private var logURL: URL { options.stateDirectory.appendingPathComponent("Updater.log") }
 
     package func log(_ message: String) {

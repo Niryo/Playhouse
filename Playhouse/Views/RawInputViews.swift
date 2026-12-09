@@ -275,7 +275,7 @@ package struct RawInputSheet: PHView {
                                 isSelected: row.position.map { $0 == selectedPosition } ?? (row.id == selected)
                             )
                             .id(row.listKey)
-                            .onTapGesture {
+                            .phLoggedTap("select-raw-input-row") {
                                 selected = row.id
                                 selectedPosition = row.position
                             }

@@ -5,6 +5,54 @@ import OSLog
 
 @MainActor
 package enum PlayhouseDiagnostics {
+    @TaskLocal package static var actionID: String?
+    @TaskLocal package static var bridgeRequestID: String?
+
+    package static func interaction<T>(
+        _ control: String,
+        source: String,
+        fields: [String: String] = [:],
+        perform: () -> T
+    ) -> T {
+        $actionID.withValue(actionID ?? UUID().uuidString) {
+            let started = DispatchTime.now().uptimeNanoseconds
+            var details = fields
+            details["control"] = control
+            details["inputSource"] = source
+            record("ui.interaction.started", fields: details)
+            let result = perform()
+            details["durationMilliseconds"] = elapsedMilliseconds(since: started)
+            record("ui.interaction.dispatched", fields: details)
+            return result
+        }
+    }
+
+    package static func elapsedMilliseconds(since start: UInt64) -> String {
+        String((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+    }
+
+    /// Measures a local mutation that never enters the bridge (for example, a GUI preference write).
+    package static func operation<T>(
+        _ name: String, fields: [String: String] = [:], perform: () throws -> T
+    ) rethrows -> T {
+        let started = DispatchTime.now().uptimeNanoseconds
+        var details = fields
+        record("\(name).started", fields: details)
+        do {
+            let result = try perform()
+            details["durationMilliseconds"] = elapsedMilliseconds(since: started)
+            record("\(name).succeeded", fields: details)
+            return result
+        } catch {
+            let underlying = error as NSError
+            details["durationMilliseconds"] = elapsedMilliseconds(since: started)
+            details["errorDomain"] = underlying.domain
+            details["errorCode"] = (error as? BridgeCommandError)?.code ?? String(underlying.code)
+            record("\(name).failed", fields: details)
+            throw error
+        }
+    }
+
     private static var directoryOverride: URL?
     private static var ingressPendingBytes = 0
     private static var ingressDroppedEvents = 0
@@ -84,22 +132,17 @@ package enum PlayhouseDiagnostics {
         }
     }
 
+    private static let defaultDirectory = try? PlayhouseAppIdentity.defaultDataDirectory()
+    private static let timestampFormatter = ISO8601DateFormatter()
+
     package static var logURL: URL {
         let directory: URL
         if let directoryOverride = currentDirectoryOverride {
             directory = directoryOverride
         } else if let dataDirectory = PlayhouseProcessEnvironment.current["PLAYHOUSE_DATA_DIRECTORY"] {
             directory = URL(fileURLWithPath: dataDirectory, isDirectory: true)
-        } else if PlayhouseAppIdentity.worktreeKey != nil,
-                  let worktreeDirectory = try? PlayhouseAppIdentity.defaultDataDirectory() {
-            directory = worktreeDirectory
-        } else if let logsDirectory = try? FileManager.default.url(
-            for: .libraryDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        ) {
-            directory = logsDirectory.appendingPathComponent("Logs/Playhouse", isDirectory: true)
+        } else if let defaultDirectory {
+            directory = defaultDirectory
         } else {
             directory = FileManager.default.temporaryDirectory.appendingPathComponent("Playhouse", isDirectory: true)
         }
@@ -249,7 +292,9 @@ package enum PlayhouseDiagnostics {
 
     package static func record(_ event: String, fields: [String: String] = [:]) {
         var entry = fields
-        entry["timestamp"] = ISO8601DateFormatter().string(from: Date())
+        if let actionID { entry["actionID"] = actionID }
+        if let bridgeRequestID { entry["bridgeRequestID"] = bridgeRequestID }
+        entry["timestamp"] = timestampFormatter.string(from: Date())
         entry["event"] = event
         entry["process"] = ProcessInfo.processInfo.processName
         entry["processID"] = String(ProcessInfo.processInfo.processIdentifier)
@@ -258,7 +303,9 @@ package enum PlayhouseDiagnostics {
 
     package static func record(_ event: String, fields: [String: String] = [:], structuredFields: [String: Any]) {
         var entry = fields
-        entry["timestamp"] = ISO8601DateFormatter().string(from: Date())
+        if let actionID { entry["actionID"] = actionID }
+        if let bridgeRequestID { entry["bridgeRequestID"] = bridgeRequestID }
+        entry["timestamp"] = timestampFormatter.string(from: Date())
         entry["event"] = event
         entry["process"] = ProcessInfo.processInfo.processName
         entry["processID"] = String(ProcessInfo.processInfo.processIdentifier)
@@ -271,7 +318,7 @@ package enum PlayhouseDiagnostics {
         var estimatedBytes = estimateRetainedBytes(entry) + estimateRetainedBytes(structuredFields)
         if estimatedBytes > pendingWriterLimit {
             entry = [
-                "timestamp": entry["timestamp"] ?? ISO8601DateFormatter().string(from: Date()),
+                "timestamp": entry["timestamp"] ?? timestampFormatter.string(from: Date()),
                 "event": entry["event"] ?? "diagnostics.event",
                 "process": ProcessInfo.processInfo.processName,
                 "processID": String(ProcessInfo.processInfo.processIdentifier),

@@ -482,6 +482,7 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         AtomButton(
             props: ButtonProps(disabled: primary.disabled, shortcut: primary.kind == "stop" ? shortcut(AppShortcut.stopResponse) : nil),
             common: AtomCommon(testID: prefix + primary.testID, label: primary.label, value: primary.value.isEmpty ? nil : primary.value, help: primary.help),
+            diagnosticKind: primary.kind,
             action: { actions.primary(primary.kind) }
         ) {
             switch primary.kind {

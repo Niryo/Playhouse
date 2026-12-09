@@ -166,6 +166,9 @@ extension PlayhouseBridgeRuntime {
         #else
         runtimeScope = nil
         #endif
+        if let runtimeScope { PlayhouseDiagnostics.useDataDirectory(runtimeScope) }
+        // The subscription's start must be visible while it is still connected.
+        await PlayhouseDiagnostics.endBatch()
         do {
             let result: BridgeValue
             if request.command == "conversation.runtime" {
@@ -178,10 +181,8 @@ extension PlayhouseBridgeRuntime {
                 }
                 result = .object(["subscribed": .boolean(false)])
             }
-            await PlayhouseDiagnostics.endBatch()
             return .success(request, result: result)
         } catch {
-            await PlayhouseDiagnostics.endBatch()
             return .failure(request, code: "operation_failed", message: error.localizedDescription)
         }
     }
@@ -193,6 +194,9 @@ extension PlayhouseBridgeRuntime {
         #else
         runtimeScope = nil
         #endif
+        if let runtimeScope { PlayhouseDiagnostics.useDataDirectory(runtimeScope) }
+        // The subscription's start must be visible while it is still connected.
+        await PlayhouseDiagnostics.endBatch()
         do {
             let result: BridgeValue
             if request.command == "conversation.cpuUsage" {
@@ -204,10 +208,8 @@ extension PlayhouseBridgeRuntime {
                 }
                 result = .object(["subscribed": .boolean(false)])
             }
-            await PlayhouseDiagnostics.endBatch()
             return .success(request, result: result)
         } catch {
-            await PlayhouseDiagnostics.endBatch()
             return .failure(request, code: "operation_failed", message: error.localizedDescription)
         }
     }

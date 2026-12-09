@@ -27,18 +27,31 @@ public struct PHEnvironment<Value>: DynamicProperty {
     public func update(with environment: EnvironmentValues, previousValue: PHEnvironment<Value>?) {
         switch mode {
         case .keyPath(let keyPath):
-            box.value = environment[keyPath: keyPath]
+            box.value = .some(environment[keyPath: keyPath])
         case .object(let identifier):
             box.value = environment.phObjects[identifier] as? Value
         }
     }
 
     public var wrappedValue: Value {
-        guard let value = box.value else {
-            preconditionFailure("\(Value.self) was read from the environment before a parent view supplied it.")
+        if let value = box.value { return value }
+        // A layout probe can evaluate an optional context before installing an
+        // environment. Keep required values and observable objects strict.
+        if case .keyPath = mode,
+           let optional = Value.self as? any PHOptionalEnvironmentValue.Type,
+           let fallback = optional.empty as? Value {
+            return fallback
         }
-        return value
+        preconditionFailure("\(Value.self) was read from the environment before a parent view supplied it.")
     }
+}
+
+private protocol PHOptionalEnvironmentValue {
+    static var empty: Self { get }
+}
+
+extension Optional: PHOptionalEnvironmentValue {
+    fileprivate static var empty: Self { nil }
 }
 
 private final class PHEnvironmentBox<Value> {
