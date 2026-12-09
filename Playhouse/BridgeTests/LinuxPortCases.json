@@ -500,6 +500,8 @@
     "test_plugin_skills_page_renders_from_atoms_like_native",
     "test_codex_stop_during_turn_launch_stops_before_agent_starts",
     "test_claude_stop_during_turn_launch_interrupts_once_started",
+    "test_codex_steer_during_turn_launch_reaches_started_turn",
+    "test_codex_stop_reaches_message_waiting_behind_stopping_turn",
     "test_claude_steer_during_turn_launch_reaches_started_turn",
     "test_plugin_sidebar_bottom_sections_and_agents_context",
     "test_slash_commands_menu_lists_commands_and_items",
@@ -679,8 +681,6 @@
     "test_update_restart_now_keeps_codex_turn_running"
   ],
   "pending": [
-    "test_codex_steer_during_turn_launch_reaches_started_turn",
-    "test_codex_stop_reaches_message_waiting_behind_stopping_turn",
     "test_standalone_chat_page_anchors_jump_and_recall"
   ]
 }

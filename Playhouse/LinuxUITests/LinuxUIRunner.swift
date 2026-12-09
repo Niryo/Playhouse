@@ -18,6 +18,7 @@ struct AccessibleElement: Decodable, Equatable {
     let enabled: Bool
     let selected: Bool
     let checked: Bool?
+    var accessibilityPath: String? = nil
 
     /// The text a reader sees: the label's text when it has one, otherwise its accessible name.
     var label: String { text ?? name }
@@ -381,11 +382,19 @@ final class LinuxUIFixture {
 
     /// The visible element with accessibility identifier `id` (a trailing `*` matches a prefix),
     /// optionally only one whose text contains `containing`.
-    func query(_ id: String, containing: String? = nil) throws -> AccessibleElement? {
+    func query(_ id: String, containing: String? = nil, subtree: String? = nil) throws -> AccessibleElement? {
         let data = try command("/usr/bin/python3", [
             "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id,
-        ] + (containing.map { ["--contains", $0] } ?? []))
+        ] + (containing.map { ["--contains", $0] } ?? []) + (subtree.map { ["--subtree", $0] } ?? []))
         return try JSONDecoder().decode(AccessibleElement?.self, from: data)
+    }
+
+    /// Reads the state of a control whose position this case has already resolved.
+    func isEnabled(_ id: String, atPath path: String) throws -> Bool {
+        let data = try command("/usr/bin/python3", [
+            "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id, "--enabled-at-path", path,
+        ])
+        return try JSONDecoder().decode(Bool.self, from: data)
     }
 
     /// Every visible element whose identifier matches `id` (a trailing `*` matches a prefix).

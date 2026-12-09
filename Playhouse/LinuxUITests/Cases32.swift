@@ -1157,29 +1157,53 @@ extension LinuxUIFixture {
         try type("Hold until stopped.")
         try click(waitFor("send-message-button"))
         try waitUntil(timeout: .seconds(15), "The first turn should be running.") { self.launchMarkerExists(executable, "interrupt-ready") }
-        try click(waitFor("pause-response-button", timeout: .seconds(5)))
+        // The primary action reuses its button when it changes between Stop
+        // and Continue. Resolve both paths ahead of the provider's deadline.
+        let firstStop = try waitFor("pause-response-button", timeout: .seconds(5))
+        let actionPath = try unwrap(firstStop.accessibilityPath)
+        let transcriptPath = try unwrap(waitFor("conversation-scroll-view").accessibilityPath)
+        func waitForPrimaryAction(_ id: String, timeout: Duration) throws {
+            try waitUntil(timeout: timeout, "The composer should show an enabled \(id).") {
+                try self.isEnabled(id, atPath: actionPath)
+            }
+        }
+        try click(firstStop)
         try waitUntil(timeout: .seconds(10), "Codex should hold its answer to the first Stop.") { self.launchMarkerExists(executable, "interrupt-received") }
-        let resume = try waitFor("continue-response-button", timeout: .seconds(2))
-        try assert(resume.enabled, "Continue should work while Codex is still stopping the turn.")
-        try click(resume)
+        try waitForPrimaryAction("continue-response-button", timeout: .seconds(2))
+        try click(firstStop)
+        try waitUntil(timeout: .seconds(5), "The Continue's message should show while it waits.") {
+            try self.query("user-message-*", containing: continueText, subtree: transcriptPath) != nil
+        }
         try waitUntil(timeout: .seconds(10), "The Continue should be accepted while the first turn is still being stopped.") { events("conversation.send.accepted") == 2 }
-        try waitUntil(timeout: .seconds(5), "The Continue's message should show while it waits.") { try self.transcriptMessage(continueText) != nil }
-        let stop = try waitFor("pause-response-button", timeout: .seconds(5))
-        try assert(stop.enabled, "A message that waits for its turn can be stopped.")
+        try waitForPrimaryAction("pause-response-button", timeout: .seconds(5))
         try attach("Codex waiting message: Stop is available while the earlier turn is still stopping")
-        try attach("Codex waiting message: the Stop button", elementID: "pause-response-button")
-        try click(stop)
-        _ = try waitFor("continue-response-button", timeout: .seconds(2))
-        try waitForAbsence("pause-response-button", timeout: .seconds(2))
-        try assert(!launchMarkerExists(executable, "interrupt-release"), "Codex still holds the first Stop.")
+        try click(firstStop)
+        try waitForPrimaryAction("continue-response-button", timeout: .seconds(2))
+        try waitUntil(timeout: .seconds(5), "The second Stop should answer while Codex still holds the first.") {
+            try self.diagnosticEvents().filter {
+                $0["event"] as? String == "bridge.request.succeeded" && $0["command"] as? String == "conversation.stop"
+                    && ($0["argument.taskID"] as? String)?.lowercased() == taskID.lowercased()
+            }.count == 1
+        }
         try attach("Codex waiting message: stopped at once")
-        try attach("Codex waiting message: the Continue button", elementID: "continue-response-button")
         try writeLaunchMarker(executable, "interrupt-release")
         try waitUntil(timeout: .seconds(15), "The stopped turn should settle.") { self.activeThreadIDs() == [] }
+        try assert(!launchMarkerExists(executable, "interrupt-release"), "The first interrupt settled through the fixture's acknowledgement.")
+        try waitUntil(timeout: .seconds(5), "The waiting Continue should end with turn_stopped.") {
+            try self.diagnosticEvents().contains {
+                $0["event"] as? String == "bridge.request.failed" && $0["command"] as? String == "conversation.send"
+                    && $0["errorCode"] as? String == "turn_stopped"
+                    && ($0["argument.taskID"] as? String)?.lowercased() == taskID.lowercased()
+            }
+        }
+        try assert(try diagnosticEvents().filter {
+            $0["event"] as? String == "codex.rpc.request.started" && $0["method"] as? String == "turn/interrupt"
+        }.count == 1, "Codex should receive only the first Stop's interrupt.")
         try waitUntil(timeout: .seconds(10), "The stopped Continue's message should leave the transcript.") { try self.transcriptMessage(continueText) == nil }
         _ = try waitFor("continue-response-button", timeout: .seconds(5))
         try waitUntil(timeout: .seconds(5), "Continue stays available for the turn that was stopped first.") { try self.query("continue-response-button")?.enabled == true }
         try assert(try query("pause-response-button") == nil, "No Stop.")
+        try attach("Codex waiting message: the Continue button", elementID: "continue-response-button")
         try assert(try query("codex-chat-error") == nil, "A user's stop is not an error.")
         try assert(composerText().isEmpty, "A stopped Continue is not a draft: \(composerText())")
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "The task waits.")
