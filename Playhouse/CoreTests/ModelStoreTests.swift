@@ -135,6 +135,103 @@ final class ModelStoreTests: XCTestCase {
         XCTAssertTrue(stored.hasUnsentDraft)
     }
 
+    func testHistoryPreservesAcceptedSendsAndRecoversAbandonedSubmissions() async throws {
+        try await checkHistoryDuringSubmission()
+    }
+
+    @MainActor
+    private func checkHistoryDuringSubmission() async throws {
+        let manager = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let reader = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let clients = ConversationClients(codex: CodexAppServerClient(), claude: ClaudeCodeClient(), opencode: OpenCodeClient())
+        let prompt = "Submitted during launch"
+        for hasThread in [false, true] {
+            let created = try await manager.create(title: "Submission fixture", repositories: [], contextFolders: [], provider: .codex)
+            let id = created.id
+            if hasThread {
+                try manager.taskModel(id).codexThreadID = UUID().uuidString
+                try await manager.saveTaskContext(taskID: id)
+            }
+            _ = try await manager.savePrompt(id, prompt: prompt, status: .inProgress, submitted: true)
+            ConversationTurnLaunch.sendWaiting(id)
+            do {
+                defer { ConversationTurnLaunch.sendStoppedWaiting(id, ownsTurn: false) }
+                let waiting = try await reader.reconcileLifecycleStatusOnOpen(id, clients: clients)
+                XCTAssertEqual(waiting.status, TaskStatus.inProgress.rawValue)
+                XCTAssertEqual(waiting.pendingSubmittedPrompt, prompt)
+                XCTAssertNil(waiting.statusMessage)
+            }
+            ConversationTurnLaunch.begin(id)
+            do {
+                defer { ConversationTurnLaunch.end(id) }
+                let launching = try await reader.reconcileLifecycleStatusOnOpen(id, clients: clients)
+                XCTAssertEqual(launching.status, TaskStatus.inProgress.rawValue)
+                XCTAssertEqual(launching.pendingSubmittedPrompt, prompt)
+                XCTAssertNil(launching.statusMessage)
+            }
+            let abandoned = try await reader.reconcileLifecycleStatusOnOpen(id, clients: clients)
+            XCTAssertEqual(abandoned.status, TaskStatus.waitingResponse.rawValue)
+            XCTAssertNotNil(abandoned.statusMessage)
+            XCTAssertNil(abandoned.pendingSubmittedPrompt)
+            XCTAssertEqual(abandoned.hasUnsentDraft, !hasThread)
+            XCTAssertEqual(abandoned.savedPrompt, prompt)
+        }
+    }
+
+    func testDelayedEmptyDraftCannotEraseARestoredSubmission() async throws {
+        try await checkDelayedEmptyDraft()
+    }
+
+    @MainActor
+    private func checkDelayedEmptyDraft() async throws {
+        let window = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let daemon = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let task = try await window.create(title: "Draft fixture", repositories: [], contextFolders: [], provider: .codex)
+        let prompt = "Bring this back"
+        let original = try await window.saveDraft(task.id, prompt: prompt, imageDataURLs: [], editedAt: Date(timeIntervalSince1970: 100))
+        let oldEdit = try XCTUnwrap(original.draftEditedAt)
+        let submitted = try await daemon.savePrompt(
+            task.id, prompt: prompt + " with response comment instructions", status: .inProgress,
+            submitted: true, replacingDraft: true, ifCurrentDraftEditedAt: oldEdit
+        )
+        XCTAssertFalse(submitted.hasUnsentDraft)
+        try await daemon.returnUnsentSubmittedPromptToDraft(task.id, composerText: prompt)
+
+        let restored = try await window.saveDraft(task.id, prompt: "", imageDataURLs: [], ifCurrentDraftEditedAt: oldEdit)
+        XCTAssertEqual(restored.savedPrompt, prompt)
+        XCTAssertTrue(restored.hasUnsentDraft)
+        XCTAssertNil(restored.pendingSubmittedPrompt)
+
+        let restoredEdit = try XCTUnwrap(restored.draftEditedAt)
+        let cleared = try await window.saveDraft(task.id, prompt: "", imageDataURLs: [], ifCurrentDraftEditedAt: restoredEdit)
+        XCTAssertFalse(cleared.hasUnsentDraft, "An intentional clear of the current draft must still work.")
+    }
+
+    func testOlderSendPreservesNewerDraftAndDoesNotRestoreTransportInstructions() async throws {
+        try await checkOlderSendPreservesNewerDraft()
+    }
+
+    @MainActor
+    private func checkOlderSendPreservesNewerDraft() async throws {
+        let manager = BoardTaskManager(modelContext: PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL)))
+        let task = try await manager.create(title: "Comment-only launch", repositories: [], contextFolders: [], provider: .codex)
+        let newer = try await manager.saveDraft(task.id, prompt: "New draft", imageDataURLs: [])
+        let payload = "Generated response comment instructions"
+        let submitted = try await manager.savePrompt(
+            task.id, prompt: payload, status: .inProgress, submitted: true, replacingDraft: true
+        )
+        XCTAssertEqual(submitted.savedPrompt, newer.savedPrompt)
+        XCTAssertEqual(submitted.pendingSubmittedPrompt, payload)
+        try await manager.returnUnsentSubmittedPromptToDraft(task.id, composerText: "")
+        XCTAssertEqual(try manager.taskModel(task.id).savedPrompt, "New draft")
+
+        _ = try await manager.saveDraft(task.id, prompt: "", imageDataURLs: [])
+        _ = try await manager.savePrompt(task.id, prompt: payload, status: .inProgress, submitted: true, replacingDraft: true)
+        try await manager.returnUnsentSubmittedPromptToDraft(task.id, composerText: "")
+        XCTAssertNil(try manager.taskModel(task.id).savedPrompt)
+        XCTAssertFalse(try manager.taskModel(task.id).hasUnsentDraft)
+    }
+
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: directory)
     }

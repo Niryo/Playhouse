@@ -16,6 +16,7 @@ package final class ComposerDraftModel {
     @ObservationIgnored package var autosaveTask: Task<Void, Never>?
     @ObservationIgnored package var draftWriteTask: Task<Void, Never>?
     @ObservationIgnored package var lastSavedDraftEdit: Date?
+    @ObservationIgnored package var stopProtection = ComposerStopProtection()
     /// The latest pending-comment save; the next one waits for it.
     @ObservationIgnored package var annotationSaveTask: Task<Void, Never>?
 }

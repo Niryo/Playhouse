@@ -252,9 +252,9 @@ package struct ComposerActions {
     package var toggleSchedule: () -> Void = {}
     package var dismissSchedule: () -> Void = {}
     package var sendInParallel: () -> Void = {}
-    package var primary: () -> Void = {}
+    package var primary: (String) -> Void = { _ in }
 
-    package init(change: @escaping (String) -> Void = { _ in }, submit: @escaping () -> Void = {}, steer: @escaping () -> Void = {}, focusChange: @escaping (Bool) -> Void = { _ in }, pasteImage: @escaping (Data) -> Void = { _ in }, selectionChange: @escaping (NSRange) -> Void = { _ in }, openSkills: @escaping () -> Void = {}, attach: @escaping () -> Void = {}, togglePlan: @escaping () -> Void = {}, toggleOptimizedContext: @escaping () -> Void = {}, toggleGoal: @escaping () -> Void = {}, startImplementing: @escaping () -> Void = {}, showRepositoryPicker: @escaping () -> Void = {}, provider: @escaping (String) -> Void = { _ in }, toggleModelPicker: @escaping () -> Void = {}, dismissModelPicker: @escaping () -> Void = {}, selectModel: @escaping (String) -> Void = { _ in }, selectEffort: @escaping (String) -> Void = { _ in }, toggleSchedule: @escaping () -> Void = {}, dismissSchedule: @escaping () -> Void = {}, sendInParallel: @escaping () -> Void = {}, primary: @escaping () -> Void = {}) {
+    package init(change: @escaping (String) -> Void = { _ in }, submit: @escaping () -> Void = {}, steer: @escaping () -> Void = {}, focusChange: @escaping (Bool) -> Void = { _ in }, pasteImage: @escaping (Data) -> Void = { _ in }, selectionChange: @escaping (NSRange) -> Void = { _ in }, openSkills: @escaping () -> Void = {}, attach: @escaping () -> Void = {}, togglePlan: @escaping () -> Void = {}, toggleOptimizedContext: @escaping () -> Void = {}, toggleGoal: @escaping () -> Void = {}, startImplementing: @escaping () -> Void = {}, showRepositoryPicker: @escaping () -> Void = {}, provider: @escaping (String) -> Void = { _ in }, toggleModelPicker: @escaping () -> Void = {}, dismissModelPicker: @escaping () -> Void = {}, selectModel: @escaping (String) -> Void = { _ in }, selectEffort: @escaping (String) -> Void = { _ in }, toggleSchedule: @escaping () -> Void = {}, dismissSchedule: @escaping () -> Void = {}, sendInParallel: @escaping () -> Void = {}, primary: @escaping (String) -> Void = { _ in }) {
         self.change = change
         self.submit = submit
         self.steer = steer
@@ -482,7 +482,7 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         AtomButton(
             props: ButtonProps(disabled: primary.disabled, shortcut: primary.kind == "stop" ? shortcut(AppShortcut.stopResponse) : nil),
             common: AtomCommon(testID: prefix + primary.testID, label: primary.label, value: primary.value.isEmpty ? nil : primary.value, help: primary.help),
-            action: actions.primary
+            action: { actions.primary(primary.kind) }
         ) {
             switch primary.kind {
             case "stop":

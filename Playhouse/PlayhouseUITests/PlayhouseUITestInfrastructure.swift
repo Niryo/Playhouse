@@ -176,8 +176,12 @@ final class TaskStoreWriteLockBarrier {
     private var descriptor: Int32
 
     /// Holds the shared task-store write lock.
-    init(dataDirectory: URL) throws {
-        let lockURL = dataDirectory.appendingPathComponent("store-write.lock")
+    convenience init(dataDirectory: URL) throws {
+        try self.init(lockURL: dataDirectory.appendingPathComponent("store-write.lock"))
+    }
+
+    init(lockURL: URL) throws {
+        try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         descriptor = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
         guard descriptor >= 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))

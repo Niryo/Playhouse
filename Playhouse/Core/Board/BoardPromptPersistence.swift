@@ -41,7 +41,7 @@ extension BoardTaskManager {
     @discardableResult
     /// `replacingDraft` marks a send of the composer's own draft, which replaces the unsent
     /// draft in this same write; other submitted prompts leave a different unsent draft alone.
-    package func savePrompt(_ id: UUID, prompt: String, status: TaskStatus? = nil, submitted: Bool = false, imageDataURLs: [String]? = nil, replacingDraft: Bool = false) async throws -> BoardTaskRecord {
+    package func savePrompt(_ id: UUID, prompt: String, status: TaskStatus? = nil, submitted: Bool = false, imageDataURLs: [String]? = nil, replacingDraft: Bool = false, ifCurrentDraftEditedAt: Date? = nil) async throws -> BoardTaskRecord {
         PlayhouseDiagnostics.record("task.prompt.write.started", fields: [
             "taskID": id.uuidString,
             "promptByteCount": String(prompt.utf8.count),
@@ -73,13 +73,17 @@ extension BoardTaskManager {
             let normalizedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             // A prompt sent from elsewhere (a queued follow-up, the CLI) must not replace an
             // unsent composer draft holding different text.
-            let keepsUnsentDraft = submitted && !replacingDraft && task.hasUnsentDraft
-                && (task.savedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") != normalizedPrompt
+            let draftMatchesSubmission = ifCurrentDraftEditedAt == (task.draftEditedAt ?? task.createdAt)
+            let keepsUnsentDraft = submitted && task.hasUnsentDraft && (
+                replacingDraft ? !draftMatchesSubmission
+                    : (task.savedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") != normalizedPrompt
+            )
             if !keepsUnsentDraft {
                 task.savedPrompt = normalizedPrompt.isEmpty ? nil : prompt
                 if let imageDataURLs { task.draftImageDataURLs = imageDataURLs }
                 // An unsubmitted prompt has not been sent, so it is the composer's unsent draft.
                 task.hasUnsentDraft = !submitted && !replacingDraft && (task.savedPrompt != nil || !task.draftImageDataURLs.isEmpty)
+                task.draftEditedAt = task.hasUnsentDraft ? Date() : nil
             }
             task.pendingSubmittedPrompt = submitted ? prompt : nil
             // A Done task stays Done until its follow-up's send reopens it (`reopenDoneTask`).
@@ -116,7 +120,12 @@ extension BoardTaskManager {
         }
         return try await withTaskOperationLock(id) {
             let task = try requireSubject(id)
-            if let ifCurrentDraftEditedAt, task.draftEditedAt != ifCurrentDraftEditedAt {
+            if let ifCurrentDraftEditedAt,
+               !task.hasUnsentDraft || (task.draftEditedAt ?? task.createdAt) != ifCurrentDraftEditedAt {
+                PlayhouseDiagnostics.record("task.draft.write.skipped", fields: [
+                    "taskID": id.uuidString,
+                    "reason": "draft_changed"
+                ])
                 return BoardTaskRecord(task: task)
             }
             task.savedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : prompt

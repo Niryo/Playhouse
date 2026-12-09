@@ -1,6 +1,19 @@
 import Foundation
 import GRDBSQLite
 
+/// A window's submission identifies the exact draft it hands off. One-click sends have no editor text.
+package struct ConversationComposerSubmission: Codable {
+    package let text: String?
+    package let draftRevision: Double?
+
+    package init(text: String?, draftRevision: Double?) {
+        self.text = text
+        self.draftRevision = draftRevision
+    }
+
+    var draftEditedAt: Date? { draftRevision.map(Date.init(timeIntervalSinceReferenceDate:)) }
+}
+
 extension ConversationManager {
     package func settleFinishedTurn(
         taskID: UUID,
@@ -136,6 +149,7 @@ extension ConversationManager {
         preservesComposerDraft: Bool = false,
         deferMissingOutcomeStatus: Bool,
         statusBeforeSubmission: TaskStatus?,
+        composerSubmission: ConversationComposerSubmission? = nil,
         contextPageIDs: [String],
         startsNewChatPage: Bool = false,
         onTurnStarting: (() -> Void)?,
@@ -147,6 +161,7 @@ extension ConversationManager {
         // Playhouse's own turns (status nudges, a usage limit continue) leave the task's saved
         // prompt and the composer draft alone: the user may have their own draft waiting there.
         let touchesComposer = !isPlayhouseNudge && !preservesComposerDraft
+        let submitsComposerDraft = composerSubmission?.text != nil
         // The transcript keeps a recovery prompt as sent; the task's saved prompt, which is
         // task state rather than conversation, holds a stand-in for the answers it carries.
         let savedPromptText = hideSensitiveRecoveryPrompt ? PrivatePromptPlaceholder.recoveryAnswer : normalizedText
@@ -236,8 +251,14 @@ extension ConversationManager {
             ? nil
             : task.title
         do {
-            if reopensDoneTask {
-                _ = try await tasks.savePrompt(taskID, prompt: savedPromptText, status: .inProgress, submitted: true)
+            if reopensDoneTask || submitsComposerDraft {
+                // Submit under the daemon's reservation so history cannot see In Progress
+                // before there is a send. Preserve the images if the launch is stopped.
+                _ = try await tasks.savePrompt(
+                    taskID, prompt: savedPromptText, status: .inProgress, submitted: true,
+                    imageDataURLs: submitsComposerDraft ? imageDataURLs : nil, replacingDraft: submitsComposerDraft,
+                    ifCurrentDraftEditedAt: composerSubmission?.draftEditedAt
+                )
             }
             // A task with explicit workspace roots is self-contained and may be
             // sent through CLI/XPC before the UI has initialized the global
@@ -248,7 +269,7 @@ extension ConversationManager {
                 .compactMap { WorkspaceSettings.validDirectoryURL(for: $0) }
                 .first ?? settingsManager.requireRepositoryRootFolder())
             try ConversationTurnLaunch.checkStop(taskID)
-            if touchesComposer && !reopensDoneTask {
+            if touchesComposer && !reopensDoneTask && !submitsComposerDraft {
                 _ = try await tasks.savePrompt(taskID, prompt: savedPromptText, status: .inProgress, submitted: true)
             }
             // Resolve the first submitted prompt's title before preparing any
@@ -353,7 +374,9 @@ extension ConversationManager {
                 ? .waitingResponse
                 : priorStatus
             _ = try? await tasks.setLifecycleStatus(taskID, to: restoredStatus, message: priorStatusMessage)
-            if touchesComposer { try? await tasks.returnUnsentSubmittedPromptToDraft(taskID) }
+            if touchesComposer, composerSubmission == nil || submitsComposerDraft {
+                try? await tasks.returnUnsentSubmittedPromptToDraft(taskID, composerText: composerSubmission?.text)
+            }
             throw error
         }
         let started = try await tasks.setLifecycleStatus(taskID, to: .inProgress)
@@ -751,7 +774,9 @@ extension ConversationManager {
                     to: priorStatus == .inProgress ? .waitingResponse : priorStatus,
                     message: priorStatusMessage
                 )
-                if touchesComposer { try? await tasks.returnUnsentSubmittedPromptToDraft(taskID) }
+                if touchesComposer, composerSubmission == nil || submitsComposerDraft {
+                    try? await tasks.returnUnsentSubmittedPromptToDraft(taskID, composerText: composerSubmission?.text)
+                }
                 PlayhouseDiagnostics.record("conversation.send.stopped_before_start", fields: [
                     "taskID": taskID.uuidString,
                     "provider": provider.rawValue,

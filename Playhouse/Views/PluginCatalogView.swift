@@ -762,7 +762,7 @@ private struct NativeComposerDemo: PHView {
             selectEffort: { effort = $0; lastAction = "effort \($0)" },
             toggleSchedule: { scheduleOpen.toggle(); lastAction = scheduleOpen ? "schedule open" : "schedule closed" },
             dismissSchedule: { scheduleOpen = false; lastAction = "schedule closed" },
-            primary: { lastAction = "send \(draft)"; draft = "" }
+            primary: { _ in lastAction = "send \(draft)"; draft = "" }
         )
     }
 

@@ -71,8 +71,19 @@ extension PlayhouseBridgeRuntime {
             guard let prompt = request.arguments["prompt"]?.string else {
                 throw BridgeCommandError(code: "invalid_argument", message: "Missing required argument: prompt.")
             }
+            let revision = try request.arguments["draftRevision"]?.decoded(String.self)
+            let editedAt: Date?
+            if let revision {
+                guard let seconds = Double(revision), seconds.isFinite else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Use a numeric draft revision from task get.")
+                }
+                editedAt = Date(timeIntervalSinceReferenceDate: seconds)
+            } else {
+                editedAt = nil
+            }
             return try Self.value(try await taskManager.saveDraft(
-                request.requiredUUID("taskID"), prompt: prompt, imageDataURLs: request.arguments["images"]?.strings ?? []
+                request.requiredUUID("taskID"), prompt: prompt, imageDataURLs: request.arguments["images"]?.strings ?? [],
+                ifCurrentDraftEditedAt: editedAt
             ))
         case "task.comments.save":
             guard let json = request.arguments["comments"]?.string, let data = json.data(using: .utf8),

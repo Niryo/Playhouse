@@ -775,6 +775,21 @@ package struct TaskCPUUsageSnapshot: Codable, Equatable {
     }
 }
 
+/// The Send button can become Stop between two clicks of the same gesture.
+package struct ComposerStopProtection {
+    private var protectedUntil: ContinuousClock.Instant?
+
+    package init() {}
+
+    package mutating func didSend(at now: ContinuousClock.Instant = .now) {
+        protectedUntil = now + .milliseconds(200)
+    }
+
+    package func ignoresStop(at now: ContinuousClock.Instant = .now) -> Bool {
+        protectedUntil.map { now < $0 } ?? false
+    }
+}
+
 /// One client per provider, shared by a window or a single bridge request.
 @MainActor
 package struct ConversationClients {

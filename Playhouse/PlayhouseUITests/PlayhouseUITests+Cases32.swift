@@ -1177,7 +1177,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Deferred images: loaded images kept after a later turn")
     }
 
-    // case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error.
+    // case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. Reading history before dispatch and during launch leaves the task free of a restart notice. A stale empty draft save does not erase the restored draft. The window can read history and Stop before dispatching a follow-up with a response comment; after the Stop catches the launch, the text and comment return to the composer. In the window double-clicking Send leaves one launch active. A later Stop replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error.
     func test_codex_stop_during_turn_launch_stops_before_agent_starts() throws {
         let title = "Codex stop during launch"
         let prompt = "Hold until stopped."
@@ -1196,11 +1196,15 @@ extension PlayhouseUITests {
         composer.click()
         composer.typeText(prompt)
         let sentText = try XCTUnwrap(composer.value as? String)
-        element("send-message-button").click()
+        element("send-message-button").doubleClick()
         XCTAssertTrue(waitUntil({ self.launchMarkerExists(executable, "thread-start-ready") }, timeout: 15), "Codex should be held while starting the thread.")
         let stop = element("pause-response-button")
         XCTAssertTrue(stop.waitToExist(timeout: 5), "Send should turn into Stop as soon as the message is sent.")
-        XCTAssertTrue(stop.isEnabled, "Stop should work while Codex is still starting the thread.")
+        XCTAssertTrue(stop.isEnabled, "Double-clicking Send must leave the launch active.")
+        XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "In Progress")
+        _ = try runCLI(["conversation", "history", taskID])
+        XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String)
+        XCTAssertEqual(app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@", "user-message-")).count, 1)
         composer.click()
         composer.typeText(steerText)
         composer.typeKey(.return, modifierFlags: .command)
@@ -1267,6 +1271,73 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("continue-response-button").exists, "The stopped turn stays resumable.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Waiting Response")
         XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String)
+
+        // The interrupted turn already has a real user message to comment on. Force the
+        // follow-up onto a new provider thread so Stop can catch it before it starts.
+        let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        let historyMessages = try XCTUnwrap(history["messages"] as? [[String: Any]])
+        let source = try XCTUnwrap(historyMessages.last { $0["role"] as? String == "user" })
+        let sourceID = try XCTUnwrap(source["id"] as? String)
+        let sourceText = try XCTUnwrap(source["text"] as? String)
+        let comment: [[String: Any]] = [[
+            "id": UUID().uuidString, "messageID": sourceID, "blockID": 0,
+            "startOffset": 0, "endBlockID": 0, "endOffset": 4, "text": String(sourceText.prefix(4)),
+            "comment": "Clarify this response.", "pending": true
+        ]]
+        let commentJSON = String(decoding: try JSONSerialization.data(withJSONObject: comment), as: UTF8.self)
+        _ = try runCLI(["task", "comments", taskID, "--json", commentJSON])
+        _ = try runCLI(["conversation", "context-mode", taskID, "set", "optimized"])
+        element("back-to-board-button").click()
+        openTask(named: title)
+        XCTAssertTrue(element("pending-comment-count").waitToExist(timeout: 10))
+        let followUp = "Keep this stopped follow-up."
+        composer.click()
+        composer.typeText(followUp)
+        try writeLaunchMarker(executable, "thread-start-pause")
+        for marker in ["thread-start-ready", "thread-start-release"] {
+            try? FileManager.default.removeItem(atPath: executable + "." + marker)
+        }
+        // Hold the real task lock while the window attempts to save its predispatch draft.
+        let barrier = try TaskStoreWriteLockBarrier(
+            lockURL: dataDirectory.appendingPathComponent("task-operation-locks/\(taskID).lock")
+        )
+        defer { try? barrier.release() }
+        let diagnosticCount = try diagnosticEvents().count
+        composer.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(stop.waitToExist(timeout: 2))
+        XCTAssertTrue(element("pending-comment-count").waitForNonExistence(timeout: 2))
+        let historyRead = try startCLIProcess(["conversation", "history", taskID])
+        XCTAssertTrue(waitUntil({
+            (try? self.diagnosticEvents())?.dropFirst(diagnosticCount).contains { row in
+                row["event"] as? String == "bridge.request.started"
+                    && row["command"] as? String == "conversation.history"
+                    && row["argument.taskID"] as? String == taskID
+            } == true
+        }, timeout: 3), "History reaches the daemon during preflight.")
+        XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Waiting Response", "The daemon has yet to receive the send.")
+        XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String)
+        Thread.sleep(forTimeInterval: 0.25)
+        stop.click()
+        XCTAssertTrue(waitUntil({
+            (try? self.diagnosticEvents())?.dropFirst(diagnosticCount).contains { row in
+                row["event"] as? String == "conversation.interrupt.skipped"
+                    && row["reason"] as? String == "no_active_turn" && row["taskID"] as? String == taskID
+            } == true
+        }, timeout: 5), "The first Stop reaches the daemon before dispatch.")
+        try barrier.release()
+        XCTAssertEqual(try finishCLIProcess(historyRead)["ok"] as? Bool, true)
+        XCTAssertTrue(waitUntil({
+            self.launchMarkerExists(executable, "thread-start-ready") || (composer.value as? String) == followUp
+        }, timeout: 15))
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"]) as? String == "Waiting Response" }, timeout: 5))
+        try? FileManager.default.removeItem(atPath: executable + ".thread-start-pause")
+        try writeLaunchMarker(executable, "thread-start-release")
+        XCTAssertTrue(waitUntil({ (composer.value as? String) == followUp }, timeout: 15))
+        XCTAssertTrue(element("pending-comment-count").waitToExist(timeout: 5))
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["pendingCommentCount"]) as? Int == 1 }, timeout: 5))
+        XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String)
+        XCTAssertFalse(element("codex-chat-error").exists)
+        attachScreenshot(named: "Stopped before dispatch: follow-up draft and comment restored")
     }
 
     // case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Continue at once while the session is still starting.
