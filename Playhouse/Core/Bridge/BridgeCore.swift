@@ -552,7 +552,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable {
     /// The IDs of the tasks this one waits for, in the order they were added (`task dependency
     /// list` names them with their statuses); absent from records older than dependencies.
     package var dependencyIDs: [UUID]? = nil
-    /// When the task was started because all its dependencies were Done.
+    /// When the task was started because all its dependencies were satisfied.
     package var dependenciesMetAt: Date? = nil
     /// Seconds the task has spent In Progress in earlier stretches; the card shows it as its total running time.
     package var totalInProgressSeconds: Double? = nil

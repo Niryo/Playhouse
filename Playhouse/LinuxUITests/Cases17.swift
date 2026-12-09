@@ -554,7 +554,7 @@ extension LinuxUIFixture {
         let executable = codexFixture(named: "codex-fixture-tool-activity")
         try assert(FileManager.default.isExecutableFile(atPath: executable.path), "The tool activity fixture should be installed.")
         codexFixtureExecutable = executable.path
-        // Codex holds the long command's start until the window is watched, to see where it first lands.
+        // Hold the command start until Working for shows the older calls.
         let commandStart = executable.path + ".tool-command-start"
         for suffix in ["-ready", "-release"] { try? FileManager.default.removeItem(atPath: commandStart + suffix) }
         try Data("hold\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-pause"))
@@ -573,7 +573,8 @@ extension LinuxUIFixture {
         try openTask(named: "Tool activity")
         try sendTranscriptPrompt("Show tool activity.")
 
-        let latestActiveID = "codex-activity-row-item_fixture_active_long_command"
+        let commandID = "item_fixture_active_long_command"
+        let latestActiveID = "codex-activity-row-\(commandID)"
         // Its text holds live durations that change on every read, so it is waited for by presence
         // rather than by `waitFor`, which waits for two identical reads.
         let details = "codex-activity-details"
@@ -585,16 +586,23 @@ extension LinuxUIFixture {
         // Working for lists it, so one reported started and finished at once never flashes there.
         try waitUntil(timeout: .seconds(20), "The other tool calls should have started.") { fileExists(commandStart + "-ready") }
         _ = try waitForPresence("codex-activity-row-item_fixture_mcp_call", timeout: .seconds(10))
-        // The command is listed for less than a second, shorter than a one-shot accessibility
-        // read takes here, so a watcher already following the open list catches where it first
-        // lands. Codex reports the start only once the watcher follows the list.
-        let watch = try LinuxAccessibilityWatch(fixture: self, inside: details, id: "codex-activity-row-item_fixture_active_long_command")
-        try waitUntil(timeout: .seconds(20), "The watcher should follow Working for before the command starts.") { watch.isReady }
-        try Data("release\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-release"))
-        try waitUntil(timeout: .seconds(10), "A command that has just started is first listed inside Working for, not given the live row.") {
-            watch.matched
+        try Data("release\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-release"), options: .atomic)
+        // GTK can finish laying out the list after the first second has elapsed. As on macOS,
+        // accept the listed row if we see it first, or verify the first compact row's elapsed time.
+        // Read the toggle and duration in one tree so a move between the two rows can't mix them.
+        let commandToggle = "codex-activity-toggle-\(commandID)"
+        let commandDuration = "codex-activity-duration-\(commandID)"
+        try waitUntil(timeout: .seconds(10), "The running command should appear in the transcript.") {
+            let row = try queryInside(latestActiveID, id: "codex-activity-*")
+            if row.contains(where: { $0.id == commandToggle }) { return true }
+            guard let duration = row.first(where: { $0.id == commandDuration }) else { return false }
+            let text = duration.value ?? duration.label
+            let digits = text.range(of: #"[0-9]+(?= ms$)"#, options: .regularExpression)
+            let milliseconds = digits.flatMap { Int(text[$0]) }
+            try assert(text.hasPrefix("Running · ") && (milliseconds ?? 0) >= 1_000,
+                       "The command may only take the compact live row after one second: \(text)")
+            return true
         }
-        watch.stop()
         try waitUntil(timeout: .seconds(20), "The fixture should pause after the tool start notifications.") { fileExists(toolReady.path) }
         try waitUntil(timeout: .seconds(5), "Once it has run for a second the still-running command leaves Working for for its live row.") {
             try listed("item_fixture_active_long_command") == nil && query(latestActiveID) != nil
@@ -692,9 +700,6 @@ extension LinuxUIFixture {
         func activityRowShows(_ id: String, _ status: String) throws -> Bool {
             try queryAll("codex-activity-row-\(id)").contains { $0.label.contains(status) }
         }
-        try waitUntil(timeout: .seconds(15), "The long command should complete inside Working for.") {
-            try activityRowShows("item_fixture_active_long_command", "Completed")
-        }
         // The final answer folds the turn's activity into Worked for; reopen it once settled.
         let workedFor = try waitFor("codex-activity-disclosure", timeout: .seconds(30)) {
             $0.label.hasPrefix("Worked for") || $0.name.hasPrefix("Worked for")
@@ -744,6 +749,8 @@ extension LinuxUIFixture {
                 && (query("codex-activity-row-item_fixture_dynamic_call")?.height ?? 100) < 45
         }
         func assertCompletedRows(_ context: String) throws {
+            try assert(try listed(commandID)?.label.contains("Completed") == true,
+                       "\(context): the completed command should stay inside the disclosure.")
             let mcp = try waitFor("codex-activity-row-item_fixture_mcp_call", timeout: .seconds(20))
             let dynamic = try waitFor("codex-activity-row-item_fixture_dynamic_call", timeout: .seconds(10))
             let legacy = try waitFor("codex-activity-row-item_fixture_dynamic_legacy", timeout: .seconds(10))

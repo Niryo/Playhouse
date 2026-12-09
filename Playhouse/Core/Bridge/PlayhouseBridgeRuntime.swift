@@ -82,14 +82,10 @@ package final class PlayhouseBridgeRuntime {
             if let suite = request.defaultsSuite, let isolated = WorkspaceSettings.testSuite(named: suite) {
                 preferences = isolated
             } else {
-                let applicationIdentifier = Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
-                    ?? "com.playhouse.app"
-                preferences = UserDefaults(suiteName: applicationIdentifier) ?? .standard
+                preferences = UserDefaults(suiteName: PlayhouseAppIdentity.preferencesSuiteName) ?? .standard
             }
             #else
-            let applicationIdentifier = Bundle.main.infoDictionary?["PlayhouseApplicationBundleIdentifier"] as? String
-                ?? "com.playhouse.app"
-            preferences = UserDefaults(suiteName: applicationIdentifier) ?? .standard
+            preferences = UserDefaults(suiteName: PlayhouseAppIdentity.preferencesSuiteName) ?? .standard
             #endif
             #if os(Linux)
             // Linux Foundation caches preference suites in this process. Refresh
@@ -423,7 +419,7 @@ package final class PlayhouseBridgeRuntime {
                         allowUnmergedPullRequests: request.arguments["allowUnmergedPullRequests"]?.bool ?? false,
                         allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false
                     ))
-                    // A task finished: start the tasks that were waiting only for it and others already Done.
+                    // A move to Done may satisfy a task dependency.
                     let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                     _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies()
                 }
@@ -433,6 +429,12 @@ package final class PlayhouseBridgeRuntime {
                     request, taskManager: taskManager, settings: settings,
                     conversationClients: conversationClients, eventHandler: eventHandler
                 )
+                if let taskID = try? request.requiredUUID("taskID"),
+                   (try? taskManager.taskModel(taskID).satisfiesTaskDependency) == true {
+                    let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                    _ = await TaskScheduler(tasks: taskManager, conversations: conversations)
+                        .startTasksWithFinishedDependencies(dependingOn: taskID)
+                }
             case "task.progress.publish", "task.progress.custom", "task.progress.clear", "task.outcome":
                 result = try await taskWorkspaceOperation(request, taskManager: taskManager, workspaces: workspaces, settings: settings)
             case "task.todo.add", "task.todo.start", "task.todo.complete", "task.todo.cancel", "task.todo.unset", "task.todo.list":

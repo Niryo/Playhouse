@@ -136,6 +136,7 @@ package enum PlayhouseDiagnostics {
     private static let timestampFormatter = ISO8601DateFormatter()
 
     package static var logURL: URL {
+        // Use the store's profile directory for diagnostics from the app, CLI and daemon.
         let directory: URL
         if let directoryOverride = currentDirectoryOverride {
             directory = directoryOverride

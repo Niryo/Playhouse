@@ -577,8 +577,8 @@ class BridgeTestCases07:
             while not outcome_active.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             self.assertTrue(outcome_active.is_file(), "The fixture should acknowledge the answer and hold final completion.")
-            current, _ = self.call_cli("task", "get", task_id)
-            self.assertEqual(self.assert_success(current)["status"], "In Progress", "The accepted answer should resume the active task in In Progress.")
+            # The provider can acknowledge the answer before the daemon persists the resumed status.
+            self.wait_for_task_status(task_id, {"In Progress"}, timeout=10)
             outcome_release.write_text("Release final turn completion.\n", encoding="utf-8")
             stdout, stderr = process.communicate(timeout=20)
             self.assertEqual(process.returncode, 0, f"Answering the fixture question should complete the turn: {stdout}; {stderr}")
