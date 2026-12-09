@@ -221,12 +221,19 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
         gtk_label_set_yalign(label, 0)
         gtk_widget_set_halign(widget.widgetPointer, GTK_ALIGN_FILL)
         context.coordinator.attach(widget)
-        return widget
+        // Text whose blocks are accessibility elements of their own (a transcript message's
+        // Markdown) lays them over the label, each on its lines; other text stays one label.
+        guard !text.accessibilityBlocks.isEmpty else { return widget }
+        let overlay = Gtk.Widget(gtk_overlay_new())
+        gtk_overlay_set_child(OpaquePointer(overlay.widgetPointer), widget.widgetPointer)
+        context.coordinator.attachBlockOverlay(overlay)
+        return overlay
     }
 
     func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
         context.coordinator.text = text
         context.coordinator.onCommentHover = onCommentHover
+        let widget = context.coordinator.labelWidget ?? widget
         let label = OpaquePointer(widget.widgetPointer)
         let formatted = text.formattedText ?? NSAttributedString(string: text.text)
         // `@` mentions in the accent color, then side-chatted text in purple and commented text in
@@ -258,9 +265,11 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
         if let identifier = text.accessibilityIdentifier {
             playhouse_gtk_set_accessible_id(widget.widgetPointer, identifier)
         }
+        context.coordinator.updateBlocks(text.accessibilityBlocks)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
+        let gtkWidget = context.coordinator.labelWidget ?? gtkWidget
         let natural = Double(playhouse_widget_natural_width(gtkWidget.widgetPointer))
         // Markdown prose fills the width it is offered, as macOS's text view does, so what is
         // drawn over a short reply (the selection's Comment and Side chat pill) is placed in the
@@ -286,6 +295,7 @@ private final class RichLabelCoordinator {
     /// is reported, as macOS's text view reports every selection change.
     func attach(_ widget: Gtk.Widget) {
         self.widget = widget
+        labelWidget = widget
         guard let legacy = gtk_event_controller_legacy_new() else { return }
         gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE)
         let handler: @convention(c) (UnsafeMutableRawPointer?, OpaquePointer?, UnsafeMutableRawPointer?) -> gboolean = { _, event, context in
@@ -306,6 +316,13 @@ private final class RichLabelCoordinator {
         _ = g_signal_connect_data(UnsafeMutableRawPointer(legacy), "event", unsafeBitCast(handler, to: GCallback.self),
                                   Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
         gtk_widget_add_controller(widget.widgetPointer, legacy)
+        // As macOS's text view: copying the whole prose run (Ctrl-A, then Ctrl-C) copies the whole
+        // message, its code blocks and tables included, which are cards beside the label.
+        playhouse_gtk_add_key_handler(widget.widgetPointer, Unmanaged.passUnretained(self).toOpaque(), { context, keyval, state in
+            MainActor.assumeIsolated {
+                Unmanaged<RichLabelCoordinator>.fromOpaque(context!).takeUnretainedValue().copyWholeMessage(keyval: keyval, state: state)
+            } ? 1 : 0
+        }, { _ in })
         // The legacy controller sees no crossing events, so leaving the label closes the card here.
         // GTK also sends a leave when the card's anchor joins the view, with the pointer still over
         // the text; that one keeps the card.
@@ -324,6 +341,20 @@ private final class RichLabelCoordinator {
     }
 
     fileprivate weak var widget: Gtk.Widget?
+
+    /// Copies the message's whole text for Ctrl-C while the label's entire text is selected.
+    private func copyWholeMessage(keyval: guint, state: GdkModifierType) -> Bool {
+        guard keyval == guint(GDK_KEY_c) || keyval == guint(GDK_KEY_C),
+              state.rawValue & GDK_CONTROL_MASK.rawValue != 0,
+              state.rawValue & (GDK_ALT_MASK.rawValue | GDK_SHIFT_MASK.rawValue) == 0,
+              let whole = text?.wholeMessageText, let widget = labelWidget,
+              let characters = gtk_label_get_text(OpaquePointer(widget.widgetPointer)) else { return false }
+        var start: Int32 = 0, end: Int32 = 0
+        guard gtk_label_get_selection_bounds(OpaquePointer(widget.widgetPointer), &start, &end) != 0,
+              start == 0, end > 0, Int(end) == g_utf8_strlen(characters, -1) else { return false }
+        Platform.services.copyToClipboard(whole)
+        return true
+    }
     var onCommentHover: ((LinuxCommentHover?) -> Void)?
     private var shownCommentID: String?
     private var pendingCommentID: String?
@@ -423,6 +454,74 @@ private final class RichLabelCoordinator {
                             width: max(1, maxX - minX), height: max(1, Double(hitRect.height) / scale))
         return LinuxCommentHover(sourceID: "\(text.responseCommentSourcePrefix):\(range.location)",
                                  selectedText: selectedText, comment: comment, anchor: anchor)
+    }
+
+    /// The label, kept here because an overlay of accessibility blocks can wrap it.
+    private(set) var labelWidget: Gtk.Widget?
+    private var blockOverlay: Gtk.Widget?
+    private var blockWidgets: [UnsafeMutablePointer<GtkWidget>] = []
+    private var blocks: [SelectableTextAccessibilityBlock] = []
+
+    /// Places each block's element over its lines whenever the overlay lays out its label.
+    func attachBlockOverlay(_ overlay: Gtk.Widget) {
+        blockOverlay = overlay
+        let handler: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<GtkWidget>?, UnsafeMutablePointer<GdkRectangle>?,
+                                     UnsafeMutableRawPointer?) -> gboolean = { _, child, allocation, context in
+            guard let child, let allocation, let context else { return 0 }
+            let coordinator = Unmanaged<RichLabelCoordinator>.fromOpaque(context).takeUnretainedValue()
+            return MainActor.assumeIsolated {
+                guard let rect = coordinator.blockRect(of: child) else { return 0 }
+                allocation.pointee = rect
+                return 1
+            }
+        }
+        _ = g_signal_connect_data(UnsafeMutableRawPointer(overlay.widgetPointer), "get-child-position", unsafeBitCast(handler, to: GCallback.self),
+                                  Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
+    }
+
+    /// One accessibility element per block, identified and labeled as on macOS.
+    func updateBlocks(_ newBlocks: [SelectableTextAccessibilityBlock]) {
+        guard let blockOverlay, newBlocks != blocks else { return }
+        let overlay = OpaquePointer(blockOverlay.widgetPointer)
+        while blockWidgets.count > newBlocks.count {
+            gtk_overlay_remove_overlay(overlay, blockWidgets.removeLast())
+        }
+        while blockWidgets.count < newBlocks.count, let block = playhouse_accessible_text_block_new() {
+            gtk_overlay_add_overlay(overlay, block)
+            blockWidgets.append(block)
+        }
+        for (index, block) in newBlocks.enumerated() where index >= blocks.count || blocks[index] != block {
+            playhouse_gtk_set_accessible_id(blockWidgets[index], block.identifier)
+            playhouse_gtk_set_accessible_label(blockWidgets[index], block.label)
+        }
+        blocks = newBlocks
+        gtk_widget_queue_allocate(blockOverlay.widgetPointer)
+    }
+
+    /// The lines `child`'s block spans, across the label's width, in the overlay's coordinates.
+    fileprivate func blockRect(of child: UnsafeMutablePointer<GtkWidget>) -> GdkRectangle? {
+        guard let index = blockWidgets.firstIndex(of: child), index < blocks.count, let labelWidget, let text else { return nil }
+        let range = blocks[index].range
+        let shown = text.formattedText?.string ?? text.text
+        let label = OpaquePointer(labelWidget.widgetPointer)
+        guard range.length > 0, NSMaxRange(range) <= (shown as NSString).length,
+              let layout = gtk_label_get_layout(label), let characters = gtk_label_get_text(label) else { return GdkRectangle() }
+        var offsetX: Int32 = 0, offsetY: Int32 = 0
+        gtk_label_get_layout_offsets(label, &offsetX, &offsetY)
+        func byteIndex(_ utf16: Int) -> Int32 {
+            let offset = LinuxTextOffsets.characterOffset(utf16, in: shown)
+            return Int32(UnsafeRawPointer(g_utf8_offset_to_pointer(characters, glong(offset))) - UnsafeRawPointer(characters))
+        }
+        var first = PangoRectangle(), last = PangoRectangle(), ink = PangoRectangle(), logical = PangoRectangle()
+        pango_layout_index_to_pos(layout, byteIndex(range.location), &first)
+        pango_layout_index_to_pos(layout, byteIndex(NSMaxRange(range) - 1), &last)
+        pango_layout_get_extents(layout, &ink, &logical)
+        let scale = Double(PANGO_SCALE)
+        let top = Double(min(first.y, last.y)) / scale
+        let bottom = Double(max(first.y + first.height, last.y + last.height)) / scale
+        return GdkRectangle(x: offsetX + Int32(Double(logical.x) / scale), y: offsetY + Int32(top.rounded(.down)),
+                            width: max(1, Int32((Double(logical.width) / scale).rounded(.up))),
+                            height: max(1, Int32((bottom - top).rounded(.up))))
     }
 
     private func scheduleReport(clearing: Bool, click: (Double, Double)? = nil) {
@@ -880,8 +979,9 @@ private final class ChatEditorCoordinator {
             let paste = Unmanaged.passRetained(PastedImageHandler(editor.onPasteImage)).toOpaque()
             playhouse_clipboard_read_png({ context, bytes, length in
                 let handler = Unmanaged<PastedImageHandler>.fromOpaque(context!).takeRetainedValue()
-                guard let bytes, length > 0 else { return }
-                let data = Data(bytes: bytes, count: Int(length))
+                // An offered image GDK can't decode still reaches the composer, which rejects it
+                // with its validation error, as macOS rejects malformed pasteboard image bytes.
+                let data = bytes.map { Data(bytes: $0, count: Int(length)) } ?? Data()
                 MainActor.assumeIsolated { handler.paste(data) }
             }, paste)
             return true
@@ -969,18 +1069,65 @@ private final class PlainTextCoordinator {
 /// editor replaces it.
 private struct LinuxDiffText: PHView {
     let editor: PHNativeDiffEditor
+    /// Whether a diff was already shown this session. The two text columns take no load, but the
+    /// presentation reports them as one editor kept for the session, as macOS keeps Monaco warm.
+    @MainActor private static var hasPresented = false
 
     var body: some PHView {
-        AtomStack(props: StackProps(axis: "h", spacing: 12, align: "top"), common: AtomCommon(testID: "diff-editor", fillWidth: true, fillHeight: true)) {
+        AtomStack(
+            props: StackProps(axis: "h", spacing: 12, align: "top"),
+            common: AtomCommon(testID: "diff-editor", value: Self.accessibilityValue(editor.diff), fillWidth: true, fillHeight: true)
+        ) {
             column(editor.diff.original ?? "", testID: "diff-editor-original")
             column(editor.diff.modified ?? editor.diff.message ?? "", testID: "diff-editor-modified")
         }
-        .onAppear {
-            editor.isReady = true
-            let original = (editor.diff.original ?? "").components(separatedBy: "\n")
-            let modified = (editor.diff.modified ?? "").components(separatedBy: "\n")
-            editor.diffChangeCount = modified.difference(from: original).count
+        .onAppear { present(editor.diff) }
+        .onChange(of: editor.diff) { _, diff in present(diff) }
+    }
+
+    private func present(_ diff: WorkspaceFileDiff) {
+        editor.isReady = true
+        editor.diffChangeCount = Self.changedLineGroups(diff)
+        editor.presentation = DiffEditorPresentation(editorTag: "1", path: diff.path, reusedWarmEditor: Self.hasPresented)
+        Self.hasPresented = true
+    }
+
+    /// The diff as macOS's Monaco view reports it to accessibility.
+    private static func accessibilityValue(_ diff: WorkspaceFileDiff) -> String {
+        guard diff.isText else { return diff.message ?? "Text diff unavailable." }
+        return "Original:\n\(diff.original ?? "")\nModified:\n\(diff.modified ?? "")"
+    }
+
+    /// The number of separate runs of changed lines, as Monaco counts a diff's line changes: a
+    /// line replaced by another is one change, not a removal and an insertion.
+    private static func changedLineGroups(_ diff: WorkspaceFileDiff) -> Int {
+        let original = (diff.original ?? "").components(separatedBy: "\n")
+        let modified = (diff.modified ?? "").components(separatedBy: "\n")
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        for change in modified.difference(from: original) {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
         }
+        // Walk both sides together; a run ends where an unchanged line is reached on both.
+        var groups = 0
+        var inGroup = false
+        var oldIndex = 0
+        var newIndex = 0
+        while oldIndex < original.count || newIndex < modified.count {
+            if removed.contains(oldIndex) || inserted.contains(newIndex) {
+                if !inGroup { groups += 1; inGroup = true }
+                if removed.contains(oldIndex) { oldIndex += 1 }
+                if inserted.contains(newIndex) { newIndex += 1 }
+            } else {
+                inGroup = false
+                oldIndex += 1
+                newIndex += 1
+            }
+        }
+        return groups
     }
 
     private func column(_ text: String, testID: String) -> some PHView {

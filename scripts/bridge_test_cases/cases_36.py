@@ -2,6 +2,11 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases36:
+    # The daemon deletes removed worktrees at background priority, whose disk I/O macOS throttles
+    # while other I/O is busy (a Docker build, a concurrent suite), so even a small fixture folder
+    # can take minutes to go. A wait returns as soon as the folder is gone.
+    BACKGROUND_DELETION_TIMEOUT = 300
+
     def create_ignored_dependencies_repository(self, name):
         """A repository whose `node_modules` is ignored, as a JavaScript project's is."""
         repository = self.data_directory / name
@@ -86,7 +91,7 @@ class BridgeTestCases36:
         self.assert_success(self.call_cli("task", "pr", "status", task["id"], extra_environment=gh_environment)[0])
         self.assertLess(time.monotonic() - started, 6, "Reading the task, its history and its pull requests must not wait for the deletion.")
         self.assertTrue(pending[0].exists(), "The deletion is still held back while the task is read.")
-        self.wait_for(lambda: not pending[0].exists(), "The background deletion removes the renamed worktree.", timeout=40)
+        self.wait_for(lambda: not pending[0].exists(), "The background deletion removes the renamed worktree.", timeout=self.BACKGROUND_DELETION_TIMEOUT)
         succeeded = self.wait_for(lambda: self.removal_events("worktree.removal.delete_succeeded", pending[0]),
                                   "The finished deletion is recorded.")
         self.assertIn("durationMilliseconds", succeeded[0])
@@ -110,7 +115,7 @@ class BridgeTestCases36:
         self.assert_branch_free(repository, deleted["repositoryWorktrees"][0]["branch"])
         pending = self.pending_deletions()
         self.assertEqual(len(pending), 1)
-        self.wait_for(lambda: not pending[0].exists(), "The deleted task's worktree is deleted in the background.", timeout=40)
+        self.wait_for(lambda: not pending[0].exists(), "The deleted task's worktree is deleted in the background.", timeout=self.BACKGROUND_DELETION_TIMEOUT)
 
         # A background deletion that fails is recorded and fails nothing; the folder stays until
         # a later daemon's sweep deletes it.
@@ -132,7 +137,7 @@ class BridgeTestCases36:
         pending_directory.chmod(0o555)
         try:
             failed = self.wait_for(lambda: self.removal_events("worktree.removal.delete_failed", leftover[0]),
-                                   "The failed deletion is recorded.", timeout=40)
+                                   "The failed deletion is recorded.", timeout=self.BACKGROUND_DELETION_TIMEOUT)
             self.assertIn("durationMilliseconds", failed[0])
             self.assertIn("errorDescription", failed[0])
         finally:
@@ -142,7 +147,7 @@ class BridgeTestCases36:
                          "A failed background deletion doesn't undo the move.")
         self.kill_daemon(restart)
         self.assert_success(self.call_cli("status", extra_environment=restart)[0])
-        self.wait_for(lambda: not leftover[0].exists(), "The next daemon's sweep deletes the leftover folder.", timeout=40)
+        self.wait_for(lambda: not leftover[0].exists(), "The next daemon's sweep deletes the leftover folder.", timeout=self.BACKGROUND_DELETION_TIMEOUT)
         self.wait_for(lambda: any(item.get("event") == "worktree.removal.sweep_started" for item in self.diagnostic_events()),
                       "The recovery sweep is recorded.")
         recovered = self.wait_for(lambda: self.removal_events("worktree.removal.delete_succeeded", leftover[0]),
@@ -169,7 +174,7 @@ class BridgeTestCases36:
         self.assertTrue(any(item.get("event") == "worktree.check_changes.orphaned" and item.get("worktreePath") == str(worktree) for item in events),
                         "The change check records the orphaned worktree instead of failing.")
         self.assertTrue(any(item.get("event") == "worktree.removal.orphaned" and item.get("worktreePath") == str(worktree) for item in events))
-        self.wait_for(lambda: self.pending_deletions() == [], "The orphaned folder is deleted in the background.", timeout=40)
+        self.wait_for(lambda: self.pending_deletions() == [], "The orphaned folder is deleted in the background.", timeout=self.BACKGROUND_DELETION_TIMEOUT)
 
         deleted = self.create_repo_task("Orphaned delete", [str(self.primary)], materialize=True)
         deleted_worktree = Path(deleted["repositoryWorktrees"][0]["worktreePath"])
@@ -178,7 +183,7 @@ class BridgeTestCases36:
                         "A task with a conversation still asks before it is deleted.")
         self.assertTrue(self.assert_success(self.call_cli("task", "delete", deleted["id"])[0])["deleted"])
         self.assertFalse(deleted_worktree.exists())
-        self.wait_for(lambda: self.pending_deletions() == [], "The orphaned folder of the deleted task is deleted.", timeout=40)
+        self.wait_for(lambda: self.pending_deletions() == [], "The orphaned folder of the deleted task is deleted.", timeout=self.BACKGROUND_DELETION_TIMEOUT)
 
     # case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree Git lost track of, and later whose worktree folder was deleted by hand, still reads its pull request: `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link while the folder is missing and no pull request alert appears; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
     def test_task_pr_status_survives_missing_worktree(self):

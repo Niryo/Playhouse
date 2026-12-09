@@ -610,7 +610,7 @@ package struct ComposerModelPicker: PHView {
                 AtomStack(props: StackProps(axis: "v", spacing: 0, align: "leading"), common: AtomCommon(padding: 13, paddingX: 5)) {
                     PHForEach(picker.models, id: \.id) { option in
                         AtomButton(
-                            common: AtomCommon(testID: prefix + option.testID, value: option.checked ? "Selected" : "Not selected", help: option.help),
+                            common: AtomCommon(testID: prefix + option.testID, value: option.checked ? "Selected" : "Not selected", help: option.help, fillWidth: true),
                             action: { selectModel(option.id) }
                         ) {
                             AtomStack(props: StackProps(axis: "h"), common: AtomCommon(minHeight: 32, fillWidth: true)) {

@@ -31,24 +31,33 @@ package struct ComposerDraftScope<Content: PHView>: PHView {
         self.content = content
     }
 }
-/// Tracks the pointer over one reply, so hovering it redraws only that reply and not the transcript.
+/// Whether the pointer is over one reply. Only what reads it (the Copy message button) redraws as
+/// the pointer comes and goes, not the reply's text, tables and comments.
+@Observable
+package final class ReplyHover {
+    package var isHovering = false
+
+    package init() {}
+}
+
+/// Tracks the pointer over one reply, so hovering it redraws only the views that read its
+/// `ReplyHover`, not the transcript or the rest of the reply.
 /// An AppKit tracking area, not `onHover`: pressing the Copy message button ended SwiftUI's hover,
 /// which hid the button before the press could complete.
 package struct AssistantReplyHoverScope<Content: PHView>: PHView {
-    @PHViewBuilder package let content: (_ isHovering: Bool) -> Content
-    @PHState private var isHovering = false
+    @PHViewBuilder package let content: (_ hover: ReplyHover) -> Content
+    @PHState private var hover = ReplyHover()
 
     package var body: some PHView {
-        content(isHovering)
-            .background { // ATOM-GAP: no atom hands its content an AppKit-tracked hover state (AtomStack's onHover is SwiftUI hover, which ends when a press begins)
-                PHHoverTracker { hovering in
-                    if isHovering != hovering { isHovering = hovering }
-                }
-                .accessibilityHidden(true)
+        let hover = hover
+        // ATOM-GAP: no atom hands its content an AppKit-tracked hover state (AtomStack's onHover is SwiftUI hover, which ends when a press begins)
+        return content(hover)
+            .phHoverTracking { hovering in
+                if hover.isHovering != hovering { hover.isHovering = hovering }
             }
     }
 
-    package init(@PHViewBuilder content: @escaping (_ isHovering: Bool) -> Content) {
+    package init(@PHViewBuilder content: @escaping (_ hover: ReplyHover) -> Content) {
         self.content = content
     }
 }
@@ -59,13 +68,13 @@ package struct AssistantReplyHoverScope<Content: PHView>: PHView {
 package struct CopyMessageButton: PHView {
     package let markdown: String
     package let messageID: String
-    package let isRevealed: Bool
+    package let hover: ReplyHover
 
     @PHState private var didCopy = false
     @PHState private var copyFeedbackToken = UUID()
 
     package var body: some PHView {
-        let isShown = isRevealed || didCopy
+        let isShown = hover.isHovering || didCopy
         AtomButton(
             common: AtomCommon(
                 testID: "assistant-copy-message-\(messageID)", label: "Copy message", value: didCopy ? "Copied" : "", help: "Copy message",
@@ -85,10 +94,10 @@ package struct CopyMessageButton: PHView {
         }
     }
 
-    package init(markdown: String, messageID: String, isRevealed: Bool) {
+    package init(markdown: String, messageID: String, hover: ReplyHover) {
         self.markdown = markdown
         self.messageID = messageID
-        self.isRevealed = isRevealed
+        self.hover = hover
     }
 }
 /// A deterministic "Recalling <page title>" line for a standalone chat page the agent loaded into

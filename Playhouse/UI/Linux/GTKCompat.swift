@@ -59,9 +59,10 @@ extension SwiftCrossUI.Color {
 extension SwiftCrossUI.View {
     /// Moves the view by the offsets without changing its layout, as SwiftUI's `offset` does.
     /// `escapes` lets it draw and take the pointer outside its parent's bounds, which
-    /// SwiftCrossUI's containers otherwise clip to.
-    public func phOffset(x: Double = 0, y: Double = 0, escapes: Bool = false) -> some SwiftCrossUI.View {
-        PHOffsetView(body: self, x: x, y: y, escapes: escapes)
+    /// SwiftCrossUI's containers otherwise clip to; escaping content takes no room, and
+    /// `anchor` (fractions of its size) is the point of it placed at the view's position.
+    public func phOffset(x: Double = 0, y: Double = 0, escapes: Bool = false, anchor: (x: Double, y: Double) = (0, 0)) -> some SwiftCrossUI.View {
+        PHOffsetView(body: self, x: x, y: y, escapes: escapes, anchor: anchor)
     }
 
     /// Tells `action` when the pointer enters (true) and leaves (false) the view.

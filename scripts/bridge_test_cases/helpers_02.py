@@ -250,12 +250,19 @@ class BridgeTestHelpers02:
             preferences = self.linux_defaults()
             self.assertIn(key, preferences, f"Could not read isolated preference {key}")
             return str(preferences[key]), ""
-        completed = subprocess.run(
-            ["/usr/bin/defaults", "read", self.defaults_suite, key],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        # The daemon's write reaches the domain through cfprefsd, so a read made while it
+        # rewrites the domain can briefly miss a key that is there; read again before failing.
+        deadline = time.monotonic() + 5
+        while True:
+            completed = subprocess.run(
+                ["/usr/bin/defaults", "read", self.defaults_suite, key],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if completed.returncode == 0 or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
         self.assertEqual(completed.returncode, 0, f"Could not read isolated preference {key}: {completed.stderr}")
         return completed.stdout.strip(), completed.stderr
     def convert_fixture_image(self, source, output, *, size=None):

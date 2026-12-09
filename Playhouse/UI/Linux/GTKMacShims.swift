@@ -63,6 +63,29 @@ private struct PHActionButtonHoverEmphasis<Content: SwiftCrossUI.View>: SwiftCro
     }
 }
 
+extension SwiftCrossUI.View {
+    /// Tells `onChange` when the pointer enters (true) and leaves (false) the view. GTK tells
+    /// pointer crossings only to the hovered widget and its ancestors, so a tracker drawn behind
+    /// the content (macOS's) would lose the pointer to whatever covers it; the view's own hover
+    /// target sees it over every part of the content.
+    package func phHoverTracking(_ onChange: @escaping (Bool) -> Void) -> some SwiftCrossUI.View {
+        modifier(PHHoverTrackingModifier(onChange: onChange))
+    }
+}
+
+/// `phHoverTracking` on the content's own widget (`phTrackHover`), not SwiftCrossUI's hover
+/// target, which looks its motion controller up on a widget a redraw can replace. The stack
+/// gives the content a node of its own, so its inspection runs.
+private struct PHHoverTrackingModifier: PHViewModifier {
+    let onChange: (Bool) -> Void
+    @State private var tracker = PHWidgetHover()
+
+    func body(content: Content) -> some SwiftCrossUI.View {
+        tracker.changed = onChange
+        return SwiftCrossUI.VStack(spacing: 0) { content.phTrackHover(tracker) }
+    }
+}
+
 /// Tells `onChange` when the pointer enters (true) and leaves (false) the space it fills.
 package struct PHHoverTracker: SwiftCrossUI.View {
     private let onChange: (Bool) -> Void
@@ -210,13 +233,17 @@ public final class PHScrollSurface {
         g_object_ref(scrolledWindow)
         let adjustment = gtk_scrolled_window_get_vadjustment(OpaquePointer(scrolledWindow))
         self.adjustment = adjustment
+        // The controller owns where the viewport is. GTK's viewport scrolls to every widget that
+        // takes the keyboard focus, as when the focused row stops rendering and focus moves on,
+        // which an AppKit scroll view never does.
+        playhouse_scrolled_window_disable_scroll_to_focus(scrolledWindow)
         let box = Unmanaged.passUnretained(self).toOpaque()
         signalHandlers = [
             playhouse_connect_adjustment(adjustment, "value-changed", box) { context in
                 MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().onBoundsChange?() }
             },
             playhouse_connect_adjustment(adjustment, "changed", box) { context in
-                MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().onLayoutChange?() }
+                MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().layoutDidChange() }
             },
         ]
         // AppKit's convention: a positive delta scrolls up.
@@ -288,11 +315,33 @@ public final class PHScrollSurface {
         )
     }
 
+    /// GtkViewport reports its new size (the adjustment's ::changed) only after it has placed
+    /// the document, at the end of its allocation, and the allocation it queues when the value
+    /// then changes is dropped as that allocation ends. An offset set while the change is being
+    /// reported, as the controller keeps the reader in place after a width change, places the
+    /// document again on the next pass of the main loop.
+    private var reportingLayoutChange = false
+    private var reallocationQueued = false
+
+    private func layoutDidChange() {
+        reportingLayoutChange = true
+        defer { reportingLayoutChange = false }
+        onLayoutChange?()
+    }
+
     public func setOffsetY(_ offsetY: CGFloat) {
         guard let adjustment else { return }
         let target = Double(offsetY).rounded()
         guard abs(gtk_adjustment_get_value(adjustment) - target) > 0.01 else { return }
         gtk_adjustment_set_value(adjustment, target)
+        guard reportingLayoutChange, !reallocationQueued else { return }
+        reallocationQueued = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            reallocationQueued = false
+            guard self.adjustment != nil, let viewport = gtk_scrolled_window_get_child(OpaquePointer(scrolledWindow)) else { return }
+            gtk_widget_queue_allocate(viewport)
+        }
     }
 
     public func startFrameUpdates(_ tick: @escaping () -> Void) {

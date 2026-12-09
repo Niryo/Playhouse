@@ -576,7 +576,8 @@ extension TaskConversationView {
                 .onTapGesture { openSubagent(activity) }
                 .hoverCursor(.pointingHand) // no-pointer: the gesture uses the same pointing-hand cursor over the atom.
             }
-            AtomButton(props: ButtonProps(style: "plain"), common: AtomCommon(help: "Open the read-only conversation for this agent"), action: {
+            // Filling the row as its label does, so the row's middle opens the agent on Linux too.
+            AtomButton(props: ButtonProps(style: "plain"), common: AtomCommon(help: "Open the read-only conversation for this agent", fillWidth: true, frameAlign: "leading"), action: {
                 openSubagent(activity)
             }) {
                 AtomStack(props: StackProps(axis: "v", spacing: 3, align: "leading", hitSurface: true), common: AtomCommon(fillWidth: true, frameAlign: "leading", paddingY: 5)) {

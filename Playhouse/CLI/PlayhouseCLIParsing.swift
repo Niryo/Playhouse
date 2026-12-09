@@ -358,7 +358,7 @@ extension PlayhouseCLI {
                     throw CLIError.unknownCommand(args)
                 }
             case "todo":
-                guard let action = tail.first else { throw CLIError.usage("Use: playhouse task todo add|complete|cancel|unset|list <task-id> ...") }
+                guard let action = tail.first else { throw CLIError.usage("Use: playhouse task todo add|start|complete|cancel|unset|list <task-id> ...") }
                 let values = Array(tail.dropFirst())
                 switch action {
                 case "add":
@@ -367,7 +367,7 @@ extension PlayhouseCLI {
                     return BridgeRequest(command: "task.todo.add", arguments: [
                         "taskID": .string(id), "titles": .array(try requiredFlag("--title", flags: flags).map(BridgeValue.string))
                     ])
-                case "complete", "cancel", "unset":
+                case "start", "complete", "cancel", "unset":
                     guard values.count == 2 else { throw CLIError.usage("Use: playhouse task todo \(action) <task-id> <todo-id>") }
                     return BridgeRequest(command: "task.todo.\(action)", arguments: ["taskID": .string(values[0]), "todoID": .string(values[1])])
                 case "list":

@@ -357,14 +357,13 @@ package struct PlayhouseRequestContext: Sendable {
         }
     }
 
-    /// The same values as `run`, for synchronous work on a thread of its own, outside any task.
-    /// A value added to one belongs in the other.
+    /// The values of `run` for synchronous work on a thread of its own, outside any task; a value
+    /// added to one belongs in the other. `origin` is left out: only main-actor code reads it, and
+    /// work on this thread can't reach that synchronously.
     package func runSynchronously<T>(_ operation: () throws -> T) rethrows -> T {
         try PlayhouseProcessEnvironment.$requestEnvironment.withValue(environment) {
             try Self.$diagnosticsScope.withValue(scope) {
-                try PluginServiceHost.$origin.withValue(origin) {
-                    try operation()
-                }
+                try operation()
             }
         }
     }

@@ -162,7 +162,7 @@ NUDGED_SUITE_COMMENTARY = "Starting the final suite in the background."
 NUDGED_SUITE_REPORT = "Final suite passed: all cases green."
 NUDGED_IMAGE_CAPTION = "Nudged turn screenshot"
 NUDGED_FINAL_ANSWER = "All checks passed and the screenshot is attached. The work is complete."
-TINY_PNG_HEX = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"
+TINY_PNG_HEX = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082"
 # Lines each held stage of the streamed follow turn adds; the first stage alone
 # outgrows the transcript viewport.
 STREAM_FOLLOW_STAGES = (20, 8, 8, 8, 8)
@@ -430,7 +430,7 @@ def write_session_entry(session_id, entry):
         handle.write(json.dumps({"timestamp": timestamp, "sessionId": session_id, **entry}) + "\n")
 
 
-def run_goal_command(session_id, arguments):
+def run_goal_command(session_id, arguments, before_result=lambda interrupted: None):
     """Claude Code's own `/goal`, as v2.1.311 runs it in stream-json mode: the command's output is
     a synthetic assistant message carrying `local_command_run`, the session transcript records
     the command (`commandRun`) and each check of the goal (`goal_status`), and a goal set this way
@@ -438,7 +438,9 @@ def run_goal_command(session_id, arguments):
     whether the turn ended because Playhouse interrupted it. `<executable>.goal-hold` keeps the
     goal's work going, after touching `<executable>.goal-working`, until the turn is interrupted.
     `<executable>.goal-clear-hold` keeps `/goal clear` from finishing, after touching
-    `<executable>.goal-clearing`, until the hold file is removed."""
+    `<executable>.goal-clearing`, until the hold file is removed. `before_result(interrupted)`
+    runs just before the turn's result goes out, which is when Playhouse may start the next
+    turn: a turn recorded after it could land after that next turn's record."""
     def command_output(value):
         write({"type": "assistant", "parent_tool_use_id": None, "uuid": f"fixture-goal-{time.time_ns()}",
                "local_command_run": {"command": "goal", "args": arguments},
@@ -460,6 +462,7 @@ def run_goal_command(session_id, arguments):
         output = "Goal cleared" if arguments == "clear" else "No goal set. Usage: `/goal <condition>`"
         record_command(output)
         command_output(output)
+        before_result(False)
         write({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "result": output})
         return False
     record_command(f"Goal set: {arguments}")
@@ -481,6 +484,7 @@ def run_goal_command(session_id, arguments):
                 write({"type": "control_response", "response": {
                     "subtype": "success", "request_id": control.get("request_id"), "response": {},
                 }})
+                before_result(True)
                 write({"type": "result", "subtype": "error", "is_error": True, "result": "Interrupted"})
                 return True
         raise TimeoutError("The held goal turn was not interrupted.")
@@ -489,6 +493,7 @@ def run_goal_command(session_id, arguments):
         "reason": "The fixture checked the condition and found it met.",
         "iterations": 1, "durationMs": 4000, "tokens": 1234}})
     text("msg_fixture_goal_met", f"The goal is met: {arguments}")
+    before_result(False)
     write({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
            "result": f"The goal is met: {arguments}"})
     return False
@@ -1234,10 +1239,14 @@ def main():
             goal_command = user_text.strip()
             if goal_command.startswith("/goal") and (len(goal_command) == 5 or goal_command[5].isspace()):
                 turn["goalCommand"] = goal_command[5:].strip()
-                turn["interrupted"] = run_goal_command(session_id, turn["goalCommand"])
-                history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-                history.setdefault("turns", []).append(dict(turn))
-                history_path.write_text(json.dumps(history), encoding="utf-8")
+
+                def record_goal_turn(interrupted):
+                    turn["interrupted"] = interrupted
+                    history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
+                    history.setdefault("turns", []).append(dict(turn))
+                    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+                run_goal_command(session_id, turn["goalCommand"], before_result=record_goal_turn)
                 continue
             if match := re.search(r"fill context to (\d+) tokens(?: (\d+) minutes ago)?", user_text.lower()):
                 filled = int(match.group(1))

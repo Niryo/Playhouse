@@ -531,15 +531,29 @@ class BridgeTestCases05:
         def green_polls():
             return [event for event in self.diagnostic_events() if event.get("event") == "plugin.pull_request_mode.followed"
                     and event.get("taskID") == followed["id"] and event.get("trigger") == "poll" and event.get("action") == "green"]
-        # A poll runs `gh` twice, and a host busy booting a VM has held one run of the
-        # fixture past 20 seconds; the wait ends as soon as a poll reads green.
-        deadline = time.monotonic() + 60
+        # A poll runs `gh` twice, and a host busy booting a VM or running other suites and
+        # Docker builds has held one run of the fixture past 60 seconds; the wait ends as
+        # soon as a poll reads green.
+        # The daemon exits 10 seconds after its last client request, and the service's own polls
+        # don't count, so a slow host could outlast that between polls; a status read every few
+        # seconds keeps it running, as an open window's watchers do.
+        deadline = time.monotonic() + 180
+        last_status = 0.0
         while time.monotonic() < deadline and not green_polls():
+            if time.monotonic() - last_status > 3:
+                self.assert_success(self.call_cli("status", extra_environment=service_environment)[0])
+                last_status = time.monotonic()
             time.sleep(0.25)
         self.assertTrue(green_polls(), "A poll should read the green checks.")
-        time.sleep(3)
+        # The daemon stays connected here too, so no poll is missing only because it exited.
+        def wait_connected(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                self.assert_success(self.call_cli("status", extra_environment=service_environment)[0])
+                time.sleep(min(1.5, max(0, end - time.monotonic())))
+        wait_connected(3)
         polls_when_green = len(follows("poll"))
-        time.sleep(3)
+        wait_connected(3)
         self.assertEqual(len(follows("poll")), polls_when_green, "A green PR isn't polled.")
         self.complete_fixture_turn(followed["id"], executable_name="codex-fixture-follow-review", extra_environment=service_environment)
         wait_for_follows("review", 2)
