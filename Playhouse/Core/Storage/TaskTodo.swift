@@ -26,8 +26,10 @@ package struct TaskTodo: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// The todos a task's conversation shows: at most `limit`, and how many more wait below them.
-/// Past the limit, done todos (completed or cancelled) drop out from the top, only as many as
-/// needed to make room, so finishing the top of the plan reveals what waits at the bottom.
+/// Done todos (completed or cancelled) come first and pending ones after them, each in list
+/// order. Past the limit, done todos drop out from the top, only as many as needed to make room,
+/// so finishing todos reveals what waits at the bottom and no pending todo drops while a done one
+/// still shows.
 package struct TaskTodoWindow: Equatable, Sendable {
     package static let defaultLimit = 12
 
@@ -35,15 +37,9 @@ package struct TaskTodoWindow: Equatable, Sendable {
     package let moreCount: Int
 
     package init(_ todos: [TaskTodo], limit: Int = Self.defaultLimit) {
-        var excess = todos.count - limit
-        var kept: [TaskTodo] = []
-        for todo in todos {
-            if excess > 0, todo.status != .pending {
-                excess -= 1
-            } else {
-                kept.append(todo)
-            }
-        }
+        let done = todos.filter { $0.status != .pending }
+        let ordered = done + todos.filter { $0.status == .pending }
+        let kept = ordered.dropFirst(min(max(todos.count - limit, 0), done.count))
         shown = Array(kept.prefix(limit))
         moreCount = kept.count - shown.count
     }

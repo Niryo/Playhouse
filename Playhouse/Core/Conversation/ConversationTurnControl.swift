@@ -845,6 +845,18 @@ package enum ConversationTurnLaunch {
         (error as? BridgeCommandError)?.code == stoppedBeforeStartCode
     }
 
+    /// Thrown from a Playhouse recovery prompt's launch when the provider started a turn of its
+    /// own while the prompt was being prepared: that turn settles the task, so the prompt is
+    /// never sent and the status is left to it.
+    package static let supersededBeforeStartCode = "turn_superseded"
+    package static var supersededBeforeStart: BridgeCommandError {
+        BridgeCommandError(code: supersededBeforeStartCode, message: "The provider started a turn of its own before this one.")
+    }
+
+    package static func isSupersededBeforeStart(_ error: Error) -> Bool {
+        (error as? BridgeCommandError)?.code == supersededBeforeStartCode
+    }
+
     /// Waits for the launching turn to start or for its send to end without one. A task that
     /// isn't launching reports a started turn, so callers go on to ask the provider.
     package static func settled(_ taskID: UUID) async -> End {

@@ -4,9 +4,9 @@ import PlayhouseCore
 import PlayhouseUI
 
 /// The task agent's todos (`task todo`), as a bare list floating at the transcript's leading edge,
-/// centered on its height, outside its scroll view, so the plan stays in sight while the reader scrolls. It shows
-/// at most 12 todos (`TaskTodoWindow`) and counts the rest below them; past that, finished todos
-/// drop off the top to reveal the ones waiting at the bottom. Completed todos fade and cancelled
+/// centered on its height, outside its scroll view, so the plan stays in sight while the reader scrolls. Finished
+/// todos sit above pending ones. It shows at most 12 todos (`TaskTodoWindow`) and counts the rest
+/// below them; past that, finished todos drop off the top to reveal the ones waiting at the bottom. Completed todos fade and cancelled
 /// ones are crossed out. A task with no todos shows nothing. It reads the task's todos in its own
 /// body, so a todo change redraws the list alone, not the transcript under it.
 package struct TaskTodosOverlay: PHView {

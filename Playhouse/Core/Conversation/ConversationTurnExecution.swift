@@ -617,6 +617,12 @@ extension ConversationManager {
             // The last point where nothing of this turn exists yet: past it the message is
             // recorded and sent, and a stop interrupts the provider turn instead.
             try ConversationTurnLaunch.checkStop(taskID)
+            // A recovery prompt yields to a turn the provider started on its own while the prompt
+            // was being prepared (a Codex Goal's next turn): `driveUnsettledTurns` checked before
+            // the send, but the send awaits on its way here, and the prompt would talk over it.
+            if isPlayhouseNudge, isSuperseded(taskID: taskID, client: client) {
+                throw ConversationTurnLaunch.supersededBeforeStart
+            }
             // Every turn is recorded locally, whichever provider runs it: the transcript is
             // Playhouse's own and never read back from a provider.
             let localTurnID = UUID().uuidString.lowercased()
@@ -742,6 +748,14 @@ extension ConversationManager {
                     "taskID": taskID.uuidString,
                     "provider": provider.rawValue,
                     "phase": phase
+                ])
+                throw error
+            }
+            if ConversationTurnLaunch.isSupersededBeforeStart(error) {
+                // Nothing reached the provider, and the provider's own turn keeps the task In Progress.
+                PlayhouseDiagnostics.record("conversation.send.superseded_before_start", fields: [
+                    "taskID": taskID.uuidString,
+                    "provider": provider.rawValue,
                 ])
                 throw error
             }
