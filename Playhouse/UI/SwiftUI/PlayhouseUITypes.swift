@@ -45,6 +45,9 @@ public typealias PHTimelineView<Schedule: SwiftUI.TimelineSchedule, Content> = S
 public typealias PHLayout = SwiftUI.Layout
 public typealias PHLayoutSubviews = SwiftUI.LayoutSubviews
 public typealias PHLayoutValueKey = SwiftUI.LayoutValueKey
+/// A composite a custom layout sees through to its body's views. SwiftUI's layouts already see
+/// through every composite, so it marks nothing here (see the Linux declaration).
+public protocol PHLayoutTransparent {}
 public typealias PHProposedViewSize = SwiftUI.ProposedViewSize
 public typealias PHViewDimensions = SwiftUI.ViewDimensions
 public typealias PHAlignment = SwiftUI.Alignment

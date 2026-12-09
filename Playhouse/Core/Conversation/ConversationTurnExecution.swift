@@ -617,9 +617,8 @@ extension ConversationManager {
             // The last point where nothing of this turn exists yet: past it the message is
             // recorded and sent, and a stop interrupts the provider turn instead.
             try ConversationTurnLaunch.checkStop(taskID)
-            // A recovery prompt yields to a turn the provider started on its own while the prompt
-            // was being prepared (a Codex Goal's next turn): `driveUnsettledTurns` checked before
-            // the send, but the send awaits on its way here, and the prompt would talk over it.
+            // Codex can start its own next turn just after the turn this nudge follows ended,
+            // while the nudge was being prepared; that turn settles the task instead.
             if isPlayhouseNudge, isSuperseded(taskID: taskID, client: client) {
                 throw ConversationTurnLaunch.supersededBeforeStart
             }
@@ -735,6 +734,15 @@ extension ConversationManager {
             )
         } catch {
             await titleGeneration?.value
+            if ConversationTurnLaunch.isSupersededBeforeStart(error) {
+                // Nothing reached the provider, and its own running turn owns the status.
+                PlayhouseDiagnostics.record("conversation.send.superseded_before_start", fields: [
+                    "taskID": taskID.uuidString,
+                    "provider": provider.rawValue,
+                    "phase": phase
+                ])
+                throw error
+            }
             if ConversationTurnLaunch.isStoppedBeforeStart(error) {
                 // Stopped before anything reached the provider: the message returns to the
                 // composer as the unsent draft and the task waits for the user.
@@ -748,14 +756,6 @@ extension ConversationManager {
                     "taskID": taskID.uuidString,
                     "provider": provider.rawValue,
                     "phase": phase
-                ])
-                throw error
-            }
-            if ConversationTurnLaunch.isSupersededBeforeStart(error) {
-                // Nothing reached the provider, and the provider's own turn keeps the task In Progress.
-                PlayhouseDiagnostics.record("conversation.send.superseded_before_start", fields: [
-                    "taskID": taskID.uuidString,
-                    "provider": provider.rawValue,
                 ])
                 throw error
             }

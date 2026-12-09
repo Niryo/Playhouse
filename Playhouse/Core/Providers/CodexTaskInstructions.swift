@@ -361,8 +361,9 @@ package enum TaskProgressReportInstructions {
     /// before the final reply, though agents still often run it after their answer.
     package static let chatPageCloseTurnSubcommand = "chat page close-turn"
 
-    /// Every kind is hidden from the transcript; `todo` is the agent's `task todo` bookkeeping,
-    /// which the floating todo list shows instead.
+    /// Playhouse's own bookkeeping calls, shown in the transcript like any other call; text written
+    /// around them stays one answer. `todo` is the agent's `task todo` bookkeeping, which the
+    /// floating todo list also shows.
     package enum ReportCommand { case progress, outcome, todo }
 
     /// Classifies a provider shell command as one of the reports these instructions request.

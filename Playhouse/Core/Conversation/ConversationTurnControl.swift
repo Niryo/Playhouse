@@ -845,12 +845,12 @@ package enum ConversationTurnLaunch {
         (error as? BridgeCommandError)?.code == stoppedBeforeStartCode
     }
 
-    /// Thrown from a Playhouse recovery prompt's launch when the provider started a turn of its
-    /// own while the prompt was being prepared: that turn settles the task, so the prompt is
-    /// never sent and the status is left to it.
+    /// Thrown when a private nudge is about to start but the provider has started a turn of its
+    /// own since the nudge was decided on (a Codex Goal's next work turn): that turn settles the
+    /// task, so the nudge is dropped rather than taking it over.
     package static let supersededBeforeStartCode = "turn_superseded"
     package static var supersededBeforeStart: BridgeCommandError {
-        BridgeCommandError(code: supersededBeforeStartCode, message: "The provider started a turn of its own before this one.")
+        BridgeCommandError(code: supersededBeforeStartCode, message: "The provider started a turn of its own before this reminder.")
     }
 
     package static func isSupersededBeforeStart(_ error: Error) -> Bool {

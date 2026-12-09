@@ -768,6 +768,10 @@ extension TaskConversationView {
                 followedTurnStreams -= 1
                 streamedReplyTargets[assistantMessageID] = nil
                 streamedRepliesAboveSteers[assistantMessageID] = nil
+                // A turn the provider started on its own as this one ended (a Codex Goal's next
+                // work turn) keeps the agent active, so no change of `providerTurnIsActive`
+                // announces it, and its writes while this send streamed were not reloaded.
+                if followedTurnStreams == 0, providerTurnIsActive { watchRunningTurnIfNeeded() }
             }
             do {
                 _ = try await conversationManager.setEffort(taskID: task.id, effort: selectedEffort)
@@ -1019,8 +1023,9 @@ extension TaskConversationView {
                 let finalAnswer = history.messages.last { (message: ConversationMessage) -> Bool in
                     message.role == .assistant && message.phase == "final_answer"
                 }
-                let completedTurnID: String? = finalAnswer?.turnID ?? history.messages.last?.turnID
-                if let completedTurnID {
+                // Only an answered turn folds, as when the history loads: a turn that recorded only
+                // commentary would otherwise hide every reply it gave until the task is reopened.
+                if let completedTurnID = finalAnswer?.turnID {
                     collapsedProgressTurnIDs.insert(completedTurnID)
                 }
                 Task { await refreshWorkspaceChanges() }

@@ -48,12 +48,17 @@ package enum PlayhouseStore {
         do {
             try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let open = openContainer(at: storeURL) { return open }
-            return try withSchemaRepairLock(at: storeURL) {
+            var releasedRemovedStore = false
+            let container = try withSchemaRepairLock(at: storeURL) {
                 let container = try PlayhouseModelContainer(storeURL: storeURL)
-                releaseRemovedContainers()
+                releasedRemovedStore = releaseRemovedContainers()
                 openContainers[storeURL.standardizedFileURL.path] = (container, fileNumber(storeURL))
                 return container
             }
+            // The provider clients of a removed directory go too, since their handlers hold that
+            // directory's store; outside the lock, which their shutdown never needs.
+            if releasedRemovedStore { ProviderClientScopes.releaseRemoved() }
+            return container
         } catch {
             var fields = PlayhouseDiagnostics.errorFields(error, includeUserInfoDetails: true)
             fields.merge(PlayhouseDiagnostics.storeContextFields(for: storeURL)) { _, new in new }
@@ -76,12 +81,15 @@ package enum PlayhouseStore {
 
     /// Drops the containers whose store file was removed or replaced since they opened, so a
     /// daemon that served many data directories (each test case has its own) stops holding their
-    /// connections. It runs only when a container opens, which is rare.
-    private static func releaseRemovedContainers() {
+    /// connections. It runs only when a container opens, which is rare. Returns whether it
+    /// dropped any.
+    private static func releaseRemovedContainers() -> Bool {
+        let count = openContainers.count
         openContainers = openContainers.filter { path, open in
             guard let current = fileNumber(URL(fileURLWithPath: path)) else { return false }
             return current == open.fileNumber
         }
+        return openContainers.count < count
     }
 
     private static func fileNumber(_ url: URL) -> Int? {

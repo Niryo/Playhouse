@@ -13,7 +13,13 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
     package var server: String? = nil
     package var tool: String? = nil
     package var durationMs: Int? = nil
-    package var startedAt: Date? = nil
+    /// Kept as it is stored and sent, to the millisecond (see `encode(to:)`), so an activity
+    /// equals its stored copy and saving it again changes nothing.
+    package var startedAt: Date? = nil {
+        didSet {
+            if let startedAt, case let stored = Self.storedStart(startedAt), stored != startedAt { self.startedAt = stored }
+        }
+    }
     package var isContextCompaction: Bool = false
     package var turnID: String? = nil
     package var timelineOrder: Int? = nil
@@ -85,7 +91,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
         self.server = server
         self.tool = tool
         self.durationMs = durationMs
-        self.startedAt = startedAt
+        self.startedAt = startedAt.map(Self.storedStart)
         self.isContextCompaction = isContextCompaction
         self.turnID = turnID
         self.timelineOrder = timelineOrder
@@ -112,7 +118,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
         server = try values.decodeIfPresent(String.self, forKey: .server)
         tool = try values.decodeIfPresent(String.self, forKey: .tool)
         durationMs = try values.decodeIfPresent(Int.self, forKey: .durationMs)
-        startedAt = try values.decodeIfPresent(Date.self, forKey: .startedAt)
+        startedAt = try Self.decodeStartedAt(values)
         isContextCompaction = try values.decodeIfPresent(Bool.self, forKey: .isContextCompaction) ?? false
         turnID = try values.decodeIfPresent(String.self, forKey: .turnID)
         timelineOrder = try values.decodeIfPresent(Int.self, forKey: .timelineOrder)
@@ -126,12 +132,66 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
         callTokenUsage = try values.decodeIfPresent(ConversationItemTokenUsage.self, forKey: .callTokenUsage)
     }
 
+    /// Written to the millisecond, whatever the encoder's date strategy: the bridge's ISO 8601
+    /// dates keep whole seconds, and a start a second early showed a call that had just started
+    /// as having run for a second (see `activeProcessSettleDelay`).
+    package func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(title, forKey: .title)
+        try values.encode(detail, forKey: .detail)
+        try values.encode(status, forKey: .status)
+        try values.encodeIfPresent(childThreadID, forKey: .childThreadID)
+        try values.encodeIfPresent(agentPath, forKey: .agentPath)
+        try values.encodeIfPresent(model, forKey: .model)
+        try values.encodeIfPresent(reasoningEffort, forKey: .reasoningEffort)
+        try values.encodeIfPresent(toolKind, forKey: .toolKind)
+        try values.encodeIfPresent(server, forKey: .server)
+        try values.encodeIfPresent(tool, forKey: .tool)
+        try values.encodeIfPresent(durationMs, forKey: .durationMs)
+        try values.encodeIfPresent(startedAt.map(Self.formattedStart), forKey: .startedAt)
+        try values.encode(isContextCompaction, forKey: .isContextCompaction)
+        try values.encodeIfPresent(turnID, forKey: .turnID)
+        try values.encodeIfPresent(timelineOrder, forKey: .timelineOrder)
+        try values.encodeIfPresent(backgroundTaskID, forKey: .backgroundTaskID)
+        try values.encodeIfPresent(backgroundTaskSummary, forKey: .backgroundTaskSummary)
+        try values.encodeIfPresent(summary, forKey: .summary)
+        try values.encodeIfPresent(input, forKey: .input)
+        try values.encodeIfPresent(output, forKey: .output)
+        try values.encodeIfPresent(afterMessageID, forKey: .afterMessageID)
+        try values.encodeIfPresent(compaction, forKey: .compaction)
+        try values.encodeIfPresent(callTokenUsage, forKey: .callTokenUsage)
+    }
+
+    private static let startedAtStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    /// `date` to the nearest millisecond, as `encode(to:)` writes it and the decoder reads it back.
+    private static func storedStart(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1_000).rounded() / 1_000)
+    }
+
+    /// A tenth of a millisecond past the start, so the format's milliseconds are the start's
+    /// whether it truncates or rounds the binary fraction.
+    private static func formattedStart(_ date: Date) -> String {
+        startedAtStyle.format(storedStart(date).addingTimeInterval(0.000_1))
+    }
+
+    /// A start written by `encode(to:)`, or as the decoder's date strategy reads dates, as
+    /// activities stored before it were.
+    private static func decodeStartedAt(_ values: KeyedDecodingContainer<CodingKeys>) throws -> Date? {
+        if let text = try? values.decodeIfPresent(String.self, forKey: .startedAt),
+           let date = (try? Date(text, strategy: startedAtStyle)) ?? (try? Date(text, strategy: Date.ISO8601FormatStyle())) {
+            return storedStart(date)
+        }
+        return try values.decodeIfPresent(Date.self, forKey: .startedAt).map(storedStart)
+    }
+
     /// Whether the conversation timeline shows this call as a tool row of its
-    /// own: agents and context compaction have dedicated rows instead, and
-    /// Playhouse's own progress and outcome reports are bookkeeping, not work.
+    /// own: agents and context compaction have dedicated rows instead. Every
+    /// other call is shown, Playhouse's own CLI calls included, so each call's
+    /// tokens are seen on the call that spent them.
     package var isTimelineToolCall: Bool {
         !isSubagent && !isContextCompaction
-            && input.map { TaskProgressReportInstructions.reportCommand(in: $0) == nil } != false
     }
 
     /// The standalone chat page this call loads into the agent's context, when the call is the

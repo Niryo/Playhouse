@@ -661,7 +661,8 @@ extension PlayhouseUITests {
             }, "This turn should add its own saved answer without the echoed command.")
             let answerBubble = element("assistant-message-\(try XCTUnwrap(visibleAnswer["id"] as? String))")
             XCTAssertTrue(answerBubble.waitToExist(timeout: 10), "The transcript should show this turn's own answer, not a prior matching reply.")
-            XCTAssertTrue(answerBubble.label.contains("Fixture answer with an echoed outcome."))
+            XCTAssertTrue(waitUntil({ answerBubble.label.contains("Fixture answer with an echoed outcome.") }, timeout: 5),
+                          "The answer bubble shows its text: \(answerBubble.label)")
             XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "task outcome")).count, 0, "The transcript must not show the echoed outcome command.")
         }
         relaunchApp()

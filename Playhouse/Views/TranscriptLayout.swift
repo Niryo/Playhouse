@@ -336,8 +336,9 @@ package struct TranscriptPageSeparator: Equatable {
 }
 
 /// The transcript's messages, each either rendered or part of a run of messages that share one
-/// box, which `TranscriptLayout` sizes from the messages' last measurements.
-package struct TranscriptMessageRows: PHView {
+/// box, which `TranscriptLayout` sizes from the messages' last measurements. The layout places
+/// each of them as a subview of its own (`PHLayoutTransparent`).
+package struct TranscriptMessageRows: PHView, PHLayoutTransparent {
     package let ids: [String]
     /// Per message, a summary of what its rows show (see `TranscriptGeometry`).
     package let signatures: [Int]

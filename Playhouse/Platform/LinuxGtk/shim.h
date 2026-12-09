@@ -1,4 +1,5 @@
 #include <gtk/gtk.h>
+#include <math.h>
 
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
@@ -108,6 +109,15 @@ static inline void playhouse_gtk_set_accessible_id(GtkWidget *widget, const char
 
 static inline void playhouse_gtk_set_accessible_label(GtkWidget *widget, const char *label) {
     gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+}
+
+/// An empty, pointer-transparent group that stands for one block of a rich label's text in the
+/// accessibility tree (macOS's text view reports each Markdown block as an element of its own).
+static inline GtkWidget *playhouse_accessible_text_block_new(void) {
+    GtkWidget *block = g_object_new(GTK_TYPE_BOX, "accessible-role", GTK_ACCESSIBLE_ROLE_GROUP, NULL);
+    gtk_widget_set_can_target(block, FALSE);
+    gtk_widget_set_can_focus(block, FALSE);
+    return block;
 }
 
 /// Takes the widget and everything inside it out of the accessibility tree, or puts it back.
@@ -1111,6 +1121,162 @@ static inline void playhouse_popover_focus_text_under_pointer(void *popover, voi
             return;
         }
     }
+}
+
+/// The widget `popover` points at: its parent, unless `playhouse_popover_keep_anchor_in_window`
+/// moved it out of a scroll view.
+static GtkWidget *playhouse_popover_anchor(GtkWidget *popover) {
+    GtkWidget *anchor = g_object_get_data(G_OBJECT(popover), "playhouse-popover-anchor");
+    return anchor ? anchor : gtk_widget_get_parent(popover);
+}
+
+static gboolean playhouse_popover_outside_scroll(GtkEventControllerScroll *controller, double dx, double dy, gpointer data) {
+    GtkWidget *popover = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(controller));
+    GtkWidget *anchor = playhouse_popover_anchor(popover);
+    GtkRoot *root = anchor ? gtk_widget_get_root(anchor) : NULL;
+    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!root || !pointer || dy == 0) return FALSE;
+    double x = 0, y = 0, sx = 0, sy = 0;
+    GdkSurface *own = gtk_native_get_surface(GTK_NATIVE(popover));
+    if (own && gdk_surface_get_device_position(own, pointer, &x, &y, NULL)) {
+        gtk_native_get_surface_transform(GTK_NATIVE(popover), &sx, &sy);
+        // Over the popover itself, its own content scrolls.
+        if (gtk_widget_pick(popover, x - sx, y - sy, GTK_PICK_DEFAULT)) return FALSE;
+    }
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(root));
+    if (!surface || !gdk_surface_get_device_position(surface, pointer, &x, &y, NULL)) return FALSE;
+    gtk_native_get_surface_transform(GTK_NATIVE(root), &sx, &sy);
+    GtkWidget *picked = gtk_widget_pick(GTK_WIDGET(root), x - sx, y - sy, GTK_PICK_DEFAULT);
+    for (GtkWidget *widget = picked; widget; widget = gtk_widget_get_parent(widget)) {
+        if (!GTK_IS_SCROLLED_WINDOW(widget)) continue;
+        GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(widget));
+        double page = gtk_adjustment_get_page_size(adjustment);
+        // A wheel click moves as far as GtkScrolledWindow's own: the page size to the 2/3.
+        double step = gtk_event_controller_scroll_get_unit(controller) == GDK_SCROLL_UNIT_WHEEL ? pow(page, 2.0 / 3.0) : 1;
+        double lower = gtk_adjustment_get_lower(adjustment), upper = gtk_adjustment_get_upper(adjustment) - page;
+        double value = gtk_adjustment_get_value(adjustment) + dy * step;
+        gtk_adjustment_set_value(adjustment, value < lower ? lower : (value > upper ? upper : value));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/// Scrolls the window's scroll view under the pointer when the wheel turns outside an open
+/// autohide popover. Its grab delivers those events to the popover, while a macOS transient
+/// popover lets the window under the pointer scroll and stays open.
+static inline void playhouse_popover_forward_outside_scroll(void *popover) {
+    GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(playhouse_popover_outside_scroll), NULL);
+    gtk_widget_add_controller(GTK_WIDGET(popover), scroll);
+}
+
+/// Stops the viewport inside `scrolled` from scrolling to the widget that takes the focus.
+static inline void playhouse_scrolled_window_disable_scroll_to_focus(void *scrolled) {
+    GtkWidget *child = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scrolled));
+    if (child && GTK_IS_VIEWPORT(child)) gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(child), FALSE);
+}
+
+/// Points `popover` at the part of its anchor inside the window, with the anchor where this
+/// frame's layout puts it: inside a scroll view, at its place in the content less the scroll
+/// offset, since the allocations still hold the offset of the last frame.
+static void playhouse_popover_clamp_anchor(GtkWidget *popover) {
+    GtkWidget *anchor = playhouse_popover_anchor(popover);
+    GtkWidget *parent = gtk_widget_get_parent(popover);
+    GtkRoot *root = anchor ? gtk_widget_get_root(anchor) : NULL;
+    graphene_rect_t origin;
+    if (!root || !parent || !gtk_widget_compute_bounds(parent, GTK_WIDGET(root), &origin)) return;
+    graphene_rect_t bounds;
+    GtkWidget *scrolled = gtk_widget_get_ancestor(anchor, GTK_TYPE_SCROLLED_WINDOW);
+    GtkWidget *viewport = scrolled ? gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scrolled)) : NULL;
+    GtkWidget *content = viewport && GTK_IS_VIEWPORT(viewport) ? gtk_viewport_get_child(GTK_VIEWPORT(viewport)) : NULL;
+    graphene_rect_t inContent, frame;
+    if (content && gtk_widget_is_ancestor(anchor, content) && gtk_widget_compute_bounds(anchor, content, &inContent)
+        && gtk_widget_compute_bounds(scrolled, GTK_WIDGET(root), &frame)) {
+        GtkScrolledWindow *window = GTK_SCROLLED_WINDOW(scrolled);
+        bounds = inContent;
+        bounds.origin.x += frame.origin.x - gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(window));
+        bounds.origin.y += frame.origin.y - gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(window));
+    } else if (!gtk_widget_compute_bounds(anchor, GTK_WIDGET(root), &bounds)) {
+        return;
+    }
+    double width = gtk_widget_get_width(GTK_WIDGET(root)), height = gtk_widget_get_height(GTK_WIDGET(root));
+    double left = bounds.origin.x, top = bounds.origin.y;
+    double right = left + bounds.size.width, bottom = top + bounds.size.height;
+    // Inside the window, at least a point of it, nearest where the anchor is.
+    double x0 = left < 0 ? 0 : (left > width - 1 ? width - 1 : left);
+    double y0 = top < 0 ? 0 : (top > height - 1 ? height - 1 : top);
+    double x1 = right > width ? width : (right < x0 + 1 ? x0 + 1 : right);
+    double y1 = bottom > height ? height : (bottom < y0 + 1 ? y0 + 1 : bottom);
+    // In the popover's parent's coordinates.
+    GdkRectangle rect = {
+        (int)floor(x0 - origin.origin.x), (int)floor(y0 - origin.origin.y), (int)ceil(x1 - x0), (int)ceil(y1 - y0),
+    };
+    GdkRectangle current;
+    if (!gtk_popover_get_pointing_to(GTK_POPOVER(popover), &current) || current.x != rect.x || current.y != rect.y
+        || current.width != rect.width || current.height != rect.height) {
+        gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    }
+}
+
+static gboolean playhouse_popover_clamp_tick(GtkWidget *popover, GdkFrameClock *clock, gpointer data) {
+    playhouse_popover_clamp_anchor(popover);
+    return G_SOURCE_CONTINUE;
+}
+
+/// Keeps what an open popover points at inside its window. GTK can't place the popup against
+/// an anchor scrolled out of the window and closes it, while a macOS popover stays open at the
+/// window's edge. A popover inside a scroll view moves to the scroll view's parent, which
+/// scrolling doesn't move: GTK places a popover again whenever its parent is laid out, and a
+/// scroll view keeps its reader's place by scrolling during a layout pass, after this frame's
+/// anchor was set. The anchor is set as each frame starts, after the frame's scrolling; setting
+/// it places the popup at once, and during a layout pass the popover can measure as nearly
+/// nothing, which GTK then closes as too small.
+static inline void playhouse_popover_keep_anchor_in_window(void *popover) {
+    GtkWidget *widget = GTK_WIDGET(popover);
+    GtkWidget *anchor = gtk_widget_get_parent(widget);
+    GtkWidget *scrolled = anchor ? gtk_widget_get_ancestor(anchor, GTK_TYPE_SCROLLED_WINDOW) : NULL;
+    GtkWidget *host = scrolled ? gtk_widget_get_parent(scrolled) : NULL;
+    if (host) {
+        g_object_set_data_full(G_OBJECT(widget), "playhouse-popover-anchor", g_object_ref(anchor), g_object_unref);
+        g_object_ref(widget);
+        gtk_widget_unparent(widget);
+        gtk_widget_set_parent(widget, host);
+        g_object_unref(widget);
+        playhouse_popover_clamp_anchor(widget);
+    }
+    gtk_widget_add_tick_callback(widget, playhouse_popover_clamp_tick, NULL, NULL);
+}
+
+static gboolean playhouse_popover_hide_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    GObject *object = g_value_get_object(&values[0]);
+    if (!GTK_IS_POPOVER(object) || !g_object_get_data(object, "playhouse-reopens")) return TRUE;
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(object));
+    // An outside click hides the popup's surface first, and Escape is recorded: a popdown with
+    // the surface still shown is GTK's own, as when it found the popup placed too small.
+    gboolean byGtk = surface && gdk_surface_get_mapped(surface) && !g_object_get_data(object, "playhouse-closed-by-key");
+    g_object_set_data(object, "playhouse-closed-by-layout", GINT_TO_POINTER(byGtk));
+    return TRUE;
+}
+
+/// Marks `popover` to tell, when it closes, whether GTK closed it on its own rather than the
+/// person (`playhouse_popover_closed_by_layout`). GTK pops a popover down when the popup it
+/// placed is smaller than its content, which happens when its anchor scrolls away within a
+/// layout pass; a macOS popover stays open then, so the view opens it again.
+static inline void playhouse_popover_track_layout_close(void *popover) {
+    GObject *display = G_OBJECT(gdk_display_get_default());
+    if (!g_object_get_data(display, "playhouse-popover-hide-hook")) {
+        g_object_set_data(display, "playhouse-popover-hide-hook", display);
+        g_signal_add_emission_hook(g_signal_lookup("hide", GTK_TYPE_WIDGET), 0, playhouse_popover_hide_hook, NULL, NULL);
+    }
+    g_object_set_data(G_OBJECT(popover), "playhouse-reopens", GINT_TO_POINTER(1));
+}
+
+static inline gboolean playhouse_popover_closed_by_layout(void *popover) {
+    gboolean closed = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popover), "playhouse-closed-by-layout"));
+    g_object_set_data(G_OBJECT(popover), "playhouse-closed-by-layout", NULL);
+    return closed;
 }
 
 /// Gives `button` a window-wide keyboard shortcut (as SwiftUI's `keyboardShortcut`): `keyval`

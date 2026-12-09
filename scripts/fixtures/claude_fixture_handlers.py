@@ -96,12 +96,19 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         counter.write_text(str(number))
         first, second, answer = (f"msg_call_tokens_{number}_{index}" for index in range(3))
         read_id, glob_id = f"toolu_call_tokens_read_{number}", f"toolu_call_tokens_glob_{number}"
-        # Claude Code writes one event per content block of a call, each with the call's usage.
+        # Claude Code writes one event per content block of a call, each with the call's usage as
+        # it stood when the call started, its output count still partial; the call's final usage
+        # arrives in the message_delta that ends its stream.
         # README.md is read with a shell call, which collapses in the timeline.
-        runtime.text(first, runtime.CALL_TOKENS_COMMENTARY, runtime.CALL_TOKENS_CALLS[0])
+        partial = dict(runtime.CALL_TOKENS_CALLS[0], output_tokens=runtime.CALL_TOKENS_PARTIAL_OUTPUT)
+        runtime.write({"type": "stream_event", "parent_tool_use_id": None,
+                       "event": {"type": "message_start", "message": {"id": first, "role": "assistant", "usage": partial}}})
+        runtime.text(first, runtime.CALL_TOKENS_COMMENTARY, partial)
         runtime.assistant(first, [{"type": "tool_use", "id": read_id, "name": "Bash",
                                    "input": {"command": "cat README.md", "description": "Read the README"}}],
-                          runtime.CALL_TOKENS_CALLS[0])
+                          partial)
+        runtime.write({"type": "stream_event", "parent_tool_use_id": None,
+                       "event": {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": runtime.CALL_TOKENS_CALLS[0]}})
         contents = "\n".join(f"line {index}: fixture README text" for index in range(1, 9))
         runtime.write({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": read_id, "content": contents, "is_error": False}]}})
@@ -109,11 +116,13 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
                           runtime.CALL_TOKENS_CALLS[1])
         runtime.write({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": glob_id, "content": "README.md", "is_error": False}]}})
-        # A task reports its outcome, a standalone chat closes its page's turn; neither is shown.
+        # A task reports its outcome, a standalone chat closes its page's turn, in a call of its own
+        # that is shown like any other tool call, with its own usage.
         report = (runtime.report_command(instructions, " task outcome ", "completed")
                   or runtime.report_command(instructions, " chat page close-turn "))
         if report:
-            commands.append({"command": report, "output": runtime.run_tool(f"toolu_call_tokens_report_{number}", "Bash", {"command": report}, report)})
+            commands.append({"command": report, "output": runtime.run_tool(
+                f"toolu_call_tokens_report_{number}", "Bash", {"command": report}, report, runtime.CALL_TOKENS_REPORT_CALL)})
         runtime.text(answer, runtime.CALL_TOKENS_ANSWER, runtime.CALL_TOKENS_CALLS[2])
     elif user_text.rstrip().endswith(runtime.CHAT_CLOSE_FIRST_PROMPT):
         close_turn = runtime.report_command(instructions, " chat page close-turn ")
@@ -925,7 +934,9 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             summary_ready = runtime.Path(str(runtime.sys.argv[0]) + ".background-summary-ready")
             summary_release = runtime.Path(str(runtime.sys.argv[0]) + ".background-summary-release")
             summary_ready.write_text("Status-only completion sent.\n", encoding="utf-8")
-            summary_deadline = runtime.time.monotonic() + 30
+            # The GTK suite inspects the running agent's window between these markers, which
+            # takes longer than the macOS suite's 30 seconds.
+            summary_deadline = runtime.time.monotonic() + 120
             while not summary_release.exists() and runtime.time.monotonic() < summary_deadline:
                 runtime.time.sleep(0.02)
             if not summary_release.exists():

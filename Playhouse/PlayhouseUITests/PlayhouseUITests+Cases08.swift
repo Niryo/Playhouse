@@ -376,9 +376,12 @@ extension PlayhouseUITests {
         defer {
             if !apiReservationReleased { try? apiReservation.release() }
         }
+        XCTAssertTrue(element("conversation-repository-badge-primary").waitToExist(timeout: 10), "The repository badge shows before its removal.")
         let removed = try runCLI(["task", "repository", "remove", apiTaskID, "--repo", fixture.primary.path])["result"] as? [String: Any]
         XCTAssertEqual((removed?["repositoryWorktrees"] as? [Any])?.count, 0)
-        XCTAssertFalse(element("conversation-repository-badge-primary").exists, "API removal should immediately update the visible repository badges.")
+        // Before the reservation below is released: the badge goes with the record, not with the worktree.
+        XCTAssertTrue(waitUntil({ !self.element("conversation-repository-badge-primary").exists }, timeout: 5),
+                      "API removal should immediately update the visible repository badges.")
         XCTAssertTrue(FileManager.default.fileExists(atPath: apiWorktreePath), "The active turn worktree must remain until its reservation releases.")
         try apiReservation.release()
         apiReservationReleased = true

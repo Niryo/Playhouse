@@ -221,12 +221,19 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
         gtk_label_set_yalign(label, 0)
         gtk_widget_set_halign(widget.widgetPointer, GTK_ALIGN_FILL)
         context.coordinator.attach(widget)
-        return widget
+        // Text whose blocks are accessibility elements of their own (a transcript message's
+        // Markdown) lays them over the label, each on its lines; other text stays one label.
+        guard !text.accessibilityBlocks.isEmpty else { return widget }
+        let overlay = Gtk.Widget(gtk_overlay_new())
+        gtk_overlay_set_child(OpaquePointer(overlay.widgetPointer), widget.widgetPointer)
+        context.coordinator.attachBlockOverlay(overlay)
+        return overlay
     }
 
     func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
         context.coordinator.text = text
         context.coordinator.onCommentHover = onCommentHover
+        let widget = context.coordinator.labelWidget ?? widget
         let label = OpaquePointer(widget.widgetPointer)
         let formatted = text.formattedText ?? NSAttributedString(string: text.text)
         // `@` mentions in the accent color, then side-chatted text in purple and commented text in
@@ -258,9 +265,11 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
         if let identifier = text.accessibilityIdentifier {
             playhouse_gtk_set_accessible_id(widget.widgetPointer, identifier)
         }
+        context.coordinator.updateBlocks(text.accessibilityBlocks)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
+        let gtkWidget = context.coordinator.labelWidget ?? gtkWidget
         let natural = Double(playhouse_widget_natural_width(gtkWidget.widgetPointer))
         // Markdown prose fills the width it is offered, as macOS's text view does, so what is
         // drawn over a short reply (the selection's Comment and Side chat pill) is placed in the
@@ -286,6 +295,7 @@ private final class RichLabelCoordinator {
     /// is reported, as macOS's text view reports every selection change.
     func attach(_ widget: Gtk.Widget) {
         self.widget = widget
+        labelWidget = widget
         guard let legacy = gtk_event_controller_legacy_new() else { return }
         gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE)
         let handler: @convention(c) (UnsafeMutableRawPointer?, OpaquePointer?, UnsafeMutableRawPointer?) -> gboolean = { _, event, context in
@@ -423,6 +433,74 @@ private final class RichLabelCoordinator {
                             width: max(1, maxX - minX), height: max(1, Double(hitRect.height) / scale))
         return LinuxCommentHover(sourceID: "\(text.responseCommentSourcePrefix):\(range.location)",
                                  selectedText: selectedText, comment: comment, anchor: anchor)
+    }
+
+    /// The label, kept here because an overlay of accessibility blocks can wrap it.
+    private(set) var labelWidget: Gtk.Widget?
+    private var blockOverlay: Gtk.Widget?
+    private var blockWidgets: [UnsafeMutablePointer<GtkWidget>] = []
+    private var blocks: [SelectableTextAccessibilityBlock] = []
+
+    /// Places each block's element over its lines whenever the overlay lays out its label.
+    func attachBlockOverlay(_ overlay: Gtk.Widget) {
+        blockOverlay = overlay
+        let handler: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<GtkWidget>?, UnsafeMutablePointer<GdkRectangle>?,
+                                     UnsafeMutableRawPointer?) -> gboolean = { _, child, allocation, context in
+            guard let child, let allocation, let context else { return 0 }
+            let coordinator = Unmanaged<RichLabelCoordinator>.fromOpaque(context).takeUnretainedValue()
+            return MainActor.assumeIsolated {
+                guard let rect = coordinator.blockRect(of: child) else { return 0 }
+                allocation.pointee = rect
+                return 1
+            }
+        }
+        _ = g_signal_connect_data(UnsafeMutableRawPointer(overlay.widgetPointer), "get-child-position", unsafeBitCast(handler, to: GCallback.self),
+                                  Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
+    }
+
+    /// One accessibility element per block, identified and labeled as on macOS.
+    func updateBlocks(_ newBlocks: [SelectableTextAccessibilityBlock]) {
+        guard let blockOverlay, newBlocks != blocks else { return }
+        let overlay = OpaquePointer(blockOverlay.widgetPointer)
+        while blockWidgets.count > newBlocks.count {
+            gtk_overlay_remove_overlay(overlay, blockWidgets.removeLast())
+        }
+        while blockWidgets.count < newBlocks.count, let block = playhouse_accessible_text_block_new() {
+            gtk_overlay_add_overlay(overlay, block)
+            blockWidgets.append(block)
+        }
+        for (index, block) in newBlocks.enumerated() where index >= blocks.count || blocks[index] != block {
+            playhouse_gtk_set_accessible_id(blockWidgets[index], block.identifier)
+            playhouse_gtk_set_accessible_label(blockWidgets[index], block.label)
+        }
+        blocks = newBlocks
+        gtk_widget_queue_allocate(blockOverlay.widgetPointer)
+    }
+
+    /// The lines `child`'s block spans, across the label's width, in the overlay's coordinates.
+    fileprivate func blockRect(of child: UnsafeMutablePointer<GtkWidget>) -> GdkRectangle? {
+        guard let index = blockWidgets.firstIndex(of: child), index < blocks.count, let labelWidget, let text else { return nil }
+        let range = blocks[index].range
+        let shown = text.formattedText?.string ?? text.text
+        let label = OpaquePointer(labelWidget.widgetPointer)
+        guard range.length > 0, NSMaxRange(range) <= (shown as NSString).length,
+              let layout = gtk_label_get_layout(label), let characters = gtk_label_get_text(label) else { return GdkRectangle() }
+        var offsetX: Int32 = 0, offsetY: Int32 = 0
+        gtk_label_get_layout_offsets(label, &offsetX, &offsetY)
+        func byteIndex(_ utf16: Int) -> Int32 {
+            let offset = LinuxTextOffsets.characterOffset(utf16, in: shown)
+            return Int32(UnsafeRawPointer(g_utf8_offset_to_pointer(characters, glong(offset))) - UnsafeRawPointer(characters))
+        }
+        var first = PangoRectangle(), last = PangoRectangle(), ink = PangoRectangle(), logical = PangoRectangle()
+        pango_layout_index_to_pos(layout, byteIndex(range.location), &first)
+        pango_layout_index_to_pos(layout, byteIndex(NSMaxRange(range) - 1), &last)
+        pango_layout_get_extents(layout, &ink, &logical)
+        let scale = Double(PANGO_SCALE)
+        let top = Double(min(first.y, last.y)) / scale
+        let bottom = Double(max(first.y + first.height, last.y + last.height)) / scale
+        return GdkRectangle(x: offsetX + Int32(Double(logical.x) / scale), y: offsetY + Int32(top.rounded(.down)),
+                            width: max(1, Int32((Double(logical.width) / scale).rounded(.up))),
+                            height: max(1, Int32((bottom - top).rounded(.up))))
     }
 
     private func scheduleReport(clearing: Bool, click: (Double, Double)? = nil) {
@@ -880,8 +958,9 @@ private final class ChatEditorCoordinator {
             let paste = Unmanaged.passRetained(PastedImageHandler(editor.onPasteImage)).toOpaque()
             playhouse_clipboard_read_png({ context, bytes, length in
                 let handler = Unmanaged<PastedImageHandler>.fromOpaque(context!).takeRetainedValue()
-                guard let bytes, length > 0 else { return }
-                let data = Data(bytes: bytes, count: Int(length))
+                // An offered image GDK can't decode still reaches the composer, which rejects it
+                // with its validation error, as macOS rejects malformed pasteboard image bytes.
+                let data = bytes.map { Data(bytes: $0, count: Int(length)) } ?? Data()
                 MainActor.assumeIsolated { handler.paste(data) }
             }, paste)
             return true

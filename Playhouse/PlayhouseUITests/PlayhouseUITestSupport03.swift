@@ -106,10 +106,14 @@ extension PlayhouseUITests {
             predicate: NSPredicate(format: "label == %@ OR value == %@", expected, expected),
             object: target
         )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [expectation], timeout: 5),
-            .completed,
-            "Unexpected text for \(identifier): label=\(target.label), value=\(String(describing: target.value))",
+        let waited = XCTWaiter.wait(for: [expectation], timeout: 5)
+        // On a loaded host one accessibility snapshot can take seconds, so the expectation may get
+        // no evaluation in after the text settles: judge by the text as it reads now.
+        let label = target.label
+        let value = target.value
+        XCTAssertTrue(
+            waited == .completed || label == expected || value as? String == expected,
+            "Unexpected text for \(identifier): label=\(label), value=\(String(describing: value))",
             file: file,
             line: line
         )

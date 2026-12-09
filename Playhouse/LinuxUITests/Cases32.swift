@@ -2132,7 +2132,7 @@ extension LinuxUIFixture {
         try click(waitFor("close-token-stats-button"))
         try waitForAbsence("token-stats", timeout: .seconds(5))
     }
-    // case-contract: test_claude_items_show_call_token_usage | Each message and tool call a Claude model call produced shows what that call cost: its new input, cached input, cache writes and output. After a Claude task turn (Show call tokens.) that writes commentary and reads README.md with a shell command in one call, runs Glob in a second and answers in a third, the history marks each call once, on the last item it produced that the conversation shows: the shell call carries the first call's usage (12 input, 1,000 cached, 0 cache write, 30 output), the Glob call the second's (20, 1,100, 50, 15) and the final answer, stored under its own final ID, the third's (5, 1,200, 0, 8), each as one call, while the commentary and the prompt carry none, a second read returns the same marks, and a second such turn marks its own items the same way. An earlier story turn (Tell me a story.), whose answer joins the text of its two calls, marks only that answer, with both calls summed (2 calls: 220 input, 900 cached, 80 cache write, 60 output). A paged read (--limit) that splits these turns gives every item it holds the same marks as the full read. A standalone chat turn with the same prompt marks its shell call, Glob call and answer the same way, through the same history read. Each line reads its calls' total, then the input sent fresh (cache writes included), a slash and the cached input, then the output, so its parts add up to the total. In the open task an answer shows its own calls' line on the line with its time, above the answer: the story answer's 1.3K tokens in 2 calls (input 300 / 900, output 60) and the call-tokens answer's 1.2K tokens (input 5 / 1.2K, output 8), and an answer that ends its turn also shows the whole turn's token counter directly beneath it; in the turn's Worked for the commentary shows no line, and the shell call's and the Glob call's rows, which are collapsed, show none until expanded, when each shows its call's line at its bottom, beside its duration (1K tokens (input 12 / 1K, output 30); 1.2K tokens (input 70 / 1.1K, output 15)), hidden again once collapsed, and hovering the Glob call's line shows a tooltip with its exact counts that explains the number after the slash is the cached input. After the second turn the first turn's calls, loaded on an earlier page as the reader scrolls up, render inline with the same marks: the Glob call, which does not collapse, shows its line at its bottom, while the shell call, which collapses, shows none until expanded. The standalone chat shows its answer's call line beside its time, wrapped in its narrow column rather than cut off, and its turn's counter beneath the answer the same way. Claude reports each call's usage on the events of its content blocks with the call's message ID, a Claude-specific path, so Codex has its own case.
+    // case-contract: test_claude_items_show_call_token_usage | Each message and tool call a Claude model call produced shows what that call cost: its new input, cached input, cache writes and output. After a Claude task turn (Show call tokens.) that writes commentary and reads README.md with a shell command in one call, runs Glob in a second, runs Playhouse's own outcome report in a third and answers in a fourth, the history marks each call once, on the last item it produced that the conversation shows: the shell call carries the first call's final usage (12 input, 1,000 cached, 0 cache write, 30 output), which arrives once the call's stream ends and replaces the 2 output tokens its content blocks streamed with, the Glob call the second's (20, 1,100, 50, 15), the report call, a timeline row with its command and place like any other tool call, the third's (9, 1,300, 0, 4) and the final answer, stored under its own final ID, the fourth's (5, 1,200, 0, 8), each as one call, while the commentary and the prompt carry none, a second read returns the same marks, and a second such turn marks its own items the same way. An earlier story turn (Tell me a story.), whose answer joins the text of its two calls, marks only that answer, with both calls summed (2 calls: 220 input, 900 cached, 80 cache write, 60 output). A paged read (--limit) that splits these turns gives every item it holds the same marks as the full read. A standalone chat turn with the same prompt, whose report is its chat page close-turn, marks its shell call, Glob call, report call and answer the same way, through the same history read. Each line reads its calls' total, then the input sent fresh (cache writes included), a slash and the cached input, then the output, so its parts add up to the total. In the open task an answer shows its own calls' line on the line with its time, above the answer: the story answer's 1.3K tokens in 2 calls (input 300 / 900, output 60) and the call-tokens answer's 1.2K tokens (input 5 / 1.2K, output 8), and an answer that ends its turn also shows the whole turn's token counter directly beneath it; in the turn's Worked for the commentary shows no line, and the shell call's, the Glob call's and the report call's rows, which are collapsed, show none until expanded, when each shows its call's line at its bottom, beside its duration (1K tokens (input 12 / 1K, output 30); 1.2K tokens (input 70 / 1.1K, output 15); 1.3K tokens (input 9 / 1.3K, output 4)), hidden again once collapsed, and hovering the Glob call's line shows a tooltip with its exact counts that explains the number after the slash is the cached input. After the second turn the first turn's calls, loaded on an earlier page as the reader scrolls up, render inline with the same marks: the Glob call, which does not collapse, shows its line at its bottom, while the shell call, which collapses, shows none until expanded, and the outcome report renders inline as a shell call showing its task outcome command and, once shown, its own call's line (1.3K tokens (input 9 / 1.3K, output 4)). The standalone chat shows its answer's call line beside its time, wrapped in its narrow column rather than cut off, and its turn's counter beneath the answer the same way. Claude reports each call's usage on the events of its content blocks with the call's message ID, a Claude-specific path, so Codex has its own case.
     func test_claude_items_show_call_token_usage() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-call-tokens")
         let executable = try unwrap(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"])
@@ -2181,7 +2181,12 @@ extension LinuxUIFixture {
         try click(waitFor("codex-activity-disclosure"))
         _ = try waitFor("codex-activity-details", timeout: .seconds(5))
         try assert(lineText(turn.commentary) == nil, "The commentary's call is shown on its Read call.")
-        for (call, label) in [(turn.read, "1K tokens (input 12 / 1K, output 30)"), (turn.glob, "1.2K tokens (input 70 / 1.1K, output 15)")] {
+        // The shell call's output is its call's final 30, not the 2 its blocks streamed with, and
+        // Playhouse's own outcome report is a row like any other, with its own call's tokens.
+        for (call, label) in [
+            (turn.read, "1K tokens (input 12 / 1K, output 30)"), (turn.glob, "1.2K tokens (input 70 / 1.1K, output 15)"),
+            (turn.report, "1.3K tokens (input 9 / 1.3K, output 4)"),
+        ] {
             _ = try waitFor("codex-activity-row-\(call)", timeout: .seconds(5))
             try assert(lineText(call) == nil, "A collapsed row shows no tokens.")
             try click(waitFor("codex-activity-toggle-\(call)"))
@@ -2198,6 +2203,9 @@ extension LinuxUIFixture {
                     + "and the number after the slash was read from the cache."
                 try assert(callLine.help == help, "The line's tooltip explains the slash: \(callLine.help ?? "none")")
                 try attachRegionScreenshot([row, callLine], named: "An expanded Worked for row with its call tokens at the bottom")
+            }
+            if call == turn.report {
+                try attachRegionScreenshot([row, callLine], named: "Playhouse's outcome report is a Worked for row with its own call tokens")
             }
             try click(waitFor("codex-activity-toggle-\(call)"))
             try waitForAbsence("conversation-item-token-usage-\(call)", timeout: .seconds(5))
@@ -2216,6 +2224,13 @@ extension LinuxUIFixture {
         try attach("Inline tool calls show their call tokens")
         try click(waitFor("conversation-tool-call-toggle-\(turn.read)"))
         try waitForAbsence("conversation-item-token-usage-\(turn.read)", timeout: .seconds(5))
+        // Playhouse's own outcome report renders inline like any other shell call, with its command and its own tokens.
+        _ = try unwrap(try scrollTranscriptUntilExists("conversation-tool-call-\(turn.report)"), "The first turn's outcome report renders inline.")
+        try assert((textOf("conversation-tool-call-command-\(turn.report)") ?? "").contains("task outcome"), "The report row shows its command.")
+        if lineText(turn.report) == nil { try click(waitFor("conversation-tool-call-toggle-\(turn.report)")) }
+        try assertLine(turn.report, reads: "1.3K tokens (input 9 / 1.3K, output 4)")
+        try attachRegionScreenshot([waitFor("conversation-tool-call-\(turn.report)"), waitFor("conversation-item-token-usage-\(turn.report)")],
+                                   named: "Playhouse's outcome report renders inline with its own call tokens")
 
         // The standalone chat draws its messages with the same rows; its entry is on the board.
         try click(waitFor("back-to-board-button"))
@@ -2248,7 +2263,7 @@ extension LinuxUIFixture {
     }
 
     /// The items of one call-tokens turn, read from the conversation's history.
-    func callTokensTurnLinux(conversationID: String, prompt: String, index: Int) throws -> (answer: String, commentary: String, read: String, glob: String) {
+    func callTokensTurnLinux(conversationID: String, prompt: String, index: Int) throws -> (answer: String, commentary: String, read: String, glob: String, report: String) {
         let history = try cli(["conversation", "history", conversationID])
         let messages = try unwrap(history["messages"] as? [[String: Any]])
         let activities = history["timelineActivities"] as? [[String: Any]] ?? []
@@ -2263,7 +2278,8 @@ extension LinuxUIFixture {
         func activity(_ prefix: String) throws -> String {
             try unwrap(activities.first { $0["turnID"] as? String == turnID && ($0["id"] as? String)?.hasPrefix(prefix) == true }?["id"] as? String)
         }
-        return (try message("final_answer"), try message("commentary"), try activity("toolu_call_tokens_read_"), try activity("toolu_call_tokens_glob_"))
+        return (try message("final_answer"), try message("commentary"), try activity("toolu_call_tokens_read_"), try activity("toolu_call_tokens_glob_"),
+                try activity("toolu_call_tokens_report_"))
     }
 
     // case-contract: test_codex_items_show_call_token_usage | Each message and tool call a Codex model call produced shows what that call cost. After a Codex task turn whose app-server streams commentary and reports a first call's usage, streams a command and reports a second call's, then streams the answer and reports a third call's, the history marks the commentary with the first call (100 input, 700 cached, 0 cache write, 10 output; Codex's input count includes its cached part), the command with the second (200, 1,000, 0, 30) and the final answer, stored under its own final ID, with the third (100, 1,400, 0, 12), each as one call, while the prompt carries none, and a second such turn marks its own items the same way. In the open task the answer, which ends its turn, shows its own call's line on the line with its time, above the answer (1.5K tokens (input 100 / 1.4K, output 12)), and the turn's token counter directly beneath it (1,050 tokens: input 650 / 250, output 150); in the turn's Worked for, which is collapsed, the commentary's progress panel shows 810 tokens (input 100 / 700, output 10) at its bottom once Worked for is expanded, and the command row shows no line until expanded, when it shows 1.2K tokens (input 200 / 1K, output 30) at its bottom, beside its duration. Codex reports a call's usage once its items have started, without naming the call, so its items are attributed by order, a Codex-specific path.

@@ -241,6 +241,16 @@ package final class CodexAppServerClient: ConversationProviderClient {
     }
     package func wasLastTurnInterrupted(threadID: String) -> Bool { interruptedThreadIDs.contains(threadID) }
     package var actionRequestHandler: (() -> Void)?
+    /// Drops the handlers task conversations installed on this client. They hold their
+    /// conversation, which holds this client, so a client that is let go (its data
+    /// directory removed, `ProviderClientScopes`) would otherwise never be freed.
+    package func removeConversationHandlers() {
+        contextlessTurnStartHandlers.removeAll()
+        contextlessTurnRecorders.removeAll()
+        contextlessTurnEntries.removeAll()
+        contextlessTurnIDs.removeAll()
+        actionRequestHandler = nil
+    }
     // History reads and other sends can change the displayed thread while a
     // provider turn is waiting. Question ownership follows the requesting thread.
     package struct UserInputContext {

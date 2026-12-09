@@ -107,6 +107,10 @@ package final class ClaudeSessionRunner {
     /// What each model call (by message ID) has reported so far, so the live
     /// counter adds a call once and only its later growth after that.
     package var liveCallUsage: [String: (sent: Int, output: Int, usage: ConversationTokenUsage)] = [:]
+    /// The model call each agent is streaming (by parent tool ID, "" for the main agent), whose
+    /// final usage its stream's `message_delta` carries, and the calls that final usage arrived for.
+    package var streamingCallIDs: [String: String] = [:]
+    package var finalCallIDs = Set<String>()
     package var sawCommandLifecycle = false
     package var sessionWasMissing = false
     package var turnCompletion = TurnCompletion()
