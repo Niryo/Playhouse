@@ -169,6 +169,17 @@ extension BoardTaskManager {
                 PlayhouseDiagnostics.record("task.outcome.legacy_in_progress", fields: ["taskID": id.uuidString])
                 return (outcome, TurnOutcome.legacyInProgressGuidance)
             }
+            if parsed == .completed {
+                let open = try self.todos(id).filter { !$0.status.isDone }
+                if !open.isEmpty {
+                    let list = open.map { "#\($0.id) \($0.title)" }.joined(separator: ", ")
+                    let count = open.count == 1 ? "1 todo is" : "\(open.count) todos are"
+                    throw BridgeCommandError(
+                        code: "invalid_argument",
+                        message: "\(count) still open: \(list). Complete each one that is done, cancel each one that no longer applies, then report the outcome again."
+                    )
+                }
+            }
             let stored = TurnOutcome.storedReport(parsed, reason: parsed == .blocked ? trimmedReason : nil)
             try Data(stored.utf8).write(to: outcomeURL, options: .atomic)
             return (outcome, nil)

@@ -2,7 +2,7 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases07:
-    # case-contract: test_task_stopping_outcomes_and_single_recovery_prompt | A turn has three stopping outcomes and none for unfinished work. A blocked report needs a reason and settles the task in Blocked with that reason; a blocked report without one, or with one longer than 500 characters, is rejected, as is a reason on any other outcome; a legacy in-progress report is answered with guidance, records nothing, withdraws an outcome staged earlier in the turn, and leaves the task In Progress. A turn that ends with no stopping outcome and nothing running gets exactly one private recovery prompt, during which the task stays In Progress; a completed report in that turn settles the task in Review, and a recovery turn that also ends unsettled leaves the task Blocked with a missing-outcome reason and no further prompts. The recovery prompt and its reply appear in the conversation history as a Playhouse-sent message and its reply. The user taking the work back ends Playhouse's private driving: stopping the recovery turn keeps the Stop's Waiting Response with no failure reason, and a queued follow-up runs next instead of a recovery prompt.
+    # case-contract: test_task_stopping_outcomes_and_single_recovery_prompt | A turn has three stopping outcomes and none for unfinished work. A blocked report needs a reason and settles the task in Blocked with that reason; a blocked report without one, or with one longer than 500 characters, is rejected, as is a reason on any other outcome; a completed report is rejected while any todo is pending or in progress, with an error that lists each open todo by number and title and says to complete or cancel them, and is accepted once every todo is completed or cancelled or when the task has none, while waiting-response and blocked reports are accepted with open todos, and each accepted report returns the task's todos; a legacy in-progress report is answered with guidance, records nothing, withdraws an outcome staged earlier in the turn, and leaves the task In Progress. A turn that ends with no stopping outcome and nothing running gets exactly one private recovery prompt, during which the task stays In Progress; a completed report in that turn settles the task in Review, and a recovery turn that also ends unsettled leaves the task Blocked with a missing-outcome reason and no further prompts. The recovery prompt and its reply appear in the conversation history as a Playhouse-sent message and its reply. The user taking the work back ends Playhouse's private driving: stopping the recovery turn keeps the Stop's Waiting Response with no failure reason, and a queued follow-up runs next instead of a recovery prompt.
     def test_task_stopping_outcomes_and_single_recovery_prompt(self):
         recovery_marker = "ended without reporting a task outcome"
 
@@ -17,8 +17,21 @@ class BridgeTestCases07:
         try:
             # A legacy in-progress report withdraws an outcome staged earlier in the turn: the
             # recovery prompt below is only sent because nothing is left staged.
+            untracked = self.assert_success(self.call_cli("task", "outcome", task_id, "completed")[0])
+            self.assertEqual(untracked["recorded"], True, "A task with no todos can report completed.")
+            self.assertEqual(untracked["todos"], [])
+            self.assert_success(self.call_cli(
+                "task", "todo", "add", task_id, "--title", "Write the fix", "--title", "Run the checks", "--title", "Update the docs"
+            )[0])
             staged = self.assert_success(self.call_cli("task", "outcome", task_id, "waiting-response")[0])
-            self.assertEqual(staged["recorded"], True)
+            self.assertEqual(staged["recorded"], True, "Open todos don't hold back a waiting-response outcome.")
+            self.assertEqual([(todo["id"], todo["status"]) for todo in staged["todos"]],
+                             [(1, "pending"), (2, "pending"), (3, "pending")], "A report returns the task's todos.")
+            unfinished, _ = self.call_cli("task", "outcome", task_id, "completed", expected_status=2)
+            self.assertEqual(unfinished["error"]["code"], "invalid_argument")
+            self.assertIn("3 todos are still open: #1 Write the fix, #2 Run the checks, #3 Update the docs.",
+                          unfinished["error"]["message"])
+            self.assertIn("Complete each one that is done, cancel each one that no longer applies", unfinished["error"]["message"])
             legacy = self.assert_success(self.call_cli("task", "outcome", task_id, "in-progress")[0])
             self.assertEqual(legacy["recorded"], False, "in-progress is no longer an outcome, so nothing is staged for it.")
             self.assertEqual(legacy["taskStatus"], "In Progress")
@@ -38,9 +51,17 @@ class BridgeTestCases07:
                 "In Progress",
                 "The task stays In Progress while the recovery turn is running.",
             )
+            self.assert_success(self.call_cli("task", "todo", "complete", task_id, "1")[0])
+            self.assert_success(self.call_cli("task", "todo", "start", task_id, "2")[0])
+            self.assert_success(self.call_cli("task", "todo", "cancel", task_id, "3")[0])
+            in_progress, _ = self.call_cli("task", "outcome", task_id, "completed", expected_status=2)
+            self.assertIn("1 todo is still open: #2 Run the checks.", in_progress["error"]["message"],
+                          "An in-progress todo is still open; completed and cancelled ones are not.")
+            self.assert_success(self.call_cli("task", "todo", "complete", task_id, "2")[0])
             completed = self.assert_success(self.call_cli("task", "outcome", task_id, "completed")[0])
             self.assertEqual(completed["outcome"], "completed")
-            self.assertEqual(completed["recorded"], True)
+            self.assertEqual(completed["recorded"], True, "Completed succeeds once every todo is completed or cancelled.")
+            self.assertEqual([todo["status"] for todo in completed["todos"]], ["completed", "completed", "cancelled"])
             self.assertEqual(completed["taskStatus"], "In Progress", "The outcome is staged until the turn completes.")
             release.write_text("Release the recovery turn.\n", encoding="utf-8")
             stdout, stderr = process.communicate(timeout=30)
@@ -62,9 +83,11 @@ class BridgeTestCases07:
             blocked_id, "codex-fixture-outcome-blocked-hold-release"
         )
         try:
+            self.assert_success(self.call_cli("task", "todo", "add", blocked_id, "--title", "Sign the build")[0])
             reported = self.assert_success(self.call_cli(
                 "task", "outcome", blocked_id, "blocked", "--reason", "The signing certificate expired."
             )[0])
+            self.assertEqual(reported["recorded"], True, "Open todos don't hold back a blocked outcome.")
             self.assertEqual(reported["outcome"], "blocked")
             self.assertEqual(reported["taskStatus"], "In Progress", "A blocked outcome is staged until the turn completes.")
             blocked_release.write_text("Release the blocked turn.\n", encoding="utf-8")

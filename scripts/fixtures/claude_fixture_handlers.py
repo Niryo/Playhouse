@@ -682,11 +682,12 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         runtime.text("msg_chat_closing", runtime.CHAT_CLOSING)
     elif "todo checkpoints" in user_text.lower():
         # The agent keeps todos with the commands its instructions give: it adds three, completes
-        # the first and crosses out the second, then reports its outcome.
+        # the first and crosses out the second, then reports its outcome. The third stays open, so
+        # the turn stops partway: `completed` is rejected while a todo is open.
         add = runtime.report_command(instructions, " task todo add ")
         complete = runtime.report_command(instructions, " task todo complete ")
         cancel = runtime.report_command(instructions, " task todo cancel ")
-        outcome = runtime.report_command(instructions, " task outcome ", "completed")
+        outcome = runtime.report_command(instructions, " task outcome ", "waiting-response")
         runtime.text("msg_todo_intent", "Breaking the work into todos.")
         steps = [
             ("toolu_todo_add", add and add.split(" --title ")[0] + ' --title "Read the fixture" --title "Rewrite the parser" --title "Run the checks"'),
@@ -704,7 +705,8 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         number = match.group(1)
         for index in range(1, 31):
             runtime.text(f"msg_long_{number}_{index}", f"Long history turn {number}, message {index}.")
-        # It reports its outcome, so no outcome nudge reshapes the transcript after it.
+        # It reports its outcome, so no outcome nudge reshapes the transcript after it (waiting-response
+        # while a todo is open, since completed is then rejected).
         outcome = runtime.report_command(instructions, " task outcome ", "completed")
         if outcome:
             commands.append({"command": outcome, "output": runtime.run_tool(f"toolu_long_{number}_outcome", "Bash", {"command": outcome}, outcome)})

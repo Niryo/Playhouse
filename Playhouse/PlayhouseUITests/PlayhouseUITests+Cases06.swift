@@ -668,7 +668,7 @@ extension PlayhouseUITests {
         relaunchApp()
         assertTaskVisible("Progress reports", inColumn: "Review")
     }
-    // case-contract: test_task_stopping_outcomes_and_single_recovery_prompt | A turn has three stopping outcomes and none for unfinished work. A blocked report needs a reason and settles the task in Blocked with that reason; a blocked report without one, or with one longer than 500 characters, is rejected, as is a reason on any other outcome; a legacy in-progress report is answered with guidance, records nothing, withdraws an outcome staged earlier in the turn, and leaves the task In Progress. A turn that ends with no stopping outcome and nothing running gets exactly one private recovery prompt, during which the task stays In Progress; a completed report in that turn settles the task in Review, and a recovery turn that also ends unsettled leaves the task Blocked with a missing-outcome reason and no further prompts. The recovery prompt and its reply appear in the conversation history as a Playhouse-sent message and its reply. The user taking the work back ends Playhouse's private driving: stopping the recovery turn keeps the Stop's Waiting Response with no failure reason, and a queued follow-up runs next instead of a recovery prompt.
+    // case-contract: test_task_stopping_outcomes_and_single_recovery_prompt | A turn has three stopping outcomes and none for unfinished work. A blocked report needs a reason and settles the task in Blocked with that reason; a blocked report without one, or with one longer than 500 characters, is rejected, as is a reason on any other outcome; a completed report is rejected while any todo is pending or in progress, with an error that lists each open todo by number and title and says to complete or cancel them, and is accepted once every todo is completed or cancelled or when the task has none, while waiting-response and blocked reports are accepted with open todos, and each accepted report returns the task's todos; a legacy in-progress report is answered with guidance, records nothing, withdraws an outcome staged earlier in the turn, and leaves the task In Progress. A turn that ends with no stopping outcome and nothing running gets exactly one private recovery prompt, during which the task stays In Progress; a completed report in that turn settles the task in Review, and a recovery turn that also ends unsettled leaves the task Blocked with a missing-outcome reason and no further prompts. The recovery prompt and its reply appear in the conversation history as a Playhouse-sent message and its reply. The user taking the work back ends Playhouse's private driving: stopping the recovery turn keeps the Stop's Waiting Response with no failure reason, and a queued follow-up runs next instead of a recovery prompt.
     func test_task_stopping_outcomes_and_single_recovery_prompt() throws {
         let recoveryMarker = "ended without reporting a task outcome"
         func fixtureExecutable(_ name: String) -> URL {
@@ -704,8 +704,22 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ exists(turn.activeMarker) }, timeout: 15), "The fixture should hold the first turn open.")
         // A legacy in-progress report withdraws an outcome staged earlier in the turn: the
         // recovery prompt below is only sent because nothing is left staged.
+        let untracked = try XCTUnwrap(try runCLI(["task", "outcome", taskID, "completed"])["result"] as? [String: Any])
+        XCTAssertEqual(untracked["recorded"] as? Bool, true, "A task with no todos can report completed.")
+        XCTAssertEqual((untracked["todos"] as? [[String: Any]])?.count, 0)
+        _ = try runCLI(["task", "todo", "add", taskID, "--title", "Write the fix", "--title", "Run the checks", "--title", "Update the docs"])
+        openTask(named: "Recovers once")
+        let todoList = element("conversation-todos")
+        XCTAssertTrue(waitUntil({ todoList.exists && todoList.label == "Todos, 0 of 3 done" }, timeout: 15), "The task's open todos float beside the conversation.")
         let staged = try XCTUnwrap(try runCLI(["task", "outcome", taskID, "waiting-response"])["result"] as? [String: Any])
-        XCTAssertEqual(staged["recorded"] as? Bool, true)
+        XCTAssertEqual(staged["recorded"] as? Bool, true, "Open todos don't hold back a waiting-response outcome.")
+        XCTAssertEqual((staged["todos"] as? [[String: Any]])?.compactMap { $0["status"] as? String }, ["pending", "pending", "pending"], "A report returns the task's todos.")
+        let unfinished = try XCTUnwrap(try runCLI(["task", "outcome", taskID, "completed"], expectedStatus: 2)["error"] as? [String: Any])
+        XCTAssertEqual(unfinished["code"] as? String, "invalid_argument")
+        XCTAssertTrue((unfinished["message"] as? String)?.contains("3 todos are still open: #1 Write the fix, #2 Run the checks, #3 Update the docs.") == true)
+        XCTAssertTrue((unfinished["message"] as? String)?.contains("Complete each one that is done, cancel each one that no longer applies") == true)
+        attachScreenshot(named: "Open todos beside the conversation hold back a completed outcome")
+        attachElementScreenshot(todoList, named: "Three open todos")
         let legacy = try XCTUnwrap(try runCLI(["task", "outcome", taskID, "in-progress"])["result"] as? [String: Any])
         XCTAssertEqual(legacy["recorded"] as? Bool, false, "in-progress is no longer an outcome, so nothing is staged for it.")
         XCTAssertEqual(legacy["taskStatus"] as? String, "In Progress")
@@ -723,9 +737,22 @@ extension PlayhouseUITests {
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "In Progress", "The task stays In Progress while the recovery turn is running.")
         assertTaskVisible("Recovers once", inColumn: "In Progress")
         attachScreenshot(named: "Task stays In Progress while its recovery turn runs")
+        openTask(named: "Recovers once")
+        _ = try runCLI(["task", "todo", "complete", taskID, "1"])
+        _ = try runCLI(["task", "todo", "start", taskID, "2"])
+        _ = try runCLI(["task", "todo", "cancel", taskID, "3"])
+        let inProgress = try XCTUnwrap(try runCLI(["task", "outcome", taskID, "completed"], expectedStatus: 2)["error"] as? [String: Any])
+        XCTAssertTrue((inProgress["message"] as? String)?.contains("1 todo is still open: #2 Run the checks.") == true,
+                      "An in-progress todo is still open; completed and cancelled ones are not.")
+        XCTAssertTrue(waitUntil({ todoList.exists && todoList.label == "Todos, 2 of 3 done" }, timeout: 15), "The in-progress todo is the one left open.")
+        _ = try runCLI(["task", "todo", "complete", taskID, "2"])
+        XCTAssertTrue(waitUntil({ todoList.exists && todoList.label == "Todos, 3 of 3 done" }, timeout: 15), "Every todo shows as done.")
         let completed = try XCTUnwrap(try runCLI(["task", "outcome", taskID, "completed"])["result"] as? [String: Any])
         XCTAssertEqual(completed["outcome"] as? String, "completed")
-        XCTAssertEqual(completed["recorded"] as? Bool, true)
+        XCTAssertEqual(completed["recorded"] as? Bool, true, "Completed succeeds once every todo is completed or cancelled.")
+        XCTAssertEqual((completed["todos"] as? [[String: Any]])?.compactMap { $0["status"] as? String }, ["completed", "completed", "cancelled"])
+        attachScreenshot(named: "Completed outcome accepted once every todo is done")
+        attachElementScreenshot(todoList, named: "Every todo done")
         XCTAssertEqual(completed["taskStatus"] as? String, "In Progress", "The outcome is staged until the turn completes.")
         release(turn.releaseMarker, "Release the recovery turn.")
         turn.process.waitUntilExit()
@@ -747,9 +774,11 @@ extension PlayhouseUITests {
             }
         }
         XCTAssertTrue(waitUntil({ exists(blocked.activeMarker) }, timeout: 15), "The blocked fixture should hold its turn open.")
+        _ = try runCLI(["task", "todo", "add", blockedID, "--title", "Sign the build"])
         let reported = try XCTUnwrap(
             try runCLI(["task", "outcome", blockedID, "blocked", "--reason", "The signing certificate expired."])["result"] as? [String: Any]
         )
+        XCTAssertEqual(reported["recorded"] as? Bool, true, "Open todos don't hold back a blocked outcome.")
         XCTAssertEqual(reported["outcome"] as? String, "blocked")
         XCTAssertEqual(reported["taskStatus"] as? String, "In Progress", "A blocked outcome is staged until the turn completes.")
         release(blocked.releaseMarker, "Release the blocked turn.")
