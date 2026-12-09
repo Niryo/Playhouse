@@ -41,7 +41,7 @@ extension ClaudeSessionRunner {
                     launchInstructions = RuleBridgeLaunch.combined(developerInstructions, sessionRecoveryContext)
                 } else {
                     providerPrompt = ConversationHandoff.prompt(
-                        ConversationHandoff.stripContext(from: text),
+                        ConversationHandoff.stripHandoff(from: text),
                         context: sessionRecoveryContext
                     )
                 }

@@ -351,7 +351,7 @@ class BridgeTestCases09:
         self.assert_failure(done_switch, "invalid_argument")
         self.assertIn("Done tasks are closed", done_switch["error"]["message"])
         self.assertEqual(self.assert_success(self.call_cli("task", "get", done_task["id"])[0])["conversationProvider"], "codex")
-    # case-contract: test_claude_answer_stays_final_around_outcome_report | Against the Claude Code protocol fixture, the answer Claude writes before running its Playhouse progress and outcome commands and the closing line it adds afterward form one final answer, not commentary, in the streamed final answer, fresh history, and transcript, and the reported outcome moves the task to Review. Text Claude writes before an ordinary tool stays commentary, and a turn that leaves every status nudge unanswered ends in Blocked. The fixture records the single private recovery prompt for each unreported turn; fresh history shows the nudge prompts and their replies. Switching to Codex hands off the whole Claude answer, excludes answered-turn commentary and private nudge prompts and replies including their redacted placeholders, and hands off only the last commentary from the turn that recorded no answer. A new Claude conversation with no explicit model pick dispatches to Sonnet and shows Sonnet as the picker default.
+    # case-contract: test_claude_answer_stays_final_around_outcome_report | Against the Claude Code protocol fixture, the answer Claude writes before running its Playhouse progress and outcome commands and the closing line it adds afterward form one final answer, not commentary, in the streamed final answer, fresh history, and transcript, and the reported outcome moves the task to Review. Text Claude writes before an ordinary tool stays commentary, and a turn that leaves every status nudge unanswered ends in Blocked. The fixture records the single private recovery prompt for each unreported turn; fresh history shows the nudge prompts and their replies. Switching to Codex hands off the whole Claude answer, excludes answered-turn commentary and private nudge prompts and replies including their redacted placeholders, and hands off only the last commentary from the turn that recorded no answer. A new Claude conversation with no explicit model pick dispatches to Sonnet and shows Sonnet as the picker default. The first Codex turn after switching receives the current todo snapshot outside the handoff history, which omits the old todo state.
     def test_claude_answer_stays_final_around_outcome_report(self):
         story = "BISCUIT-7 waited by the gate every evening. One night the boy finally came home."
         story_answer = story + "\n\nThe story is above."
@@ -383,6 +383,7 @@ class BridgeTestCases09:
         self.assertTrue(all('"ok":true' in command["output"] for command in recorded["reportCommands"]), recorded["reportCommands"])
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["status"], "Review")
 
+        self.assert_success(self.call_cli("task", "todo", "add", task_id, "--title", "Review before switch")[0])
         sent, events = self.call_cli("conversation", "send", task_id, "--message", "Please inspect the workspace.", extra_environment=fixtures)
         self.assert_success(sent)
         finals = [event["payload"]["text"] for event in events if event["type"] == "assistant_final"]
@@ -412,6 +413,7 @@ class BridgeTestCases09:
         self.assertFalse(any("private outcome reminder hidden" in message["text"] for message in history["messages"]))
         self.assertFalse(any("private outcome response hidden" in message["text"] for message in history["messages"]))
 
+        self.assert_success(self.call_cli("task", "todo", "start", task_id, "1")[0])
         self.assert_success(self.call_cli("conversation", "provider", task_id, "set", "codex")[0])
         sent, _ = self.call_cli("conversation", "send", task_id, "--message", "Continue the story.", extra_environment=fixtures)
         self.assert_success(sent)
@@ -428,7 +430,15 @@ class BridgeTestCases09:
         self.assertNotIn("[Playhouse private outcome reminder hidden]", handoff, "Redacted reminder prompts must not cross provider boundaries.")
         self.assertNotIn("private outcome response hidden", handoff, "Redacted reminder replies must not enter handoff context.")
         self.assertTrue(handoff.endswith("Continue the story."))
-    # case-contract: test_claude_resume_recovers_visible_history | A Claude turn that fails after Claude Code created its session leaves that session in place, and the next turn resumes it instead of claiming the same session ID again. After a Claude turn and Playhouse restart, if Claude cannot find its native resumed session, the retried fresh session receives the prior visible conversation from Playhouse's persisted transcript together with the new prompt. Claude completes the turn, and fresh CLI/XPC history and the visible UI retain both turns. A normal Claude resume continues using the native session without receiving duplicate handoff context.
+        prior, current = handoff.split("</playhouse-handoff-context>", 1)
+        self.assertNotIn("Review before switch", prior)
+        self.assertIn('#1 [in_progress] "Review before switch"', current)
+        self.assertIn("<playhouse-todo-state>", current)
+        switched = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=fixtures)[0])
+        visible = [message["text"] for message in switched["messages"]]
+        self.assertIn("Continue the story.", visible)
+        self.assertFalse(any("<playhouse-todo-state>" in text for text in visible))
+    # case-contract: test_claude_resume_recovers_visible_history | A Claude turn that fails after Claude Code created its session leaves that session in place, and the next turn resumes it instead of claiming the same session ID again. After a Claude turn and Playhouse restart, if Claude cannot find its native resumed session, the retried fresh session receives the prior visible conversation from Playhouse's persisted transcript together with the new prompt. Claude completes the turn, and fresh CLI/XPC history and the visible UI retain both turns. A normal Claude resume continues using the native session without receiving duplicate handoff context. If a task has todos, the retry carries its current snapshot and the recovered history carries no old snapshot.
     def test_claude_resume_recovers_visible_history(self):
         claude = self.data_directory / "claude-fixture-resume-recovery"
         copy_file(Path(__file__).resolve().parent / "fixtures" / "claude-code-fixture.py", claude)
@@ -465,12 +475,14 @@ class BridgeTestCases09:
         self.assertTrue(after_failure["resumed"], "A session left behind by a failed turn must be resumed, not claimed again.")
         self.assertEqual(after_failure["sessionID"], session_after_failure, after_failure)
 
+        self.assert_success(self.call_cli("task", "todo", "add", task["id"], "--title", "Review recovery",
+                                          extra_environment=fixtures)[0])
         second, _ = self.call_cli("conversation", "send", task["id"], "--message", "Please inspect the workspace.", extra_environment=fixtures)
         self.assert_success(second)
 
         normal_resume = next(
             turn for turn in reversed(json.loads(fixture_history_path.read_text(encoding="utf-8"))["turns"])
-            if turn.get("userText") == "Please inspect the workspace."
+            if turn.get("userText", "").endswith("Please inspect the workspace.")
         )
         self.assertTrue(normal_resume["resumed"], normal_resume)
         self.assertNotIn("<playhouse-handoff-context>", normal_resume["userText"], "A working native resume must not receive duplicate transcript context.")
@@ -504,6 +516,7 @@ class BridgeTestCases09:
         owner = self.data_directory / ".playhouse-claude-fixture-owner"
         self.assertEqual(owner.read_text(encoding="utf-8"), "Playhouse test owns this Claude Code protocol fixture (v1).\n")
         Path(str(claude) + ".missing-resume").write_text("Playhouse test owns this missing-session trigger.\n", encoding="utf-8")
+        self.assert_success(self.call_cli("task", "todo", "start", task["id"], "1", extra_environment=fixtures)[0])
         recovered, events = self.call_cli(
             "conversation", "send", task["id"], "--message", "What happened earlier?", extra_environment=fixtures
         )
@@ -522,12 +535,17 @@ class BridgeTestCases09:
         self.assertIn("User: Please inspect the workspace.", prompt)
         self.assertIn("Claude: Inspection done: the workspace is ready.", prompt)
         self.assertTrue(prompt.endswith("What happened earlier?"))
+        prior, current = prompt.split("</playhouse-handoff-context>", 1)
+        self.assertNotIn("Review recovery", prior)
+        self.assertIn('#1 [in_progress] "Review recovery"', current)
+        self.assertIn("<playhouse-todo-state>", current)
 
         history = self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=fixtures)[0])
         visible = [message["text"] for message in history["messages"]]
         self.assertIn("Tell me a very short dog story.", visible)
         self.assertIn("BISCUIT-7 waited by the gate every evening. One night the boy finally came home.\n\nThe story is above.", visible)
         self.assertIn("What happened earlier?", visible)
+        self.assertFalse(any("<playhouse-todo-state>" in text for text in visible))
         self.assertIn("OK.", visible)
     # case-contract: test_codex_resume_recovers_visible_history | After a Codex turn and a provider restart, a normal Codex send resumes the saved thread without handoff context. If Codex then reports that it no longer has the thread, Playhouse starts a new Codex thread, saves its ID on the task, and sends the prior visible conversation from Playhouse's persisted transcript together with the new prompt; Codex completes the turn, the replacement is recorded in diagnostics, the next send continues on the new thread without handoff context, and fresh CLI/XPC history and the visible UI retain every turn.
     def test_codex_resume_recovers_visible_history(self):

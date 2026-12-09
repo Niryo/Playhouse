@@ -231,7 +231,7 @@ class BridgeTestCases35:
         self.assertEqual((str(Path(second["repositoryPath"]).resolve()), second["branch"]), (str(existing.resolve()), "pr-744"))
         self.assertEqual([item["number"] for item in current()["linkedPullRequests"]], [745], "The green fork's pull request stays linked by URL.")
 
-    # case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, start a todo (mark it in progress) when they begin it and unset one they set aside unfinished, giving the add, start, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), start marks a todo in progress in place until it is completed, cancelled or unset (starting a completed one moves it to the bottom, in progress), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (an in-progress one turns pending in place and a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out and an in-progress one's circle a spinner, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, a started todo in progress, an unset in-progress todo pending again in place, and an in-progress todo checked once completed, and orders done todos above the rest (pending or in progress), each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos (never in-progress ones) drop off the top, only as many as needed, so no undone todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list.
+    # case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, start a todo (mark it in progress) when they begin it and unset one they set aside unfinished, giving the add, start, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), start marks a todo in progress in place until it is completed, cancelled or unset (starting a completed one moves it to the bottom, in progress), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (an in-progress one turns pending in place and a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out and an in-progress one's circle a spinner, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, a started todo in progress, an unset in-progress todo pending again in place, and an in-progress todo checked once completed, and orders done todos above the rest (pending or in progress), each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos (never in-progress ones) drop off the top, only as many as needed, so no undone todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list. Board turns receive a hidden snapshot of the current todo IDs, titles and statuses. A turn without todos, a standalone chat turn and an active steer have no snapshot. An optimized queued follow-up gets the updated status and no earlier snapshot in its seed. The transcript shows the actual messages, and long lists summarize completed and cancelled todos by count while keeping the open rows.
     def test_task_todos_float_beside_the_conversation(self):
         environment = self.install_claude_fixture("claude-fixture-todos")
         task_id = self.create_task(title="Todo checkpoints", provider="claude")["id"]
@@ -249,6 +249,8 @@ class BridgeTestCases35:
         self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Keep todo checkpoints for this work.",
                                           extra_environment=environment)[0])
         turns = json.loads(Path(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] + ".history").read_text(encoding="utf-8"))["turns"]
+        todo_tag = "<playhouse-todo-state>"
+        self.assertNotIn(todo_tag, turns[0]["userText"])
         arguments = turns[0]["arguments"]
         instructions = arguments[arguments.index("--append-system-prompt") + 1]
         for phrase in ["break it up front into small, concrete todos", "work through them one at a time",
@@ -276,6 +278,58 @@ class BridgeTestCases35:
         self.assertEqual(sorted(" task todo add " in row["input"] for row in todo_rows).count(True), 1, todo_rows)
         self.assertTrue(len(todo_rows) >= 3 and all(row.get("afterMessageID") for row in todo_rows),
                         f"Each todo command is shown in the timeline: {todo_rows}")
+
+        executable = Path(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"])
+        self.assert_success(self.call_cli("settings", "set-default-provider", "claude")[0])
+        chat_id = self.assert_success(self.call_cli("chat", "open")[0])["id"]
+        chat_text = "Say hello in the chat."
+        self.assert_success(self.call_cli("conversation", "send", chat_id, "--message", chat_text,
+                                          extra_environment=environment)[0])
+        self.assertNotIn(todo_tag, self.claude_turn_ending(executable, chat_text)["userText"])
+
+        self.assert_success(self.call_cli("conversation", "context-mode", task_id, "set", "optimized")[0])
+        held_text = "Hold for a steer during the todo check."
+        queued_text = "Long history turn 1"
+        steer_text = "Keep going."
+        command = ("conversation", "send", task_id, "--message", held_text)
+        sender = self.start_cli(*command, extra_environment=environment)
+        try:
+            ready = Path(str(executable) + ".steer-ready")
+            deadline = time.monotonic() + 30
+            while not ready.exists() and sender.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready.exists(), "Claude is waiting for the steer.")
+            self.assert_success(self.call_cli("conversation", "queue", task_id, "--message", queued_text,
+                                              extra_environment=environment)[0])
+            self.assert_success(self.call_cli("task", "todo", "start", task_id, "3")[0])
+            steer = self.assert_success(self.call_cli("conversation", "steer", task_id, "--message", steer_text,
+                                                      extra_environment=environment)[0])
+            self.assertTrue(steer["accepted"])
+            self.assertFalse(steer.get("queued", False))
+            self.assert_success(self.finish_cli(sender, command)[0])
+        finally:
+            if sender.poll() is None:
+                sender.terminate()
+                sender.communicate(timeout=30)
+
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0]):
+            time.sleep(0.1)
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0]), [])
+        held_input = self.claude_turn_ending(executable, held_text)["userText"]
+        queued_input = self.claude_turn_ending(executable, queued_text)["userText"]
+        for line in ('#1 [completed] "Read the fixture"', '#2 [cancelled] "Rewrite the parser"', '#3 [pending] "Run the checks"'):
+            self.assertIn(line, held_input)
+        seed, current = queued_input.split("</playhouse-handoff-context>", 1)
+        self.assertIn(held_text, seed)
+        self.assertNotIn(todo_tag, seed)
+        self.assertIn('#3 [in_progress] "Run the checks"', current)
+        history = self.assert_success(self.call_cli("conversation", "history", task_id)[0])
+        texts = [message["text"] for message in history["messages"]]
+        for message in (held_text, steer_text, "STEERED: " + steer_text, queued_text):
+            self.assertIn(message, texts)
+        self.assertNotIn(todo_tag, "\n".join(texts))
+        self.assert_success(self.call_cli("task", "todo", "unset", task_id, "3")[0])
 
         # Several per call, numbered after the last; unset, complete by #N and cancel. Unsetting a done
         # todo makes it pending and moves it to the bottom with its number; a pending one stays put.
@@ -337,6 +391,15 @@ class BridgeTestCases35:
         self.assert_failure(self.call_cli("task", "todo", "add", task_id, *titles(6, "Third"), expected_status=2)[0], "invalid_argument")
         expected = listed()
         self.assertEqual((len(expected), expected[-1]), (45, (45, "Second 20", "pending")))
+
+        summary_text = "Long history turn 2"
+        self.assert_success(self.call_cli("conversation", "send", task_id, "--message", summary_text,
+                                          extra_environment=environment)[0])
+        summary_input = self.claude_turn_ending(executable, summary_text)["userText"]
+        self.assertIn("Completed: 2. Cancelled: 1.", summary_input)
+        self.assertIn('#45 [pending] "Second 20"', summary_input)
+        self.assertNotIn('[completed]', summary_input)
+        self.assertNotIn('[cancelled]', summary_input)
 
         # A Done task keeps its todos, which no longer change.
         self.assertEqual(self.assert_success(self.call_cli("task", "move", task_id, "Done")[0])["status"], "Done")

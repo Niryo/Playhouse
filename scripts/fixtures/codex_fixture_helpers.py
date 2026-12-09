@@ -29,6 +29,9 @@ def own_user_text(runtime, message):
     close = "</playhouse-handoff-context>"
     if text.startswith("<playhouse-handoff-context>") and close in text:
         text = text.split(close, 1)[1].strip()
+    close = "</playhouse-todo-state>"
+    if text.startswith("<playhouse-todo-state>") and close in text:
+        text = text.split(close, 1)[1].strip()
     start, close = "<playhouse-comment-context>", "</playhouse-comment-context>"
     if start in text and close in text.split(start, 1)[1]:
         before, rest = text.split(start, 1)

@@ -330,7 +330,7 @@ extension PlayhouseUITests {
             XCTAssertFalse(requested.split(separator: "\n").contains(Substring(method)), "Reopening never asks Codex for its thread history.")
         }
     }
-    // case-contract: test_claude_answer_stays_final_around_outcome_report | Against the Claude Code protocol fixture, the answer Claude writes before running its Playhouse progress and outcome commands and the closing line it adds afterward form one final answer, not commentary, in the streamed final answer, fresh history, and transcript, and the reported outcome moves the task to Review. Text Claude writes before an ordinary tool stays commentary, and a turn that leaves every status nudge unanswered ends in Blocked. The fixture records the single private recovery prompt for each unreported turn; fresh history shows the nudge prompts and their replies. Switching to Codex hands off the whole Claude answer, excludes answered-turn commentary and private nudge prompts and replies including their redacted placeholders, and hands off only the last commentary from the turn that recorded no answer. A new Claude conversation with no explicit model pick dispatches to Sonnet and shows Sonnet as the picker default.
+    // case-contract: test_claude_answer_stays_final_around_outcome_report | Against the Claude Code protocol fixture, the answer Claude writes before running its Playhouse progress and outcome commands and the closing line it adds afterward form one final answer, not commentary, in the streamed final answer, fresh history, and transcript, and the reported outcome moves the task to Review. Text Claude writes before an ordinary tool stays commentary, and a turn that leaves every status nudge unanswered ends in Blocked. The fixture records the single private recovery prompt for each unreported turn; fresh history shows the nudge prompts and their replies. Switching to Codex hands off the whole Claude answer, excludes answered-turn commentary and private nudge prompts and replies including their redacted placeholders, and hands off only the last commentary from the turn that recorded no answer. A new Claude conversation with no explicit model pick dispatches to Sonnet and shows Sonnet as the picker default. The first Codex turn after switching receives the current todo snapshot outside the handoff history, which omits the old todo state.
     func test_claude_answer_stays_final_around_outcome_report() throws {
         let claudeExecutable = WorkspaceFixture.root.appendingPathComponent("claude-fixture-ui")
         let codexExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-success")
@@ -381,6 +381,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(activityDetails.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", story)).count, 0, "The story must not be inside Worked for.")
         element("codex-activity-disclosure").click()
 
+        _ = try runCLI(["task", "todo", "add", taskID, "--title", "Review before switch"])
         send("Please inspect the workspace.")
         XCTAssertTrue(visibleTexts(containing: "Inspection done: the workspace is ready.").firstMatch.waitToExist(timeout: 20))
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Blocked" }, timeout: 60), "A turn that leaves every status nudge unanswered should settle in Blocked.")
@@ -393,6 +394,7 @@ extension PlayhouseUITests {
             !self.element("pause-response-button").exists
         }, timeout: 20), "The commentary-only turn should finish.")
 
+        _ = try runCLI(["task", "todo", "start", taskID, "1"])
         let providerMenu = element("conversation-provider-menu")
         XCTAssertTrue(waitUntil({ providerMenu.isEnabled }, timeout: 10), "The provider menu is enabled once the turn settles.")
         providerMenu.click()
@@ -415,6 +417,11 @@ extension PlayhouseUITests {
         let handoff = try XCTUnwrap((codexHistory["turns"] as? [[String: Any]])?
             .compactMap { $0["userMessage"] as? String }
             .last { $0.hasSuffix("Continue the story.") }, "The Codex fixture should record this task's handoff turn.")
+        let todoParts = handoff.components(separatedBy: "</playhouse-handoff-context>")
+        XCTAssertFalse(todoParts.first?.contains("Review before switch") ?? true)
+        XCTAssertTrue(todoParts.last?.contains("#1 [in_progress] \"Review before switch\"") == true)
+        XCTAssertTrue(transcriptMessage("Continue the story.").exists)
+        XCTAssertFalse(transcriptContains("playhouse-todo-state"))
         XCTAssertTrue(handoff.contains("Claude: \(story)\n\nThe story is above."), "Codex must receive the whole Claude answer: \(handoff)")
         XCTAssertTrue(handoff.contains("Claude: Inspection done: the workspace is ready."))
         XCTAssertFalse(handoff.contains("I'll inspect the workspace first."), "Commentary of an answered turn stays with the provider that produced it.")
@@ -432,7 +439,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(scrollTranscriptUntilExists(visibleTexts(containing: story).firstMatch), "The saved Claude answer should persist across a relaunch.")
         XCTAssertTrue(scrollTranscriptUntilExists(element("provider-boundary-codex")))
     }
-    // case-contract: test_claude_resume_recovers_visible_history | A Claude turn that fails after Claude Code created its session leaves that session in place, and the next turn resumes it instead of claiming the same session ID again. After a Claude turn and Playhouse restart, if Claude cannot find its native resumed session, the retried fresh session receives the prior visible conversation from Playhouse's persisted transcript together with the new prompt. Claude completes the turn, and fresh CLI/XPC history and the visible UI retain both turns. A normal Claude resume continues using the native session without receiving duplicate handoff context.
+    // case-contract: test_claude_resume_recovers_visible_history | A Claude turn that fails after Claude Code created its session leaves that session in place, and the next turn resumes it instead of claiming the same session ID again. After a Claude turn and Playhouse restart, if Claude cannot find its native resumed session, the retried fresh session receives the prior visible conversation from Playhouse's persisted transcript together with the new prompt. Claude completes the turn, and fresh CLI/XPC history and the visible UI retain both turns. A normal Claude resume continues using the native session without receiving duplicate handoff context. If a task has todos, the retry carries its current snapshot and the recovered history carries no old snapshot.
     func test_claude_resume_recovers_visible_history() throws {
         let executable = try installClaudeFixtureExecutable(named: "claude-fixture-resume-recovery")
         launchApp(defaultParent: fixture.parent.path)
@@ -475,12 +482,13 @@ extension PlayhouseUITests {
                       "A session left behind by a failed turn must be resumed, not claimed again.")
         XCTAssertEqual(afterFailureTurn["sessionID"] as? String, sessionAfterFailure)
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Review" }, timeout: 20))
+        _ = try runCLI(["task", "todo", "add", taskID, "--title", "Review recovery"])
         send("Please inspect the workspace.")
         XCTAssertTrue(waitUntil({ self.transcriptContains("Inspection done: the workspace is ready.") }, timeout: 20))
         XCTAssertTrue(waitUntil({ !self.element("pause-response-button").exists }, timeout: 20), "The normal resumed Claude turn should finish.")
         var fixtureHistory = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureHistoryURL)) as? [String: Any])
         var fixtureTurns = try XCTUnwrap(fixtureHistory["turns"] as? [[String: Any]])
-        let normalResume = try XCTUnwrap(fixtureTurns.first { $0["userText"] as? String == "Please inspect the workspace." })
+        let normalResume = try XCTUnwrap(fixtureTurns.first { ($0["userText"] as? String ?? "").hasSuffix("Please inspect the workspace.") })
         XCTAssertTrue(normalResume["resumed"] as? Bool == true)
         XCTAssertFalse((normalResume["userText"] as? String ?? "").contains("<playhouse-handoff-context>"))
 
@@ -493,6 +501,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: executable.path + ".missing-resume"))
         try Data("Playhouse test owns this missing-session trigger.\n".utf8).write(to: URL(fileURLWithPath: executable.path + ".missing-resume"))
 
+        _ = try runCLI(["task", "todo", "start", taskID, "1"])
         send("What happened earlier?")
         // Earlier status nudges already show "OK." replies, so wait for the recovered turn itself.
         XCTAssertTrue(waitUntil({
@@ -511,6 +520,11 @@ extension PlayhouseUITests {
         XCTAssertTrue(recoveryPrompt.contains("Claude: \(story)"))
         XCTAssertTrue(recoveryPrompt.contains("User: Please inspect the workspace."))
         XCTAssertTrue(recoveryPrompt.contains("Claude: Inspection done: the workspace is ready."))
+        let todoParts = recoveryPrompt.components(separatedBy: "</playhouse-handoff-context>")
+        XCTAssertFalse(todoParts.first?.contains("Review recovery") ?? true)
+        XCTAssertTrue(todoParts.last?.contains("#1 [in_progress] \"Review recovery\"") == true)
+        XCTAssertTrue(transcriptMessage("What happened earlier?").exists)
+        XCTAssertFalse(transcriptContains("playhouse-todo-state"))
         XCTAssertTrue(recoveryPrompt.hasSuffix("What happened earlier?"))
 
         let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
