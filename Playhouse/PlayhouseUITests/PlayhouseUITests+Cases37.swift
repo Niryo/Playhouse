@@ -1638,6 +1638,77 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: late)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60))
     }
 
+    // case-contract: test_task_dependencies_start_after_all_pull_requests_merge | A task waits in Backlog while any linked pull request on its prerequisite remains unmerged, even after another pull request has merged. Refreshing the final merge starts the dependent exactly once with its saved description and persists its dependency claim while the prerequisite stays in Review. The board refresh shows the green checkmark on the prerequisite and the dependent leaves Backlog without clicking the checkmark. A closed unmerged pull request still prevents readiness and the checkmark, even if the prerequisite is moved to Done.
+    func test_task_dependencies_start_after_all_pull_requests_merge() throws {
+        let gh = try makeGitHubStateFixture(expectedNumbers: [])
+        let claude = try installClaudeFixture(named: "claude-fixture-ui-merge-dependency")
+        var environment = gh.merging(claude) { $1 }.merging(Self.prCheckCooldownEnvironment) { $1 }
+        environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_REPORT_OUTCOME"] = "1"
+        let stateURL = URL(fileURLWithPath: try XCTUnwrap(gh["PLAYHOUSE_E2E_GH_STATE_PATH"]))
+        let heads = "head.first=731\nhead.second=732\nhead.abandoned=733\n733.closed=true\n"
+        try heads.write(to: stateURL, atomically: true, encoding: .utf8)
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let prerequisite = try createClaudeTask("Merge prerequisite")
+        let dependent = try createClaudeTask("After merge")
+        _ = try runCLI(["task", "pr", "link", prerequisite, "--url", "https://github.com/playhouse-test/linked/pull/731"],
+                       extraEnvironment: environment)
+        _ = try runCLI(["task", "repository", "add-worktree", prerequisite, "--repo", fixture.primary.path, "--branch", "second"],
+                       extraEnvironment: environment)
+        let linked = try runCLI(["task", "pr", "link", prerequisite, "--repo", fixture.primary.path,
+                                 "--url", "https://github.com/playhouse-test/fixture/pull/732"], extraEnvironment: environment)
+        let worktrees = (linked["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]]
+        XCTAssertEqual(worktrees?.first?["pullRequestNumber"] as? Int, 732)
+        _ = try dependencyCLI(["add", dependent, "--on", prerequisite], environment: environment)
+        try seedTaskStatus("Review", taskIDs: [prerequisite])
+
+        let checkmark = element("task-complete-merged-pr-\(prerequisite)")
+        let dependentCard = element("column-backlog").buttons["task-card-\(dependent.uppercased())"]
+        XCTAssertTrue(dependentCard.waitToExist(timeout: 10))
+        func refresh(_ first: String, _ second: String) throws {
+            try (heads + "731=\(first)\n732=\(second)\n").write(to: stateURL, atomically: true, encoding: .utf8)
+            activateOtherAppThenReturn()
+        }
+
+        try refresh("merged", "unmerged")
+        let merged = app.links["task-pr-link-\(prerequisite)-731"]
+        XCTAssertTrue(waitUntil({ merged.value as? String == "merged" }, timeout: 15))
+        XCTAssertFalse(checkmark.exists)
+        XCTAssertEqual(try taskRecord(id: dependent)?["status"] as? String, "Backlog")
+        XCTAssertEqual(claudeFixturePrompts(), [])
+        attachScreenshot(named: "Dependent waits while a pull request remains open")
+
+        try refresh("merged", "merged")
+        XCTAssertTrue(checkmark.waitToExist(timeout: 20))
+        XCTAssertTrue(waitUntil({
+            (try? self.taskRecord(id: dependent)?["status"] as? String).map(Self.settledAfterTurn.contains) == true
+        }, timeout: 60))
+        XCTAssertTrue(waitUntil({ !dependentCard.exists }, timeout: 10))
+        XCTAssertEqual(try taskRecord(id: prerequisite)?["status"] as? String, "Review")
+        XCTAssertNotNil(try taskRecord(id: dependent)?["dependenciesMetAt"] as? String)
+        attachScreenshot(named: "Green checkmark with the dependent out of Backlog")
+        attachElementScreenshot(element("task-card-\(prerequisite)"), named: "Prerequisite card with all pull requests merged")
+        _ = try runCLI(["task", "pr", "status", prerequisite], extraEnvironment: environment)
+        XCTAssertEqual(claudeFixturePrompts(), [Self.dependentTaskPrompt])
+
+        let abandoned = try createClaudeTask("Abandoned prerequisite")
+        let stillWaiting = try createClaudeTask("Wait for abandoned prerequisite")
+        for number in [731, 733] {
+            _ = try runCLI(["task", "pr", "link", abandoned, "--url", "https://github.com/playhouse-test/linked/pull/\(number)"],
+                           extraEnvironment: environment)
+        }
+        _ = try dependencyCLI(["add", stillWaiting, "--on", abandoned], environment: environment)
+        try seedTaskStatus("Review", taskIDs: [abandoned])
+        let closed = app.links["task-pr-link-\(abandoned)-733"]
+        XCTAssertTrue(waitUntil({ closed.value as? String == "closed" }, timeout: 15))
+        XCTAssertFalse(element("task-complete-merged-pr-\(abandoned)").exists)
+        XCTAssertEqual(try dependencyCLI(["list", stillWaiting])["waiting"] as? Bool, true)
+        attachScreenshot(named: "Closed unmerged pull request keeps the dependent waiting")
+        _ = try runCLI(["task", "move", abandoned, "Done", "--allow-unmerged"], extraEnvironment: environment)
+        XCTAssertEqual(try taskRecord(id: abandoned)?["status"] as? String, "Done")
+        XCTAssertEqual(try taskRecord(id: stillWaiting)?["status"] as? String, "Backlog")
+        XCTAssertEqual(claudeFixturePrompts(), [Self.dependentTaskPrompt])
+    }
+
     // case-contract: test_task_dependencies_reject_cycles_and_can_be_removed | A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the window's header drops the removed link, and a task with no dependencies shows no Depends on:. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts.
     func test_task_dependencies_reject_cycles_and_can_be_removed() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-dependency-removal")

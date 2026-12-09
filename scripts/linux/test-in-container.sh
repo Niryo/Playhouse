@@ -52,7 +52,6 @@ if [[ "$mode" == bridge ]]; then
       set -- "$@" --case "$case_id"
     done <<< "$ported"
   fi
-  scratch+=(-Xswiftc -DPLAYHOUSE_LINUX_BRIDGE_TESTS)
 fi
 
 swift --version
@@ -62,6 +61,12 @@ swift build "${scratch[@]}" --product playhouse-daemon
 binary_directory="$(swift build "${scratch[@]}" --show-bin-path)"
 ln -sfn /work/Playhouse/Resources/PluginRuntime "${binary_directory}/PluginRuntime"
 cli="${binary_directory}/playhouse-cli"
+if [[ "$mode" == bridge ]]; then
+  # The bridge suite's CLI and daemon carry this worktree's test identity (scripts/app-profile.sh).
+  source /src/scripts/app-profile.sh
+  playhouse_load_app_profile /src
+  playhouse_write_linux_build_identity "$binary_directory" "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.linux"
+fi
 "$cli" help --for task >/dev/null
 swift test "${scratch[@]}"
 python3 /src/scripts/atom-snapshots/test_compare.py
@@ -76,7 +81,10 @@ if [[ "$mode" == bridge ]]; then
     "$binary_directory/Assets/PlayhouseLogo.png" "$binary_directory/Assets/AppIcon.png"
   clang /src/scripts/linux/test-read-only.c -o "$binary_directory/playhouse-read-only"
   swift build "${scratch[@]}" --product playhouse-codex-question-probe
-  setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash /src/scripts/linux/test-bridge-as-user.sh "$binary_directory" "$test_cases" "$@"
+  setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env env \
+    PLAYHOUSE_SOURCE_CHECKOUT="$PLAYHOUSE_SOURCE_CHECKOUT" PLAYHOUSE_SOURCE_WORKTREE="$PLAYHOUSE_SOURCE_WORKTREE" \
+    PLAYHOUSE_SOURCE_PRIMARY_WORKTREE="$PLAYHOUSE_SOURCE_PRIMARY_WORKTREE" \
+    bash /src/scripts/linux/test-bridge-as-user.sh "$binary_directory" "$test_cases" "$@"
 
   # This separate check needs different UIDs and manages its daemon itself.
   export XDG_RUNTIME_DIR="$output/peer-runtime"

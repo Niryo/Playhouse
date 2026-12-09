@@ -85,12 +85,18 @@ package enum PlayhouseDiagnostics {
     }
 
     package static var logURL: URL {
+        // A worktree app logs in its data directory; on Linux, which has no Logs folder, every app does.
+        #if os(Linux)
+        let logsInDataDirectory = true
+        #else
+        let logsInDataDirectory = PlayhouseAppIdentity.worktreeKey != nil
+        #endif
         let directory: URL
         if let directoryOverride = currentDirectoryOverride {
             directory = directoryOverride
         } else if let dataDirectory = PlayhouseProcessEnvironment.current["PLAYHOUSE_DATA_DIRECTORY"] {
             directory = URL(fileURLWithPath: dataDirectory, isDirectory: true)
-        } else if PlayhouseAppIdentity.worktreeKey != nil,
+        } else if logsInDataDirectory,
                   let worktreeDirectory = try? PlayhouseAppIdentity.defaultDataDirectory() {
             directory = worktreeDirectory
         } else if let logsDirectory = try? FileManager.default.url(

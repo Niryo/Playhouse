@@ -6,7 +6,9 @@ shift 2
 export XDG_RUNTIME_DIR="$work/runtime"
 export XDG_CONFIG_HOME="$work/config"
 export GIT_CONFIG_GLOBAL="$work/gitconfig"
-export PLAYHOUSE_BRIDGE_SERVICE_NAME=com.playhouse.app.e2e.linux.user
+# The daemon serves the bridge its build identity names, as a macOS test bundle's does.
+PLAYHOUSE_BRIDGE_SERVICE_NAME="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["bridgeIdentifier"])' "$binaries/playhouse-identity.json")"
+export PLAYHOUSE_BRIDGE_SERVICE_NAME
 export PLAYHOUSE_MUTE_SOUNDS=1
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
 git config --file "$GIT_CONFIG_GLOBAL" user.name "Playhouse Fixture"

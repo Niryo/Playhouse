@@ -12,7 +12,7 @@ fi
 rm -f "$0"
 unset PLAYHOUSE_VISIBLE_RUNNING_COPY
 
-scratch=(--scratch-path "$1" --force-resolved-versions -Xswiftc -DPLAYHOUSE_LINUX_BRIDGE_TESTS)
+scratch=(--scratch-path "$1" --force-resolved-versions)
 shift
 if [[ -n "${PLAYHOUSE_LINUX_UI_PREBUILT:-}" ]]; then
   # A development runner may carry cases that are not registered yet.
@@ -60,7 +60,13 @@ else
     "$binaries/Assets/PlayhouseLogo.png" "$binaries/Assets/AppIcon.png"
   runner=/tmp/playhouse-linux-ui-runner
   swiftc LinuxUITests/*.swift -o "$runner"
+  # The app, CLI and daemon carry this worktree's test identity (scripts/app-profile.sh).
+  source /src/scripts/app-profile.sh
+  playhouse_load_app_profile /src
+  playhouse_write_linux_build_identity "$binaries" "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.linux"
 fi
+# Every case's daemon serves the bridge the build identity names, as a macOS test bundle's does.
+bridge_service="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["bridgeIdentifier"])' "$binaries/playhouse-identity.json")"
 
 # Every case runs even after one fails, so a single run reports every failure.
 passed=0
@@ -71,7 +77,12 @@ for case in "${selected[@]}"; do
   printf 'Linux UI %s/%s: %s\n' "$index" "${#selected[@]}" "$case"
   case_root="$(mktemp -d /tmp/playhouse-linux-ui.XXXXXX)"
   export PLAYHOUSE_DATA_DIRECTORY="$case_root/data"
-  export PLAYHOUSE_BRIDGE_SERVICE_NAME=com.playhouse.app.e2e.linux.ui
+  if [[ "$case" == test_worktree_app_profiles_isolate_identity_and_store ]]; then
+    # Exercise the GTK app and CLI's identity-derived endpoint in this case.
+    unset PLAYHOUSE_BRIDGE_SERVICE_NAME PLAYHOUSE_BRIDGE_SOCKET_PATH
+  else
+    export PLAYHOUSE_BRIDGE_SERVICE_NAME="$bridge_service"
+  fi
   export PLAYHOUSE_MUTE_SOUNDS=1
   export XDG_RUNTIME_DIR="$case_root/runtime"
   export XDG_CONFIG_HOME="$case_root/config"
@@ -118,7 +129,8 @@ for case in "${selected[@]}"; do
   for variable in PLAYHOUSE_DATA_DIRECTORY PLAYHOUSE_E2E_DEFAULTS_SUITE \
       PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE \
       PLAYHOUSE_BRIDGE_SERVICE_NAME XDG_RUNTIME_DIR XDG_CONFIG_HOME TMPDIR \
-      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE PLAYHOUSE_GTK_DUMP PLAYHOUSE_LINUX_UI_PROFILE; do
+      GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE PLAYHOUSE_GTK_DUMP PLAYHOUSE_LINUX_UI_PROFILE \
+      PLAYHOUSE_SOURCE_CHECKOUT PLAYHOUSE_SOURCE_WORKTREE PLAYHOUSE_SOURCE_PRIMARY_WORKTREE; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
   "${as_user[@]}" xvfb-run -a -e "/ui-results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24' dbus-run-session -- bash -euo pipefail -c '

@@ -2,7 +2,7 @@ import Foundation
 
 extension PlayhouseBridgeRuntime {
     /// The bridge's task dependency commands. Adding or removing dependencies can leave a task
-    /// whose dependencies are all Done, so both start it here, as `start-ready` does after the
+    /// whose dependencies are satisfied, so both start it here, as `start-ready` does after the
     /// window moves a task to Done.
     package func dependencyOperation(_ request: BridgeRequest, taskManager: BoardTaskManager, scheduler: () -> TaskScheduler) async throws -> BridgeValue {
         switch request.command {

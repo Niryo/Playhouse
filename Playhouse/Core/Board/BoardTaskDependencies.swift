@@ -8,9 +8,9 @@ package struct TaskDependenciesRecord: Codable, Equatable, Sendable {
     package let dependencies: [EpicTaskRecord]
     /// The tasks that depend on this one, newest first.
     package let dependents: [EpicTaskRecord]
-    /// Whether some dependency isn't Done yet.
+    /// Whether some dependency still needs to merge its pull requests or move to Done.
     package let waiting: Bool
-    /// When Playhouse started the task because every dependency was Done.
+    /// When Playhouse started the task because every dependency was satisfied.
     package let dependenciesMetAt: Date?
 }
 
@@ -23,7 +23,7 @@ package struct TaskStartClaim: Equatable {
 }
 
 /// Task sequencing: a task depends on other tasks and starts by itself, with its saved
-/// description, once all of them are Done. The board, the CLI and the scheduler all change and
+/// description, once all dependencies are satisfied. The board, the CLI and the scheduler all change and
 /// read dependencies here; `TaskScheduler.startTasksWithFinishedDependencies` sends the turns.
 extension BoardTaskManager {
     package func dependencies(of id: UUID) throws -> TaskDependenciesRecord {
@@ -36,7 +36,7 @@ extension BoardTaskManager {
             taskID: id,
             dependencies: dependencies.map(Self.dependencyRecord),
             dependents: dependents.map(Self.dependencyRecord),
-            waiting: dependencies.contains { $0.status != .done },
+            waiting: dependencies.contains { !$0.satisfiesTaskDependency },
             dependenciesMetAt: task.dependenciesMetAt
         )
     }
@@ -96,9 +96,12 @@ extension BoardTaskManager {
         }
     }
 
-    /// The tasks whose dependencies are all Done and that still wait in Backlog to be started.
-    package func tasksReadyAfterDependencies() throws -> [UUID] {
-        try dependencyHolders()
+    /// The tasks whose dependencies are satisfied and that still wait in Backlog to be started.
+    package func tasksReadyAfterDependencies(dependingOn dependencyID: UUID? = nil) throws -> [UUID] {
+        try modelContext.fetch(ModelFetch<BoardTask>(
+            .isNotNull("dependencyIDsData"), .equals("statusRawValue", TaskStatus.backlog.rawValue)
+        ))
+            .filter { dependencyID.map($0.dependencyIDs.contains) ?? true }
             .filter(isReadyAfterDependencies)
             .sorted { $0.createdAt < $1.createdAt }
             .map(\.id)
@@ -116,7 +119,7 @@ extension BoardTaskManager {
             guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !task.draftImageDataURLs.isEmpty else {
                 task.status = .blocked
                 task.lifecycleRevision += 1
-                task.statusMessage = "Every task it depends on is Done, but it has no description to start with."
+                task.statusMessage = "All its dependencies are satisfied, but it has no description to start with."
                 try await saveTaskContext(taskID: id)
                 PlayhouseDiagnostics.record("task.dependencies.start_blocked", fields: ["taskID": id.uuidString])
                 return nil
@@ -135,7 +138,7 @@ extension BoardTaskManager {
             guard !task.hasConversation else { return }
             task.status = .blocked
             task.lifecycleRevision += 1
-            task.statusMessage = "Its dependencies are Done, but it couldn't start: \(reason)"
+            task.statusMessage = "Its dependencies are satisfied, but it couldn't start: \(reason)"
             if task.savedPrompt != nil || !task.draftImageDataURLs.isEmpty { task.hasUnsentDraft = true }
             try await saveTaskContext(taskID: id)
         }
@@ -148,7 +151,7 @@ extension BoardTaskManager {
               !task.hasConversation, task.pendingSubmittedPrompt == nil,
               !task.isRecurringScheduleTemplate, task.scheduleKind == nil else { return false }
         // A dependency deleted outside the delete path no longer holds the task back.
-        return ids.allSatisfy { ((try? requireTask($0))?.status ?? .done) == .done }
+        return ids.allSatisfy { (try? requireTask($0))?.satisfiesTaskDependency ?? true }
     }
 
     /// Whether `start` depends, directly or through other tasks, on `target`.
@@ -181,5 +184,15 @@ extension BoardTaskManager {
 
     private static func dependencyRecord(_ task: BoardTask) -> EpicTaskRecord {
         EpicTaskRecord(id: task.id, title: task.title, status: task.status.rawValue)
+    }
+}
+
+extension BoardTask {
+    package var satisfiesTaskDependency: Bool {
+        let worktreePullRequests = repositoryWorktrees.filter { $0.pullRequestNumber != nil }
+        let linked = linkedPullRequests
+        guard !worktreePullRequests.isEmpty || !linked.isEmpty else { return status == .done }
+        return worktreePullRequests.allSatisfy(\.isPullRequestMerged)
+            && linked.allSatisfy(\.isPullRequestMerged)
     }
 }

@@ -125,7 +125,9 @@ extension PlayhouseUITests {
         try "Hold final turn completion for answer status verification.\n".write(to: outcomeHold, atomically: true, encoding: .utf8)
         element("submit-ai-answers-button").click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: outcomeActive.path) }, timeout: 10), "The fixture should acknowledge the answer and hold final completion.")
-        XCTAssertEqual(try taskRecord(id: questionTaskID)?["status"] as? String, "In Progress", "Answering should leave the active turn In Progress until it finishes.")
+        XCTAssertTrue(waitUntil({
+            (try? self.taskRecord(id: questionTaskID)?["status"] as? String) == "In Progress"
+        }, timeout: 10), "Answering should leave the active turn In Progress until it finishes.")
         element("back-to-board-button").click()
         XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
         assertTaskVisible("Progress question", inColumn: "In Progress")

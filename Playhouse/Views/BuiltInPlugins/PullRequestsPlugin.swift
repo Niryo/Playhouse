@@ -118,9 +118,8 @@ package struct PullRequestsPlugin: PHView {
 
     @PHViewBuilder
     private var controls: some PHView {
-        // Absent until the task has started and has a repository.
-        if status != TaskStatus.backlog.rawValue, !repositories.isEmpty {
-            if let create = createButton {
+        if status != TaskStatus.backlog.rawValue {
+            if !repositories.isEmpty, let create = createButton {
                 AtomButton(
                     props: ButtonProps(style: "borderless", emphasis: 10, disabled: isCreating),
                     common: AtomCommon(testID: "task-create-pr-\(taskID)", label: create.label, help: create.help, width: 30, height: 30),
@@ -213,10 +212,10 @@ package struct PullRequestsPlugin: PHView {
     /// counts even when the last probe ran before it: the probe its `probeKey`
     /// change asks for can be throttled or answered from the shared cache.
     private var allMerged: Bool {
-        guard isInReview, !active.isEmpty else { return false }
-        guard let states, !states.isEmpty else { return active.allSatisfy(\.merged) }
-        return active.allSatisfy { link in
-            link.merged || states.contains { $0.merged && $0.number == link.number && ($0.worktreePath == link.worktreePath || $0.repositoryPath == link.repositoryPath) }
+        guard isInReview, !linked.isEmpty else { return false }
+        guard let states, !states.isEmpty else { return linked.allSatisfy(\.merged) }
+        return linked.allSatisfy { link in
+            link.merged || states.contains { $0.merged && $0.url == link.url }
         }
     }
 

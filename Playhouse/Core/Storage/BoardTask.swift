@@ -283,7 +283,7 @@ package final class BoardTask: PersistentModel {
     /// the start is claimed, so no second tick starts it again; changing the dependencies clears it.
     package var dependenciesMetAt: Date?
 
-    /// The tasks this one depends on. Once all of them are Done, a task still in Backlog starts
+    /// The tasks this one depends on. Once all of them are satisfied, a task still in Backlog starts
     /// with its saved description (`BoardTaskManager.claimDependencyStart`).
     package var dependencyIDs: [UUID] {
         get { guard let dependencyIDsData else { return [] }; return (try? JSONDecoder().decode([UUID].self, from: dependencyIDsData)) ?? [] }
