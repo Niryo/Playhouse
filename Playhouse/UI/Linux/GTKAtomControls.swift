@@ -46,6 +46,9 @@ package struct PHGtkButton<Label: PHView>: PHView {
             gtk_widget_set_focus_on_click(button.widgetPointer, 0)
             applyShortcut(props.shortcut, to: button.widgetPointer)
             applyGTKAccessibility(common, to: button)
+            // A decorative button (one shown only on hover, while hidden) is left out of the
+            // accessibility tree, as macOS hides it.
+            playhouse_gtk_set_accessible_hidden(button.widgetPointer, common.decorative == true ? 1 : 0)
             let selected: Int32 = props.selected.map { $0 ? 1 : 0 } ?? -1
             playhouse_gtk_accessibility_selection(button.widgetPointer, selected)
             setGTKClass("suggested-action", on: button, active: props.style == "prominent")

@@ -357,7 +357,8 @@ def markdown(runtime, _session_state, message):
             _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + f".plan-delta-ready-{stage}")
             _session_state.release = runtime.Path(str(runtime.sys.argv[0]) + f".plan-delta-release-{stage}")
             _session_state.ready.write_text(f"Plan delta {stage} is visible before completion.\n", encoding="utf-8")
-            _session_state.deadline = runtime.time.monotonic() + 30
+            # Long enough for a slow window (the Linux debug build) to check every held stage.
+            _session_state.deadline = runtime.time.monotonic() + 600
             while not _session_state.release.exists() and runtime.time.monotonic() < _session_state.deadline:
                 _session_state.drain_pending_stdin()
                 runtime.time.sleep(0.02)

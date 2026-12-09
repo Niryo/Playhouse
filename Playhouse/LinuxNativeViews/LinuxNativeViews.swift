@@ -316,6 +316,13 @@ private final class RichLabelCoordinator {
         _ = g_signal_connect_data(UnsafeMutableRawPointer(legacy), "event", unsafeBitCast(handler, to: GCallback.self),
                                   Unmanaged.passUnretained(self).toOpaque(), nil, GConnectFlags(rawValue: 0))
         gtk_widget_add_controller(widget.widgetPointer, legacy)
+        // As macOS's text view: copying the whole prose run (Ctrl-A, then Ctrl-C) copies the whole
+        // message, its code blocks and tables included, which are cards beside the label.
+        playhouse_gtk_add_key_handler(widget.widgetPointer, Unmanaged.passUnretained(self).toOpaque(), { context, keyval, state in
+            MainActor.assumeIsolated {
+                Unmanaged<RichLabelCoordinator>.fromOpaque(context!).takeUnretainedValue().copyWholeMessage(keyval: keyval, state: state)
+            } ? 1 : 0
+        }, { _ in })
         // The legacy controller sees no crossing events, so leaving the label closes the card here.
         // GTK also sends a leave when the card's anchor joins the view, with the pointer still over
         // the text; that one keeps the card.
@@ -334,6 +341,20 @@ private final class RichLabelCoordinator {
     }
 
     fileprivate weak var widget: Gtk.Widget?
+
+    /// Copies the message's whole text for Ctrl-C while the label's entire text is selected.
+    private func copyWholeMessage(keyval: guint, state: GdkModifierType) -> Bool {
+        guard keyval == guint(GDK_KEY_c) || keyval == guint(GDK_KEY_C),
+              state.rawValue & GDK_CONTROL_MASK.rawValue != 0,
+              state.rawValue & (GDK_ALT_MASK.rawValue | GDK_SHIFT_MASK.rawValue) == 0,
+              let whole = text?.wholeMessageText, let widget = labelWidget,
+              let characters = gtk_label_get_text(OpaquePointer(widget.widgetPointer)) else { return false }
+        var start: Int32 = 0, end: Int32 = 0
+        guard gtk_label_get_selection_bounds(OpaquePointer(widget.widgetPointer), &start, &end) != 0,
+              start == 0, end > 0, Int(end) == g_utf8_strlen(characters, -1) else { return false }
+        Platform.services.copyToClipboard(whole)
+        return true
+    }
     var onCommentHover: ((LinuxCommentHover?) -> Void)?
     private var shownCommentID: String?
     private var pendingCommentID: String?
