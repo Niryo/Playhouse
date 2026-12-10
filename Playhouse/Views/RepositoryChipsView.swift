@@ -342,8 +342,23 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
                 common: AtomCommon(testID: "\(prefix)add-conversation-repository-button", label: "Add repository", help: "Add a repository"),
                 action: actions.add
             ) {
-                AtomPanel(props: PanelProps(fillOpacity: 0.07, capsule: true), common: AtomCommon(width: 28, height: 28, padding: 0)) {
-                    AtomIcon(props: IconProps(name: PHIcon.plus.name, size: 12, weight: "semibold"))
+                AtomOverlay(props: OverlayProps(align: "bottomTrailing", offsetX: 2, offsetY: 1)) {
+                    AtomPanel(
+                        props: PanelProps(fillOpacity: 0.07, capsule: true),
+                        common: AtomCommon(width: 28, height: 28, padding: 0)
+                    ) {
+                        AtomIcon(
+                            props: IconProps(asset: "GitHubMark", color: "primary"),
+                            common: AtomCommon(width: 16, height: 16)
+                        )
+                    }
+                } overlay: {
+                    AtomPanel(
+                        props: PanelProps(fill: "panel", fillOpacity: 1, capsule: true, stroke: "primary", strokeOpacity: 0.20),
+                        common: AtomCommon(width: 12, height: 12, padding: 0)
+                    ) {
+                        AtomIcon(props: IconProps(name: PHIcon.plus.name, size: 7, weight: "bold", color: "primary"))
+                    }
                 }
             }
             .popover(isPresented: isPickerPresented, arrowEdge: .bottom, content: picker)
