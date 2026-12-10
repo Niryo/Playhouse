@@ -328,6 +328,8 @@ extension PlayhouseUITests {
         let badge = element("conversation-repository-badge-primary")
         XCTAssertTrue(badge.waitToExist(timeout: 5), "The selected repository's chip should show while the conversation turn still holds its reservation.")
         attachScreenshot(named: "Repository chip shown while the turn reservation is held")
+        attachAppWindowScreenshot(named: "GitHub Add repository button in the task header")
+        attachElementScreenshot(element("add-conversation-repository-button"), named: "Task header GitHub button with plus badge")
         attachScreenshot(named: "Repository chip close-up while the turn reservation is held", around: [badge, element("task-view-title")])
         let attachedDuringTurn = try XCTUnwrap(try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])
         XCTAssertEqual(attachedDuringTurn.count, 1, "The selected repository should be attached without waiting for the turn.")

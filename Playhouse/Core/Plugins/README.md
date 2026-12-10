@@ -57,7 +57,7 @@ header, tabs or gallery changes; `test_plugin_skills_page_renders_from_atoms_lik
 compares those two. `catalog/RepositoryChips.js` does the same for the task
 header's repository chips (`RepositoryChipsView`: one chip per repository,
 the first few in the row and the rest in a +N button's Popover) and the Add
-repository picker their + button opens (`RepositoryPickerView`); the header
+repository picker their GitHub button opens (`RepositoryPickerView`); the header
 presents the picker and each chip's settings as popovers, and the settings
 (with their branch menu when a repository has several worktrees) stay
 native. Change it whenever the chips or the picker change;
