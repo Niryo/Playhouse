@@ -868,7 +868,8 @@ extension LinuxUIFixture {
         try type(prompt)
         let sentText = composerText()
         try assert(sentText == prompt, "The composer holds the prompt: \(sentText)")
-        try doubleClick(waitFor("send-message-button"))
+        // Keep the injected clicks close enough to fall within the composer's 200 ms Stop guard.
+        try doubleClick(waitFor("send-message-button"), intervalMilliseconds: 20)
         try waitUntil(timeout: .seconds(15), "Codex should be held while starting the thread.") { self.launchMarkerExists(executable, "thread-start-ready") }
         let stop = try waitFor("pause-response-button", timeout: .seconds(5))
         try assert(stop.enabled, "Double-clicking Send must leave the launch active.")
