@@ -66,7 +66,10 @@ def held_interrupt(runtime, _session_state, message):
     # Lets a test count the turns that reached this fixture, including ones it interrupted.
     with open(str(runtime.sys.argv[0]) + ".held-turns", "a", encoding="utf-8") as _held_turns:
         _held_turns.write(runtime.TURN_ID + "\n")
-    _session_state.deadline = runtime.time.monotonic() + 30
+    # The background-terminal case opens the Stop confirmation twice and captures the window
+    # before confirming. Give those UI interactions time to finish on a busy test machine.
+    hold_seconds = 120 if hold_background else 30
+    _session_state.deadline = runtime.time.monotonic() + hold_seconds
     _session_state.received_interrupt = False
     while runtime.time.monotonic() < _session_state.deadline:
         _session_state.ready, _session_state._, _session_state._ = runtime.stdin_select(0.02)
