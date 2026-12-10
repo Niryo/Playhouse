@@ -100,7 +100,7 @@ extension LinuxUIFixture {
                    "The \(page) Catalog page renders without errors")
     }
 
-    private func catalogPixels(_ attachment: String, _ coordinates: [[Double]]) throws -> [[Int]] {
+    func catalogPixels(_ attachment: String, _ coordinates: [[Double]]) throws -> [[Int]] {
         let encoded = try JSONEncoder().encode(coordinates)
         let path = artifacts.appendingPathComponent(attachment + ".png").path
         let sampling = """

@@ -20,7 +20,7 @@ Capture the same specimens in the Linux Docker session:
 scripts/test-linux-core.sh --atoms /tmp/playhouse-atom-comparison
 ```
 
-Both isolated Divider lines require exact matches. Stack, Spacer, and Button specimens have measured limits in the manifest. Other specimens report their differences for review, including GTK switch geometry, native font rendering, and the fallback for the hammer icon.
+Both isolated Divider lines require exact matches. The remaining Stack, Spacer, and Divider fixtures and selected Button fixtures have measured limits in the manifest. Advisory fixtures report differences for review, including GTK switch geometry and the fallback for the hammer icon.
 
 ```sh
 python3 scripts/atom-snapshots/compare.py \

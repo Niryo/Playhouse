@@ -263,6 +263,16 @@ extension LinuxUIFixture {
         try attach("Stack atom- layers in the catalog")
         try attach("Stack atom- layers with a top trailing badge", elementID: layers.id)
         try r30ShowInCatalog("stack-material")
+        let material = try waitFor("stack-material")
+        let viewport = try waitFor("plugin-catalog-scroll")
+        try attach("Stack shadow in the Catalog viewport", elementID: viewport.id)
+        let y = Double(material.midY - viewport.top) / Double(viewport.height)
+        let shadowCoordinates = [2, 24].map { offset in
+            [Double(material.right + offset - viewport.left) / Double(viewport.width), y]
+        }
+        let shadowColors = try catalogPixels("Stack shadow in the Catalog viewport", shadowCoordinates)
+        try assert(shadowColors[0].reduce(0, +) < shadowColors[1].reduce(0, +),
+                   "The Stack shadow darkens the background outside the material bounds.")
         try attach("Stack atom- translucent surface in the catalog")
         try attach("Stack atom- material, clip and shadow", elementID: "stack-material")
 

@@ -553,6 +553,8 @@ extension PlayhouseUITests {
         XCTAssertLessThanOrEqual(distance(try rgb(center, x: 0.1, y: 0.5), background), 4, "A border alone draws no fill.")
         XCTAssertLessThanOrEqual(distance(try rgb(center, x: 0, y: 0), background), 6, "The border-only Stack's corners are rounded.")
         attachScreenshot(named: "Stack atom: decorated column, capsule row and border-only Stack")
+        attachElementScreenshot(row, named: "Stack atom: dashed capsule")
+        attachElementScreenshot(center, named: "Stack atom: inset solid border")
 
         catalogSidebarRow("plugin-catalog-atom-Panel").click()
         let panelDefault = element("panel-default")
@@ -1098,6 +1100,19 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Stack atom: layers in the catalog")
         attachElementScreenshot(layers, named: "Stack atom: layers with a top trailing badge")
         showInCatalog(material)
+        let viewport = app.scrollViews.containing(.any, identifier: material.identifier).firstMatch
+        let viewportFrame = viewport.frame
+        let capture = viewport.screenshot()
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(
+            capture.image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        ))
+        let y = Int((material.frame.midY - viewportFrame.minY) * CGFloat(bitmap.pixelsHigh) / viewportFrame.height)
+        let brightness = try [2.0, 24.0].map { offset in
+            let x = Int((material.frame.maxX + offset - viewportFrame.minX) * CGFloat(bitmap.pixelsWide) / viewportFrame.width)
+            let color = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+            return color.redComponent + color.greenComponent + color.blueComponent
+        }
+        XCTAssertLessThan(brightness[0], brightness[1], "The Stack shadow darkens the background outside the material bounds.")
         attachScreenshot(named: "Stack atom: translucent surface in the catalog")
         attachElementScreenshot(material, named: "Stack atom: material, clip and shadow")
 

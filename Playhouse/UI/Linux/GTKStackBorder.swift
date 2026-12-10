@@ -4,8 +4,8 @@ import Gtk
 import GtkBackend
 import SwiftCrossUI
 
-/// GTK's backing drawing area renders the same dash lengths as the atom props.
-struct GTKDashedBorder: GtkWidgetRepresentable {
+/// Draws the border inside the Stack bounds, like SwiftUI's strokeBorder.
+struct GTKStackBorder: GtkWidgetRepresentable {
     let color: SwiftCrossUI.Color
     let lineWidth: Double
     let cornerRadius: Double
@@ -25,6 +25,7 @@ struct GTKDashedBorder: GtkWidgetRepresentable {
         let cornerRadius = self.cornerRadius
         let dash = self.dash
         widget.setDrawFunc { cairo, width, height in
+            let lineWidth = min(lineWidth, Double(min(width, height)) / 2)
             let inset = lineWidth / 2
             let x = Double(width) - inset
             let y = Double(height) - inset
