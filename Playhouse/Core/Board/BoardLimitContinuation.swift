@@ -33,7 +33,7 @@ extension BoardTaskManager {
             #if os(Linux)
             // The turn fails after its request returned, so the timer that fires the continue
             // while no window is open is rechecked here rather than after a request.
-            if continueAt != nil { SchedulerAgent.syncInstalledStore(modelContext.storeURL, tasks: self) }
+            if continueAt != nil { await SchedulerAgent.sync(store: modelContext.container) }
             #endif
             PlayhouseDiagnostics.record("task.limit_continue.scheduled", fields: [
                 "taskID": id.uuidString,

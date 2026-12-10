@@ -283,7 +283,7 @@ package final class CodexAppServerClient: ConversationProviderClient {
     package var codexExecutableOverride: String? {
         ConversationProviderFixture.currentExecutable(codexExecutableOverrideSetting, providerMarker: Self.fixtureMarker)
     }
-    package static let fixtureMarker = (name: ".playhouse-codex-fixture-owner", value: "Playhouse test owns this Codex protocol fixture (v1).\n")
+    package nonisolated static let fixtureMarker = (name: ".playhouse-codex-fixture-owner", value: "Playhouse test owns this Codex protocol fixture (v1).\n")
     package let codexHomeOverride: String?
     /// This instance's own resolved data directory, fixed at construction time
     /// (debug/test builds only; always `nil` in production). Forwarded into

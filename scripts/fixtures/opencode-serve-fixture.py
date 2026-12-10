@@ -323,7 +323,22 @@ class Turn:
         error = None
         cwd = Path(self.directory or os.getcwd())
         answers_path = Path(f"{BASE}.json-answers")
-        if "[[auth]]" in prompt:
+        monitor_id = os.environ.get("PLAYHOUSE_MONITOR_ID")
+        if monitor_id and "Request input" not in prompt:
+            if rules != [{"action": "*", "resource": "*", "effect": "allow"}]:
+                outcome = "failed"
+                error = {"type": "permissions", "message": "Monitor session did not get full local permissions."}
+            elif "Return a JSON object with just the boolean key stop." in prompt:
+                self.text(json.dumps({"stop": "Finish monitoring" in prompt}))
+            else:
+                result = subprocess.run([os.environ["PLAYHOUSE_CLI"], "monitor", "notify", monitor_id,
+                                         "--message", "opencode action ran"], capture_output=True)
+                if result.returncode == 0:
+                    self.text("Published progress.")
+                else:
+                    outcome = "failed"
+                    error = {"type": "monitor", "message": result.stdout.decode(errors="replace")}
+        elif "[[auth]]" in prompt:
             outcome = "failed"
             error = {"type": "provider.auth", "message": "No model provider is connected. Run `opencode auth login`."}
         elif "[[usage-limit]]" in prompt:
@@ -412,7 +427,7 @@ class Turn:
                              "time": {"started": int(time.time() * 1000)}, "shellID": job, "command": "sleep 600"}
             self.record["job"] = job
             self.text("OpenCode fixture left a background job running.")
-        elif "[[question]]" in prompt:
+        elif "[[question]]" in prompt or (monitor_id and "Request input" in prompt):
             form_id = new_id("frm")
             form = {"id": form_id, "sessionID": self.session_id, "title": "Questions",
                     "metadata": {"kind": "question", "tool": {"id": "call_question"}},

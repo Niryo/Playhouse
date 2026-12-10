@@ -376,13 +376,14 @@ package struct PlayhouseRequestContext: Sendable {
 }
 
 package enum PlayhouseAppIdentity {
-    #if os(Linux)
     package static func siblingExecutable(_ name: String) -> URL? {
-        POSIX.currentExecutablePath().map {
-            URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent(name)
-        }
+        #if os(Linux)
+        let executable = POSIX.currentExecutablePath().map { URL(fileURLWithPath: $0) }
+        #else
+        let executable = Bundle.main.executableURL
+        #endif
+        return executable?.deletingLastPathComponent().appendingPathComponent(name)
     }
-    #endif
 
     #if os(Linux)
     /// The identity scripts/app-profile.sh gives a Linux dev build in `playhouse-identity.json`

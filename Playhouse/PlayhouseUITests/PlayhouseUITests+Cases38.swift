@@ -1,0 +1,324 @@
+import Foundation
+import XCTest
+
+extension PlayhouseUITests {
+    private func monitorResult(_ args: [String], environment: [String: String] = [:]) throws -> [String: Any] {
+        try XCTUnwrap(runCLI(["monitor"] + args, extraEnvironment: environment)["result"] as? [String: Any])
+    }
+
+    private func monitorConfig(
+        name: String = "Issue monitor", stop: String = "exit 1",
+        action: String = #""$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" --message "Poll action ran""#,
+        kind: String = "script", provider: String? = nil, timeout: Int = 60, ttl: Int? = nil,
+        deleteWhenDone: Bool = false
+    ) throws -> String {
+        var config: [String: Any] = [
+            "name": name, "workingDirectory": fixture.parent.path, "intervalSeconds": 60,
+            "stopCondition": ["kind": kind, "text": stop], "action": ["kind": kind, "text": action],
+            "timeoutSeconds": timeout, "deleteWhenDone": deleteWhenDone
+        ]
+        config["provider"] = provider
+        config["ttlSeconds"] = ttl
+        let file = runDirectory.appendingPathComponent("monitor.json")
+        try JSONSerialization.data(withJSONObject: config).write(to: file)
+        return file.path
+    }
+
+    private func monitorID(config: String, environment: [String: String] = [:]) throws -> String {
+        try XCTUnwrap(monitorResult(["create", "--config", config], environment: environment)["id"] as? String)
+    }
+
+    private func openMonitors() {
+        if element("monitor-new").exists { return }
+        let sidebar = element("monitors-sidebar")
+        XCTAssertTrue(sidebar.waitToExist(timeout: 10))
+        sidebar.click()
+        XCTAssertTrue(element("monitor-new").waitToExist(timeout: 5))
+    }
+
+    private func monitorMenu(_ id: String, item: String, title: String) {
+        openMonitors()
+        let menu = element("monitor-actions-\(id)")
+        XCTAssertTrue(menu.waitToExist(timeout: 10))
+        menu.click()
+        let item = app.menuItems.matching(NSPredicate(format: "identifier == %@ OR label == %@", "monitor-\(item)-\(id)", title)).firstMatch
+        XCTAssertTrue(item.waitToExist(timeout: 5))
+        item.click()
+    }
+
+    private func chooseMonitorOption(_ title: String, in pickerID: String) {
+        let picker = element(pickerID)
+        XCTAssertTrue(picker.waitToExist(timeout: 5))
+        let option = picker.descendants(matching: .any).matching(identifier: title).firstMatch
+        XCTAssertTrue(option.waitToExist(timeout: 5))
+        option.click()
+    }
+
+    private func monitorStatus(_ text: String) -> XCUIElement {
+        element(containingAccessibilityText: text)
+    }
+
+    private func tickMonitors(after seconds: TimeInterval, environment: [String: String] = [:]) throws {
+        let date = ISO8601DateFormatter().string(from: Date().addingTimeInterval(seconds))
+        _ = try runCLI(["schedule", "tick", "--now", date], extraEnvironment: environment)
+    }
+
+    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history.
+    func test_monitor_configuration_and_history() throws {
+        launchApp(defaultParent: fixture.parent.path)
+        openMonitors()
+        XCTAssertTrue(element("monitors-empty").exists)
+        element("monitor-new").click()
+        XCTAssertTrue(element("monitor-save").waitToExist(timeout: 8))
+        element("monitor-save").click()
+        XCTAssertTrue(element("monitor-editor-error").waitToExist(timeout: 5))
+        replaceText(element("monitor-name"), with: "Issue monitor")
+        replaceText(element("monitor-directory"), with: fixture.parent.path)
+        replaceText(element("monitor-interval"), with: "120")
+        replaceText(element("monitor-timeout"), with: "45")
+        let ttl = element("monitor-ttl")
+        XCTAssertTrue(ttl.exists)
+        // The visible empty field has a usable text inset even when XCTest cannot infer its hit point.
+        ttl.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).click()
+        app.typeText("3600")
+        let deleteWhenDone = element("monitor-delete-when-done")
+        XCTAssertTrue(deleteWhenDone.exists)
+        deleteWhenDone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        replaceText(element("monitor-stop"), with: "exit 1")
+        replaceText(element("monitor-action"), with: "echo action")
+        element("monitor-save").click()
+        XCTAssertTrue(element("monitor-new").waitToExist(timeout: 8))
+        let list = try XCTUnwrap(runCLI(["monitor", "list"])["result"] as? [[String: Any]])
+        let id = try XCTUnwrap(list.first?["id"] as? String)
+        let configuration = try XCTUnwrap(list.first?["configuration"] as? [String: Any])
+        XCTAssertEqual(configuration["workingDirectory"] as? String, fixture.parent.path)
+        XCTAssertEqual(configuration["intervalSeconds"] as? Int, 120)
+        XCTAssertEqual(configuration["timeoutSeconds"] as? Int, 45)
+        XCTAssertEqual(configuration["ttlSeconds"] as? Int, 3600)
+        XCTAssertEqual(configuration["deleteWhenDone"] as? Bool, true)
+        XCTAssertTrue(element("monitor-name-\(id)").waitToExist(timeout: 5))
+
+        monitorMenu(id, item: "edit", title: "Edit")
+        XCTAssertTrue(element("monitor-name").waitToExist(timeout: 5))
+        attachAppWindowScreenshot(named: "Monitor editor with Bash steps")
+        replaceText(element("monitor-name"), with: "Renamed monitor")
+        element("monitor-save").click()
+        XCTAssertTrue(element("monitor-new").waitToExist(timeout: 8))
+        XCTAssertTrue(monitorStatus("Renamed monitor").waitToExist(timeout: 5))
+        monitorMenu(id, item: "toggle", title: "Disable")
+        XCTAssertTrue(monitorStatus("Disabled").waitToExist(timeout: 5))
+        XCTAssertTrue(element("monitor-indicator-idle-\(id)").exists)
+        monitorMenu(id, item: "toggle", title: "Enable")
+        XCTAssertTrue(monitorStatus("Enabled").waitToExist(timeout: 5))
+
+        let message = "First notification " + String(repeating: "with details ", count: 20) + "end of message"
+        let otherID = try monitorID(config: monitorConfig(name: "Other monitor"))
+        _ = try monitorResult(["notify", otherID, "--message", "Other monitor notification"])
+        _ = try monitorResult(["notify", id, "--message", message])
+        _ = try monitorResult(["notify", id, "--message", "Second notification"])
+        let unread = element("monitor-unread-\(id)")
+        XCTAssertTrue(unread.waitToExist(timeout: 8))
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: unread) == "2" }, timeout: 8))
+        let otherUnread = element("monitor-unread-\(otherID)")
+        XCTAssertTrue(otherUnread.waitToExist(timeout: 8))
+        XCTAssertEqual(accessibleLabelOrValue(of: otherUnread), "1")
+        XCTAssertTrue(element("monitors-sidebar").label.contains("3 unread"))
+        XCTAssertEqual(try monitorResult(["get", id])["unreadCount"] as? Int, 2)
+        XCTAssertFalse(monitorStatus("First notification").exists)
+        XCTAssertFalse(monitorStatus("Second notification").exists)
+        attachScreenshot(named: "Monitors popover with unread progress")
+        let idle = element("monitor-indicator-idle-\(id)")
+        let name = element("monitor-name-\(id)")
+        XCTAssertLessThan(idle.frame.midX, name.frame.minX)
+        attachScreenshot(named: "Monitor row with unread count", around: [idle, name, unread])
+        let messages = try XCTUnwrap(runCLI(["monitor", "history", id])["result"] as? [[String: Any]])
+        let olderID = try XCTUnwrap(messages.last?["id"] as? Int)
+        element("monitor-open-\(id)").click()
+        let older = element("monitor-notification-\(olderID)")
+        XCTAssertTrue(older.waitToExist(timeout: 8))
+        older.click()
+        let full = element("monitor-notification-full")
+        XCTAssertTrue(full.waitToExist(timeout: 8))
+        XCTAssertTrue(accessibleLabelOrValue(of: full).contains("end of message"))
+        attachScreenshot(named: "Expanded monitor notification")
+        element("monitor-history-back").click()
+        XCTAssertTrue(monitorStatus("First notification").waitToExist(timeout: 5))
+        XCTAssertTrue(waitUntil({ (try? self.monitorResult(["get", id])["unreadCount"] as? Int) == 0 }, timeout: 8))
+        let first = monitorStatus("First notification")
+        let second = monitorStatus("Second notification")
+        XCTAssertTrue(second.waitToExist(timeout: 8))
+        XCTAssertTrue(first.waitToExist(timeout: 5))
+        XCTAssertLessThan(second.frame.minY, first.frame.minY)
+        attachScreenshot(named: "Monitor notification history")
+        _ = try monitorResult(["notify", id, "--message", "Notification received while history is open"])
+        XCTAssertEqual(try monitorResult(["get", id])["unreadCount"] as? Int, 1)
+        element("monitor-modal-close").click()
+        openMonitors()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: unread) == "1" }, timeout: 8))
+        element("monitor-open-\(id)").click()
+        XCTAssertTrue(monitorStatus("Notification received while history is open").waitToExist(timeout: 8))
+        XCTAssertTrue(waitUntil({ (try? self.monitorResult(["get", id])["unreadCount"] as? Int) == 0 }, timeout: 8))
+        element("monitor-modal-close").click()
+        openMonitors()
+        XCTAssertTrue(waitForDisappearance(unread))
+        XCTAssertEqual(accessibleLabelOrValue(of: otherUnread), "1")
+        _ = try runCLI(["monitor", "remove", otherID])
+        monitorMenu(id, item: "remove", title: "Remove…")
+        XCTAssertTrue(element("monitor-confirm-remove").waitToExist(timeout: 5))
+        element("monitor-confirm-remove").click()
+        openMonitors()
+        XCTAssertTrue(element("monitors-empty").waitToExist(timeout: 8))
+        let removed = try runCLI(["monitor", "history", id], expectedStatus: 3)
+        XCTAssertEqual((removed["error"] as? [String: Any])?["code"] as? String, "not_found")
+    }
+
+    // case-contract: test_monitor_poll_lifecycle | The scheduler waits one interval before the first poll. A continuing stop check runs the action and publishes progress. A missed polling interval reports an error and schedules a later retry without running the action. A failed stop check skips the action and reports the error. A successful stop check keeps existing history by default, deletes the monitor if configured, and TTL removes a disabled monitor.
+    func test_monitor_poll_lifecycle() throws {
+        let id = try monitorID(config: monitorConfig())
+        launchApp(defaultParent: fixture.parent.path)
+        openMonitors()
+        try tickMonitors(after: 1)
+        XCTAssertTrue(monitorStatus("Never run").waitToExist(timeout: 5))
+        XCTAssertTrue(element("monitor-indicator-idle-\(id)").exists)
+        try tickMonitors(after: 61)
+        XCTAssertTrue(element("monitor-unread-\(id)").waitToExist(timeout: 8))
+        XCTAssertTrue(element("monitor-indicator-success-\(id)").waitToExist(timeout: 8))
+        let current = try monitorResult(["get", id])
+        let lastRun = try XCTUnwrap(scheduleDate(current["lastRun"] as? String))
+        let recorded = lastRun.formatted(date: .abbreviated, time: .shortened)
+        XCTAssertTrue(element("monitor-status-\(id)").waitToExist(timeout: 5))
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("monitor-status-\(id)")).contains(recorded) }, timeout: 5))
+
+        try tickMonitors(after: 185)
+        XCTAssertTrue(monitorStatus("Missed polling interval").waitToExist(timeout: 8))
+        XCTAssertTrue(element("monitor-indicator-failed-\(id)").exists)
+        let missed = try monitorResult(["get", id])
+        XCTAssertEqual(missed["lastRun"] as? String, current["lastRun"] as? String)
+        XCTAssertGreaterThan(try XCTUnwrap(scheduleDate(missed["nextRun"] as? String)),
+                             try XCTUnwrap(scheduleDate(current["nextRun"] as? String)))
+        try tickMonitors(after: 186)
+        XCTAssertEqual(try monitorResult(["get", id])["error"] as? String, "Missed polling interval")
+        attachScreenshot(named: "Monitor with a missed polling interval")
+
+        _ = try monitorResult(["edit", id, "--config", monitorConfig(stop: "exit 2")])
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(monitorStatus("Stop check failed (exit 2)").waitToExist(timeout: 8))
+        XCTAssertTrue(element("monitor-indicator-failed-\(id)").exists)
+        _ = try monitorResult(["edit", id, "--config", monitorConfig(stop: "exit 0")])
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(monitorStatus("Done ·").waitToExist(timeout: 8))
+        XCTAssertTrue(element("monitor-indicator-success-\(id)").exists)
+        element("monitor-open-\(id)").click()
+        XCTAssertTrue(monitorStatus("Poll action ran").waitToExist(timeout: 8))
+        let history = try XCTUnwrap(runCLI(["monitor", "history", id])["result"] as? [[String: Any]])
+        XCTAssertEqual(history.compactMap { $0["message"] as? String }, ["Poll action ran"])
+        element("monitor-modal-close").click()
+
+        let deleted = try monitorID(config: monitorConfig(name: "Delete after stop", stop: "exit 0", deleteWhenDone: true))
+        monitorMenu(deleted, item: "run", title: "Run Now")
+        XCTAssertTrue(waitForDisappearance(element("monitor-name-\(deleted)")))
+        let expiring = try monitorID(config: monitorConfig(name: "Short-lived monitor", ttl: 30))
+        monitorMenu(expiring, item: "toggle", title: "Disable")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("monitor-status-\(expiring)")).contains("Disabled") }, timeout: 5))
+        try tickMonitors(after: 31)
+        XCTAssertTrue(waitForDisappearance(element("monitor-name-\(expiring)")))
+        XCTAssertTrue(element("monitor-name-\(id)").exists)
+    }
+
+    // case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.
+    func test_monitor_timeout_cancel_and_recover() throws {
+        let environment = restartServiceEnvironment()
+        let script = #""$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" --message "Poll started"; sleep 30"#
+        // The sandboxed runner can use its shared daemon. The window starts the private daemon.
+        let id = try monitorID(config: monitorConfig(action: script, timeout: 2))
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(monitorStatus("The monitor poll timed out.").waitToExist(timeout: 10))
+
+        _ = try monitorResult(["edit", id, "--config", monitorConfig(action: script)], environment: environment)
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(monitorStatus("Running").waitToExist(timeout: 8))
+        XCTAssertTrue(element("monitor-indicator-running-\(id)").exists)
+        attachScreenshot(named: "Monitor polling in progress")
+        XCTAssertTrue(waitUntil({
+            let result = try? self.runCLI(["monitor", "history", id], extraEnvironment: environment)["result"] as? [[String: Any]]
+            return result?.count == 2
+        }, timeout: 8))
+        monitorMenu(id, item: "toggle", title: "Disable")
+        XCTAssertTrue(monitorStatus("Disabled").waitToExist(timeout: 8))
+        monitorMenu(id, item: "toggle", title: "Enable")
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(monitorStatus("Running").waitToExist(timeout: 8))
+        let published = waitUntil({
+            let result = try? self.runCLI(["monitor", "history", id], extraEnvironment: environment)["result"] as? [[String: Any]]
+            return result?.count == 3
+        }, timeout: 8)
+        XCTAssertTrue(published)
+        try killDaemon(environment: environment)
+        app.terminate()
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        openMonitors()
+        XCTAssertTrue(monitorStatus("Poll interrupted").waitToExist(timeout: 8))
+        let recovered = try monitorResult(["get", id], environment: environment)
+        XCTAssertEqual(recovered["error"] as? String, "Poll interrupted")
+        try tickMonitors(after: 1, environment: environment)
+        XCTAssertEqual(try monitorResult(["get", id], environment: environment)["lastRun"] as? String, recovered["lastRun"] as? String)
+    }
+
+    private func assertMonitorPrompt(_ provider: String) throws {
+        let source = WorkspaceFixture.root.appendingPathComponent(provider == "opencode" ? "opencode-fixture-ui" : "monitor-provider-fixture.py")
+        let executable = runDirectory.appendingPathComponent("\(provider)-monitor")
+        try FileManager.default.copyItem(at: source, to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let label = provider == "opencode" ? "OpenCode protocol" : provider == "claude" ? "Claude Code protocol" : "Codex protocol"
+        try "Playhouse test owns this \(label) fixture (v1).\n".write(
+            to: runDirectory.appendingPathComponent(".playhouse-\(provider)-fixture-owner"),
+            atomically: true, encoding: .utf8)
+        let environment = ["PLAYHOUSE_E2E_\(provider.uppercased())_EXECUTABLE": executable.path]
+        func config(stop: String) throws -> String {
+            try monitorConfig(stop: stop, action: "Publish progress", kind: "prompt", provider: provider)
+        }
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        openMonitors()
+        element("monitor-new").click()
+        XCTAssertTrue(element("monitor-save").waitToExist(timeout: 8))
+        replaceText(element("monitor-name"), with: "Issue monitor")
+        chooseMonitorOption("Prompt", in: "monitor-stop-type")
+        chooseMonitorOption("Prompt", in: "monitor-action-type")
+        let displayName = provider == "opencode" ? "OpenCode" : provider.capitalized
+        chooseMonitorOption(displayName, in: "monitor-provider")
+        replaceText(element("monitor-stop"), with: "Keep monitoring")
+        replaceText(element("monitor-action"), with: "Publish progress")
+        element("monitor-save").click()
+        XCTAssertTrue(element("monitor-new").waitToExist(timeout: 8))
+        let list = try XCTUnwrap(runCLI(["monitor", "list"], extraEnvironment: environment)["result"] as? [[String: Any]])
+        let id = try XCTUnwrap(list.first?["id"] as? String)
+        let saved = try XCTUnwrap(list.first?["configuration"] as? [String: Any])
+        XCTAssertEqual(saved["provider"] as? String, provider)
+        XCTAssertEqual((saved["stopCondition"] as? [String: Any])?["kind"] as? String, "prompt")
+        XCTAssertEqual((saved["action"] as? [String: Any])?["kind"] as? String, "prompt")
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(element("monitor-unread-\(id)").waitToExist(timeout: 10))
+        XCTAssertTrue(waitUntil({ (try? self.monitorResult(["get", id], environment: environment)["running"] as? Bool) == false }, timeout: 8))
+
+        _ = try monitorResult(["edit", id, "--config", config(stop: "Request input")], environment: environment)
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(monitorStatus("requested user input").waitToExist(timeout: 8))
+        _ = try monitorResult(["edit", id, "--config", config(stop: "Finish monitoring")], environment: environment)
+        monitorMenu(id, item: "run", title: "Run Now")
+        XCTAssertTrue(monitorStatus("Done ·").waitToExist(timeout: 8))
+        element("monitor-open-\(id)").click()
+        XCTAssertTrue(monitorStatus("\(provider) action ran").waitToExist(timeout: 8))
+        let messages = try XCTUnwrap(runCLI(["monitor", "history", id], extraEnvironment: environment)["result"] as? [[String: Any]])
+        XCTAssertEqual(messages.compactMap { $0["message"] as? String }, ["\(provider) action ran"])
+    }
+
+    // case-contract: test_monitor_claude_unattended_prompt | A fresh unattended Claude stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action.
+    func test_monitor_claude_unattended_prompt() throws { try assertMonitorPrompt("claude") }
+
+    // case-contract: test_monitor_codex_unattended_prompt | A fresh unattended Codex stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action.
+    func test_monitor_codex_unattended_prompt() throws { try assertMonitorPrompt("codex") }
+
+    // case-contract: test_monitor_opencode_unattended_prompt | A fresh unattended OpenCode stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action.
+    func test_monitor_opencode_unattended_prompt() throws { try assertMonitorPrompt("opencode") }
+}

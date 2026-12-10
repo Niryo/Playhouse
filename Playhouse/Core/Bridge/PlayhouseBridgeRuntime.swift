@@ -323,6 +323,13 @@ package final class PlayhouseBridgeRuntime {
                     request.requiredUUID("taskID"),
                     paused: request.command == "schedule.pause"
                 ))
+            case "monitor.list", "monitor.get", "monitor.create", "monitor.edit", "monitor.enable",
+                 "monitor.disable", "monitor.remove", "monitor.run-now", "monitor.history",
+                 "monitor.mark-read", "monitor.notify":
+                result = try await MonitorManager.shared.perform(request, in: container, runner: MonitorStepRunner(request: request))
+                if ["monitor.create", "monitor.edit", "monitor.enable", "monitor.disable", "monitor.remove"].contains(request.command) {
+                    await SchedulerAgent.sync(store: container)
+                }
             case "schedule.run-now", "schedule.tick":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 let scheduler = TaskScheduler(
@@ -341,6 +348,11 @@ package final class PlayhouseBridgeRuntime {
                     // doesn't stay In Progress with nothing driving it.
                     if let storeDirectory {
                         await conversations.followCutOffTurns(storeDirectory: URL(fileURLWithPath: storeDirectory, isDirectory: true))
+                    }
+                    do {
+                        try await MonitorManager.shared.tick(at: tickTime, in: container, runner: MonitorStepRunner(request: request))
+                    } catch {
+                        PlayhouseDiagnostics.record("monitor.tick.failed", fields: PlayhouseDiagnostics.errorFields(error))
                     }
                     let tickResult = await scheduler.tick(now: tickTime)
                     let compactions = await conversations.idleCompactionTick(now: now)
@@ -1344,7 +1356,7 @@ package final class PlayhouseBridgeRuntime {
             // The user-session timer runs only while an active schedule exists, so recheck it after
             // anything that can add, pause or remove one, including deleting or archiving its task.
             if request.command.hasPrefix("schedule.") || request.command == "task.delete" || request.command == "task.move" || request.command == "epic.delete" {
-                SchedulerAgent.syncInstalledStore(container.storeURL, tasks: taskManager)
+                await SchedulerAgent.sync(store: container)
             }
             #endif
             return .success(request, result: result)

@@ -1151,6 +1151,8 @@ extension PlayhouseCLI {
             if let button = flags["--button"]?.first { arguments["button"] = .string(button) }
             if options.contains("--confirm") { arguments["confirm"] = .boolean(true) }
             return BridgeRequest(command: "slash.run", arguments: arguments)
+        case "monitor":
+            return try parseMonitor(rest)
         case "schedule":
             guard let operation = rest.first else {
                 throw CLIError.usage("Use: playhouse schedule list|set|clear|pause|resume|run-now|tick ...")
@@ -1579,4 +1581,44 @@ extension PlayhouseCLI {
             throw CLIError.unknownCommand(args)
         }
     }
+
+    private static func parseMonitor(_ arguments: [String]) throws -> BridgeRequest {
+        guard let operation = arguments.first else { throw CLIError.usage("Missing monitor operation.") }
+        var tail = Array(arguments.dropFirst())
+        var values: [String: BridgeValue] = [:]
+        if operation != "list", operation != "create" {
+            guard let id = tail.first, UUID(uuidString: id) != nil else {
+                throw CLIError.usage("A monitor ID is required.")
+            }
+            values["monitorID"] = .string(id)
+            tail.removeFirst()
+        }
+        switch operation {
+        case "create", "edit":
+            guard tail.count == 2, tail[0] == "--config" else {
+                throw CLIError.usage("Pass --config <json-file|->.")
+            }
+            let data = try tail[1] == "-" ? FileHandle.standardInput.readToEnd() ?? Data()
+                : Data(contentsOf: URL(fileURLWithPath: tail[1]))
+            do {
+                values["configuration"] = try JSONDecoder().decode(BridgeValue.self, from: data)
+            } catch {
+                throw CLIError.usage("The monitor configuration must contain valid JSON.")
+            }
+        case "notify":
+            guard tail.count == 2, tail[0] == "--message" else {
+                throw CLIError.usage("Pass --message <text>.")
+            }
+            values["message"] = .string(tail[1])
+        case "mark-read":
+            guard tail.count == 2, tail[0] == "--through", let id = Int(tail[1]), id > 0 else {
+                throw CLIError.usage("Pass --through <notification-id>.")
+            }
+            values["through"] = .integer(id)
+        default:
+            guard tail.isEmpty else { throw CLIError.usage("Unexpected monitor arguments.") }
+        }
+        return BridgeRequest(command: "monitor.\(operation)", arguments: values)
+    }
+
 }
