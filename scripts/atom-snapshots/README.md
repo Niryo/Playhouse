@@ -20,7 +20,7 @@ Capture the same specimens in the Linux Docker session:
 scripts/test-linux-core.sh --atoms /tmp/playhouse-atom-comparison
 ```
 
-Both isolated Divider lines require exact matches. The remaining Stack, Spacer, and Divider fixtures and selected Button fixtures have measured limits in the manifest. Advisory fixtures report differences for review, including GTK switch geometry and the fallback for the hammer icon.
+Both isolated Divider lines require exact matches. The remaining Stack, Spacer, and Divider fixtures, selected Button fixtures, and all Text, Markdown, Icon, Image, and Label fixtures have measured limits in the manifest. Advisory fixtures report differences for review, including GTK switch geometry.
 
 ```sh
 python3 scripts/atom-snapshots/compare.py \
@@ -32,6 +32,8 @@ The manifest holds a `fixtures` array. Each record has an `id`, a `comparison` m
 - `exact` fails for any changed pixel.
 - `tolerance` requires a `reason`, a `maxChannelDelta` from 0 to 254, and a `maxChangedFraction` from 0 up to 1. The comparison counts pixels exceeding the per-channel limit and fails when their fraction exceeds the budget.
 - `advisory` requires a `reason` and publishes any pixel differences for review.
+
+Set `requiresForeground: true` for a sparse fixture on a solid canvas when a blank capture could fall within its pixel budget. A capture must then have a channel range greater than the comparison delta.
 
 New fixtures start in `advisory` mode with a reason, so CI stays green while their differences are measured; tighten each to `exact` or a measured `tolerance` once its atom matches.
 

@@ -84,7 +84,12 @@ enum LinuxTextOffsets {
 @MainActor
 enum LinuxPangoMarkup {
     static func markup(_ text: NSAttributedString, baseFont: PHPlatformFont, baseColor: PHPlatformColor,
-                       foregrounds: [(NSRange, String)] = [], environment: EnvironmentValues) -> String {
+                       pointsPerPixel: Double, foregrounds: [(NSRange, String)] = [],
+                       environment: EnvironmentValues) -> String {
+        // Markdown font sizes are logical UI pixels. Pango markup uses typographic points.
+        func pangoSize(_ font: PHPlatformFont) -> Int {
+            Int((font.pointSize * pointsPerPixel * Double(PANGO_SCALE)).rounded())
+        }
         let string = text.string as NSString
         var boundaries = Set([0, string.length])
         text.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, range, _ in
@@ -95,17 +100,36 @@ enum LinuxPangoMarkup {
             boundaries.insert(max(0, min(range.location, string.length)))
             boundaries.insert(max(0, min(NSMaxRange(range), string.length)))
         }
+        var paragraphTails = Set<Int>()
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+            guard value is PHParagraphStyle, range.length > 1,
+                  string.character(at: NSMaxRange(range) - 1) == 10 else { return }
+            let lastCluster = string.rangeOfComposedCharacterSequence(at: NSMaxRange(range) - 2)
+            boundaries.insert(lastCluster.location)
+            boundaries.insert(NSMaxRange(lastCluster))
+            paragraphTails.insert(lastCluster.location)
+        }
         let points = boundaries.sorted()
-        var result = "<span font_size=\"\(Int(baseFont.pointSize * 1024))\" foreground=\"\(baseColor.hex(in: environment))\">"
+        var result = "<span font_size=\"\(pangoSize(baseFont))\" foreground=\"\(baseColor.hex(in: environment))\">"
         for (start, end) in zip(points, points.dropFirst()) where end > start {
             let range = NSRange(location: start, length: end - start)
             let attributes = text.attributes(at: start, effectiveRange: nil)
             var span: [String] = []
             if let font = attributes[.font] as? PHPlatformFont {
-                span.append("font_size=\"\(Int(font.pointSize * 1024))\"")
+                span.append("font_size=\"\(pangoSize(font))\"")
                 span.append("weight=\"\(font.pangoWeight)\"")
                 if font.isItalic { span.append("style=\"italic\"") }
                 if font.isMonospaced { span.append("font_family=\"monospace\"") }
+            }
+            if let paragraph = attributes[.paragraphStyle] as? PHParagraphStyle,
+               paragraph.lineSpacing > 0 {
+                // Pango's line height keeps the spacing inside the selectable layout, including
+                // the bounds used for the transcript's selection and comment overlays.
+                let font = attributes[.font] as? PHPlatformFont ?? baseFont
+                let naturalHeight = max(1, ceil(font.pointSize * 1.2))
+                // Apply the inter-paragraph gap once, on the last visual line.
+                let spacing = paragraph.lineSpacing + (paragraphTails.contains(start) ? paragraph.paragraphSpacing : 0)
+                span.append("line_height=\"\(1 + spacing / naturalHeight)\"")
             }
             // A comment's number keeps its own color, as macOS draws it over the highlights.
             if attributes[PHNativeSelectableText.responseCommentTextKey] == nil,
@@ -246,12 +270,16 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
         let orange = PHPlatformColor.systemOrange.hex(in: context.environment)
         let foregrounds = mentions.map { ($0, accent) } + text.chatRanges.filter(valid).map { ($0, purple) }
             + text.highlightedRanges.filter(valid).map { ($0, orange) }
+        let pangoContext = gtk_widget_get_pango_context(widget.widgetPointer)
+        let dpi = pango_cairo_context_get_resolution(pangoContext)
         let markup = LinuxPangoMarkup.markup(formatted, baseFont: text.font, baseColor: text.textColor,
+                                             pointsPerPixel: 72 / (dpi > 0 ? dpi : 96),
                                              foregrounds: foregrounds,
                                              environment: context.environment)
         if context.coordinator.markup != markup {
             context.coordinator.markup = markup
             gtk_label_set_markup(label, markup)
+            updateTabStop(label, formatted: formatted)
             context.coordinator.commentContentDidChange()
             // New text or highlights clear the drawn selection, as macOS's text view does on each
             // update, so a commented range shows its color; the open comment or side chat keeps its
@@ -266,6 +294,23 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
             playhouse_gtk_set_accessible_id(widget.widgetPointer, identifier)
         }
         context.coordinator.updateBlocks(text.accessibilityBlocks)
+    }
+
+    private func updateTabStop(_ label: OpaquePointer, formatted: NSAttributedString) {
+        var location: CGFloat?
+        formatted.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: formatted.length)) { value, _, _ in
+            if let stop = (value as? PHParagraphStyle)?.tabStops.first?.location {
+                location = max(location ?? stop, stop)
+            }
+        }
+        guard let location, let pixels = Int32(exactly: location.rounded()) else {
+            gtk_label_set_tabs(label, nil)
+            return
+        }
+        let tabs = pango_tab_array_new(1, 1)
+        pango_tab_array_set_tab(tabs, 0, PANGO_TAB_LEFT, pixels)
+        gtk_label_set_tabs(label, tabs)
+        pango_tab_array_free(tabs)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {

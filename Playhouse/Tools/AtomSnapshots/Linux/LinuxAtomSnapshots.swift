@@ -51,7 +51,7 @@ enum LinuxAtomSnapshots {
     @MainActor fileprivate static var configuration: CaptureArguments!
 
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard arguments.count == 4 else {
             throw AtomSnapshotError(message: "Usage: playhouse-linux-atom-snapshots <manifest.json> <fixture-id> <plugin-runtime> <output.png>")
@@ -68,6 +68,9 @@ enum LinuxAtomSnapshots {
             guard unsupported.isEmpty else {
                 throw AtomSnapshotError(message: "Fixture \(fixture.id) includes unsupported GTK atoms: \(unsupported.sorted().joined(separator: ", ")).")
             }
+            // Resolve embedded pictures before mounting so the capture records their layout,
+            // independent of when the first GTK frame arrives.
+            try await prepareEmbeddedImages(in: result.nodes)
             catalog = result
         } else {
             guard fixture.atom == "Divider" else {
@@ -79,5 +82,18 @@ enum LinuxAtomSnapshots {
         NativeViews.factory = LinuxNativeViews()
         configuration = CaptureArguments(fixture: fixture, output: arguments[3], catalog: catalog)
         AtomCapture.main()
+    }
+
+    @MainActor
+    private static func prepareEmbeddedImages(in nodes: [PluginNode]) async throws {
+        for node in nodes {
+            if let props = (try? node.resolved.get())?.atom as? ImageProps,
+               let source = props.source, source.scheme == "data" {
+                guard await AtomImageLoader.shared.load(source) != nil else {
+                    throw AtomSnapshotError(message: "Could not decode the embedded image in node \(node.id).")
+                }
+            }
+            try await prepareEmbeddedImages(in: node.children)
+        }
     }
 }

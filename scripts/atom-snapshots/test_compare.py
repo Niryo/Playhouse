@@ -76,6 +76,19 @@ class AtomSnapshotComparisonTests(unittest.TestCase):
         status, report = self.compare("advisory", reason="Different rasterizers")
         self.assertEqual((status, report["status"]), (0, "advisory"))
 
+    def test_foreground_requirement_rejects_a_blank_capture_inside_the_pixel_budget(self):
+        options = {"reason": "Calibration fixture", "maxChannelDelta": 8, "maxChangedFraction": 0.20,
+                   "requiresForeground": True}
+        self.write_shape(self.candidate, offset=1)
+        status, report = self.compare("tolerance", **options)
+        self.assertEqual((status, report["status"]), (0, "passed"))
+
+        Image.new("RGB", (16, 16), "#fefefe").save(self.candidate / "divider.light.1x.png")
+        status, report = self.compare("tolerance", **options)
+        self.assertLess(report["changedFractionAboveTolerance"], options["maxChangedFraction"])
+        self.assertEqual((status, report["status"], report["reason"]),
+                         (1, "failed", "The capture has no visible foreground."))
+
     def test_linux_selection_uses_manifest_and_requires_explained_exclusions(self):
         preview = {"id": "preview", "comparison": "advisory", "reason": "Preview", "platforms": ["macos"]}
         gated = {"id": "new-exact-fixture", "comparison": "exact", "platforms": ["macos", "linux"]}

@@ -274,15 +274,15 @@ public typealias PHTextAlignment = SwiftCrossUI.HorizontalAlignment
 /// SwiftUI's `Image` for a Playhouse icon: the freedesktop icon a GTK image draws.
 public struct PHImage: SwiftCrossUI.View {
     private let icon: PHIcon
-    private let size: Double
+    private let size: Double?
 
-    public init(icon: PHIcon, size: Double = 13) {
+    public init(icon: PHIcon, size: Double? = nil) {
         self.icon = icon
         self.size = size
     }
 
     public var body: some SwiftCrossUI.View {
-        PHGtkSymbol(name: icon, size: size, color: nil)
+        PHGtkSymbol(name: icon, size: size, color: nil, inheritsStyle: true)
     }
 }
 
