@@ -81,6 +81,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(expandActivityDetails(), "The settled turn's work opens.")
         XCTAssertTrue(waitUntil({ self.transcriptContains("Looking at the repository first.") }, timeout: 10),
                       "The window shows the commentary OpenCode wrote before its tools.")
+        openToolCallGroup("codex-activity-tool-group-call_shell")
         let shellRow = element("codex-activity-row-call_shell")
         let editRow = element("codex-activity-row-call_edit")
         XCTAssertTrue(shellRow.waitToExist(timeout: 10), "The shell tool call has its row.")

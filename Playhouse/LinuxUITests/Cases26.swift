@@ -560,6 +560,7 @@ extension LinuxUIFixture {
         for suffix in ["-pause", "-ready", "-release"] { try? FileManager.default.removeItem(atPath: hold + suffix) }
 
         try openWorkedFor()
+        try openToolCallGroup("codex-activity-tool-group-toolu_long_heredoc")
         try assert(try scrollTranscriptUntilExists(longTitleID) != nil, "The long command's row is listed under Worked for.")
         let toggle = try waitFor(toggleID, timeout: .seconds(5))
         try assert(text(longTitleID).contains(heredocPreview), "The collapsed title is the command's first line ending in an ellipsis: \(text(longTitleID))")
@@ -631,6 +632,7 @@ extension LinuxUIFixture {
         try backToBoardIfNeeded()
         try openTask(named: "Long command title")
         try openWorkedFor()
+        try openToolCallGroup("codex-activity-tool-group-toolu_long_heredoc")
         try assert(try scrollTranscriptUntilExists(longTitleID) != nil, "The reopened task lists the long command again.")
         try assert(try waitFor(toggleID, timeout: .seconds(5)).value == "collapsed", "A reopened task shows the long title collapsed.")
         try assert(text(longTitleID).contains(heredocPreview), "The reopened title is the preview.")

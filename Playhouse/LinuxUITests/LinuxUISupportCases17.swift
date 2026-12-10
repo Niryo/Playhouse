@@ -121,6 +121,14 @@ extension LinuxUIFixture {
         return [element.label, element.value ?? ""].joined(separator: " ")
     }
 
+    func openToolCallGroup(_ id: String) throws {
+        if try scrollTranscriptUntilExists(id)?.value == "collapsed" {
+            _ = try revealInConversation(id)
+            try click(waitFor(id))
+            _ = try waitFor(id) { $0.value == "expanded" }
+        }
+    }
+
     /// The macOS `assertEarlierTurnToolCallsRenderInline`: an earlier turn's calls render inline
     /// between its messages once a later turn starts.
     func assertEarlierTurnToolCallsRenderInline(provider: String, executableName: String, callIDs: [String], summaries: [String]) throws {
@@ -160,6 +168,13 @@ extension LinuxUIFixture {
 
         let scrollView = "conversation-scroll-view"
         try assert(try revealWholeTranscript(), "The earlier turn should load as the reader scrolls up.")
+        let group = "conversation-tool-group-\(callIDs[1])"
+        let collapsedGroup = try unwrap(try scrollTranscriptUntilExists(group), "The tool call group shows in history.")
+        try assert(collapsedGroup.label == "3 tool calls" && collapsedGroup.value == "collapsed", "Three consecutive tools are grouped.")
+        for id in callIDs.dropFirst() {
+            try waitForAbsence("conversation-tool-call-\(id)")
+        }
+        try openToolCallGroup(group)
         let rows = callIDs.map { "conversation-tool-call-\($0)" }
         for row in rows {
             try assert(try scrollTranscriptUntilExists(row) != nil, "The earlier turn's call should render inline: \(row)")
@@ -256,6 +271,7 @@ extension LinuxUIFixture {
         try openTask(named: title)
         try assert(try revealWholeTranscript(), "The reopened conversation should load the earlier turn as the reader scrolls up.")
         try assert(try scrollTranscriptUntilExists(rows[0]) != nil, "The earlier turn's calls should still render inline after reopening the task.")
+        try assert(try scrollTranscriptUntilExists(group)?.value == "collapsed", "Reopening the task starts with the group collapsed.")
         try assert(try shownText(statusCommand).contains("git status --short"), "The reopened row shows its command.")
     }
 }
@@ -474,125 +490,6 @@ extension LinuxUIFixture {
         }
         return try unwrap(found, id)
     }
-}
-
-/// Watches the accessibility tree from one long-lived process for an element that may show for
-/// only a moment (a one-shot read starts a process and waits seconds, and even a poll of one
-/// section waits for the app between its layout passes, longer than the element may show).
-final class LinuxAccessibilityWatch {
-    private let process = Process()
-    private let stopFile: URL
-    private let output: URL
-
-    /// Watches for an element `id` added inside the first visible element `inside`.
-    init(fixture: LinuxUIFixture, inside: String, id: String) throws {
-        let directory = fixture.artifacts.appendingPathComponent("watch-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        stopFile = directory.appendingPathComponent("stop")
-        output = directory.appendingPathComponent("matches.txt")
-        // GTK reports each accessible it adds (AT-SPI's ChildrenChanged) as it adds it, so the
-        // watcher follows what lands inside the container from those reports rather than reading
-        // the container again and again: it reads each added subtree, and the container once
-        // after each change, for their identifiers.
-        let script = """
-            import importlib.util, os, sys, time
-            spec = importlib.util.spec_from_file_location("accessible_window", sys.argv[1])
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            from gi.repository import Gio, GLib
-            stop, pid, inside, identifier = sys.argv[2], int(sys.argv[4]), sys.argv[5], sys.argv[6]
-            class Subtree(module.Tree):
-                def __init__(self, bus, bus_name, path):
-                    self.bus, self.bus_name, self.nodes = bus, bus_name, {}
-                    self.root = self.node(path)
-                    self.read([self.root])
-            bus, bus_name, container, inside_paths, added, reports = module.Bus(), None, None, None, [], 0
-            def children_changed(connection, sender, path, interface, member, parameters, *rest):
-                detail, _, _, child, *_ = parameters.unpack()
-                if detail.startswith("add"):
-                    added.append((path, child[1]))
-            # Listeners register the events they want, and an application may report only those.
-            for arguments in (GLib.Variant("(sass)", ("object:children-changed", [], "")), GLib.Variant("(s)", ("object:children-changed",))):
-                try:
-                    bus.connection.call_sync("org.a11y.atspi.Registry", "/org/a11y/atspi/registry", "org.a11y.atspi.Registry",
-                                             "RegisterEvent", arguments, None, Gio.DBusCallFlags.NONE, 5000, None)
-                    break
-                except GLib.Error:
-                    pass
-            context = GLib.MainContext.default()
-            with open(sys.argv[3], "w", buffering=1) as out:
-                while not os.path.exists(stop):
-                    try:
-                        if inside_paths is None:
-                            bus_name = module.application(bus, pid)
-                            if bus_name is None:
-                                time.sleep(0.05)
-                                continue
-                            bus.connection.signal_subscribe(bus_name, "org.a11y.atspi.Event.Object", "ChildrenChanged", None, None,
-                                                            Gio.DBusSignalFlags.NONE, children_changed)
-                            tree = module.Tree(bus, bus_name)
-                            start = module.find_element(tree, tree.root, inside)
-                            if start is None:
-                                time.sleep(0.05)
-                                continue
-                            nodes = list(tree.descendants(start))
-                            container, inside_paths = start.path, {node.path for node in nodes}
-                            out.write("READY at %.2f\\n" % time.monotonic())
-                            if any(node.accessible_id == identifier for node in nodes):
-                                out.write("MATCH already inside at %.2f\\n" % time.monotonic())
-                            continue
-                        while context.pending():
-                            context.iteration(False)
-                        if not added:
-                            context.iteration(True)
-                            continue
-                        batch, added[:] = list(added), []
-                        changed = False
-                        for parent, child in batch:
-                            if parent not in inside_paths:
-                                continue
-                            reports, changed = reports + 1, True
-                            nodes = list((lambda tree: tree.descendants(tree.root))(Subtree(bus, bus_name, child)))
-                            inside_paths.update(node.path for node in nodes)
-                            if any(node.accessible_id == identifier for node in nodes):
-                                out.write("MATCH added inside after %d reports at %.2f\\n" % (reports, time.monotonic()))
-                        # A row GTK keeps takes another row's identifier without being added again,
-                        # so the container is read once its children have changed, as the app has
-                        # just finished the pass that changed them.
-                        if changed:
-                            nodes = list((lambda tree: tree.descendants(tree.root))(Subtree(bus, bus_name, container)))
-                            inside_paths.update(node.path for node in nodes)
-                            if any(node.accessible_id == identifier for node in nodes):
-                                out.write("MATCH inside after %d reports at %.2f\\n" % (reports, time.monotonic()))
-                    except Exception as error:
-                        out.write("error %r at %.2f\\n" % (error, time.monotonic()))
-                        time.sleep(0.05)
-                out.write("stopped after %d reports at %.2f\\n" % (reports, time.monotonic()))
-            """
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-c", script, "\(fixture.scripts)/accessible-window.py", stopFile.path, output.path,
-                             String(fixture.app.processIdentifier), inside, id]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-    }
-
-    /// Whether the watcher has found the container and follows what is added inside it.
-    var isReady: Bool {
-        ((try? String(contentsOf: output, encoding: .utf8)) ?? "").contains("READY")
-    }
-
-    /// Whether the element has been seen inside the container.
-    var matched: Bool {
-        ((try? String(contentsOf: output, encoding: .utf8)) ?? "").contains("MATCH")
-    }
-
-    func stop() {
-        try? Data().write(to: stopFile)
-        process.waitUntilExit()
-    }
-
-    deinit { if process.isRunning { stop() } }
 }
 
 extension LinuxUIFixture {

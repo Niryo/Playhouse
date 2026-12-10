@@ -149,7 +149,7 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             active = runtime.Path(str(runtime.sys.argv[0]) + f".parallel-{slug}-active")
             release = runtime.Path(str(runtime.sys.argv[0]) + f".parallel-{slug}-release")
             active.write_text("The parallel turn is held.\n", encoding="utf-8")
-            deadline = runtime.time.monotonic() + 60
+            deadline = runtime.time.monotonic() + 180
             while not release.exists() and runtime.time.monotonic() < deadline:
                 runtime.time.sleep(0.02)
             active.unlink(missing_ok=True)
@@ -530,6 +530,8 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         # so the timeline can place each call after the text written before it.
         def tool_call(tool_id, name, tool_input, output, is_error=False):
             runtime.assistant(f"msg_{tool_id}", [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}])
+            if tool_id == "toolu_timeline_fail":
+                runtime.wait_for_release("timeline-tools-group", "The second consecutive call is running.", timeout=180)
             runtime.write({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": is_error},
             ]}})
@@ -546,7 +548,7 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         if runtime.Path(str(runtime.sys.argv[0]) + ".timeline-tools-pause").exists():
             runtime.Path(str(runtime.sys.argv[0]) + ".timeline-tools-ready").write_text("Calls are listed.\n", encoding="utf-8")
             release = runtime.Path(str(runtime.sys.argv[0]) + ".timeline-tools-release")
-            deadline = runtime.time.monotonic() + 60
+            deadline = runtime.time.monotonic() + 180
             while not release.exists() and runtime.time.monotonic() < deadline:
                 runtime.time.sleep(0.01)
             if not release.exists():
@@ -555,6 +557,7 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
                   "Exit code 3", is_error=True)
         tool_call("toolu_timeline_mcp", "mcp__fixture__lookup", {"query": "timeline-private-argument"},
                   "timeline-private-result")
+        runtime.wait_for_release("timeline-tools-finished", "All tool results arrived before the final answer.", timeout=180)
         runtime.text("msg_timeline_final", "Here is what ran:\n1. `git status --short` was clean.\n2. The check exited with code `3`.\n\n- Bullets read at text size\n- Inline `code` is tinted")
     elif "follow-active-turn" in user_text.lower():
         # Holds before any output, so a test can reopen the conversation first,

@@ -788,13 +788,13 @@ def parent_request_started(message_id, woken=False):
            "event": {"type": "message_start", "message": {"id": message_id, "role": "assistant"}}})
 
 
-def wait_for_release(name, description):
+def wait_for_release(name, description, timeout=30):
     """Pauses at a protocol point when the test created `<fixture>.<name>-pause`."""
     if not Path(str(sys.argv[0]) + f".{name}-pause").exists():
         return
     Path(str(sys.argv[0]) + f".{name}-ready").write_text(f"{description}\n", encoding="utf-8")
     release = Path(str(sys.argv[0]) + f".{name}-release")
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + timeout
     while not release.exists() and time.monotonic() < deadline:
         time.sleep(0.02)
     if not release.exists():

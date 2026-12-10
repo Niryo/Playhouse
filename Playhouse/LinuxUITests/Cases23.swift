@@ -337,7 +337,7 @@ extension LinuxUIFixture {
         try assertSkipped("after reopening")
     }
 
-    // case-contract: test_codex_interrupted_turn_blocks_with_reason_and_can_retry | Turn start persists In Progress; a genuine interrupted outcome remains Blocked with its reason, while restart recovery returns stale In Progress work to Waiting Response with its prompt and conversation available. A saved prompt whose turn never started returns to Waiting Response with its draft intact and can be continued; a turn running when the window quits cleanly or is killed keeps running in the bridge daemon, stays In Progress with its prompt visible after relaunch, finishes, and allows a follow-up. Interrupted outcomes and diagnostics persist across connections; a new prompt can finish in Review. The live turn's activity section renders open and folds away when the interrupted turn settles without an answer, on the conversation that stayed open; the interrupted turn adds no final answer and keeps the activity it reported. A queued follow-up remains visible as needing action after interruption, survives reopening, and is dispatched only after an explicit retry; the completed retry becomes the task's latest saved prompt. Recovering a never-started turn into Waiting Response starts Ping once.
+    // case-contract: test_codex_interrupted_turn_blocks_with_reason_and_can_retry | Turn start persists In Progress; a genuine interrupted outcome remains Blocked with its reason, while restart recovery returns stale In Progress work to Waiting Response with its prompt and conversation available. A saved prompt whose turn never started returns to Waiting Response with its draft intact and can be continued; a turn running when the window quits cleanly or is killed keeps running in the bridge daemon, stays In Progress with its prompt visible after relaunch, finishes, and allows a follow-up. Interrupted outcomes and diagnostics persist across connections; a new prompt can finish in Review. The live turn's activity section starts expanded and folds away when the interrupted turn settles with commentary but no answer, on the conversation that stayed open; the interrupted turn adds no final answer and keeps the activity it reported. A queued follow-up remains visible as needing action after interruption, survives reopening, and is dispatched only after an explicit retry; the completed retry becomes the task's latest saved prompt. Recovering a never-started turn into Waiting Response starts Ping once.
     func test_codex_interrupted_turn_blocks_with_reason_and_can_retry() throws {
         _ = try cli(["task", "create", "--title", "Interrupted turn", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-interrupted").path
@@ -347,10 +347,14 @@ extension LinuxUIFixture {
         try type("Start work that will be interrupted.")
         try click(waitFor("send-message-button") { $0.enabled })
         _ = try waitFor("ai-question-form-title", timeout: .seconds(20))
+        try waitUntil(timeout: .seconds(10), "The interrupted turn reports commentary.") {
+            try self.transcriptMessage("Checking the repository before proceeding.") != nil
+        }
         _ = try waitFor("codex-activity-disclosure", timeout: .seconds(10))
         _ = try waitFor("codex-activity-disclosure", timeout: .seconds(10)) { $0.value == "Expanded, down chevron" }
+        _ = try revealInConversation("codex-activity-disclosure")
         // The lone reported activity is still running, so it occupies the live slot
-        // outside the section; the open section itself has nothing inside it yet.
+        // outside the section.
         _ = try waitFor("codex-activity-row-item_fixture_interrupted_command", timeout: .seconds(10))
         let interruptedID = try taskID(named: "Interrupted turn")
         let queuedText = "Follow up after I review the interrupted turn."
@@ -359,8 +363,10 @@ extension LinuxUIFixture {
         // The queued follow-up bar shortens the transcript; answer once it is in place.
         _ = try waitFor("steer-queued-message-\(queuedID)", timeout: .seconds(10))
         try selectQuestionOption("Blue")
+        try assert(try revealInConversation("ai-question-answer-token"), "The token field should scroll above the queued follow-up bar.")
         try typeIntoField("ai-question-answer-token", text: "fixture-secret")
-        try click(waitFor("submit-ai-answers-button") { $0.enabled })
+        try assert(try revealInConversation("submit-ai-answers-button"), "The submit button should scroll above the queued follow-up bar.")
+        try submitQuestionAnswers()
 
         _ = try waitFor("codex-chat-error", timeout: .seconds(15))
         // The turn settles with no answer. Its reported activity keeps the section mounted on the

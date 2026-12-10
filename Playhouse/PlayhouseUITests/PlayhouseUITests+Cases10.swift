@@ -208,7 +208,7 @@ extension PlayhouseUITests {
         )
         attachScreenshot(named: "Standalone chat pages keep separate sessions")
     }
-    // case-contract: test_standalone_chat_answer_stays_final_around_close_turn | A standalone chat reports no task outcome, so it ends every turn with Playhouse's own chat page close-turn signal. When Claude runs that signal after its answer and before its closing line, the answer and closing line form one final answer, not commentary, in the streamed final answer, fresh CLI/XPC history, and the visible transcript, so the response is never left buried inside the collapsed Worked for disclosure; text written before an ordinary tool earlier in the same turn still stays commentary there, and the close-turn command really runs and succeeds. The chat instructions ask for close-turn before the final reply, which must end the turn, keep exactly one real close-turn per turn and no page bookkeeping in the answer, and carry no hidden escalation. A turn that runs close-turn first and answers after it shows exactly one final answer, filed onto the active page, with no nudge. When the turn ends on close-turn and Claude Code adds its own no-visible-output notice to the same turn, the notice streams once as a user-side message and stays in fresh history between the answer and what Claude writes after it, rendering as an automatic message from Claude Code rather than the user's bubble; that later text is a separate final message, so no bubble holds the answer twice, and the notice is never filed into a chat page. This classification is Claude-specific because Playhouse derives each message's phase from Claude's tool stream and only Claude Code adds such a notice inside a turn, while Codex reports the phase in its own protocol and never injects a hidden message into a turn.
+    // case-contract: test_standalone_chat_answer_stays_final_around_close_turn | A standalone chat reports no task outcome, so it ends every turn with Playhouse's own chat page close-turn signal. When Claude runs that signal after its answer and before its closing line, the answer and closing line form one final answer, not commentary, in the streamed final answer, fresh CLI/XPC history, and the visible transcript, so the response is never left buried inside the Worked for disclosure; text written before an ordinary tool earlier in the same turn still stays commentary there, and the close-turn command really runs and succeeds. The chat instructions ask for close-turn before the final reply, which must end the turn, keep exactly one real close-turn per turn and no page bookkeeping in the answer, and carry no hidden escalation. A turn that runs close-turn first and answers after it shows exactly one final answer, filed onto the active page, with no nudge. When the turn ends on close-turn and Claude Code adds its own no-visible-output notice to the same turn, the notice streams once as a user-side message and stays in fresh history between the answer and what Claude writes after it, rendering as an automatic message from Claude Code rather than the user's bubble; that later text is a separate final message, so no bubble holds the answer twice, and the notice is never filed into a chat page. This classification is Claude-specific because Playhouse derives each message's phase from Claude's tool stream and only Claude Code adds such a notice inside a turn, while Codex reports the phase in its own protocol and never injects a hidden message into a turn.
     func test_standalone_chat_answer_stays_final_around_close_turn() throws {
         let executable = try installClaudeFixtureExecutable(named: "claude-fixture-chat-close-turn")
         _ = try runCLI(["settings", "set-default-provider", "claude"])
@@ -244,11 +244,8 @@ extension PlayhouseUITests {
                       "The answer written before the close-turn signal must be the visible response, not collapsed commentary.")
         XCTAssertTrue(visibleTexts(containing: closing).firstMatch.waitToExist(timeout: 5),
                       "The closing line Claude adds after the signal belongs to the same answer.")
-        XCTAssertEqual(visibleTexts(containing: intent).count, 0,
-                       "Text written before an ordinary tool stays collapsed commentary.")
         attachScreenshot(named: "standalone-chat-answer-is-the-response")
 
-        element("codex-activity-disclosure").click()
         let activityDetails = element("codex-activity-details")
         XCTAssertTrue(activityDetails.waitToExist(timeout: 5), "Worked for should expand.")
         // A progress bubble is a Markdown atom whose prose text view carries its text as the
@@ -516,7 +513,7 @@ extension PlayhouseUITests {
         }
         let disclosure = element("codex-activity-disclosure")
         XCTAssertTrue(disclosure.waitToExist(timeout: 20), "The settled turn shows its Worked for summary.")
-        XCTAssertTrue((disclosure.value as? String ?? "").hasPrefix("Collapsed"), "Worked for stays collapsed while the lines are visible.")
+        XCTAssertTrue((disclosure.value as? String ?? "").hasPrefix("Expanded"), "Worked for stays expanded while the lines are visible.")
         attachScreenshot(named: "standalone-chat-recalling-lines")
 
         send("recall-earlier-pages")

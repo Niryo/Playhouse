@@ -254,10 +254,8 @@ package struct TaskConversationView: PHView {
     /// Tool calls from every loaded turn, each shown in the timeline after the
     /// message it followed.
     @PHState package var timelineActivities: [ConversationActivity] = []
-    /// A live turn shows its work: the disclosure opens as the turn starts and
-    /// folds back into Worked for once the turn settles. A collapse the reader
-    /// performs mid-turn stays collapsed until the next turn starts.
-    @PHState package var isActivityExpanded = false
+    /// A reader's explicit choice takes precedence over the current turn's default.
+    @PHState package var activityExpansionOverride: Bool?
     /// The live operation that has run long enough for its own row; see `activeProcess`.
     @PHState package var settledActiveProcessID: String?
     @PHState package var responseStartedAt: Date?
@@ -673,7 +671,7 @@ package struct TaskConversationView: PHView {
         }
         guard !providerTurnIsActive else { return false }
         return messagesAfterLatestUser.contains {
-            $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            $0.role == .assistant && $0.phase != "commentary" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 

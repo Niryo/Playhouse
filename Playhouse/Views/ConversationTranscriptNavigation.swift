@@ -255,6 +255,7 @@ extension TaskConversationView {
 
     package struct TranscriptRowContext {
         package let inlineTools: [String: [ConversationActivity]]
+        package let inlineToolIDs: Set<String>
         /// The message the activity disclosure sits above, or nil when it is not shown above one.
         package let activityDisclosureAnchorID: String?
         package let latestTurnStartID: String?
@@ -272,8 +273,9 @@ extension TaskConversationView {
         /// offers to recall the page.
         package var pageSeparators: [String: TranscriptPageSeparator] = [:]
 
-        package init(inlineTools: [String: [ConversationActivity]], activityDisclosureAnchorID: String?, latestTurnStartID: String?, conversationMessages: [ConversationMessage], boundariesByAnchorID: [String: [ConversationProviderBoundary]], goalEntriesByAnchorID: [String: [GoalAchievementTimelineEntry]], orderedContextCompactions: [ConversationActivity], parallelPlaceholdersByMessageID: [String: [ParallelChatPlaceholder]] = [:], parallelPlaceholdersAfterMessageID: [String: [ParallelChatPlaceholder]] = [:]) {
+        package init(inlineTools: [String: [ConversationActivity]], inlineToolIDs: Set<String>, activityDisclosureAnchorID: String?, latestTurnStartID: String?, conversationMessages: [ConversationMessage], boundariesByAnchorID: [String: [ConversationProviderBoundary]], goalEntriesByAnchorID: [String: [GoalAchievementTimelineEntry]], orderedContextCompactions: [ConversationActivity], parallelPlaceholdersByMessageID: [String: [ParallelChatPlaceholder]] = [:], parallelPlaceholdersAfterMessageID: [String: [ParallelChatPlaceholder]] = [:]) {
             self.inlineTools = inlineTools
+            self.inlineToolIDs = inlineToolIDs
             self.activityDisclosureAnchorID = activityDisclosureAnchorID
             self.latestTurnStartID = latestTurnStartID
             self.conversationMessages = conversationMessages
@@ -301,8 +303,10 @@ extension TaskConversationView {
         let goalEntries = TranscriptRowAnchors.rowsByRenderedAnchor(goalAchievementTimelineEntries, renderedIDs: renderedIDs) {
             $0.afterMessageID == GoalAchievementTimelineEntry.beforeFirstMessageID ? nil : anchor($0.afterMessageID)
         }
+        let inlineTools = inlineToolCalls
         var context = TranscriptRowContext(
-            inlineTools: inlineToolCalls.byMessageID,
+            inlineTools: inlineTools.byMessageID,
+            inlineToolIDs: inlineTools.ids,
             activityDisclosureAnchorID: shouldShowActivityDisclosure ? activityDisclosureAnchorID : nil,
             latestTurnStartID: latestConversationTurnStartID,
             conversationMessages: allMessages,
@@ -452,7 +456,7 @@ extension TaskConversationView {
                 .id("chat-page-separator-\(separator.page.id)-\(message.id)")
         }
         if message.id == context.activityDisclosureAnchorID {
-            activityList
+            activityList(inlineToolIDs: context.inlineToolIDs)
         }
     }
 
@@ -483,7 +487,11 @@ extension TaskConversationView {
             goalAchievementTimelineRow(entry)
                 .id(entry.id)
         }
-        PHForEach(context.inlineTools[message.id] ?? []) { activity in
+        ToolCallGroups(
+            activities: context.inlineTools[message.id] ?? [],
+            identifierPrefix: "conversation-tool-group",
+            expansion: toolCallExpansion
+        ) { activity in
             if let pageID = activity.recalledChatPageID {
                 ChatPageRecallRow(activityID: activity.id, pageID: pageID)
             } else {

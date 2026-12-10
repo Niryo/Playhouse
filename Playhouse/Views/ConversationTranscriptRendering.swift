@@ -10,6 +10,72 @@ import PlayhouseUI
 @Observable
 package final class ToolCallExpansionState {
     package var expandedIDs: Set<String> = []
+    package var expandedGroupIDs: Set<String> = []
+}
+
+/// A run of calls attached to the same message. Other activity rows keep their own place.
+struct ToolCallRun: Identifiable {
+    let id: String
+    var activities: [ConversationActivity]
+
+    static func consecutive(in activities: [ConversationActivity]) -> [ToolCallRun] {
+        var runs: [ToolCallRun] = []
+        for activity in activities {
+            if let last = runs.last?.activities.last, canGroup(last, with: activity) {
+                runs[runs.count - 1].activities.append(activity)
+            } else {
+                runs.append(ToolCallRun(id: activity.id, activities: [activity]))
+            }
+        }
+        return runs
+    }
+
+    static func canGroup(_ first: ConversationActivity, with second: ConversationActivity) -> Bool {
+        first.isTimelineToolCall && second.isTimelineToolCall
+            && first.recalledChatPageID == nil && second.recalledChatPageID == nil
+            && first.afterMessageID == second.afterMessageID && first.turnID == second.turnID
+    }
+}
+
+struct ToolCallGroups<Row: PHView>: PHView {
+    let activities: [ConversationActivity]
+    let identifierPrefix: String
+    let expansion: ToolCallExpansionState
+    @PHViewBuilder let row: (ConversationActivity) -> Row
+
+    var body: some PHView {
+        PHForEach(ToolCallRun.consecutive(in: activities)) { run in
+            if run.activities.count == 1, let activity = run.activities.first {
+                row(activity)
+            } else {
+                let id = "\(identifierPrefix)-\(run.id)"
+                let isExpanded = expansion.expandedGroupIDs.contains(id)
+                let label = "\(run.activities.count) tool calls"
+                AtomButton(props: ButtonProps(style: "plain"), action: {
+                    if isExpanded {
+                        expansion.expandedGroupIDs.remove(id)
+                    } else {
+                        expansion.expandedGroupIDs.insert(id)
+                    }
+                }) {
+                    AtomStack(props: StackProps(axis: "h", spacing: 7), common: AtomCommon(paddingY: 4)) {
+                        AtomIcon(props: IconProps(name: (isExpanded ? PHIcon.chevronDown : PHIcon.chevronRight).name, size: 9, color: "secondary"))
+                        AtomText(props: TextProps(text: label, size: 11, weight: "medium", color: "secondary"))
+                    }
+                }
+                .accessibilityLabel(label)
+                .accessibilityValue(isExpanded ? "expanded" : "collapsed")
+                .accessibilityHint(isExpanded ? "Hides the individual tool calls" : "Shows the individual tool calls")
+                .accessibilityIdentifier(id)
+
+                if isExpanded {
+                    PHForEach(run.activities) { activity in
+                        row(activity)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The line naming what the model calls that produced a message or tool call cost, in the same

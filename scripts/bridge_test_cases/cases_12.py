@@ -2,7 +2,7 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases12:
-    # case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The latest active process, including a long command, appears outside Working for on one truncated line once it has run for a second, and in the window it is first listed inside until then, so a process reported started and finished together never flashes outside; older active processes remain inside, and completion moves it inside. The conversation header has no live activity line while responding. Working for renders open while the turn runs, so its progress is visible without a click and lists the in-flight calls instead of a Thinking row, and it is still open after leaving and reopening the task mid-turn; every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer closes the section back into a clean collapsed Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
+    # case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer shows an expanded Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
     def test_conversation_shows_mcp_and_dynamic_tool_activity(self):
         task_id = self.create_task(title="Tool activity")['id']
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -25,7 +25,9 @@ class BridgeTestCases12:
         stream_buffer = bytearray()
         active_rows = {}
         completed_rows = {}
-        expected_tool_ids = {"item_fixture_mcp_call", "item_fixture_dynamic_call", "item_fixture_dynamic_legacy", "item_fixture_active_long_command"}
+        tool_order = ("item_fixture_mcp_call", "item_fixture_dynamic_call", "item_fixture_dynamic_legacy",
+                      "item_fixture_active_long_command")
+        expected_tool_ids = set(tool_order)
         try:
             deadline = time.monotonic() + 20
             while (not ready.exists() or not expected_tool_ids.issubset(active_rows)) and time.monotonic() < deadline:
@@ -51,10 +53,17 @@ class BridgeTestCases12:
             held_history, _ = self.call_cli("conversation", "history", task_id, extra_environment=env)
             held_messages = self.assert_success(held_history)["messages"]
             self.assertIn("Show tool activity.", [message["text"] for message in held_messages], "The submitted user message should remain in persisted history while the provider turn is held active.")
-            # The turn's activity section renders open before the final answer, so every
-            # in-flight call must be readable mid-turn, not only once the turn settles.
+            # The collapsed disclosure and thinking loader are driven by the stored active work.
+            task_while_running = self.assert_success(self.call_cli("task", "get", task_id)[0])
+            runtime_while_running = self.assert_success(self.call_cli("conversation", "runtime")[0])
+            self.assertIn(task_while_running["codexThreadID"], runtime_while_running["activeThreadIDs"])
             held_activities = {row["id"]: row for row in self.assert_success(held_history)["activities"]}
             self.assertTrue(expected_tool_ids.issubset(held_activities), f"Every in-flight tool call should be readable mid-turn; got {sorted(held_activities)}.")
+            for source, rows in (("stream", active_rows), ("history", held_activities)):
+                ordered_calls = [row for tool_id, row in rows.items() if tool_id in expected_tool_ids]
+                self.assertEqual(tuple(row["id"] for row in ordered_calls), tool_order, source)
+                self.assertEqual(len({row.get("afterMessageID") for row in ordered_calls}), 1,
+                                 f"The {source} calls should share the same message anchor.")
             for tool_id in expected_tool_ids:
                 self.assertEqual(held_activities[tool_id]["status"], "inProgress", f"{tool_id} should still read as in progress while the turn is held.")
             self.assertEqual(active_rows["item_fixture_mcp_call"]["toolKind"], "mcp")
@@ -127,6 +136,8 @@ class BridgeTestCases12:
         self.assertNotIn("RAW_RESULT_SECRET", serialized)
         reloaded_response, _ = self.call_cli("conversation", "history", task_id, extra_environment=env)
         reloaded_rows = self.assert_success(reloaded_response)["activities"]
+        self.assertFalse(any(row["id"] in expected_tool_ids and row["status"] == "inProgress" for row in reloaded_rows),
+                         "Completed calls should no longer count as running tools after history reload.")
         reloaded_mcp = [row for row in reloaded_rows if row["id"] == "item_fixture_mcp_call"]
         reloaded_dynamic = [row for row in reloaded_rows if row["id"] == "item_fixture_dynamic_call"]
         reloaded_legacy = [row for row in reloaded_rows if row["id"] == "item_fixture_dynamic_legacy"]
@@ -500,7 +511,7 @@ class BridgeTestCases12:
                 self.assert_success(self.call_cli("conversation", "model", model_task_id)[0])["modelID"], "claude-history-newer",
                 "The model comes from the newest stored assistant message that names one, not the oldest turn or the remembered selection.",
             )
-    # case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows collapse inside Worked for alongside other Codex activity; expanding it reveals clickable agent rows. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
+    # case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows appear inside the expanded Worked for section alongside other Codex activity and remain clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
     def test_conversation_shows_subagent_delegation(self):
         task_id = self.create_task(title="Subagent delegation")["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"

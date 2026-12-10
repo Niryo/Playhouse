@@ -580,6 +580,7 @@ extension PlayhouseUITests {
         for suffix in ["-pause", "-ready", "-release"] { try? FileManager.default.removeItem(atPath: hold + suffix) }
 
         openWorkedFor()
+        openToolCallGroup("codex-activity-tool-group-toolu_long_heredoc")
         XCTAssertTrue(scrollTranscriptUntilExists(longTitle), "The long command's row is listed under Worked for.")
         XCTAssertTrue(toggle.waitToExist(timeout: 5), "A long title offers an expand control.")
         XCTAssertTrue(text(of: longTitle).contains(heredocPreview), "The collapsed title is the command's first line ending in an ellipsis: \(text(of: longTitle))")
@@ -645,6 +646,7 @@ extension PlayhouseUITests {
         returnToBoard()
         openTask(named: "Long command title")
         openWorkedFor()
+        openToolCallGroup("codex-activity-tool-group-toolu_long_heredoc")
         XCTAssertTrue(scrollTranscriptUntilExists(longTitle), "The reopened task lists the long command again.")
         XCTAssertTrue(toggle.waitToExist(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "collapsed", "A reopened task shows the long title collapsed.")

@@ -2606,8 +2606,8 @@ extension PlayhouseUITests {
         // The finished turn folds its commentary and calls into Worked for, where each row is collapsed.
         let disclosure = element("codex-activity-disclosure")
         XCTAssertTrue(disclosure.waitToExist(timeout: 10))
-        disclosure.click()
-        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for expands.")
+        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for starts expanded.")
+        openToolCallGroup("codex-activity-tool-group-\(turn.read)")
         XCTAssertFalse(element("conversation-item-token-usage-\(turn.commentary)").exists, "The commentary's call is shown on its Read call.")
         // The shell call's output is its call's final 30, not the 2 its blocks streamed with, and
         // Playhouse's own outcome report is a row like any other, with its own call's tokens.
@@ -2654,6 +2654,7 @@ extension PlayhouseUITests {
         // A later turn leaves the first one's calls inline, where only a call that collapses hides its tokens.
         send()
         XCTAssertTrue(revealWholeTranscript(), "The earlier turn should load as the reader scrolls up.")
+        openToolCallGroup("conversation-tool-group-\(turn.read)")
         let globRow = element("conversation-tool-call-\(turn.glob)")
         XCTAssertTrue(scrollTranscriptUntilExists(globRow), "The first turn's Glob call renders inline.")
         let globLine = element("conversation-item-token-usage-\(turn.glob)")
@@ -2741,7 +2742,7 @@ extension PlayhouseUITests {
         return (try message("final_answer"), try message("commentary"), try activity("toolu_call_tokens_read_"), try activity("toolu_call_tokens_glob_"),
                 try activity("toolu_call_tokens_report_"))
     }
-    // case-contract: test_codex_items_show_call_token_usage | Each message and tool call a Codex model call produced shows what that call cost. After a Codex task turn whose app-server streams commentary and reports a first call's usage, streams a command and reports a second call's, then streams the answer and reports a third call's, the history marks the commentary with the first call (100 input, 700 cached, 0 cache write, 10 output; Codex's input count includes its cached part), the command with the second (200, 1,000, 0, 30) and the final answer, stored under its own final ID, with the third (100, 1,400, 0, 12), each as one call, while the prompt carries none, and a second such turn marks its own items the same way. In the open task the answer, which ends its turn, shows its own call's line on the line with its time, above the answer (1.5K tokens (input 100 / 1.4K, output 12)), and the turn's token counter directly beneath it (1,050 tokens: input 650 / 250, output 150); in the turn's Worked for, which is collapsed, the commentary's progress panel shows 810 tokens (input 100 / 700, output 10) at its bottom once Worked for is expanded, and the command row shows no line until expanded, when it shows 1.2K tokens (input 200 / 1K, output 30) at its bottom, beside its duration. Codex reports a call's usage once its items have started, without naming the call, so its items are attributed by order, a Codex-specific path.
+    // case-contract: test_codex_items_show_call_token_usage | Each message and tool call a Codex model call produced shows what that call cost. After a Codex task turn whose app-server streams commentary and reports a first call's usage, streams a command and reports a second call's, then streams the answer and reports a third call's, the history marks the commentary with the first call (100 input, 700 cached, 0 cache write, 10 output; Codex's input count includes its cached part), the command with the second (200, 1,000, 0, 30) and the final answer, stored under its own final ID, with the third (100, 1,400, 0, 12), each as one call, while the prompt carries none, and a second such turn marks its own items the same way. In the open task the answer, which ends its turn, shows its own call's line on the line with its time, above the answer (1.5K tokens (input 100 / 1.4K, output 12)), and the turn's token counter directly beneath it (1,050 tokens: input 650 / 250, output 150); in the turn's expanded Worked for, the commentary's progress panel shows 810 tokens (input 100 / 700, output 10) at its bottom, and the command row shows no line until expanded, when it shows 1.2K tokens (input 200 / 1K, output 30) at its bottom, beside its duration. Codex reports a call's usage once its items have started, without naming the call, so its items are attributed by order, a Codex-specific path.
     func test_codex_items_show_call_token_usage() throws {
         _ = try installCodexFixture(named: "codex-fixture-call-tokens-unique-turns-success")
         launchApp(defaultParent: fixture.parent.path)
@@ -2773,13 +2774,10 @@ extension PlayhouseUITests {
         XCTAssertLessThan(answerLine.frame.minY - answer.frame.maxY, 30, "The turn's line sits right under its answer.")
         attachRegionScreenshot([answerCallLine, answer, answerLine], named: "The Codex answer's call tokens beside its time and the turn's beneath it")
 
-        // Worked for is itself collapsed: the commentary's line shows only once it is expanded.
         let commentaryLine = element("conversation-item-token-usage-\(commentaryID)")
-        XCTAssertFalse(commentaryLine.exists, "Collapsed Worked for shows no progress tokens.")
         let disclosure = element("codex-activity-disclosure")
         XCTAssertTrue(disclosure.waitToExist(timeout: 10))
-        disclosure.click()
-        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for expands.")
+        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for starts expanded.")
         XCTAssertTrue(commentaryLine.waitToExist(timeout: 5), "The expanded progress message shows its call's tokens.")
         XCTAssertEqual(accessibleLabelOrValue(of: commentaryLine), "810 tokens (input 100 / 700, output 10)")
         let progress = element("codex-progress-message-\(commentaryID)")
