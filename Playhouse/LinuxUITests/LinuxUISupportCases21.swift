@@ -177,25 +177,20 @@ extension LinuxUIFixture {
     /// A steered message reads in order: the turn's work and the answer before it sit above its
     /// bubble, and what the turn did after it sits below, as the macOS `assertSteerFollowsEarlierWork`.
     func assertSteerFollowsEarlierWork(_ steer: String, earlierAnswer: String?, laterAnswer: String, state: String) throws {
-        var bubble: AccessibleElement?, later: AccessibleElement?, work: AccessibleElement?
-        try waitUntil(timeout: .seconds(10), "The steer, the answer after it, and the turn's work are all shown \(state).") {
-            bubble = try self.transcriptMessage(steer)
-            later = try self.transcriptMessage(laterAnswer)
-            work = try self.query("codex-activity-disclosure")
-            return bubble != nil && later != nil && work != nil
-        }
-        try assert(try unwrap(work).bottom <= (try unwrap(bubble)).top,
-                   "The work the turn did before the steer stays above the steered message \(state).")
-        if let earlierAnswer {
-            var earlier: AccessibleElement?
-            try waitUntil(timeout: .seconds(10), "The answer given before the steer is shown \(state).") {
-                earlier = try self.transcriptMessage(earlierAnswer)
-                return earlier != nil
+        try waitUntil(timeout: .seconds(15), "The work before the steer stays above it and the reply stays below it \(state).") {
+            let transcript = try self.queryInside("conversation-scroll-view").filter { $0.width > 0 && $0.height > 0 }
+            guard let work = transcript.first(where: { $0.id == "codex-activity-disclosure" }),
+                  let bubble = transcript.first(where: { $0.id?.hasPrefix("user-message-") == true && $0.label.contains(steer) }),
+                  let later = transcript.first(where: { $0.id?.hasPrefix("assistant-message-") == true && $0.label.contains(laterAnswer) }),
+                  work.bottom <= bubble.top, bubble.bottom <= later.top else { return false }
+            guard let earlierAnswer else { return true }
+            return transcript.contains {
+                $0.id?.hasPrefix("assistant-message-") == true && $0.label.contains(earlierAnswer) && $0.bottom <= bubble.top
             }
-            try assert(try unwrap(earlier).bottom <= (try unwrap(bubble)).top, "The answer given before the steer stays above it \(state).")
+        }
+        if let earlierAnswer {
             try assert(try assistantBubbles(labeled: earlierAnswer).count == 1, "The answer given before the steer is shown once \(state).")
         }
-        try assert(try unwrap(bubble).bottom <= (try unwrap(later)).top, "What the turn said after the steer renders below it \(state).")
     }
 
     /// The height and line count Pango gives `text` wrapped at `width` pixels in the default
