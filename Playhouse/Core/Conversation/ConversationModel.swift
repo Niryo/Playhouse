@@ -596,6 +596,7 @@ package struct ConversationRuntimeSnapshot: Codable, Equatable {
     package var pendingUserInput: [String: ConversationUserInputRequest] = [:]
     /// See `ConversationManager.visibleRevisions`, keyed by task ID.
     package var conversationRevisions: [String: Int] = [:]
+    package var unstreamedHistoryRevisions: [String: Int]?
     package var goal = Goal()
 
     package func isTurnActive(threadID: String) -> Bool { activeThreadIDs.contains(threadID) }
@@ -616,6 +617,7 @@ package struct ConversationRuntimeSnapshot: Codable, Equatable {
         slice.interruptedThreadIDs = interruptedThreadIDs.filter(threadIDs.contains)
         slice.pendingUserInput = pendingUserInput.filter { threadIDs.contains($0.key) }
         slice.conversationRevisions = conversationRevisions.filter { $0.key == taskID }
+        if let revision = unstreamedHistoryRevisions?[taskID] { slice.unstreamedHistoryRevisions = [taskID: revision] }
         slice.goal = goal
         return slice
     }
@@ -664,6 +666,10 @@ package struct ConversationRuntimeSnapshot: Codable, Equatable {
             snapshot.pendingUserInput.merge(client.pendingUserInputsSnapshot) { current, _ in current }
         }
         snapshot.conversationRevisions = Dictionary(uniqueKeysWithValues: ConversationManager.visibleRevisions.map { ($0.key.uuidString, $0.value) })
+        if !ConversationManager.unstreamedHistoryRevisions.isEmpty {
+            snapshot.unstreamedHistoryRevisions = Dictionary(uniqueKeysWithValues:
+                ConversationManager.unstreamedHistoryRevisions.map { ($0.key.uuidString, $0.value) })
+        }
         snapshot.activeThreadIDs = active.sorted()
         let generations = ConversationTurnEvents.activeGenerations
         snapshot.activeTaskIDs = generations.keys.map(\.uuidString).sorted()

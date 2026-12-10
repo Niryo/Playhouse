@@ -514,6 +514,7 @@ extension TaskConversationView {
                 isWatchingRunningTurn = false
                 streamedReplyTargets[assistantMessageID] = nil
                 streamedRepliesAboveSteers[assistantMessageID] = nil
+                followHistory()
             }
             // The turn's prompt is already saved; show it while the rest streams in.
             if !historyIsCurrent { await refreshGoalConversation(keepingShownTurn: true) }
@@ -524,22 +525,24 @@ extension TaskConversationView {
             })
             flushStreamedTextDeltas()
             messages.removeAll { $0.id == assistantMessageID && $0.text.isEmpty }
-            // The watched turn's final history arrived as its `completed` update; anything
-            // after it (a queued follow-up starting) reaches this window the usual way.
-            followHistory()
         }
     }
 
-    /// Reloads history for a turn this window isn't streaming. A running turn
-    /// can bump the revision many times a second, so reloads run one at a
-    /// time and at most once a second, and the newest revision always loads.
+    /// Ordinary revisions wait for the stream to finish. A watched turn can also
+    /// write history outside its stream, so those revisions reload during the watch.
+    private var canFollowHistory: Bool {
+        followedTurnStreams == 0
+            || (isWatchingRunningTurn && followedTurnStreams == 1 && unstreamedHistoryIsStale)
+    }
+
     package func followHistory() {
         followedHistoryIsStale = true
-        guard !isFollowingHistory else { return }
+        guard !isFollowingHistory, canFollowHistory else { return }
         isFollowingHistory = true
         Task { @MainActor in
-            while followedHistoryIsStale, followedTurnStreams == 0 {
+            while followedHistoryIsStale, canFollowHistory {
                 followedHistoryIsStale = false
+                unstreamedHistoryIsStale = false
                 await refreshGoalConversation(keepingShownTurn: providerTurnIsActive)
                 try? await Task.sleep(for: .seconds(1))
             }

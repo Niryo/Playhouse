@@ -82,11 +82,23 @@ class BridgeTestCases38:
         self.assertEqual(len(nudges), 1, "The Codex-started turn that reported nothing gets exactly one recovery prompt.")
 
         # Stop interrupts the Codex-started turn and the task waits for the user.
+        before_stop_turn = self.assert_success(self.call_cli("conversation", "runtime")[0])
+        revision_before = before_stop_turn["unstreamedHistoryRevisions"][task_id]
         self.assert_success(self.call_cli(
             "conversation", "send", task_id, "--message", "Now check the tests.", extra_environment=environment
         )[0])
-        self.assertEqual(len(self.goal_continuation_turns(executable)), 5)
+        continuations = self.goal_continuation_turns(executable)
+        self.assertEqual(len(continuations), 5)
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["status"], "In Progress")
+        commentary_id = f"{continuations[-1]['turnId']}-commentary"
+        runtime = self.assert_success(self.call_cli("conversation", "runtime")[0])
+        self.assertGreater(runtime["unstreamedHistoryRevisions"][task_id], revision_before)
+        history = self.assert_success(self.call_cli("conversation", "history", task_id)[0])
+        self.assertEqual(
+            [message["text"] for message in history["messages"] if message["id"] == commentary_id],
+            ["Continuing toward the goal on my own."],
+            "The exact running turn's commentary is in history before Stop.",
+        )
         stopped = self.assert_success(self.call_cli("conversation", "stop", task_id, extra_environment=environment)[0])
         self.assertTrue(stopped["interrupted"], f"Stop must interrupt the turn Codex started: {stopped}")
         stopped_task = self.wait_for_task_status(task_id, ["Waiting Response"])
