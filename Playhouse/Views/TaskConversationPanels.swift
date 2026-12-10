@@ -147,14 +147,20 @@ extension TaskConversationView {
         }
         .animation(.easeInOut(duration: 0.24), value: isDiffPresented)
         .onExitCommand {
-            if isDiffPresented { closeDiff() }
+            if isDiffPresented {
+                PHControlDiagnostic(control: "file-diff", taskID: task.id, state: ["kind": "dismiss"])
+                    .activate(source: "escape", perform: closeDiff)
+            }
         }
     }
 
     package var fileDiffOverlay: some PHView {
         AtomStack(props: StackProps(axis: "z")) {
             // Escape closes the diff wherever focus is; the monitor takes no room.
-            AtomStack(common: AtomCommon(width: 0, height: 0)) { PHEscapeKeyMonitor(onEscape: closeDiff) }
+            AtomStack(common: AtomCommon(width: 0, height: 0)) { PHEscapeKeyMonitor {
+                    PHControlDiagnostic(control: "file-diff", taskID: task.id, state: ["kind": "dismiss"])
+                        .activate(source: "escape", perform: closeDiff)
+                } }
 
             AtomStack(
                 props: StackProps(spacing: 0, group: true, fill: "window"),

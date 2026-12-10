@@ -93,7 +93,14 @@ final class MacPlatformServices: PlatformServices {
         alert.addButton(withTitle: confirmTitle)
         alert.addButton(withTitle: "Cancel")
         alert.buttons.first?.hasDestructiveAction = destructive
-        return alert.runModal() == .alertFirstButtonReturn
+        let confirmed = alert.runModal() == .alertFirstButtonReturn
+
+        Task { @MainActor in
+            PlayhouseDiagnostics.interaction("native.confirmation", source: "system_dialog", fields: [
+                "confirmed": String(confirmed), "destructive": String(destructive)
+            ]) {}
+        }
+        return confirmed
     }
 
     func chooseFiles(_ request: FileChooserRequest, completion: @escaping ([URL]?) -> Void) -> any FileChooserPanel {

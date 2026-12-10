@@ -47,7 +47,12 @@ package struct AtomMarkdown: PHView {
         // Table cells' links follow the prose's link rule.
         #if !os(Linux)
         .modifier(Applied(when: host?.opensAnyLink != true) {
-            $0.environment(\.openURL, PHOpenURLAction { url in MarkdownDocument.opensLink(url) ? .systemAction : .discarded })
+            $0.environment(\.openURL, PHOpenURLAction { url in
+                let allowed = MarkdownDocument.opensLink(url)
+                PHControlDiagnostic(control: common.diagnosticControl ?? "markdown-link",
+                                    state: ["kind": "link", "allowed": String(allowed)]).activate {}
+                return allowed ? .systemAction : .discarded
+            })
         })
         #endif
         .atomCommon(common, atom: .markdown, group: true)

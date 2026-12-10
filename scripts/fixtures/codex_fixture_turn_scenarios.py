@@ -229,7 +229,10 @@ def subagents(runtime, _session_state, message):
         _session_state.ready.write_text("Tool lifecycle starts are visible.\n", encoding="utf-8")
         _session_state.release_latest = runtime.Path(str(runtime.sys.argv[0]) + ".tool-release-latest")
         _session_state.release_latest.unlink(missing_ok=True)
-        _session_state.deadline = runtime.time.monotonic() + 240
+        # Opening and reopening the live transcript can take several GTK layout
+        # and accessibility passes in a debug build. Each release gets its own wait.
+        tool_release_timeout = 240
+        _session_state.deadline = runtime.time.monotonic() + tool_release_timeout
         while not _session_state.release_latest.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
             runtime.time.sleep(0.02)
@@ -245,7 +248,7 @@ def subagents(runtime, _session_state, message):
         # state; mark what has actually completed so that snapshot can
         # tell genuinely in-progress items from settled ones.
         runtime.Path(str(runtime.sys.argv[0]) + ".tool-active-command-completed").write_text("done\n", encoding="utf-8")
-        _session_state.deadline = runtime.time.monotonic() + 120
+        _session_state.deadline = runtime.time.monotonic() + tool_release_timeout
         while not _session_state.release.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
             runtime.time.sleep(0.02)

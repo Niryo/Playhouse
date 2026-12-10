@@ -1,4 +1,5 @@
 #if os(Linux)
+import Foundation
 import CGtkPlayhouse
 import Gtk
 import GtkBackend
@@ -6,7 +7,7 @@ import PlayhouseCore
 import SwiftCrossUI
 
 extension PHView {
-    package func phGtkContextMenu(_ items: [CardProps.MenuItem], onSelect: @escaping (String) -> Void) -> some PHView {
+    package func phGtkContextMenu(_ items: [CardProps.MenuItem], taskID: UUID? = nil, diagnosticID: String? = nil, onSelect: @escaping (String) -> Void) -> some PHView {
         inspect(.afterUpdate) { widget in
             let existing = widget.eventControllers.compactMap { $0 as? GTKContextClick }.first
             guard !items.isEmpty else {
@@ -17,7 +18,9 @@ extension PHView {
             gtk_gesture_single_set_button(gesture.opaquePointer, 3)
             gesture.pressed = { [weak widget, weak gesture] _, _, x, y in
                 guard let widget, let gesture else { return }
-                gesture.open(on: widget, items: items, x: x, y: y, onSelect: onSelect)
+                PHControlDiagnostic(control: "card-context-menu", taskID: taskID).activate(source: "mouse") {
+                    gesture.open(on: widget, items: items, x: x, y: y, taskID: taskID, diagnosticID: diagnosticID, onSelect: onSelect)
+                }
             }
             if existing == nil { widget.addEventController(gesture) }
         }
@@ -32,7 +35,8 @@ private final class GTKContextClick: Gtk.GestureClick {
         UnsafeMutableRawPointer(menu.widgetPointer).assumingMemoryBound(to: GtkPopover.self)
     }
 
-    func open(on widget: Gtk.Widget, items: [CardProps.MenuItem], x: Double, y: Double, onSelect: @escaping (String) -> Void) {
+    @MainActor
+    func open(on widget: Gtk.Widget, items: [CardProps.MenuItem], x: Double, y: Double, taskID: UUID?, diagnosticID: String?, onSelect: @escaping (String) -> Void) {
         if let openMenu { gtk_popover_popdown(popoverPointer(openMenu)) }
 
         guard let model = g_menu_new() else { return }
@@ -58,7 +62,8 @@ private final class GTKContextClick: Gtk.GestureClick {
             if item.destructive == true { gtk_widget_add_css_class(button.widgetPointer, "destructive-action") }
             button.clicked = { [weak self, weak menu] _ in
                 if let self, let menu { gtk_popover_popdown(self.popoverPointer(menu)) }
-                onSelect(item.id)
+                PHControlDiagnostic(control: diagnosticID ?? item.testID ?? item.title, taskID: taskID,
+                                    state: ["kind": "context_menu_item"]).activate { onSelect(item.id) }
             }
             gtk_popover_menu_add_child(OpaquePointer(menu.widgetPointer), button.widgetPointer, "item\(index)")
             button.parentWidget = menu

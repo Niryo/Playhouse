@@ -107,16 +107,32 @@ extension BoardTaskManager {
 
     /// Without `provider`, the choice is the current provider's.
     package func setConversationModelID(_ id: UUID, modelID: String, provider: ConversationProvider? = nil) async throws {
-        try await withTaskOperationLock(id) {
-            let task = try requireSubject(id)
-            let previous = task.conversationModelIDsData
-            task.setConversationModelID(modelID, for: provider ?? task.conversationProvider)
-            do {
-                try await saveTaskContext(taskID: id)
-            } catch {
-                task.conversationModelIDsData = previous
-                throw error
+        let started = DispatchTime.now().uptimeNanoseconds
+        var fields = ["taskID": id.uuidString, "modelIDUTF8Bytes": String(modelID.utf8.count)]
+        PlayhouseDiagnostics.record("conversation.model.set.started", fields: fields)
+        do {
+            try await withTaskOperationLock(id) {
+                let task = try requireSubject(id)
+                let previous = task.conversationModelIDsData
+                let selectedProvider = provider ?? task.conversationProvider
+                fields["provider"] = selectedProvider.rawValue
+                task.setConversationModelID(modelID, for: selectedProvider)
+                do {
+                    try await saveTaskContext(taskID: id)
+                } catch {
+                    task.conversationModelIDsData = previous
+                    throw error
+                }
             }
+            fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+            PlayhouseDiagnostics.record("conversation.model.set.succeeded", fields: fields)
+        } catch {
+            let underlying = error as NSError
+            fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+            fields["errorDomain"] = underlying.domain
+            fields["errorCode"] = String(underlying.code)
+            PlayhouseDiagnostics.record("conversation.model.set.failed", fields: fields)
+            throw error
         }
     }
 

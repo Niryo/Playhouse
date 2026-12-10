@@ -746,8 +746,120 @@ static inline GtkWidget *playhouse_find_named_descendant(GtkWidget *root, const 
     return NULL;
 }
 
-/// Scrolls the scrolled window until its descendant named `name` sits at its top; FALSE when
-/// there is no such descendant or it is not laid out yet.
+typedef struct {
+    double anchor;
+    gboolean placed;
+} PlayhouseInitialScrollPosition;
+
+static gboolean playhouse_scrolled_window_place_initial(GtkWidget *scrolled) {
+    PlayhouseInitialScrollPosition *position = g_object_get_data(G_OBJECT(scrolled), "playhouse-initial-scroll-position");
+    if (!position || position->placed) return TRUE;
+    GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+    double page = gtk_adjustment_get_page_size(adjustment);
+    double lower = gtk_adjustment_get_lower(adjustment);
+    double range = gtk_adjustment_get_upper(adjustment) - page - lower;
+    if (page <= 0 || range <= 0) return FALSE;
+    position->placed = TRUE;
+    gtk_adjustment_set_value(adjustment, lower + position->anchor * range);
+    GtkWidget *viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scrolled));
+    if (GTK_IS_VIEWPORT(viewport)) {
+        gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(viewport), FALSE);
+        gtk_widget_queue_allocate(viewport);
+    }
+    return TRUE;
+}
+
+static gboolean playhouse_scrolled_window_place_initial_idle(gpointer data) {
+    playhouse_scrolled_window_place_initial(GTK_WIDGET(data));
+    return G_SOURCE_REMOVE;
+}
+
+static void playhouse_scrolled_window_schedule_initial(GtkWidget *scrolled) {
+    PlayhouseInitialScrollPosition *position = g_object_get_data(G_OBJECT(scrolled), "playhouse-initial-scroll-position");
+    if (!position->placed) {
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, playhouse_scrolled_window_place_initial_idle, g_object_ref(scrolled), g_object_unref);
+    }
+}
+
+/// Starts at the requested fraction once the viewport has enough content to scroll.
+static inline void playhouse_scrolled_window_initial_anchor(GtkWidget *scrolled, double anchor) {
+    if (g_object_get_data(G_OBJECT(scrolled), "playhouse-initial-scroll-position")) return;
+    PlayhouseInitialScrollPosition *position = g_new0(PlayhouseInitialScrollPosition, 1);
+    position->anchor = anchor;
+    g_object_set_data_full(G_OBJECT(scrolled), "playhouse-initial-scroll-position", position, g_free);
+    GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+    g_signal_connect_object(adjustment, "changed", G_CALLBACK(playhouse_scrolled_window_schedule_initial), scrolled, G_CONNECT_SWAPPED);
+    playhouse_scrolled_window_schedule_initial(scrolled);
+}
+
+typedef struct {
+    gboolean following;
+    gboolean pending_layout;
+} PlayhouseScrollEndFollow;
+
+static void playhouse_scrolled_window_follow_end_value_changed(GtkWidget *scrolled) {
+    PlayhouseScrollEndFollow *follow = g_object_get_data(G_OBJECT(scrolled), "playhouse-scroll-end-follow");
+    GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+    double end = gtk_adjustment_get_upper(adjustment) - gtk_adjustment_get_page_size(adjustment);
+    if (!follow->pending_layout && gtk_adjustment_get_value(adjustment) < end - 1) {
+        follow->following = FALSE;
+    }
+}
+
+static gboolean playhouse_scrolled_window_follow_end_idle(gpointer data) {
+    GtkWidget *scrolled = GTK_WIDGET(data);
+    PlayhouseScrollEndFollow *follow = g_object_get_data(G_OBJECT(scrolled), "playhouse-scroll-end-follow");
+    follow->pending_layout = FALSE;
+    if (follow->following) {
+        GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+        double end = gtk_adjustment_get_upper(adjustment) - gtk_adjustment_get_page_size(adjustment);
+        gtk_adjustment_set_value(adjustment, end);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void playhouse_scrolled_window_follow_end_layout_changed(GtkWidget *scrolled) {
+    PlayhouseScrollEndFollow *follow = g_object_get_data(G_OBJECT(scrolled), "playhouse-scroll-end-follow");
+    if (follow->following && !follow->pending_layout) {
+        follow->pending_layout = TRUE;
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, playhouse_scrolled_window_follow_end_idle, g_object_ref(scrolled), g_object_unref);
+    }
+}
+
+/// Follows the transcript's growing scroll range until the reader scrolls away from the end.
+static inline void playhouse_scrolled_window_follow_end(GtkWidget *scrolled) {
+    PlayhouseScrollEndFollow *follow = g_object_get_data(G_OBJECT(scrolled), "playhouse-scroll-end-follow");
+    if (!follow) {
+        follow = g_new0(PlayhouseScrollEndFollow, 1);
+        g_object_set_data_full(G_OBJECT(scrolled), "playhouse-scroll-end-follow", follow, g_free);
+        GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+        g_signal_connect_object(adjustment, "changed", G_CALLBACK(playhouse_scrolled_window_follow_end_layout_changed), scrolled, G_CONNECT_SWAPPED);
+        g_signal_connect_object(adjustment, "value-changed", G_CALLBACK(playhouse_scrolled_window_follow_end_value_changed), scrolled, G_CONNECT_SWAPPED);
+    }
+    follow->following = TRUE;
+    playhouse_scrolled_window_follow_end_layout_changed(scrolled);
+}
+
+/// Aligns the same fractional point of a named row and the viewport.
+static inline gboolean playhouse_scrolled_window_align_named(GtkWidget *scrolled, const char *name, double anchor, const char *after_layout_of) {
+    GtkWidget *target = playhouse_find_named_descendant(scrolled, name);
+    GtkScrolledWindow *window = GTK_SCROLLED_WINDOW(scrolled);
+    GtkWidget *viewport = gtk_scrolled_window_get_child(window);
+    GtkWidget *content = GTK_IS_VIEWPORT(viewport) ? gtk_viewport_get_child(GTK_VIEWPORT(viewport)) : viewport;
+    if (after_layout_of) {
+        GtkWidget *inserted = playhouse_find_named_descendant(scrolled, after_layout_of);
+        if (!inserted || !gtk_widget_get_mapped(inserted) || gtk_widget_get_height(inserted) <= 0) return FALSE;
+    }
+    graphene_rect_t bounds;
+    // A mapped scroll marker can have zero height.
+    if (!target || !content || !gtk_widget_get_mapped(target) || !gtk_widget_compute_bounds(target, content, &bounds)) return FALSE;
+    GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(window);
+    double page = gtk_adjustment_get_page_size(adjustment);
+    if (page <= 0) return FALSE;
+    gtk_adjustment_set_value(adjustment, bounds.origin.y + anchor * (bounds.size.height - page));
+    return TRUE;
+}
+
 static inline gboolean playhouse_scrolled_window_scroll_to_named(GtkWidget *scrolled, const char *name) {
     GtkWidget *target = playhouse_find_named_descendant(scrolled, name);
     if (!target) return FALSE;
@@ -1304,6 +1416,73 @@ static inline gboolean playhouse_popover_closed_by_layout(void *popover) {
     return closed;
 }
 
+/* Keep only the origin of a button activation. No key codes or text are retained. */
+typedef struct {
+    int source;
+    gint64 marked_at;
+} PlayhouseButtonOrigin;
+
+static inline PlayhouseButtonOrigin *playhouse_button_origin(void *button) {
+    return g_object_get_data(G_OBJECT(button), "playhouse-button-origin");
+}
+
+static inline void playhouse_mark_button_origin(void *button, int source) {
+    PlayhouseButtonOrigin *origin = playhouse_button_origin(button);
+    if (!origin) return;
+    origin->source = source;
+    origin->marked_at = g_get_monotonic_time();
+}
+
+static gboolean playhouse_button_input(GtkEventControllerLegacy *controller, GdkEvent *event, gpointer data) {
+    switch (gdk_event_get_event_type(event)) {
+    case GDK_BUTTON_RELEASE:
+    case GDK_TOUCH_END:
+        playhouse_mark_button_origin(data, 1);
+        break;
+    case GDK_KEY_PRESS:
+        switch (gdk_key_event_get_keyval(event)) {
+        case GDK_KEY_Return:
+        case GDK_KEY_KP_Enter:
+            playhouse_mark_button_origin(data, 3);
+            break;
+        case GDK_KEY_space:
+            playhouse_mark_button_origin(data, 2);
+            break;
+        default:
+            break;
+        }
+        break;
+    default:
+        break;
+    }
+    return FALSE;
+}
+
+static inline void playhouse_track_button_origin(void *button) {
+    if (playhouse_button_origin(button)) return;
+    PlayhouseButtonOrigin *origin = g_new0(PlayhouseButtonOrigin, 1);
+    g_object_set_data_full(G_OBJECT(button), "playhouse-button-origin", origin, g_free);
+    GtkEventController *controller = gtk_event_controller_legacy_new();
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    g_signal_connect(controller, "event", G_CALLBACK(playhouse_button_input), button);
+    gtk_widget_add_controller(GTK_WIDGET(button), controller);
+}
+
+static inline int playhouse_consume_button_origin(void *button) {
+    PlayhouseButtonOrigin *origin = playhouse_button_origin(button);
+    if (!origin) return 0;
+    int source = g_get_monotonic_time() - origin->marked_at <= 500 * G_TIME_SPAN_MILLISECOND ? origin->source : 0;
+    origin->source = 0;
+    return source;
+}
+
+static gboolean playhouse_shortcut_button_activate(GtkWidget *widget, GVariant *args, gpointer data) {
+    GtkWidget *button = data;
+    if (!gtk_widget_get_mapped(button) || !gtk_widget_is_sensitive(button)) return FALSE;
+    playhouse_mark_button_origin(button, 4);
+    return gtk_widget_activate(button);
+}
+
 /// Gives `button` a window-wide keyboard shortcut (as SwiftUI's `keyboardShortcut`): `keyval`
 /// with `modifiers` activates it while its window has focus. A unicode `character` (non-zero)
 /// names the key instead of `keyval`; both zero removes the shortcut. Re-applying the same
@@ -1323,7 +1502,7 @@ static inline void playhouse_gtk_set_button_shortcut(void *button, guint keyval,
     g_object_set_data(object, "playhouse-shortcut-modifiers", GUINT_TO_POINTER((guint)modifiers));
     if (keyval == 0) return;
     GtkShortcut *shortcut = gtk_shortcut_new(gtk_keyval_trigger_new(keyval, modifiers),
-                                             g_object_ref(gtk_activate_action_get()));
+                                             gtk_callback_action_new(playhouse_shortcut_button_activate, button, NULL));
     GtkEventController *controller = gtk_shortcut_controller_new();
     gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(controller), GTK_SHORTCUT_SCOPE_GLOBAL);
     // `beforeFocus` takes the key before the focused widget, as a macOS key equivalent, for a
@@ -1343,6 +1522,7 @@ static gboolean playhouse_default_button_return(GtkWidget *widget, GVariant *arg
     GtkWidget *focus = gtk_root_get_focus(gtk_widget_get_root(button));
     // A text control keeps its own Return (its submit action).
     if (focus && (GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus))) return FALSE;
+    playhouse_mark_button_origin(button, 3);
     return gtk_widget_activate(button);
 }
 
@@ -1400,6 +1580,7 @@ static gboolean playhouse_cancel_button_escape(GtkWidget *widget, GVariant *args
         int depth = playhouse_widget_depth(other);
         if (depth > chosenDepth) { chosen = other; chosenDepth = depth; }
     }
+    playhouse_mark_button_origin(chosen, 5);
     return gtk_widget_activate(chosen);
 }
 
@@ -1508,6 +1689,80 @@ static inline void playhouse_gtk_on_scroll_appearance(GtkWidget *widget, void *c
     g_signal_connect(widget, "map", G_CALLBACK(playhouse_scroll_appearance_mapped), NULL);
     g_signal_connect(widget, "unmap", G_CALLBACK(playhouse_scroll_appearance_unmapped), NULL);
     if (gtk_widget_get_mapped(widget)) playhouse_scroll_appearance_mapped(widget, NULL);
+}
+
+typedef struct {
+    void *context;
+    playhouse_signal_fn reached;
+    playhouse_release_fn release;
+    gboolean scheduled;
+} PlayhouseScrollStartWatch;
+
+static void playhouse_scroll_start_free(gpointer data) {
+    PlayhouseScrollStartWatch *watch = data;
+    watch->release(watch->context);
+    g_free(watch);
+}
+
+static gboolean playhouse_scroll_start_check(gpointer data) {
+    GtkWidget *scrolled = GTK_WIDGET(data);
+    PlayhouseScrollStartWatch *watch = g_object_get_data(G_OBJECT(scrolled), "playhouse-scroll-start-watch");
+    watch->scheduled = FALSE;
+    if (gtk_widget_get_mapped(scrolled) && playhouse_scrolled_window_place_initial(scrolled)) {
+        GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+        if (gtk_adjustment_get_value(adjustment) <= gtk_adjustment_get_lower(adjustment) + 1) {
+            watch->reached(watch->context);
+        }
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void playhouse_scroll_start_schedule(GtkWidget *scrolled) {
+    PlayhouseScrollStartWatch *watch = g_object_get_data(G_OBJECT(scrolled), "playhouse-scroll-start-watch");
+    if (!watch->scheduled) {
+        watch->scheduled = TRUE;
+        // Let GtkScrolledWindow apply the input before reading its new adjustment.
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, playhouse_scroll_start_check, g_object_ref(scrolled), g_object_unref);
+    }
+}
+
+static gboolean playhouse_scroll_start_on_wheel(GtkEventControllerScroll *controller, double dx, double dy, gpointer data) {
+    if (dy < 0) playhouse_scroll_start_schedule(GTK_WIDGET(data));
+    return FALSE;
+}
+
+static void playhouse_scroll_start_on_edge(GtkWidget *scrolled, GtkPositionType edge, gpointer data) {
+    if (edge == GTK_POS_TOP) playhouse_scroll_start_schedule(scrolled);
+}
+
+static gboolean playhouse_scroll_start_on_key(GtkWidget *scrolled, GtkScrollType type, gboolean horizontal, gpointer data) {
+    if (!horizontal && (type == GTK_SCROLL_STEP_UP || type == GTK_SCROLL_PAGE_UP || type == GTK_SCROLL_STEP_BACKWARD
+        || type == GTK_SCROLL_PAGE_BACKWARD || type == GTK_SCROLL_START)) {
+        playhouse_scroll_start_schedule(scrolled);
+    }
+    return FALSE;
+}
+
+/// Requests older content only when upward input reaches the scroll view's start.
+static inline void playhouse_gtk_watch_scroll_start(GtkWidget *scrolled, void *context,
+                                                  playhouse_signal_fn reached, playhouse_release_fn release) {
+    if (g_object_get_data(G_OBJECT(scrolled), "playhouse-scroll-start-watch")) {
+        release(context);
+        return;
+    }
+    PlayhouseScrollStartWatch *watch = g_new0(PlayhouseScrollStartWatch, 1);
+    watch->context = context;
+    watch->reached = reached;
+    watch->release = release;
+    g_object_set_data_full(G_OBJECT(scrolled), "playhouse-scroll-start-watch", watch, playhouse_scroll_start_free);
+    GtkEventController *wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(wheel, GTK_PHASE_CAPTURE);
+    g_signal_connect(wheel, "scroll", G_CALLBACK(playhouse_scroll_start_on_wheel), scrolled);
+    gtk_widget_add_controller(scrolled, wheel);
+    // Like wheel input, keyboard actions can arrive when the scroll view is already at its start.
+    // Edge arrival also covers the last part of a kinetic scroll after input has stopped.
+    g_signal_connect(scrolled, "scroll-child", G_CALLBACK(playhouse_scroll_start_on_key), NULL);
+    g_signal_connect(scrolled, "edge-reached", G_CALLBACK(playhouse_scroll_start_on_edge), NULL);
 }
 
 // MARK: Hover-reveal scrollers

@@ -959,7 +959,7 @@ extension PlayhouseUITests {
         }, timeout: 45), "The turn for \(message) should finish.", file: file, line: line)
     }
 
-    // case-contract: test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints | Important buttons have keyboard shortcuts that press them, and every button with a shortcut names it at the end of its hover hint, which reads exactly that text, keys and modifiers included. On the board, Command-N opens a new task, which the CLI lists as Untitled task, Shift-Command-C opens and closes the standalone chat and Shift-Command-D opens and closes the Done archive, and their hover hints read Create a new task (⌘N), Open the standalone chat (⇧⌘C) and Browse completed tasks (⇧⌘D). In the new task, Shift-Command-P turns Plan mode on and off (hint Plan before making changes (⇧⌘P)), Shift-Command-R opens the Add repository picker (hint Add a repository (⇧⌘R)), the schedule hint's Done button names Return, its default-action key (Use this schedule; Send then schedules the task (Return)), Control-Command-S hides and shows the task sidebar (hint Hide sidebar (⌃⌘S)), Shift-Command-K opens the Skills page (hint Skills, Rules & MCP (⇧⌘K)), whose close button, a Button atom with the cancel shortcut, reads Close (Esc) and, opened from a focused composer, closes it on Escape, after which typing still goes to the composer, and Command-[ returns to the board (hint Back to Kanban (⌘[)). In a Codex task with a repository worktree, Control-` opens the terminal (hint Open a terminal in this task's worktree (⌃`)) and hides it again while the shell has focus, and Command-. stops a running turn (hint Pause Codex response (⌘.)), which then offers Continue and leaves the task Waiting Response. A Button atom's shortcut prop takes default, cancel, or cmd, ctrl or option with any other modifiers and a key, joined by +: the Plugin Catalog's Button page has a Shortcut button that Shift-Command-B presses (Pressed 1 times) and whose hover hint reads Shift-Command-B presses it (⇧⌘B); `plugin render` reports that button's shortcut prop and runs its onPress, renders default, cancel and key combinations (cmd+shift+b, ctrl+option+t, option+`, cmd+], cmd+;, ctrl+return, cmd++) without errors, and reports in errors with exit 1, naming the shortcut, an invalid shortcut (empty, a modifier with no key, an unknown or repeated modifier, a key that is neither one character nor a key name, or a key with no cmd, ctrl or option, such as n, shift+n or return, which would take it from typing) and one Playhouse uses itself, whatever the order of its modifiers (cmd+n, shift+cmd+d, ctrl+`, or the menu bar's cmd+q).
+    // case-contract: test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints | Important buttons have keyboard shortcuts that press them, and every button with a shortcut names it at the end of its hover hint, which reads exactly that text, keys and modifiers included. On the board, Command-N opens a new task, which the CLI lists as Untitled task, Shift-Command-C opens and closes the standalone chat and Shift-Command-D opens and closes the Done archive, and their hover hints read Create a new task (⌘N), Open the standalone chat (⇧⌘C) and Browse completed tasks (⇧⌘D). In the new task, Shift-Command-P turns Plan mode on and off (hint Plan before making changes (⇧⌘P)), Shift-Command-R opens the Add repository picker (hint Add a repository (⇧⌘R)), the schedule hint's Done button names Return, its default-action key (Use this schedule; Send then schedules the task (Return)), Control-Command-S hides and shows the task sidebar (hint Hide sidebar (⌃⌘S)), Shift-Command-K opens the Skills page (hint Skills, Rules & MCP (⇧⌘K)), whose close button, a Button atom with the cancel shortcut, reads Close (Esc) and, opened from a focused composer, closes it on Escape, after which typing still goes to the composer, and Command-[ returns to the board (hint Back to Kanban (⌘[)). In a Codex task with a repository worktree, Control-` opens the terminal (hint Open a terminal in this task's worktree (⌃`)) and hides it again while the shell has focus, and Command-. stops a running turn (hint Pause Codex response (⌘.)), which then offers Continue and leaves the task Waiting Response. A Button atom's shortcut prop takes default, cancel, or cmd, ctrl or option with any other modifiers and a key, joined by +: the Plugin Catalog's Button page has a Shortcut button that Shift-Command-B presses (Pressed 1 times) and whose hover hint reads Shift-Command-B presses it (⇧⌘B); `plugin render` reports that button's shortcut prop and runs its onPress, renders default, cancel and key combinations (cmd+shift+b, ctrl+option+t, option+`, cmd+], cmd+;, ctrl+return, cmd++) without errors, and reports in errors with exit 1, naming the shortcut, an invalid shortcut (empty, a modifier with no key, an unknown or repeated modifier, a key that is neither one character nor a key name, or a key with no cmd, ctrl or option, such as n, shift+n or return, which would take it from typing) and one Playhouse uses itself, whatever the order of its modifiers (cmd+n, shift+cmd+d, ctrl+`, or the menu bar's cmd+q). Diagnostics identify the Stop shortcut and join it to the daemon command, record the Plugin Catalog menu press and atom dispatch, and record CLI command outcomes.
     func test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints() throws {
         executionTimeAllowance = 300 // It hovers a dozen buttons long enough for their tooltips.
         let executable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-hold-interrupt").path
@@ -1087,6 +1087,30 @@ extension PlayhouseUITests {
         assertShortcutHelpText(for: shortcutButton, equals: "Shift-Command-B presses it (⇧⌘B)")
         app.typeKey("b", modifierFlags: [.command, .shift])
         XCTAssertTrue(waitUntil({ self.pluginText(pressCount) == "Pressed 1 times" }, timeout: 5), "Shift-Command-B presses the Shortcut button, which runs its onPress.")
+
+        XCTAssertTrue(waitUntil({
+            let events = (try? self.diagnosticEvents()) ?? []
+            guard let stop = events.first(where: {
+                $0["event"] as? String == "ui.interaction.started" &&
+                $0["kind"] as? String == "stop" && $0["taskID"] as? String == workTaskID &&
+                $0["inputSource"] as? String == "keyboard_shortcut"
+            }), let actionID = stop["actionID"] as? String else { return false }
+            let stopped = events.contains {
+                $0["event"] as? String == "bridge.request.succeeded" &&
+                $0["command"] as? String == "conversation.stop" && $0["actionID"] as? String == actionID &&
+                $0["result.interrupted"] as? String == "true"
+            }
+            let openedCatalog = events.contains {
+                $0["event"] as? String == "ui.interaction.started" &&
+                ($0["control"] as? String)?.localizedCaseInsensitiveContains("plugin catalog") == true
+            }
+            let dispatched = events.contains {
+                $0["event"] as? String == "ui.interaction.started" &&
+                $0["kind"] as? String == "atom_event" &&
+                $0["atom"] as? String == "Button" && $0["handler"] as? String == "onPress"
+            }
+            return stopped && openedCatalog && dispatched
+        }, timeout: 5), "Diagnostics identify keyboard Stop, the catalog menu, and plugin dispatch.")
 
         // Last, back on the board: the open chat widens the window past the VM's screen, and it
         // stays that wide once the chat closes, which would push later controls off screen.
@@ -1249,7 +1273,7 @@ private struct TextInk {
 }
 
 extension PlayhouseUITests {
-    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it.
+    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
     func test_conversation_open_reads_reconciled_history_and_shows_loading() throws {
         // The success fixture answers a turn without asking questions, so a CLI send returns.
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-success").path
@@ -1323,6 +1347,14 @@ extension PlayhouseUITests {
         XCTAssertEqual((reopened["messages"] as? [Any])?.count, 0)
         XCTAssertEqual((reopened["task"] as? [String: Any])?["status"] as? String, "Waiting Response")
         XCTAssertEqual((reopened["task"] as? [String: Any])?["savedPrompt"] as? String, submitted)
+        XCTAssertTrue(try diagnosticEvents().contains {
+            $0["event"] as? String == "task.lifecycle_reconcile.succeeded"
+                && $0["taskID"] as? String == neverStartedID
+                && $0["reason"] as? String == "restore_submitted_draft"
+                && $0["previousStatus"] as? String == "In Progress"
+                && $0["status"] as? String == "Waiting Response"
+                && $0["bridgeRequestID"] is String
+        }, "The reconciled history read records the draft recovery.")
         // Opening a task that doesn't exist fails without a task record.
         let missing = try runCLI(["conversation", "history", "A8AC713C-BDD7-4B54-9B4A-6D6CCD7F957C", "--include-task"], expectedStatus: 3)
         XCTAssertEqual((missing["error"] as? [String: Any])?["code"] as? String, "not_found")

@@ -52,11 +52,6 @@ playhouse_load_app_profile() {
     PLAYHOUSE_PROFILE_KEY="primary"
     PLAYHOUSE_PROFILE_BUNDLE_ID="com.playhouse.app"
     PLAYHOUSE_PROFILE_DATA_DIRECTORY="${PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY}"
-    if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
-      PLAYHOUSE_PROFILE_LOG_FILE="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/Diagnostics.jsonl"
-    else
-      PLAYHOUSE_PROFILE_LOG_FILE="${HOME}/Library/Logs/Playhouse/Diagnostics.jsonl"
-    fi
   else
     if command -v shasum >/dev/null; then
       profile_hash="$(printf '%s' "${PLAYHOUSE_PROFILE_ROOT}" | shasum -a 256 | cut -c 1-16)"
@@ -73,8 +68,8 @@ playhouse_load_app_profile() {
       PLAYHOUSE_PROFILE_DERIVED_DATA="${PLAYHOUSE_PROFILE_DERIVED_DATA%/}/Playhouse-DerivedData-${PLAYHOUSE_PROFILE_KEY}"
     fi
     PLAYHOUSE_PROFILE_DATA_DIRECTORY="${PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY}/Worktrees/${PLAYHOUSE_PROFILE_KEY}"
-    PLAYHOUSE_PROFILE_LOG_FILE="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/Diagnostics.jsonl"
   fi
+  PLAYHOUSE_PROFILE_LOG_FILE="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/Diagnostics.jsonl"
   PLAYHOUSE_PROFILE_WORKTREE_ROOT="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/task-worktrees"
   PLAYHOUSE_PROFILE_BRIDGE_ID="${PLAYHOUSE_PROFILE_BUNDLE_ID}.bridge"
   # The built app: a macOS bundle, or on Linux the folder holding the app, CLI, daemon and their

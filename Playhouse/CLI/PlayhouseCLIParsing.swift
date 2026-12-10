@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if canImport(PlayhouseCore)
 import PlayhouseCore
 #endif
 
@@ -35,7 +35,7 @@ extension PlayhouseCLI {
     /// Commands this CLI answers itself, without the daemon: its own version, the
     /// installer (which stops the daemon), and the daemon's lifecycle, which must
     /// not start a daemon just to ask about it.
-    static func runLocally(_ args: [String]) throws -> BridgeResponse? {
+    static func runLocally(_ args: [String], requestID: String) throws -> BridgeResponse? {
         let group = args.first ?? ""
         let operation = args.dropFirst().first ?? ""
         let tail = Array(args.dropFirst(2))
@@ -148,7 +148,7 @@ extension PlayhouseCLI {
         #endif
         case ("daemon", "info"), ("daemon", "shutdown"):
             guard tail.isEmpty else { throw CLIError.usage("Use: playhouse daemon info|shutdown") }
-            let request = BridgeRequest(command: "daemon.\(operation)")
+            let request = BridgeRequest(id: requestID, command: "daemon.\(operation)").configuredForCaller()
             let (_, socketPath) = BridgeClient.endpoint()
             guard let connection = try? BridgeSocketConnection.connect(to: socketPath) else {
                 return .success(request, result: .object(["running": .boolean(false)]))

@@ -3,6 +3,11 @@ import PlayhouseCore
 import PlayhouseUI
 
 package struct AtomButton<Content: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var taskID
+    @PHEnvironment(\.diagnosticChatPageID) private var chatPageID
+    private let sourceFile: StaticString
+    private let sourceLine: UInt
+    package var diagnosticKind: String?
     package var props = ButtonProps()
     package var common = AtomCommon()
     package let action: () -> Void
@@ -13,13 +18,13 @@ package struct AtomButton<Content: PHView>: PHView {
         #if os(Linux)
         // As on macOS, a minimum size frames the label inside the button, so the button itself
         // (its click target and accessible frame) is at least that large.
-        PHGtkButton(props: props, common: helpNamingShortcut, action: action) {
+        PHGtkButton(props: props, common: helpNamingShortcut, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) {
             linuxLabel
         }
         .atomCommon(outsideButton, atom: .button, accessibility: false)
         #else
         if props.style == "menuItem", let title = props.title {
-            PHButton(title, role: role, action: action)
+            PHButton(title, role: role, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action)
                 // no-pointer: native command menu tracking supplies feedback.
                 // no-tooltip: the native menu item uses SwiftUI help.
                 .disabled(props.disabled == true)
@@ -108,6 +113,15 @@ package struct AtomButton<Content: PHView>: PHView {
         return common
     }
 
+    private var diagnostic: PHControlDiagnostic {
+        PHControlDiagnostic(control: common.diagnosticControl ?? props.title, taskID: taskID, chatPageID: chatPageID, state: [
+            "disabled": String(props.disabled == true),
+            "selected": String(props.selected == true),
+            "kind": diagnosticKind ?? "button",
+            "shortcutConfigured": String(props.shortcut != nil)
+        ])
+    }
+
     #if !os(Linux)
     private var isFixedSize: Bool { common.width != nil || common.height != nil }
     /// A fixed-size capsule already spills past its slot.
@@ -134,27 +148,27 @@ package struct AtomButton<Content: PHView>: PHView {
     private var styled: some PHView {
         switch props.style {
         case "borderless":
-            PHButton(role: role, action: action) { label }
+            PHButton(role: role, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) { label }
                 .buttonStyle(.borderless)
                 .buttonHoverPointer() // no-tooltip: the atom's help prop sets it, through atomCommon.
         case "bordered":
-            PHButton(role: role, action: action) { label }
+            PHButton(role: role, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) { label }
                 .buttonStyle(.bordered)
                 .buttonHoverPointer() // no-tooltip: the atom's help prop sets it, through atomCommon.
         case "prominent":
-            PHButton(role: role, action: action) { label }
+            PHButton(role: role, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) { label }
                 .buttonStyle(.borderedProminent)
                 .buttonHoverPointer() // no-tooltip: the atom's help prop sets it, through atomCommon.
         case "link":
-            PHButton(role: role, action: action) { label }
+            PHButton(role: role, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) { label }
                 .buttonStyle(.link)
                 .buttonHoverPointer() // no-tooltip: the atom's help prop sets it, through atomCommon.
         case "automatic":
-            PHButton(role: role, action: action) { label }
+            PHButton(role: role, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) { label }
                 .buttonStyle(.automatic)
                 .buttonHoverPointer() // no-tooltip: the atom's help prop sets it, through atomCommon.
         default:
-            PHButton(role: role, action: action) { label }
+            PHButton(role: role, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) { label }
                 .buttonStyle(.plain)
                 .plainButtonHoverPointer() // no-tooltip: the atom's help prop sets it, through atomCommon.
         }
@@ -162,9 +176,12 @@ package struct AtomButton<Content: PHView>: PHView {
 
     #endif
 
-    package init(props: ButtonProps = ButtonProps(), common: AtomCommon = AtomCommon(), action: @escaping () -> Void, @PHViewBuilder content: @escaping () -> Content) {
+    package init(props: ButtonProps = ButtonProps(), common: AtomCommon = AtomCommon(), diagnosticKind: String? = nil, file: StaticString = #fileID, line: UInt = #line, action: @escaping () -> Void, @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
+        self.diagnosticKind = diagnosticKind
+        self.sourceFile = file
+        self.sourceLine = line
         self.action = action
         self.content = content
     }

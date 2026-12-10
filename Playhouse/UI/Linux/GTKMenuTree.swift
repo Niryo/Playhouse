@@ -181,13 +181,18 @@ private final class MenuTreeButton: Gtk.Widget {
             }
             row.clicked = { [weak self] _ in
                 guard let self else { return }
-                if let submenu {
-                    gtk_popover_popup(submenu.popoverPointer)
-                    return
+                MainActor.assumeIsolated {
+                    PHControlDiagnostic(control: entry.testID ?? entry.title,
+                                        state: ["kind": "menu_item", "disabled": String(entry.disabled)]).activate {
+                        if let submenu {
+                            gtk_popover_popup(submenu.popoverPointer)
+                            return
+                        }
+                        for popover in self.popovers { gtk_popover_popdown(popover.popoverPointer) }
+                        gtk_menu_button_popdown(self.opaquePointer)
+                        self.onSelect?(entry.id)
+                    }
                 }
-                for popover in self.popovers { gtk_popover_popdown(popover.popoverPointer) }
-                gtk_menu_button_popdown(self.opaquePointer)
-                self.onSelect?(entry.id)
             }
             gtk_popover_menu_add_child(OpaquePointer(popup.widgetPointer), row.widgetPointer, slot)
             row.parentWidget = popup

@@ -844,12 +844,13 @@ extension LinuxUIFixture {
 }
 
 extension LinuxUIFixture {
-    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it.
+    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
     func test_conversation_open_reads_reconciled_history_and_shows_loading() throws {
         // The success fixture answers a turn without asking questions, so a CLI send returns.
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-success").path
-        // Every history read the window makes is held, so what it shows until one answers stays in view.
-        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: ["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS": "8"])
+        // Leave room for the GTK accessibility snapshots to find and capture the held state,
+        // including when the board is busy laying out a second task.
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: ["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS": "25"])
         // A brand-new task has nothing to load: it shows its empty state at once.
         try click(waitFor("new-task-button", timeout: .seconds(15)))
         _ = try waitFor("empty-conversation", timeout: .seconds(4))
@@ -888,7 +889,7 @@ extension LinuxUIFixture {
         try open(taskID)
         try showsLoading("Task")
         try assert(try query("conversation-scroll-view")?.value == "Loading conversation history", "The transcript reads as loading.")
-        try waitUntil(timeout: .seconds(20), "The stored messages replace the loading state.") { try self.transcriptMessage(reply) != nil }
+        try waitUntil(timeout: .seconds(45), "The stored messages replace the loading state.") { try self.transcriptMessage(reply) != nil }
         try assert(try query("conversation-history-loading") == nil, "The loading state is gone once the messages are in.")
         try assert(try query("empty-conversation") == nil, "A conversation with messages is not empty.")
         try attach("The stored messages replace the loading state")
@@ -904,7 +905,7 @@ extension LinuxUIFixture {
         _ = try waitFor("board-title", timeout: .seconds(10))
         try open(neverStartedID)
         try showsLoading("Empty task")
-        _ = try waitFor("empty-conversation", timeout: .seconds(20))
+        _ = try waitFor("empty-conversation", timeout: .seconds(45))
         try assert(try query("conversation-history-loading") == nil, "The empty state replaces the loading state.")
         // The record that read reconciled restores the never-started prompt to the composer.
         try waitUntil(timeout: .seconds(10), "The reconciled record returns the never-started prompt to the composer.") {
@@ -916,6 +917,14 @@ extension LinuxUIFixture {
         try assert((reopened["messages"] as? [Any])?.count == 0, "The never-started task has no messages.")
         try assert((reopened["task"] as? [String: Any])?["status"] as? String == "Waiting Response", "The read reconciles the status.")
         try assert((reopened["task"] as? [String: Any])?["savedPrompt"] as? String == submitted, "The read keeps the prompt as the saved draft.")
+        try assert(try diagnosticEvents().contains {
+            $0["event"] as? String == "task.lifecycle_reconcile.succeeded"
+                && $0["taskID"] as? String == neverStartedID
+                && $0["reason"] as? String == "restore_submitted_draft"
+                && $0["previousStatus"] as? String == "In Progress"
+                && $0["status"] as? String == "Waiting Response"
+                && $0["bridgeRequestID"] is String
+        }, "The reconciled history read records the draft recovery.")
         // Opening a task that doesn't exist fails without a task record.
         let missing = try runCLI(["conversation", "history", "A8AC713C-BDD7-4B54-9B4A-6D6CCD7F957C", "--include-task"], expectedStatus: 3)
         try assert((missing["error"] as? [String: Any])?["code"] as? String == "not_found", "A missing task is not_found.")
@@ -929,11 +938,16 @@ extension LinuxUIFixture {
         _ = try runCLI(["conversation", "send", chatID, "--message", "Say hello in the chat."])
         let chat = try cli(["conversation", "history", chatID, "--include-task"])
         try assert((chat["task"] as? [String: Any])?["id"] as? String == chatID, "A chat's opening read returns the chat beside its messages.")
+        let chatReply = try unwrap((chat["messages"] as? [[String: Any]])?.last { $0["role"] as? String == "assistant" }?["text"] as? String, "standalone chat reply")
         try click(waitFor("chat-sidebar-button"))
         _ = try waitFor("chat-sidebar", timeout: .seconds(10))
         try showsLoading("Standalone chat")
+        try waitForAbsence("conversation-history-loading", timeout: .seconds(45))
+        defer { try? attach("Standalone chat after the history read") }
         try waitUntil(timeout: .seconds(20), "The chat's stored messages replace the loading state.") {
-            try self.transcriptMessage("Say hello in the chat.") != nil
+            // Follow mode anchors on the reply. Earlier bubbles can be outside the narrow
+            // sidebar's GTK accessibility viewport at that point.
+            try self.transcriptMessage(chatReply) != nil || self.transcriptContains(chatReply)
         }
         try assert(try query("conversation-history-loading") == nil, "The loading state is gone once the chat's messages are in.")
         try assert(try query("empty-conversation") == nil, "A chat with messages never shows its empty state.")
@@ -1005,7 +1019,7 @@ extension LinuxUIFixture {
         throw LinuxUITestFailure(message: "Moving away should close the tooltip ‘\(help)’.")
     }
 
-    // case-contract: test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints | Important buttons have keyboard shortcuts that press them, and every button with a shortcut names it at the end of its hover hint, which reads exactly that text, keys and modifiers included. On the board, Command-N opens a new task, which the CLI lists as Untitled task, Shift-Command-C opens and closes the standalone chat and Shift-Command-D opens and closes the Done archive, and their hover hints read Create a new task (⌘N), Open the standalone chat (⇧⌘C) and Browse completed tasks (⇧⌘D). In the new task, Shift-Command-P turns Plan mode on and off (hint Plan before making changes (⇧⌘P)), Shift-Command-R opens the Add repository picker (hint Add a repository (⇧⌘R)), the schedule hint's Done button names Return, its default-action key (Use this schedule; Send then schedules the task (Return)), Control-Command-S hides and shows the task sidebar (hint Hide sidebar (⌃⌘S)), Shift-Command-K opens the Skills page (hint Skills, Rules & MCP (⇧⌘K)), whose close button, a Button atom with the cancel shortcut, reads Close (Esc) and, opened from a focused composer, closes it on Escape, after which typing still goes to the composer, and Command-[ returns to the board (hint Back to Kanban (⌘[)). In a Codex task with a repository worktree, Control-` opens the terminal (hint Open a terminal in this task's worktree (⌃`)) and hides it again while the shell has focus, and Command-. stops a running turn (hint Pause Codex response (⌘.)), which then offers Continue and leaves the task Waiting Response. A Button atom's shortcut prop takes default, cancel, or cmd, ctrl or option with any other modifiers and a key, joined by +: the Plugin Catalog's Button page has a Shortcut button that Shift-Command-B presses (Pressed 1 times) and whose hover hint reads Shift-Command-B presses it (⇧⌘B); `plugin render` reports that button's shortcut prop and runs its onPress, renders default, cancel and key combinations (cmd+shift+b, ctrl+option+t, option+`, cmd+], cmd+;, ctrl+return, cmd++) without errors, and reports in errors with exit 1, naming the shortcut, an invalid shortcut (empty, a modifier with no key, an unknown or repeated modifier, a key that is neither one character nor a key name, or a key with no cmd, ctrl or option, such as n, shift+n or return, which would take it from typing) and one Playhouse uses itself, whatever the order of its modifiers (cmd+n, shift+cmd+d, ctrl+`, or the menu bar's cmd+q).
+    // case-contract: test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints | Important buttons have keyboard shortcuts that press them, and every button with a shortcut names it at the end of its hover hint, which reads exactly that text, keys and modifiers included. On the board, Command-N opens a new task, which the CLI lists as Untitled task, Shift-Command-C opens and closes the standalone chat and Shift-Command-D opens and closes the Done archive, and their hover hints read Create a new task (⌘N), Open the standalone chat (⇧⌘C) and Browse completed tasks (⇧⌘D). In the new task, Shift-Command-P turns Plan mode on and off (hint Plan before making changes (⇧⌘P)), Shift-Command-R opens the Add repository picker (hint Add a repository (⇧⌘R)), the schedule hint's Done button names Return, its default-action key (Use this schedule; Send then schedules the task (Return)), Control-Command-S hides and shows the task sidebar (hint Hide sidebar (⌃⌘S)), Shift-Command-K opens the Skills page (hint Skills, Rules & MCP (⇧⌘K)), whose close button, a Button atom with the cancel shortcut, reads Close (Esc) and, opened from a focused composer, closes it on Escape, after which typing still goes to the composer, and Command-[ returns to the board (hint Back to Kanban (⌘[)). In a Codex task with a repository worktree, Control-` opens the terminal (hint Open a terminal in this task's worktree (⌃`)) and hides it again while the shell has focus, and Command-. stops a running turn (hint Pause Codex response (⌘.)), which then offers Continue and leaves the task Waiting Response. A Button atom's shortcut prop takes default, cancel, or cmd, ctrl or option with any other modifiers and a key, joined by +: the Plugin Catalog's Button page has a Shortcut button that Shift-Command-B presses (Pressed 1 times) and whose hover hint reads Shift-Command-B presses it (⇧⌘B); `plugin render` reports that button's shortcut prop and runs its onPress, renders default, cancel and key combinations (cmd+shift+b, ctrl+option+t, option+`, cmd+], cmd+;, ctrl+return, cmd++) without errors, and reports in errors with exit 1, naming the shortcut, an invalid shortcut (empty, a modifier with no key, an unknown or repeated modifier, a key that is neither one character nor a key name, or a key with no cmd, ctrl or option, such as n, shift+n or return, which would take it from typing) and one Playhouse uses itself, whatever the order of its modifiers (cmd+n, shift+cmd+d, ctrl+`, or the menu bar's cmd+q). Diagnostics identify the Stop shortcut and join it to the daemon command, record the Plugin Catalog menu press and atom dispatch, and record CLI command outcomes.
     func test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints() throws {
         // On Linux Cmd is Ctrl, and with Cmd taken by Ctrl, macOS's Ctrl is Super when the two are
         // combined (GTKAtomControls' `applyShortcut`); a lone macOS Ctrl stays Ctrl.
@@ -1134,6 +1148,30 @@ extension LinuxUIFixture {
         try keys("ctrl+shift+b")
         try waitUntil(timeout: .seconds(5), "Shift-Command-B presses the Shortcut button, which runs its onPress.") {
             self.pluginText(try self.query("button-press-count")) == "Pressed 1 times"
+        }
+
+        try waitUntil(timeout: .seconds(5), "Diagnostics identify keyboard Stop, the catalog menu, and plugin dispatch.") {
+            let events = (try? self.diagnosticEvents()) ?? []
+            guard let stop = events.first(where: {
+                $0["event"] as? String == "ui.interaction.started" &&
+                $0["kind"] as? String == "stop" && $0["taskID"] as? String == workTaskID &&
+                $0["inputSource"] as? String == "keyboard_shortcut"
+            }), let actionID = stop["actionID"] as? String else { return false }
+            let stopped = events.contains {
+                $0["event"] as? String == "bridge.request.succeeded" &&
+                $0["command"] as? String == "conversation.stop" && $0["actionID"] as? String == actionID &&
+                $0["result.interrupted"] as? String == "true"
+            }
+            let openedCatalog = events.contains {
+                $0["event"] as? String == "ui.interaction.started" &&
+                $0["control"] as? String == "open-plugin-catalog"
+            }
+            let dispatched = events.contains {
+                $0["event"] as? String == "ui.interaction.started" &&
+                $0["kind"] as? String == "atom_event" &&
+                $0["atom"] as? String == "Button" && $0["handler"] as? String == "onPress"
+            }
+            return stopped && openedCatalog && dispatched
         }
 
         // Last, back on the board, as on macOS. The Plugin Catalog is a page of the main window

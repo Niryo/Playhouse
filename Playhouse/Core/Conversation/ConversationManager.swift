@@ -191,6 +191,9 @@ package final class ConversationManager {
     /// other window follows these instead.
     package static var visibleRevisions: [UUID: Int] = [:]
     package static func bumpVisibleRevision(_ taskID: UUID) { visibleRevisions[taskID, default: 0] += 1 }
+    /// History writes that are not delivered to a live send or watch stream.
+    package static var unstreamedHistoryRevisions: [UUID: Int] = [:]
+
     /// Turn updates whose content history can already return. Text deltas are
     /// left out: they arrive many times a second, each bump makes a following
     /// window reload history, and the completed message bumps anyway.

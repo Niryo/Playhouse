@@ -1,10 +1,10 @@
 // The task header's repository chips and the Add repository picker (the hint
-// its + button opens), composed in JavaScript from the same atoms the native
+// the GitHub button opens), composed in JavaScript from the same atoms the native
 // RepositoryChipsView and RepositoryPickerView
 // (Playhouse/Views/RepositoryChipsView.swift) use, from the same display models
 // (Playhouse.props.repositoryChips and Playhouse.props.repositoryPicker). The
 // header presents the picker as a popover; here it shows in a panel under the
-// chips, and the + button shows and hides it. A readout names the last action.
+// chips, and the GitHub button shows and hides it. A readout names the last action.
 // The demo keeps the chips, whether the +N button's list is open, the search
 // text, the highlighted row and what the keyboard highlights in it (the row,
 // its Replace or its Add button).
@@ -75,8 +75,11 @@ function Chips(props) {
   children.push(h(Button, {
     key: "add", disabled: model.readOnly, testID: prefix + "add-conversation-repository-button",
     label: "Add repository", help: "Add a repository", onPress: on.add
-  }, h(Panel, { fillOpacity: 0.07, capsule: true, width: 28, height: 28, padding: 0 },
-    h(Icon, { name: "plus", size: 12, weight: "semibold" }))));
+  }, h(Overlay, { align: "bottomTrailing", offsetX: 2, offsetY: 1 },
+    h(Panel, { fillOpacity: 0.07, capsule: true, width: 28, height: 28, padding: 0 },
+      h(Icon, { asset: "GitHubMark", color: "primary", width: 16, height: 16 })),
+    h(Panel, { fill: "panel", fillOpacity: 1, capsule: true, stroke: "primary", strokeOpacity: 0.20, width: 12, height: 12, padding: 0 },
+      h(Icon, { name: "plus", size: 7, weight: "bold", color: "primary" })))));
   return h(Stack, { axis: "h", spacing: 10 }, children);
 }
 

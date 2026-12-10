@@ -112,7 +112,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Turning the item off removes every outline.") { try outlines().isEmpty }
     }
 
-    // case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their + button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository however many worktrees it has (the branch icon and its name, never a branch, then right of the name a link per pull request of all its worktrees: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the first two chips (the sample's maxVisible) then a +2 capsule button labelled 2 more repositories whose popover lists the other chips (mre and packer), the 28-point circular + button labelled Add repository, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, Popover, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the + button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. The chip of a repository with two worktrees (Playhouse) shows only its name, at the same size in both, and its actions name the repository: clicking it runs Last: edit Playhouse, and its remove badge, whose help says it removes Playhouse and its 2 worktrees, removes the chip (Last: remove Playhouse). The +2 button opens its list (Last: open more), and pressing it again or Escape closes it (Last: close more); a listed chip acts like the others, clicking it runs Last: edit mre and closes the list, and removing a chip in the row brings the next one out of the list. A chip raises no onChange, so sending it one is refused as invalid_argument.
+    // case-contract: test_plugin_repository_chips_renders_from_atoms_like_native | The Plugin Catalog's Repository Chips page shows the task header's repository chips and the Add repository picker their GitHub button opens, composed in JavaScript from atoms beside the native SwiftUI chips and picker the task header uses, built from the same atoms and sample models. Both show a capsule chip per repository however many worktrees it has (the branch icon and its name, never a branch, then right of the name a link per pull request of all its worktrees: its merge icon colored by state and its number, #425 open on backend) carrying a 20-point circular remove badge on its top trailing corner, the first two chips (the sample's maxVisible) then a +2 capsule button labelled 2 more repositories whose popover lists the other chips (mre and packer), the 28-point circular GitHub button labelled Add repository with a 12-point plus badge at its bottom trailing corner, and the picker: Suggestions from the suggestion folder with its Change… button, the search with the saved repositories' placeholder, the Recent header and one row per recent repository (its name and path) with the first highlighted, in a 280-point list that stops growing at 180 points and scrolls, each at the same size in both, and the JavaScript tree uses only atoms (Overlay, Panel, Stack, Text, Icon, Button, Link, Spacer, Popover, TextField, Scroll) with the task header's identifiers. Typing in the JavaScript search runs onChange (Last: search pla); Down and Up run onArrow (Last: down, then Last: up) and move the highlight while the native picker's highlight stays put; Return runs onSubmit with the highlighted row (Last: submit mobile-app) and closes the picker; the GitHub button shows it again (Last: open picker) and hides it (Last: close picker); clicking a row runs its onPress (Last: select Website); Change… runs its handler (Last: choose folder); clicking a chip runs its onPress (Last: edit backend) without re-rendering the other chip; and its remove badge removes it (Last: remove backend) while the native chips keep theirs. The chip of a repository with two worktrees (Playhouse) shows only its name, at the same size in both, and its actions name the repository: clicking it runs Last: edit Playhouse, and its remove badge, whose help says it removes Playhouse and its 2 worktrees, removes the chip (Last: remove Playhouse). The +2 button opens its list (Last: open more), and pressing it again or Escape closes it (Last: close more); a listed chip acts like the others, clicking it runs Last: edit mre and closes the list, and removing a chip in the row brings the next one out of the list. A chip raises no onChange, so sending it one is refused as invalid_argument.
     func test_plugin_repository_chips_renders_from_atoms_like_native() throws {
         try launchApp(defaultParent: fixture.parent.path)
         try openCatalogComposite("plugin-catalog-repository-chips")
@@ -160,8 +160,13 @@ extension LinuxUIFixture {
         try assert(remove.midY < chip.midY, "The remove badge sits on the chip's top corner.")
         try assert(remove.name == "Remove backend", "The remove badge is labelled Remove backend: \(remove.name)")
         let addJS = try waitInside(jsSide, "add-conversation-repository-button"), addNative = try waitInside(nativeSide, "native-add-conversation-repository-button")
-        try assert(abs(addJS.width - 28) <= 1 && abs(addJS.height - 28) <= 1, "The + button is a 28-point circle: \(addJS.bounds)")
-        try assert(addJS.name == "Add repository" && addNative.name == "Add repository", "The + buttons are labelled Add repository.")
+        try assert(abs(addJS.width - 28) <= 1 && abs(addJS.height - 28) <= 1, "The GitHub button is a 28-point circle: \(addJS.bounds)")
+        try assert(addJS.name == "Add repository" && addNative.name == "Add repository", "The GitHub buttons are labelled Add repository.")
+        for id in ["add-conversation-repository-button", "native-add-conversation-repository-button"] {
+            try attach(id, elementID: id)
+            let width = try inkWidth(ofCapture: id, threshold: 0.9)
+            try assert(width > 17, "The GitHub mark and trailing plus together span more than the 16-point icon: \(width) px.")
+        }
         let jsColumn = try waitFor(jsSide)
         try assert(addJS.right <= jsColumn.right + 1, "The chips, +2 and + fit the column untruncated: \(addJS.bounds) in \(jsColumn.bounds)")
         try assert(pluginText(js("conversation-repository-suggestion-parent")) == "Suggestions from /Users/demo/git", "The suggestion folder line.")
@@ -216,12 +221,12 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "The native picker keeps its own highlight.") { pluginText(native(nativeLastAction)) == "Last: submit mre" }
         try waitUntil(timeout: .seconds(5), "Adding closed the native picker.") { native("native-repository-picker-panel") == nil }
 
-        // The + button shows and hides the picker.
+        // The GitHub button shows and hides the picker.
         try press(jsSide, "add-conversation-repository-button")
         _ = try waitInside(jsSide, "js-repository-picker-panel", timeout: .seconds(5))
-        try waitUntil(timeout: .seconds(5), "The + button showed the picker again.") { pluginText(js(lastAction)) == "Last: open picker" }
+        try waitUntil(timeout: .seconds(5), "The GitHub button showed the picker again.") { pluginText(js(lastAction)) == "Last: open picker" }
         try press(jsSide, "add-conversation-repository-button")
-        try waitUntil(timeout: .seconds(5), "The + button hid the picker.") {
+        try waitUntil(timeout: .seconds(5), "The GitHub button hid the picker.") {
             js("js-repository-picker-panel") == nil && pluginText(js(lastAction)) == "Last: close picker"
         }
         try press(jsSide, "add-conversation-repository-button")
@@ -1157,29 +1162,53 @@ extension LinuxUIFixture {
         try type("Hold until stopped.")
         try click(waitFor("send-message-button"))
         try waitUntil(timeout: .seconds(15), "The first turn should be running.") { self.launchMarkerExists(executable, "interrupt-ready") }
-        try click(waitFor("pause-response-button", timeout: .seconds(5)))
+        // The primary action reuses its button when it changes between Stop
+        // and Continue. Resolve both paths ahead of the provider's deadline.
+        let firstStop = try waitFor("pause-response-button", timeout: .seconds(5))
+        let actionPath = try unwrap(firstStop.accessibilityPath)
+        let transcriptPath = try unwrap(waitFor("conversation-scroll-view").accessibilityPath)
+        func waitForPrimaryAction(_ id: String, timeout: Duration) throws {
+            try waitUntil(timeout: timeout, "The composer should show an enabled \(id).") {
+                try self.isEnabled(id, atPath: actionPath)
+            }
+        }
+        try click(firstStop)
         try waitUntil(timeout: .seconds(10), "Codex should hold its answer to the first Stop.") { self.launchMarkerExists(executable, "interrupt-received") }
-        let resume = try waitFor("continue-response-button", timeout: .seconds(2))
-        try assert(resume.enabled, "Continue should work while Codex is still stopping the turn.")
-        try click(resume)
+        try waitForPrimaryAction("continue-response-button", timeout: .seconds(2))
+        try click(firstStop)
+        try waitUntil(timeout: .seconds(5), "The Continue's message should show while it waits.") {
+            try self.query("user-message-*", containing: continueText, subtree: transcriptPath) != nil
+        }
         try waitUntil(timeout: .seconds(10), "The Continue should be accepted while the first turn is still being stopped.") { events("conversation.send.accepted") == 2 }
-        try waitUntil(timeout: .seconds(5), "The Continue's message should show while it waits.") { try self.transcriptMessage(continueText) != nil }
-        let stop = try waitFor("pause-response-button", timeout: .seconds(5))
-        try assert(stop.enabled, "A message that waits for its turn can be stopped.")
+        try waitForPrimaryAction("pause-response-button", timeout: .seconds(5))
         try attach("Codex waiting message: Stop is available while the earlier turn is still stopping")
-        try attach("Codex waiting message: the Stop button", elementID: "pause-response-button")
-        try click(stop)
-        _ = try waitFor("continue-response-button", timeout: .seconds(2))
-        try waitForAbsence("pause-response-button", timeout: .seconds(2))
-        try assert(!launchMarkerExists(executable, "interrupt-release"), "Codex still holds the first Stop.")
+        try click(firstStop)
+        try waitForPrimaryAction("continue-response-button", timeout: .seconds(2))
+        try waitUntil(timeout: .seconds(5), "The second Stop should answer while Codex still holds the first.") {
+            try self.diagnosticEvents().filter {
+                $0["event"] as? String == "bridge.request.succeeded" && $0["command"] as? String == "conversation.stop"
+                    && ($0["argument.taskID"] as? String)?.lowercased() == taskID.lowercased()
+            }.count == 1
+        }
         try attach("Codex waiting message: stopped at once")
-        try attach("Codex waiting message: the Continue button", elementID: "continue-response-button")
         try writeLaunchMarker(executable, "interrupt-release")
         try waitUntil(timeout: .seconds(15), "The stopped turn should settle.") { self.activeThreadIDs() == [] }
+        try assert(!launchMarkerExists(executable, "interrupt-release"), "The first interrupt settled through the fixture's acknowledgement.")
+        try waitUntil(timeout: .seconds(5), "The waiting Continue should end with turn_stopped.") {
+            try self.diagnosticEvents().contains {
+                $0["event"] as? String == "bridge.request.failed" && $0["command"] as? String == "conversation.send"
+                    && $0["errorCode"] as? String == "turn_stopped"
+                    && ($0["argument.taskID"] as? String)?.lowercased() == taskID.lowercased()
+            }
+        }
+        try assert(try diagnosticEvents().filter {
+            $0["event"] as? String == "codex.rpc.request.started" && $0["method"] as? String == "turn/interrupt"
+        }.count == 1, "Codex should receive only the first Stop's interrupt.")
         try waitUntil(timeout: .seconds(10), "The stopped Continue's message should leave the transcript.") { try self.transcriptMessage(continueText) == nil }
         _ = try waitFor("continue-response-button", timeout: .seconds(5))
         try waitUntil(timeout: .seconds(5), "Continue stays available for the turn that was stopped first.") { try self.query("continue-response-button")?.enabled == true }
         try assert(try query("pause-response-button") == nil, "No Stop.")
+        try attach("Codex waiting message: the Continue button", elementID: "continue-response-button")
         try assert(try query("codex-chat-error") == nil, "A user's stop is not an error.")
         try assert(composerText().isEmpty, "A stopped Continue is not a draft: \(composerText())")
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "The task waits.")

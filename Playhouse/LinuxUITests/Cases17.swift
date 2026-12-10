@@ -618,7 +618,8 @@ extension LinuxUIFixture {
         try openTask(named: "Tool activity")
         try sendTranscriptPrompt("Show tool activity.")
 
-        let latestActiveID = "codex-activity-row-item_fixture_active_long_command"
+        let commandID = "item_fixture_active_long_command"
+        let latestActiveID = "codex-activity-row-\(commandID)"
         // Its text holds live durations that change on every read, so it is waited for by presence
         // rather than by `waitFor`, which waits for two identical reads.
         let details = "codex-activity-details"
@@ -637,10 +638,17 @@ extension LinuxUIFixture {
         try assert(try revealInConversation(groupID), "The tool group should be visible inside the open disclosure.")
         try attach("working-for-open-with-tool-calls-collapsed")
         try toggleDisclosure(groupID, to: "expanded")
-        try Data("release\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-release"))
+        try Data("release\n".utf8).write(to: URL(fileURLWithPath: commandStart + "-release"), options: .atomic)
         try waitUntil(timeout: .seconds(20), "The fixture should pause after the tool start notifications.") { fileExists(toolReady.path) }
         let grownGroup = try waitFor(groupID, timeout: .seconds(30)) { $0.label == "5 tool calls" }
         try assert(grownGroup.value == "expanded", "An incoming call should leave the group expanded.")
+        // After the delay for a standalone process, the command still belongs to the group.
+        let standaloneRowDeadline = Date().addingTimeInterval(1.2)
+        try waitUntil(timeout: .seconds(10), "The active command should stay in Working for after the standalone delay.") {
+            guard Date() >= standaloneRowDeadline else { return false }
+            return try listed(commandID) != nil
+        }
+        try assert(try queryAll(latestActiveID).count == 1, "A grouped command must not also get a compact live row.")
         try assert(try query("current-activity-indicator") == nil, "The conversation header should not show a live activity line while responding.")
         // The open Working for list can outgrow the viewport, and then the transcript follows
         // the live activity. Either way the viewport must show the turn, never blank space.
@@ -780,6 +788,8 @@ extension LinuxUIFixture {
                 && (query("codex-activity-row-item_fixture_dynamic_call")?.height ?? 100) < 45
         }
         func assertCompletedRows(_ context: String) throws {
+            try assert(try listed(commandID)?.label.contains("Completed") == true,
+                       "\(context): the completed command should stay inside the disclosure.")
             let mcp = try waitFor("codex-activity-row-item_fixture_mcp_call", timeout: .seconds(20))
             let dynamic = try waitFor("codex-activity-row-item_fixture_dynamic_call", timeout: .seconds(10))
             let legacy = try waitFor("codex-activity-row-item_fixture_dynamic_legacy", timeout: .seconds(10))

@@ -1,5 +1,5 @@
 import Foundation
-#if os(Linux)
+#if canImport(PlayhouseCore)
 import PlayhouseCore
 #endif
 

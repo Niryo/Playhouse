@@ -533,7 +533,7 @@ class BridgeTestCases28:
                          "Turning optimized context off in one task turns it off in every task.")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id, extra_environment=private)[0])["conversationContextMode"], "full")
 
-    # case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it.
+    # case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
     def test_conversation_open_reads_reconciled_history_and_shows_loading(self):
         env = self.install_codex_fixture("codex-fixture-open-history-success")
         task_id = self.create_task(title="Opened history", roots=[self.primary])["id"]
@@ -575,6 +575,13 @@ class BridgeTestCases28:
         self.assertTrue(recovered["hasUnsentDraft"])
         self.assertEqual(self.assert_success(self.call_cli("task", "get", never_started)[0])["status"], "Waiting Response",
                          "The read saved the status it reconciled.")
+        recovery = [event for event in self.diagnostic_events()
+                    if event.get("taskID") == never_started and event.get("event", "").startswith("task.lifecycle_reconcile.")]
+        self.assertEqual([event["event"] for event in recovery],
+                         ["task.lifecycle_reconcile.started", "task.lifecycle_reconcile.succeeded"])
+        self.assertTrue(all(event["reason"] == "restore_submitted_draft"
+                            and event["previousStatus"] == "In Progress" and event["status"] == "Waiting Response"
+                            for event in recovery))
         # Opening a task that doesn't exist fails without a task record.
         missing, _ = self.call_cli("conversation", "history", "A8AC713C-BDD7-4B54-9B4A-6D6CCD7F957C", "--include-task", expected_status=3)
         self.assert_failure(missing, "not_found")

@@ -264,7 +264,11 @@ extension SwiftCrossUI.Text {
 #endif
 
 #if os(Linux)
-public typealias PHButton = SwiftCrossUI.Button
+@MainActor
+package func phInputSource() -> String { "gtk_activation" }
+
+@MainActor
+package func phDiagnosticWindow() -> String? { nil }
 public typealias PHTextAlignment = SwiftCrossUI.HorizontalAlignment
 
 /// SwiftUI's `Image` for a Playhouse icon: the freedesktop icon a GTK image draws.
@@ -349,8 +353,12 @@ extension SwiftCrossUI.View {
     public func hoverRevealScrollers() -> some SwiftCrossUI.View {
         inspectedNode(self) { widget in playhouse_gtk_hover_reveal_scrollers(widget.widgetPointer) }
     }
-    public func scrollIndicators(_ visibility: PHScrollIndicatorVisibility) -> some SwiftCrossUI.View { self }
-    public func defaultScrollAnchor(_ anchor: PHUnitPoint?) -> some SwiftCrossUI.View { self }
+    public func scrollIndicators(_ visibility: PHScrollIndicatorVisibility) -> some SwiftCrossUI.View {
+        environment(\.phGtkScrollIndicators, visibility)
+    }
+    public func defaultScrollAnchor(_ anchor: PHUnitPoint?) -> some SwiftCrossUI.View {
+        environment(\.phGtkInitialScrollAnchor, anchor.map { Double($0.y) })
+    }
 }
 #endif
 

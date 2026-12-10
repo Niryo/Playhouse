@@ -1045,28 +1045,44 @@ extension LinuxUIFixture {
             let view = try scrollView()
             return chatPageSeparators(title).first.map { $0.top - view.top }
         }
+        func labelAndColumn(_ title: String) throws -> (label: AccessibleElement?, column: AccessibleElement?) {
+            let id = "chat-page-anchor-\(pageIDs[title] ?? "missing")"
+            let elements = try queryEach([id, "chat-page-anchors"])
+            return (elements[id], elements["chat-page-anchors"])
+        }
         func labelIsReady(_ title: String) throws -> Bool {
-            guard let target = try label(title), let column = try anchors() else { return false }
+            let (target, column) = try labelAndColumn(title)
+            guard let target, let column else { return false }
             return target.top >= column.top && target.bottom <= column.bottom
         }
-        /// Scrolls the labels until `title`'s label can be clicked.
-        func revealLabel(_ title: String) throws -> Bool {
-            for direction in [3, -3] {
-                for _ in 0..<40 {
-                    if try labelIsReady(title) { return true }
-                    try scrollLabels(up: direction)
-                    _ = try? waitUntil(timeout: .seconds(0.4)) { try labelIsReady(title) }
+        /// Uses the label's position from the same accessibility snapshot as the viewport.
+        /// A label with no row loaded yet is reached by paging toward the start.
+        func revealLabel(_ title: String) throws -> AccessibleElement? {
+            for fallback in [-3, 3] {
+                for _ in 0..<24 {
+                    let (target, column) = try labelAndColumn(title)
+                    guard let column else { return nil }
+                    if let target {
+                        if target.top >= column.top && target.bottom <= column.bottom { return target }
+                        let direction = target.midY < column.midY ? -1 : 1
+                        let distance = abs(target.midY - column.midY)
+                        try scroll(over: column, clicks: direction * min(8, max(1, distance / 100)))
+                    } else {
+                        try scroll(over: column, clicks: fallback)
+                    }
                 }
             }
-            return try labelIsReady(title)
+            return nil
         }
         func jump(to title: String) throws {
-            try assert(try revealLabel(title), "The label for \(title) should be reachable by scrolling the labels.")
-            try click(unwrap(try label(title), "the label"))
+            let target = try unwrap(try revealLabel(title), "The label for \(title) should be reachable by scrolling the labels.")
+            try click(target)
             try waitUntil(timeout: .seconds(15), "Clicking \(title)'s label should show that page from its first message; transcript=\(try transcriptValue()), separator=\(String(describing: try separatorTop(title))), current=\(String(describing: try currentLabelTitle())).") {
-                let top = try separatorTop(title) ?? 1_000
-                let current = try currentLabelTitle()
-                return top < 80 && current == title
+                let view = try scrollView()
+                let separatorIsAtTop = chatPageSeparators(title).contains {
+                    $0.bottom > view.top && $0.top < view.top + 80
+                }
+                return try separatorIsAtTop && currentLabelTitle() == title
             }
         }
         func wideReply() throws -> AccessibleElement? { try queryAll("assistant-message-*", containing: "Harbor reply 19.").first { $0.label.hasPrefix("Harbor reply 19.") } }
@@ -1169,11 +1185,18 @@ extension LinuxUIFixture {
         try assert(openAnchors.top + 12 < openHandle.top, "The labels reach above the handle.")
         _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(openHandle.midX), String(openAnchors.top + 12)])
         var foldStates: [String] = []
-        let foldStart = Date()
-        while Date().timeIntervalSince(foldStart) < 3 {
-            let value = (try handleValue()) ?? "?"
+        func sampleFoldState() throws -> String {
+            let value = try handleValue() ?? "?"
             if foldStates.last != value { foldStates.append(value) }
+            return value
         }
+        // A full AT-SPI read can take longer than the fold animation on a busy Docker host.
+        // Allow that first observation before checking that the fold stays put.
+        try waitUntil(timeout: .seconds(8), "Moving beside the labels folds them.") {
+            try sampleFoldState() == "folded"
+        }
+        let foldStart = Date()
+        while Date().timeIntervalSince(foldStart) < 3 { _ = try sampleFoldState() }
         try assert(Array(foldStates.drop(while: { $0 == "open" })) == ["folded"],
                    "Labels left with the pointer beside them fold once and stay folded; states \(foldStates).")
         try assert(try anchors() == nil, "The folded labels stay folded.")
@@ -1377,7 +1400,8 @@ extension LinuxUIFixture {
         try assert(try transcriptValue().hasPrefix("Showing earlier "), try transcriptValue())
         let recallGlaciers = try waitFor("chat-page-recall-\(glaciersID)", timeout: .seconds(5))
         try assert(recallGlaciers.label == "Recall this conversation", "An earlier page's title carries a Recall button: \(recallGlaciers.label)")
-        // The hint is a native tooltip, which the accessibility tree does not list; the screenshot shows it.
+        let recallHint = recallGlaciers.help ?? recallGlaciers.value ?? ""
+        try assert(recallHint.contains("Reference this conversation"), "Recall explains what the next message includes: \(recallHint)")
         try hover(recallGlaciers)
         Thread.sleep(forTimeInterval: 2)
         try attach("chat-page-recall-button-hint")

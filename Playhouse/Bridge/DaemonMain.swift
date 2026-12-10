@@ -464,9 +464,11 @@ enum PlayhouseBridgeDaemonMain {
             return
         }
 
+        let admittedAt = DispatchTime.now().uptimeNanoseconds
         if lifecycle.isStopping {
             daemonLog("refused \(request.command): exiting")
             let response = BridgeResponse.failure(request, code: BridgeContract.daemonExitingCode, message: "The Playhouse bridge daemon is exiting.")
+            recordAdmission(request, response: response, started: admittedAt)
             if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(response)) { try? connection.write(framed) }
             return
         }
@@ -476,12 +478,13 @@ enum PlayhouseBridgeDaemonMain {
         if !allowsRestrictedCaller(request),
            callerIsReadOnlySandboxed(connection.peerProcessID) {
             let denied = BridgeResponse.failure(request, code: "forbidden", message: SideChatReadOnlyPolicy.sandboxedCallerMessage)
+            recordAdmission(request, response: denied, started: admittedAt)
             if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(denied)) { try? connection.write(framed) }
             return
         }
 
         if request.command.hasPrefix("daemon.") {
-            handleDaemonCommand(request, over: connection, lifecycle: lifecycle)
+            handleDaemonCommand(request, over: connection, lifecycle: lifecycle, started: admittedAt)
             return
         }
 
@@ -489,6 +492,7 @@ enum PlayhouseBridgeDaemonMain {
         let tracksWork = !request.command.hasPrefix("update.") && !request.command.hasSuffix(".subscribe")
         guard !tracksWork || lifecycle.beginWork() else {
             let response = BridgeResponse.failure(request, code: "update_busy", message: "Playhouse is preparing to restart into an update.")
+            recordAdmission(request, response: response, started: admittedAt)
             if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(response)) { try? connection.write(framed) }
             return
         }
@@ -565,10 +569,30 @@ enum PlayhouseBridgeDaemonMain {
         #endif
     }()
 
+    /// Requests handled before runtime dispatch have no model container to route their logs.
+    /// Flush on the connection thread so daemon.shutdown preserves the lifecycle outcome.
+    private static func recordAdmission(_ request: BridgeRequest, response: BridgeResponse, started: UInt64) {
+        let done = DispatchSemaphore(value: 0)
+        Task { @MainActor in
+            defer { done.signal() }
+            let context = PlayhouseRequestContext(environment: environment(for: request), scope: PlayhouseDiagnosticsScope())
+            await context.run {
+                var fields = PlayhouseBridgeRuntime.diagnosticRequestFields(request)
+                fields["actionID"] = request.actionID?.uuidString
+                PlayhouseDiagnostics.record("bridge.admission.started", fields: fields)
+                fields["durationMilliseconds"] = PlayhouseDiagnostics.elapsedMilliseconds(since: started)
+                fields["errorCode"] = response.error?.code
+                PlayhouseDiagnostics.record(response.ok ? "bridge.admission.succeeded" : "bridge.admission.failed", fields: fields)
+                await PlayhouseDiagnostics.endBatch()
+            }
+        }
+        done.wait()
+    }
+
     /// The daemon's own lifecycle commands, answered without opening any store.
     /// `daemon.hello` comes from a caller's launcher (see `BridgeDaemonLauncher`);
     /// `daemon.shutdown` from the updater before it replaces the bundle.
-    private static func handleDaemonCommand(_ request: BridgeRequest, over connection: BridgeSocketConnection, lifecycle: DaemonLifecycle) {
+    private static func handleDaemonCommand(_ request: BridgeRequest, over connection: BridgeSocketConnection, lifecycle: DaemonLifecycle, started: UInt64) {
         let processID = BridgeValue.integer(Int(ProcessInfo.processInfo.processIdentifier))
         var leaving = false
         let response: BridgeResponse
@@ -610,6 +634,7 @@ enum PlayhouseBridgeDaemonMain {
             guard lifecycle.mayShutDown(for: connection.peerProcessID,
                                         requiresReservation: request.arguments["__requiresIdleInstallReservation"]?.bool == true) else {
                 let denied = BridgeResponse.failure(request, code: "update_busy", message: "Playhouse is preparing to restart into an update.")
+                recordAdmission(request, response: denied, started: started)
                 if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(denied)) { try? connection.write(framed) }
                 return
             }
@@ -620,6 +645,7 @@ enum PlayhouseBridgeDaemonMain {
         default:
             response = .failure(request, code: "invalid_command", message: "Unknown daemon command \(request.command).")
         }
+        recordAdmission(request, response: response, started: started)
         if let framed = try? BridgeFraming.frame(BridgeWireMessage.response(response)) {
             try? connection.write(framed)
         }

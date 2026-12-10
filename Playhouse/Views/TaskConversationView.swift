@@ -104,6 +104,7 @@ package struct TaskConversationView: PHView {
     @PHState package var isFollowingHistory = false
     @PHState package var isWatchingRunningTurn = false
     @PHState package var followedHistoryIsStale = false
+    @PHState package var unstreamedHistoryIsStale = false
     @PHState package var composerHeight: CGFloat = 28
     package var draftAutosaveTask: Task<Void, Never>? {
         get { composerDraft.autosaveTask }
@@ -749,10 +750,10 @@ package struct TaskConversationView: PHView {
         }
         .alert("Stop background work?", isPresented: $confirmsStoppingBackgroundWork, presenting: backgroundStopConfirmationID) { confirmationID in
             // ATOM-GAP: an alert's actions must be plain Buttons with roles (Cancel has no atom role).
-            PHButton("Keep Running", role: .cancel) {}
+            PHButton("Keep Running", role: .cancel, diagnostic: .init(control: "keep-background-work", taskID: task.id, state: ["kind": "stop_confirmation", "confirmed": "false"])) {}
                 .buttonHoverPointer() // ATOM-GAP: alert action, see above.
                 .nativeHelp("Leave the turn and its background work running") // ATOM-GAP: alert action, see above.
-            PHButton("Stop All", role: .destructive) { pauseResponse(confirmationID: confirmationID) } // ATOM-GAP: alert action, see above.
+            PHButton("Stop All", role: .destructive, diagnostic: .init(control: "stop-all-background-work", taskID: task.id, state: ["kind": "stop_confirmation", "confirmed": "true"])) { pauseResponse(confirmationID: confirmationID) } // ATOM-GAP: alert action, see above.
                 .buttonHoverPointer() // ATOM-GAP: alert action, see above.
                 .nativeHelp("Stop the turn and end its background work") // ATOM-GAP: alert action, see above.
         } message: { _ in
@@ -882,18 +883,14 @@ package struct TaskConversationView: PHView {
         }
     }
 
-    package var body: some PHView {
-        // Transcript rows read the side chats inside row and layout closures; reading them here
-        // too re-renders the rows' purple highlights whenever one is saved or starts answering,
-        // however those closures are tracked. Streaming deltas are not read, so they don't.
-        let _ = sideChats
-        // This task's slice of the runtime snapshot; the model itself is read untracked.
-        let _ = runtimeSlice.changeCount
+    private var conversationWithTurnObservation: some PHView {
         AtomOverlay(props: OverlayProps(align: "topLeading", group: false)) {
             conversationBase
         } overlay: {
             skillsPage
         }
+        .environment(\.diagnosticTaskID, task.id)
+        .environment(\.diagnosticChatPageID, activeChatPageID)
         .onChange(of: task.conversationProvider) { _, saved in
             // The saved switch reached this window's task, or another client switched it since.
             if !isSwitchingProvider || saved == switchedProvider { switchedProvider = nil }
@@ -988,6 +985,16 @@ package struct TaskConversationView: PHView {
             // The daemon can report the stop after this window loaded the settled turn.
             if interrupted, !isResponding, !providerTurnIsActive { hasPausedResponse = true }
         }
+    }
+
+    package var body: some PHView {
+        // Transcript rows read the side chats inside row and layout closures; reading them here
+        // too re-renders the rows' purple highlights whenever one is saved or starts answering,
+        // however those closures are tracked. Streaming deltas are not read, so they don't.
+        let _ = sideChats
+        // This task's slice of the runtime snapshot; the model itself is read untracked.
+        let _ = runtimeSlice.changeCount
+        conversationWithTurnObservation
         .onChange(of: conversationRuntime.snapshot.conversationRevisions[task.id.uuidString]) { _, _ in
             // Another caller's turn (a queued follow-up, a CLI send or steer, or
             // a turn this window started before it was reopened) reaches this
@@ -1001,8 +1008,12 @@ package struct TaskConversationView: PHView {
             if task.isStandaloneChat, !providerTurnIsActive { refreshChatPageStatus() }
             // A bubble sent or closed while the chat answers moves its placeholder at once.
             if task.isStandaloneChat { refreshParallelChatPlaceholders() }
-            // History lags what this window's own stream has already shown.
-            guard followedTurnStreams == 0 else { return }
+            // Record the change even during a stream so the handoff can pick it up.
+            followHistory()
+        }
+        .onChange(of: conversationRuntime.snapshot.unstreamedHistoryRevisions?[task.id.uuidString]) { _, _ in
+            guard !isReadOnly else { return }
+            unstreamedHistoryIsStale = true
             followHistory()
         }
         .onChange(of: conversationRuntime.snapshot.goal.stateRevision) { _, _ in

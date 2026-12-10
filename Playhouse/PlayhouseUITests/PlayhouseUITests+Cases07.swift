@@ -125,7 +125,9 @@ extension PlayhouseUITests {
         try "Hold final turn completion for answer status verification.\n".write(to: outcomeHold, atomically: true, encoding: .utf8)
         element("submit-ai-answers-button").click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: outcomeActive.path) }, timeout: 10), "The fixture should acknowledge the answer and hold final completion.")
-        XCTAssertEqual(try taskRecord(id: questionTaskID)?["status"] as? String, "In Progress", "Answering should leave the active turn In Progress until it finishes.")
+        XCTAssertTrue(waitUntil({
+            (try? self.taskRecord(id: questionTaskID)?["status"] as? String) == "In Progress"
+        }, timeout: 10), "Answering should leave the active turn In Progress until it finishes.")
         element("back-to-board-button").click()
         XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
         assertTaskVisible("Progress question", inColumn: "In Progress")
@@ -326,6 +328,8 @@ extension PlayhouseUITests {
         let badge = element("conversation-repository-badge-primary")
         XCTAssertTrue(badge.waitToExist(timeout: 5), "The selected repository's chip should show while the conversation turn still holds its reservation.")
         attachScreenshot(named: "Repository chip shown while the turn reservation is held")
+        attachAppWindowScreenshot(named: "GitHub Add repository button in the task header")
+        attachElementScreenshot(element("add-conversation-repository-button"), named: "Task header GitHub button with plus badge")
         attachScreenshot(named: "Repository chip close-up while the turn reservation is held", around: [badge, element("task-view-title")])
         let attachedDuringTurn = try XCTUnwrap(try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])
         XCTAssertEqual(attachedDuringTurn.count, 1, "The selected repository should be attached without waiting for the turn.")

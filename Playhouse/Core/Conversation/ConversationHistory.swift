@@ -379,7 +379,10 @@ extension ConversationManager {
                 }
                 return transcript.turns[index] != original
             }
-            if changed { Self.bumpVisibleRevision(taskID) }
+            if changed {
+                Self.bumpVisibleRevision(taskID)
+                Self.unstreamedHistoryRevisions[taskID, default: 0] += 1
+            }
         } catch {
             var fields = PlayhouseDiagnostics.errorFields(error)
             fields["taskID"] = taskID.uuidString

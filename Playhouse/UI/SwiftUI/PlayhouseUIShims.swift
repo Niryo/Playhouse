@@ -1,4 +1,6 @@
 #if canImport(SwiftUI)
+import AppKit
+import PlayhouseCore
 import SwiftUI
 
 // The view features SwiftCrossUI lacks, each behind one PlayhouseUI modifier. On macOS they are
@@ -20,10 +22,110 @@ extension PHLabel where Title == PHText, Icon == PHImage {
     }
 }
 
-extension PHButton where Label == SwiftUI.Label<PHText, PHImage> {
-    /// A button labeled with a title and a Playhouse icon.
-    public init(_ title: some StringProtocol, icon: PHIcon, role: PHButtonRole? = nil, action: @escaping () -> Void) {
-        self.init(title, systemImage: icon.sfSymbolName, role: role, action: action)
+// Keep the native Button type for alerts, confirmation dialogs and command menus.
+@MainActor
+package func PHButton<Label: PHView>(
+    role: PHButtonRole? = nil,
+    diagnostic: PHControlDiagnostic = .init(),
+    file: StaticString = #fileID, line: UInt = #line,
+    action: @escaping () -> Void,
+    @PHViewBuilder label: () -> Label
+) -> SwiftUI.Button<Label> {
+    SwiftUI.Button(role: role, action: {
+        diagnostic.activate(file: file, line: line, perform: action)
+    }, label: label)
+}
+
+@MainActor
+package func PHButton(
+    _ title: String,
+    role: PHButtonRole? = nil,
+    diagnostic: PHControlDiagnostic = .init(),
+    file: StaticString = #fileID, line: UInt = #line,
+    action: @escaping () -> Void
+) -> SwiftUI.Button<PHText> {
+    SwiftUI.Button(title, role: role) {
+        var details = diagnostic
+        details.control = details.control ?? title
+        details.state["disabled"] = details.state["disabled"] ?? "false"
+        if let role { details.state["role"] = String(describing: role) }
+        details.activate(file: file, line: line, perform: action)
+    }
+}
+
+@MainActor
+package func PHButton(
+    _ title: String, icon: PHIcon,
+    role: PHButtonRole? = nil,
+    diagnostic: PHControlDiagnostic = .init(),
+    file: StaticString = #fileID, line: UInt = #line,
+    action: @escaping () -> Void
+) -> SwiftUI.Button<PHLabel<PHText, PHImage>> {
+    SwiftUI.Button(title, systemImage: icon.sfSymbolName, role: role) {
+        var details = diagnostic
+        details.control = details.control ?? title
+        details.state["disabled"] = details.state["disabled"] ?? "false"
+        if let role { details.state["role"] = String(describing: role) }
+        details.activate(file: file, line: line, perform: action)
+    }
+}
+
+@MainActor
+package func phDiagnosticWindow() -> String? {
+    (NSApp?.currentEvent?.window ?? NSApp?.keyWindow).map { String($0.windowNumber) }
+}
+
+/// AppKit keeps currentEvent after dispatch. Only consider an event observed in
+/// the current dispatch cycle, so a later programmatic activation cannot reuse it.
+@MainActor
+package enum PHInputOrigin {
+    private static var monitor: Any?
+    fileprivate static var event: NSEvent?
+
+    package static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [
+            .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+            .otherMouseDown, .otherMouseUp, .keyDown, .keyUp
+        ]) { current in
+            MainActor.assumeIsolated {
+                event = current
+                DispatchQueue.main.async {
+                    if event === current { event = nil }
+                }
+                return current
+            }
+        }
+    }
+}
+
+@MainActor
+package func phInputSource() -> String {
+    guard let event = PHInputOrigin.event, NSApp?.currentEvent === event else { return "accessibility_or_programmatic" }
+    switch event.type {
+    case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+        return "mouse"
+    case .keyDown, .keyUp:
+        if event.keyCode == 36 || event.keyCode == 76 { return "return" }
+        if event.keyCode == 53 { return "escape" }
+        return event.modifierFlags.contains(.command) ? "keyboard_shortcut" : "keyboard"
+    default: return "accessibility_or_programmatic"
+    }
+}
+
+extension PHView {
+    package func phLogLink(_ diagnostic: PHControlDiagnostic) -> some PHView {
+        environment(\.openURL, OpenURLAction { _ in
+            diagnostic.activate {}
+            return .systemAction
+        })
+    }
+
+    package func phLoggedTap(_ control: String, file: StaticString = #fileID, line: UInt = #line,
+                             perform: @escaping () -> Void) -> some PHView {
+        onTapGesture {
+            PHControlDiagnostic(control: control).activate(file: file, line: line, perform: perform)
+        }
     }
 }
 

@@ -3,6 +3,7 @@ import PlayhouseCore
 import PlayhouseUI
 
 package struct AtomCard<Content: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: CardProps
     package var common: AtomCommon
     package let onPress: () -> Void
@@ -50,7 +51,7 @@ package struct AtomCard<Content: PHView>: PHView {
                 content: content
             )
         }
-        .phGtkContextMenu(props.menu ?? [], onSelect: onMenu)
+        .phGtkContextMenu(props.menu ?? [], taskID: diagnosticTaskID, diagnosticID: common.diagnosticID, onSelect: onMenu)
         .overlay(alignment: .leading) {
             if let fraction = props.meter { meter(fraction) }
         }

@@ -4,15 +4,18 @@ import PlayhouseUI
 
 /// value, and the owner moves `selected`.
 package struct AtomChoiceBar: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: ChoiceBarProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
 
     package var body: some PHView {
         PHHStack(spacing: 2) {
-            PHForEach(props.options, id: \.value) { option in
+            PHForEach(Array(props.options.enumerated()), id: \.element.value) { index, option in
                 let isSelected = option.value == props.selected
-                PHButton {
+                let details = common.childControl(AtomCommon(testID: option.testID, label: option.label), index: index)
+                PHButton(diagnostic: .init(control: details.diagnosticControl, taskID: diagnosticTaskID,
+                                           state: ["kind": "choice", "selected": String(isSelected)])) {
                     if !isSelected { onChange(option.value) }
                 } label: {
                     PHText(verbatim: option.label)
@@ -44,13 +47,19 @@ package struct AtomChoiceBar: PHView {
 /// A switch with no visible label. A click asks the owner to flip `isOn`
 /// (`onToggle`); it shows whatever `isOn` it is given.
 package struct AtomToggle: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: ToggleProps
     package var common = AtomCommon()
     package let onToggle: () -> Void
 
     @PHViewBuilder
     package var body: some PHView {
-        let selection = PHBinding(get: { props.isOn }, set: { if $0 != props.isOn { onToggle() } })
+        let selection = PHBinding(get: { props.isOn }, set: { next in
+            guard next != props.isOn else { return }
+            PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID, state: [
+                "kind": "toggle", "isOn": String(props.isOn), "disabled": String(props.disabled == true)
+            ]).activate(perform: onToggle)
+        })
         let toggle = PHToggle(common.label ?? "", isOn: selection)
                          // no-pointer: styled adds window feedback and AppKit tracks menu toggles.
         if props.style == "menuItem" {
@@ -92,12 +101,20 @@ package struct AtomToggle: PHView {
 /// A segmented control showing `selected`; choosing a segment calls
 /// `onChange` with its value. Without a `width` it fits its segments.
 package struct AtomSegmented: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: SegmentedProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
 
     package var body: some PHView {
-        styled(PHPicker(common.label ?? "", selection: PHBinding(get: { props.selected }, set: { if $0 != props.selected { onChange($0) } })) {
+        styled(PHPicker(common.label ?? "", selection: PHBinding(get: { props.selected }, set: { next in
+            guard next != props.selected else { return }
+            PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID, state: [
+                "kind": "selection",
+                "previousOptionIndex": String(props.options.firstIndex { $0.value == props.selected } ?? -1),
+                "nextOptionIndex": String(props.options.firstIndex { $0.value == next } ?? -1)
+            ]).activate { onChange(next) }
+        })) {
             PHForEach(props.options, id: \.value) { option in
                 PHText(verbatim: option.label).tag(option.value)
             }
@@ -149,6 +166,7 @@ package struct AtomSegmented: PHView {
 /// common width and height frame the label, so they are the click target; a
 /// separator sits between the item groups, and a checked item is marked.
 package struct AtomMenu: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: MenuProps
     package var common = AtomCommon()
     package let onMenu: (String) -> Void
@@ -161,7 +179,10 @@ package struct AtomMenu: PHView {
                 if item.informational == true {
                     PHText(verbatim: item.title)
                 } else {
-                    PHButton(role: item.destructive == true ? .destructive : nil) { onMenu(item.id) } label: {
+                    PHButton(role: item.destructive == true ? .destructive : nil,
+                             diagnostic: .init(control: common.diagnosticID ?? item.testID ?? item.title, taskID: diagnosticTaskID,
+                                               state: ["kind": "menu_item", "checked": String(item.checked == true),
+                                                       "disabled": String(item.disabled == true)])) { onMenu(item.id) } label: {
                         if item.checked == true {
                             PHLabel(item.title, icon: .checkmark)
                         } else if let icon = item.icon {
@@ -256,6 +277,7 @@ package struct AtomMenu: PHView {
 /// reports its own changes through `onFocusChange`. An owner that doesn't
 /// track focus always sees its `text` applied, as the conversation's draft is.
 package struct AtomEditor: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: EditorProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
@@ -305,10 +327,10 @@ package struct AtomEditor: PHView {
             accessibilityHelp: common.hint ?? "",
             inputTestID: props.inputTestID,
             inputLabel: props.inputLabel,
-            onSubmit: onSubmit,
-            onSteerSubmit: onSteerSubmit,
+            onSubmit: { logEditorAction("submit", source: "return", onSubmit) },
+            onSteerSubmit: { logEditorAction("steer", source: "command_return", onSteerSubmit) },
             onPasteImage: onPasteImage,
-            onCancel: onCancel,
+            onCancel: onCancel.map { cancel in { logEditorAction("cancel", source: "escape", cancel) } },
             onSelectionChange: onSelectionChange,
             mentions: mentions
         )
@@ -330,6 +352,14 @@ package struct AtomEditor: PHView {
         .disabled(props.enabled == false)
         .atomCommon(common.withoutHint, atom: .editor)
     }
+
+    private func logEditorAction(_ kind: String, source: String, _ action: () -> Void) {
+        PHControlDiagnostic(control: common.diagnosticID ?? props.inputTestID ?? common.testID ?? props.inputLabel ?? "chat-editor",
+                            taskID: diagnosticTaskID, state: [
+                                "kind": kind, "disabled": String(props.enabled == false),
+                                "draftUTF8Bytes": String(text.utf8.count)
+                            ]).activate(source: source, perform: action)
+    }
 }
 
 extension AtomCommon {
@@ -345,6 +375,7 @@ extension AtomCommon {
 /// A popover over its anchor, open while `props.isPresented`. Native owners
 /// give any SwiftUI content; a plugin's is every child after the anchor.
 package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     @PHEnvironment(\.isEnabled) private var isEnabled
     @PHEnvironment(\.isKeptAliveHidden) private var isKeptAliveHidden
     package var props: PopoverProps
@@ -369,15 +400,15 @@ package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
                 .background {
                     if isPresentationVisible, isEnabled {
                         // A text-only popover can leave keyboard focus in the anchor's window.
-                        PHEscapeKeyMonitor(windowScoped: true, onEscape: onDismiss)
+                        PHEscapeKeyMonitor(windowScoped: true, onEscape: dismissWithDiagnostics)
                             .frame(width: 0, height: 0)
                             .accessibilityHidden(true)
                     }
                 }
-                .popover(isPresented: PHBinding(get: { isPresentationVisible }, set: { if !$0 && isPresentationVisible { onDismiss() } }), arrowEdge: edge) {
+                .popover(isPresented: PHBinding(get: { isPresentationVisible }, set: { if !$0 && isPresentationVisible { dismissWithDiagnostics() } }), arrowEdge: edge) {
                     paddedContent
                         .onExitCommand {
-                            if isEnabled { onDismiss() }
+                            if isEnabled { dismissWithDiagnostics() }
                         }
                 }
                 .atomCommon(layoutOnly, atom: .popover)
@@ -423,17 +454,30 @@ package struct AtomPopover<PHAnchor: PHView, Content: PHView>: PHView {
         self.anchor = anchor
         self.content = content
     }
+
+    private func dismissWithDiagnostics() {
+        PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID,
+                            state: ["kind": "popover_dismiss"]).activate(perform: onDismiss)
+    }
 }
 /// A discrete slider: an opaque-knob track drawn over an undrawn native slider
 /// that takes the pointer and keyboard; SwiftUI represents it to accessibility.
 package struct AtomStepSlider: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: StepSliderProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
 
     private var values: [String] { props.options.map(\.value) }
     private var selection: PHBinding<String> {
-        PHBinding(get: { props.selected }, set: { if $0 != props.selected { onChange($0) } })
+        PHBinding(get: { props.selected }, set: { next in
+            guard next != props.selected else { return }
+            PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID, state: [
+                "kind": "selection",
+                "previousOptionIndex": String(props.options.firstIndex { $0.value == props.selected } ?? -1),
+                "nextOptionIndex": String(props.options.firstIndex { $0.value == next } ?? -1)
+            ]).activate { onChange(next) }
+        })
     }
     private var selectedLabel: String { props.options.first { $0.value == props.selected }?.label ?? props.selected }
 
@@ -477,6 +521,7 @@ package struct AtomStepSlider: PHView {
 /// children, so it holds only the part of a row the press is for. It is one
 /// accessibility container, so its identifier never replaces theirs.
 package struct AtomPressArea<Content: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props = PressAreaProps()
     package var common = AtomCommon()
     package let onPress: () -> Void
@@ -486,7 +531,13 @@ package struct AtomPressArea<Content: PHView>: PHView {
     package var body: some PHView {
         PHVStack(alignment: .leading, spacing: props.spacing.map { CGFloat($0) }, content: content)
             .overlay {
-                PHPressArea(onClick: onPress, onLongPress: onLongPress)
+                PHPressArea(onClick: {
+                    PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID)
+                        .activate(source: "mouse", perform: onPress)
+                }, onLongPress: {
+                    PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID)
+                        .activate(source: "long_press", perform: onLongPress)
+                })
             }
             .hoverCursor(props.pointer == true ? .pointingHand : nil, overAppKitControl: true)
             .atomCommon(common, atom: .pressArea, group: true)
@@ -554,6 +605,7 @@ package struct AtomResizeHandle: PHView {
 /// A date or time field showing `date`; each edit calls `onChange` with the
 /// new date, in seconds since 1970.
 package struct AtomDatePicker: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: DatePickerProps
     package var common = AtomCommon()
     package let onChange: (Double) -> Void
@@ -569,7 +621,10 @@ package struct AtomDatePicker: PHView {
     private var selection: PHBinding<Date> {
         PHBinding(get: { Date(timeIntervalSince1970: props.date) }, set: { date in
             let seconds = date.timeIntervalSince1970
-            if seconds != props.date { onChange(seconds) }
+            if seconds != props.date {
+                PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID,
+                                    state: ["kind": "date_picker"]).activate { onChange(seconds) }
+            }
         })
     }
 

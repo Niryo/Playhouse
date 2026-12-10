@@ -21,7 +21,6 @@ public typealias PHAnyView = SwiftUI.AnyView
 public typealias PHEmptyView = SwiftUI.EmptyView
 public typealias PHText = SwiftUI.Text
 public typealias PHImage = SwiftUI.Image
-public typealias PHButton<Label: SwiftUI.View> = SwiftUI.Button<Label>
 public typealias PHVStack<Content: SwiftUI.View> = SwiftUI.VStack<Content>
 public typealias PHHStack<Content: SwiftUI.View> = SwiftUI.HStack<Content>
 public typealias PHZStack<Content: SwiftUI.View> = SwiftUI.ZStack<Content>

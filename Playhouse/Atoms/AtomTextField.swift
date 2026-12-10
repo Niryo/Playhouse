@@ -11,6 +11,7 @@ import PlayhouseUI
 /// Right too while `horizontalArrows` is on); otherwise the field handles
 /// those keys as usual.
 package struct AtomTextField: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: TextFieldProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
@@ -47,10 +48,14 @@ package struct AtomTextField: PHView {
         #if os(Linux)
         focusedField
             .onSubmit {
-                commitText?(text)
-                onSubmit?()
+                logKey("return") {
+                    commitText?(text)
+                    onSubmit?()
+                }
             }
-            .phTextFieldKeys(onArrow: onArrow, horizontalArrows: props.horizontalArrows == true, onEscape: onEscape)
+            .phTextFieldKeys(onArrow: onArrow.map { arrow in { direction in logKey("arrow") { arrow(direction) } } },
+                             horizontalArrows: props.horizontalArrows == true,
+                             onEscape: onEscape.map { escape in { logKey("escape", escape) } })
             .onChange(of: props.text) {
                 if props.text != text { text = props.text }
             }
@@ -70,20 +75,20 @@ package struct AtomTextField: PHView {
                 switch press.key {
                 case .downArrow, .upArrow:
                     guard let onArrow else { return .ignored }
-                    onArrow(press.key == .downArrow ? "down" : "up")
+                    logKey("arrow") { onArrow(press.key == .downArrow ? "down" : "up") }
                     return .handled
                 case .leftArrow, .rightArrow:
                     guard props.horizontalArrows == true, let onArrow else { return .ignored }
-                    onArrow(press.key == .rightArrow ? "right" : "left")
+                    logKey("arrow") { onArrow(press.key == .rightArrow ? "right" : "left") }
                     return .handled
                 case .return:
                     // A multiline field's Return without a handler adds a line.
                     guard let onSubmit else { return .ignored }
-                    onSubmit()
+                    logKey("return", onSubmit)
                     return .handled
                 case .escape:
                     guard let onEscape else { return .ignored }
-                    onEscape()
+                    logKey("escape", onEscape)
                     return .handled
                 default:
                     return .ignored
@@ -143,6 +148,12 @@ package struct AtomTextField: PHView {
                 .defaultFocus(externalFocus ?? $isFocused, props.autoFocus == true)
             #endif
         }
+    }
+
+    private func logKey(_ key: String, _ action: () -> Void) {
+        PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID,
+                            state: ["kind": "text_field", "textUTF8Bytes": String(text.utf8.count)])
+            .activate(source: key, perform: action)
     }
 
     private var binding: PHBinding<String> {

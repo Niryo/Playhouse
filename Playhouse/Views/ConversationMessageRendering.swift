@@ -46,7 +46,12 @@ extension TaskConversationView {
 
     @PHViewBuilder
     package func messageBubble(_ message: ConversationMessage) -> some PHView {
-        AtomStack(props: StackProps(axis: "h", spacing: 0, align: "top"), common: AtomCommon(fillWidth: true, frameAlign: "center")) {
+        #if os(Linux)
+        let frameAlign = task.isStandaloneChat && message.role == .assistant ? "leading" : "center"
+        #else
+        let frameAlign = "center"
+        #endif
+        AtomStack(props: StackProps(axis: "h", spacing: 0, align: "top"), common: AtomCommon(fillWidth: true, frameAlign: frameAlign)) {
             if message.role == .assistant {
                 if message.asyncQuestions == nil &&
                     Self.displayableAssistantText(message.text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && isResponding {
@@ -58,7 +63,12 @@ extension TaskConversationView {
                 }
                 // The standalone chat's replies run to the edge its questions end at; the
                 // room that leaves beside the transcript holds the chat's page labels.
+                #if os(Linux)
+                // GTK shares available width with a spacer even when its minimum is zero.
+                if !task.isStandaloneChat { AtomSpacer(props: SpacerProps(minLength: 70)) }
+                #else
                 AtomSpacer(props: SpacerProps(minLength: task.isStandaloneChat ? 0 : 70))
+                #endif
             } else {
                 AtomSpacer(props: SpacerProps(minLength: task.isStandaloneChat ? 40 : 70))
                 userBubble(message)

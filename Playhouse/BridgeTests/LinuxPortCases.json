@@ -274,6 +274,7 @@
     "test_task_delete_removes_task_and_later_lookup_is_not_found",
     "test_task_delete_reports_real_worktree_failure_and_allows_retry",
     "test_task_dependencies_reject_cycles_and_can_be_removed",
+    "test_task_dependencies_start_after_all_pull_requests_merge",
     "test_task_dependencies_start_the_task_once_all_are_done",
     "test_task_done_preserves_dirty_worktree",
     "test_task_done_removes_worktree_and_preserves_branch",
@@ -388,6 +389,7 @@
     "test_task_creation_serializes_repository_branch_reservations",
     "test_task_creation_supports_non_git_folder_only_context",
     "test_task_dependencies_reject_cycles_and_can_be_removed",
+    "test_task_dependencies_start_after_all_pull_requests_merge",
     "test_task_dependencies_start_the_task_once_all_are_done",
     "test_task_done_preserves_dirty_worktree",
     "test_task_done_removes_worktree_and_preserves_branch",
@@ -498,6 +500,8 @@
     "test_plugin_skills_page_renders_from_atoms_like_native",
     "test_codex_stop_during_turn_launch_stops_before_agent_starts",
     "test_claude_stop_during_turn_launch_interrupts_once_started",
+    "test_codex_steer_during_turn_launch_reaches_started_turn",
+    "test_codex_stop_reaches_message_waiting_behind_stopping_turn",
     "test_claude_steer_during_turn_launch_reaches_started_turn",
     "test_plugin_sidebar_bottom_sections_and_agents_context",
     "test_slash_commands_menu_lists_commands_and_items",
@@ -571,6 +575,7 @@
     "test_codex_standalone_chat_resume_recovers_page_history",
     "test_conversation_provider_switch_hands_pending_async_answer_to_new_provider",
     "test_side_chat_forks_codex_conversation_read_only",
+    "test_standalone_chat_page_anchors_jump_and_recall",
     "test_standalone_chat_page_labels_search",
     "test_standalone_chat_stays_loaded_behind_open_task",
     "test_side_chat_forks_claude_conversation_read_only",
@@ -589,6 +594,7 @@
     "test_claude_large_image_message_reaches_idle_agent",
     "test_codex_agent_image_published_during_active_turn",
     "test_conversation_rejects_invalid_image_attachments",
+    "test_conversation_shows_mcp_and_dynamic_tool_activity",
     "test_conversation_shows_context_compaction",
     "test_claude_turn_progress_reaches_other_windows_mid_turn",
     "test_codex_turn_progress_reaches_other_windows_mid_turn",
@@ -675,10 +681,5 @@
     "test_update_restart_now_keeps_claude_turn_running",
     "test_update_restart_now_keeps_codex_turn_running"
   ],
-  "pending": [
-    "test_codex_steer_during_turn_launch_reaches_started_turn",
-    "test_codex_stop_reaches_message_waiting_behind_stopping_turn",
-    "test_standalone_chat_page_anchors_jump_and_recall",
-    "test_conversation_shows_mcp_and_dynamic_tool_activity"
-  ]
+  "pending": []
 }

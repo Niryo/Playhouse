@@ -6,6 +6,11 @@ import PlayhouseCore
 import SwiftCrossUI
 
 package struct PHGtkButton<Label: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var taskID
+    private let diagnostic: PHControlDiagnostic?
+    private let sourceFile: StaticString
+    private let sourceLine: UInt
+    @PHState private var activator = GTKButtonActivator()
     private let props: ButtonProps
     private let common: AtomCommon
     private let action: () -> Void
@@ -13,8 +18,11 @@ package struct PHGtkButton<Label: PHView>: PHView {
     private let onLongPress: (() -> Void)?
     private let label: () -> Label
 
-    package init(props: ButtonProps, common: AtomCommon, action: @escaping () -> Void,
+    package init(props: ButtonProps, common: AtomCommon, diagnostic: PHControlDiagnostic? = nil, file: StaticString = #fileID, line: UInt = #line, action: @escaping () -> Void,
                  pointer: Bool = true, onLongPress: (() -> Void)? = nil, @PHViewBuilder label: @escaping () -> Label) {
+        self.diagnostic = diagnostic
+        self.sourceFile = file
+        self.sourceLine = line
         self.props = props
         self.common = common
         self.action = action
@@ -24,7 +32,13 @@ package struct PHGtkButton<Label: PHView>: PHView {
     }
 
     package var body: some PHView {
-        SwiftCrossUI.Button(action: { action() }) {
+        SwiftCrossUI.Button(action: {
+            var details = controlDiagnostic
+            if let widget = activator.widget {
+                details.state["window"] = gtk_widget_get_root(widget.widgetPointer).map { String(describing: $0) }
+            }
+            details.activate(source: activator.consumeSource(), file: sourceFile, line: sourceLine, perform: action)
+        }) {
             if props.style == "menuItem", let title = props.title {
                 SwiftCrossUI.Text(title)
             } else {
@@ -40,6 +54,8 @@ package struct PHGtkButton<Label: PHView>: PHView {
             }
         }
         .inspect(.afterUpdate) { button in
+            activator.widget = button
+            playhouse_track_button_origin(button.widgetPointer)
             preferInnerButtons(button.widgetPointer)
             // As on macOS, clicking a button leaves keyboard focus where it was (a text field
             // being edited keeps Escape and Return); Tab still reaches the button.
@@ -62,13 +78,18 @@ package struct PHGtkButton<Label: PHView>: PHView {
                 gtk_event_controller_set_propagation_phase(gesture.opaquePointer, GTK_PHASE_CAPTURE)
                 gesture.pressed = { source, _, _ in
                     gtk_gesture_set_state(source.opaquePointer, GTK_EVENT_SEQUENCE_CLAIMED)
-                    onLongPress()
+                    controlDiagnostic.activate(source: "long_press", file: sourceFile, line: sourceLine, perform: onLongPress)
                 }
                 if existing == nil { button.addEventController(gesture) }
             }
         }
         .buttonStyle(style)
         .disabled(props.disabled == true)
+    }
+
+    private var controlDiagnostic: PHControlDiagnostic {
+        diagnostic ?? PHControlDiagnostic(control: common.diagnosticControl, taskID: taskID,
+                                          state: ["disabled": String(props.disabled == true)])
     }
 
     private var useIdealLabelWidth: Bool {
@@ -129,6 +150,22 @@ package struct PHGtkButton<Label: PHView>: PHView {
     private func setGTKClass(_ name: String, on widget: Gtk.Widget, active: Bool) {
         if active { gtk_widget_add_css_class(widget.widgetPointer, name) }
         else { gtk_widget_remove_css_class(widget.widgetPointer, name) }
+    }
+}
+
+private final class GTKButtonActivator {
+    weak var widget: Gtk.Widget?
+
+    func consumeSource() -> String {
+        guard let widget else { return "accessibility_or_programmatic" }
+        switch playhouse_consume_button_origin(widget.widgetPointer) {
+        case 1: return "mouse_or_touch"
+        case 2: return "keyboard"
+        case 3: return "return"
+        case 4: return "keyboard_shortcut"
+        case 5: return "escape"
+        default: return "accessibility_or_programmatic"
+        }
     }
 }
 

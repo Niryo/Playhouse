@@ -104,7 +104,9 @@ package struct CommentPopover: PHView {
                     onChange: { text = $0 },
                     onSubmit: { submit(text) }
                 )
-                .onExitCommand(perform: dismiss)
+                .onExitCommand {
+                    PHControlDiagnostic(control: "comment-popover", state: ["kind": "dismiss"]).activate(source: "escape", perform: dismiss)
+                }
                 if isEditing {
                     AtomButton(
                         common: AtomCommon(testID: "discard-comment-button", label: "Discard comment", help: "Discard comment"),

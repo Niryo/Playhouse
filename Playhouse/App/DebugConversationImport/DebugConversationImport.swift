@@ -30,7 +30,7 @@ struct DebugConversationImportMenu: View {
     let modelContainer: PlayhouseModelContainer
 
     var body: some View {
-        Button("Import Conversation…") {
+        PHButton("Import Conversation…", diagnostic: .init(control: "debug-import-conversation")) {
             Task { @MainActor in await DebugConversationImporter.pickAndImport(container: modelContainer) }
         }
         .help("Import a Claude Code or Codex conversation into a new task")

@@ -80,6 +80,7 @@ package struct AtomImage: PHView {
 }
 
 package struct AtomLink<Content: PHView>: PHView {
+    @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: LinkProps
     package var common = AtomCommon()
     @PHViewBuilder package var content: () -> Content
@@ -87,6 +88,7 @@ package struct AtomLink<Content: PHView>: PHView {
     package var body: some PHView {
         if let url = URL(string: props.url) {
             PHLink(destination: url, label: content)
+                .phLogLink(.init(control: common.diagnosticControl, taskID: diagnosticTaskID, state: ["kind": "link"]))
                 .buttonStyle(.borderless)
                 .atomEmphasis(props.emphasis)
                 .buttonHoverPointer() // no-tooltip: the atom's help prop sets it, through atomCommon.

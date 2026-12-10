@@ -97,15 +97,9 @@ daemon_sources=(
   "${repository_root}/Playhouse/App/Platform/MacPlatformServices.swift"
 )
 
+# Reuse the compiled core for the CLI as well. Both tools must use the
+# same diagnostics writer and rotation lock as the app.
 cli_sources=(
-  "${repository_root}/Playhouse/Core/Bridge/BridgeContract.swift"
-  "${repository_root}/Playhouse/Core/Bridge/CLICommandCatalog.swift"
-  "${repository_root}/Playhouse/Core/Bridge/BridgeSocket.swift"
-  "${repository_root}/Playhouse/Core/Bridge/UpdateCore.swift"
-  "${repository_root}/Playhouse/Core/Bridge/ReleaseSigningKey.swift"
-  "${repository_root}/Playhouse/Core/Platform/Hashing.swift"
-  "${repository_root}/Playhouse/Core/Platform/ReleaseSignature.swift"
-  "${repository_root}/Playhouse/Core/Platform/POSIX.swift"
   "${repository_root}/Playhouse/CLI/BridgeClient.swift"
   "${repository_root}/Playhouse/CLI/PlayhouseCLI.swift"
   "${repository_root}/Playhouse/CLI/PlayhouseCLIParsing.swift"
@@ -212,6 +206,15 @@ xcrun --sdk macosx swiftc \
   -package-name playhouse \
   -framework Foundation \
   -framework Security \
+  -framework JavaScriptCore \
+  -I "${core_module}" \
+  -L "${core_module}" \
+  -lPlayhouseCore \
+  -I "${grdb_module}" \
+  -I "${repository_root}/Vendor/GRDB.swift/Sources/GRDBSQLite" \
+  -L "${grdb_module}" \
+  -lGRDB \
+  -Xlinker -dead_strip \
   "${cli_sources[@]}" \
   -o "${cli_executable}"
 
