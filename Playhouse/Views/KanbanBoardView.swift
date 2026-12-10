@@ -899,7 +899,8 @@ package struct KanbanBoardView: PHView {
                 // it replaces the conversation controls' own.
                 AtomOverlay(
                     props: OverlayProps(align: "trailing"),
-                    common: AtomCommon(testID: "chat-sidebar", opacity: selectedTask == nil ? 1 : 0)
+                    common: AtomCommon(testID: "chat-sidebar", opacity: selectedTask == nil ? 1 : 0,
+                                       passThrough: selectedTask != nil)
                 ) {
                     AtomStack(props: StackProps(align: "leading"), common: AtomCommon(fillHeight: true, frameAlign: "topLeading")) {
                         // While the edge moves, the chat keeps the width it was last laid out at, and the panel
@@ -925,7 +926,6 @@ package struct KanbanBoardView: PHView {
                 }
                 .transition(.move(edge: .leading).combined(with: .opacity))
                 .id(chatTask.id)
-                .allowsHitTesting(selectedTask == nil)
                 .accessibilityHidden(selectedTask != nil)
                 .disabled(selectedTask != nil)
                 .environment(\.isKeptAliveHidden, selectedTask != nil)

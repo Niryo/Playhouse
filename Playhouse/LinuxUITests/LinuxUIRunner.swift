@@ -496,9 +496,9 @@ final class LinuxUIFixture {
 
     func rightClick(_ element: AccessibleElement) throws { try click(element, button: 3) }
 
-    func doubleClick(_ element: AccessibleElement) throws {
+    func doubleClick(_ element: AccessibleElement, intervalMilliseconds: Int = 80) throws {
         _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(element.midX), String(element.midY),
-                                             "click", "--repeat", "2", "--delay", "80", "1"])
+                                             "click", "--repeat", "2", "--delay", String(intervalMilliseconds), "1"])
     }
 
     /// Moves the pointer over the element, as XCUITest's `hover()`.
