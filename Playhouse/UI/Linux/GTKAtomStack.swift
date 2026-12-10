@@ -90,30 +90,42 @@ extension PHAlignment {
 }
 
 extension PHView {
+    private func stackStrokeColor(_ name: String?) -> SwiftCrossUI.Color {
+        switch name {
+        case nil, "primary":
+            .adaptive(light: SwiftCrossUI.Color.black.opacity(216.0 / 255), dark: SwiftCrossUI.Color.white.opacity(216.0 / 255))
+        case "accent":
+            .adaptive(light: SwiftCrossUI.Color(red: 0, green: 136.0 / 255, blue: 1),
+                      dark: SwiftCrossUI.Color(red: 0, green: 145.0 / 255, blue: 1))
+        default:
+            GTKAtomAppearance.color(name)
+        }
+    }
+
     package func phStackAppearance(_ props: StackProps, onHover: ((Bool) -> Void)?) -> some PHView {
         var content = PHAnyView(self)
         // As macOS's `clipShape`: offset or positioned children (the Done drawer's resting tab)
         // don't draw outside a clipping stack.
         if props.clip == true { content = PHAnyView(content.inspect(.afterUpdate) { playhouse_mark_clips($0.widgetPointer) }) }
-        if props.hasFill || props.hasStroke {
-            let radius = props.capsule == true ? Double.greatestFiniteMagnitude : max(0, props.cornerRadius ?? 0)
-            let shape = RoundedRectangle(cornerRadius: radius)
+        let radius = props.capsule == true ? Double.greatestFiniteMagnitude : max(0, props.cornerRadius ?? 0)
+        if props.hasFill {
             let fill = GTKAtomAppearance.color(props.fill).opacity(props.fillOpacity ?? 1)
-            let stroke = GTKAtomAppearance.color(props.stroke).opacity(props.strokeOpacity ?? 1)
+            content = PHAnyView(content.background(RoundedRectangle(cornerRadius: radius).fill(fill)))
+        }
+        if props.material != nil || props.shadow != nil {
+            content = PHAnyView(content.background(GTKStackMaterial(props: props)))
+        }
+        if props.hasStroke {
             let width = max(0, props.strokeWidth ?? 1)
+            let stroke = stackStrokeColor(props.stroke).opacity(props.strokeOpacity ?? 1)
             let dash = (props.dash ?? []).filter { $0.isFinite && $0 > 0 }
-            if props.hasStroke && width > 0 && !dash.isEmpty {
-                content = PHAnyView(content.background(shape.fill(props.hasFill ? fill : .clear)).overlay {
-                    GTKDashedBorder(color: stroke, lineWidth: width, cornerRadius: radius, dash: dash)
+            if width > 0 {
+                content = PHAnyView(content.overlay {
+                    GTKStackBorder(color: stroke, lineWidth: width, cornerRadius: radius, dash: dash)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        // The full-size frame must pass pointer input through to the controls.
+                        // The frame is as transparent to input as the drawing area.
                         .inspect { gtk_widget_set_can_target($0.widgetPointer, 0) }
                 })
-            } else {
-                content = PHAnyView(content.background(
-                    shape.fill(props.hasFill ? fill : .clear)
-                        .stroke(props.hasStroke ? stroke : .clear, style: StrokeStyle(width: width))
-                ))
             }
         }
         if let textSize = props.textSize { content = PHAnyView(content.font(.system(size: textSize))) }

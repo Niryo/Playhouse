@@ -1121,6 +1121,26 @@ static inline void playhouse_mark_clips(GtkWidget *widget) {
     gtk_widget_set_overflow(widget, GTK_OVERFLOW_HIDDEN);
 }
 
+/// A Stack shadow can extend beyond its own bounds, up to the nearest clipping container.
+static void playhouse_gtk_allow_stack_shadow(GtkWidget *widget) {
+    for (GtkWidget *parent = gtk_widget_get_parent(widget);
+         parent && !GTK_IS_NATIVE(parent) && !GTK_IS_VIEWPORT(parent) && !GTK_IS_SCROLLED_WINDOW(parent)
+             && !g_object_get_data(G_OBJECT(parent), "playhouse-clips");
+         parent = gtk_widget_get_parent(parent)) {
+        if (gtk_widget_get_overflow(parent) != GTK_OVERFLOW_VISIBLE) {
+            gtk_widget_set_overflow(parent, GTK_OVERFLOW_VISIBLE);
+        }
+    }
+}
+
+static void playhouse_gtk_stack_shadow_mapped(GtkWidget *widget, gpointer data) {
+    playhouse_gtk_allow_stack_shadow(widget);
+}
+
+static inline gulong playhouse_gtk_track_stack_shadow(GtkWidget *widget) {
+    return g_signal_connect(widget, "map", G_CALLBACK(playhouse_gtk_stack_shadow_mapped), NULL);
+}
+
 /// Marks a container clipped by a `clipShape` shape (see `playhouse_mark_clips`), remembering that
 /// the shape set it, so `playhouse_unmark_shape_clips` lifts only a clip it set itself.
 static inline void playhouse_mark_shape_clips(GtkWidget *widget) {

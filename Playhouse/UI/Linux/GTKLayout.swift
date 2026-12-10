@@ -415,7 +415,11 @@ struct PHCollapseView<Content: View>: View {
         if let box = widget as? Gtk.Widget, let content = children.widgets(for: backend).first as? Gtk.Widget {
             playhouse_offset_box_set(box.widgetPointer, content.widgetPointer, 0, 0)
             // Collapsed, the content below the frame's top is cut off, as the frame's bounds end there.
-            gtk_widget_set_overflow(box.widgetPointer, collapsed ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE)
+            if collapsed {
+                playhouse_mark_shape_clips(box.widgetPointer)
+            } else {
+                playhouse_unmark_shape_clips(box.widgetPointer)
+            }
         }
     }
 }
