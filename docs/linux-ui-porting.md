@@ -5,15 +5,15 @@ The Linux app runs the shared atoms and composites on PlayhouseUI's SwiftCrossUI
 ## Where things are
 
 - Port `Playhouse/PlayhouseUITests/PlayhouseUITests+CasesNN.swift` into `Playhouse/LinuxUITests/CasesNN.swift` (same NN). Some cases were ported earlier into `CasesCatalog`, `CasesNewTask`, `CasesSchedules`, `CasesStatusSounds`, `CasesTaskTitle`, `CasesTranscript` and `CasesWatchedTurn`. Before porting a case, search `Playhouse/LinuxUITests` for its ID.
-- `Playhouse/BridgeTests/LinuxPortCases.json` registers the Linux cases. `ui` lists the GTK cases that pass. CI does not run them; you run the relevant ones locally (see "Which cases to run"). `pending` lists cases that are written but don't pass yet; the GTK runner skips them. `cli` lists the CLI cases that run in Docker, and `installed` lists the installed-package cases.
-- `scripts/check-test-parity.py` fails when a Linux case is in neither `ui` nor `pending`, or when its contract line differs from the macOS one. `--require-linux` is the final gate: it fails while any case is pending or any contract lacks a Linux case.
+- `Playhouse/BridgeTests/LinuxPortCases.json` registers the Linux cases. The `cli` and `ui` groups contain the bridge and GTK cases. The `installed` group covers both surfaces through the installed package.
+- `scripts/check-test-parity.py` requires every shared contract on macOS and Linux, with matching case IDs and expectations. CI runs all Linux bridge and installed-package cases. The standalone GTK runner is local.
 
 ## Finishing a case
 
 1. Copy the macOS `// case-contract: <id> | <expectation>` line verbatim directly above `func <id>() throws {`. Then add `"<id>": { try $0.<id>() },` to the file's `static let casesNN` table.
 2. Translate the APIs and keep the intent. The case has to do the same user actions and assert the same IDs, text, values, persisted state and order as macOS. Don't weaken a case. Only the existing provider fixtures (`scripts/fixtures/*`) may simulate anything, and you may extend them.
-3. Typecheck, run the case in Docker, fix it and repeat until it passes. Then move its ID from `pending` to `ui` in `LinuxPortCases.json` and check that `python3 scripts/check-test-parity.py` passes.
-4. A macOS-only step (Dock, menu bar, NSWindow tabbing, app bundles) asserts its Linux counterpart where one exists, such as the window title, the `.desktop` icon asset or the GTK window. If there is none, leave the case unported and record the reason in your task.
+3. Register the case on both Linux surfaces, run it in Docker with `--case <id>`, and run `python3 scripts/check-test-parity.py`. Review the actual GTK actions and assertions alongside the macOS test.
+4. A macOS-only step (Dock, menu bar, NSWindow tabbing, app bundles) asserts its Linux counterpart where one exists, such as the window title, the `.desktop` icon asset, or the GTK window. Where the platforms expose different controls, preserve the shared observable outcome and document the platform-specific action.
 
 ## The Linux test API
 
@@ -42,7 +42,7 @@ Each worktree gets its own Docker container (`playhouse-linux-dev-<key>`) and bu
 
 ## Which cases to run
 
-The GTK UI suite runs locally only; the `Linux core` CI workflow does not run it. As with the macOS UI suite, a task runs only the Linux UI cases relevant to its change, each named with `--case` (or listed to `run-cases.sh`): (1) the cases the task added, edited or moved into `ui`, (2) the cases whose macOS twin or paired CLI case the task edited, and (3) the registered cases that exercise the Linux code, views, shims or helpers the task touched (search `Playhouse/LinuxUITests` for the identifiers, labels, commands and fixtures the change affects). Never run `scripts/test-linux-core.sh --ui <dir>` without `--case` as part of a task; run the whole suite only when the user asks for it. State in the final response which Linux UI cases ran and why each is relevant.
+Run the affected Linux CLI and GTK cases locally in Docker after static review. Include cases added or edited, cases whose macOS counterpart changed, and cases that exercise the relevant code, views, shims, or helpers. Pass each ID with `--case` to `scripts/test-linux-core.sh --bridge`, `scripts/test-linux-core.sh --ui <dir>`, or `scripts/test-linux-installed.sh <dir>` for an installed-package case. The standalone GTK suite only runs in full on explicit request. Report the IDs you ran and why they apply.
 
 ## The SwiftCrossUI fork
 

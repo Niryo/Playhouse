@@ -4,7 +4,6 @@ import argparse
 import ast
 import json
 import re
-import subprocess
 from pathlib import Path
 
 
@@ -127,11 +126,9 @@ def composer_coverage_problems(source: str) -> list[str]:
 def port_registrations(source: str) -> dict[str, set[str]]:
     record = json.loads(source)
     result = {}
-    if not isinstance(record, dict) or record.keys() - {"cli", "ui", "installed", "pending"}:
+    if not isinstance(record, dict) or record.keys() - {"cli", "ui", "installed"}:
         raise SystemExit("Unknown Linux port registration group.")
-    # "pending" lists Linux UI cases that are written but do not pass yet; the GTK runner
-    # skips them, and the full port gate (--require-linux) refuses any that remain.
-    for kind in ("cli", "ui", "installed", "pending"):
+    for kind in ("cli", "ui", "installed"):
         cases = record.get(kind, [])
         if not isinstance(cases, list) or any(not isinstance(case, str) for case in cases):
             raise SystemExit(f"Linux {kind.upper()} registration must be a list of shared case IDs.")
@@ -141,19 +138,10 @@ def port_registrations(source: str) -> dict[str, set[str]]:
     return result
 
 
-def show_at_revision(revision: str, path: Path, required: bool = True) -> str:
-    result = subprocess.run(
-        ["git", "show", f"{revision}:{path.relative_to(REPOSITORY_ROOT)}"],
-        cwd=REPOSITORY_ROOT, check=required, capture_output=True, text=True,
-    )
-    return result.stdout if result.returncode == 0 else "{}"
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate Playhouse CLI and UI case contracts.")
-    parser.add_argument("--require-linux", action="store_true", help="Require every contract on both Linux suites.")
-    parser.add_argument("--linux-base", help="Require new or changed contracts on Linux compared with this Git revision.")
-    parser.add_argument("--list-linux-cli", action="store_true", help="Print Linux CLI case IDs for the incremental port job.")
+    parser.add_argument("--require-linux", action="store_true", help="Retained for compatibility; Linux parity is always required.")
+    parser.add_argument("--list-linux-cli", action="store_true", help="Print Linux CLI case IDs for the Docker bridge suite.")
     parser.add_argument("--list-linux-ui", action="store_true", help="Print registered Linux UI case IDs.")
     parser.add_argument("--list-linux-installed", action="store_true", help="Print Linux cases that exercise an installed package.")
     args = parser.parse_args()
@@ -173,36 +161,14 @@ def main() -> None:
     ui_names, ui_contracts = swift_cases(UI_TEST_PATHS)
     registrations = port_registrations(LINUX_PORT_PATH.read_text(encoding="utf-8"))
     linux_cli_names = registrations["cli"]
-    written_linux_ui, written_linux_ui_contracts = swift_cases(LINUX_UI_TEST_PATHS)
-    pending_ui = registrations["pending"]
-    linux_ui_names = written_linux_ui - pending_ui
-    linux_ui_contracts = {case: text for case, text in written_linux_ui_contracts.items() if case not in pending_ui}
+    linux_ui_names, linux_ui_contracts = swift_cases(LINUX_UI_TEST_PATHS)
     package_contracts = installed_cases(LINUX_INSTALLED_TEST_PATHS)
     package_names = set(package_contracts)
     covered_linux_cli = linux_cli_names | package_names
     covered_linux_ui = linux_ui_names | package_names
 
-    required_linux = expected if args.require_linux else set()
-    previous_registrations = {"cli": set(), "ui": set(), "installed": set(), "pending": set()}
-    if args.linux_base:
-        base = show_at_revision(args.linux_base, CONTRACT_PATH)
-        former = {contract["id"]: contract["expectation"] for contract in json.loads(base)}
-        previous_registrations = port_registrations(show_at_revision(args.linux_base, LINUX_PORT_PATH, required=False))
-        required_linux = required_linux | {case for case, text in expectations.items() if former.get(case) != text}
-
     ui_source = "\n".join(path.read_text(encoding="utf-8") for path in UI_TEST_PATHS)
     problems = composer_coverage_problems(ui_source)
-    if pending_ui - written_linux_ui:
-        problems.append(f"Pending Linux UI cases have no implementation: {', '.join(sorted(pending_ui - written_linux_ui))}")
-    if pending_ui & registrations["ui"]:
-        problems.append(f"Linux UI cases are both registered and pending: {', '.join(sorted(pending_ui & registrations['ui']))}")
-    if args.require_linux and pending_ui:
-        problems.append(f"Linux UI cases are still pending: {', '.join(sorted(pending_ui))}")
-    for kind, covered in (("cli", covered_linux_cli), ("ui", covered_linux_ui)):
-        previous = previous_registrations[kind] | previous_registrations["installed"]
-        removed = sorted((previous & expected) - covered)
-        if removed:
-            problems.append(f"Linux {kind.upper()} registration removed existing cases: {', '.join(removed)}")
     duplicate_packages = sorted(package_names & (linux_cli_names | linux_ui_names))
     if duplicate_packages:
         problems.append(f"Installed Linux cases are duplicated in another runner: {', '.join(duplicate_packages)}")
@@ -214,7 +180,7 @@ def main() -> None:
         if missing_source:
             problems.append(f"Installed Linux tests missing implementation: {', '.join(missing_source)}")
     linux_ui_source = "\n".join(path.read_text(encoding="utf-8") for path in LINUX_UI_TEST_PATHS)
-    undispatched = sorted(name for name in written_linux_ui
+    undispatched = sorted(name for name in linux_ui_names
                           if f'"{name}": {{ try $0.{name}() }}' not in linux_ui_source)
     if undispatched:
         problems.append(f"Linux UI tests missing from their file's case table: {', '.join(undispatched)}")
@@ -226,13 +192,16 @@ def main() -> None:
     unregistered_ui = sorted(linux_ui_names - registrations["ui"])
     if unregistered_ui:
         problems.append(f"Linux UI tests missing registration: {', '.join(unregistered_ui)}")
-    for label, actual, annotated, required in [
-        ("CLI", cli_names, cli_contracts, expected),
-        ("UI", ui_names, ui_contracts, expected),
-        ("Linux CLI", covered_linux_cli, {case: cli_contracts.get(case) for case in linux_cli_names} | package_contracts, required_linux),
-        ("Linux UI", covered_linux_ui, linux_ui_contracts | package_contracts, required_linux | registrations["ui"]),
+    unimplemented_ui = sorted(registrations["ui"] - linux_ui_names)
+    if unimplemented_ui:
+        problems.append(f"Linux UI registrations missing implementation: {', '.join(unimplemented_ui)}")
+    for label, actual, annotated in [
+        ("CLI", cli_names, cli_contracts),
+        ("UI", ui_names, ui_contracts),
+        ("Linux CLI", covered_linux_cli, {case: cli_contracts.get(case) for case in linux_cli_names} | package_contracts),
+        ("Linux UI", covered_linux_ui, linux_ui_contracts | package_contracts),
     ]:
-        missing = sorted(required - actual)
+        missing = sorted(expected - actual)
         extra = sorted(actual - expected)
         if missing:
             problems.append(f"{label} suite is missing cases: {', '.join(missing)}")
@@ -262,8 +231,6 @@ def main() -> None:
         return
     print(f"CLI/UI parity passed: {len(expected)} identical named cases and shared expectations.")
     print(f"Linux parity registered: {len(covered_linux_cli)}/{len(expected)} CLI, {len(covered_linux_ui)}/{len(expected)} UI.")
-    if pending_ui:
-        print(f"Linux UI cases written but pending: {len(pending_ui)}.")
     if package_names:
         print(f"Installed package contracts: {len(package_names)} across CLI and GTK.")
 

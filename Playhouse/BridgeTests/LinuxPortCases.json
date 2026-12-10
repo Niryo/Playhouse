@@ -680,6 +680,5 @@
     "test_update_installs_over_its_own_app_and_daemon",
     "test_update_restart_now_keeps_claude_turn_running",
     "test_update_restart_now_keeps_codex_turn_running"
-  ],
-  "pending": []
+  ]
 }
