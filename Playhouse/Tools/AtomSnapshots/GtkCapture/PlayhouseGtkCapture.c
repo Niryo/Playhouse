@@ -23,6 +23,15 @@ static gboolean capture_frame(gpointer data) {
         exit(EXIT_FAILURE);
     }
 
+    // GTK selects a label's text when assigning the window's initial focus.
+    // Catalog specimens are captured without a text selection.
+    GtkRoot *root = gtk_widget_get_root(widget);
+    GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
+    if (GTK_IS_LABEL(focus) && gtk_label_get_selection_bounds(GTK_LABEL(focus), NULL, NULL)) {
+        gtk_label_select_region(GTK_LABEL(focus), 0, 0);
+        return G_SOURCE_CONTINUE;
+    }
+
     GdkPaintable *paintable = gtk_widget_paintable_new(widget);
     GtkSnapshot *snapshot = gtk_snapshot_new();
     gtk_snapshot_scale(snapshot, capture->scale, capture->scale);

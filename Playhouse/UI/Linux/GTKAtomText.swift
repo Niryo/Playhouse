@@ -1,7 +1,7 @@
 #if os(Linux)
 import GtkBackend
 import PlayhouseCore
-import SwiftCrossUI
+@_spi(Backends) import SwiftCrossUI
 
 package struct PHGtkAtomText: PHView {
     private let text: String
@@ -15,10 +15,13 @@ package struct PHGtkAtomText: PHView {
     }
 
     package var body: some PHView {
-        Text(props.strikethrough == true ? Self.struckThrough(text) : text)
+        GTKAtomTextLayout(
+            content: Text(props.strikethrough == true ? Self.struckThrough(text) : text),
+            hasTracking: props.tracking.map { $0 != 0 } ?? false
+        )
             .phAccessibility(common)
             .font(font)
-            .foregroundColor(GTKAtomAppearance.color(props.color))
+            .foregroundColor(GTKAtomAppearance.contentColor(props.color))
             .multilineTextAlignment(alignment)
             // As on macOS: extra space between characters and between wrapped lines.
             .tracking(props.tracking ?? 0)
@@ -65,6 +68,38 @@ package struct PHGtkAtomText: PHView {
         }
         if let style { return style.weight(weight).design(design) }
         return .system(size: props.size ?? 13, weight: weight, design: design)
+    }
+}
+
+private struct GTKAtomTextLayout: View {
+    let content: Text
+    let hasTracking: Bool
+
+    var body: EmptyView { return EmptyView() }
+    var _asMenuItems: [MenuItem] { content._asMenuItems }
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        content.asWidget(children, backend: backend)
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        let layout = content.computeLayout(widget, children: children, proposedSize: proposedSize,
+                                           environment: environment, backend: backend)
+        let width = layout.size.width
+        // Pango rounds tracked glyph advances when measuring. A label allocated that rounded
+        // width can still ellipsize. Allow the rounding pixel when the parent has room.
+        guard hasTracking, width > 0, width + 1 <= (proposedSize.width ?? .infinity) else { return layout }
+        return .leafView(size: ViewSize(width + 1, layout.size.height))
+    }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        content.commit(widget, children: children, layout: layout, environment: environment, backend: backend)
     }
 }
 #endif

@@ -21,6 +21,8 @@ fi
 if [[ "$mode" == atoms ]]; then
   swift build "${scratch[@]}" --product playhouse-linux-atom-snapshots
   snapshot="$(swift build "${scratch[@]}" --show-bin-path)/playhouse-linux-atom-snapshots"
+  assets="$(dirname "$snapshot")/Assets"
+  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$assets/PlayhouseLogo.png" "$assets/AppIcon.png"
   manifest=/src/scripts/atom-snapshots/catalog-fixtures.json
   mkdir -p /atom-results/linux
   fixtures="$(python3 /src/scripts/atom-snapshots/compare.py --manifest "$manifest" --list-linux)"

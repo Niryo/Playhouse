@@ -8,7 +8,7 @@ package struct AtomLabel: PHView {
 
     package var body: some PHView {
         #if os(Linux)
-        AtomStack(props: StackProps(axis: "h", spacing: 5), common: common, atom: .label) {
+        AtomStack(props: StackProps(axis: "h", spacing: 10), common: common, atom: .label) {
             AtomIcon(props: IconProps(name: props.icon, size: props.size, weight: props.weight, color: props.color))
             AtomText(props: TextProps(text: props.text, size: props.size, weight: props.weight, color: props.color, lineLimit: props.lineLimit))
         }

@@ -28,6 +28,19 @@ package enum GTKAtomAppearance {
         }
     }
 
+    /// AppKit's effective text colors on the light and dark Catalog canvas.
+    package static func contentColor(_ name: String?) -> Color {
+        switch name {
+        case "text": .adaptive(light: Color(white: 39.0 / 255), dark: Color(white: 197.0 / 255))
+        case "primary", nil: .adaptive(light: Color(white: 39.0 / 255), dark: Color(white: 220.0 / 255))
+        case "secondary": .adaptive(light: Color(white: 128.0 / 255), dark: Color(white: 151.0 / 255))
+        case "tertiary": .adaptive(light: Color(white: 179.0 / 255), dark: Color(white: 101.0 / 255))
+        case "accent", "blue": .adaptive(light: Color(red: 0, green: 122.0 / 255, blue: 1),
+                                         dark: Color(red: 10.0 / 255, green: 132.0 / 255, blue: 1))
+        default: color(name)
+        }
+    }
+
     private static let labelColor = Color.adaptive(light: Color(white: 0.10), dark: Color(white: 0.92))
 
     private static func rgb(_ hex: String) -> Color? {

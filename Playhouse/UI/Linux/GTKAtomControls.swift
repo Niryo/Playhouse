@@ -3,7 +3,7 @@ import CGtkPlayhouse
 import Gtk
 import GtkBackend
 import PlayhouseCore
-import SwiftCrossUI
+@_spi(Backends) import SwiftCrossUI
 
 package struct PHGtkButton<Label: PHView>: PHView {
     @PHEnvironment(\.diagnosticTaskID) private var taskID
@@ -280,20 +280,31 @@ package struct PHGtkMultilineInput: PHView {
 package struct PHGtkSymbol: PHView {
     @Environment(\.self) private var environment
     private let name: PHIcon
-    private let size: Double
+    private let size: Double?
     private let color: String?
+    private let inheritsStyle: Bool
 
-    package init(name: PHIcon, size: Double?, color: String?) {
+    package init(name: PHIcon, size: Double?, color: String?, inheritsStyle: Bool = false) {
         self.name = name
-        self.size = size ?? 13
+        self.size = size
         self.color = color
+        self.inheritsStyle = inheritsStyle
     }
 
-    package var body: some PHView {
-        let pixels = Int(exactly: size.rounded()).map { max(1, min($0, 1024)) } ?? 13
-        let rgba = GTKAtomAppearance.color(color).resolve(in: environment)
-        return NativeSymbol(iconName: name.iconThemeName, pixels: pixels, color: Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity))
-            .frame(width: Double(pixels), height: Double(pixels))
+    @ViewBuilder package var body: some PHView {
+        let symbol = GTKContentSymbol(name)
+        let pointSize = size ?? (inheritsStyle && symbol != nil ? environment.resolvedFont.pointSize : 13)
+        let pixels = Int(exactly: pointSize.rounded()).map { max(1, min($0, 1024)) } ?? 13
+        if let symbol {
+            let inheritedColor = inheritsStyle ? environment.foregroundColor : nil
+            let tint = color.map { GTKAtomAppearance.contentColor($0) }
+                ?? inheritedColor ?? GTKAtomAppearance.contentColor(nil)
+            symbol.view(pixels: Double(pixels), color: tint)
+        } else {
+            let rgba = GTKAtomAppearance.contentColor(color).resolve(in: environment)
+            NativeSymbol(iconName: name.iconThemeName, pixels: pixels, color: Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity))
+                .frame(width: Double(pixels), height: Double(pixels))
+        }
     }
 
     /// Styled on every update, from the view's latest value, so a change (an icon turning

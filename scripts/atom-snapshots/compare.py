@@ -32,6 +32,8 @@ def parse_fixtures(manifest):
             raise ValueError(f"{name}: a Mac-only preview needs advisory mode and a linuxExclusion reason")
         if mode != "exact" and not fixture.get("reason", "").strip():
             raise ValueError(f"{name}: {mode} comparison needs a reason")
+        if type(fixture.get("requiresForeground", False)) is not bool:
+            raise ValueError(f"{name}: requiresForeground must be a boolean")
         if mode == "tolerance":
             delta = fixture["maxChannelDelta"]
             fraction = fixture["maxChangedFraction"]
@@ -82,6 +84,10 @@ def compare(fixture, reference_dir, candidate_dir, output_dir):
     status = "passed" if changed_fraction <= limit else "failed"
     if mode == "advisory" and changed_pixels:
         status = "advisory"
+    reason = fixture.get("reason")
+    if fixture.get("requiresForeground") and max(high - low for low, high in candidate.getextrema()) <= delta:
+        status = "failed"
+        reason = "The capture has no visible foreground."
     return {
         **result,
         "status": status,
@@ -89,7 +95,7 @@ def compare(fixture, reference_dir, candidate_dir, output_dir):
         "changedFraction": changed_pixels / total_pixels,
         "changedFractionAboveTolerance": changed_fraction,
         "maxChannelDelta": strongest_delta.getextrema()[1],
-        "reason": fixture.get("reason"),
+        "reason": reason,
     }
 
 
