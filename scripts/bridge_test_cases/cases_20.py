@@ -296,7 +296,8 @@ class BridgeTestCases20:
                 callback.write(name + "\n")
             finished = self.assert_success(call("authenticate-wait", "--provider", provider, "--name", name, extra=lifecycle))
             self.assertTrue(finished["signedIn"], "The sign-in finishes on the daemon that waited for it.")
-            deadline = time.monotonic() + 10
+            # The 3-second idle grace is followed by up to 15 seconds of provider cleanup.
+            deadline = time.monotonic() + 20
             while self.process_is_running(daemon_pid) and time.monotonic() < deadline:
                 time.sleep(0.25)
             self.assertFalse(self.process_is_running(daemon_pid), "Once the sign-in is over, the idle bridge exits again.")

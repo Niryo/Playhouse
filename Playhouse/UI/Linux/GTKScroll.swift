@@ -10,6 +10,10 @@ package struct PHGtkScroll<Content: PHView>: PHView {
     var scrollTo: String? = nil
     var scrollRequest: Int? = nil
     @PHViewBuilder var content: () -> Content
+    @Environment(\.phGtkScrollReader) private var reader
+    @Environment(\.phGtkScrollIndicators) private var indicators
+    @Environment(\.phGtkInitialScrollAnchor) private var initialAnchor
+    @Environment(\.phGtkScrollStartAction) private var startAction
     @State private var endWatch = PHScrollEndWatch()
     @State private var anchorRequest = PHScrollAnchorRequest()
 
@@ -27,10 +31,29 @@ package struct PHGtkScroll<Content: PHView>: PHView {
         let endWatch = endWatch
         let anchorRequest = anchorRequest
         let target = scrollTo, request = scrollRequest
-        return SwiftCrossUI.ScrollView(axes, content)
+        let reader = reader, indicators = indicators, initialAnchor = initialAnchor, startAction = startAction
+        let axes = axes
+        return SwiftCrossUI.ScrollView(axes) {
+            // A nested scroll view needs a reader of its own.
+            content()
+                .environment(\.phGtkScrollReader, nil)
+                .environment(\.phGtkScrollIndicators, .automatic)
+                .environment(\.phGtkInitialScrollAnchor, nil)
+                .environment(\.phGtkScrollStartAction, nil)
+        }
             .inspect(.afterUpdate) { scroll in
                 guard let native = scroll as? Gtk.ScrolledWindow else { return }
                 gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
+                if indicators == .never {
+                    let horizontal = axes.contains(.horizontal) ? GTK_POLICY_EXTERNAL : GTK_POLICY_NEVER
+                    let vertical = axes.contains(.vertical) ? GTK_POLICY_EXTERNAL : GTK_POLICY_NEVER
+                    gtk_scrolled_window_set_policy(native.opaquePointer, horizontal, vertical)
+                }
+                if let initialAnchor {
+                    playhouse_scrolled_window_initial_anchor(native.widgetPointer, initialAnchor)
+                }
+                startAction?.attach(to: native.widgetPointer)
+                reader?.attach(to: native)
                 endWatch.attach(to: native.opaquePointer)
                 anchorRequest.update(native, target: target, request: request)
             }
@@ -42,6 +65,113 @@ package struct PHGtkScroll<Content: PHView>: PHView {
         case "both": [.horizontal, .vertical]
         default: .vertical
         }
+    }
+}
+
+private enum PHGtkScrollReaderKey: PHEnvironmentKey {
+    static let defaultValue: PHGtkScrollReader? = nil
+}
+
+private enum PHGtkScrollIndicatorsKey: PHEnvironmentKey {
+    static let defaultValue = PHScrollIndicatorVisibility.automatic
+}
+
+private enum PHGtkInitialScrollAnchorKey: PHEnvironmentKey {
+    static let defaultValue: Double? = nil
+}
+
+private enum PHGtkScrollStartActionKey: PHEnvironmentKey {
+    static let defaultValue: PHGtkScrollStartAction? = nil
+}
+
+extension PHEnvironmentValues {
+    fileprivate var phGtkScrollStartAction: PHGtkScrollStartAction? {
+        get { self[PHGtkScrollStartActionKey.self] }
+        set { self[PHGtkScrollStartActionKey.self] = newValue }
+    }
+    var phGtkScrollReader: PHGtkScrollReader? {
+        get { self[PHGtkScrollReaderKey.self] }
+        set { self[PHGtkScrollReaderKey.self] = newValue }
+    }
+    var phGtkScrollIndicators: PHScrollIndicatorVisibility {
+        get { self[PHGtkScrollIndicatorsKey.self] }
+        set { self[PHGtkScrollIndicatorsKey.self] = newValue }
+    }
+    var phGtkInitialScrollAnchor: Double? {
+        get { self[PHGtkInitialScrollAnchorKey.self] }
+        set { self[PHGtkInitialScrollAnchorKey.self] = newValue }
+    }
+}
+
+@MainActor
+final class PHGtkScrollReader {
+    private weak var scroll: Gtk.ScrolledWindow?
+    private var request: Task<Void, Never>?
+    private(set) var isRestoringPrepend = false
+
+    func attach(to scroll: Gtk.ScrolledWindow) {
+        self.scroll = scroll
+    }
+
+    func followEnd() {
+        guard let scroll else { return }
+        playhouse_scrolled_window_follow_end(scroll.widgetPointer)
+    }
+
+    func scroll(to id: String, anchor: PHUnitPoint?, afterLayoutOf insertedID: String? = nil) {
+        guard let scroll else { return }
+        request?.cancel()
+        isRestoringPrepend = insertedID != nil
+        request = Task { @MainActor [weak self] in
+            defer {
+                if !Task.isCancelled { self?.isRestoringPrepend = false }
+            }
+            let name = PHGtkScrollAnchor.prefix + id
+            let insertedName = insertedID.map { PHGtkScrollAnchor.prefix + $0 }
+            // An existing target can still be allocated at its old position as rows are prepended.
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled, gtk_widget_get_mapped(scroll.widgetPointer) != 0 else { return }
+                let aligned = if let insertedName {
+                    playhouse_scrolled_window_align_named(scroll.widgetPointer, name, anchor?.y ?? 0, insertedName)
+                } else {
+                    playhouse_scrolled_window_align_named(scroll.widgetPointer, name, anchor?.y ?? 0, nil)
+                }
+                if aligned != 0 { return }
+            }
+        }
+    }
+}
+
+extension SwiftCrossUI.View {
+    package func phOnScrollUpToTop(_ action: @escaping @MainActor () -> Void) -> some SwiftCrossUI.View {
+        PHGtkScrollStartObserved(content: self, action: action)
+    }
+}
+
+@MainActor
+private final class PHGtkScrollStartAction {
+    var action: (() -> Void)?
+
+    func attach(to widget: UnsafeMutablePointer<GtkWidget>) {
+        playhouse_gtk_watch_scroll_start(widget, Unmanaged.passRetained(self).toOpaque(), { context in
+            MainActor.assumeIsolated {
+                Unmanaged<PHGtkScrollStartAction>.fromOpaque(context!).takeUnretainedValue().action?()
+            }
+        }, { context in
+            Unmanaged<PHGtkScrollStartAction>.fromOpaque(context!).release()
+        })
+    }
+}
+
+private struct PHGtkScrollStartObserved<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
+    let content: Content
+    let action: @MainActor () -> Void
+    @State private var handler = PHGtkScrollStartAction()
+
+    var body: some SwiftCrossUI.View {
+        handler.action = action
+        return content.environment(\.phGtkScrollStartAction, handler)
     }
 }
 

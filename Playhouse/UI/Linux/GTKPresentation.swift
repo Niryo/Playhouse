@@ -618,21 +618,36 @@ public struct PHTimelineView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     }
 }
 
-/// SwiftUI's scroll view proxy. GTK scrolls a named row into view through its scroll view.
+/// Scrolls named rows in the scroll view inside this reader.
 @MainActor
 public struct PHScrollViewProxy {
-    public func scrollTo<ID: Hashable>(_ id: ID, anchor: PHUnitPoint? = nil) {}
+    fileprivate let reader: PHGtkScrollReader
+
+    public func scrollTo<ID: Hashable>(_ id: ID, anchor: PHUnitPoint? = nil) {
+        reader.scroll(to: String(describing: id), anchor: anchor)
+    }
+
+    package var isRestoringPrepend: Bool { reader.isRestoringPrepend }
+
+    package func followEnd() { reader.followEnd() }
+
+    /// Waits for a newly inserted row before locating an existing target.
+    package func scrollTo<ID: Hashable>(_ id: ID, anchor: PHUnitPoint, afterLayoutOf insertedID: ID) {
+        reader.scroll(to: String(describing: id), anchor: anchor, afterLayoutOf: String(describing: insertedID))
+    }
 }
 
 public struct PHScrollViewReader<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     private let content: (PHScrollViewProxy) -> Content
+    @State private var reader = PHGtkScrollReader()
 
     public init(@SwiftCrossUI.ViewBuilder content: @escaping (PHScrollViewProxy) -> Content) {
         self.content = content
     }
 
     public var body: some SwiftCrossUI.View {
-        content(PHScrollViewProxy())
+        content(PHScrollViewProxy(reader: reader))
+            .environment(\.phGtkScrollReader, reader)
     }
 }
 

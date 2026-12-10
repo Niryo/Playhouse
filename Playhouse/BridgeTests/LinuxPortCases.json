@@ -575,6 +575,7 @@
     "test_codex_standalone_chat_resume_recovers_page_history",
     "test_conversation_provider_switch_hands_pending_async_answer_to_new_provider",
     "test_side_chat_forks_codex_conversation_read_only",
+    "test_standalone_chat_page_anchors_jump_and_recall",
     "test_standalone_chat_page_labels_search",
     "test_standalone_chat_stays_loaded_behind_open_task",
     "test_side_chat_forks_claude_conversation_read_only",
@@ -680,7 +681,5 @@
     "test_update_restart_now_keeps_claude_turn_running",
     "test_update_restart_now_keeps_codex_turn_running"
   ],
-  "pending": [
-    "test_standalone_chat_page_anchors_jump_and_recall"
-  ]
+  "pending": []
 }
