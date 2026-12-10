@@ -579,7 +579,9 @@ extension LinuxUIFixture {
         // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
         func more() -> String? { ((try? query("conversation-todos-more")) ?? nil)?.value }
         func shows(_ numbers: ClosedRange<Int>) -> Bool { (1...16).allSatisfy { (rowStatus($0) != nil) == numbers.contains($0) } }
-        _ = try cli(["task", "todo", "add", taskID] + (5...16).flatMap { ["--title", "Step \($0)"] })
+        let wrappedTitle = "Review the completed work and verify the results before sharing the final report"
+        _ = try cli(["task", "todo", "add", taskID, "--title", wrappedTitle]
+                     + (6...16).flatMap { ["--title", "Step \($0)"] })
         try send("long history turn 6")
         let summary = try unwrap(input(ending: "long history turn 6"), "The long todo snapshot.")
         try assert(summary.contains("Completed: 1. Cancelled: 1.") && summary.contains("#16 [pending] \"Step 16\""),
@@ -617,8 +619,29 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "Completing the in-progress todo checks it in place.") {
             cardValue() == "5/16" && shows(5...16) && rowStatus(5) == "completed"
         }
-        try assert(try waitFor("conversation-todo-5").name == "Completed: Step 5", "The completed todo reads as completed.")
-        try attach("The completed todo's spinner turned into a check", elementID: "conversation-todos")
+        let wrappedRow = try waitFor("conversation-todo-5")
+        try assert(wrappedRow.name == "Completed: \(wrappedTitle)", "The completed todo reads as completed.")
+        let otherRow = try waitFor("conversation-todo-6")
+        let height = wrappedRow.bottom - wrappedRow.top
+        try assert(height > otherRow.bottom - otherRow.top, "The completed title wraps.")
+        let width = Double(wrappedRow.bounds[2])
+        // Sample inside the left edge of the white disc and in the gutter beside it.
+        let columns = [4 / width, 16 / width]
+        let points = (0..<height).flatMap { y in
+            columns.map { [$0, (Double(y) + 0.5) / Double(height)] }
+        }
+        let pixels = try screenPixels(wrappedRow, points)
+        let discRows = (0..<height).filter { y in
+            let disc = pixels[y * 2].min() ?? 0
+            let background = pixels[y * 2 + 1].max() ?? 255
+            return disc > 242 && disc - background > 12
+        }
+        let firstDiscRow = try unwrap(discRows.first, "The top of the completed disc.")
+        let lastDiscRow = try unwrap(discRows.last, "The bottom of the completed disc.")
+        try assert(abs(Double(firstDiscRow + lastDiscRow - (height - 1)) / 2) <= 2,
+                   "The checkmark is centered on the wrapped title.")
+        try attach("Completed checkmark centered on a wrapped todo title")
+        try attach("Centered checkmark in the todo list", elementID: "conversation-todos")
     }
 
     // Only Codex starts turns of its own: a Claude goal continues inside the turn Playhouse

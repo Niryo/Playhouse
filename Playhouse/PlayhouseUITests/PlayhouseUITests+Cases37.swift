@@ -1356,7 +1356,8 @@ extension PlayhouseUITests {
 
         _ = try runCLI(["conversation", "context-mode", taskID, "set", "optimized"])
         let heldText = "Hold for a steer during the todo check."
-        let queuedText = "Long history turn 1"
+        // Keep the handoff messages close together. The long turns below exercise scrolling.
+        let queuedText = "Check the current todo status."
         composer.click()
         composer.typeText(heldText)
         element("send-message-button").click()
@@ -1461,7 +1462,9 @@ extension PlayhouseUITests {
             return label.exists ? label.label : nil
         }
         func shows(_ numbers: ClosedRange<Int>) -> Bool { (1...16).allSatisfy { (rowStatus($0) != nil) == numbers.contains($0) } }
-        _ = try runCLI(["task", "todo", "add", taskID] + (5...16).flatMap { ["--title", "Step \($0)"] })
+        let wrappedTitle = "Review the completed work and verify the results before sharing the final report"
+        _ = try runCLI(["task", "todo", "add", taskID, "--title", wrappedTitle]
+                       + (6...16).flatMap { ["--title", "Step \($0)"] })
         send("long history turn 6")
         let summary = try XCTUnwrap(input(ending: "long history turn 6"))
         XCTAssertTrue(summary.contains("Completed: 1. Cancelled: 1."))
@@ -1500,9 +1503,29 @@ extension PlayhouseUITests {
         _ = try runCLI(["task", "todo", "complete", taskID, "5"])
         XCTAssertTrue(waitUntil({ counts(5, 16) && shows(5...16) && rowStatus(5) == "completed" }, timeout: 10),
                       "Completing the in-progress todo checks it in place.")
-        XCTAssertEqual(element("conversation-todo-5").label, "Completed: Step 5")
+        let wrappedRow = element("conversation-todo-5")
+        XCTAssertEqual(wrappedRow.label, "Completed: \(wrappedTitle)")
         XCTAssertTrue(waitForStableFrame(card))
-        attachElementScreenshot(card, named: "The completed todo's spinner turned into a check")
+        XCTAssertGreaterThan(wrappedRow.frame.height, element("conversation-todo-6").frame.height,
+                             "The completed title wraps.")
+        let screenshot = wrappedRow.screenshot()
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: screenshot.pngRepresentation))
+        // The white disc spans the leftmost 14 points. Sample inside its left edge,
+        // away from the black check and the title.
+        let scale = CGFloat(bitmap.pixelsWide) / wrappedRow.frame.width
+        let discColumn = Int(4 * scale)
+        let backgroundColumn = Int(16 * scale)
+        let discRows = (0..<bitmap.pixelsHigh).filter { y in
+            guard let disc = bitmap.colorAt(x: discColumn, y: y)?.usingColorSpace(.deviceRGB),
+                  let background = bitmap.colorAt(x: backgroundColumn, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+            return disc.brightnessComponent > 0.95 && disc.brightnessComponent - background.brightnessComponent > 0.05
+        }
+        let firstDiscRow = try XCTUnwrap(discRows.first)
+        let lastDiscRow = try XCTUnwrap(discRows.last)
+        XCTAssertEqual(Double(firstDiscRow + lastDiscRow) / 2, Double(bitmap.pixelsHigh - 1) / 2,
+                       accuracy: Double(2 * scale), "The checkmark is centered on the wrapped title.")
+        attachScreenshot(named: "Completed checkmark centered on a wrapped todo title")
+        attachElementScreenshot(card, named: "Centered checkmark in the todo list")
     }
 
     // MARK: Task dependencies

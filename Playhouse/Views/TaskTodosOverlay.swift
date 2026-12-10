@@ -68,7 +68,7 @@ package struct TaskTodosOverlay: PHView {
 
     private func row(_ todo: TaskTodo) -> some PHView {
         AtomStack(
-            props: StackProps(axis: "h", spacing: Self.markerSpacing, align: "top", summary: true),
+            props: StackProps(axis: "h", spacing: Self.markerSpacing, align: "center", summary: true),
             common: AtomCommon(
                 testID: "conversation-todo-\(todo.id)", label: "\(Self.statusName(todo.status)): \(todo.title)",
                 value: todo.status.rawValue, fillWidth: true, frameAlign: "leading"
