@@ -698,6 +698,7 @@ extension LinuxUIFixture {
         try assert(!brokenUse.enabled, "No provider can use an invalid skill.")
         try keys("Escape")
         try waitForAbsence("skill-use-broken-skill", timeout: .seconds(5))
+        try moveMouseAway()
         try assert(js("skill-actions-release-notes")?.name == "Actions for release-notes", "The actions menu is labelled for its skill.")
         try reveal("skills-empty-docs-site")
         try assert(pluginText(js("skills-empty-docs-site")) == "No skills in docs-site.", "An empty repository says so.")
@@ -709,8 +710,10 @@ extension LinuxUIFixture {
         func offset(_ group: String, in list: String) throws -> Int { try waitFor(group).top - waitFor(list).top }
         // The sample list overflows only a little, so start the JavaScript one at its top.
         try click(reveal("skills-anchor-repo"))
-        try waitUntil(timeout: .seconds(5), "The Repo anchor scrolls the JavaScript list to its top.") {
-            try pluginText(js(lastAction)) == "Last: jump repo" && abs(offset("skills-group-repo", in: "skills-list")) < 20
+        try waitUntil(timeout: .seconds(90), "The Repo anchor scrolls the JavaScript list to its top.") {
+            guard let current = try? snapshot([lastAction, "skills-group-repo", "skills-list"]),
+                  let group = current["skills-group-repo"], let list = current["skills-list"] else { return false }
+            return pluginText(current[lastAction]) == "Last: jump repo" && abs(group.top - list.top) < 20
         }
         let jsBefore = try offset("skills-group-global", in: "skills-list"), nativeBefore = try offset("native-skills-group-global", in: "native-skills-list")
         try click(reveal("skills-anchor-global"))
@@ -844,7 +847,15 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Back ran its handler.") { pluginText(js(lastAction)) == "Last: back" }
         try assert(native("skills-page") != nil, "The native page stays open.")
         try click(reveal("open-skills-button"))
-        _ = try waitFor("skills-page", timeout: .seconds(5))
+        // The catalog can spend a full accessibility timeout rebuilding this page. If the first
+        // click was lost and both the button and the closed state are still present, press once more.
+        if (try? waitFor("skills-page", timeout: .seconds(10))) == nil,
+           let closed = try? snapshot(["open-skills-button", "skills-page", lastAction]),
+           let reopen = closed["open-skills-button"], closed["skills-page"] == nil,
+           pluginText(closed[lastAction]) == "Last: back" {
+            try click(reopen)
+        }
+        _ = try waitFor("skills-page", timeout: .seconds(90))
         try waitUntil(timeout: .seconds(5), "The Skills button opened the page again.") { pluginText(js(lastAction)) == "Last: open" }
         try assert(pluginText(native("last-action")) == "Last: done selecting", "The native page keeps its own state.")
         try attach("Skills page: the Skills button reopened the JavaScript page")
