@@ -644,6 +644,111 @@ extension PlayhouseUITests {
         XCTAssertEqual(try tasksFromBoardList().count, 0)
         attachScreenshot(named: "Failed task deletion can be retried after repository recovery")
     }
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset.
+    func test_whole_screen_appearance() throws {
+        executionTimeAllowance = 300 // Both themes navigate eight screens and capture their settled state.
+        launchApp(defaultParent: fixture.parent.path)
+        let title = "Review import performance"
+        _ = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
+        try createTaskFixture(title: "Document the export options", roots: [])
+        let window = app.windows["main"]
+        XCTAssertTrue(window.exists)
+        // The reference run uses Tart's larger display. The regular UI suite still exercises
+        // the same surfaces at its own window size; its captures aren't exported as references.
+        let referenceSize = CGSize(width: 1680, height: 900)
+        let screen = NSScreen.main?.frame.size ?? .zero
+        let isReferenceDisplay = screen.width >= 1880 && screen.height >= 1100
+        if isReferenceDisplay {
+            let frame = window.frame
+            let titleBar = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+            // AppKit fits the repository popover to the display. Align the window to that
+            // same edge so the popover stays inside the reference capture.
+            let left = screen.width - referenceSize.width
+            titleBar.press(forDuration: 0.2, thenDragTo: titleBar.withOffset(CGVector(dx: left - frame.minX, dy: 100 - frame.minY)))
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -2, dy: -2))
+            corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: referenceSize.width - frame.width, dy: referenceSize.height - frame.height)))
+        }
+
+        for theme in ["dark", "light"] {
+            func capture(_ surface: String) {
+                guard isReferenceDisplay else { return }
+                XCTAssertEqual(window.frame.size, referenceSize)
+                attachScreenshot(named: "screen-\(surface)-\(theme)", within: window)
+            }
+
+            _ = try runCLI(["settings", "set-appearance", theme])
+            app.typeKey(",", modifierFlags: .command)
+            XCTAssertTrue(settingsWindow.waitToExist(timeout: 10))
+            let picker = element("appearance-picker")
+            XCTAssertTrue(waitUntil({ (picker.value as? String)?.lowercased() == theme }, timeout: 10))
+            // Settings remembers the scroll needed to reach Choose Folder in the previous theme.
+            let form = element("workspace-settings-general-form")
+            for _ in 0..<6 {
+                guard !picker.isHittable else { break }
+                form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .scroll(byDeltaX: 0, deltaY: 700)
+            }
+            XCTAssertTrue(picker.isHittable)
+            capture("settings")
+            picker.click()
+            let otherTheme = theme == "dark" ? "Light" : "Dark"
+            XCTAssertTrue(settingsWindow.menuItems[otherTheme].waitToExist(timeout: 2) || settingsWindow.buttons[otherTheme].exists)
+            capture("theme-menu")
+            app.typeKey(.escape, modifierFlags: [])
+            element("choose-default-parent-folder-button").click()
+            XCTAssertTrue(openFolderPanel.waitToExist(timeout: 10))
+            XCTAssertTrue(waitForStableFrame(openFolderPanel))
+            capture("settings-folder-sheet")
+            openFolderPanel.buttons["Cancel"].click()
+            XCTAssertTrue(waitForDisappearance(openFolderPanel, timeout: 10))
+            app.typeKey("w", modifierFlags: .command)
+            XCTAssertTrue(waitForDisappearance(settingsWindow, timeout: 10))
+            let taskID = try taskID(named: title)
+            let card = element("task-card-\(taskID)")
+            XCTAssertTrue(waitForStableFrame(card))
+            let cardTitle = element("task-title-\(taskID)")
+            XCTAssertTrue(cardTitle.waitToExist(timeout: 5))
+            XCTAssertEqual(cardTitle.frame.minX - card.frame.minX, 14, accuracy: 2, "The task title has one card inset.")
+            let canvas = element("board-columns-scroll-view")
+            XCTAssertTrue(canvas.waitToExist(timeout: 5))
+            let gray = theme == "dark" ? 30 : 255
+            // AppKit's device RGB sampler reads Tart's dark 30 as 40. White stays 255.
+            let accuracy = theme == "dark" ? 16 : 8
+            assertPixel(canvas.screenshot().image, normalizedX: 0.02, normalizedY: 0.5,
+                        rgb: (gray, gray, gray), accuracy: accuracy)
+            capture("board")
+
+            openTask(named: title)
+            XCTAssertTrue(waitForStableFrame(element("message-composer")))
+            capture("task-conversation")
+            let repository = element("conversation-repository-badge-primary")
+            XCTAssertTrue(repository.waitToExist(timeout: 10))
+            repository.click()
+            let branchFrom = element("conversation-repository-branch-from-value")
+            XCTAssertTrue(waitUntil({ branchFrom.exists && self.accessibleLabelOrValue(of: branchFrom) == "main" }, timeout: 10))
+            capture("repository-popover")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(waitForDisappearance(branchFrom))
+            openSkillsPage()
+            let kinds = element("skills-kind-picker")
+            XCTAssertTrue(waitForStableFrame(kinds))
+            XCTAssertLessThanOrEqual(kinds.frame.height, 34, "The Skills, Rules, and MCP labels fit on one line.")
+            capture("skills")
+            element("skills-back-button").click()
+            XCTAssertTrue(waitForDisappearance(element("skills-page")))
+            element("back-to-board-button").click()
+            XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
+
+            element("chat-sidebar-button").click()
+            XCTAssertTrue(waitForStableFrame(element("chat-sidebar"), timeout: 10))
+            capture("standalone-chat")
+            element("chat-sidebar-button").click()
+            XCTAssertTrue(waitForDisappearance(element("chat-sidebar")))
+            XCTAssertEqual((try runCLI(["settings", "get"])["result"] as? [String: Any])?["appearance"] as? String, theme)
+        }
+    }
+
     // case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.
     func test_default_parent_settings_read_write_clear_and_validation() throws {
         executionTimeAllowance = 300 // It picks a folder five times through the system open panel, which is slow to drive.

@@ -177,6 +177,7 @@ for case in "${selected[@]}"; do
     # Cases that check every page of the Plugin Catalog read a large accessibility tree many times.
     limit=900s
     if [[ "$1" == test_debug_highlight_native_atoms_outlines_atoms ||
+          "$1" == test_plugin_renderer_commits_minimal_ops_and_runs_handlers ||
           "$1" == test_plugin_skills_page_renders_from_atoms_like_native ]]; then
       limit=1800s
     fi

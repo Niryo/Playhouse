@@ -43,7 +43,10 @@ package struct AtomSegmented: PHView {
                         common: common.childControl(AtomCommon(testID: common.testID.map { "\($0)-\(option.value)" }, label: option.label, help: option.label), index: index),
                         action: { if !selected { onChange(option.value) } }
                     ) {
-                        AtomText(props: TextProps(text: option.label, size: 12, weight: selected ? "semibold" : "regular", color: selected ? "accent" : nil))
+                        AtomText(props: TextProps(
+                            text: option.label, size: 12, weight: selected ? "semibold" : "regular",
+                            color: selected ? "accent" : nil, lineLimit: 1
+                        ), common: AtomCommon(fixedSize: common.width == nil && props.fitContent != false))
                     }
                 }
             }

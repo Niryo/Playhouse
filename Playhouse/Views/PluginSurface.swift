@@ -63,7 +63,21 @@ private struct PluginCommitReadout: PHView {
             let summary = commit.number == 1
                 ? "Commit 1: initial render, \(commit.ops.count) ops"
                 : "Commit \(commit.number): \(commit.ops.joined(separator: ", ")) → \(commit.touchedNodes.count == 1 ? "node" : "nodes") \(commit.touchedNodes.map(String.init).joined(separator: ", "))"
-            AtomText(props: TextProps(text: summary, size: 10, design: "monospaced", color: "tertiary"), common: AtomCommon(testID: "plugin-last-commit"))
+            #if os(Linux)
+            // A large commit can reconstruct hundreds of nodes. Keep its inline summary short
+            // enough for the nested GTK scroll views and expose the complete summary to accessibility.
+            let isLargeCommit = commit.number > 1 && commit.ops.count > 12
+            let text = isLargeCommit
+                ? "Commit \(commit.number): \(commit.ops.count) operations across \(commit.touchedNodes.count) nodes"
+                : summary
+            AtomText(
+                props: TextProps(text: text, size: 10, design: "monospaced", color: "tertiary", lineLimit: 1),
+                common: AtomCommon(testID: "plugin-last-commit", value: isLargeCommit ? summary : nil, maxWidth: 430)
+            )
+            #else
+            AtomText(props: TextProps(text: summary, size: 10, design: "monospaced", color: "tertiary"),
+                     common: AtomCommon(testID: "plugin-last-commit"))
+            #endif
         }
     }
 }
