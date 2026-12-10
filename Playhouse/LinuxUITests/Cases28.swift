@@ -238,7 +238,12 @@ extension LinuxUIFixture {
         // A steer that misses its turn is queued as typed; it is expanded only when it is sent.
         try "The expected turn ID is stale.\n".write(to: URL(fileURLWithPath: codex.path + ".reject-next-steer"), atomically: true, encoding: .utf8)
         let steerTaskID = try self.taskID(named: "Mention steer task")
+        _ = try waitFor("pause-response-button")
+        try click(waitFor("message-composer"))
         try type("@helper later")
+        try waitUntil(timeout: .seconds(10), "The held turn's composer contains the full mention and follow-up text.") {
+            self.composerText() == "@helper later"
+        }
         try waitForAbsence("mention-menu", timeout: .seconds(5))
         try keys("ctrl+Return")
         func queuedTexts() -> [String] {
