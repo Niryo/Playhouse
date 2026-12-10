@@ -656,7 +656,9 @@ extension LinuxUIFixture {
         _ = try waitFor("name:Agents used")
         try assertFinishedRows("Expanded Worked for")
         try assert(try query("codex-activity-detail-item_playhouse_subagent") == nil, "The collapsed row hides its detail.")
-        try click(waitFor("codex-activity-toggle-item_playhouse_subagent"))
+        let delegationToggle = "codex-activity-toggle-item_playhouse_subagent"
+        try assert(try revealInConversation(delegationToggle), "The delegation toggle should scroll into view before clicking it.")
+        try click(waitFor(delegationToggle))
         let detail = try waitFor("codex-activity-detail-item_playhouse_subagent", timeout: .seconds(5))
         try assert("\(detail.label) \(detail.value ?? "")".contains("Inspect the project structure and report relevant files."), "The delegation detail: \(detail.label)")
         let childThreadID = childIDs[0]
