@@ -848,7 +848,7 @@ extension LinuxUIFixture {
         }
         // The task's composer lies partly under where the chat is drawn, so a click there reaching
         // it shows the hidden chat takes no clicks, and the keyboard the chat had goes to the task.
-        let taskComposer = try waitFor("message-composer")
+        let taskComposer = try waitForStableFrame("message-composer", timeout: .seconds(15))
         let underLeft = max(taskComposer.left, chatFrame.left), underRight = min(taskComposer.right, chatFrame.right)
         let underTop = max(taskComposer.top, chatFrame.top), underBottom = min(taskComposer.bottom, chatFrame.bottom)
         try assert(underRight > underLeft && underBottom > underTop,

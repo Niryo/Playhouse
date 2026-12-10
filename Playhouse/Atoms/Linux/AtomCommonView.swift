@@ -43,7 +43,9 @@ extension PHView {
         if common.fixedHeight == true { view = PHAnyView(view.fixedSize(horizontal: false, vertical: true)) }
         if common.fixedSize == true { view = PHAnyView(view.fixedSize()) }
         if let priority = common.layoutPriority { view = PHAnyView(view.layoutPriority(priority)) }
-        if common.passThrough == true { view = PHAnyView(view.phPassesPointerThrough()) }
+        if let passThrough = common.passThrough {
+            view = PHAnyView(view.phPassesPointerThrough(passThrough))
+        }
         #if DEBUG
         // Debug ▸ Highlight Native Atoms outlines the atom, as macOS's AtomCommonModifier does. A
         // leaf, like macOS's atoms, gets its outline only while the item is on, so atoms cost

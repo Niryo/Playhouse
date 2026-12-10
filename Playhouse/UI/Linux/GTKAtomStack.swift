@@ -131,10 +131,9 @@ extension PHView {
 }
 
 extension SwiftCrossUI.View {
-    /// The view and its subtree never take pointer input, as SwiftUI's `allowsHitTesting(false)`
-    /// on an atom with `passThrough`: a click lands on whatever lies beneath it.
-    package func phPassesPointerThrough() -> some SwiftCrossUI.View {
-        inspect(.onCreate) { gtk_widget_set_can_target($0.widgetPointer, 0) }
+    /// Let pointer input reach the view underneath without rebuilding this subtree.
+    package func phPassesPointerThrough(_ passThrough: Bool = true) -> some SwiftCrossUI.View {
+        inspect([.onCreate, .afterUpdate]) { gtk_widget_set_can_target($0.widgetPointer, passThrough ? 0 : 1) }
     }
 }
 #endif
