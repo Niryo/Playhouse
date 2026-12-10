@@ -131,9 +131,10 @@ class BridgeTestHelpers01:
             }
     def finish_cli(self, process, command, expected_status=0, timeout=90):
         stdout, stderr = process.communicate(timeout=timeout)
-        self.assertEqual(
+        expected_statuses = expected_status if isinstance(expected_status, tuple) else (expected_status,)
+        self.assertIn(
             process.returncode,
-            expected_status,
+            expected_statuses,
             f"CLI exit mismatch for {command}: stdout={stdout!r}; stderr={stderr!r}",
         )
         lines = [line for line in stdout.splitlines() if line.strip()]
