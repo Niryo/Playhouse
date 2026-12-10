@@ -140,7 +140,9 @@ extension LinuxUIFixture {
         try assert((thinking["interruptibleThreadIDs"] as? [String] ?? []).contains(threadID), "The daemon should report the window's thinking turn as interruptible.")
 
         _ = try waitFor("codex-activity-disclosure", timeout: .seconds(10))
-        _ = try waitFor("codex-activity-disclosure", timeout: .seconds(10)) { $0.value == "Expanded, down chevron" }
+        let stopActivity = "codex-activity-disclosure"
+        _ = try waitFor(stopActivity, timeout: .seconds(10)) { $0.value == "Expanded, down chevron" }
+        _ = try waitFor("codex-activity-thinking", timeout: .seconds(10))
         let stop = try waitFor("pause-response-button", timeout: .seconds(10)) { $0.enabled }
         try click(stop)
         // The window shows the stop at once, while the provider still holds its acknowledgment.

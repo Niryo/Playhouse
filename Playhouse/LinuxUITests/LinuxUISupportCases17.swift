@@ -121,6 +121,14 @@ extension LinuxUIFixture {
         return [element.label, element.value ?? ""].joined(separator: " ")
     }
 
+    func openToolCallGroup(_ id: String) throws {
+        if try scrollTranscriptUntilExists(id)?.value == "collapsed" {
+            _ = try revealInConversation(id)
+            try click(waitFor(id))
+            _ = try waitFor(id) { $0.value == "expanded" }
+        }
+    }
+
     /// The macOS `assertEarlierTurnToolCallsRenderInline`: an earlier turn's calls render inline
     /// between its messages once a later turn starts.
     func assertEarlierTurnToolCallsRenderInline(provider: String, executableName: String, callIDs: [String], summaries: [String]) throws {
@@ -160,6 +168,13 @@ extension LinuxUIFixture {
 
         let scrollView = "conversation-scroll-view"
         try assert(try revealWholeTranscript(), "The earlier turn should load as the reader scrolls up.")
+        let group = "conversation-tool-group-\(callIDs[1])"
+        let collapsedGroup = try unwrap(try scrollTranscriptUntilExists(group), "The tool call group shows in history.")
+        try assert(collapsedGroup.label == "3 tool calls" && collapsedGroup.value == "collapsed", "Three consecutive tools are grouped.")
+        for id in callIDs.dropFirst() {
+            try waitForAbsence("conversation-tool-call-\(id)")
+        }
+        try openToolCallGroup(group)
         let rows = callIDs.map { "conversation-tool-call-\($0)" }
         for row in rows {
             try assert(try scrollTranscriptUntilExists(row) != nil, "The earlier turn's call should render inline: \(row)")
@@ -256,6 +271,7 @@ extension LinuxUIFixture {
         try openTask(named: title)
         try assert(try revealWholeTranscript(), "The reopened conversation should load the earlier turn as the reader scrolls up.")
         try assert(try scrollTranscriptUntilExists(rows[0]) != nil, "The earlier turn's calls should still render inline after reopening the task.")
+        try assert(try scrollTranscriptUntilExists(group)?.value == "collapsed", "Reopening the task starts with the group collapsed.")
         try assert(try shownText(statusCommand).contains("git status --short"), "The reopened row shows its command.")
     }
 }

@@ -315,7 +315,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(revealWholeTranscript())
         assertSkipped("after reopening")
     }
-    // case-contract: test_codex_interrupted_turn_blocks_with_reason_and_can_retry | Turn start persists In Progress; a genuine interrupted outcome remains Blocked with its reason, while restart recovery returns stale In Progress work to Waiting Response with its prompt and conversation available. A saved prompt whose turn never started returns to Waiting Response with its draft intact and can be continued; a turn running when the window quits cleanly or is killed keeps running in the bridge daemon, stays In Progress with its prompt visible after relaunch, finishes, and allows a follow-up. Interrupted outcomes and diagnostics persist across connections; a new prompt can finish in Review. The live turn's activity section renders open and folds away when the interrupted turn settles without an answer, on the conversation that stayed open; the interrupted turn adds no final answer and keeps the activity it reported. A queued follow-up remains visible as needing action after interruption, survives reopening, and is dispatched only after an explicit retry; the completed retry becomes the task's latest saved prompt. Recovering a never-started turn into Waiting Response starts Ping once.
+    // case-contract: test_codex_interrupted_turn_blocks_with_reason_and_can_retry | Turn start persists In Progress; a genuine interrupted outcome remains Blocked with its reason, while restart recovery returns stale In Progress work to Waiting Response with its prompt and conversation available. A saved prompt whose turn never started returns to Waiting Response with its draft intact and can be continued; a turn running when the window quits cleanly or is killed keeps running in the bridge daemon, stays In Progress with its prompt visible after relaunch, finishes, and allows a follow-up. Interrupted outcomes and diagnostics persist across connections; a new prompt can finish in Review. The live turn's activity section starts expanded and folds away when the interrupted turn settles with commentary but no answer, on the conversation that stayed open; the interrupted turn adds no final answer and keeps the activity it reported. A queued follow-up remains visible as needing action after interruption, survives reopening, and is dispatched only after an explicit retry; the completed retry becomes the task's latest saved prompt. Recovering a never-started turn into Waiting Response starts Ping once.
     func test_codex_interrupted_turn_blocks_with_reason_and_can_retry() throws {
         _ = try runCLI(["task", "create", "--title", "Interrupted turn", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-interrupted").path
@@ -325,14 +325,15 @@ extension PlayhouseUITests {
         element("message-composer").typeText("Start work that will be interrupted.")
         element("send-message-button").click()
         XCTAssertTrue(element("ai-question-form-title").waitToExist(timeout: 10))
+        XCTAssertTrue(transcriptMessage("Checking the repository before proceeding.").waitToExist(timeout: 10))
         let interruptedActivity = element("codex-activity-disclosure")
         XCTAssertTrue(interruptedActivity.waitToExist(timeout: 10), "A live turn should surface its activity section.")
-        XCTAssertTrue(waitUntil({ interruptedActivity.value as? String == "Expanded, down chevron" }, timeout: 10),
-                      "A turn in flight should show its work instead of hiding it behind Working for.")
-        // The lone reported activity is still running, so it occupies the live slot
-        // outside the section; the open section itself has nothing inside it yet.
+        XCTAssertTrue(waitUntil({ interruptedActivity.value as? String == "Expanded, down chevron" }, timeout: 10))
+        // The lone reported activity still occupies the live slot outside the expanded section.
         XCTAssertTrue(element("codex-activity-row-item_fixture_interrupted_command").waitToExist(timeout: 10),
                       "The live turn should render its reported activity without a click.")
+        XCTAssertTrue(revealInConversation(interruptedActivity))
+        XCTAssertTrue(waitUntil({ interruptedActivity.value as? String == "Expanded, down chevron" }, timeout: 5))
         let interruptedID = try taskID(named: "Interrupted turn")
         let queuedText = "Follow up after I review the interrupted turn."
         let queued = try runCLI(["conversation", "queue", interruptedID, "--message", queuedText])["result"] as? [String: Any]
@@ -341,8 +342,12 @@ extension PlayhouseUITests {
         // The bar's container is not an accessibility element of its own; its Steer button is.
         XCTAssertTrue(element("steer-queued-message-\(queuedID.uppercased())").waitToExist(timeout: 10), "The queued follow-up should show above the composer.")
         selectQuestionOption("Blue")
-        typeIntoField(element("ai-question-answer-token"), text: "fixture-secret")
-        element("submit-ai-answers-button").click()
+        let tokenField = element("ai-question-answer-token")
+        XCTAssertTrue(revealInConversation(tokenField))
+        typeIntoField(tokenField, text: "fixture-secret")
+        let submitAnswers = element("submit-ai-answers-button")
+        XCTAssertTrue(revealInConversation(submitAnswers))
+        submitAnswers.click()
 
         XCTAssertTrue(element("codex-chat-error").waitToExist(timeout: 10))
         // The turn settles with no answer. Its reported activity keeps the section

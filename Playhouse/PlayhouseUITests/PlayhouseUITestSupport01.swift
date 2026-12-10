@@ -47,8 +47,8 @@ extension PlayhouseUITests {
 
         let stopActivity = element("codex-activity-disclosure")
         XCTAssertTrue(stopActivity.waitToExist(timeout: 10), "A thinking turn should surface its activity section.")
-        XCTAssertTrue(waitUntil({ stopActivity.value as? String == "Expanded, down chevron" }, timeout: 10),
-                      "A thinking turn should show its work instead of hiding it behind Working for.")
+        XCTAssertTrue(waitUntil({ stopActivity.value as? String == "Expanded, down chevron" }, timeout: 10))
+        XCTAssertTrue(element("codex-activity-thinking").waitToExist(timeout: 10), "The running tool should show Thinking.")
         let stop = element("pause-response-button")
         XCTAssertTrue(waitUntil({ stop.isEnabled }, timeout: 10), "Stop should be enabled while the provider turn is active, before any text is written.")
         stop.click()
@@ -526,6 +526,14 @@ extension PlayhouseUITests {
 
         let scrollView = element("conversation-scroll-view")
         XCTAssertTrue(revealWholeTranscript(), "The earlier turn should load as the reader scrolls up.")
+        let group = element("conversation-tool-group-\(callIDs[1])")
+        XCTAssertTrue(scrollTranscriptUntilExists(group))
+        XCTAssertEqual(group.label, "3 tool calls")
+        XCTAssertEqual(group.value as? String, "collapsed")
+        for id in callIDs.dropFirst() {
+            XCTAssertFalse(element("conversation-tool-call-\(id)").exists)
+        }
+        openToolCallGroup(group.identifier)
         let rows = callIDs.map { element("conversation-tool-call-\($0)") }
         for row in rows {
             XCTAssertTrue(scrollTranscriptUntilExists(row), "The earlier turn's call should render inline: \(row.identifier)")
@@ -626,7 +634,19 @@ extension PlayhouseUITests {
         XCTAssertTrue(scrollTranscriptUntilExists(element("conversation-tool-call-\(callIDs[0])")),
                       "The earlier turn's calls should still render inline after reopening the task.")
         XCTAssertTrue(text(of: element("conversation-tool-call-command-\(callIDs[0])")).contains("git status --short"))
+        XCTAssertTrue(scrollTranscriptUntilExists(group))
+        XCTAssertEqual(group.value as? String, "collapsed", "Reopening the task starts with the group collapsed.")
     }
+    func openToolCallGroup(_ identifier: String) {
+        let group = element(identifier)
+        XCTAssertTrue(scrollTranscriptUntilExists(group), "Tool call group should be in the transcript: \(identifier)")
+        if group.value as? String == "collapsed" {
+            XCTAssertTrue(revealInConversation(group))
+            group.click()
+            XCTAssertTrue(waitUntil({ group.value as? String == "expanded" }, timeout: 5))
+        }
+    }
+
     /// Expands the latest turn's Worked for summary when it is collapsed.
     func expandLatestWorkedFor() -> Bool {
         let disclosure = element("codex-activity-disclosure")

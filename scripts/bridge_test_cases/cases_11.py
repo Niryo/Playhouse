@@ -678,7 +678,7 @@ class BridgeTestCases11:
         page_texts = [message["text"] for message in page_messages]
         self.assertLess(page_texts.index(final_text), last_user,
                         "The streamed turn should sit before the follow-up, where a reopened window holds it back.")
-    # case-contract: test_claude_earlier_turn_tool_calls_render_inline | A Claude Code fixture turn that writes commentary, runs shell commands (one failing) and an MCP call, then answers keeps each call in Playhouse's own transcript placed after the message written before it. Once a later turn starts, CLI/XPC history still returns the earlier turn's calls as timeline activities, apart from the latest turn's activities: each shell call carries its stated purpose, its exact command and the output it returned, the failing call reports failed, and the MCP call exposes neither its arguments nor its raw result. A history page returns only the calls placed on its own messages, so the newest page carries none of them and the page before it carries them all. While its turn is the latest, a call stays in Worked for and is not shown inline. Once a later turn starts, the visible conversation shows each earlier call inline between those messages, in order, each shell call as one line with the tool's name and the start of its command, a command longer than the row or spanning several lines cut to its first line with an ellipsis, which expands to its purpose and full IN and OUT blocks; the MCP row has no IN or OUT block, the turn's answer renders a numbered list written right under a paragraph line as separate items whose inline code text is unchanged, and the rows are still there after reopening the task.
+    # case-contract: test_claude_earlier_turn_tool_calls_render_inline | A Claude Code fixture turn that writes commentary, runs shell commands (one failing) and an MCP call, then answers keeps each call in Playhouse's own transcript placed after the message written before it. Once a later turn starts, CLI/XPC history still returns the earlier turn's calls as timeline activities, apart from the latest turn's activities: each shell call carries its stated purpose, its exact command and the output it returned, the failing call reports failed, and the MCP call exposes neither its arguments nor its raw result. A history page returns only the calls placed on its own messages, so the newest page carries none of them and the page before it carries them all. While its turn is the latest, a call stays in Worked for and is not shown inline. Once a later turn starts, the visible conversation shows a single earlier call inline and three consecutive calls in a collapsed group after the second message. Expanding the group reveals each earlier call in order, each shell call as one line with the tool's name and the start of its command, a command longer than the row or spanning several lines cut to its first line with an ellipsis, which expands to its purpose and full IN and OUT blocks; the MCP row has no IN or OUT block, the turn's answer renders a numbered list written right under a paragraph line as separate items whose inline code text is unchanged, and the group is collapsed again after reopening the task.
     def test_claude_earlier_turn_tool_calls_render_inline(self):
         environment = self.install_claude_fixture("claude-fixture-timeline-tools")
         self.assert_earlier_turn_tool_calls_in_history(
@@ -686,7 +686,7 @@ class BridgeTestCases11:
             ("toolu_timeline_status", "toolu_timeline_list", "toolu_timeline_fail", "toolu_timeline_mcp"),
             ("Check repository status", "List fixture files"),
         )
-    # case-contract: test_codex_earlier_turn_tool_calls_render_inline | A Codex app-server fixture thread whose earlier turn reports commentary, command executions (one failing) and an MCP call between its messages keeps those items in their place in history: once a later turn starts, CLI/XPC history returns each earlier call as a timeline activity placed after the message the thread listed before it, with its working directory, exact command and aggregated output, the failing command reports failed, and the MCP call exposes neither its arguments nor its raw result. Commentary on either side of a call stays a separate message instead of merging across it. A history page returns only the calls placed on its own messages, so the newest page carries none of them and the page before it carries them all. While its turn is the latest, a call stays in Worked for and is not shown inline. Once a later turn starts, the visible conversation shows each earlier call inline between those messages, in order, each shell call as one line with the tool's name and the start of its command, a command longer than the row or spanning several lines cut to its first line with an ellipsis, which expands to its working directory and full IN and OUT blocks; the MCP row has no IN or OUT block, the turn's answer renders a numbered list written right under a paragraph line as separate items whose inline code text is unchanged, and the rows are still there after reopening the task.
+    # case-contract: test_codex_earlier_turn_tool_calls_render_inline | A Codex app-server fixture thread whose earlier turn reports commentary, command executions (one failing) and an MCP call between its messages keeps those items in their place in history: once a later turn starts, CLI/XPC history returns each earlier call as a timeline activity placed after the message the thread listed before it, with its working directory, exact command and aggregated output, the failing command reports failed, and the MCP call exposes neither its arguments nor its raw result. Commentary on either side of a call stays a separate message instead of merging across it. A history page returns only the calls placed on its own messages, so the newest page carries none of them and the page before it carries them all. While its turn is the latest, a call stays in Worked for and is not shown inline. Once a later turn starts, the visible conversation shows a single earlier call inline and three consecutive calls in a collapsed group after the second message. Expanding the group reveals each earlier call in order, each shell call as one line with the tool's name and the start of its command, a command longer than the row or spanning several lines cut to its first line with an ellipsis, which expands to its working directory and full IN and OUT blocks; the MCP row has no IN or OUT block, the turn's answer renders a numbered list written right under a paragraph line as separate items whose inline code text is unchanged, and the group is collapsed again after reopening the task.
     def test_codex_earlier_turn_tool_calls_render_inline(self):
         executable = self.data_directory / "codex-fixture-unique-turns-timeline-tool-calls"
         copy_file(Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py", executable)
@@ -699,13 +699,35 @@ class BridgeTestCases11:
             ("item_timeline_status", "item_timeline_list", "item_timeline_fail", "item_timeline_mcp"),
             ("in /tmp/playhouse-fixture", "in /tmp/playhouse-fixture"),
         )
-    # case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. While the turn runs, the visible conversation shows each call right after the message written before it, below that message and above the next one, in the order the calls ran, each settling to Completed in place; a call made after a progress message is never listed above it in Working for. Once the turn finishes, the calls leave the transcript and fold into Worked for with the turn's progress, which lists each of them.
+    # case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, an expanded Worked for shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
     def test_claude_running_turn_shows_tool_calls_after_their_messages(self):
         environment = self.install_claude_fixture("claude-fixture-timeline-tools")
         call_ids = ("toolu_timeline_status", "toolu_timeline_list", "toolu_timeline_fail", "toolu_timeline_mcp")
         task_id = self.create_task("Running turn tool calls", provider="claude")["id"]
-        sent, events = self.call_cli("conversation", "send", task_id, "--message", "Please show-tool-calls-inline.",
-                                     extra_environment=environment)
+        fixture = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
+        Path(fixture + ".timeline-tools-finished-pause").touch()
+        ready = Path(fixture + ".timeline-tools-finished-ready")
+        release = Path(fixture + ".timeline-tools-finished-release")
+        process = self.start_cli("conversation", "send", task_id, "--message", "Please show-tool-calls-inline.",
+                                 extra_environment=environment)
+        try:
+            self.wait_for_marker(ready, True, "The final tool should finish before the fixture releases its answer.")
+
+            def all_tools_finished():
+                held = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=environment)[0])
+                self.assertFalse(any(message.get("phase") == "final_answer" for message in held["messages"]))
+                statuses = {row["id"]: row["status"] for row in held["activities"] if row["id"] in call_ids}
+                return statuses == dict(zip(call_ids, ("completed", "completed", "failed", "completed")))
+
+            self.wait_for(all_tools_finished, "History should list all four tools as settled before the answer.")
+            task = self.assert_success(self.call_cli("task", "get", task_id)[0])
+            runtime = self.assert_success(self.call_cli("conversation", "runtime")[0])
+            self.assertIn(task["claudeSessionID"], runtime["activeThreadIDs"])
+        finally:
+            release.touch()
+            stdout, stderr = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, stderr)
+        *events, sent = [json.loads(line) for line in stdout.splitlines() if line.strip()]
         self.assert_success(sent)
         streamed = {}
         for event in events:
@@ -722,6 +744,14 @@ class BridgeTestCases11:
         # names the message it followed, which is where a window shows it while the turn runs.
         latest = {activity["id"]: activity.get("afterMessageID") for activity in history["activities"] if activity["id"] in call_ids}
         self.assertEqual(latest, expected, "History read while the turn is the latest should place each call after its message.")
+        self.assertEqual(tuple(latest), call_ids, "The call group retains separate IDs in execution order.")
+        reloaded = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=environment)[0])
+        self.assertEqual(
+            [(activity["id"], activity.get("afterMessageID")) for activity in reloaded["activities"]
+             if activity["id"] in call_ids],
+            list(expected.items()),
+            "A fresh connection should restore the individual calls in the same groups and order.",
+        )
         self.assertEqual(streamed, {call_id: {anchor} for call_id, anchor in expected.items()},
                          "Every streamed update of a call should carry the message it follows.")
         self.assertTrue(all(activity["status"] in ("completed", "failed") for activity in history["activities"] if activity["id"] in call_ids),

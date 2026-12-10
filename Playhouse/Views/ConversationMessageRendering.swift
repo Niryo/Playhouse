@@ -6,21 +6,23 @@ import PlayhouseUI
 extension TaskConversationView {
 
     @PHViewBuilder
-    package var activityDisclosureButtonLabel: some PHView {
+    package func activityDisclosureButtonLabel(isExpanded: Bool) -> some PHView {
         if isDisplayingActiveResponse, let responseStartedAt {
             PHTimelineView(.periodic(from: responseStartedAt, by: 1)) { timeline in
                 activityDisclosureContents(
-                    workingFor: Self.durationLabel(Self.elapsedSeconds(since: responseStartedAt, now: timeline.date))
+                    workingFor: Self.durationLabel(Self.elapsedSeconds(since: responseStartedAt, now: timeline.date)),
+                    isExpanded: isExpanded
                 )
             }
         } else {
             activityDisclosureContents(
-                workedFor: completedResponseDuration.map(Self.durationLabel) ?? (hasCompletedAssistantResponse ? "" : nil)
+                workedFor: completedResponseDuration.map(Self.durationLabel) ?? (hasCompletedAssistantResponse ? "" : nil),
+                isExpanded: isExpanded
             )
         }
     }
 
-    package func activityDisclosureContents(workingFor: String? = nil, workedFor: String? = nil) -> some PHView {
+    package func activityDisclosureContents(workingFor: String? = nil, workedFor: String? = nil, isExpanded: Bool) -> some PHView {
         return AtomStack(props: StackProps(axis: "h", spacing: 7, hitSurface: true), common: AtomCommon(fillWidth: true)) {
             if let workingFor {
                 AtomText(
@@ -36,7 +38,7 @@ extension TaskConversationView {
                 AtomText(props: TextProps(text: "Codex activity", size: 12, weight: "medium", color: "secondary"))
             }
             AtomIcon(
-                props: IconProps(name: (isActivityExpanded ? PHIcon.chevronDown : PHIcon.chevronRight).name, size: 9, weight: "semibold"),
+                props: IconProps(name: (isExpanded ? PHIcon.chevronDown : PHIcon.chevronRight).name, size: 9, weight: "semibold"),
                 common: AtomCommon(testID: "codex-activity-chevron")
             )
         }

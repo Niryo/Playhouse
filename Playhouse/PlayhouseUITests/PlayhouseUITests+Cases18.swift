@@ -503,7 +503,7 @@ extension PlayhouseUITests {
                       "Opening the conversation shows the model its stored turns last ran on.")
         attachElementScreenshot(historyModelPicker, named: "Model resolved from the conversation's stored turns")
     }
-    // case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows collapse inside Worked for alongside other Codex activity; expanding it reveals clickable agent rows. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
+    // case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows appear inside the expanded Worked for section alongside other Codex activity and remain clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
     func test_conversation_shows_subagent_delegation() throws {
         let fixtureRoot = WorkspaceFixture.root
         let fixtureOwnerMarker = fixtureRoot.appendingPathComponent(".playhouse-bridge-fixture")
@@ -597,14 +597,15 @@ extension PlayhouseUITests {
                       "The fixture should pause after the final answer appears but before the turn completes.")
         XCTAssertTrue(waitUntil({
             activityDisclosure.label.contains("Worked for")
-                && activityDisclosure.value as? String == "Collapsed, right chevron"
+                && activityDisclosure.value as? String == "Expanded, down chevron"
                 && self.transcriptContains("The subagent inspected the project structure")
-        }, timeout: 10), "The final answer should immediately produce a clean collapsed Worked for section.")
+        }, timeout: 10), "The final answer should immediately produce an expanded Worked for section.")
         XCTAssertEqual(element("pause-response-button").label, "Stop response",
                        "The final-answer transition should be checked while the turn is still responding.")
+        let settledDetails = element("codex-activity-details")
         for childID in ["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000004"] {
-            XCTAssertFalse(element("codex-subagent-row-\(childID)").exists,
-                           "Agent rows should move inside Worked for as soon as the final answer arrives.")
+            XCTAssertTrue(settledDetails.descendants(matching: .any).matching(identifier: "codex-subagent-row-\(childID)").firstMatch.waitToExist(timeout: 5),
+                          "Agent rows should be inside Worked for when the final answer appears.")
         }
         try "Allow the parent turn to complete.\n".write(to: finalAnswerRelease, atomically: true, encoding: .utf8)
         XCTAssertTrue(waitUntil({
@@ -665,17 +666,13 @@ extension PlayhouseUITests {
 
         XCTAssertTrue(activityDisclosure.waitToExist(timeout: 20), "A delegated task should appear in conversation activity.")
         XCTAssertTrue(activityDisclosure.label.contains("Worked for"), "The completed turn should use the Worked for disclosure.")
-        XCTAssertEqual(activityDisclosure.value as? String, "Collapsed, right chevron",
-                       "The final answer should arrive with all Codex activity collapsed.")
+        XCTAssertEqual(activityDisclosure.value as? String, "Expanded, down chevron",
+                       "The final answer should arrive with Worked for expanded.")
         XCTAssertTrue(transcriptContains("The subagent inspected the project structure"),
-                      "The final answer should remain visible while agent details are collapsed.")
-        for childID in ["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000004"] {
-            XCTAssertFalse(element("codex-subagent-row-\(childID)").exists,
-                           "Agent rows should be hidden inside the collapsed Worked for disclosure.")
-        }
-        activityDisclosure.click()
+                      "The final answer should remain visible alongside agent activity.")
+        openToolCallGroup("codex-activity-tool-group-item_playhouse_subagent")
         let activityRow = element("codex-activity-row-item_playhouse_subagent")
-        XCTAssertTrue(activityRow.waitToExist(timeout: 10))
+        XCTAssertTrue(scrollTranscriptUntilExists(activityRow), "The delegation row should remain available above the last message.")
         XCTAssertTrue(activityRow.label.contains("Task delegated to subagent"))
         XCTAssertTrue(activityRow.label.contains("Completed"))
         XCTAssertTrue(app.staticTexts["Agents used"].exists)
@@ -721,12 +718,7 @@ extension PlayhouseUITests {
         openTask(named: "Subagent delegation")
         XCTAssertTrue(activityDisclosure.waitToExist(timeout: 10))
         XCTAssertTrue(activityDisclosure.label.contains("Worked for"), "The reopened final answer should retain the Worked for disclosure.")
-        XCTAssertEqual(activityDisclosure.value as? String, "Collapsed, right chevron")
-        for childID in ["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000004"] {
-            XCTAssertFalse(element("codex-subagent-row-\(childID)").exists,
-                           "Agent rows should remain collapsed inside Worked for after reopening.")
-        }
-        activityDisclosure.click()
+        XCTAssertEqual(activityDisclosure.value as? String, "Expanded, down chevron")
         XCTAssertTrue(element("codex-subagent-row-00000000-0000-0000-0000-000000000002").label.contains("finished working"), "The completed child should remain inspectable after reopening the task.")
         XCTAssertTrue(element("codex-subagent-row-00000000-0000-0000-0000-000000000003").label.contains("was interrupted"), "The interrupted child should remain inspectable after reopening the task.")
         XCTAssertTrue(element("codex-subagent-row-00000000-0000-0000-0000-000000000004").exists, "The unknown child kind should remain inspectable after reopening the task.")

@@ -208,6 +208,7 @@ Playhouse.render(h(DMs));
         try waitUntil(timeout: .seconds(10), "The window shows the commentary OpenCode wrote before its tools.") {
             self.transcriptContains("Looking at the repository first.")
         }
+        try openToolCallGroup("codex-activity-tool-group-call_shell")
         let shellRow = try waitFor("codex-activity-row-call_shell", timeout: .seconds(10))
         let editRow = try waitFor("codex-activity-row-call_edit", timeout: .seconds(10))
         try assert(shellRow.label == "Running echo fixture-shell, Completed" || shellRow.name == "Running echo fixture-shell, Completed",

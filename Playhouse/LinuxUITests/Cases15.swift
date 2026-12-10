@@ -563,8 +563,7 @@ extension LinuxUIFixture {
         try openTask(named: "Held Claude conversation")
         try waitUntil(timeout: .seconds(20), "The held conversation should show its own answer once released.") { try self.transcriptMessage("OK.") != nil }
         // Opening the settled, still empty Worked for must not bring Thinking back.
-        let disclosure = try waitFor("codex-activity-disclosure", timeout: .seconds(10)) { $0.label.hasPrefix("Worked for") }
-        try click(disclosure)
+        _ = try waitFor("codex-activity-disclosure", timeout: .seconds(10)) { $0.label.hasPrefix("Worked for") }
         _ = try waitFor("codex-activity-disclosure", timeout: .seconds(5)) { $0.value == "Expanded, down chevron" }
         try assert(try query("codex-activity-thinking") == nil, "Thinking should disappear once the turn settles.")
 

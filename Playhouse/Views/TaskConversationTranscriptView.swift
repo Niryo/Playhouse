@@ -63,13 +63,13 @@ extension TaskConversationView {
                                             // What belongs to the newest turn waits below an earlier chat page
                                             // the reader jumped to.
                                             if !isBrowsingEarlier {
-                                                PHForEach(liveChatPageRecalls) { activity in
+                                                PHForEach(liveChatPageRecalls(inlineToolIDs: rowContext.inlineToolIDs)) { activity in
                                                     if let pageID = activity.recalledChatPageID {
                                                         ChatPageRecallRow(activityID: activity.id, pageID: pageID)
                                                     }
                                                 }
                                                 if shouldShowActivityDisclosure, activityDisclosureAnchorID == nil {
-                                                    activityList
+                                                    activityList(inlineToolIDs: rowContext.inlineToolIDs)
                                                 }
                                             }
                                         } else {
@@ -86,7 +86,7 @@ extension TaskConversationView {
                                                 emptyConversationPlaceholder
                                             }
                                             if shouldShowActivityDisclosure {
-                                                activityList
+                                                activityList(inlineToolIDs: rowContext.inlineToolIDs)
                                             }
                                             PHForEach(providerBoundaries) { boundary in
                                                 providerBoundaryRow(boundary)
@@ -112,6 +112,9 @@ extension TaskConversationView {
                                             }
                                             PHForEach(activities.filter { $0.isContextCompaction && $0.timelineOrder == nil }) { activity in
                                                 contextCompactionTimelineRow(activity)
+                                            }
+                                            if isDisplayingActiveResponse && activities.contains(where: { $0.isActive && Self.isToolActivity($0) }) {
+                                                thinkingRow
                                             }
                                         }
                                     }
@@ -320,11 +323,9 @@ extension TaskConversationView {
     /// in Working for, which sits above that reply, and shows each later call after the reply or
     /// steer it followed, so a call never renders above a message written before it. Once the
     /// turn finishes and its progress folds into Worked for, its calls fold in with it.
-    /// `latestTurnIDs` names only the latest turn's calls shown that way.
-    package var inlineToolCalls: (byMessageID: [String: [ConversationActivity]], ids: Set<String>, latestTurnIDs: Set<String>) {
+    package var inlineToolCalls: (byMessageID: [String: [ConversationActivity]], ids: Set<String>) {
         var byMessageID: [String: [ConversationActivity]] = [:]
         var ids = Set<String>()
-        var latestTurnIDs = Set<String>()
         let latestTurnID = latestConversationTurnID
         if !timelineActivities.isEmpty {
             var turnByMessageID: [String: String] = [:]
@@ -335,27 +336,26 @@ extension TaskConversationView {
                 byMessageID[anchor, default: []].append(activity)
             }
         }
-        // The running operation keeps its own row at the bottom of the turn.
-        let latestCalls = activities.filter { $0.isTimelineToolCall && $0.afterMessageID != nil && $0.id != activeProcess?.id }
-        guard !latestCalls.isEmpty, let disclosureAnchorID = activityDisclosureAnchorID else { return (byMessageID, ids, []) }
+        // A standalone running operation keeps its own row at the bottom of the turn.
+        let activeProcessID = activeProcess?.id
+        let latestCalls = activities.filter { $0.isTimelineToolCall && $0.afterMessageID != nil && $0.id != activeProcessID }
+        guard !latestCalls.isEmpty, let disclosureAnchorID = activityDisclosureAnchorID else { return (byMessageID, ids) }
         let shown = conversationMessages
-        guard let disclosureIndex = shown.firstIndex(where: { $0.id == disclosureAnchorID }) else { return (byMessageID, ids, []) }
+        guard let disclosureIndex = shown.firstIndex(where: { $0.id == disclosureAnchorID }) else { return (byMessageID, ids) }
         let anchorsBelowDisclosure = Set(shown[disclosureIndex...].map(\.id))
         for activity in latestCalls {
             guard let anchor = activity.afterMessageID, anchorsBelowDisclosure.contains(anchor),
                   ids.insert(activity.id).inserted else { continue }
-            latestTurnIDs.insert(activity.id)
             byMessageID[anchor, default: []].append(activity)
         }
-        return (byMessageID, ids, latestTurnIDs)
+        return (byMessageID, ids)
     }
 
     /// The standalone chat's page recalls in the latest turn. They render as their own lines the
     /// moment the call is seen instead of waiting inside the collapsed work disclosure.
-    package var liveChatPageRecalls: [ConversationActivity] {
+    private func liveChatPageRecalls(inlineToolIDs: Set<String>) -> [ConversationActivity] {
         guard task.isStandaloneChat else { return [] }
-        let inlineIDs = inlineToolCalls.ids
-        return activities.filter { $0.recalledChatPageID != nil && !inlineIDs.contains($0.id) }
+        return activities.filter { $0.recalledChatPageID != nil && !inlineToolIDs.contains($0.id) }
     }
 
     /// How long a live operation runs, in seconds, before it leaves the activity list for its own row.
@@ -363,15 +363,23 @@ extension TaskConversationView {
     /// for it to show that the list doesn't.
     package static let activeProcessSettleDelay: TimeInterval = 1
 
-    /// The latest live operation, once it has run for `activeProcessSettleDelay`: since its start
+    /// The latest live operation on its own, once it has run for `activeProcessSettleDelay`: since its start
     /// when that is known, as for a reopened task's long command, else since this window saw it.
     /// A provider can report an operation's start and end together (Codex reports the commands
     /// of a code cell once they ran, and a backlog of events arrives at once), and a row for each
     /// would flash Running and vanish before it could be read. Until then it waits in the list.
     package var activeProcess: ConversationActivity? {
         guard let process = latestActiveProcess else { return nil }
-        if process.id == settledActiveProcessID { return process }
-        guard let startedAt = process.startedAt, Date().timeIntervalSince(startedAt) >= Self.activeProcessSettleDelay else { return nil }
+        let hasRunLongEnough = process.startedAt.map {
+            Date().timeIntervalSince($0) >= Self.activeProcessSettleDelay
+        } ?? false
+        guard process.id == settledActiveProcessID || hasRunLongEnough else { return nil }
+        // Agents and compactions have their own sections. Check adjacency in the tool list.
+        let calls = activities.filter(\.isTimelineToolCall)
+        if let index = calls.firstIndex(where: { $0.id == process.id }) {
+            let neighbors = [index - 1, index + 1].filter { calls.indices.contains($0) }
+            if neighbors.contains(where: { ToolCallRun.canGroup(calls[$0], with: process) }) { return nil }
+        }
         return process
     }
 
@@ -389,51 +397,51 @@ extension TaskConversationView {
             .element
     }
 
+    // Delegation and chat recalls have their own progress presentation.
+    private static func isToolActivity(_ activity: ConversationActivity) -> Bool {
+        !activity.isAgentDelegation && !activity.isContextCompaction && activity.recalledChatPageID == nil
+    }
+
     @PHViewBuilder
-    package var activityList: some PHView {
-        let inline = inlineToolCalls
-        let inlineIDs = inline.ids
-        let activeIDsOutside = Set(activeSubagents.map(\.id) + [activeProcess?.id].compactMap { $0 })
-            .union(inlineIDs)
-        let expandedActivities = activities.filter {
-            !$0.isSubagent && !$0.isContextCompaction && !activeIDsOutside.contains($0.id)
-                && !(task.isStandaloneChat && $0.recalledChatPageID != nil)
-        }
-        let completedAgentActivities = activities.filter { $0.isSubagent && !$0.isActive }
-        if isDisplayingActiveResponse && progressMessages.isEmpty && expandedActivities.isEmpty
-            && completedAgentActivities.isEmpty && activeProcess == nil && activeSubagents.isEmpty
-            // Earlier turns' calls sit beside their own messages and say nothing about this
-            // turn's progress; only this turn's calls shown inline replace Thinking.
-            && liveChatPageRecalls.isEmpty && inline.latestTurnIDs.isEmpty {
+    package func activityList(inlineToolIDs: Set<String>) -> some PHView {
+        if isDisplayingActiveResponse && progressMessageIDs.isEmpty && activities.allSatisfy(\.isContextCompaction) {
             thinkingRow
         } else {
-            activityDisclosure(expandedActivities: expandedActivities, completedAgentActivities: completedAgentActivities)
+            activityDisclosure(inlineToolIDs: inlineToolIDs)
         }
     }
 
-    package func activityDisclosure(expandedActivities: [ConversationActivity], completedAgentActivities: [ConversationActivity]) -> some PHView {
-        AtomStack(props: StackProps(axis: "v", spacing: 8, align: "leading")) {
-            AtomButton(props: ButtonProps(style: "plain"), common: AtomCommon(help: "Show or hide Codex activity details"), action: {
+    private func activityDisclosure(inlineToolIDs: Set<String>) -> some PHView {
+        let isExpanded = activityExpansionOverride
+            ?? (isDisplayingActiveResponse || hasCompletedAssistantResponse)
+        return AtomStack(props: StackProps(axis: "v", spacing: 8, align: "leading")) {
+            AtomButton(props: ButtonProps(style: "plain"), common: AtomCommon(help: "Show or hide activity details"), action: {
                 phWithAnimation(.easeInOut(duration: 0.16)) {
-                    isActivityExpanded.toggle()
+                    activityExpansionOverride = !isExpanded
                 }
             }) {
-                activityDisclosureButtonLabel
+                activityDisclosureButtonLabel(isExpanded: isExpanded)
             }
-            .accessibilityValue(isActivityExpanded ? "Expanded, down chevron" : "Collapsed, right chevron")
-            .accessibilityHint("Shows Codex progress messages and completed activity details.")
+            .accessibilityValue(isExpanded ? "Expanded, down chevron" : "Collapsed, right chevron")
+            .accessibilityHint("Shows progress messages and activity details.")
             .accessibilityIdentifier("codex-activity-disclosure")
-
 
             AtomDivider(common: AtomCommon(opacity: 0.32))
                 .accessibilityElement()
                 .accessibilityLabel("Separator between work duration and response")
 
-            if isActivityExpanded {
+            if isExpanded {
+                let activeProcessID = activeProcess?.id
+                let expandedActivities = activities.filter {
+                    $0.isTimelineToolCall && $0.id != activeProcessID && !inlineToolIDs.contains($0.id)
+                        && !(task.isStandaloneChat && $0.recalledChatPageID != nil)
+                }
+                let completedAgentActivities = activities.filter { $0.isSubagent && !$0.isActive }
+                let progress = progressMessages
                 AtomStack(props: StackProps(axis: "v", spacing: 7, align: "leading"), common: AtomCommon(paddingTop: 6)) {
-                    if !progressMessages.isEmpty {
+                    if !progress.isEmpty {
                         AtomText(props: TextProps(text: "Progress", size: 10, weight: "semibold", color: "secondary"), common: AtomCommon(paddingTop: 4))
-                        PHForEach(progressMessages) { message in
+                        PHForEach(progress) { message in
                             AtomStack(
                                 props: StackProps(axis: "v", spacing: 6, align: "leading", fill: "panel", cornerRadius: 8),
                                 common: AtomCommon(fillWidth: true, frameAlign: "leading", padding: 9)
@@ -448,7 +456,11 @@ extension TaskConversationView {
                             }
                         }
                     }
-                    PHForEach(expandedActivities) { activity in
+                    ToolCallGroups(
+                        activities: expandedActivities,
+                        identifierPrefix: "codex-activity-tool-group",
+                        expansion: toolCallExpansion
+                    ) { activity in
                         activityRow(activity)
                     }
                     if !completedAgentActivities.isEmpty {
@@ -464,7 +476,7 @@ extension TaskConversationView {
         }
     }
 
-    /// Stands in for Working for until the turn reports its first progress or activity.
+    /// Shows that the turn is waiting for output or running tools.
     package var thinkingRow: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 7)) {
             AtomSpinner(props: SpinnerProps(size: "small"))

@@ -213,7 +213,7 @@ def subagents(runtime, _session_state, message):
                 base = str(runtime.sys.argv[0])
                 if runtime.Path(base + ".tool-command-start-pause").exists():
                     runtime.Path(base + ".tool-command-start-ready").write_text("The other tool calls started.\n", encoding="utf-8")
-                    _session_state.deadline = runtime.time.monotonic() + 90
+                    _session_state.deadline = runtime.time.monotonic() + 240
                     while not runtime.Path(base + ".tool-command-start-release").exists() and runtime.time.monotonic() < _session_state.deadline:
                         _session_state.drain_pending_stdin()
                         runtime.time.sleep(0.02)
@@ -231,7 +231,7 @@ def subagents(runtime, _session_state, message):
         _session_state.release_latest.unlink(missing_ok=True)
         # Opening and reopening the live transcript can take several GTK layout
         # and accessibility passes in a debug build. Each release gets its own wait.
-        tool_release_timeout = 180
+        tool_release_timeout = 240
         _session_state.deadline = runtime.time.monotonic() + tool_release_timeout
         while not _session_state.release_latest.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
@@ -522,6 +522,15 @@ def release_marker(runtime, _session_state, message):
 
 def default_turn(runtime, _session_state, message):
     if _session_state.mode.endswith("-interrupted"):
+        runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+            "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
+            "item": {
+                "id": "item_fixture_interrupted_commentary",
+                "type": "agentMessage",
+                "phase": "commentary",
+                "text": "Checking the repository before proceeding.",
+            },
+        }})
         # An interrupted turn keeps the activity it already reported, so
         # the window still renders its activity section after the turn
         # settles and can be checked for folding rather than vanishing.

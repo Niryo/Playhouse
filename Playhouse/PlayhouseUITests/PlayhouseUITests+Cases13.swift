@@ -375,7 +375,6 @@ extension PlayhouseUITests {
         // Settling re-renders the transcript (commentary folds into Worked for), so the answer can briefly be mid-layout.
         XCTAssertTrue(visibleTexts(containing: story).firstMatch.waitToExist(timeout: 5), "The story should be the visible answer, not collapsed commentary.")
         XCTAssertTrue(visibleTexts(containing: "The story is above.").firstMatch.waitToExist(timeout: 5), "The closing line belongs to the same answer.")
-        element("codex-activity-disclosure").click()
         let activityDetails = element("codex-activity-details")
         XCTAssertTrue(activityDetails.waitToExist(timeout: 5), "Worked for should expand.")
         XCTAssertEqual(activityDetails.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", story)).count, 0, "The story must not be inside Worked for.")

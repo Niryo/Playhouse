@@ -262,6 +262,11 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
 
     package var isSubagent: Bool { childThreadID != nil }
 
+    /// Legacy Codex delegation also records the spawn call without a child-thread ID.
+    package var isAgentDelegation: Bool {
+        isSubagent || (toolKind == nil && tool == "Agent")
+    }
+
     package var isActive: Bool { status.lowercased() == "inprogress" || status.lowercased() == "running" }
 
     /// How this call is named in a task's token breakdown: an MCP call by

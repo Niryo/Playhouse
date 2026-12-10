@@ -406,7 +406,6 @@ extension LinuxUIFixture {
         // Settling re-renders the transcript (commentary folds into Worked for), so the answer can briefly be mid-layout.
         try waitUntil(timeout: .seconds(5), "The story should be the visible answer, not collapsed commentary.") { !(try visibleTexts(containing: story)).isEmpty }
         try waitUntil(timeout: .seconds(5), "The closing line belongs to the same answer.") { !(try visibleTexts(containing: "The story is above.")).isEmpty }
-        try click(waitFor("codex-activity-disclosure"))
         _ = try waitFor("codex-activity-details", timeout: .seconds(5))
         try assert(try queryInside("codex-activity-details", role: "label").filter { $0.label.contains(story) }.isEmpty, "The story must not be inside Worked for.")
         try click(waitFor("codex-activity-disclosure"))

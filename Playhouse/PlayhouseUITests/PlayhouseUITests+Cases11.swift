@@ -646,13 +646,8 @@ extension PlayhouseUITests {
             XCTAssertTrue(element("pause-response-button").waitToExist(timeout: 30), "Reopening the task should retain the active-turn controls.")
             XCTAssertTrue(app.staticTexts["Queued for after this turn"].waitToExist(timeout: 10), "The queued follow-up should survive closing and reopening the conversation.")
             XCTAssertEqual(composer.value as? String, "", "A prompt already sent to Codex must not reappear as a composer draft.")
-            let reopenedActivity = element("codex-activity-disclosure")
-            let visibleThinking = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "Thinking", "Running")
-            let thinkingExpectation = XCTNSPredicateExpectation(predicate: visibleThinking, object: reopenedActivity)
-            XCTAssertEqual(XCTWaiter.wait(for: [thinkingExpectation], timeout: 30), .completed, "An active turn should remain visibly active after leaving and reopening the task.")
-            XCTAssertTrue(waitUntil({ reopenedActivity.value as? String == "Expanded, down chevron" }, timeout: 15),
-                          "Reopening a task mid-turn should land on the same open section instead of hiding the work behind Working for.")
-
+            XCTAssertTrue(element("codex-activity-thinking").waitToExist(timeout: 30),
+                          "A running tool should show Thinking after reopening the task.")
             let activityDisclosure = element("codex-activity-disclosure")
             guard activityDisclosure.waitToExist(timeout: 60) else {
                 attachScreenshot(named: "Live turn did not surface Codex activity")
@@ -666,27 +661,24 @@ extension PlayhouseUITests {
                 XCTFail("The active tool did not appear in the UI. Persisted activity rows: \(liveRows); fixture edit applied: \(markerPresent).")
                 return
             }
-            let runningTitle = NSPredicate(format: "label CONTAINS %@", "Running 1 task")
-            let runningActivityExpectation = XCTNSPredicateExpectation(predicate: runningTitle, object: activityDisclosure)
-            XCTAssertEqual(
-                XCTWaiter.wait(for: [runningActivityExpectation], timeout: 60),
-                .completed,
-                "The activity title should report the current running-task count."
-            )
-            let activityRow = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "codex-activity-row-", "sleep 90; printf PAUSE_TEST_FINISHED"))
-                .firstMatch
-            XCTAssertTrue(activityRow.waitToExist(timeout: 30), "A live turn should show its running command row without the reader opening anything.")
-            attachScreenshot(named: "Running chat composer and open Codex activity")
-            // The open section is a default, not a lock. The running row keeps the
-            // live slot outside the section, so the chevron is what folds here.
+            XCTAssertEqual(activityDisclosure.value as? String, "Expanded, down chevron")
+            XCTAssertTrue(waitUntil({
+                let history = (try? self.runCLI(["conversation", "history", taskID]))?["result"] as? [String: Any]
+                let activities = history?["activities"] as? [[String: Any]] ?? []
+                return activities.contains {
+                    $0["status"] as? String == "inProgress"
+                        && ($0["title"] as? String ?? "").contains("sleep 90; printf PAUSE_TEST_FINISHED")
+                }
+            }, timeout: 30), "The live command should be recorded while its turn is active.")
+            attachScreenshot(named: "Running chat composer and collapsed Codex activity")
+            XCTAssertTrue(expandActivityDetails(activityDisclosure))
             activityDisclosure.click()
             XCTAssertTrue(waitUntil({ activityDisclosure.value as? String == "Collapsed, right chevron" }, timeout: 10),
                           "A reader's mid-turn collapse should be honored.")
             activityDisclosure.click()
             XCTAssertTrue(waitUntil({ activityDisclosure.value as? String == "Expanded, down chevron" }, timeout: 10),
                           "Reopening the section mid-turn should restore the open chevron.")
-            XCTAssertTrue(activityRow.waitToExist(timeout: 30), "The running command row should remain available.")
+            XCTAssertTrue(element("codex-activity-thinking").exists, "Opening the details should leave Thinking visible.")
 
             pauseButton.click()
             let continueButton = element("continue-response-button")
@@ -709,11 +701,11 @@ extension PlayhouseUITests {
         }
         attachScreenshot(named: "Blank composer leaves send disabled")
     }
-    // case-contract: test_codex_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Codex reasoning immediately moves the task to Waiting Response and sends Codex's turn-scoped turn/interrupt request. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section renders open for as long as the daemon reports the turn active, and folds once the stop settles with no final answer. The observed Codex message time survives interruption and reload. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
+    // case-contract: test_codex_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Codex reasoning immediately moves the task to Waiting Response and sends Codex's turn-scoped turn/interrupt request. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. The observed Codex message time survives interruption and reload. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
     func test_codex_stop_interrupts_thinking_turn_and_waits_for_response() throws {
         try exerciseStopDuringThinking(provider: "codex", title: "Codex stop while thinking")
     }
-    // case-contract: test_claude_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Claude reasoning immediately moves the task to Waiting Response and sends Claude's session-scoped control interrupt. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section renders open for as long as the daemon reports the turn active, and folds once the stop settles with no final answer. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
+    // case-contract: test_claude_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Claude reasoning immediately moves the task to Waiting Response and sends Claude's session-scoped control interrupt. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
     func test_claude_stop_interrupts_thinking_turn_and_waits_for_response() throws {
         try exerciseStopDuringThinking(provider: "claude", title: "Claude stop while thinking")
     }

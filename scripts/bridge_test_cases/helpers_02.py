@@ -550,19 +550,21 @@ class BridgeTestHelpers02:
                         for event in self.diagnostic_events()
                     ) == 2, "The second send should be waiting for the running turn before the delete.")
                 started = time.monotonic()
-                first = self.start_cli("task", "delete", task_id, extra_environment=environment)
-                second = self.start_cli("task", "delete", task_id, extra_environment=environment)
-                response, _ = self.finish_cli(first, ["task", "delete", task_id], timeout=30)
+                delete_command = ["task", "delete", task_id]
+                deletes = [self.start_cli(*delete_command, extra_environment=environment) for _ in range(2)]
+                deleted = False
+                for process in deletes:
+                    # Launch order does not determine which request reaches the daemon first.
+                    # A concurrent delete shares the result; one that arrives later finds no task.
+                    response, _ = self.finish_cli(process, delete_command, expected_status=(0, 3), timeout=30)
+                    if process.returncode == 0:
+                        self.assertTrue(self.assert_success(response)["deleted"])
+                        deleted = True
+                    else:
+                        self.assert_failure(response, "not_found")
                 elapsed = time.monotonic() - started
-                self.assertTrue(self.assert_success(response)["deleted"])
+                self.assertTrue(deleted, "At least one request must delete the task successfully.")
                 self.assertLess(elapsed, 15, f"Deleting a task with a live {display} turn must not wait for the agent.")
-                # A delete sent while the first one runs shares its result; one sent after it finds no task.
-                stdout, _ = second.communicate(timeout=30)
-                repeated = json.loads([line for line in stdout.splitlines() if line.strip()][-1])
-                if repeated.get("ok"):
-                    self.assertTrue(repeated["result"]["deleted"])
-                else:
-                    self.assert_failure(repeated, "not_found")
                 self.assert_failure(self.call_cli("task", "delete", task_id, expected_status=3)[0], "not_found")
                 self.assert_failure(self.call_cli("task", "get", task_id, expected_status=3)[0], "not_found")
 

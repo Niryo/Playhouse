@@ -128,33 +128,9 @@ extension TaskConversationView {
                 }
             }
             .accessibilityHidden(selectedSubagent != nil)
-            // The final answer folds this turn's activity, agents included, into
-            // Worked for, even while an agent's conversation covers the transcript.
-            .onChange(of: hasCompletedAssistantResponse) { _, hasCompletedResponse in
-                if hasCompletedResponse {
-                    isActivityExpanded = false
-                }
-            }
-            // A turn in flight shows its progress instead of burying it behind
-            // "Working for". Settling folds the section away again whether the
-            // turn answered, was stopped, or was interrupted, so the result
-            // reads cleanly. A collapse the reader performs mid-turn stays
-            // collapsed, because this fires on the active/settled transition
-            // rather than on each message or activity update.
-            //
-            // `initial` is for a task opened while its turn already runs; the
-            // first evaluation still reads the default `isResponding`, so the
-            // expansion actually lands when `loadHistory` raises it.
-            //
-            // One provider difference rides on `hasCompletedAssistantResponse`
-            // rather than on this rule: Claude persists `final_answer` on its
-            // answer, while a Codex `agentMessage` read back from history does
-            // not, so between a Codex final answer and its turn completion a
-            // task reopened from persisted history keeps the section open where
-            // Claude's would have folded. The window's own stream marks the
-            // phase for both, so this only shows on a reload inside that window.
-            .onChange(of: isDisplayingActiveResponse, initial: true) { _, isActive in
-                isActivityExpanded = isActive
+            // Each turn starts with its default disclosure, including after it settles.
+            .onChange(of: isDisplayingActiveResponse) { _, _ in
+                activityExpansionOverride = nil
             }
 
             if isDiffPresented {
