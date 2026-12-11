@@ -810,27 +810,8 @@ package struct TaskConversationView: PHView {
             set: { if !$0 { selectedChatImage = nil } }
         )) {
             if let selectedChatImage {
-                AtomOverlay(props: OverlayProps(behind: true, group: false)) {
-                    AtomStack(
-                        props: StackProps(axis: "v", spacing: 8, align: "trailing"),
-                        // Stay inside the host window's minimum content size.
-                        common: AtomCommon(minWidth: 900, minHeight: 600, padding: 16)
-                    ) {
-                        AtomButton(
-                            props: ButtonProps(style: "automatic", shortcut: "cancel"),
-                            common: AtomCommon(testID: "close-chat-image-viewer", help: "Close the full-size image"),
-                            action: { self.selectedChatImage = nil }
-                        ) {
-                            AtomText(props: TextProps(text: "Close"))
-                        }
-                        AtomImage(
-                            platformImage: selectedChatImage,
-                            common: AtomCommon(testID: "chat-image-full-size", label: "Full-size attached image",
-                                               fillWidth: true, fillHeight: true)
-                        )
-                    }
-                } overlay: {
-                    PHSheetOutsideClickDismissal { self.selectedChatImage = nil }
+                ConversationImageViewer(image: selectedChatImage) {
+                    self.selectedChatImage = nil
                 }
             }
         }
@@ -1170,5 +1151,141 @@ package struct WorkspaceWatchKey: Hashable {
     package init(roots: [String], isWatched: Bool) {
         self.roots = roots
         self.isWatched = isWatched
+    }
+}
+
+
+private struct ConversationImageViewer: PHView {
+    let image: PHPlatformImage
+    let dismiss: () -> Void
+    private let pixels: CGSize
+
+    init(image: PHPlatformImage, dismiss: @escaping () -> Void) {
+        self.image = image
+        self.dismiss = dismiss
+        self.pixels = image.pixelSize
+    }
+
+    @PHState private var zoom: Double? = nil
+    @PHState private var viewport = CGSize(width: 868, height: 530)
+    @PHState private var resizeStart: CGSize? = nil
+    #if os(macOS)
+    @PHState private var resizePointerOrigin: Double? = nil
+    #endif
+
+    private var fitScale: Double {
+        min(viewport.width / max(1, pixels.width), viewport.height / max(1, pixels.height))
+    }
+
+    private var scale: Double { boundedScale(zoom ?? fitScale) }
+
+    private func boundedScale(_ value: Double) -> Double {
+        let fit = fitScale
+        return min(max(4, fit * 4), max(fit / 4, value))
+    }
+
+    var body: some PHView {
+        AtomOverlay(props: OverlayProps(behind: true, group: false)) {
+            AtomStack(props: StackProps(axis: "v", spacing: 0)) {
+                resizeHandle("top", vertical: true, direction: -1)
+                AtomStack(props: StackProps(axis: "h", spacing: 0)) {
+                    resizeHandle("left", vertical: false, direction: -1)
+                    AtomStack(
+                        props: StackProps(axis: "v", spacing: 8, align: "trailing"),
+                        common: AtomCommon(padding: 8)
+                    ) {
+                        toolbar
+                        imageViewport
+                    }
+                    resizeHandle("right", vertical: false, direction: 1)
+                }
+                resizeHandle("bottom", vertical: true, direction: 1)
+            }
+        } overlay: {
+            PHSheetOutsideClickDismissal(onDismiss: dismiss)
+        }
+    }
+
+    private var toolbar: some PHView {
+        AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+            AtomText(
+                props: TextProps(text: "\(Int((scale * 100).rounded()))%"),
+                common: AtomCommon(testID: "chat-image-zoom-level")
+            )
+            AtomButton(common: AtomCommon(testID: "fit-chat-image"), action: { zoom = nil }) {
+                AtomText(props: TextProps(text: "Fit"))
+            }
+            AtomButton(
+                props: ButtonProps(style: "automatic", shortcut: "cancel"),
+                common: AtomCommon(testID: "close-chat-image-viewer"),
+                action: dismiss
+            ) {
+                AtomText(props: TextProps(text: "Close"))
+            }
+        }
+    }
+
+    private var imageViewport: some PHView {
+        let width = max(1, pixels.width * scale)
+        let height = max(1, pixels.height * scale)
+        return AtomScroll(
+            props: ScrollProps(axis: "both", directContent: true),
+            common: AtomCommon(testID: "zoomable-chat-image", width: viewport.width, height: viewport.height),
+            onVerticalWheel: zoomWithWheel
+        ) {
+            AtomStack(
+                props: StackProps(axis: "v", align: "center"),
+                common: AtomCommon(width: max(viewport.width, width), height: max(viewport.height, height))
+            ) {
+                AtomImage(
+                    platformImage: image,
+                    common: AtomCommon(testID: "chat-image-full-size", label: "Full-size attached image",
+                                       width: width, height: height)
+                )
+            }
+        }
+    }
+
+    private func zoomWithWheel(_ steps: Double) {
+        let factor = pow(1.25, min(3, max(-3, steps)))
+        zoom = boundedScale(scale * factor)
+    }
+
+    private func resizeHandle(_ edge: String, vertical: Bool, direction: Double) -> some PHView {
+        AtomResizeHandle(
+            props: ResizeHandleProps(axis: vertical ? "v" : "h"),
+            common: AtomCommon(
+                testID: "chat-image-resize-\(edge)",
+                width: vertical ? viewport.width + 32 : 8,
+                height: vertical ? 8 : viewport.height + 56
+            ),
+            onDrag: { translation in
+                let start = resizeStart ?? viewport
+                resizeStart = start
+                #if os(macOS)
+                // SwiftUI's drag origin moves with the sheet. Before resizing, the first event's
+                // translation gives the starting point in screen coordinates.
+                let pointer = phScreenPointerLocation()
+                let position = Double(vertical ? pointer.y : pointer.x)
+                let origin = resizePointerOrigin ?? position - translation
+                resizePointerOrigin = origin
+                // The AppKit sheet stays centered, so each edge moves half of the size change.
+                let change = direction * (position - origin) * 2
+                #else
+                let change = direction * translation
+                #endif
+                if vertical {
+                    viewport.height = min(820, max(220, start.height + change))
+                } else {
+                    viewport.width = min(1200, max(360, start.width + change))
+                }
+            },
+            onDragEnd: {
+                resizeStart = nil
+                #if os(macOS)
+                resizePointerOrigin = nil
+                #endif
+            }
+        )
     }
 }

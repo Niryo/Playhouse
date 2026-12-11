@@ -502,9 +502,10 @@ extension PlayhouseUITests {
             "Steering a queued row should deliver its image to the active turn, not only its text."
         )
     }
-    // case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes.
+    // case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes. Large draft image data survives a fresh read. The viewer opens fitted and immediately accepts mouse-wheel zoom in both directions. Clicking the fitted image leaves its scale unchanged. At higher zoom, horizontal scrolling and dragging the vertical scrollbar pan the image. Dragging the sheet borders resizes the viewport and the fitted image follows it. Reopening restores the fitted view and its initial dimensions.
 
     func test_conversation_sends_image_attachments() throws {
+        executionTimeAllowance = 360 // The case drives the file picker, viewer, and several conversation turns.
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         launchApp(defaultParent: fixture.parent.path)
         try createTaskFixture(title: "Image conversation", roots: [fixture.primary.path])
@@ -568,8 +569,16 @@ extension PlayhouseUITests {
         // With several images attached, any one can be removed by its own badge. A wide image fills
         // its thumbnail past both sides, and that overflow used to swallow the earlier badge's click.
         let wideDraftImage = dataDirectory.appendingPathComponent("wide-draft-image.png")
-        let wideDraftBitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 80, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        for x in 0..<400 { for y in 0..<80 { wideDraftBitmap.setColor(NSColor(calibratedRed: 0.95, green: 0.55, blue: 0.2, alpha: 1), atX: x, y: y) } }
+        let wideDraftBitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1600, pixelsHigh: 860, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        wideDraftBitmap.size = NSSize(width: 800, height: 430)
+        let orange = NSColor(calibratedRed: 0.95, green: 0.55, blue: 0.2, alpha: 1)
+        let blue = NSColor(calibratedRed: 0.2, green: 0.45, blue: 0.95, alpha: 1)
+        for x in 0..<1600 {
+            let color = (x / 160).isMultiple(of: 2) ? orange : blue
+            for y in 0..<860 {
+                wideDraftBitmap.setColor(color, atX: x, y: y)
+            }
+        }
         try wideDraftBitmap.representation(using: .png, properties: [:])!.write(to: wideDraftImage)
         let pendingImages = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-chat-image-"))
         for (index, pasted) in [attachImage, wideDraftImage].enumerated() {
@@ -604,10 +613,65 @@ extension PlayhouseUITests {
         let pendingFullSizeImage = element("chat-image-full-size")
         XCTAssertTrue(pendingFullSizeImage.waitToExist(timeout: 5), "Clicking a composer attachment should open its image in the large viewer.")
         XCTAssertGreaterThan(pendingFullSizeImage.frame.width, pendingThumbnailFrame.width, "The composer attachment viewer should be larger than its thumbnail.")
-        attachScreenshot(named: "Image viewer: open over the conversation before an outside click")
-        // A click on the window outside the viewer dismisses it, as the Close button does.
         let viewerSheet = app.sheets.firstMatch
         XCTAssertTrue(viewerSheet.waitToExist(timeout: 5), "The image viewer should present as a sheet.")
+        let zoomViewport = element("zoomable-chat-image")
+        XCTAssertTrue(zoomViewport.waitToExist(timeout: 5))
+        let initialSheetFrame = viewerSheet.frame
+        let initialSheetSize = initialSheetFrame.size
+        let initialViewportSize = zoomViewport.frame.size
+        let fittedSize = pendingFullSizeImage.frame.size
+        let zoomLevel = element("chat-image-zoom-level")
+        let fittedZoom = accessibleLabelOrValue(of: zoomLevel)
+        XCTAssertFalse(fittedZoom.isEmpty)
+        attachScreenshot(named: "Image viewer - fitted")
+        pendingFullSizeImage.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertEqual(pendingFullSizeImage.frame.size, fittedSize, "Clicking the image should keep its fitted scale.")
+        zoomViewport.scroll(byDeltaX: 0, deltaY: -120)
+        XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.height < fittedSize.height - 10 }, timeout: 5),
+                      "Wheel down should shrink the image below its fitted size.")
+        element("fit-chat-image").click()
+        zoomViewport.scroll(byDeltaX: 0, deltaY: 120)
+        XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.height > fittedSize.height + 10 }, timeout: 5),
+                      "Wheel up should enlarge the fitted image.")
+        let zoomedFrame = pendingFullSizeImage.frame
+        XCTAssertNotEqual(accessibleLabelOrValue(of: zoomLevel), fittedZoom)
+        zoomViewport.scroll(byDeltaX: -250, deltaY: 0)
+        XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.minX < zoomedFrame.minX }, timeout: 5),
+                      "Horizontal scrolling should pan the zoomed image.")
+        let verticalBar = try XCTUnwrap(zoomViewport.scrollBars.allElementsBoundByIndex.first { $0.frame.height > $0.frame.width })
+        let thumb = verticalBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let initialImageTop = pendingFullSizeImage.frame.minY
+        thumb.press(forDuration: 0.2, thenDragTo: thumb.withOffset(CGVector(dx: 0, dy: 80)))
+        XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.minY < initialImageTop - 10 }, timeout: 5),
+                      "Dragging the vertical scrollbar should pan the zoomed image.")
+        attachScreenshot(named: "Image viewer - wheel zoomed")
+        zoomViewport.scroll(byDeltaX: 0, deltaY: -120)
+        XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.height < zoomedFrame.height - 10 }, timeout: 5),
+                      "Wheel down should reduce the rendered image size.")
+        element("fit-chat-image").click()
+        let rightEdge = element("chat-image-resize-right").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        rightEdge.press(forDuration: 0.2, thenDragTo: rightEdge.withOffset(CGVector(dx: -70, dy: 0)))
+        XCTAssertTrue(waitUntil({ viewerSheet.frame.width < initialSheetSize.width - 30 }, timeout: 5),
+                      "Dragging the right border should narrow the sheet.")
+        XCTAssertEqual(initialSheetFrame.maxX - viewerSheet.frame.maxX, 70, accuracy: 18,
+                       "The right edge should track the pointer.")
+        XCTAssertLessThan(zoomViewport.frame.width, initialViewportSize.width - 30)
+        XCTAssertLessThan(pendingFullSizeImage.frame.width, fittedSize.width - 30)
+        let bottomEdge = element("chat-image-resize-bottom").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        bottomEdge.press(forDuration: 0.2, thenDragTo: bottomEdge.withOffset(CGVector(dx: 0, dy: -60)))
+        XCTAssertTrue(waitUntil({ viewerSheet.frame.height < initialSheetSize.height - 25 }, timeout: 5),
+                      "Dragging the bottom border should make the sheet shorter.")
+        XCTAssertEqual(initialSheetFrame.maxY - viewerSheet.frame.maxY, 60, accuracy: 18,
+                       "The bottom edge should track the pointer.")
+        XCTAssertLessThan(zoomViewport.frame.height, initialViewportSize.height - 25)
+        attachScreenshot(named: "Image viewer - resized")
+        element("close-chat-image-viewer").click()
+        pendingImage.click()
+        XCTAssertTrue(pendingFullSizeImage.waitToExist(timeout: 5))
+        XCTAssertEqual(pendingFullSizeImage.frame.size, fittedSize, "Reopening the image should start fitted.")
+        XCTAssertEqual(viewerSheet.frame.size, initialSheetSize)
+        // A click on the window outside the viewer dismisses it, as the Close button does.
         let viewerWindow = app.windows.firstMatch
         let windowFrame = viewerWindow.frame, sheetFrame = viewerSheet.frame
         let outsidePoint = windowFrame.maxY - sheetFrame.maxY > 24

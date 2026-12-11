@@ -146,6 +146,50 @@ extension PHView {
     }
 }
 
+/// Routes wheel motion over the view to its zoom action and leaves horizontal scrolling available.
+package struct PHVerticalWheelMonitor: NSViewRepresentable {
+    package let action: (Double) -> Void
+
+    package func makeNSView(context: Context) -> MonitorView { MonitorView() }
+    package func updateNSView(_ view: MonitorView, context: Context) { view.action = action }
+
+    package static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
+        view.stopMonitoring()
+    }
+
+    package final class MonitorView: NSView {
+        var action: ((Double) -> Void)?
+        private var monitor: Any?
+
+        package override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, event.window === self.window,
+                          self.bounds.contains(self.convert(event.locationInWindow, from: nil)),
+                          abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return event }
+                    if event.momentumPhase.isEmpty {
+                        self.action?(event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 25 : event.deltaY)
+                    }
+                    return nil
+                }
+            }
+        }
+
+        func stopMonitoring() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        package override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        package override func isAccessibilityElement() -> Bool { false }
+    }
+
+    package init(action: @escaping (Double) -> Void) { self.action = action }
+}
+
 /// A found scroll view, which a controller turns into its `PHScrollSurface` once.
 @MainActor
 public struct PHScrollViewHandle {

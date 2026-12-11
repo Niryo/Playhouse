@@ -23,6 +23,16 @@ extension PHColor {
     }
 }
 
+extension PHPlatformImage {
+    /// Raster dimensions before AppKit applies the file's print resolution.
+    package var pixelSize: CGSize {
+        guard let bitmap = representations.compactMap({ $0 as? NSBitmapImageRep })
+            .filter({ $0.pixelsWide > 0 && $0.pixelsHigh > 0 })
+            .max(by: { $0.pixelsWide < $1.pixelsWide }) else { return size }
+        return CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+    }
+}
+
 extension PHImage {
     /// The image of a decoded platform picture.
     public init(platformImage: PHPlatformImage) {

@@ -28,6 +28,8 @@ public final class PHPlatformImage: NSObject, @unchecked Sendable {
         self.init(data: data)
     }
 
+    package var pixelSize: CGSize { size }
+
     public var isValid: Bool { size.width > 0 && size.height > 0 }
 
     /// The picture as PNG bytes.

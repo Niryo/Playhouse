@@ -183,17 +183,16 @@ typedef void (*playhouse_scroll_fn)(void *context, double dy);
 typedef struct {
     void *context;
     playhouse_scroll_fn callback;
+    playhouse_release_fn release;
+    gboolean consume;
 } PlayhouseScrollHandler;
 
 static gboolean playhouse_scroll_trampoline(GtkEventControllerScroll *controller, double dx, double dy, gpointer data) {
     PlayhouseScrollHandler *handler = data;
     handler->callback(handler->context, dy);
-    return FALSE;
+    return handler->consume && dy != 0;
 }
 
-/// Reports each vertical wheel scroll over `widget` (negative `dy` scrolls up), including one
-/// that can't move it because its content already fits. It watches in the capture phase and
-/// lets the event through, so the widget still scrolls. Remove it with gtk_widget_remove_controller.
 /// The height SwiftCrossUI laid a widget out at (its size request).
 static inline int playhouse_widget_height_request(GtkWidget *widget) {
     int height = -1;
@@ -201,13 +200,24 @@ static inline int playhouse_widget_height_request(GtkWidget *widget) {
     return height;
 }
 
-static inline GtkEventController *playhouse_add_scroll_watch(GtkWidget *widget, void *context, playhouse_scroll_fn callback) {
+static void playhouse_scroll_handler_destroy(gpointer data, GClosure *closure) {
+    PlayhouseScrollHandler *handler = data;
+    if (handler->release) handler->release(handler->context);
+    g_free(handler);
+}
+
+/// Reports vertical wheel motion in the capture phase. A negative delta scrolls up.
+/// Remove the watch with gtk_widget_remove_controller.
+static inline GtkEventController *playhouse_add_scroll_watch(GtkWidget *widget, void *context, gboolean consume,
+                                                              playhouse_release_fn release, playhouse_scroll_fn callback) {
     GtkEventController *controller = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
     gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
     PlayhouseScrollHandler *handler = g_new0(PlayhouseScrollHandler, 1);
     handler->context = context;
     handler->callback = callback;
-    g_signal_connect_data(controller, "scroll", G_CALLBACK(playhouse_scroll_trampoline), handler, (GClosureNotify)g_free, 0);
+    handler->consume = consume;
+    handler->release = release;
+    g_signal_connect_data(controller, "scroll", G_CALLBACK(playhouse_scroll_trampoline), handler, playhouse_scroll_handler_destroy, 0);
     gtk_widget_add_controller(widget, controller);
     return controller;
 }

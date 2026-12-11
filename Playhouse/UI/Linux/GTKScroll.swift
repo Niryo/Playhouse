@@ -6,6 +6,7 @@ import SwiftCrossUI
 package struct PHGtkScroll<Content: PHView>: PHView {
     let axis: String?
     let onEndReached: (() -> Void)?
+    let onVerticalWheel: ((Double) -> Void)?
     /// Each new `scrollRequest` scrolls the descendant Stack whose `scrollID` is `scrollTo` to the top.
     var scrollTo: String? = nil
     var scrollRequest: Int? = nil
@@ -14,13 +15,16 @@ package struct PHGtkScroll<Content: PHView>: PHView {
     @Environment(\.phGtkScrollIndicators) private var indicators
     @Environment(\.phGtkInitialScrollAnchor) private var initialAnchor
     @Environment(\.phGtkScrollStartAction) private var startAction
+    @State private var wheelWatch = PHGtkWheelWatch()
     @State private var endWatch = PHScrollEndWatch()
     @State private var anchorRequest = PHScrollAnchorRequest()
 
     package init(axis: String? = nil, onEndReached: (() -> Void)? = nil, scrollTo: String? = nil, scrollRequest: Int? = nil,
+                 onVerticalWheel: ((Double) -> Void)? = nil,
                  @PHViewBuilder content: @escaping () -> Content) {
         self.axis = axis
         self.onEndReached = onEndReached
+        self.onVerticalWheel = onVerticalWheel
         self.scrollTo = scrollTo
         self.scrollRequest = scrollRequest
         self.content = content
@@ -28,6 +32,8 @@ package struct PHGtkScroll<Content: PHView>: PHView {
 
     package var body: some PHView {
         endWatch.onEndReached = onEndReached
+        let wheelWatch = wheelWatch
+        wheelWatch.action = onVerticalWheel
         let endWatch = endWatch
         let anchorRequest = anchorRequest
         let target = scrollTo, request = scrollRequest
@@ -43,7 +49,13 @@ package struct PHGtkScroll<Content: PHView>: PHView {
         }
             .inspect(.afterUpdate) { scroll in
                 guard let native = scroll as? Gtk.ScrolledWindow else { return }
-                gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
+                if wheelWatch.action == nil {
+                    gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
+                } else {
+                    // The wheel zooms this view, so keep the scrollbar thumb available for panning.
+                    gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 0)
+                }
+                wheelWatch.attach(to: native)
                 if indicators == .never {
                     let horizontal = axes.contains(.horizontal) ? GTK_POLICY_EXTERNAL : GTK_POLICY_NEVER
                     let vertical = axes.contains(.vertical) ? GTK_POLICY_EXTERNAL : GTK_POLICY_NEVER
@@ -57,6 +69,10 @@ package struct PHGtkScroll<Content: PHView>: PHView {
                 endWatch.attach(to: native.opaquePointer)
                 anchorRequest.update(native, target: target, request: request)
             }
+            .onDisappear {
+                wheelWatch.detach()
+                wheelWatch.action = nil
+            }
     }
 
     private var axes: SwiftCrossUI.Axis.Set {
@@ -65,6 +81,33 @@ package struct PHGtkScroll<Content: PHView>: PHView {
         case "both": [.horizontal, .vertical]
         default: .vertical
         }
+    }
+}
+
+@MainActor
+private final class PHGtkWheelWatch {
+    var action: ((Double) -> Void)?
+    private weak var scroll: Gtk.ScrolledWindow?
+    private var controller: OpaquePointer?
+
+    func attach(to window: Gtk.ScrolledWindow) {
+        if scroll === window, (controller != nil) == (action != nil) { return }
+        detach()
+        scroll = window
+        guard action != nil else { return }
+        controller = playhouse_add_scroll_watch(window.widgetPointer, Unmanaged.passRetained(self).toOpaque(), 1, { context in
+            if let context { Unmanaged<PHGtkWheelWatch>.fromOpaque(context).release() }
+        }) { context, dy in
+            MainActor.assumeIsolated {
+                Unmanaged<PHGtkWheelWatch>.fromOpaque(context!).takeUnretainedValue().action?(-dy)
+            }
+        }
+    }
+
+    func detach() {
+        if let scroll, let controller { gtk_widget_remove_controller(scroll.widgetPointer, controller) }
+        controller = nil
+        scroll = nil
     }
 }
 
