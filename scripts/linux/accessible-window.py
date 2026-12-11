@@ -526,8 +526,11 @@ def character_extents(tree, node, pid, offset):
     return [element[0] - rect[0] + result[0], element[1] - rect[1] + result[1], result[2], result[3]]
 
 
-def capture(pid, output):
-    rectangles = x11_windows(pid).values()
+def capture(pid, output, window_id=None):
+    windows = x11_windows(pid)
+    if window_id is not None and window_id not in windows:
+        return False
+    rectangles = [windows[window_id]] if window_id is not None else windows.values()
     if not rectangles:
         return False
     left = min(x for x, _, _, _ in rectangles)
@@ -558,6 +561,7 @@ def main(argv=None, bus=None):
                       "--each identifier, from one read of the tree (a page's many checks without a read each).")
     operation = args.add_mutually_exclusive_group()
     operation.add_argument("--capture")
+    args.add_argument("--capture-window", help="Crop the screen to this app-owned X11 window")
     operation.add_argument("--read-visible", action="store_true")
     operation.add_argument("--activate", action="store_true")
     operation.add_argument("--wait-absent", action="store_true")
@@ -584,7 +588,7 @@ def main(argv=None, bus=None):
     deadline = time.monotonic() + (20 if required else 0.25)
     while True:
         try:
-            if options.capture and not options.id and capture(options.pid, options.capture):
+            if options.capture and not options.id and capture(options.pid, options.capture, options.capture_window):
                 return
             bus_name = application(bus, options.pid)
             tree = Tree(bus, bus_name, options.subtree) if bus_name else None

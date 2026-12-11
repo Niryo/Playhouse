@@ -404,7 +404,7 @@ source_sync_root="${run_artifacts}/source"
 mkdir -p "$source_sync_root"
 # Git metadata and build outputs are not needed in the VM (the snapshot gets its own
 # repository below); copying them through the shared mount exhausted its file handles.
-if ! rsync -a --delete --exclude='.git' --exclude='DerivedData/' --exclude='build/' --exclude='*.xcresult/' --exclude='node_modules/' --exclude='.idea/' --exclude='xcuserdata/' --exclude='.tmp-*' --exclude='.e2e.lock' --exclude='*.profraw' --exclude='__pycache__/' --exclude='*.pyc' "${repository_root}/" "${source_sync_root}/"; then
+if ! rsync -a --delete --exclude='.git' --exclude='.build/' --exclude='DerivedData/' --exclude='build/' --exclude='*.xcresult/' --exclude='node_modules/' --exclude='.idea/' --exclude='xcuserdata/' --exclude='.tmp-*' --exclude='.e2e.lock' --exclude='*.profraw' --exclude='__pycache__/' --exclude='*.pyc' "${repository_root}/" "${source_sync_root}/"; then
 	printf 'Could not synchronize the current checkout into the Tart artifact share.\n' >&2
 	exit 74
 fi
@@ -552,7 +552,7 @@ if [[ -e "$source_snapshot_root" ]]; then
 fi
 mkdir -p "$source_snapshot_root"
 printf '%s\n' "$source_snapshot_owner_contents" > "$source_snapshot_owner"
-if ! rsync -a --exclude='.git' --exclude='DerivedData/' --exclude='build/' --exclude='*.xcresult/' --exclude='node_modules/' --exclude='.idea/' --exclude='xcuserdata/' --exclude='.tmp-*' --exclude='.e2e.lock' --exclude='*.profraw' --exclude='__pycache__/' --exclude='*.pyc' "${source_root}/" "${source_snapshot_root}/"; then
+if ! rsync -a --exclude='.git' --exclude='.build/' --exclude='DerivedData/' --exclude='build/' --exclude='*.xcresult/' --exclude='node_modules/' --exclude='.idea/' --exclude='xcuserdata/' --exclude='.tmp-*' --exclude='.e2e.lock' --exclude='*.profraw' --exclude='__pycache__/' --exclude='*.pyc' "${source_root}/" "${source_snapshot_root}/"; then
 	printf 'Could not create the VM-local source snapshot; guest run data is retained at %s.\n' "$snapshot_root" >&2
 	exit 74
 fi

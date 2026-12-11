@@ -634,7 +634,7 @@ final class LinuxUIFixture {
 
     // MARK: - Evidence
 
-    func attach(_ name: String, elementID: String? = nil) throws {
+    func attach(_ name: String, elementID: String? = nil, windowID: String? = nil) throws {
         // CI's artifact upload rejects a file name containing any of these, which the macOS
         // screenshot names (written as sentences) may hold.
         let fileName = String(name.map { "\":<>|*?\r\n/\\".contains($0) ? "-" : $0 })
@@ -643,6 +643,7 @@ final class LinuxUIFixture {
             "--capture", artifacts.appendingPathComponent(fileName + ".png").path,
         ]
         if let elementID { arguments += ["--id", elementID] }
+        if let windowID { arguments += ["--capture-window", windowID] }
         _ = try command("/usr/bin/python3", arguments)
     }
 

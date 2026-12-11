@@ -59,6 +59,10 @@ package struct AtomSegmented: PHView {
                                                       label: option.label, help: option.label), index: index),
                 action: { if !selected { onChange(option.value) } }
             ) {
+                let label = AtomText(
+                    props: TextProps(text: option.label, size: 13, lineLimit: 1),
+                    common: AtomCommon(fixedSize: common.width == nil && props.fitContent != false)
+                )
                 if radio {
                     PHHStack(spacing: 5) {
                         PHCircle()
@@ -69,10 +73,10 @@ package struct AtomSegmented: PHView {
                                     PHCircle().fill(PHColor.primary).frame(width: 5, height: 5)
                                 }
                             }
-                        AtomText(props: TextProps(text: option.label, size: 13))
+                        label
                     }
                 } else {
-                    AtomText(props: TextProps(text: option.label, size: 13))
+                    label
                         .padding(.horizontal, 10)
                         .frame(minWidth: 65, minHeight: 24)
                         .background(PHRoundedRectangle(cornerRadius: 6).fill(PHColor.primary.opacity(selected ? 0.13 : 0)))

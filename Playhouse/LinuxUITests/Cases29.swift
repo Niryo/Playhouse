@@ -222,7 +222,12 @@ extension LinuxUIFixture {
         }
         try assert(try openPanel("mcp-editor-panel", with: waitFor("new-mcp-server-button")), "One click on New Server opens it again.")
         try click(waitFor("mcp-editor-scope"))
+        try hover(openMenuItem("mcp-manage-repo"))
         try click(openMenuItem("mcp-manage-repo"))
+        try waitUntil(timeout: .seconds(5), "Choosing the repository changes the save destination.") {
+            self.accessibleLabelOrValue(of: try self.query("mcp-editor-target")).contains(".mcp.json")
+        }
+        try moveMouseAway()
         try selectSkillsTab("Remote HTTP", picker: "mcp-editor-kind")
         try typeIntoField("mcp-editor-name", text: "repo-search")
         try typeIntoField("mcp-editor-url", text: "https://search.example.com/mcp")
