@@ -19,15 +19,24 @@ extension LinuxUIFixture {
                              "Scroll", "Divider", "ChoiceBar", "Toggle", "TextField", "Segmented", "Menu", "PressArea", "Overlay", "Editor", "Popover", "StepSlider",
                              "Modal", "Page", "SidePanel", "ResizeHandle", "DatePicker"], "The catalog lists every atom: \(atoms)")
         try r30AssertPluginValuesCrossWithJSONRules()
+        let readyIDs = ["plugin-catalog-title", "plugin-catalog-surface", "plugin-last-commit"]
+        let pageIDs = readyIDs + ["plugin-error", "plugin-node-error", "plugin-catalog-props"]
         for atom in atoms {
             try click(r30SidebarRow("plugin-catalog-atom-\(atom)"))
-            _ = try waitFor("plugin-catalog-title") { self.pluginText($0) == atom }
-            _ = try waitFor("plugin-catalog-surface")
-            let commit = try waitFor("plugin-last-commit")
-            try assert(pluginText(commit).hasPrefix("Commit 1: initial render"), pluginText(commit))
-            try assert(try query("plugin-error") == nil, "The \(atom) page renders without a plugin error.")
-            try assert(try query("plugin-node-error") == nil, "Every node on the \(atom) page has a registered atom.")
-            try assert(!pluginText(try query("plugin-catalog-props")).isEmpty, "The \(atom) page lists its props.")
+            var page: [String: AccessibleElement] = [:]
+            try waitUntil(timeout: .seconds(10), "The Catalog shows the \(atom) page and its initial commit.") {
+                let previous = page
+                page = try self.queryEach(pageIDs)
+                return self.pluginText(page["plugin-catalog-title"]) == atom && readyIDs.allSatisfy { id in
+                    guard let element = page[id] else { return false }
+                    return element.width > 0 && element.height > 0 && element.settled(since: previous[id])
+                }
+            }
+            let commit = pluginText(page["plugin-last-commit"])
+            try assert(commit.hasPrefix("Commit 1: initial render"), commit)
+            try assert(page["plugin-error"] == nil, "The \(atom) page renders without a plugin error.")
+            try assert(page["plugin-node-error"] == nil, "Every node on the \(atom) page has a registered atom.")
+            try assert(!pluginText(page["plugin-catalog-props"]).isEmpty, "The \(atom) page lists its props.")
             try attach("Plugin Catalog — \(atom)")
         }
 
