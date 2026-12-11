@@ -144,15 +144,9 @@ extension LinuxUIFixture {
         let badgeID = "conversation-repository-badge-primary"
         let menuID = "conversation-repository-worktree-menu"
         func branchValue() -> String { self.accessibleLabelOrValue(of: (try? self.query("conversation-repository-branch-value")) ?? nil) }
-        // Opens the branch menu until it lists `item`: right after the popover re-renders (a
-        // saved branch), GTK can take the first press for the old menu button and open nothing.
         func openWorktreeMenu(listing item: String) throws -> AccessibleElement {
-            for _ in 0..<3 {
-                try moveMouseAway()
-                try click(waitForStableFrame(menuID, timeout: .seconds(5)))
-                if let listed = try? waitFor(item, timeout: .seconds(3)) { return listed }
-            }
-            return try waitFor(item, timeout: .seconds(2))
+            try click(waitFor(menuID))
+            return try waitFor(item, timeout: .seconds(5))
         }
         try click(waitFor(badgeID, timeout: .seconds(10)))
         let branchField = try waitFor("conversation-repository-new-worktree-branch", timeout: .seconds(5))
@@ -198,8 +192,8 @@ extension LinuxUIFixture {
         // The same branch again is rejected in the window and leaves the task unchanged.
         let firstBranchField = try waitFor("conversation-repository-new-worktree-branch", timeout: .seconds(5))
         try replaceText(in: firstBranchField, with: "second-line")
-        // Right after the popover re-renders for the chosen branch, GTK can take the first press
-        // for the old button (see openWorktreeMenu); pressing again is rejected the same way.
+        // The first Add worktree press can be lost as the settings update for the chosen branch.
+        // A repeat must be rejected without adding a worktree.
         for _ in 0..<3 {
             try click(waitForStableFrame("conversation-repository-add-worktree-button", timeout: .seconds(5)))
             if (try? waitFor("codex-chat-error", timeout: .seconds(4))) != nil { break }

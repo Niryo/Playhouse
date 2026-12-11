@@ -60,11 +60,22 @@ private struct PluginCommitReadout: PHView {
 
     var body: some PHView {
         if let commit = tree.lastCommit {
-            let summary = commit.number == 1
-                ? "Commit 1: initial render, \(commit.ops.count) ops"
-                : "Commit \(commit.number): \(commit.ops.joined(separator: ", ")) → \(commit.touchedNodes.count == 1 ? "node" : "nodes") \(commit.touchedNodes.map(String.init).joined(separator: ", "))"
-            AtomText(props: TextProps(text: summary, size: 10, design: "monospaced", color: "tertiary"), common: AtomCommon(testID: "plugin-last-commit"))
+            AtomText(props: TextProps(text: summary(for: commit), size: 10, design: "monospaced", color: "tertiary"), common: AtomCommon(testID: "plugin-last-commit"))
         }
+    }
+
+    private func summary(for commit: PluginCommitSummary) -> String {
+        if commit.number == 1 {
+            return "Commit 1: initial render, \(commit.ops.count) ops"
+        }
+        // An unbounded list of operations and node IDs makes a large update resize the catalog.
+        let nodeLabel = commit.touchedNodes.count == 1 ? "node" : "nodes"
+        if commit.ops.count > 8 {
+            return "Commit \(commit.number): \(commit.ops.count) ops, \(commit.touchedNodes.count) \(nodeLabel)"
+        }
+        let operations = commit.ops.joined(separator: ", ")
+        let nodes = commit.touchedNodes.map(String.init).joined(separator: ", ")
+        return "Commit \(commit.number): \(operations) → \(nodeLabel) \(nodes)"
     }
 }
 

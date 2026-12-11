@@ -171,8 +171,12 @@ class BridgeTestCases32:
         self.wait_for(ready.is_file, "The turn should be running before the daemon dies.")
         self.kill_daemon(restart)
         sender.join(timeout=20)
-        Path(str(reattach) + ".reattach-usage-limit").write_text(message, encoding="utf-8")
-        self.wait_for(lambda: not Path(str(reattach) + ".reattach-usage-limit").exists(), "The fixture fails the turn on the limit.")
+        usage_limit = Path(str(reattach) + ".reattach-usage-limit")
+        staged = usage_limit.with_suffix(".reattach-usage-limit.tmp")
+        # The fixture polls for the file and reads it as soon as it appears.
+        staged.write_text(message, encoding="utf-8")
+        staged.replace(usage_limit)
+        self.wait_for(lambda: not usage_limit.exists(), "The fixture fails the turn on the limit.")
         reattached = self.wait_for(
             lambda: (lambda task: task if task["status"] == "Blocked" else None)(self.task_for(reattach_task, restart)),
             "The reattaching daemon blocks the turn the limit stopped.", timeout=40,

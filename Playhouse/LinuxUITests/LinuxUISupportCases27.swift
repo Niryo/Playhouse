@@ -12,15 +12,8 @@ extension LinuxUIFixture {
         _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(x), String(y), "click", "1"])
     }
 
-    /// Clicks a skill row, as XCUITest's `element.click()`. The pointer arrives on the row before
-    /// the button goes down: a press synthesized in the same instant as the pointer's entry into
-    /// a row, right after a click on another row re-rendered the gallery, never reaches GTK's
-    /// button, which no person's click can hit.
     func clickSkillRow(_ name: String) throws {
-        let row = try waitFor("skill-row-\(name)")
-        try hover(row)
-        Thread.sleep(forTimeInterval: 0.2)
-        try click(row)
+        try click(waitFor("skill-row-\(name)"))
     }
 
     /// Types `text` into the focused control, as `type`, even when it starts with a dash

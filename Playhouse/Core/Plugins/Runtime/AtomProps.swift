@@ -1274,7 +1274,7 @@ package struct OverlayProps: AtomProps {
     package var behind: Bool? = nil
     package var group: Bool? = nil
 
-    package enum CodingKeys: String, CodingKey, CaseIterable { case align, offsetX, offsetY, revealOnHover }
+    package enum CodingKeys: String, CodingKey, CaseIterable { case align, offsetX, offsetY, revealOnHover, behind, group }
 
     package init(align: String? = nil, offsetX: Double? = nil, offsetY: Double? = nil, revealOnHover: Bool? = nil, behind: Bool? = nil, group: Bool? = nil) {
         self.behind = behind

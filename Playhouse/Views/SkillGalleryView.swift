@@ -856,40 +856,55 @@ package struct SkillGalleryView: PHView {
             props: PopoverProps(isPresented: false, arrowEdge: "leading", width: 200, inset: 12, hover: true),
             onDismiss: {}
         ) {
-            AtomStack(
-                props: StackProps(axis: "h", spacing: 8, group: true, fill: isSelected ? "accent" : nil, fillOpacity: isSelected ? 0.12 : nil),
-                // Off, the row dims but every control in it still responds.
-                common: AtomCommon(testID: "\(prefix)skill-row-\(name)", fillWidth: true, paddingX: 12, paddingY: 6, opacity: row.enabled ? nil : 0.45)
+            // The highlight can change while the row's press area stays mounted.
+            // Off, the row dims but every control in it still responds.
+            AtomOverlay(
+                props: OverlayProps(behind: true, group: false),
+                common: AtomCommon(opacity: row.enabled ? 1 : 0.45)
             ) {
-                // A press and hold starts selecting; a click opens the skill, or selects while
-                // selecting. Only the skill's own text takes them: a held click on a control, such
-                // as the actions menu while it tracks, must not start selecting.
-                AtomPressArea(
-                    props: PressAreaProps(pointer: isSelecting ? row.editable : row.opensOnClick),
-                    common: AtomCommon(testID: "\(prefix)skill-text-\(name)", label: row.enabled ? name : "\(name), off", hint: row.description),
-                    onPress: { actions.press(row.id) },
-                    onLongPress: { actions.longPress(row.id) }
+                AtomStack(
+                    props: StackProps(axis: "h", spacing: 8, group: true),
+                    common: AtomCommon(testID: "\(prefix)skill-row-\(name)", fillWidth: true, paddingX: 12, paddingY: 6)
                 ) {
-                    AtomStack(props: StackProps(axis: "h", spacing: 8)) {
-                        if isSelecting, row.editable {
-                            AtomIcon(
-                                props: IconProps(name: isSelected ? PHIcon.checkmarkCircleFill.name : "circle", size: 14, color: isSelected ? "accent" : "secondary"),
-                                common: AtomCommon(testID: "\(prefix)skill-select-\(name)", label: isSelected ? "Selected" : "Not selected")
-                            )
+                    // A press and hold starts selecting; a click opens the skill, or selects while
+                    // selecting. Only the skill's own text takes them: a held click on a control, such
+                    // as the actions menu while it tracks, must not start selecting.
+                    AtomPressArea(
+                        props: PressAreaProps(pointer: isSelecting ? row.editable : row.opensOnClick),
+                        common: AtomCommon(testID: "\(prefix)skill-text-\(name)", label: row.enabled ? name : "\(name), off", hint: row.description),
+                        onPress: { actions.press(row.id) },
+                        onLongPress: { actions.longPress(row.id) }
+                    ) {
+                        AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                            if isSelecting, row.editable {
+                                AtomIcon(
+                                    props: IconProps(name: isSelected ? PHIcon.checkmarkCircleFill.name : "circle", size: 14, color: isSelected ? "accent" : "secondary"),
+                                    common: AtomCommon(testID: "\(prefix)skill-select-\(name)", label: isSelected ? "Selected" : "Not selected")
+                                )
+                            }
+                            // Who can use the skill leads its name; its warning follows it.
+                            if let mark = row.provider {
+                                ProviderMarkIcon(mark: mark, prefix: prefix)
+                            }
+                            AtomText(props: TextProps(text: name, size: 13, weight: "medium", lineLimit: 1), common: AtomCommon(testID: "\(prefix)skill-name-\(name)"))
+                            if let flag = row.flag {
+                                AtomIcon(props: IconProps(name: flag.icon, size: 11, color: flag.color), common: AtomCommon(testID: "\(prefix)\(flag.testID)", label: flag.text, help: flag.text))
+                            }
+                            AtomSpacer(props: SpacerProps(minLength: 8))
                         }
-                        // Who can use the skill leads its name; its warning follows it.
-                        if let mark = row.provider {
-                            ProviderMarkIcon(mark: mark, prefix: prefix)
-                        }
-                        AtomText(props: TextProps(text: name, size: 13, weight: "medium", lineLimit: 1), common: AtomCommon(testID: "\(prefix)skill-name-\(name)"))
-                        if let flag = row.flag {
-                            AtomIcon(props: IconProps(name: flag.icon, size: 11, color: flag.color), common: AtomCommon(testID: "\(prefix)\(flag.testID)", label: flag.text, help: flag.text))
-                        }
-                        AtomSpacer(props: SpacerProps(minLength: 8))
+                    }
+                    if !isSelecting {
+                        controls(row)
                     }
                 }
-                if !isSelecting {
-                    controls(row)
+            } overlay: {
+                if isSelected {
+                    AtomStack(common: AtomCommon(fillWidth: true, fillHeight: true, passThrough: true, decorative: true)) {
+                        AtomStack(
+                            props: StackProps(fill: "accent", fillOpacity: 0.12),
+                            common: AtomCommon(fillWidth: true, fillHeight: true)
+                        ) {}
+                    }
                 }
             }
         } content: {
