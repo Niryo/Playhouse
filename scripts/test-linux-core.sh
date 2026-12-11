@@ -18,6 +18,12 @@ elif [[ "${1:-}" == --atoms && $# == 2 ]]; then
   artifact_output="$(cd "$2" && pwd)"
   container_artifacts=/atom-results
   shift 2
+elif [[ "${1:-}" == --screens && $# == 2 ]]; then
+  mode=screens
+  mkdir -p -- "$2"
+  artifact_output="$(cd "$2" && pwd)"
+  container_artifacts=/ui-results
+  shift 2
 elif [[ "${1:-}" == --ui && $# -ge 2 ]]; then
   mode=ui
   mkdir -p -- "$2"
@@ -25,7 +31,7 @@ elif [[ "${1:-}" == --ui && $# -ge 2 ]]; then
   container_artifacts=/ui-results
   shift 2
 elif (( $# )); then
-  printf 'Usage: %s [--bridge [--ported | --case id ...] | --atoms output-directory | --ui output-directory [--case id ...]]\n' "$0" >&2
+  printf 'Usage: %s [--bridge [--ported | --case id ...] | --atoms output-directory | --screens output-directory | --ui output-directory [--case id ...]]\n' "$0" >&2
   exit 2
 fi
 
