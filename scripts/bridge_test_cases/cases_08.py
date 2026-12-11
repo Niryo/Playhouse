@@ -193,6 +193,16 @@ class BridgeTestCases08:
         response, _ = self.call_cli("task", "delete", broken_id)
         self.assertTrue(self.assert_success(response)["deleted"])
         self.assertFalse(broken_worktree.exists())
+    # case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset.
+    def test_whole_screen_appearance(self):
+        for theme in ("dark", "light"):
+            self.assert_success(self.call_cli("settings", "set-appearance", theme)[0])
+            self.assertEqual(self.assert_success(self.call_cli("settings", "get")[0])["appearance"], theme)
+
+        response, _ = self.call_cli("settings", "set-appearance", "invalid", expected_status=2)
+        self.assert_failure(response, "invalid_argument")
+        self.assertEqual(self.assert_success(self.call_cli("settings", "get")[0])["appearance"], "light")
+
     # case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.
     def test_default_parent_settings_read_write_clear_and_validation(self):
         self.assert_success(self.call_cli("settings", "clear-parent")[0])

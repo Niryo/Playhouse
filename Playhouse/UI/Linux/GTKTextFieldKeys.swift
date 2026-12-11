@@ -2,6 +2,7 @@
 import CGtkPlayhouse
 import Gtk
 import GtkBackend
+import PlayhouseCore
 import SwiftCrossUI
 
 /// The text field atom's Up, Down (and, while `horizontalArrows` is on, Left and Right) and Escape keys, as macOS's `onKeyPress` in `AtomTextField`:
@@ -65,34 +66,48 @@ extension SwiftCrossUI.View {
         PHTextFieldKeysView(content: self, onArrow: onArrow, horizontalArrows: horizontalArrows, onEscape: onEscape)
     }
 
-    /// As macOS's `.textFieldStyle(.plain)`: the entry draws no border, bezel or background, so
-    /// it is only as tall as its text. The class goes on when the entry is made, before its first
-    /// measurement, and follows `plain` on every update.
-    package func phPlainTextField(_ plain: Bool) -> some SwiftCrossUI.View {
-        inspect([.onCreate, .afterUpdate]) { widget in
-            PHPlainTextFieldStyle.install()
-            if plain { gtk_widget_add_css_class(widget.widgetPointer, PHPlainTextFieldStyle.cssClass) }
-            else { gtk_widget_remove_css_class(widget.widgetPointer, PHPlainTextFieldStyle.cssClass) }
-        }
+    package func phDatePickerEntryAppearance() -> some SwiftCrossUI.View {
+        environment(\.phDatePickerEntry, true)
+    }
+
+    package func phInputField(_ props: TextFieldProps, common: AtomCommon) -> some SwiftCrossUI.View {
+        PHEntryAppearance(content: self, props: props, common: common)
     }
 }
 
-@MainActor
-private enum PHPlainTextFieldStyle {
-    static let cssClass = "playhouse-plain"
-    /// Above the application priority of the per-widget rules SwiftCrossUI gives every control,
-    /// which set an entry's background: GTK takes a property from the highest-priority provider
-    /// with a matching rule, whatever the selectors' specificity.
-    private static var provider: Gtk.CSSProvider?
+private enum PHDatePickerEntryKey: EnvironmentKey {
+    static let defaultValue = false
+}
 
-    static func install() {
-        guard provider == nil else { return }
-        let provider = Gtk.CSSProvider(priority: UInt32(GTK_STYLE_PROVIDER_PRIORITY_USER))
-        provider.loadCss(from: """
-            entry.\(cssClass) { border: none; box-shadow: none; outline: none; background: none; \
-            min-height: 0; padding: 0; }
-            """)
-        self.provider = provider
+private extension EnvironmentValues {
+    var phDatePickerEntry: Bool {
+        get { self[PHDatePickerEntryKey.self] }
+        set { self[PHDatePickerEntryKey.self] = newValue }
+    }
+}
+
+private struct PHEntryAppearance<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.phDatePickerEntry) private var datePickerEntry
+    let content: Content
+    let props: TextFieldProps
+    let common: AtomCommon
+
+    var body: some SwiftCrossUI.View {
+        content.inspect([.onCreate, .afterUpdate]) { widget in
+            let entry = widget.widgetPointer
+            GTKInputAppearance.apply("ph-input-entry", dark: colorScheme == .dark, to: entry)
+            for (name, active) in [
+                ("ph-input-plain", props.style == "plain"),
+                ("ph-input-date", datePickerEntry),
+                ("ph-input-small", props.controlSize == "small"),
+                ("ph-input-large", props.controlSize == "large")
+            ] {
+                if active { gtk_widget_add_css_class(entry, name) }
+                else { gtk_widget_remove_css_class(entry, name) }
+            }
+        }
+        .phAccessibility(common)
     }
 }
 #endif

@@ -817,6 +817,84 @@ extension LinuxUIFixture {
         try attach("failed-delete-retried-after-repository-recovery")
     }
 
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset.
+    func test_whole_screen_appearance() throws {
+        try launchApp(defaultParent: fixture.parent.path)
+        let title = "Review import performance"
+        try cli(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
+        try createTaskFixture(title: "Document the export options", roots: [])
+        let window = try mainWindowID()
+        // Keep the right-aligned repository popover within the app capture. GTK slides it
+        // inward at the display edge, which here is also the right edge of the main window.
+        try command("/usr/bin/xdotool", ["windowsize", "--sync", window, "1680", "900"])
+        try command("/usr/bin/xdotool", ["windowmove", "--sync", window, "240", "100"])
+
+        for theme in ["dark", "light"] {
+            func capture(_ surface: String) throws {
+                try attach("screen-\(surface)-\(theme)", windowID: window)
+            }
+
+            try cli(["settings", "set-appearance", theme])
+            try keys("ctrl+comma")
+            _ = try waitFor("appearance-picker", timeout: .seconds(10)) {
+                ($0.value ?? "").lowercased() == theme || self.pluginText($0).lowercased() == theme
+            }
+            try moveMouseAway()
+            try capture("settings")
+            try click(waitFor("appearance-picker"))
+            _ = try waitFor("name:\(theme == "dark" ? "Light" : "Dark")")
+            try capture("theme-menu")
+            try keys("Escape")
+            try moveMouseAway()
+            try click(revealInSettingsForm("choose-default-parent-folder-button"))
+            _ = try waitForStableFrame("name:Cancel", timeout: .seconds(10))
+            try capture("settings-folder-sheet")
+            try click(waitFor("name:Cancel"))
+            try click(waitFor("close-workspace-settings"))
+            try waitForAbsence("appearance-picker")
+            let taskID = try taskID(named: title)
+            let card = try waitForStableFrame("task-card-\(taskID)")
+            let cardTitle = try waitFor("task-title-\(taskID)")
+            try assert(abs(cardTitle.left - card.left - 14) <= 2, "The task title has one card inset: \(cardTitle.bounds) vs \(card.bounds)")
+            try moveMouseAway()
+            let gray = theme == "dark" ? 30 : 255
+            try assertPixel(of: waitFor("board-columns-scroll-view"), normalizedX: 0.02, normalizedY: 0.5,
+                            rgb: (gray, gray, gray), accuracy: 8)
+            try capture("board")
+
+            try openTask(named: title)
+            _ = try waitForStableFrame("message-composer")
+            try moveMouseAway()
+            try capture("task-conversation")
+            try click(waitFor("conversation-repository-badge-primary"))
+            _ = try waitFor("conversation-repository-branch-from-value", timeout: .seconds(10)) {
+                self.accessibleLabelOrValue(of: $0) == "main"
+            }
+            _ = try waitForStableFrame("conversation-repository-branch-from-value")
+            try capture("repository-popover")
+            try keys("Escape")
+            try waitForAbsence("conversation-repository-branch-from-value")
+            try moveMouseAway()
+            try openSkillsPage()
+            let kinds = try waitForStableFrame("skills-kind-picker")
+            try assert(kinds.height <= 34, "The Skills, Rules, and MCP labels fit on one line: \(kinds.bounds)")
+            try moveMouseAway()
+            try capture("skills")
+            try click(waitFor("skills-back-button"))
+            try waitForAbsence("skills-page")
+            try click(waitFor("back-to-board-button"))
+            _ = try waitFor("board-title")
+
+            try openStandaloneChatSidebar()
+            _ = try waitForStableFrame("chat-sidebar")
+            try moveMouseAway()
+            try capture("standalone-chat")
+            try click(waitFor("chat-sidebar-button"))
+            try waitForAbsence("chat-sidebar")
+            try assert(try cli(["settings", "get"])["appearance"] as? String == theme, "The appearance persists across navigation.")
+        }
+    }
+
     // case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.
     func test_default_parent_settings_read_write_clear_and_validation() throws {
         keepsSuggestionsFolderPrompt = true
@@ -1224,6 +1302,7 @@ extension LinuxUIFixture {
         "test_codex_delete_stops_live_turn_immediately": { try $0.test_codex_delete_stops_live_turn_immediately() },
         "test_codex_app_server_that_never_listens_is_replaced_once": { try $0.test_codex_app_server_that_never_listens_is_replaced_once() },
         "test_task_delete_reports_real_worktree_failure_and_allows_retry": { try $0.test_task_delete_reports_real_worktree_failure_and_allows_retry() },
+        "test_whole_screen_appearance": { try $0.test_whole_screen_appearance() },
         "test_default_parent_settings_read_write_clear_and_validation": { try $0.test_default_parent_settings_read_write_clear_and_validation() },
         "test_repository_suggestions_skip_nested_repositories_and_symlinks": { try $0.test_repository_suggestions_skip_nested_repositories_and_symlinks() },
         "test_new_task_remembers_last_selected_repositories": { try $0.test_new_task_remembers_last_selected_repositories() },

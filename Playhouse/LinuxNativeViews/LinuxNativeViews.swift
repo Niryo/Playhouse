@@ -762,12 +762,15 @@ private struct LinuxChatEditor: GtkWidgetRepresentable {
         gtk_scrolled_window_set_child(OpaquePointer(scroll.widgetPointer), textView)
         // The vertical scrollbar shows once the text outgrows the editor (see `updateHeight`).
         gtk_scrolled_window_set_policy(OpaquePointer(scroll.widgetPointer), GTK_POLICY_NEVER, GTK_POLICY_EXTERNAL)
-        gtk_widget_add_css_class(textView, "playhouse-chat-editor")
+        GTKInputAppearance.apply("ph-editor", dark: context.environment.colorScheme == .dark, to: textView)
         context.coordinator.attach(textView: textView, editor: editor)
         return scroll
     }
 
     func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
+        if let textView = gtk_scrolled_window_get_child(OpaquePointer(widget.widgetPointer)) {
+            GTKInputAppearance.apply("ph-editor", dark: context.environment.colorScheme == .dark, to: textView)
+        }
         context.coordinator.update(editor, width: Int(gtk_widget_get_width(widget.widgetPointer)))
     }
 

@@ -256,13 +256,25 @@ extension PlayhouseUITests {
     func appWindowsImage(of screenshot: XCUIScreenshot) -> NSImage? {
         regionImage(of: screenshot, frames: (app.windows.allElementsBoundByIndex + app.popovers.allElementsBoundByIndex).map(\.frame))
     }
-    func regionImage(of screenshot: XCUIScreenshot, frames: [CGRect]) -> NSImage? {
+    /// Captures a window and the presentations visibly over it on one fixed canvas.
+    func attachScreenshot(named name: String, within window: XCUIElement) {
+        guard let image = regionImage(of: XCUIScreen.main.screenshot(), frames: [window.frame], padding: 0) else {
+            XCTFail("Could not capture \(name) in the app window.")
+            return
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func regionImage(of screenshot: XCUIScreenshot, frames: [CGRect], padding: CGFloat = 16) -> NSImage? {
         guard let image = screenshot.image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let screen = NSScreen.main?.frame, screen.width > 0 else { return nil }
         let frames = frames.filter { !$0.isEmpty && $0.width > 1 && $0.height > 1 }
         guard let first = frames.first else { return nil }
         let region = frames.dropFirst().reduce(first) { $0.union($1) }
-            .insetBy(dx: -16, dy: -16)
+            .insetBy(dx: -padding, dy: -padding)
             .intersection(CGRect(origin: .zero, size: screen.size))
         // Element frames are in screen points from the top left, as the captured image is.
         let scale = CGFloat(image.width) / screen.width

@@ -177,9 +177,13 @@ for case in "${selected[@]}"; do
     case "$1" in
       # Repeatedly reads a long transcript, then checks recall and persistence across relaunches.
       test_standalone_chat_page_anchors_jump_and_recall) limit=2700s ;;
+      # These workflows read large accessibility trees repeatedly.
       test_debug_highlight_native_atoms_outlines_atoms|\
+      test_plugin_renderer_commits_minimal_ops_and_runs_handlers|\
+      test_plugin_composer_renders_from_atoms_like_native|\
       test_plugin_skills_page_renders_from_atoms_like_native|\
       test_skills_catalog_lists_repo_global_and_builtin_skills|\
+      test_skills_create_update_move_and_delete_on_disk|\
       test_rules_catalog_lists_repo_global_and_managed_rules|\
       test_mcp_catalog_lists_repo_global_and_managed_servers|\
       test_task_todos_float_beside_the_conversation) limit=1800s ;;

@@ -13,6 +13,14 @@ tar -C /src --exclude='Playhouse/.build' --exclude='Playhouse/.swiftpm' -cf - Pl
 cd /work/Playhouse
 cp /src/scripts/linux/Package.resolved Package.resolved
 
+if [[ "$mode" == screens ]]; then
+  mkdir -p /ui-results
+  manifest=/src/scripts/screen-snapshots/fixtures.json
+  screen_case="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["case"])' "$manifest")"
+  bash /src/scripts/linux/test-visible.sh "${scratch[1]}" --case "$screen_case"
+  exec python3 /src/scripts/screen-snapshots/screens.py compare /ui-results
+fi
+
 if [[ "$mode" == ui ]]; then
   mkdir -p /ui-results
   exec bash /src/scripts/linux/test-visible.sh "${scratch[1]}" "$@"
