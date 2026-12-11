@@ -31,23 +31,53 @@ package struct AtomSegmented: PHView {
                 onMenu: { if $0 != props.selected { onChange($0) } }
             )
         } else {
-            AtomStack(props: StackProps(axis: props.style == "radio" ? "v" : "h", spacing: props.style == "radio" ? 4 : 0, align: "leading"),
+            let radio = props.style == "radio"
+            AtomStack(props: StackProps(axis: radio ? "v" : "h", spacing: radio ? 4 : 0, align: "leading"),
                       common: layout) {
                 if props.showsLabel == true, let label = common.label {
                     AtomText(props: TextProps(text: label))
                 }
-                PHForEach(Array(props.options.enumerated()), id: \.element.value) { index, option in
-                    let selected = option.value == props.selected
-                    AtomButton(
-                        props: ButtonProps(style: "bordered", disabled: props.disabled, selected: selected, title: option.label),
-                        common: common.childControl(AtomCommon(testID: common.testID.map { "\($0)-\(option.value)" }, label: option.label, help: option.label), index: index),
-                        action: { if !selected { onChange(option.value) } }
-                    ) {
-                        AtomText(props: TextProps(text: option.label, size: 12, weight: selected ? "semibold" : "regular", color: selected ? "accent" : nil))
+                PHHStack(spacing: 0) {
+                    if radio {
+                        PHVStack(alignment: .leading, spacing: 4) { options(radio: true) }
+                    } else {
+                        options(radio: false)
                     }
                 }
+                .background(PHRoundedRectangle(cornerRadius: 6).fill(PHColor.primary.opacity(radio ? 0 : 0.09)))
             }
             .phAccessibility(AtomCommon(testID: common.testID, label: common.label, value: props.options.first { $0.value == props.selected }?.label))
+        }
+    }
+
+    private func options(radio: Bool) -> some PHView {
+        PHForEach(Array(props.options.enumerated()), id: \.element.value) { index, option in
+            let selected = option.value == props.selected
+            AtomButton(
+                props: ButtonProps(style: "plain", disabled: props.disabled, selected: selected, title: option.label),
+                common: common.childControl(AtomCommon(testID: common.testID.map { "\($0)-\(option.value)" },
+                                                      label: option.label, help: option.label), index: index),
+                action: { if !selected { onChange(option.value) } }
+            ) {
+                if radio {
+                    PHHStack(spacing: 5) {
+                        PHCircle()
+                            .fill(PHColor.primary.opacity(selected ? 0.18 : 0.12))
+                            .frame(width: 16, height: 16)
+                            .overlay {
+                                if selected {
+                                    PHCircle().fill(PHColor.primary).frame(width: 5, height: 5)
+                                }
+                            }
+                        AtomText(props: TextProps(text: option.label, size: 13))
+                    }
+                } else {
+                    AtomText(props: TextProps(text: option.label, size: 13))
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 65, minHeight: 24)
+                        .background(PHRoundedRectangle(cornerRadius: 6).fill(PHColor.primary.opacity(selected ? 0.13 : 0)))
+                }
+            }
         }
     }
 

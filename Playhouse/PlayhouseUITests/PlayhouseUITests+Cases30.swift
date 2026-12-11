@@ -284,6 +284,8 @@ extension PlayhouseUITests {
         let large = element("button-large")
         XCTAssertTrue(linkStyled.exists && large.exists, "The Button page shows a link-style and a large button.")
         XCTAssertGreaterThan(large.frame.height, element("button-automatic").frame.height, "A large Button is taller than a regular one.")
+        large.hover()
+        attachScreenshot(named: "Button atom hovered bordered control")
         linkStyled.click()
         XCTAssertTrue(waitUntil({ self.pluginText(pressCount) == "Pressed 2 times" }, timeout: 5), "The link-style Button runs its onPress.")
         large.click()
@@ -1162,12 +1164,15 @@ extension PlayhouseUITests {
         let note = element("text-field-multiline")
         XCTAssertTrue(note.waitToExist(timeout: 5))
         let singleLineHeight = note.frame.height
+        let singleLineSpacing = focusNote.frame.midY - note.frame.midY
         let wrappedNote = "A long note that wraps across several lines in the narrow field."
         focusNote.click()
         app.typeText(wrappedNote)
         XCTAssertTrue(waitUntil({ (note.value as? String) == wrappedNote }, timeout: 5),
                       "The focus request reaches the multiline field. Found: \(String(describing: note.value))")
         XCTAssertGreaterThan(note.frame.height, singleLineHeight, "The control expands to hold the wrapped lines.")
+        XCTAssertGreaterThan(focusNote.frame.midY - note.frame.midY, singleLineSpacing,
+                             "The following button moves down as the field grows.")
         attachScreenshot(named: "TextField atom: secure field and wrapped note")
         secure.click()
         focusNote.click()

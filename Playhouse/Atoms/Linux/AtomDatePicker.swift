@@ -32,7 +32,7 @@ package struct AtomDatePicker: PHView {
         let current = Date(timeIntervalSince1970: props.date)
         AtomTextField(
             props: TextFieldProps(text: input ?? formatter.string(from: current), placeholder: placeholder),
-            common: common,
+            common: fieldCommon,
             onChange: { value in
                 input = value
                 let date = acceptedDate(value, replacing: current)
@@ -60,12 +60,25 @@ package struct AtomDatePicker: PHView {
                 }
             }
         )
+        .phDatePickerEntryAppearance()
         .onChange(of: props.date) {
             if let input, acceptedDate(input, replacing: current)?.timeIntervalSince1970 != props.date {
                 self.input = nil
                 onValidityChange(true)
             }
         }
+    }
+
+    private var fieldCommon: AtomCommon {
+        var field = common
+        if field.width == nil {
+            switch props.components {
+            case "date": field.width = 92
+            case "time": field.width = 64
+            default: field.width = 144
+            }
+        }
+        return field
     }
 
     private var calendar: Calendar {

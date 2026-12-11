@@ -464,14 +464,14 @@ def find_element(tree, start, identifier, contains=None):
     return found[0] if found else None
 
 
-def enabled_at_path(bus, bus_name, path, identifier):
+def has_state_at_path(bus, bus_name, path, identifier, state):
     """Checks a known control directly without asking GTK to list its children."""
     actual, states = bus.call_all([
         (bus_name, path, "org.freedesktop.DBus.Properties", "Get", ACCESSIBLE_ID, decode_string_property),
         (bus_name, path, ACCESSIBLE, "GetState", None),
     ])
     flags = packed_states(states[0]) if states else 0
-    required = SHOWING | VISIBLE | SENSITIVE
+    required = SHOWING | VISIBLE | state
     return bool(actual and actual[0] == identifier and flags & required == required)
 
 
@@ -566,15 +566,17 @@ def main(argv=None, bus=None):
                            help="Print the screen rectangle of a text control's character (negative: from the end).")
     operation.add_argument("--all", action="store_true", help="Print every visible match, in tree order.")
     operation.add_argument("--enabled-at-path", help="Check the exact --id at this known AT-SPI path.")
+    operation.add_argument("--focused-at-path", help="Check keyboard focus for the exact --id at this known AT-SPI path.")
     options = args.parse_args(argv)
     if not options.id and (options.read_visible or options.activate or options.wait_absent):
         args.error("Reading or activating a visible control requires --id.")
-    if options.enabled_at_path:
+    if path := options.enabled_at_path or options.focused_at_path:
         if not options.id:
-            args.error("--enabled-at-path requires --id.")
+            args.error("State queries at a known path require --id.")
         bus = bus or Bus()
         bus_name = application(bus, options.pid)
-        print(json.dumps(bool(bus_name and enabled_at_path(bus, bus_name, options.enabled_at_path, options.id))))
+        state = FOCUSED if options.focused_at_path else SENSITIVE
+        print(json.dumps(bool(bus_name and has_state_at_path(bus, bus_name, path, options.id, state))))
         return
     bus = bus or Bus()
     # Allow fresh processes and windows to appear without guessing a startup delay.

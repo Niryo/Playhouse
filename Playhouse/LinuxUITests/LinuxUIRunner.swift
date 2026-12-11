@@ -397,6 +397,13 @@ final class LinuxUIFixture {
         return try JSONDecoder().decode(Bool.self, from: data)
     }
 
+    func isFocused(_ id: String, atPath path: String) throws -> Bool {
+        let data = try command("/usr/bin/python3", [
+            "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id, "--focused-at-path", path,
+        ])
+        return try JSONDecoder().decode(Bool.self, from: data)
+    }
+
     /// Every visible element whose identifier matches `id` (a trailing `*` matches a prefix).
     func queryAll(_ id: String, containing: String? = nil) throws -> [AccessibleElement] {
         let data = try command("/usr/bin/python3", [

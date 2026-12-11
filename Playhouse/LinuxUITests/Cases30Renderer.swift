@@ -56,6 +56,8 @@ extension LinuxUIFixture {
         let linkStyled = try waitFor("button-link")
         let large = try waitFor("button-large")
         try assert(large.height > (try waitFor("button-automatic")).height, "A large Button is taller than a regular one.")
+        try hover(large)
+        try attach("Button atom hovered bordered control")
         try click(linkStyled)
         _ = try waitFor("button-press-count") { self.pluginText($0) == "Pressed 2 times" }
         try click(large)
@@ -316,18 +318,33 @@ extension LinuxUIFixture {
         _ = try waitFor("text-field-key") { self.pluginText($0) == "Key: escape" }
         try r30ShowInCatalog("text-field-multiline")
         let focusNote = try waitFor("text-field-focus")
-        let singleLineHeight = try waitFor("text-field-multiline").height
+        let singleLineNote = try waitFor("text-field-multiline")
+        let singleLineHeight = singleLineNote.height
+        let singleLineSpacing = focusNote.midY - singleLineNote.midY
         let wrappedNote = "A long note that wraps across several lines in the narrow field."
         try click(focusNote)
-        // The button moves the keyboard to the note on a later turn of the main loop; under load,
-        // keys typed at once reached the field after its first letter.
-        Thread.sleep(forTimeInterval: 0.3)
+        let noteID = "text-field-multiline"
+        var notePath = singleLineNote.accessibilityPath
+        func waitForNoteFocus() throws {
+            try waitUntil(timeout: .seconds(30), "The focus request reaches the multiline field.") {
+                if let path = notePath, try self.isFocused(noteID, atPath: path) { return true }
+                notePath = try self.query(noteID)?.accessibilityPath
+                guard let path = notePath else { return false }
+                return try self.isFocused(noteID, atPath: path)
+            }
+        }
+        try waitForNoteFocus()
         try type(wrappedNote)
         _ = try waitFor("text-field-multiline") { self.r30FieldText($0) == wrappedNote }
         try assert(try waitFor("text-field-multiline").height > singleLineHeight, "The control expands to hold the wrapped lines.")
+        try waitUntil(timeout: .seconds(5), "The following button moves down as the field grows.") {
+            let note = try self.waitFor("text-field-multiline")
+            return try self.waitFor("text-field-focus").midY - note.midY > singleLineSpacing
+        }
         try attach("TextField atom- secure field and wrapped note")
         try click(waitFor("text-field-secure"))
         try click(waitFor("text-field-focus"))
+        try waitForNoteFocus()
         try keys("ctrl+a")
         try type("focused again")
         _ = try waitFor("text-field-multiline") { self.r30FieldText($0) == "focused again" }

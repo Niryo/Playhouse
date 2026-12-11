@@ -17,32 +17,40 @@ package struct PHGtkSwitch: PHView {
     }
 
     package var body: some PHView {
-        SwiftCrossUI.Toggle("", isOn: Binding(
-            get: { props.isOn },
-            set: { value in if value != props.isOn { Task { @MainActor in onToggle() } } }
-        ))
-        .inspect(.afterUpdate) { widget in
-            guard let control = switchDescendant(in: widget.widgetPointer) else { return }
-            let fields = gtkAccessibleTexts(common)
-            playhouse_gtk_accessibility(control, common.testID, common.label, fields.description, fields.help)
-            gtk_widget_set_cursor_from_name(control, props.disabled == true ? nil : "pointer")
-            playhouse_set_tooltip_text(control, common.help)
-        }
-        .toggleStyle(.switch)
-        .labelsHidden()
-        .disabled(props.disabled == true)
+        Control(props: props, common: common, onToggle: onToggle)
     }
 
-    private func switchDescendant(in widget: UnsafeMutablePointer<GtkWidget>) -> UnsafeMutablePointer<GtkWidget>? {
-        if gtk_accessible_get_accessible_role(OpaquePointer(widget)) == GTK_ACCESSIBLE_ROLE_SWITCH {
-            return widget
+    /// A native switch whose appearance is applied before GTK measures its preferred size.
+    private struct Control: GtkWidgetRepresentable {
+        let props: ToggleProps
+        let common: AtomCommon
+        let onToggle: () -> Void
+
+        func makeGtkWidget(context: Context) -> Gtk.Switch {
+            Gtk.Switch()
         }
-        var child = gtk_widget_get_first_child(widget)
-        while let next = child {
-            if let control = switchDescendant(in: next) { return control }
-            child = gtk_widget_get_next_sibling(next)
+
+        func updateGtkWidget(_ toggle: Gtk.Switch, context: Context) {
+            let widget = toggle.widgetPointer
+            GTKInputAppearance.apply("ph-input-switch", dark: context.environment.colorScheme == .dark, to: widget)
+            for size in ["mini", "small"] {
+                let name = "ph-input-\(size)"
+                if props.size == size { gtk_widget_add_css_class(widget, name) }
+                else { gtk_widget_remove_css_class(widget, name) }
+            }
+
+            toggle.sensitive = context.environment.isEnabled && props.disabled != true
+            toggle.withBlockedSignal(named: "notify::active") {
+                toggle.active = props.isOn
+            }
+            toggle.notifyActive = { toggle, _ in
+                if toggle.active != props.isOn { Task { @MainActor in onToggle() } }
+            }
+            let fields = gtkAccessibleTexts(common)
+            playhouse_gtk_accessibility(widget, common.testID, common.label, fields.description, fields.help)
+            gtk_widget_set_cursor_from_name(widget, toggle.sensitive ? "pointer" : nil)
+            playhouse_set_tooltip_text(widget, common.help)
         }
-        return nil
     }
 }
 #endif

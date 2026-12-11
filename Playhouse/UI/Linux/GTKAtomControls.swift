@@ -7,6 +7,7 @@ import PlayhouseCore
 
 package struct PHGtkButton<Label: PHView>: PHView {
     @PHEnvironment(\.diagnosticTaskID) private var taskID
+    @Environment(\.colorScheme) private var colorScheme
     private let diagnostic: PHControlDiagnostic?
     private let sourceFile: StaticString
     private let sourceLine: UInt
@@ -54,6 +55,11 @@ package struct PHGtkButton<Label: PHView>: PHView {
             }
         }
         .inspect(.afterUpdate) { button in
+            if hasBezel {
+                GTKInputAppearance.apply("ph-input-button", dark: colorScheme == .dark, to: button.widgetPointer)
+            }
+            setGTKClass("ph-input-button", on: button, active: hasBezel)
+            setGTKClass("ph-input-large", on: button, active: hasBezel && props.controlSize == "large")
             activator.widget = button
             playhouse_track_button_origin(button.widgetPointer)
             preferInnerButtons(button.widgetPointer)
@@ -84,6 +90,7 @@ package struct PHGtkButton<Label: PHView>: PHView {
             }
         }
         .buttonStyle(style)
+        .environment(\.phLinkButtonLabel, props.style == "link")
         .disabled(props.disabled == true)
     }
 
@@ -97,9 +104,15 @@ package struct PHGtkButton<Label: PHView>: PHView {
             common.maxWidth == nil && common.fillWidth != true
     }
 
+    private var hasBezel: Bool {
+        props.style == "bordered" || props.style == "prominent" || props.style == "automatic"
+    }
+
     private var style: ButtonStyle {
         switch props.style {
-        case "bordered", "prominent", "automatic": .bordered
+        // The atom supplies the bezel's padding in its label. A bordered SwiftCrossUI style
+        // would also reserve the default GTK padding when laying out the button.
+        case "bordered", "prominent", "automatic": .plain
         case "borderless", "menuItem", "link": .borderless
         default: .plain
         }
@@ -255,25 +268,63 @@ package struct PHGtkSpinner: PHView {
 }
 
 package struct PHGtkMultilineInput: PHView {
+    @Environment(\.colorScheme) private var colorScheme
     private let text: PHBinding<String>
     private let common: AtomCommon
+    private let placeholder: String?
     private let lineLimit: Int
+    private let plain: Bool
 
-    package init(text: PHBinding<String>, common: AtomCommon, lineLimit: Int?) {
+    package init(text: PHBinding<String>, common: AtomCommon, placeholder: String?, lineLimit: Int?, plain: Bool) {
         self.text = text
         self.common = common
+        self.placeholder = placeholder
+        self.plain = plain
         self.lineLimit = max(1, lineLimit ?? 3)
     }
 
+    private var horizontalInset: Double { plain ? 0 : 6 }
+    private var verticalInset: Double { plain ? 0 : 4 }
+    private var minimumHeight: Double { plain ? 0 : 24 }
+
     package var body: some PHView {
-        SwiftCrossUI.ScrollView(.vertical) {
-            SwiftCrossUI.TextEditor(text: text)
-                .phAccessibility(common)
-        }
-        .inspect(.onCreate) { scroll in
-            gtk_scrolled_window_set_overlay_scrolling(scroll.opaquePointer, 1)
-        }
-        .frame(height: Double(lineLimit) * 19)
+        // The text's wrapped layout determines the field's height, up to its visible line limit.
+        // The editor then scrolls when its content exceeds that height.
+        PHText(text.wrappedValue.isEmpty ? " " : text.wrappedValue)
+            .lineLimit(lineLimit)
+            .padding(.horizontal, horizontalInset)
+            .padding(.vertical, verticalInset)
+            .frame(minHeight: minimumHeight)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(0)
+            .accessibilityHidden(true)
+            .overlay {
+                SwiftCrossUI.ScrollView(.vertical) {
+                    SwiftCrossUI.TextEditor(text: text)
+                        .inspect([.onCreate, .afterUpdate]) { widget in
+                            GTKInputAppearance.apply("ph-multiline-input", dark: colorScheme == .dark,
+                                                     to: widget.widgetPointer)
+                            if plain { gtk_widget_add_css_class(widget.widgetPointer, "ph-input-plain") }
+                            else { gtk_widget_remove_css_class(widget.widgetPointer, "ph-input-plain") }
+                        }
+                        .phAccessibility(common)
+                        .frame(minHeight: minimumHeight)
+                }
+                .inspect(.onCreate) { scroll in
+                    gtk_scrolled_window_set_overlay_scrolling(scroll.opaquePointer, 1)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if text.wrappedValue.isEmpty, let placeholder {
+                    PHText(placeholder)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, horizontalInset)
+                        .padding(.top, verticalInset)
+                        .phPassesPointerThrough()
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }
 

@@ -60,9 +60,15 @@ package struct AtomButton<Content: PHView>: PHView {
             label = PHAnyView(label.frame(minWidth: common.minWidth, minHeight: common.minHeight))
         }
         if let padding = common.padding { label = PHAnyView(label.padding(atomInset(padding))) }
-        if props.controlSize == "large" {
-            // GTK has no control sizes: a large button gets the taller label macOS's large controls have.
-            label = PHAnyView(label.padding(.vertical, 4))
+        switch props.style {
+        case "bordered", "prominent", "automatic":
+            let height: CGFloat = props.controlSize == "small" ? 20 : (props.controlSize == "large" ? 28 : 24)
+            let inset: CGFloat = props.controlSize == "small" ? 10 : 12
+            label = PHAnyView(label.padding(.horizontal, inset).frame(minHeight: height))
+        default:
+            if props.controlSize == "large" {
+                label = PHAnyView(label.padding(.vertical, 4))
+            }
         }
         if let emphasis = props.emphasis {
             // A sized button's capsule tints its own slot; GTK can't let it spill past the button.

@@ -47,6 +47,7 @@ package struct AtomTextField: PHView {
     package var body: some PHView {
         #if os(Linux)
         focusedField
+            .atomFont(AtomFont.font(size: props.size, weight: nil, design: props.design))
             .onSubmit {
                 logKey("return") {
                     commitText?(text)
@@ -169,14 +170,13 @@ package struct AtomTextField: PHView {
         #if os(Linux)
         if props.secure == true {
             PHSecureField(props.placeholder ?? "", text: binding)
-                .phPlainTextField(props.style == "plain")
-                .phAccessibility(common)
+                .phInputField(props, common: common)
         } else if props.multiline == true {
-            PHGtkMultilineInput(text: binding, common: common, lineLimit: props.lineLimit)
+            PHGtkMultilineInput(text: binding, common: common, placeholder: props.placeholder,
+                                    lineLimit: props.lineLimit, plain: props.style == "plain")
         } else {
             PHTextField(props.placeholder ?? "", text: binding)
-                .phPlainTextField(props.style == "plain")
-                .phAccessibility(common)
+                .phInputField(props, common: common)
         }
         #else
         if let formattedField {
