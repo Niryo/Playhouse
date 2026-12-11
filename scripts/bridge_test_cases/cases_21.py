@@ -536,7 +536,7 @@ class BridgeTestCases21:
         self.plugin_node(reopened["tree"], "token-stats-total")
         self.assertEqual(self.plugin_text(self.plugin_node(reopened["tree"], "js-last-action")), "Last: open", "The counter opened it again.")
         self.assert_failure(self.call_cli("plugin", "render", "--page", "TokenStats", "--event", "token-stats-sections:onPress", expected_status=2)[0], "invalid_argument")
-    # case-contract: test_plugin_skills_page_renders_from_atoms_like_native | The Plugin Catalog's Skills Page shows the Skills modal's header and skill list composed in JavaScript from atoms above the native SwiftUI header and list the Skills modal uses, built from the same atoms and sample data, each 403 points wide like the modal and opened by the Skills button (the same plain Button atom with the sparkles icon, labelled Skills). Both show the close button (an xmark capsule labelled Close), a header of the page's sparkles icon (labelled Skills, Rules & MCP) followed by the Skills | Rules | MCP segmented tabs, then the search field and a small New Skill button, a Jump to bar of Repo, Global and Built-in anchors with their counts below them, then one scrolling list with the Repo, Global and Built-in sections in order, each headed by a button that collapses or expands it with Built-in collapsed at first and an info icon whose hover hint (a Popover with hover on, not a tooltip) explains the section, and the hint below them; a repository section's skills share one card with hairlines between them, each a single line with only its name led by one provider icon (the Claude logo for a Claude-only skill, the Codex logo for a Codex-only skill, a green check for one both can use, none for a skill no provider can use), a Conflict or Invalid icon right of a broken skill's name, a small Fix button on a broken skill and the actions menu, with no switch or Use button: the menu starts with Use (disabled for a skill that is off or that no provider can use) and Disable, or Enable for a skill that is off, which shows grayed out, while its description, issue and location sit in a hover hint (a Popover with hover on, left of the row) and the description is also the row's accessibility hint; and an empty repository's empty state, each at the same size in both, and the JavaScript tree uses only atoms (Panel, Stack, Text, Icon, Label, Button, Spacer, Divider, Scroll, Segmented, TextField, Menu, PressArea, Popover) with the Skills modal's identifiers. Clicking the JavaScript Built-in header runs its handler (Last: expand builtin) and shows its skills. Pressing the JavaScript Global anchor runs its handler (Last: jump global) and asks the list to scroll to Global (scrollTo global, a new scrollRequest on each press) while every section stays in the list, and an anchor expands a collapsed section. The menu's Use runs its handler (Last: use release-notes) without re-rendering any row, and its Disable runs onMenu (Last: toggle release-notes off), which grays the row out, disables Use and offers Enable, while the grayed-out row still responds to clicks; Enable turns it back on (Last: toggle release-notes on). Clicking a skill's text runs onPress (Last: open release-notes); pressing and holding it runs onLongPress, which starts selecting (Last: select release-notes): its row shows a checked checkbox and the accent highlight, the rows' own controls hide, built-in skills show no checkbox, and the search's row shows 1 selected with Fix, Delete and Done; a click on another row adds it (2 selected), and Done ends selecting (Last: done selecting). The actions menu runs onMenu with the chosen item's id (Last: menu release-notes edit), typing in the search runs onChange with the text, choosing Rules hides the anchors and the search, and the close button closes the JavaScript modal (Last: back) while the native one stays open, until the Skills button opens it again (Last: open). The search field raises no onPress, so pressing it is refused as invalid_argument.
+    # case-contract: test_plugin_skills_page_renders_from_atoms_like_native | The Plugin Catalog's Skills Page shows the Skills modal's header and skill list composed in JavaScript from atoms above the native SwiftUI header and list the Skills modal uses, built from the same atoms and sample data, each 403 points wide like the modal and opened by the Skills button (the same plain Button atom with the sparkles icon, labelled Skills). Both show the close button (an xmark capsule labelled Close), a header of the page's sparkles icon (labelled Skills, Rules & MCP) followed by the Skills | Rules | MCP segmented tabs, then the search field and a small New Skill button, a Jump to bar of Repo, Global and Built-in anchors with their counts below them, then one scrolling list with the Repo, Global and Built-in sections in order, each headed by a button that collapses or expands it with Built-in collapsed at first and an info icon whose hover hint (a Popover with hover on, not a tooltip) explains the section, and the hint below them; a repository section's skills share one card with hairlines between them, each a single line with only its name led by one provider icon (the Claude logo for a Claude-only skill, the Codex logo for a Codex-only skill, a green check for one both can use, none for a skill no provider can use), a Conflict or Invalid icon right of a broken skill's name, a small Fix button on a broken skill and the actions menu, with no switch or Use button: the menu starts with Use (disabled for a skill that is off or that no provider can use) and Disable, or Enable for a skill that is off, which shows grayed out, while its description, issue and location sit in a hover hint (a Popover with hover on, left of the row) and the description is also the row's accessibility hint; and an empty repository's empty state, each at the same size in both, and the JavaScript tree uses only atoms (Panel, Stack, Text, Icon, Label, Button, Spacer, Divider, Scroll, Segmented, TextField, Menu, PressArea, Popover, Overlay) with the Skills modal's identifiers. Clicking the JavaScript Built-in header runs its handler (Last: expand builtin) and shows its skills. Its large render commit shows operation and node counts in the catalog, and the bridge retains the full commit. Pressing the JavaScript Global anchor runs its handler (Last: jump global) and asks the list to scroll to Global (scrollTo global, a new scrollRequest on each press) while every section stays in the list, and an anchor expands a collapsed section. The menu's Use runs its handler (Last: use release-notes) without re-rendering any row, and its Disable runs onMenu (Last: toggle release-notes off), which grays the row out, disables Use and offers Enable, while the grayed-out row still responds to clicks; Enable turns it back on (Last: toggle release-notes on). Clicking a skill's text runs onPress (Last: open release-notes); pressing and holding it runs onLongPress, which starts selecting (Last: select release-notes): its row shows a checked checkbox and the accent highlight, the rows' own controls hide, built-in skills show no checkbox, and the search's row shows 1 selected with Fix, Delete and Done; a click on another row adds it (2 selected), and Done ends selecting (Last: done selecting). The actions menu runs onMenu with the chosen item's id (Last: menu release-notes edit), typing in the search runs onChange with the text, choosing Rules hides the anchors and the search, and the close button closes the JavaScript modal (Last: back) while the native one stays open, until the Skills button opens it again (Last: open). The search field raises no onPress, so pressing it is refused as invalid_argument.
     def test_plugin_skills_page_renders_from_atoms_like_native(self):
         rendered = self.assert_success(self.call_cli("plugin", "render", "--page", "SkillsPage")[0])
         self.assertEqual(rendered["errors"], [])
@@ -550,7 +550,7 @@ class BridgeTestCases21:
                         "skill-fix-review-login", "skill-invalid-broken-skill", "skill-fix-broken-skill", "skills-collapse-repo", "skills-collapse-global", "skills-collapse-builtin"]:
             self.plugin_node(tree, test_id)
         types = {node["type"] for node in self.plugin_nodes(tree)} - {"#root", "#text"}
-        self.assertEqual(types, {"Panel", "Stack", "Text", "Icon", "Label", "Button", "Spacer", "Divider", "Scroll", "Segmented", "TextField", "Menu", "PressArea", "Popover"},
+        self.assertEqual(types, {"Panel", "Stack", "Text", "Icon", "Label", "Button", "Spacer", "Divider", "Scroll", "Segmented", "TextField", "Menu", "PressArea", "Popover", "Overlay"},
                          "The page is atoms only, with no switch: Enable and Disable are in each skill's menu.")
 
         # The Skills button opens it: a plain Button atom with the sparkles icon.
@@ -605,6 +605,10 @@ class BridgeTestCases21:
         self.assertEqual([child["type"] for child in page["children"][1:3]], ["Divider", "Stack"], "A divider separates the header from the body.")
         self.assertNotIn(kinds, [node for child in page["children"][1:] for node in self.plugin_nodes(child)], "The tabs are only in the header.")
         expanded = self.assert_success(self.call_cli("plugin", "render", "--page", "SkillsPage", "--event", "skills-collapse-builtin:onPress")[0])
+        expansion_commit = expanded["commits"][-1]
+        self.assertEqual(expansion_commit["step"], "skills-collapse-builtin:onPress")
+        self.assertGreater(len(expansion_commit["ops"]), 8, "Expanding Built-in produces a large commit.")
+        self.assertTrue(expansion_commit["touchedNodes"], "The bridge preserves the affected nodes.")
         self.assertEqual(self.plugin_text(self.plugin_node(expanded["tree"], "js-last-action")), "Last: expand builtin")
         self.assertIn("skill-row-simplify", group_ids(expanded["tree"], "builtin"), "Its header expands Built-in.")
         self.assertEqual(self.plugin_node(expanded["tree"], "skills-collapse-builtin")["props"]["value"], "Expanded")
@@ -635,14 +639,19 @@ class BridgeTestCases21:
         row = self.plugin_node(tree, "skill-row-release-notes")
         self.assertEqual((row["type"], row["props"].get("fill"), row["props"]["paddingY"]), ("Stack", None, 6), "An unselected row is a plain compact line.")
         self.assertEqual([child["type"] for child in row["children"]], ["PressArea", "Menu"], "The skill's text, then only its menu.")
-        self.assertIsNone(row["props"].get("opacity"), "An enabled row is not dimmed.")
+        def row_overlay(tree, name):
+            row = self.plugin_node(tree, f"skill-row-{name}")
+            return next(node for node in self.plugin_nodes(tree) if node["type"] == "Overlay" and node["children"][0] == row)
+
+        overlay = row_overlay(tree, "release-notes")
+        self.assertEqual(overlay["props"]["opacity"], 1, "An enabled row is not dimmed.")
         text = self.plugin_node(tree, "skill-text-release-notes")
         self.assertEqual((text["props"]["pointer"], text["props"]["hint"]), (True, self.plugin_text(self.plugin_node(tree, "skill-description-release-notes"))),
                          "A skill with a folder opens on click, and its text carries the description for accessibility.")
         self.assertEqual(text["props"]["label"], "release-notes", "An enabled skill's text reads as its name.")
         self.assertEqual([child["type"] for child in text["children"][0]["children"]], ["Icon", "Text", "Spacer"], "The row shows one icon for its agents, then the skill's name.")
         self.assertEqual(text["children"][0]["children"][0]["props"]["testID"], "skill-provider-release-notes-both", "The provider icon leads the name on the row.")
-        popover = next(node for node in self.plugin_nodes(tree) if node["type"] == "Popover" and row in node["children"])
+        popover = next(node for node in self.plugin_nodes(tree) if node["type"] == "Popover" and overlay in node["children"])
         self.assertEqual((popover["props"]["hover"], popover["props"]["isPresented"], popover["props"]["arrowEdge"], popover["props"]["width"]), (True, False, "leading", 200),
                          "The details show in a hint left of the row while the pointer rests on it.")
         hint_ids = {node.get("props", {}).get("testID") for node in self.plugin_nodes(popover["children"][1])}
@@ -703,11 +712,11 @@ class BridgeTestCases21:
         def leading(tree, name):
             return [(item["title"], bool(item.get("disabled"))) for item in self.plugin_node(tree, f"skill-actions-{name}")["props"]["items"][0]]
         self.assertEqual(leading(tree, "quiet-skill"), [("Use", True), ("Enable", False)], "A skill that is off can't be used, and its menu offers Enable.")
-        self.assertEqual(self.plugin_node(tree, "skill-row-quiet-skill")["props"]["opacity"], 0.45, "A skill that is off is grayed out.")
+        self.assertEqual(row_overlay(tree, "quiet-skill")["props"]["opacity"], 0.45, "A skill that is off is grayed out.")
         self.assertEqual(self.plugin_node(tree, "skill-text-quiet-skill")["props"]["label"], "quiet-skill, off", "A skill that is off says so to accessibility.")
         self.assertEqual(self.plugin_node(tree, "skill-text-quiet-skill")["props"]["pointer"], True, "A grayed-out skill still opens on click.")
         self.assertEqual(leading(tree, "shared-notes"), [("Use", True), ("Enable", False)], "Disable turned the skill off and disabled Use.")
-        self.assertEqual(self.plugin_node(tree, "skill-row-shared-notes")["props"]["opacity"], 0.45)
+        self.assertEqual(row_overlay(tree, "shared-notes")["props"]["opacity"], 0.45)
         self.assertEqual([[item["id"] for item in group] for group in self.plugin_node(tree, "skill-actions-shared-notes")["props"]["items"]][3], ["unlink"],
                          "A linked skill offers Remove Outside Link.")
         menu_commits = [commit for commit in switched["commits"] if commit["step"] == "skill-actions-shared-notes:onMenu"]
@@ -724,7 +733,7 @@ class BridgeTestCases21:
         toggled_on = self.assert_success(self.call_cli("plugin", "render", "--page", "SkillsPage", "--event", "skill-actions-quiet-skill:onMenu:toggle")[0])
         self.assertEqual(self.plugin_text(self.plugin_node(toggled_on["tree"], "js-last-action")), "Last: toggle quiet-skill on")
         self.assertEqual(leading(toggled_on["tree"], "quiet-skill"), [("Use", False), ("Disable", False)], "Enable turns it back on.")
-        self.assertIsNone(self.plugin_node(toggled_on["tree"], "skill-row-quiet-skill")["props"].get("opacity"))
+        self.assertEqual(row_overlay(toggled_on["tree"], "quiet-skill")["props"]["opacity"], 1)
 
         opened = self.assert_success(self.call_cli("plugin", "render", "--page", "SkillsPage", "--event", "skill-text-release-notes:onPress")[0])
         self.assertEqual(self.plugin_text(self.plugin_node(opened["tree"], "js-last-action")), "Last: open release-notes")
@@ -738,8 +747,15 @@ class BridgeTestCases21:
         checked = self.plugin_node(tree, "skill-select-release-notes")
         self.assertEqual((checked["props"]["name"], checked["props"]["label"], checked["props"]["color"]), ("checkmark.circle.fill", "Selected", "accent"))
         self.assertEqual(self.plugin_node(tree, "skill-select-review-login")["props"]["label"], "Not selected")
-        selected_row = self.plugin_node(tree, "skill-row-release-notes")["props"]
-        self.assertEqual((selected_row["fill"], selected_row["fillOpacity"]), ("accent", 0.12), "A selected row is highlighted with the accent.")
+        selected_overlay = row_overlay(tree, "release-notes")
+        highlight = selected_overlay["children"][1]
+        self.assertTrue(selected_overlay["props"]["behind"])
+        self.assertFalse(selected_overlay["props"]["group"])
+        self.assertTrue(highlight["props"]["passThrough"])
+        self.assertTrue(highlight["props"]["decorative"])
+        fill = highlight["children"][0]["props"]
+        self.assertEqual((fill["fill"], fill["fillOpacity"]), ("accent", 0.12), "A selected row is highlighted with the accent.")
+        self.assertEqual(self.plugin_node(tree, "skill-text-release-notes")["id"], text["id"], "Selection keeps the same press area.")
         for hidden in ["skill-actions-release-notes", "skill-fix-review-login", "skills-search", "new-skill-button"]:
             self.assertNotIn(hidden, test_ids, f"Selecting hides {hidden}.")
         self.assertEqual(self.plugin_node(tree, "skills-kind-picker")["props"]["disabled"], True, "The kind picker is locked while selecting.")

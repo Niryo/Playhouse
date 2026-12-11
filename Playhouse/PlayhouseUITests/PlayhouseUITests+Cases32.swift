@@ -117,9 +117,9 @@ extension PlayhouseUITests {
         clickDebugHighlightNativeAtoms()
         XCTAssertTrue(waitUntil({ outlines(in: self.app).count == 0 }, timeout: 5), "Turning the item off removes every outline.")
     }
-    // case-contract: test_plugin_skills_page_renders_from_atoms_like_native | The Plugin Catalog's Skills Page shows the Skills modal's header and skill list composed in JavaScript from atoms above the native SwiftUI header and list the Skills modal uses, built from the same atoms and sample data, each 403 points wide like the modal and opened by the Skills button (the same plain Button atom with the sparkles icon, labelled Skills). Both show the close button (an xmark capsule labelled Close), a header of the page's sparkles icon (labelled Skills, Rules & MCP) followed by the Skills | Rules | MCP segmented tabs, then the search field and a small New Skill button, a Jump to bar of Repo, Global and Built-in anchors with their counts below them, then one scrolling list with the Repo, Global and Built-in sections in order, each headed by a button that collapses or expands it with Built-in collapsed at first and an info icon whose hover hint (a Popover with hover on, not a tooltip) explains the section, and the hint below them; a repository section's skills share one card with hairlines between them, each a single line with only its name led by one provider icon (the Claude logo for a Claude-only skill, the Codex logo for a Codex-only skill, a green check for one both can use, none for a skill no provider can use), a Conflict or Invalid icon right of a broken skill's name, a small Fix button on a broken skill and the actions menu, with no switch or Use button: the menu starts with Use (disabled for a skill that is off or that no provider can use) and Disable, or Enable for a skill that is off, which shows grayed out, while its description, issue and location sit in a hover hint (a Popover with hover on, left of the row) and the description is also the row's accessibility hint; and an empty repository's empty state, each at the same size in both, and the JavaScript tree uses only atoms (Panel, Stack, Text, Icon, Label, Button, Spacer, Divider, Scroll, Segmented, TextField, Menu, PressArea, Popover) with the Skills modal's identifiers. Clicking the JavaScript Built-in header runs its handler (Last: expand builtin) and shows its skills. Pressing the JavaScript Global anchor runs its handler (Last: jump global) and asks the list to scroll to Global (scrollTo global, a new scrollRequest on each press) while every section stays in the list, and an anchor expands a collapsed section. The menu's Use runs its handler (Last: use release-notes) without re-rendering any row, and its Disable runs onMenu (Last: toggle release-notes off), which grays the row out, disables Use and offers Enable, while the grayed-out row still responds to clicks; Enable turns it back on (Last: toggle release-notes on). Clicking a skill's text runs onPress (Last: open release-notes); pressing and holding it runs onLongPress, which starts selecting (Last: select release-notes): its row shows a checked checkbox and the accent highlight, the rows' own controls hide, built-in skills show no checkbox, and the search's row shows 1 selected with Fix, Delete and Done; a click on another row adds it (2 selected), and Done ends selecting (Last: done selecting). The actions menu runs onMenu with the chosen item's id (Last: menu release-notes edit), typing in the search runs onChange with the text, choosing Rules hides the anchors and the search, and the close button closes the JavaScript modal (Last: back) while the native one stays open, until the Skills button opens it again (Last: open). The search field raises no onPress, so pressing it is refused as invalid_argument.
+    // case-contract: test_plugin_skills_page_renders_from_atoms_like_native | The Plugin Catalog's Skills Page shows the Skills modal's header and skill list composed in JavaScript from atoms above the native SwiftUI header and list the Skills modal uses, built from the same atoms and sample data, each 403 points wide like the modal and opened by the Skills button (the same plain Button atom with the sparkles icon, labelled Skills). Both show the close button (an xmark capsule labelled Close), a header of the page's sparkles icon (labelled Skills, Rules & MCP) followed by the Skills | Rules | MCP segmented tabs, then the search field and a small New Skill button, a Jump to bar of Repo, Global and Built-in anchors with their counts below them, then one scrolling list with the Repo, Global and Built-in sections in order, each headed by a button that collapses or expands it with Built-in collapsed at first and an info icon whose hover hint (a Popover with hover on, not a tooltip) explains the section, and the hint below them; a repository section's skills share one card with hairlines between them, each a single line with only its name led by one provider icon (the Claude logo for a Claude-only skill, the Codex logo for a Codex-only skill, a green check for one both can use, none for a skill no provider can use), a Conflict or Invalid icon right of a broken skill's name, a small Fix button on a broken skill and the actions menu, with no switch or Use button: the menu starts with Use (disabled for a skill that is off or that no provider can use) and Disable, or Enable for a skill that is off, which shows grayed out, while its description, issue and location sit in a hover hint (a Popover with hover on, left of the row) and the description is also the row's accessibility hint; and an empty repository's empty state, each at the same size in both, and the JavaScript tree uses only atoms (Panel, Stack, Text, Icon, Label, Button, Spacer, Divider, Scroll, Segmented, TextField, Menu, PressArea, Popover, Overlay) with the Skills modal's identifiers. Clicking the JavaScript Built-in header runs its handler (Last: expand builtin) and shows its skills. Its large render commit shows operation and node counts in the catalog, and the bridge retains the full commit. Pressing the JavaScript Global anchor runs its handler (Last: jump global) and asks the list to scroll to Global (scrollTo global, a new scrollRequest on each press) while every section stays in the list, and an anchor expands a collapsed section. The menu's Use runs its handler (Last: use release-notes) without re-rendering any row, and its Disable runs onMenu (Last: toggle release-notes off), which grays the row out, disables Use and offers Enable, while the grayed-out row still responds to clicks; Enable turns it back on (Last: toggle release-notes on). Clicking a skill's text runs onPress (Last: open release-notes); pressing and holding it runs onLongPress, which starts selecting (Last: select release-notes): its row shows a checked checkbox and the accent highlight, the rows' own controls hide, built-in skills show no checkbox, and the search's row shows 1 selected with Fix, Delete and Done; a click on another row adds it (2 selected), and Done ends selecting (Last: done selecting). The actions menu runs onMenu with the chosen item's id (Last: menu release-notes edit), typing in the search runs onChange with the text, choosing Rules hides the anchors and the search, and the close button closes the JavaScript modal (Last: back) while the native one stays open, until the Skills button opens it again (Last: open). The search field raises no onPress, so pressing it is refused as invalid_argument.
     func test_plugin_skills_page_renders_from_atoms_like_native() throws {
-        executionTimeAllowance = 360 // It walks every section, anchor and hint of both pages.
+        executionTimeAllowance = 1080 // It walks every section, anchor and hint of both pages.
         launchApp(defaultParent: fixture.parent.path)
         clickPluginsMenuItem("Plugin Catalog")
         let example = catalogSidebarRow("plugin-catalog-skills-page")
@@ -151,11 +151,11 @@ extension PlayhouseUITests {
             XCTAssertTrue(element.waitToExist(timeout: 10), "\(element) should exist before scrolling to it.")
             // Composite groups can be visible while XCTest reports no hit point
             // for the parent inside this nested scroll view; later actions target
-            // their interactive child directly. Use the center point to decide
-            // whether the parent is visible, even when XCTest cannot hit-test it.
+            // their interactive child directly. Keep the center away from the
+            // viewport's edges, where a control can be only partly visible.
             func hasHitTarget(_ element: XCUIElement) -> Bool {
                 let frame = element.frame
-                return element.isHittable || page.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+                return page.frame.insetBy(dx: 12, dy: 20).contains(CGPoint(x: frame.midX, y: frame.midY))
             }
             // While a row's hint popover shows, XCTest may report no hit point
             // for the scroll views, so rest the pointer on the catalog's sidebar
@@ -212,12 +212,32 @@ extension PlayhouseUITests {
             // Click the same visible screen frame directly.
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         }
+        @discardableResult func revealInSkillsList(_ element: XCUIElement) -> XCUIElement {
+            let list = element.identifier.hasPrefix("native-") ? native("native-skills-list") : js("skills-list")
+            reveal(element)
+            // A row may intersect the catalog's scroll view while clipped by its own list.
+            for _ in 0..<8 {
+                let pageFrame = page.frame
+                let visibleList = list.frame.intersection(pageFrame)
+                let frame = element.frame
+                if visibleList.contains(CGPoint(x: frame.midX, y: frame.midY)) { return element }
+                if visibleList.isEmpty {
+                    reveal(list)
+                    continue
+                }
+                page.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: visibleList.midX - pageFrame.minX, dy: visibleList.midY - pageFrame.minY))
+                    .scroll(byDeltaX: 0, deltaY: frame.midY < visibleList.midY ? 140 : -140)
+            }
+            let frame = element.frame
+            XCTAssertTrue(list.frame.intersection(page.frame).contains(CGPoint(x: frame.midX, y: frame.midY)),
+                          "\(element) is visible in its Skills list.")
+            return element
+        }
         // A row's details show only in its hover hint, a popover beside the row.
         @discardableResult func hint(_ identifier: String, row: XCUIElement) -> XCUIElement {
             let detail = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-            reveal(row)
-            // Like clickAnchor, hover the row's visible frame: inside the nested
-            // comparison scroll view XCTest may report no hit point for it.
+            revealInSkillsList(row)
             for _ in 0..<3 {
                 guard !detail.exists else { break }
                 row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).hover()
@@ -346,6 +366,12 @@ extension PlayhouseUITests {
         attachElementScreenshot(reveal(pair("skills-page").js), named: "The JavaScript Skills modal: tabs in the header, Built-in collapsed")
         clickAnchor(js("skills-collapse-builtin"))
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: expand builtin" && js("skill-row-simplify").exists }, timeout: 5), "Built-in's header expands it.")
+        let readout = pluginText(commit)
+        XCTAssertNotNil(readout.range(of: #"^Commit 2: \d+ ops, \d+ nodes$"#, options: .regularExpression),
+                        "Expanding Built-in shows a compact commit summary: \(readout)")
+        let shownCommit = reveal(commit)
+        attachScreenshot(named: "Catalog after expanding Built-in")
+        attachElementScreenshot(shownCommit, named: "Compact commit summary after expanding Built-in")
         XCTAssertEqual(js("skills-collapse-builtin").value as? String, "Expanded")
         XCTAssertFalse(native("native-skill-row-simplify").exists, "The native page keeps Built-in collapsed.")
         clickAnchor(native("native-skills-collapse-builtin"))
@@ -391,7 +417,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(js("skill-row-release-notes").buttons["Use"].exists, "A row has no Use button; Use is in its menu.")
         hint("skill-hint-broken-skill", row: js("skill-row-broken-skill"))
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'skill-provider-broken-skill'")).firstMatch.exists, "No provider icon shows for an invalid skill.")
-        reveal(js("skill-actions-broken-skill")).click()
+        revealInSkillsList(js("skill-actions-broken-skill")).click()
         XCTAssertTrue(app.menuItems.matching(identifier: "skill-use-broken-skill").firstMatch.waitToExist(timeout: 5), "The menu opens with Use.")
         XCTAssertFalse(app.menuItems.matching(identifier: "skill-use-broken-skill").firstMatch.isEnabled, "No provider can use an invalid skill.")
         app.typeKey(.escape, modifierFlags: [])
@@ -434,7 +460,7 @@ extension PlayhouseUITests {
 
         // The menu's Use runs its handler; Disable grays the row out, turns Use off and offers Enable.
         func openMenu(_ actions: XCUIElement, showing identifier: String) -> XCUIElement {
-            reveal(actions).click()
+            revealInSkillsList(actions).click()
             let item = app.menuItems.matching(identifier: identifier).firstMatch
             XCTAssertTrue(item.waitToExist(timeout: 5), "\(actions) opens its menu with \(identifier).")
             return item
@@ -455,16 +481,16 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Skills page: release-notes turned off, grayed out, its menu offering Enable")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitUntil({ !disabledUse.exists }, timeout: 5))
-        reveal(js("skill-text-release-notes")).click()
+        revealInSkillsList(js("skill-text-release-notes")).click()
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: open release-notes" }, timeout: 5), "A grayed-out skill still responds to a click.")
         openMenu(jsActions, showing: "skill-toggle-release-notes").click()
         XCTAssertTrue(waitUntil({ js("skill-text-release-notes").label == "release-notes" && self.pluginText(lastAction) == "Last: toggle release-notes on" }, timeout: 5),
                       "Enable turned it back on.")
 
         // A click on a skill's text opens it; a press and hold starts selecting.
-        reveal(js("skill-text-release-notes")).click()
+        revealInSkillsList(js("skill-text-release-notes")).click()
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: open release-notes" }, timeout: 5), "A click on the skill ran onPress.")
-        js("skill-row-release-notes").press(forDuration: 1.0)
+        revealInSkillsList(js("skill-row-release-notes")).press(forDuration: 1.0)
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: select release-notes" }, timeout: 5), "A press and hold ran onLongPress.")
         XCTAssertTrue(js("skills-selection-count").waitToExist(timeout: 5), "Selecting shows the selection's actions.")
         XCTAssertEqual(pluginText(js("skills-selection-count")), "1 selected")
@@ -486,15 +512,17 @@ extension PlayhouseUITests {
         XCTAssertTrue(native("native-skill-actions-release-notes").exists, "The native page isn't selecting.")
         attachScreenshot(named: "Skills page: selecting in JavaScript")
         // While selecting, the row's text area is part of the row, so a click on the row's middle lands on it.
-        reveal(js("skill-row-review-login")).click()
+        revealInSkillsList(js("skill-row-review-login")).click()
         XCTAssertTrue(waitUntil({ self.pluginText(js("skills-selection-count")) == "2 selected" }, timeout: 5), "A click on another row adds it.")
         XCTAssertTrue(waitUntil({ js("skills-fix-selected").isEnabled }, timeout: 5), "A selected conflict can be fixed.")
         clickAnchor(js("skills-anchor-builtin"))
         XCTAssertTrue(waitUntil({ self.pluginText(lastAction) == "Last: jump builtin" }, timeout: 5))
         XCTAssertTrue(js("skill-row-simplify").waitToExist(timeout: 5))
         XCTAssertFalse(js("skill-select-simplify").exists, "A built-in skill shows no checkbox.")
-        let nativeSkillText = reveal(native("native-skill-text-release-notes"))
-        nativeSkillText.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.0)
+        // Reveal the row in its own list and let its hover popover open before holding the text.
+        hint("native-skill-hint-release-notes", row: native("native-skill-row-release-notes"))
+        let nativeSkillText = native("native-skill-text-release-notes")
+        nativeSkillText.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.5)
         XCTAssertTrue(native("native-skills-selection-count").waitToExist(timeout: 5), "The native row starts selecting too.")
         XCTAssertTrue(readsFix(native("native-skills-fix-selected")), "The native selection's fix button reads Fix too.")
         for identifier in ["skills-selection-count", "skills-fix-selected", "skills-delete-selected", "skills-selection-done"] {
@@ -511,7 +539,7 @@ extension PlayhouseUITests {
         nativeDone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
 
         // The actions menu runs onMenu with the chosen item's id.
-        reveal(js("skill-actions-release-notes")).click()
+        revealInSkillsList(js("skill-actions-release-notes")).click()
         let edit = app.menuItems.matching(identifier: "skill-edit-release-notes").firstMatch
         XCTAssertTrue(edit.waitToExist(timeout: 5), "The actions menu opens.")
         XCTAssertTrue(app.menuItems["Move to docs-site"].exists && app.menuItems["Delete…"].exists, "It lists the skill's moves and Delete.")

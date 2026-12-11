@@ -439,9 +439,6 @@ extension LinuxUIFixture {
 
         // The Done archive reads the same skip, so it offers no create action either.
         try "501=merged\n".write(toFile: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"], "gh state path"), atomically: true, encoding: .utf8)
-        // The card's next status read swaps its PRs action for the merged checkmark; a drag that
-        // starts before that re-render loses its press, so the drop waits for the checkmark.
-        _ = try waitFor("task-complete-merged-pr-\(taskID)", timeout: .seconds(30))
         try revealOnBoard("task-card-\(taskID)")
         try moveTaskToDone(taskID: taskID)
         try click(waitFor("done-archive-button"))

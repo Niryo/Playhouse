@@ -105,9 +105,6 @@ private final class MenuAnchor: Gtk.Widget {
     }
 
     private func replaceMenu(_ groups: [[MenuProps.Item]]) {
-        gtk_menu_button_set_popover(opaquePointer, nil)
-        rows = []
-        menu = nil
         guard let model = g_menu_new() else { return }
         defer { g_object_unref(UnsafeMutableRawPointer(model)) }
         for (groupIndex, items) in groups.enumerated() where !items.isEmpty {
@@ -122,6 +119,7 @@ private final class MenuAnchor: Gtk.Widget {
             g_menu_append_section(model, nil, UnsafeMutablePointer<GMenuModel>(section))
         }
         let popup = Gtk.Popover(gtk_popover_menu_new_from_model(UnsafeMutablePointer<GMenuModel>(model)))
+        var newRows: [Gtk.Button] = []
         for (groupIndex, items) in groups.enumerated() {
             for (itemIndex, item) in items.enumerated() {
                 let row = Gtk.Button(label: item.title)
@@ -147,11 +145,14 @@ private final class MenuAnchor: Gtk.Widget {
                 }
                 gtk_popover_menu_add_child(OpaquePointer(popup.widgetPointer), row.widgetPointer, "group\(groupIndex)-row\(itemIndex)")
                 row.parentWidget = popup
-                rows.append(row)
+                newRows.append(row)
             }
         }
-        menu = popup
+        // Clearing the popup first disables the native toggle button and cancels a held press.
+        // GTK detaches the previous popup itself when attaching the replacement.
         gtk_menu_button_set_popover(opaquePointer, popup.widgetPointer)
+        menu = popup
+        rows = newRows
     }
 }
 #endif

@@ -182,11 +182,14 @@ function Row(props) {
     }, h(Stack, { axis: "h", spacing: 8 }, text.map(keyed)))
   ].concat(selecting ? [] : Controls(model, row, on));
   return h(Popover, { isPresented: false, arrowEdge: "leading", width: 200, inset: 12, hover: true, onDismiss: function () {} },
-    // Off, the row dims but every control in it still responds.
-    h(Stack, {
-      axis: "h", spacing: 8, fill: selected ? "accent" : undefined, fillOpacity: selected ? 0.12 : undefined, group: true,
-      testID: prefix + "skill-row-" + name, fillWidth: true, paddingX: 12, paddingY: 6, opacity: row.enabled ? undefined : 0.45
-    }, children.map(keyed)),
+    // As in the native gallery, the highlight changes behind the mounted press area.
+    h(Overlay, { behind: true, group: false, opacity: row.enabled ? 1 : 0.45 },
+      h(Stack, {
+        axis: "h", spacing: 8, group: true,
+        testID: prefix + "skill-row-" + name, fillWidth: true, paddingX: 12, paddingY: 6
+      }, children.map(keyed)),
+      selected ? h(Stack, { fillWidth: true, fillHeight: true, passThrough: true, decorative: true },
+        h(Stack, { fill: "accent", fillOpacity: 0.12, fillWidth: true, fillHeight: true })) : null),
     h(Hint, { model: model, row: row }));
 }
 
