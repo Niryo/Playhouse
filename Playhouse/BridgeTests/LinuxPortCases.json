@@ -333,7 +333,13 @@
     "test_task_pr_status_survives_missing_worktree",
     "test_task_start_sends_backlog_task_with_its_description",
     "test_app_override_rejects_incompatible_bundles",
-    "test_worktree_app_profiles_isolate_identity_and_store"
+    "test_worktree_app_profiles_isolate_identity_and_store",
+    "test_monitor_claude_unattended_prompt",
+    "test_monitor_codex_unattended_prompt",
+    "test_monitor_configuration_and_history",
+    "test_monitor_opencode_unattended_prompt",
+    "test_monitor_poll_lifecycle",
+    "test_monitor_timeout_cancel_and_recover"
   ],
   "ui": [
     "test_agents_info_shows_provider_usage_and_accounts",
@@ -669,7 +675,13 @@
     "test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints",
     "test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder",
     "test_app_override_rejects_incompatible_bundles",
-    "test_worktree_app_profiles_isolate_identity_and_store"
+    "test_worktree_app_profiles_isolate_identity_and_store",
+    "test_monitor_claude_unattended_prompt",
+    "test_monitor_codex_unattended_prompt",
+    "test_monitor_configuration_and_history",
+    "test_monitor_opencode_unattended_prompt",
+    "test_monitor_poll_lifecycle",
+    "test_monitor_timeout_cancel_and_recover"
   ],
   "installed": [
     "test_update_rejects_tampered_release",

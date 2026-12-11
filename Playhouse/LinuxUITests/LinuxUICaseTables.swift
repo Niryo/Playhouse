@@ -7,6 +7,7 @@ extension LinuxUIFixture {
         casesEpics,
         casesLinkedPullRequests,
         casesNewTask,
+        casesMonitors,
         casesSchedules,
         casesStatusSounds,
         casesTaskDependencies,

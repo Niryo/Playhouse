@@ -26,7 +26,7 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (8, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (9, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",

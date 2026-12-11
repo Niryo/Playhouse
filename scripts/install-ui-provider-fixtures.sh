@@ -54,3 +54,5 @@ for fixture in subagent context-compaction tool-activity long-history-success lo
   xattr -d com.apple.quarantine "${fixture_path}" 2>/dev/null || true
   xattr -d com.apple.provenance "${fixture_path}" 2>/dev/null || true
 done
+
+cp "${repository_root}/scripts/fixtures/monitor-provider-fixture.py" "${fixture_root}/monitor-provider-fixture.py"

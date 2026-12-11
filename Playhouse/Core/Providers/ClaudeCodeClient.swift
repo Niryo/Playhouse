@@ -129,7 +129,7 @@ package final class ClaudeCodeClient: ConversationProviderClient {
     package var executableOverride: String? {
         ConversationProviderFixture.currentExecutable(executableOverrideSetting, providerMarker: Self.fixtureMarker)
     }
-    package static let fixtureMarker = (name: ".playhouse-claude-fixture-owner", value: "Playhouse test owns this Claude Code protocol fixture (v1).\n")
+    package nonisolated static let fixtureMarker = (name: ".playhouse-claude-fixture-owner", value: "Playhouse test owns this Claude Code protocol fixture (v1).\n")
     package var loginProcess: Process?
     package var accountSwitchInProgress = false
     package let configDirectoryOverride: String?

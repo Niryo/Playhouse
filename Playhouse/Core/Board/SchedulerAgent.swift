@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 package enum ScheduleFormatting {
     /// "Today 15:00", "Tomorrow 09:00", or "Mon 9 Nov, 09:00".
@@ -18,28 +19,53 @@ package enum ScheduleFormatting {
 /// launch agent on macOS.
 @MainActor
 package enum SchedulerAgent {
-    #if os(Linux)
-    /// The installed timer runs one store selected by the user's systemd session.
-    package static func syncInstalledStore(_ storeURL: URL, tasks: BoardTaskManager) {
-        syncInstalledStore(storeURL, hasActiveSchedules: try tasks.scheduledTasks().contains { $0.schedule?.paused == false }
-            || tasks.hasPendingLimitContinuations())
+    private nonisolated static let schedulerQueue = DispatchQueue(label: "playhouse.scheduler.registration")
+
+    package static func sync(store: PlayhouseModelContainer) async {
+        guard !PlayhouseAppIdentity.isTestBundle else { return }
+        #if os(Linux)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            schedulerQueue.async {
+                defer { done.resume() }
+                guard let linux = Platform.services as? LinuxPlatformServices, linux.schedulerUsesStore(store.storeURL),
+                      let hasWork = scheduledWork(in: store) else { return }
+                sync(hasActiveSchedules: hasWork)
+            }
+        }
+        #else
+        let hasWork: Bool? = await withCheckedContinuation { done in
+            schedulerQueue.async { done.resume(returning: scheduledWork(in: store)) }
+        }
+        if let hasWork { sync(hasActiveSchedules: hasWork) }
+        #endif
     }
 
-    package static func syncInstalledStore(_ storeURL: URL, hasActiveSchedules: @autoclosure () throws -> Bool) {
-        guard let linux = Platform.services as? LinuxPlatformServices, linux.schedulerUsesStore(storeURL) else { return }
+    private nonisolated static func scheduledWork(in store: PlayhouseModelContainer) -> Bool? {
         do {
-            sync(hasActiveSchedules: try hasActiveSchedules())
+            return try store.pool.read { db in
+                try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS(SELECT 1 FROM monitors WHERE (enabled = 1 AND completed = 0) OR expires IS NOT NULL)
+                        OR EXISTS(SELECT 1 FROM board_tasks WHERE scheduleKindRawValue IS NOT NULL AND NOT schedulePaused)
+                        OR EXISTS(SELECT 1 FROM board_tasks WHERE limitContinueAt IS NOT NULL)
+                    """) ?? false
+            }
         } catch {
-            PlayhouseDiagnostics.record("scheduler.agent.failed", fields: PlayhouseDiagnostics.errorFields(error))
+            Task { @MainActor in
+                PlayhouseDiagnostics.record("scheduler.agent.failed", fields: PlayhouseDiagnostics.errorFields(error))
+            }
+            return nil
         }
     }
-    #endif
 
     package static var requiresApproval: Bool {
+        #if os(Linux)
+        false
+        #else
         Platform.services.schedulerAgentStatus == .requiresApproval
+        #endif
     }
 
-    package static func sync(hasActiveSchedules: Bool) {
+    private nonisolated static func sync(hasActiveSchedules: Bool) {
         let services = Platform.services
         let status = services.schedulerAgentStatus
         guard status != .unavailable else { return }
@@ -47,14 +73,21 @@ package enum SchedulerAgent {
             if hasActiveSchedules {
                 guard status != .enabled else { return }
                 try services.registerSchedulerAgent()
-                PlayhouseDiagnostics.record("scheduler.agent.registered", fields: ["status": String(describing: services.schedulerAgentStatus)])
+                let status = String(describing: services.schedulerAgentStatus)
+                Task { @MainActor in
+                    PlayhouseDiagnostics.record("scheduler.agent.registered", fields: ["status": status])
+                }
             } else {
                 guard status == .enabled || status == .requiresApproval else { return }
                 try services.unregisterSchedulerAgent()
-                PlayhouseDiagnostics.record("scheduler.agent.unregistered", fields: [:])
+                Task { @MainActor in
+                    PlayhouseDiagnostics.record("scheduler.agent.unregistered", fields: [:])
+                }
             }
         } catch {
-            PlayhouseDiagnostics.record("scheduler.agent.failed", fields: PlayhouseDiagnostics.errorFields(error))
+            Task { @MainActor in
+                PlayhouseDiagnostics.record("scheduler.agent.failed", fields: PlayhouseDiagnostics.errorFields(error))
+            }
         }
     }
 }

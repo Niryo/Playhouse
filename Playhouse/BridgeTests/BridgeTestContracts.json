@@ -1374,5 +1374,29 @@
   {
     "id": "test_task_changes_reads_in_parallel_keep_the_daemon_responsive",
     "expectation": "Four times as many change reads at once as the machine has CPUs, as a window opening several task views together sends, all complete with the same full list of the task's changes across its repositories, and the bridge then still answers other requests at once, so an open task view still gets its list of changes."
+  },
+  {
+    "id": "test_monitor_configuration_and_history",
+    "expectation": "Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history."
+  },
+  {
+    "id": "test_monitor_poll_lifecycle",
+    "expectation": "The scheduler waits one interval before the first poll. A continuing stop check runs the action and publishes progress. A missed polling interval reports an error and schedules a later retry without running the action. A failed stop check skips the action and reports the error. A successful stop check keeps existing history by default, deletes the monitor if configured, and TTL removes a disabled monitor."
+  },
+  {
+    "id": "test_monitor_timeout_cancel_and_recover",
+    "expectation": "A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry."
+  },
+  {
+    "id": "test_monitor_claude_unattended_prompt",
+    "expectation": "A fresh unattended Claude stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action."
+  },
+  {
+    "id": "test_monitor_codex_unattended_prompt",
+    "expectation": "A fresh unattended Codex stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action."
+  },
+  {
+    "id": "test_monitor_opencode_unattended_prompt",
+    "expectation": "A fresh unattended OpenCode stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action."
   }
 ]

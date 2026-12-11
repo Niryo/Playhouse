@@ -145,7 +145,7 @@ extension CodexAppServerClient {
 
     package static var isInstalled: Bool { findCodexExecutable(override: nil) != nil }
 
-    package static func findCodexExecutable(override: String?) -> String? {
+    package nonisolated static func findCodexExecutable(override: String?) -> String? {
         if override == ConversationProviderFixture.notInstalledOverride { return nil }
         if let override, FileManager.default.isExecutableFile(atPath: override) { return override }
         let home = NSHomeDirectory()

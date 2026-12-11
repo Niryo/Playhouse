@@ -527,7 +527,7 @@ package enum ModelStoreSchema {
     /// reads report, never something papered over.
     /// `ModelStoreTests.testTheSchemaVersionMatchesThePersistedColumns` fails until the
     /// version and its recorded column list there are updated together.
-    package static let version = 8
+    package static let version = 9
 
     package static func migrate(_ db: Database) throws {
         guard try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0 < version else { return }
@@ -559,12 +559,16 @@ package enum ModelStoreSchema {
             );
             CREATE INDEX IF NOT EXISTS deleted_models_by_revision ON deleted_models(revision);
             """)
+        try MonitorSchema.prepare(db)
         try prepareTable(BoardTask.self, db)
         try prepareTable(StandaloneChat.self, db)
         try prepareTable(BoardEpic.self, db)
         try prepareTable(BoardLabel.self, db)
         try db.execute(sql: """
             CREATE INDEX IF NOT EXISTS board_tasks_by_status ON board_tasks(statusRawValue, createdAt);
+            CREATE INDEX IF NOT EXISTS board_tasks_active_schedule ON board_tasks(id)
+                WHERE scheduleKindRawValue IS NOT NULL AND NOT schedulePaused;
+            CREATE INDEX IF NOT EXISTS board_tasks_pending_continue ON board_tasks(id) WHERE limitContinueAt IS NOT NULL;
             CREATE INDEX IF NOT EXISTS board_tasks_by_epic ON board_tasks(epicID);
             CREATE INDEX IF NOT EXISTS standalone_chats_by_parallel ON standalone_chats(parallelOfChatID);
             """)

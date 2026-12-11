@@ -70,7 +70,7 @@ package final class OpenCodeClient: ConversationProviderClient {
     package var executableOverride: String? {
         ConversationProviderFixture.currentExecutable(executableOverrideSetting, providerMarker: Self.fixtureMarker)
     }
-    package static let fixtureMarker = (name: ".playhouse-opencode-fixture-owner", value: "Playhouse test owns this OpenCode protocol fixture (v1).\n")
+    package nonisolated static let fixtureMarker = (name: ".playhouse-opencode-fixture-owner", value: "Playhouse test owns this OpenCode protocol fixture (v1).\n")
     /// How long this client's sessions stay in OpenCode's session list.
     package enum SessionLifetime {
         /// A task's or chat's session, whose turns' messages are written for the token map.
@@ -758,7 +758,7 @@ package final class OpenCodeClient: ConversationProviderClient {
         return executableOverride ?? Self.findExecutable()
     }
 
-    package static func findExecutable() -> String? {
+    package nonisolated static func findExecutable() -> String? {
         let home = NSHomeDirectory()
         let pathEntries = (PlayhouseProcessEnvironment.current["PATH"] ?? "")
             .split(separator: ":").map { URL(fileURLWithPath: String($0)).appendingPathComponent("opencode").path }

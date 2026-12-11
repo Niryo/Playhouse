@@ -351,7 +351,7 @@ package struct KanbanBoardView: PHView {
             Platform.services.growActiveWindow(toMinimumWidth: boardMinimumWidth)
         }
         .task(id: hasActiveSchedules) {
-            SchedulerAgent.sync(hasActiveSchedules: hasActiveSchedules)
+            await SchedulerAgent.sync(store: modelContext.container)
         }
         .onAppear {
             // The board renders from its own query, not the board.list path, so it has to
@@ -1054,6 +1054,8 @@ package struct KanbanBoardView: PHView {
                     add: startPluginTask,
                     openPluginID: openBoardPlugin?.id
                 )
+
+                MonitorsSidebar(storeURL: modelContext.storeURL)
             }
 
             AtomSpacer(props: SpacerProps(minLength: 0))

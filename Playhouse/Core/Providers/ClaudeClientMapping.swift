@@ -100,7 +100,7 @@ extension ClaudeCodeClient {
         return executableOverride ?? Self.findExecutable()
     }
 
-    package static func findExecutable() -> String? {
+    package nonisolated static func findExecutable() -> String? {
         let home = NSHomeDirectory()
         let pathEntries = (PlayhouseProcessEnvironment.current["PATH"] ?? "")
             .split(separator: ":").map { URL(fileURLWithPath: String($0)).appendingPathComponent("claude").path }
@@ -111,7 +111,7 @@ extension ClaudeCodeClient {
         return (pathEntries + common).first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    package static func expandedSearchPath(_ existingPath: String?) -> String {
+    package nonisolated static func expandedSearchPath(_ existingPath: String?) -> String {
         var paths = (existingPath ?? "").split(separator: ":").map(String.init)
         let home = NSHomeDirectory()
         paths.append(contentsOf: ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])

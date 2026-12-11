@@ -69,6 +69,7 @@
 		A1000000000000000000F7A7 /* PlayhouseUITests+Cases35.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000F7A7 /* PlayhouseUITests+Cases35.swift */; };
 		A1000000000000000000F7A8 /* PlayhouseUITests+Cases36.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000F7A8 /* PlayhouseUITests+Cases36.swift */; };
 		A1000000000000000000F7B9 /* PlayhouseUITests+Cases37.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000F7B9 /* PlayhouseUITests+Cases37.swift */; };
+		A1000000000000000000F7BA /* PlayhouseUITests+Cases38.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000F7BA /* PlayhouseUITests+Cases38.swift */; };
 		B12D850024248883DA466D10 /* Platform/MacPlatformServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22D850024248883DA466D10 /* Platform/MacPlatformServices.swift */; };
 		B13C17A2F7CF3C177B119A5D /* NativeViews/MacNativeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23C17A2F7CF3C177B119A5D /* NativeViews/MacNativeViews.swift */; };
 		B1417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift */; };
@@ -148,6 +149,7 @@
 		A2000000000000000000F7A7 /* PlayhouseUITests+Cases35.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayhouseUITests+Cases35.swift"; sourceTree = "<group>"; };
 		A2000000000000000000F7A8 /* PlayhouseUITests+Cases36.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayhouseUITests+Cases36.swift"; sourceTree = "<group>"; };
 		A2000000000000000000F7B9 /* PlayhouseUITests+Cases37.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayhouseUITests+Cases37.swift"; sourceTree = "<group>"; };
+		A2000000000000000000F7BA /* PlayhouseUITests+Cases38.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayhouseUITests+Cases38.swift"; sourceTree = "<group>"; };
 		B22D850024248883DA466D10 /* Platform/MacPlatformServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Platform/MacPlatformServices.swift; sourceTree = "<group>"; };
 		B23C17A2F7CF3C177B119A5D /* NativeViews/MacNativeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeViews/MacNativeViews.swift; sourceTree = "<group>"; };
 		B2417987BB9907126C0DE28D /* NativeViews/NativeChatEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeViews/NativeChatEditor.swift; sourceTree = "<group>"; };
@@ -247,6 +249,7 @@
 				A2000000000000000000F7A7 /* PlayhouseUITests+Cases35.swift */,
 				A2000000000000000000F7A8 /* PlayhouseUITests+Cases36.swift */,
 				A2000000000000000000F7B9 /* PlayhouseUITests+Cases37.swift */,
+				A2000000000000000000F7BA /* PlayhouseUITests+Cases38.swift */,
 				09C3C829C28468AAEC418A41 /* PlayhouseUITestInfrastructure.swift */,
 				FDEAE2E2FD777185DE714AC8 /* PlayhouseUITestSupport01.swift */,
 				8F89ACA61AB93B9315B0AD33 /* PlayhouseUITestSupport02.swift */,
@@ -674,6 +677,7 @@
 				A1000000000000000000F7A7 /* PlayhouseUITests+Cases35.swift in Sources */,
 				A1000000000000000000F7A8 /* PlayhouseUITests+Cases36.swift in Sources */,
 				A1000000000000000000F7B9 /* PlayhouseUITests+Cases37.swift in Sources */,
+				A1000000000000000000F7BA /* PlayhouseUITests+Cases38.swift in Sources */,
 				FC71939010CF910E39460ABE /* PlayhouseUITestInfrastructure.swift in Sources */,
 				C6BBA1ABA379B1A5BACB2D9A /* PlayhouseUITestSupport01.swift in Sources */,
 				6E810F521A3454FDBB24AC6C /* PlayhouseUITestSupport02.swift in Sources */,
