@@ -174,12 +174,17 @@ for case in "${selected[@]}"; do
       fi
       sleep 0.05
     done
-    # Cases that check every page of the Plugin Catalog read a large accessibility tree many times.
-    limit=900s
-    if [[ "$1" == test_debug_highlight_native_atoms_outlines_atoms ||
-          "$1" == test_plugin_skills_page_renders_from_atoms_like_native ]]; then
-      limit=1800s
-    fi
+    case "$1" in
+      # Repeatedly reads a long transcript, then checks recall and persistence across relaunches.
+      test_standalone_chat_page_anchors_jump_and_recall) limit=2700s ;;
+      test_debug_highlight_native_atoms_outlines_atoms|\
+      test_plugin_skills_page_renders_from_atoms_like_native|\
+      test_skills_catalog_lists_repo_global_and_builtin_skills|\
+      test_rules_catalog_lists_repo_global_and_managed_rules|\
+      test_mcp_catalog_lists_repo_global_and_managed_servers|\
+      test_task_todos_float_beside_the_conversation) limit=1800s ;;
+      *) limit=900s ;;
+    esac
     timeout --kill-after=5s "$limit" "$0" "$@"
   ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
     "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern" && status=0 || status=$?

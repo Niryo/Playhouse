@@ -405,7 +405,7 @@ final class LinuxUIFixture {
         return try JSONDecoder().decode([AccessibleElement].self, from: data)
     }
 
-    func waitFor(_ id: String, containing: String? = nil, timeout: Duration = .seconds(10),
+    func waitFor(_ id: String, containing: String? = nil, subtree: String? = nil, timeout: Duration = .seconds(10),
                  matching predicate: (AccessibleElement) -> Bool = { _ in true }) throws -> AccessibleElement {
         let deadline = ContinuousClock.now + timeout
         var previous: AccessibleElement?
@@ -414,7 +414,7 @@ final class LinuxUIFixture {
         while true {
             guard app.isRunning else { throw LinuxUITestFailure(message: "Playhouse closed while waiting for \(id)") }
             let started = ContinuousClock.now
-            let current = try query(id, containing: containing)
+            let current = try query(id, containing: containing, subtree: subtree)
             slowestRead = max(slowestRead, ContinuousClock.now - started)
             if let current, current.settled(since: previous), current.bounds.count == 4,
                current.bounds[2] > 0, current.bounds[3] > 0, predicate(current) {
@@ -436,7 +436,7 @@ final class LinuxUIFixture {
         try? attach("failure-window")
         if previous != nil, let tree = try? command("/usr/bin/python3", [
             "\(scripts)/accessible-window.py", String(app.processIdentifier), "--id", id, "--tree",
-        ]) {
+        ] + (subtree.map { ["--subtree", $0] } ?? [])) {
             print("Accessibility tree of \(id):\n" + String(decoding: tree, as: UTF8.self))
         }
         throw LinuxUITestFailure(message: "No visible accessible element matches \(id) within \(timeout) (slowest accessibility read: \(slowestRead)); last observed: \(String(describing: previous))")

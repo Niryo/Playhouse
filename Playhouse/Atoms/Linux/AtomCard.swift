@@ -78,8 +78,7 @@ package struct AtomCard<Content: PHView>: PHView {
         }
         .frame(width: 4)
         .padding(.vertical, 1)
-        // As macOS's `allowsHitTesting(false)`: the card's own button takes clicks on its edge.
-        .phPassesPointerThrough()
+        .allowsHitTesting(false)
         .phAccessibility(AtomCommon(testID: props.meterTestID, label: props.meterLabel))
     }
 }

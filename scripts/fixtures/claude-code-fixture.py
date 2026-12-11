@@ -789,9 +789,14 @@ def parent_request_started(message_id, woken=False):
 
 
 def wait_for_release(name, description, timeout=30):
-    """Pauses at a protocol point when the test created `<fixture>.<name>-pause`."""
-    if not Path(str(sys.argv[0]) + f".{name}-pause").exists():
+    """Pauses at a protocol point. The pause marker can specify seconds to wait."""
+    pause = Path(str(sys.argv[0]) + f".{name}-pause")
+    try:
+        wait_seconds = pause.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
         return
+    if wait_seconds.isdecimal():
+        timeout = int(wait_seconds)
     Path(str(sys.argv[0]) + f".{name}-ready").write_text(f"{description}\n", encoding="utf-8")
     release = Path(str(sys.argv[0]) + f".{name}-release")
     deadline = time.monotonic() + timeout

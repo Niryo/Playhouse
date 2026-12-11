@@ -1030,7 +1030,8 @@ extension LinuxUIFixture {
         func anchors() throws -> AccessibleElement? { try query("chat-page-anchors") }
         func label(_ title: String) throws -> AccessibleElement? { try query("chat-page-anchor-\(pageIDs[title] ?? "missing")") }
         func transcriptValue() throws -> String { try query("conversation-scroll-view")?.value ?? "" }
-        func renderedCount() throws -> Int { try transcriptValue().split(separator: " ").compactMap { Int($0) }.first ?? 0 }
+        func renderedCount(in value: String) -> Int { value.split(separator: " ").compactMap { Int($0) }.first ?? 0 }
+        func renderedCount() throws -> Int { try renderedCount(in: transcriptValue()) }
         func currentLabelTitle() throws -> String? {
             let current = try queryAll("chat-page-anchor-*").filter { $0.value == "current" }
             return current.count == 1 ? current[0].label : nil
@@ -1040,10 +1041,6 @@ extension LinuxUIFixture {
             let column = try waitFor("chat-page-anchors")
             try hover(column)
             try scroll(over: column, clicks: -clicks)
-        }
-        func separatorTop(_ title: String) throws -> Int? {
-            let view = try scrollView()
-            return chatPageSeparators(title).first.map { $0.top - view.top }
         }
         func labelAndColumn(_ title: String) throws -> (label: AccessibleElement?, column: AccessibleElement?) {
             let id = "chat-page-anchor-\(pageIDs[title] ?? "missing")"
@@ -1077,7 +1074,7 @@ extension LinuxUIFixture {
         func jump(to title: String) throws {
             let target = try unwrap(try revealLabel(title), "The label for \(title) should be reachable by scrolling the labels.")
             try click(target)
-            try waitUntil(timeout: .seconds(15), "Clicking \(title)'s label should show that page from its first message; transcript=\(try transcriptValue()), separator=\(String(describing: try separatorTop(title))), current=\(String(describing: try currentLabelTitle())).") {
+            try waitUntil(timeout: .seconds(15), "Clicking \(title)'s label should mark it current and scroll to its first message.") {
                 let view = try scrollView()
                 let separatorIsAtTop = chatPageSeparators(title).contains {
                     $0.bottom > view.top && $0.top < view.top + 80
@@ -1336,10 +1333,11 @@ extension LinuxUIFixture {
         // Scrolling on from there loads what follows, and the labels follow the transcript.
         let renderedAfterJump = try renderedCount()
         for _ in 0..<80 {
-            guard try renderedCount() <= 44 else { break }
-            let before = try renderedCount()
-            try scroll(over: scrollView(), clicks: 8)
-            _ = try? waitUntil(timeout: .seconds(0.5)) { try renderedCount() != before }
+            let view = try scrollView()
+            guard renderedCount(in: view.value ?? "") <= 44 else { break }
+            try scroll(over: view, clicks: 8)
+            // Let GTK finish handling the wheel before reading the next viewport.
+            Thread.sleep(forTimeInterval: 0.5)
         }
         try assert(try renderedCount() > 44, "Scrolling down past the page's window should load the messages after it; rendered \(renderedAfterJump) then \(try renderedCount()).")
         try assert(try transcriptValue().hasPrefix("Showing earlier "), try transcriptValue())
@@ -1428,7 +1426,11 @@ extension LinuxUIFixture {
         let launchPause = URL(fileURLWithPath: executable.path + ".launch-pause")
         let launchReady = URL(fileURLWithPath: executable.path + ".launch-ready")
         let launchRelease = URL(fileURLWithPath: executable.path + ".launch-release")
-        try Data().write(to: launchPause)
+        try Data("300\n".utf8).write(to: launchPause, options: .atomic)
+        defer {
+            try? FileManager.default.removeItem(at: launchPause)
+            try? Data().write(to: launchRelease)
+        }
         try click(waitFor("message-composer"))
         try type("What did we say before?")
         try click(waitFor("send-message-button") { $0.enabled })

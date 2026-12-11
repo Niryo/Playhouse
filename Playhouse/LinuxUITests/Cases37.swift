@@ -450,12 +450,14 @@ extension LinuxUIFixture {
         func send(_ text: String) throws {
             try sendFromComposer(text)
             try waitUntil(timeout: .seconds(60), "The Claude turn \"\(text)\" should run and finish.") {
-                guard self.fixtureHistoryTurns(executable).contains(where: { ($0["userText"] as? String ?? "").hasSuffix(text) }) else { return false }
-                return try self.noTurnIsRunning()
+                guard input(ending: text) != nil,
+                      let runtime = try? self.cli(["conversation", "runtime"]) else { return false }
+                return (runtime["activeThreadIDs"] as? [String])?.isEmpty == true
             }
         }
-        func rowStatus(_ number: Int) -> String? { ((try? query("conversation-todo-\(number)")) ?? nil)?.value }
-        func cardValue() -> String? { ((try? query("conversation-todos")) ?? nil)?.value }
+        var todoPath: String?
+        func rowStatus(_ number: Int) -> String? { ((try? query("conversation-todo-\(number)", subtree: todoPath)) ?? nil)?.value }
+        func cardValue() -> String? { ((try? query("conversation-todos", subtree: todoPath)) ?? nil)?.value }
 
         // The agent adds three todos, completes the first and crosses out the second.
         try send("Keep todo checkpoints for this work.")
@@ -465,6 +467,7 @@ extension LinuxUIFixture {
         try assert(try waitFor("conversation-todo-2").name == "Cancelled: Rewrite the parser", "A row reads as its status and title.")
         let transcript = try waitFor("conversation-scroll-view")
         let card = try waitFor("conversation-todos")
+        todoPath = card.accessibilityPath
         try assert(card.left - transcript.left < 40, "The list sits at the transcript's leading edge.")
         try assert(abs((card.top + card.bottom) / 2 - (transcript.top + transcript.bottom) / 2) < 40, "The list is centered on the transcript's height.")
         let firstReply = try waitFor("assistant-message-*")
@@ -506,26 +509,44 @@ extension LinuxUIFixture {
         let parts = queuedInput.components(separatedBy: "</playhouse-handoff-context>")
         try assert(parts.count == 2 && parts.first?.contains(todoTag) == false, "The seed has no old snapshot.")
         try assert(parts.last?.contains("#3 [in_progress] \"Run the checks\"") == true, "The queued turn sees the updated todo.")
+        let transcriptPath = try unwrap(try waitFor("conversation-scroll-view").accessibilityPath, "The transcript's accessibility path.")
+        func transcriptShows(_ text: String) throws -> Bool {
+            let view = try unwrap(try query("conversation-scroll-view", subtree: transcriptPath), "The transcript stays mounted.")
+            return (view.text ?? "").contains(text) || view.name.contains(text)
+        }
         for text in [heldText, "Keep going.", queuedText] {
             try assert(try transcriptScan { try self.queryAll("user-message-*").contains { $0.name == text } },
                        "The user bubble shows exactly \(text)")
         }
-        try assert(try transcriptScan { self.transcriptContains("STEERED: Keep going.") }, "Claude received the steer as written.")
-        try assert(try !transcriptScan { self.transcriptContains(todoTag) }, "The transcript hides the todo context.")
+        try assert(try transcriptScan { try transcriptShows("STEERED: Keep going.") }, "Claude received the steer as written.")
+        try assert(try !transcriptScan { try transcriptShows(todoTag) }, "The transcript hides the todo context.")
         try attach("Queued follow-up with the updated todo beside the transcript")
         _ = try cli(["task", "todo", "unset", taskID, "3"])
         _ = try cli(["conversation", "context-mode", taskID, "set", "full"])
         for turn in 2...5 { try send("long history turn \(turn)") }
-        let lastReply = try unwrap(try queryAll("assistant-message-*").last, "The long turn's replies show.")
-        let lastReplyID = try unwrap(lastReply.id, "The last reply's identifier")
-        Thread.sleep(forTimeInterval: 0.5)
-        let cardBounds = try waitFor("conversation-todos").bounds
-        try scroll(over: try waitFor("conversation-scroll-view"), clicks: -8)
-        try waitUntil(timeout: .seconds(5), "The transcript scrolls.") {
-            guard let moved = try self.query(lastReplyID) else { return true }
-            return moved.top > lastReply.top + 100
+        let lastReplyText = "Long history turn 5, message 30."
+        let history = try cli(["conversation", "history", taskID, "--limit", "10"])
+        let messages = history["messages"] as? [[String: Any]] ?? []
+        try assert(messages.contains { ($0["text"] as? String) == lastReplyText }, "The final fixture reply is persisted.")
+        let cardBounds = try waitFor("conversation-todos", subtree: todoPath).bounds
+        // Read the painted replies away from the todo card, composer and scrollbar.
+        let transcriptPoints = stride(from: 0.2, through: 0.7, by: 0.025).flatMap { y in
+            stride(from: 0.35, through: 0.65, by: 0.05).map { [$0, y] }
         }
-        try assert(try waitFor("conversation-todos").bounds == cardBounds, "The todo list doesn't move with the transcript.")
+        try moveMouseAway()
+        var before = try screenPixels(transcript, transcriptPoints)
+        try waitUntil(timeout: .seconds(20), "The painted transcript settles before scrolling.") {
+            let current = try screenPixels(transcript, transcriptPoints)
+            defer { before = current }
+            return current == before
+        }
+        try scroll(over: transcript, clicks: -8)
+        try moveMouseAway()
+        try waitUntil(timeout: .seconds(10), "The transcript's painted content scrolls.") {
+            let after = try screenPixels(transcript, transcriptPoints)
+            return zip(before, after).filter { $0.0 != $0.1 }.count >= 12
+        }
+        try assert(try waitFor("conversation-todos", subtree: todoPath).bounds == cardBounds, "The todo list doesn't move with the transcript.")
         try attach("The todo list stays in place over a scrolled transcript")
 
         // It follows todo changes the CLI makes while the task is open.
@@ -577,8 +598,16 @@ extension LinuxUIFixture {
         try assert(try query("conversation-todos-toggle") == nil, "The list has no header to fold it.")
 
         // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
-        func more() -> String? { ((try? query("conversation-todos-more")) ?? nil)?.value }
-        func shows(_ numbers: ClosedRange<Int>) -> Bool { (1...16).allSatisfy { (rowStatus($0) != nil) == numbers.contains($0) } }
+        func shows(_ numbers: ClosedRange<Int>, count: String, more: String? = nil, completed: Int? = nil) throws -> Bool {
+            let rowIDs = (1...16).map { "conversation-todo-\($0)" }
+            let elements = try queryEach(["conversation-todos", "conversation-todos-more"] + rowIDs, subtree: todoPath)
+            let visible = rowIDs.indices.filter { elements[rowIDs[$0]] != nil }.map { $0 + 1 }
+            guard elements["conversation-todos"]?.value == count,
+                  elements["conversation-todos-more"]?.value == more,
+                  visible == Array(numbers) else { return false }
+            guard let completed else { return true }
+            return elements["conversation-todo-\(completed)"]?.value == "completed"
+        }
         let wrappedTitle = "Review the completed work and verify the results before sharing the final report"
         _ = try cli(["task", "todo", "add", taskID, "--title", wrappedTitle]
                      + (6...16).flatMap { ["--title", "Step \($0)"] })
@@ -588,7 +617,7 @@ extension LinuxUIFixture {
                    "The long snapshot counts done todos and keeps every open one.")
         try assert(!summary.contains("[completed]") && !summary.contains("[cancelled]"), "Done rows are summarized.")
         try waitUntil(timeout: .seconds(10), "Done todos 1 and 2 make room, todos 3 to 14 show and 2 more wait below.") {
-            cardValue() == "2/16" && shows(3...14) && more() == "2"
+            try shows(3...14, count: "2/16", more: "2")
         }
         try assert(rowStatus(3) == "in_progress", "An in-progress todo doesn't drop off the top like a done one.")
         let lastRow = try waitFor("conversation-todo-14")
@@ -599,16 +628,19 @@ extension LinuxUIFixture {
 
         // Finishing the top todos reveals the bottom ones.
         _ = try cli(["task", "todo", "complete", taskID, "3"])
-        try waitUntil(timeout: .seconds(10), "Completing the in-progress todo 3 checks it, and it makes room for todo 15.") { cardValue() == "3/16" && shows(4...15) && more() == "1" }
+        try waitUntil(timeout: .seconds(10), "Completing the in-progress todo 3 checks it, and it makes room for todo 15.") {
+            try shows(4...15, count: "3/16", more: "1")
+        }
         try attach("Completing the top todo reveals the next one below", elementID: "conversation-todos")
         _ = try cli(["task", "todo", "complete", taskID, "4"])
-        try waitUntil(timeout: .seconds(10), "Completing todo 4 reveals the last todo.") { cardValue() == "4/16" && shows(5...16) && more() == nil }
+        try waitUntil(timeout: .seconds(10), "Completing todo 4 reveals the last todo.") { try shows(5...16, count: "4/16") }
         try attach("Every remaining todo shows once the top ones are done", elementID: "conversation-todos")
 
         // The todos are still there after a relaunch.
         try relaunchApp()
         try openTask(named: title)
-        try waitUntil(timeout: .seconds(15), "The todos persist across a relaunch.") { cardValue() == "4/16" && shows(5...16) }
+        todoPath = try waitFor("conversation-todos").accessibilityPath
+        try waitUntil(timeout: .seconds(15), "The todos persist across a relaunch.") { try shows(5...16, count: "4/16") }
         try assert(rowStatus(5) == "pending", "The rows keep their statuses.")
         try attach("The todos after a relaunch")
 
@@ -617,7 +649,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "Todo 5 shows in progress.") { cardValue() == "4/16" && rowStatus(5) == "in_progress" }
         _ = try cli(["task", "todo", "complete", taskID, "5"])
         try waitUntil(timeout: .seconds(10), "Completing the in-progress todo checks it in place.") {
-            cardValue() == "5/16" && shows(5...16) && rowStatus(5) == "completed"
+            try shows(5...16, count: "5/16", completed: 5)
         }
         let wrappedRow = try waitFor("conversation-todo-5")
         try assert(wrappedRow.name == "Completed: \(wrappedTitle)", "The completed todo reads as completed.")

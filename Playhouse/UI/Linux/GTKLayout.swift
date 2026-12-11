@@ -4,6 +4,47 @@ import Foundation
 import Gtk
 @_spi(Backends) import SwiftCrossUI
 
+/// Each modifier owns its container's target flag, including when modifiers are nested.
+struct PHHitTestingView<Content: View>: View {
+    var body: TupleView1<Content>
+    let enabled: Bool
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        let container = backend.createContainer()
+        if let child = children.widgets(for: backend).first {
+            backend.insert(child, into: container, at: 0)
+        }
+        updateTarget(container)
+        return container
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        guard let child = layoutableChildren(backend: backend, children: children).first else { return .leafView(size: .zero) }
+        // Focus still belongs to the child widget.
+        return child.computeLayout(proposedSize: proposedSize, environment: environment)
+            .with(\.isNeverFocusable, true)
+    }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        guard let child = layoutableChildren(backend: backend, children: children).first else { return }
+        _ = child.commit()
+        backend.setSize(of: widget, to: layout.size.vector)
+        updateTarget(widget)
+    }
+
+    private func updateTarget(_ widget: Any) {
+        if let widget = widget as? Gtk.Widget {
+            gtk_widget_set_can_target(widget.widgetPointer, enabled ? 1 : 0)
+        }
+    }
+}
+
 // SwiftUI's custom `Layout` over SwiftCrossUI's layout system. A layout used as a
 // view lays out its children: SwiftCrossUI measures each child at the proposals
 // the layout asks for, then places them where `placeSubviews` puts them.
