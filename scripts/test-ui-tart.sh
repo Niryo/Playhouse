@@ -409,7 +409,7 @@ if ! rsync -a --delete --exclude='.git' --exclude='.build/' --exclude='DerivedDa
 	exit 74
 fi
 set +e
-tart exec -i "$vm_name" /bin/bash -s -- "$run_id" "${live_provider:-none}" "$reset_vm_state" "${PLAYHOUSE_UI_BATCH_SIZE:-}" "${PLAYHOUSE_UI_BUILD_TIMEOUT_SECONDS:-}" "${ui_cases[@]}" <<'GUEST_SCRIPT'
+tart exec -i "$vm_name" /bin/bash -s -- "$run_id" "${live_provider:-none}" "$reset_vm_state" "${PLAYHOUSE_UI_BATCH_SIZE:-}" "${PLAYHOUSE_UI_BUILD_TIMEOUT_SECONDS:-}" "${PLAYHOUSE_UI_TEST_TIMEOUT_SECONDS:-}" "${ui_cases[@]}" <<'GUEST_SCRIPT'
 set -uo pipefail
 run_id="$1"
 shift
@@ -426,6 +426,11 @@ ui_build_timeout_seconds="$1"
 shift
 if [[ -n "$ui_build_timeout_seconds" ]]; then
 	export PLAYHOUSE_UI_BUILD_TIMEOUT_SECONDS="$ui_build_timeout_seconds"
+fi
+ui_test_timeout_seconds="$1"
+shift
+if [[ -n "$ui_test_timeout_seconds" ]]; then
+	export PLAYHOUSE_UI_TEST_TIMEOUT_SECONDS="$ui_test_timeout_seconds"
 fi
 if [[ "$live_provider" == "none" ]]; then
 	live_provider=""

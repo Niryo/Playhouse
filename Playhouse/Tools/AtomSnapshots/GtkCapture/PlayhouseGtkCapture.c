@@ -23,12 +23,19 @@ static gboolean capture_frame(gpointer data) {
         exit(EXIT_FAILURE);
     }
 
-    // GTK selects a label's text when assigning the window's initial focus.
-    // Catalog specimens are captured without a text selection.
+    // The reference specimens have no initial text selection or editing focus.
+    // GTK may assign both when the snapshot window opens.
     GtkRoot *root = gtk_widget_get_root(widget);
     GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
     if (GTK_IS_LABEL(focus) && gtk_label_get_selection_bounds(GTK_LABEL(focus), NULL, NULL)) {
         gtk_label_select_region(GTK_LABEL(focus), 0, 0);
+        return G_SOURCE_CONTINUE;
+    }
+    if (GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus)) {
+        if (GTK_IS_EDITABLE(focus)) {
+            gtk_editable_select_region(GTK_EDITABLE(focus), 0, 0);
+        }
+        gtk_root_set_focus(root, NULL);
         return G_SOURCE_CONTINUE;
     }
 
