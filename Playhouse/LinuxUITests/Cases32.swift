@@ -523,14 +523,14 @@ extension LinuxUIFixture {
         try launchApp(defaultParent: fixture.parent.path)
         try openCatalogComposite("plugin-catalog-skills-page")
         let jsSide = "plugin-catalog-js-skills-page", nativeSide = "plugin-catalog-native-skills-page"
-        _ = try waitFor(jsSide)
-        _ = try waitFor(nativeSide)
+        let jsPath = try waitFor(jsSide).accessibilityPath
+        let nativePath = try waitFor(nativeSide).accessibilityPath
         try assert(try query("plugin-error") == nil, "The JavaScript page renders without errors.")
         try assert(try query("plugin-node-error") == nil, "Every node on the JavaScript page has a registered atom.")
 
-        // The native side's identifiers carry a "native-" prefix, so each lookup names its side.
-        func js(_ id: String) -> AccessibleElement? { (try? query(id)) ?? nil }
-        func native(_ id: String) -> AccessibleElement? { (try? query("native-\(id)")) ?? nil }
+        // Each comparison panel stays mounted when its Skills card closes or reopens.
+        func js(_ id: String) -> AccessibleElement? { (try? query(id, subtree: jsPath)) ?? nil }
+        func native(_ id: String) -> AccessibleElement? { (try? query("native-\(id)", subtree: nativePath)) ?? nil }
         func jsElement(_ id: String, timeout: Duration = .seconds(10)) throws -> AccessibleElement { try waitFor(id, timeout: timeout) }
         func nativeElement(_ id: String, timeout: Duration = .seconds(10)) throws -> AccessibleElement { try waitFor("native-\(id)", timeout: timeout) }
         // One accessibility read of this page takes seconds, so checks that need no new state read

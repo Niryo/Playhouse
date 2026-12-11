@@ -269,7 +269,7 @@ extension LinuxUIFixture {
         try assert(!transcriptContains("| --- |"), "The table's raw separator row should not be shown as text.")
         try attach("Markdown table renders as a bordered grid")
 
-        // A cell's text is selectable: double-clicking its first word selects it for copying.
+        // The border overlay covers the cell. The pointer must reach the text beneath it.
         try assert(try scrollFullyIntoView("\(tableID)-cell-0-0", in: "conversation-scroll-view", margin: 60),
                    "The table cell should scroll clear of the transcript's top bar.")
         try setClipboard("")
@@ -277,7 +277,7 @@ extension LinuxUIFixture {
         // text's own frame), so the double click lands just inside the text's first word.
         let firstCell = try unwrap(try tableCell("cell-0-0"))
         try click(firstCell, atX: 14.0 / Double(firstCell.width), y: 0.5, repeat: 2)
-        try waitUntil(timeout: .seconds(5), "Double-clicking a table cell's first word and copying should place that word on the clipboard: \((try? clipboard) ?? "")") {
+        try waitUntil(timeout: .seconds(5), "Double-clicking through the table border and copying should place the cell's first word on the clipboard: \((try? clipboard) ?? "")") {
             Thread.sleep(forTimeInterval: 0.3)
             try self.keys("ctrl+c")
             Thread.sleep(forTimeInterval: 0.3)
@@ -363,21 +363,22 @@ extension LinuxUIFixture {
         // The body, not just the header: the pointer usually rests on the reply's text or table.
         try hover(try waitFor(markdownTable))
         let copyButton = try waitFor(markdownCopy, timeout: .seconds(5))
+        let copyPath = try unwrap(copyButton.accessibilityPath, "the copy button's accessibility path")
+        let header = try waitFor(markdownHeader)
         try assert(copyButton.label == "Copy message" || copyButton.name == "Copy message", "The button is Copy message: \(copyButton)")
         try attach("Copy message button revealed on hover")
-        try attachRegionScreenshot([try waitFor(markdownHeader), copyButton], named: "Copy message button close-up", padding: 24)
+        try attachRegionScreenshot([header, copyButton], named: "Copy message button close-up", padding: 24)
 
         try setClipboard("Earlier clipboard text")
         try click(copyButton)
-        // Read within the 1.5-second confirmation, which the debug build draws a moment after the click.
-        // One read that shows it is enough: a read here takes most of the confirmation's time.
+        // Read the known button within the 1.5-second confirmation without walking the transcript.
         var copied: AccessibleElement?
         try waitUntil(timeout: .seconds(1), "The button should confirm the copy.") {
-            copied = try self.query(markdownCopy)
+            copied = try self.query(markdownCopy, subtree: copyPath)
             return copied?.value == "Copied"
         }
         let confirmed = try unwrap(copied)
-        try attachRegionScreenshot([try waitFor(markdownHeader), confirmed], named: "Copy message confirms the copy", padding: 24)
+        try attachRegionScreenshot([header, confirmed], named: "Copy message confirms the copy", padding: 24)
         try attach("Copy message after the copy")
         try assert(try clipboard == markdownReply,
                    "Copy message should place the reply's exact Markdown, table pipes and code fence included, on the clipboard: \(try clipboard)")

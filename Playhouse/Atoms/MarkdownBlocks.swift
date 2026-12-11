@@ -112,14 +112,11 @@ package struct TableBlockView: PHView {
         .cardIdentifier(identifierPrefix.map { "\($0)-table-\(blockID)" })
     }
 
-    /// The table's rounded outline. GTK draws a shape as a widget over its whole frame, which
-    /// would take the clicks meant for the cells under it (a SwiftUI stroke takes only its line),
-    /// so on Linux the pointer passes through to them.
+    /// The table's rounded outline. GTK's shape covers the cells' entire pointer area.
     private var border: some PHView {
-        #if os(Linux)
-        PHRoundedRectangle.phContinuous(cornerRadius: 10).strokeBorder(.secondary.opacity(0.25)).phPassesPointerThrough()
-        #else
         PHRoundedRectangle.phContinuous(cornerRadius: 10).strokeBorder(.secondary.opacity(0.25))
+        #if os(Linux)
+            .allowsHitTesting(false)
         #endif
     }
 

@@ -190,8 +190,7 @@ package enum PHGtkScrollAnchor {
     }
 }
 
-/// Scrolls to the marked Stack once per new request, on the next turn, once the content that
-/// grows to reach it is laid out, as macOS's AtomScroll does.
+/// Scrolls to the marked Stack once per new request, after the expanded content has laid out.
 @MainActor
 final class PHScrollAnchorRequest {
     private var handled: Int?
@@ -202,15 +201,39 @@ final class PHScrollAnchorRequest {
         handled = request
         // The first request seen is the one the view was built with, not a new one.
         guard !first || (request ?? 0) > 0, let target else { return }
-        let pointer = scroll.widgetPointer
         let name = PHGtkScrollAnchor.prefix + target
-        Task { @MainActor in
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .milliseconds(30))
-                if playhouse_scrolled_window_scroll_to_named(pointer, name) != 0 { return }
-            }
+        phGtkAfterNextLayout(of: scroll.widgetPointer) { [weak self] widget in
+            guard let self, self.handled == request else { return true }
+            return playhouse_scrolled_window_scroll_to_named(widget, name) != 0
         }
     }
+}
+
+/// GTK tick callbacks run before layout. Start on the second tick so the first frame has
+/// allocated the content and updated the scroll range. Retry while the target is being mounted.
+@MainActor
+private func phGtkAfterNextLayout(
+    of widget: UnsafeMutablePointer<GtkWidget>,
+    perform: @escaping @MainActor (UnsafeMutablePointer<GtkWidget>) -> Bool
+) {
+    final class Pending {
+        let perform: @MainActor (UnsafeMutablePointer<GtkWidget>) -> Bool
+        var frames = 0
+
+        init(perform: @escaping @MainActor (UnsafeMutablePointer<GtkWidget>) -> Bool) {
+            self.perform = perform
+        }
+    }
+    let pending = Unmanaged.passRetained(Pending(perform: perform)).toOpaque()
+    _ = gtk_widget_add_tick_callback(widget, { widget, _, context in
+        let pending = Unmanaged<Pending>.fromOpaque(context!).takeUnretainedValue()
+        pending.frames += 1
+        guard pending.frames >= 2 else { return 1 }
+        let finished = MainActor.assumeIsolated { pending.perform(widget!) }
+        return finished || pending.frames >= 11 ? 0 : 1
+    }, pending, { context in
+        Unmanaged<Pending>.fromOpaque(context!).release()
+    })
 }
 
 /// Reports reaching the end of a vertical scroll view: when its last pixels scroll into view,
@@ -273,21 +296,10 @@ final class PHScrollEndWatch {
     /// out whatever was pending. A scroll view that goes away first drops it.
     private func afterNextLayout(_ action: @escaping @MainActor () -> Void) {
         guard adjustment != nil, let scrolledWindow else { return }
-        final class Pending {
-            let action: @MainActor () -> Void
-            var frames = 0
-            init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+        phGtkAfterNextLayout(of: scrolledWindow) { _ in
+            action()
+            return true
         }
-        let pending = Unmanaged.passRetained(Pending(action)).toOpaque()
-        _ = gtk_widget_add_tick_callback(scrolledWindow, { _, _, context in
-            let pending = Unmanaged<Pending>.fromOpaque(context!).takeUnretainedValue()
-            pending.frames += 1
-            guard pending.frames >= 2 else { return 1 }
-            MainActor.assumeIsolated { pending.action() }
-            return 0
-        }, pending, { context in
-            Unmanaged<Pending>.fromOpaque(context!).release()
-        })
     }
 
     private var isAtEnd: Bool? {

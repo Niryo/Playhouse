@@ -256,6 +256,10 @@ extension LinuxUIFixture {
     /// Rests the pointer on a row until its hint shows, as the macOS `revealHint`.
     @discardableResult
     func revealHint(_ hintIdentifier: String, row rowIdentifier: String) throws -> AccessibleElement {
+        // The center of a row with a Fix button can land in the gap after its name.
+        let hoverTarget = rowIdentifier
+            .replacingOccurrences(of: "rule-row-", with: "rule-name-", options: .anchored)
+            .replacingOccurrences(of: "mcp-row-", with: "mcp-name-", options: .anchored)
         for attempt in 0..<3 {
             // A list scrolled back to its top (say, after its search is cleared) can leave the row
             // clipped below its edge, where the pointer rests on what is drawn there instead, so a
@@ -264,7 +268,7 @@ extension LinuxUIFixture {
                 .first(where: { rowIdentifier.hasPrefix($0.0) })?.1, try query(list) != nil {
                 try assert(try scrollFullyIntoView(rowIdentifier, in: list), "\(rowIdentifier) should scroll fully into its list.")
             }
-            try hover(waitFor(rowIdentifier, timeout: .seconds(10)))
+            try hover(waitFor(hoverTarget, timeout: .seconds(10)))
             if let hint = try? waitFor(hintIdentifier, timeout: .seconds(3)) { return hint }
             // Leave the row and come back, so its hover tracking sees a fresh entry.
             try hover(waitFor("skills-title"))

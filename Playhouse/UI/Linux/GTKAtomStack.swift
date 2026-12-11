@@ -113,7 +113,7 @@ extension PHView {
             content = PHAnyView(content.background(RoundedRectangle(cornerRadius: radius).fill(fill)))
         }
         if props.material != nil || props.shadow != nil {
-            content = PHAnyView(content.background(GTKStackMaterial(props: props)))
+            content = PHAnyView(content.background(GTKStackMaterial(props: props).allowsHitTesting(false)))
         }
         if props.hasStroke {
             let width = max(0, props.strokeWidth ?? 1)
@@ -123,8 +123,7 @@ extension PHView {
                 content = PHAnyView(content.overlay {
                     GTKStackBorder(color: stroke, lineWidth: width, cornerRadius: radius, dash: dash)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        // The frame is as transparent to input as the drawing area.
-                        .inspect { gtk_widget_set_can_target($0.widgetPointer, 0) }
+                        .allowsHitTesting(false)
                 })
             }
         }
@@ -142,10 +141,4 @@ extension PHView {
     }
 }
 
-extension SwiftCrossUI.View {
-    /// Let pointer input reach the view underneath without rebuilding this subtree.
-    package func phPassesPointerThrough(_ passThrough: Bool = true) -> some SwiftCrossUI.View {
-        inspect([.onCreate, .afterUpdate]) { gtk_widget_set_can_target($0.widgetPointer, passThrough ? 0 : 1) }
-    }
-}
 #endif

@@ -224,7 +224,7 @@ private struct LinuxCommentedRichLabel: View {
                     .phOffset(y: -Self.cardGap)
                     .padding(.leading, Int(hover.anchor.minX.rounded()))
                     .padding(.top, Int(hover.anchor.minY.rounded()))
-                    .phPassesPointerThrough()
+                    .allowsHitTesting(false)
             }
         }
     }

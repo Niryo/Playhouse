@@ -131,7 +131,7 @@ private struct AtomHighlightGtkOverlay: PHViewModifier {
                                 .accessibilityIdentifier("atom-hover-label")
                         }
                     }
-                    .phPassesPointerThrough()
+                    .allowsHitTesting(false)
                 }
             }
     }

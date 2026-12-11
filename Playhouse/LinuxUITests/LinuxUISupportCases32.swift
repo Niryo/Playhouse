@@ -110,8 +110,10 @@ extension LinuxUIFixture {
 
     /// The first visible element of each identifier, from one read of the window's tree (a page
     /// whose every read takes seconds checks many elements at once). An absent one is left out.
-    func queryEach(_ ids: [String]) throws -> [String: AccessibleElement] {
-        let data = try command("/usr/bin/python3", ["\(scripts)/accessible-window.py", String(app.processIdentifier)] + ids.flatMap { ["--each", $0] })
+    func queryEach(_ ids: [String], subtree: String? = nil) throws -> [String: AccessibleElement] {
+        let data = try command("/usr/bin/python3", [
+            "\(scripts)/accessible-window.py", String(app.processIdentifier),
+        ] + ids.flatMap { ["--each", $0] } + (subtree.map { ["--subtree", $0] } ?? []))
         return try JSONDecoder().decode([String: AccessibleElement?].self, from: data).compactMapValues { $0 }
     }
 }

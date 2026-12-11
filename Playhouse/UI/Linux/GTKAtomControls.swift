@@ -321,7 +321,7 @@ package struct PHGtkMultilineInput: PHView {
                         .lineLimit(1)
                         .padding(.horizontal, horizontalInset)
                         .padding(.top, verticalInset)
-                        .phPassesPointerThrough()
+                        .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }

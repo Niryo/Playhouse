@@ -14,7 +14,6 @@ struct GTKStackMaterial: GtkWidgetRepresentable {
         widget.installStyleProvider()
         widget.expandHorizontally = true
         widget.expandVertically = true
-        gtk_widget_set_can_target(widget.widgetPointer, 0)
         return widget
     }
 

@@ -100,8 +100,10 @@ extension SwiftCrossUI.View {
     /// GTK has no view transitions; inserted views appear at once.
     public func transition(_ transition: PHTransition) -> some SwiftCrossUI.View { self }
 
-    /// GTK has no hit-testing switch for a whole subtree here; the view is unchanged.
-    public func allowsHitTesting(_ enabled: Bool) -> some SwiftCrossUI.View { self }
+    /// GTK skips a non-targetable widget and its children when picking a pointer target.
+    public func allowsHitTesting(_ enabled: Bool) -> some SwiftCrossUI.View {
+        PHHitTestingView(body: TupleView1(self), enabled: enabled)
+    }
 
     /// GTK draws without implicit animations.
     public func animation(_ animation: PHAnimation?) -> some SwiftCrossUI.View { self }
