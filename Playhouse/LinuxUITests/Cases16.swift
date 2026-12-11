@@ -395,7 +395,7 @@ extension LinuxUIFixture {
                    "Steering a queued row should deliver its image to the active turn, not only its text.")
     }
 
-    // case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes.
+    // case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes. Large draft image data survives a fresh read. The viewer opens fitted and immediately accepts mouse-wheel zoom in both directions. Clicking the fitted image leaves its scale unchanged. At higher zoom, horizontal scrolling and dragging the vertical scrollbar pan the image. Dragging the sheet borders resizes the viewport and the fitted image follows it. Reopening restores the fitted view and its initial dimensions.
     func test_conversation_sends_image_attachments() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         try launchApp(defaultParent: fixture.parent.path)
@@ -451,7 +451,7 @@ extension LinuxUIFixture {
         // With several images attached, any one can be removed by its own badge. A wide image fills
         // its thumbnail past both sides, and that overflow used to swallow the earlier badge's click.
         let wideDraftImage = dataDirectory.appendingPathComponent("wide-draft-image.png")
-        try writeImage(wideDraftImage, width: 400, height: 80, color: (242, 140, 51))
+        try writeImage(wideDraftImage, width: 1600, height: 860, color: (242, 140, 51))
         func pendingImages() -> [AccessibleElement] {
             ((try? queryAll("pending-chat-image-*")) ?? []).filter { $0.width > 0 }.sorted { $0.left < $1.left }
         }
@@ -483,7 +483,73 @@ extension LinuxUIFixture {
         try click(pendingImage)
         let pendingFullSizeImage = try waitFor("chat-image-full-size", timeout: .seconds(5))
         try assert(pendingFullSizeImage.width > pendingImage.width, "The composer attachment viewer should be larger than its thumbnail.")
-        try attach("Image viewer: open over the conversation before an outside click")
+        let initialSheet = try activeWindowBounds()
+        let zoomViewport = try waitFor("zoomable-chat-image")
+        let fittedZoom = try waitFor("chat-image-zoom-level").label
+        try attach("Image viewer - fitted")
+        try click(pendingFullSizeImage)
+        try assert(try waitFor("chat-image-full-size").width == pendingFullSizeImage.width,
+                   "Clicking the image should keep its fitted scale.")
+        func wheel(_ button: String, count: String = "4") throws {
+            _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(zoomViewport.midX), String(zoomViewport.midY),
+                                                "click", "--repeat", count, "--delay", "35", button])
+        }
+        try wheel("5")
+        try waitUntil(timeout: .seconds(5), "Wheel down should shrink the image below its fitted size.") {
+            guard let image = try? query("chat-image-full-size") else { return false }
+            return image.height < pendingFullSizeImage.height - 10
+        }
+        try click(waitFor("fit-chat-image"))
+        try wheel("4")
+        try waitUntil(timeout: .seconds(5), "Wheel up should enlarge the fitted image.") {
+            guard let image = try? query("chat-image-full-size") else { return false }
+            return image.height > pendingFullSizeImage.height + 10
+        }
+        let zoomedImage = try waitFor("chat-image-full-size")
+        try assert(try waitFor("chat-image-zoom-level").label != fittedZoom, "The displayed scale should change.")
+        try wheel("7")
+        try waitUntil(timeout: .seconds(5), "Horizontal scrolling should pan the zoomed image.") {
+            guard let image = try? query("chat-image-full-size") else { return false }
+            return image.left < zoomedImage.left
+        }
+        let verticalX = zoomViewport.right - 7
+        let thumbY = zoomViewport.top + zoomViewport.height / 5
+        let initialImageTop = try waitFor("chat-image-full-size").top
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(verticalX), String(thumbY), "mousedown", "1",
+                                            "sleep", "0.2", "mousemove_relative", "--sync", "0", "80", "sleep", "0.2", "mouseup", "1"])
+        try waitUntil(timeout: .seconds(5), "Dragging the vertical scrollbar should pan the zoomed image.") {
+            guard let image = try? query("chat-image-full-size") else { return false }
+            return image.top < initialImageTop - 10
+        }
+        try attach("Image viewer - wheel zoomed")
+        try wheel("5")
+        try waitUntil(timeout: .seconds(5), "Wheel down should reduce the rendered image size.") {
+            guard let image = try? query("chat-image-full-size") else { return false }
+            return image.height < zoomedImage.height - 10
+        }
+        try click(waitFor("fit-chat-image"))
+        func dragBorder(_ id: String, dx: Int, dy: Int) throws {
+            let edge = try waitFor(id)
+            _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(edge.midX), String(edge.midY), "mousedown", "1",
+                                                "sleep", "0.2", "mousemove_relative", "--sync", "--", String(dx), String(dy),
+                                                "sleep", "0.2", "mouseup", "1"])
+        }
+        try dragBorder("chat-image-resize-right", dx: -70, dy: 0)
+        try waitUntil(timeout: .seconds(5), "Dragging the right border should narrow the sheet.") {
+            ((try? activeWindowBounds()[2]) ?? initialSheet[2]) < initialSheet[2] - 30
+        }
+        try assert(try waitFor("zoomable-chat-image").width < zoomViewport.width - 30, "The viewport should narrow with the sheet.")
+        try assert(try waitFor("chat-image-full-size").width < pendingFullSizeImage.width - 30, "Fit should follow the viewport.")
+        try dragBorder("chat-image-resize-bottom", dx: 0, dy: -60)
+        try waitUntil(timeout: .seconds(5), "Dragging the bottom border should make the sheet shorter.") {
+            ((try? activeWindowBounds()[3]) ?? initialSheet[3]) < initialSheet[3] - 25
+        }
+        try assert(try waitFor("zoomable-chat-image").height < zoomViewport.height - 25, "The viewport should shorten with the sheet.")
+        try attach("Image viewer - resized")
+        try click(waitFor("close-chat-image-viewer"))
+        try click(waitFor("pending-chat-image-\(secondPendingID)"))
+        try assert(try waitFor("chat-image-full-size").width == pendingFullSizeImage.width, "Reopening should start fitted.")
+        try assert(Array(try activeWindowBounds()[2...3]) == Array(initialSheet[2...3]), "Reopening should restore the original size.")
         // A click on the window outside the viewer dismisses it, as the Close button does.
         let sheetFrame = try activeWindowBounds()
         let windowFrame = try windowBounds(excluding: sheetFrame)
@@ -620,7 +686,8 @@ extension LinuxUIFixture {
         try setClipboardPNG(rawClipboardPNG)
         try click(waitFor("message-composer"))
         try keys("ctrl+v")
-        _ = try waitFor("pending-chat-images", timeout: .seconds(10))
+        // Decoding and re-encoding the oversized clipboard payload can delay the first accessible preview.
+        _ = try waitFor("pending-chat-images", timeout: .seconds(25))
         try click(waitFor("send-message-button") { $0.enabled })
         _ = try waitFor("ai-question-form-title", timeout: .seconds(10))
         try selectQuestionOption("Blue")

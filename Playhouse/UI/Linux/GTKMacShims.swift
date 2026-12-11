@@ -247,7 +247,7 @@ public final class PHScrollSurface {
             },
         ]
         // AppKit's convention: a positive delta scrolls up.
-        scrollWatch = playhouse_add_scroll_watch(scrolledWindow, box) { context, dy in
+        scrollWatch = playhouse_add_scroll_watch(scrolledWindow, box, 0, nil) { context, dy in
             MainActor.assumeIsolated { Unmanaged<PHScrollSurface>.fromOpaque(context!).takeUnretainedValue().onScrollWheel?(-dy) }
         }
     }

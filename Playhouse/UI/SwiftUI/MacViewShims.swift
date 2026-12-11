@@ -338,6 +338,12 @@ package struct PHPressArea: NSViewRepresentable {
     }
 }
 
+/// A pointer location that stays in the same coordinate space while a sheet moves.
+package func phScreenPointerLocation() -> CGPoint {
+    let location = NSEvent.mouseLocation
+    return CGPoint(x: location.x, y: -location.y)
+}
+
 /// Closes a sheet when its parent window is clicked outside the sheet. The parent refuses clicks
 /// while a sheet is attached, but they still pass through the app's local event monitors first.
 package struct PHSheetOutsideClickDismissal: NSViewRepresentable {

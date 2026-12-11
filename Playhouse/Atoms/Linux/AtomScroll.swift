@@ -6,18 +6,22 @@ package struct AtomScroll<Content: PHView>: PHView {
     package let props: ScrollProps
     package let common: AtomCommon
     package var onEndReached: (() -> Void)?
+    package var onVerticalWheel: ((Double) -> Void)?
     @PHViewBuilder package var content: () -> Content
 
     package init(props: ScrollProps = ScrollProps(), common: AtomCommon = AtomCommon(), onEndReached: (() -> Void)? = nil,
+                 onVerticalWheel: ((Double) -> Void)? = nil,
                  @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
         self.onEndReached = onEndReached
+        self.onVerticalWheel = onVerticalWheel
         self.content = content
     }
 
     package var body: some PHView {
-        PHGtkScroll(axis: props.axis, onEndReached: onEndReached, scrollTo: props.scrollTo, scrollRequest: props.scrollRequest) {
+        PHGtkScroll(axis: props.axis, onEndReached: onEndReached, scrollTo: props.scrollTo, scrollRequest: props.scrollRequest,
+                    onVerticalWheel: onVerticalWheel) {
             if props.directContent == true {
                 content()
             } else {

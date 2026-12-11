@@ -290,6 +290,7 @@ package struct AtomScroll<Content: PHView>: PHView {
     package var props = ScrollProps()
     package var common = AtomCommon()
     package var onEndReached: (() -> Void)?
+    package var onVerticalWheel: ((Double) -> Void)?
     @PHViewBuilder package var content: () -> Content
     @PHState private var viewportHeight: CGFloat?
     /// Only whether the end is in view is state, so scrolling redraws nothing.
@@ -300,6 +301,10 @@ package struct AtomScroll<Content: PHView>: PHView {
     package var body: some PHView {
         surface
             .modifier(Applied(when: props.maxHeight != nil) { $0.frame(maxHeight: CGFloat(props.maxHeight ?? 0)) })
+            .modifier(Applied(when: onVerticalWheel != nil) { $0.scrollIndicators(.visible) })
+            .background {
+                if let onVerticalWheel { PHVerticalWheelMonitor(action: onVerticalWheel) }
+            }
             .atomCommon(common, atom: .scroll)
     }
 
@@ -399,10 +404,12 @@ package struct AtomScroll<Content: PHView>: PHView {
         package var generation = 0
     }
 
-    package init(props: ScrollProps = ScrollProps(), common: AtomCommon = AtomCommon(), onEndReached: (() -> Void)? = nil, @PHViewBuilder content: @escaping () -> Content) {
+    package init(props: ScrollProps = ScrollProps(), common: AtomCommon = AtomCommon(), onEndReached: (() -> Void)? = nil,
+                 onVerticalWheel: ((Double) -> Void)? = nil, @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
         self.onEndReached = onEndReached
+        self.onVerticalWheel = onVerticalWheel
         self.content = content
     }
 }
