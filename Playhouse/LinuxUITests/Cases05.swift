@@ -607,11 +607,10 @@ extension LinuxUIFixture {
         let releaseMarker = URL(fileURLWithPath: activeExecutable.path + ".turn-release")
         try? FileManager.default.removeItem(at: activeMarker)
         try? FileManager.default.removeItem(at: releaseMarker)
-        // Without this file the fixture waits 90 s for the release marker; the question form and
-        // the answered turn below take longer on Linux, so it holds the turn up to 180 s instead,
-        // and the case still releases it itself.
+        // The board and question assertions can take several minutes when Docker is busy.
+        // Allow up to 12 minutes and write the separate release marker when the case is ready.
         let holdRelease = URL(fileURLWithPath: activeExecutable.path + ".hold-release")
-        try "180\n".write(to: holdRelease, atomically: true, encoding: .utf8)
+        try "720\n".write(to: holdRelease, atomically: true, encoding: .utf8)
         let activeTurn = try startCLIProcess(["conversation", "send", activeTaskID, "--message", "Work on this task."],
                                              extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": activeExecutable.path])
         defer {

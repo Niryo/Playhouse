@@ -20,7 +20,7 @@ Capture the same specimens in the Linux Docker session:
 scripts/test-linux-core.sh --atoms /tmp/playhouse-atom-comparison
 ```
 
-Both isolated Divider lines require exact matches. The remaining Stack, Spacer, and Divider fixtures, selected Button fixtures, and all Text, Markdown, Icon, Image, and Label fixtures have measured limits in the manifest. Advisory fixtures report differences for review, including GTK switch geometry.
+Both isolated Divider lines require exact matches. The remaining Stack, Spacer, and Divider fixtures have measured limits, as do the Text, Markdown, Icon, Image, Label, Button, Toggle, PillPicker, Segmented, TextField, Menu, Editor, and DatePicker fixtures. The input fixtures capture the controls without GTK's automatic window-opening edit focus. Advisory fixtures report differences for review.
 
 ```sh
 python3 scripts/atom-snapshots/compare.py \

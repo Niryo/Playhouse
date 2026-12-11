@@ -39,6 +39,7 @@ package struct PHGtkPullDown: PHView {
         func makeGtkWidget(context: Context) -> MenuAnchor { MenuAnchor() }
         func updateGtkWidget(_ widget: MenuAnchor, context: Context) {
             let (props, common, onMenu) = latest.value ?? rendered
+            GTKInputAppearance.apply("ph-input-menu", dark: context.environment.colorScheme == .dark, to: widget.widgetPointer)
             widget.configure(props, common: common, onMenu: onMenu)
         }
     }
@@ -58,18 +59,23 @@ private final class MenuAnchor: Gtk.Widget {
     private struct Label: Equatable {
         let text: String?
         let icon: String?
+        let iconSize: Int32
     }
 
     func configure(_ props: MenuProps, common: AtomCommon, onMenu: @escaping (String) -> Void) {
         self.onMenu = onMenu
         let nextLabel = Label(text: props.text.flatMap { $0.isEmpty ? nil : $0 },
-                              icon: props.icon.map { PHIcon(named: $0).iconThemeName })
+                              icon: props.icon.map { PHIcon(named: $0).iconThemeName },
+                              iconSize: Int32(min(128, max(1, props.size ?? 16)).rounded()))
         if displayedLabel != nextLabel {
             displayedLabel = nextLabel
             setLabel(nextLabel)
         }
         gtk_menu_button_set_always_show_arrow(opaquePointer, props.indicator == true ? 1 : 0)
-        gtk_menu_button_set_has_frame(opaquePointer, props.style == "bordered" ? 1 : 0)
+        let bordered = props.style == "bordered"
+        gtk_menu_button_set_has_frame(opaquePointer, bordered ? 1 : 0)
+        if bordered { gtk_widget_add_css_class(widgetPointer, "ph-input-bordered") }
+        else { gtk_widget_remove_css_class(widgetPointer, "ph-input-bordered") }
         gtk_widget_set_sensitive(widgetPointer, props.disabled == true ? 0 : 1)
         gtk_widget_set_cursor_from_name(widgetPointer, props.disabled == true ? nil : "pointer")
         playhouse_set_tooltip_text(widgetPointer, common.help ?? common.label ?? props.text)
@@ -81,15 +87,20 @@ private final class MenuAnchor: Gtk.Widget {
     }
 
     private func setLabel(_ label: Label) {
-        if let text = label.text, let icon = label.icon, let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
-            let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
-            gtk_box_append(box, gtk_image_new_from_icon_name(icon))
-            gtk_box_append(box, gtk_label_new(text))
-            gtk_menu_button_set_child(opaquePointer, content)
+        if let icon = label.icon, let image = gtk_image_new_from_icon_name(icon) {
+            gtk_image_set_pixel_size(OpaquePointer(image), label.iconSize)
+            if let text = label.text, let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
+                let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
+                gtk_box_append(box, image)
+                gtk_box_append(box, gtk_label_new(text))
+                gtk_menu_button_set_child(opaquePointer, content)
+            } else {
+                gtk_menu_button_set_child(opaquePointer, image)
+            }
         } else if let text = label.text {
             gtk_menu_button_set_label(opaquePointer, text)
         } else {
-            gtk_menu_button_set_icon_name(opaquePointer, label.icon ?? "open-menu-symbolic")
+            gtk_menu_button_set_icon_name(opaquePointer, "open-menu-symbolic")
         }
     }
 

@@ -24,6 +24,8 @@ package struct AtomCard<Content: PHView>: PHView {
 
     private var buttonCommon: AtomCommon {
         var button = common
+        // The panel applies the card inset inside its painted border.
+        button.padding = nil
         button.help = common.help ?? ""
         return button
     }

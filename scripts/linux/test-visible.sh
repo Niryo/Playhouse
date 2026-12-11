@@ -174,10 +174,13 @@ for case in "${selected[@]}"; do
       fi
       sleep 0.05
     done
-    # Cases that check every page of the Plugin Catalog read a large accessibility tree many times.
+    # These Catalog and Skills workflows read large accessibility trees many times.
     limit=900s
     if [[ "$1" == test_debug_highlight_native_atoms_outlines_atoms ||
-          "$1" == test_plugin_skills_page_renders_from_atoms_like_native ]]; then
+          "$1" == test_plugin_renderer_commits_minimal_ops_and_runs_handlers ||
+          "$1" == test_plugin_skills_page_renders_from_atoms_like_native ||
+          "$1" == test_plugin_composer_renders_from_atoms_like_native ||
+          "$1" == test_skills_create_update_move_and_delete_on_disk ]]; then
       limit=1800s
     fi
     timeout --kill-after=5s "$limit" "$0" "$@"

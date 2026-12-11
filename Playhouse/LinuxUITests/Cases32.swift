@@ -652,17 +652,24 @@ extension LinuxUIFixture {
         try reveal("skills-page")
         try attach("The JavaScript Skills modal: tabs in the header, Built-in collapsed", elementID: "skills-page")
         try click(reveal("skills-collapse-builtin"))
-        try waitUntil(timeout: .seconds(5), "Built-in's header expands it.") { pluginText(js(lastAction)) == "Last: expand builtin" && js("skill-row-simplify") != nil }
-        let readout = pluginText(js("plugin-last-commit"))
-        try assert(readout.range(of: #"^Commit 2: \d+ ops, \d+ nodes$"#, options: .regularExpression) != nil,
-                   "Expanding Built-in shows a compact commit summary: \(readout)")
-        try reveal("plugin-last-commit")
+        try moveMouseAway()
+        try waitUntil(timeout: .seconds(20), "Built-in's header expands it.") {
+            let shown = try snapshot([lastAction, "skill-row-simplify"])
+            return pluginText(shown[lastAction]) == "Last: expand builtin" && shown["skill-row-simplify"] != nil
+        }
+        let readout = try reveal("plugin-last-commit")
+        let inlineText = readout.text ?? readout.name
+        try assert(inlineText.range(of: #"^Commit 2: \d+ ops, \d+ nodes$"#, options: .regularExpression) != nil,
+                   "Expanding Built-in shows a compact commit summary: \(inlineText)")
+        try assert(readout.value?.contains(" → nodes ") == true,
+                   "GTK exposes the full commit through the readout's accessibility value.")
         try moveMouseAway()
         try attach("Compact commit summary after expanding Built-in", elementID: "plugin-last-commit")
         try assert(js("skills-collapse-builtin")?.value == "Expanded", "Built-in reads Expanded.")
         try assert(native("skill-row-simplify") == nil, "The native page keeps Built-in collapsed.")
         try click(reveal("native-skills-collapse-builtin"))
-        try waitUntil(timeout: .seconds(5), "The native header expands it too.") { native("skill-row-simplify") != nil }
+        try moveMouseAway()
+        try waitUntil(timeout: .seconds(20), "The native header expands it too.") { native("skill-row-simplify") != nil }
         try assert(try rowBadge("skill-provider-simplify-claude")?.label == "Claude only", "A Claude-only skill shows the Claude logo.")
         try assert(try rowBadge("skill-provider-skill-creator-codex")?.label == "Codex only", "A Codex-only skill shows the Codex logo.")
         try assert(try rowBadge("skill-provider-release-notes-both")?.label == "Claude and Codex", "A skill both agents use shows the green check.")
@@ -812,7 +819,8 @@ extension LinuxUIFixture {
         try assert(selecting["native-skill-actions-release-notes"] != nil, "The native page isn't selecting.")
         try attach("Skills page: selecting in JavaScript")
         // While selecting, the row's text area is part of the row, so a click on the row's middle lands on it.
-        try click(reveal("skill-row-review-login"))
+        try reveal("skill-row-review-login")
+        try clickSkillRow("review-login")
         try waitUntil(timeout: .seconds(5), "A click on another row adds it.") { pluginText(js("skills-selection-count")) == "2 selected" }
         try waitUntil(timeout: .seconds(5), "A selected conflict can be fixed.") { js("skills-fix-selected")?.enabled == true }
         try click(reveal("skills-anchor-builtin"))

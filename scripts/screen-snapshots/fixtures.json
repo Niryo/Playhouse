@@ -1,0 +1,169 @@
+{
+  "case": "test_whole_screen_appearance",
+  "size": [
+    1680,
+    900
+  ],
+  "fixtures": [
+    {
+      "id": "screen-board-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine column and card alignment in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-board-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine column and card alignment in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-task-conversation-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the composer, header and sidebar in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-task-conversation-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the composer, header and sidebar in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-standalone-chat-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the chat sidebar, composer and board alignment in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-standalone-chat-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the chat sidebar, composer and board alignment in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-settings-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "macOS opens Settings in a secondary window; GTK shows Settings as a page. Compare the General controls, spacing and theme.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-settings-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "macOS opens Settings in a secondary window; GTK shows Settings as a page. Compare the General controls, spacing and theme.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-settings-folder-sheet-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "The app presents the platform's native folder chooser. Its shell and file list vary by desktop and test home.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-settings-folder-sheet-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "The app presents the platform's native folder chooser. Its shell and file list vary by desktop and test home.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-theme-menu-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Native theme menu presentation and typography vary between AppKit and GTK. Both captures show the same appearance choices.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-theme-menu-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Native theme menu presentation and typography vary between AppKit and GTK. Both captures show the same appearance choices.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-repository-popover-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit provide different native popover chrome and font rasterization. Examine the contents and anchor in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-repository-popover-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit provide different native popover chrome and font rasterization. Examine the contents and anchor in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-skills-dark",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the gallery header, tabs and rows in the paired capture.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-skills-light",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the gallery header, tabs and rows in the paired capture.",
+      "requiresForeground": true
+    }
+  ]
+}
