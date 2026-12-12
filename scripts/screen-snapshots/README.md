@@ -6,16 +6,56 @@ Run the focused GTK capture case and compare it with the checked-in Tart referen
 scripts/test-linux-core.sh --screens /tmp/playhouse-screen-comparison
 ```
 
-Open `comparison/report.html` inside the output directory. Each fixture also has
-a `side-by-side.png` with macOS on the left and Linux on the right. The runner
-selects only the capture case in `fixtures.json`. CI does not run these comparisons.
+Open `comparison/report.html` inside the output directory. It groups the
+fixtures by screen: a summary lists each screen's mean and largest share of
+changed pixels, and each screen's table lists its fixtures, most changed first,
+with their changed-pixel percentages, both capture sizes, and the macOS, Linux
+and difference images. `comparison/report.md` has the same tables. *Changed*
+counts every pixel where any channel differs, so a background one level off or a
+dimmed backdrop reads as nearly 100%; *Visibly changed* counts only pixels that
+differ by more than 16 levels in a channel, which follows layout, text and
+color differences a reader would see. Each fixture
+also has a `side-by-side.png` with macOS on the left and Linux on the right.
+The runner selects only the capture case in `fixtures.json`. CI does not run
+these comparisons.
 
 The case uses the same committed repository fixture and board data on both
-platforms. It captures a 1680 × 900 app window in dark and light appearance.
-The Settings window and folder chooser on macOS, and their GTK counterparts,
-are shown in front of the app window. See the fixture manifest for the
-platform differences considered when reviewing each pair. Missing captures,
-blank GTK captures, and mismatched dimensions fail even in advisory mode.
+platforms. It captures a 1680 × 900 app window. The board, both conversation
+screens, Settings, its folder chooser and Theme menu, the repository popover
+and the Skills page are captured in dark and light appearance. The Settings
+window and folder chooser on macOS, and their GTK counterparts, are shown in
+front of the app window.
+
+Then, in dark appearance only, both platforms seed the same board (a task in
+every column, an open epic, two labels and long titles, in the order the macOS
+and GTK `captureScreenFixtures` helpers share) and capture every other screen,
+modal and menu: the busy board, the Done archive, the Scheduled Tasks popover
+empty and with two schedules, the Monitors popover, the Rename and Labels
+sheets, the Add to Epic picker, the Token Stats modal, New Task, a Claude
+transcript's pending question and, once it is answered, the transcript from its
+first message (a markdown answer with inline tool calls), a running turn with its Stop button, and the Skills page's
+Rules and MCP tabs.
+
+## Window and element crops
+
+A fixture's `crop` says what its image holds:
+
+- `window` (the default): the 1680 × 900 app window and whatever is presented
+  over it. Both images must have that size.
+- `element`: one element, menu, popover or tooltip at the size the platform
+  lays it out, without the window chrome. `element` records the accessibility
+  identifier both captures locate it by (`<id>` stands for a seeded task's
+  ID); for a menu, picker or tooltip, the crop is the menu, popover or tooltip
+  that holds that element, and for the Plugin Catalog it is the catalog's
+  window on macOS and the main window on GTK. Use it for a
+  button, a menu row or an icon, and for presentations outside the window,
+  such as the macOS menu bar's Plugins and Debug menus, which GTK opens from
+  its app bar. The two crops can differ in size; the comparison places both at
+  the top left of one canvas, and the area only one of them covers counts as
+  changed. The report shows both sizes.
+
+Missing captures, blank GTK captures, and window captures with mismatched
+dimensions fail even in advisory mode.
 
 Refresh the references from a successful focused run in Tart:
 
@@ -27,8 +67,68 @@ python3 scripts/screen-snapshots/screens.py export \
 ```
 
 The exporter requires Pillow. It normalizes a 2× Tart capture to one pixel
-per layout point and rejects other sizes. Review the pairs before committing
-updated reference PNGs.
+per layout point, scaling element crops by the same factor as the window
+captures, and rejects window captures of other sizes. Review the pairs before
+committing updated reference PNGs.
+
+## Baselines
+
+Every fixture is advisory. The table records each fixture's changed and visibly
+changed pixels when it was added (2026-12-13), from the Linux run in Docker
+against the Tart references in this directory. A task that brings a screen closer to macOS
+updates its rows, and a task that tightens a fixture to `tolerance` records its
+`maxChannelDelta` and `maxChangedFraction` in the Mode column. A GTK menu,
+popover or tooltip crop includes GTK's shadow margin, which offsets its
+contents from the macOS crop, so match the two crops' geometry before moving
+one of those fixtures to `tolerance`. Window captures are 1680 × 900 on both
+platforms, so only element crops list their sizes.
+
+| Screen | Fixture | Crop | Mode | Changed | Visibly changed | Size (macOS · Linux) |
+| --- | --- | --- | --- | --: | --: | --- |
+| Board | `screen-board-dark` | window | advisory | 23.17% | 2.71% |  |
+| Board | `screen-board-light` | window | advisory | 6.30% | 2.51% |  |
+| Board | `screen-board-busy-dark` | window | advisory | 40.89% | 10.47% |  |
+| Board | `screen-done-archive-dark` | window | advisory | 42.01% | 10.61% |  |
+| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 50.45% | 18.94% |  |
+| Board | `screen-scheduled-popover-dark` | window | advisory | 46.84% | 16.09% |  |
+| Board | `screen-monitors-popover-dark` | window | advisory | 41.63% | 10.37% |  |
+| Task dialogs | `screen-rename-sheet-dark` | window | advisory | 100.00% | 15.40% |  |
+| Task dialogs | `screen-labels-sheet-dark` | window | advisory | 100.00% | 14.64% |  |
+| Task dialogs | `screen-add-to-epic-dark` | window | advisory | 100.00% | 14.73% |  |
+| Task dialogs | `screen-token-stats-dark` | window | advisory | 100.00% | 18.48% |  |
+| Task dialogs | `screen-new-task-dark` | window | advisory | 25.61% | 1.90% |  |
+| Conversation | `screen-task-conversation-dark` | window | advisory | 25.14% | 1.77% |  |
+| Conversation | `screen-task-conversation-light` | window | advisory | 3.76% | 1.65% |  |
+| Conversation | `screen-repository-popover-dark` | window | advisory | 32.18% | 3.76% |  |
+| Conversation | `screen-repository-popover-light` | window | advisory | 11.28% | 3.35% |  |
+| Conversation | `screen-transcript-dark` | window | advisory | 32.43% | 5.44% |  |
+| Conversation | `screen-transcript-history-dark` | window | advisory | 35.30% | 4.81% |  |
+| Conversation | `screen-running-turn-dark` | window | advisory | 28.17% | 3.63% |  |
+| Chat | `screen-standalone-chat-dark` | window | advisory | 24.08% | 3.30% |  |
+| Chat | `screen-standalone-chat-light` | window | advisory | 8.01% | 3.11% |  |
+| Settings | `screen-settings-dark` | window | advisory | 61.52% | 11.68% |  |
+| Settings | `screen-settings-light` | window | advisory | 33.02% | 7.81% |  |
+| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 68.83% | 35.11% |  |
+| Settings | `screen-settings-folder-sheet-light` | window | advisory | 42.78% | 14.02% |  |
+| Settings | `screen-theme-menu-dark` | window | advisory | 61.55% | 11.89% |  |
+| Settings | `screen-theme-menu-light` | window | advisory | 33.24% | 8.15% |  |
+| Pages | `screen-skills-dark` | window | advisory | 31.49% | 2.67% |  |
+| Pages | `screen-skills-light` | window | advisory | 16.34% | 3.95% |  |
+| Pages | `plugin-catalog-dark` | element | advisory | 100.00% | 99.92% | 1114×680 · 1680×900 |
+| Pages | `screen-skills-rules-dark` | window | advisory | 31.61% | 2.74% |  |
+| Pages | `screen-skills-mcp-dark` | window | advisory | 31.82% | 2.87% |  |
+| Menus and pickers | `task-context-menu-dark` | element | advisory | 99.95% | 52.16% | 126×130 · 129×188 |
+| Menus and pickers | `plugins-menu-dark` | element | advisory | 100.00% | 98.42% | 416×272 · 435×386 |
+| Menus and pickers | `debug-menu-dark` | element | advisory | 100.00% | 98.79% | 171×58 · 207×76 |
+| Menus and pickers | `provider-picker-dark` | element | advisory | 100.00% | 61.29% | 144×93 · 160×145 |
+| Menus and pickers | `model-picker-dark` | element | advisory | 99.68% | 77.11% | 346×202 · 344×216 |
+| Menus and pickers | `chat-tooltip-dark` | element | advisory | 100.00% | 99.00% | 189×18 · 244×30 |
+| Elements | `element-task-card-dark` | element | advisory | 99.77% | 25.48% | 236×96 · 236×116 |
+| Elements | `element-new-task-button-dark` | element | advisory | 98.46% | 98.36% | 120×30 · 130×24 |
+| Elements | `element-chat-row-dark` | element | advisory | 100.00% | 12.35% | 192×34 · 192×32 |
+| Elements | `element-done-archive-icon-dark` | element | advisory | 99.61% | 31.73% | 54×38 · 54×30 |
+| Elements | `element-menu-row-dark` | element | advisory | 96.45% | 47.71% | 126×24 · 111×34 |
+| Elements | `element-stop-button-dark` | element | advisory | 98.75% | 21.64% | 31×31 · 31×31 |
 
 ## Differences to expect
 
@@ -36,11 +136,16 @@ updated reference PNGs.
   The window chrome, typography, icons, and native button colors therefore
   contribute differences across the board and both conversation screens.
   The fixture tasks are created during each run, so their date labels can
-  change when the captures are taken on different days.
+  change when the captures are taken on different days, and so can the
+  Scheduled Tasks popover's next-run times.
 - GTK Settings presents General and System Prompts within the main window.
   macOS presents the same controls in a separate tabbed Settings window.
+  The Plugin Catalog is likewise a window of its own on macOS and a page of
+  the main window on GTK, so its fixture is an element crop.
 - The folder chooser and theme menu use native presentation on each platform.
   The chooser can follow the desktop appearance and show different filesystem
   paths even when the initial folder points to the same fixture.
 - Popover placement and shadow rendering use the platform windowing system.
   The repository popover shows the same pending repository and resolved branches.
+  A GTK menu, popover or tooltip crop includes GTK's shadow margin around its
+  surface; the macOS crop is the menu's or help tag's own frame.

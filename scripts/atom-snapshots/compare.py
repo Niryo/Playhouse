@@ -12,6 +12,10 @@ import re
 from PIL import Image, ImageChops, ImageCms
 
 
+# A channel delta above this is a visible difference rather than rasterization noise.
+VISIBLE_DELTA = 16
+
+
 def parse_fixtures(manifest):
     fixtures = json.loads(manifest.read_text(encoding="utf-8"))["fixtures"]
     if not isinstance(fixtures, list) or not fixtures:
@@ -32,6 +36,13 @@ def parse_fixtures(manifest):
             raise ValueError(f"{name}: a Mac-only preview needs advisory mode and a linuxExclusion reason")
         if mode != "exact" and not fixture.get("reason", "").strip():
             raise ValueError(f"{name}: {mode} comparison needs a reason")
+        if "screen" in fixture and not (isinstance(fixture["screen"], str) and fixture["screen"].strip()):
+            raise ValueError(f"{name}: screen must name the group the fixture is reported under")
+        crop = fixture.get("crop", "window")
+        if crop not in ("window", "element"):
+            raise ValueError(f"{name}: crop must be window or element")
+        if crop == "element" and not (isinstance(fixture.get("element"), str) and fixture["element"].strip()):
+            raise ValueError(f"{name}: an element crop needs the element's accessibility identifier")
         if type(fixture.get("requiresForeground", False)) is not bool:
             raise ValueError(f"{name}: requiresForeground must be a boolean")
         if mode == "tolerance":
@@ -57,6 +68,12 @@ def read_capture(directory, fixture):
         return pixels
 
 
+def pad(image, size):
+    canvas = Image.new("RGBA", size, (0, 0, 0, 0))
+    canvas.paste(image, (0, 0))
+    return canvas
+
+
 def compare(fixture, reference_dir, candidate_dir, output_dir):
     name = fixture["id"]
     mode = fixture["comparison"]
@@ -67,8 +84,16 @@ def compare(fixture, reference_dir, candidate_dir, output_dir):
     reference.save(output / "macos.png")
     candidate.save(output / "linux.png")
     result = {"id": name, "comparison": mode, "referenceSize": reference.size, "candidateSize": candidate.size}
+    if "screen" in fixture:
+        result["screen"] = fixture["screen"]
     if reference.size != candidate.size:
-        return {**result, "status": "failed", "reason": "Capture dimensions differ."}
+        if fixture.get("crop") != "element" or mode != "advisory":
+            return {**result, "status": "failed", "reason": "Capture dimensions differ."}
+        # An element is as large as each platform lays it out, so its size is part of what an
+        # advisory crop measures: both sit at the top left of one canvas, and the area only one
+        # of them covers counts as changed.
+        canvas = (max(reference.width, candidate.width), max(reference.height, candidate.height))
+        reference, candidate = (pad(image, canvas) for image in (reference, candidate))
 
     difference = ImageChops.difference(reference, candidate)
     red, green, blue, alpha = difference.split()
@@ -94,6 +119,8 @@ def compare(fixture, reference_dir, candidate_dir, output_dir):
         "changedPixels": changed_pixels,
         "changedFraction": changed_pixels / total_pixels,
         "changedFractionAboveTolerance": changed_fraction,
+        # Pixels that differ visibly, past anti-aliasing and near-equal colors, for advisory review.
+        "visiblyChangedFraction": sum(counts[VISIBLE_DELTA + 1:]) / total_pixels,
         "maxChannelDelta": strongest_delta.getextrema()[1],
         "reason": reason,
     }
@@ -109,42 +136,107 @@ def percent(value):
 
 
 def write_reports(results, output):
-    """Write report.md and report.html, every fixture sorted by how much it differs."""
+    """Write report.md and report.html, every fixture sorted by how much it differs.
+
+    Fixtures that name a `screen` are grouped by it: a summary lists each screen's
+    fixtures and changed pixels, and each screen's fixtures follow in their own table.
+    """
     rows = sorted(results, key=difference)
     counts = {status: sum(result["status"] == status for result in rows) for status in ("failed", "advisory", "passed")}
     summary = f"{len(rows)} fixtures: {counts['failed']} failed, {counts['advisory']} advisory, {counts['passed']} passed."
-    lines = ["# Atom pixel parity", "", summary, "",
-             "| # | Fixture | Mode | Status | Changed | Above tolerance | Max delta | Reason |",
-             "| --: | --- | --- | --- | --: | --: | --: | --- |"]
-    cells = []
-    for rank, result in enumerate(rows, 1):
-        reason = (result.get("reason") or "").replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| {rank} | `{result['id']}` | {result.get('comparison', '')} | {result['status']} "
-                     f"| {percent(result.get('changedFraction'))} | {percent(result.get('changedFractionAboveTolerance'))} "
-                     f"| {result.get('maxChannelDelta', '')} | {reason} |")
-        name = html.escape(result["id"])
-        images = "".join(
-            f'<a href="{name}/{image}.png"><img src="{name}/{image}.png" alt="{name} {image}"></a>'
-            for image in ("macos", "linux", "diff") if (output / result["id"] / f"{image}.png").is_file())
-        cells.append(
-            f'<tr class="{html.escape(result["status"])}"><td>{rank}</td><td><code>{name}</code></td>'
-            f'<td>{html.escape(result.get("comparison", ""))}</td><td>{html.escape(result["status"])}</td>'
-            f'<td>{percent(result.get("changedFraction"))}</td><td>{percent(result.get("changedFractionAboveTolerance"))}</td>'
-            f'<td>{result.get("maxChannelDelta", "")}</td><td>{html.escape(result.get("reason") or "")}</td>'
-            f'<td class="images">{images}</td></tr>')
-    (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    groups = {}
+    for result in rows:
+        groups.setdefault(result.get("screen"), []).append(result)
+    grouped = any(screen is not None for screen in groups)
+    # Screens in the order of their most-changed fixture, so the worst screen comes first.
+    screens = sorted(groups, key=lambda screen: difference(groups[screen][0]))
+    title = "Screen pixel parity" if grouped else "Atom pixel parity"
+    header = ("| # | Fixture | Mode | Status | Changed | Visibly changed | Above tolerance | Max delta "
+              "| Size (macOS · Linux) | Reason |")
+    lines = [f"# {title}", "", summary, ""]
+    if grouped:
+        lines += ["| Screen | Fixtures | Mean changed | Most changed | Mean visibly changed |", "| --- | --: | --: | --: | --: |"]
+        for screen in screens:
+            lines.append(f"| {screen or 'Other'} | {len(groups[screen])} | {percent(mean_changed(groups[screen]))} "
+                         f"| {percent(max_changed(groups[screen]))} | {percent(mean_changed(groups[screen], 'visiblyChangedFraction'))} |")
+        lines.append("")
+    sections = []
+    for screen in screens:
+        if grouped:
+            lines += [f"## {screen or 'Other'}", ""]
+        lines += [header, "| --: | --- | --- | --- | --: | --: | --: | --: | --- | --- |"]
+        cells = []
+        for rank, result in enumerate(groups[screen], 1):
+            reason = (result.get("reason") or "").replace("|", "\\|").replace("\n", " ")
+            sizes = size_text(result)
+            lines.append(f"| {rank} | `{result['id']}` | {result.get('comparison', '')} | {result['status']} "
+                         f"| {percent(result.get('changedFraction'))} | {percent(result.get('visiblyChangedFraction'))} "
+                         f"| {percent(result.get('changedFractionAboveTolerance'))} "
+                         f"| {result.get('maxChannelDelta', '')} | {sizes} | {reason} |")
+            name = html.escape(result["id"])
+            images = "".join(
+                f'<a href="{name}/{image}.png"><img src="{name}/{image}.png" alt="{name} {image}"></a>'
+                for image in ("macos", "linux", "diff") if (output / result["id"] / f"{image}.png").is_file())
+            cells.append(
+                f'<tr class="{html.escape(result["status"])}"><td>{rank}</td><td><code>{name}</code></td>'
+                f'<td>{html.escape(result.get("comparison", ""))}</td><td>{html.escape(result["status"])}</td>'
+                f'<td>{percent(result.get("changedFraction"))}</td><td>{percent(result.get("visiblyChangedFraction"))}</td>'
+                f'<td>{percent(result.get("changedFractionAboveTolerance"))}</td>'
+                f'<td>{result.get("maxChannelDelta", "")}</td><td>{html.escape(sizes)}</td>'
+                f'<td>{html.escape(result.get("reason") or "")}</td><td class="images">{images}</td></tr>')
+        lines.append("")
+        heading = f'<h2 id="{slug(screen)}">{html.escape(screen or "Other")}</h2>' if grouped else ""
+        sections.append(f"""{heading}
+<table><tr><th>#</th><th>Fixture</th><th>Mode</th><th>Status</th><th>Changed</th><th>Visibly changed</th><th>Above tolerance</th><th>Max delta</th><th>Size (macOS · Linux)</th><th>Reason</th><th>macOS · Linux · diff</th></tr>
+{chr(10).join(cells)}
+</table>""")
+    (output / "report.md").write_text("\n".join(lines), encoding="utf-8")
+    overview = ""
+    if grouped:
+        overview = ("<table><tr><th>Screen</th><th>Fixtures</th><th>Mean changed</th><th>Most changed</th>"
+                    "<th>Mean visibly changed</th></tr>") + "".join(
+            f"<tr><td><a href=\"#{slug(screen)}\">{html.escape(screen or 'Other')}</a></td>"
+            f"<td>{len(groups[screen])}</td><td>{percent(mean_changed(groups[screen]))}</td>"
+            f"<td>{percent(max_changed(groups[screen]))}</td>"
+            f"<td>{percent(mean_changed(groups[screen], 'visiblyChangedFraction'))}</td></tr>" for screen in screens) + "</table>"
     (output / "report.html").write_text(f"""<!doctype html>
-<html><head><meta charset="utf-8"><title>Atom pixel parity</title><style>
+<html><head><meta charset="utf-8"><title>{title}</title><style>
 body {{ font: 13px -apple-system, system-ui, sans-serif; margin: 24px; }}
-table {{ border-collapse: collapse; }} td, th {{ border-bottom: 1px solid #ddd; padding: 6px; text-align: left; vertical-align: top; }}
+table {{ border-collapse: collapse; margin-bottom: 18px; }} td, th {{ border-bottom: 1px solid #ddd; padding: 6px; text-align: left; vertical-align: top; }}
 tr.failed td:nth-child(4) {{ color: #c00; font-weight: 600; }} tr.advisory td:nth-child(4) {{ color: #b60; }}
 .images img {{ max-width: 220px; max-height: 160px; margin-right: 6px; border: 1px solid #ccc; image-rendering: pixelated; }}
-</style></head><body><h1>Atom pixel parity</h1><p>{html.escape(summary)} Sorted by the share of changed pixels;
+</style></head><body><h1>{title}</h1><p>{html.escape(summary)} Sorted by the share of changed pixels;
 each row shows the macOS reference, the Linux capture and their difference.</p>
-<table><tr><th>#</th><th>Fixture</th><th>Mode</th><th>Status</th><th>Changed</th><th>Above tolerance</th><th>Max delta</th><th>Reason</th><th>macOS · Linux · diff</th></tr>
-{chr(10).join(cells)}
-</table></body></html>
+{overview}
+{chr(10).join(sections)}
+</body></html>
 """, encoding="utf-8")
+
+
+def slug(screen):
+    """An HTML id for a screen's section: its name in lowercase, words joined by hyphens."""
+    return re.sub(r"[^a-z0-9]+", "-", (screen or "Other").lower()).strip("-")
+
+
+def measured(results, key="changedFraction"):
+    return [result[key] for result in results if key in result]
+
+
+def mean_changed(results, key="changedFraction"):
+    values = measured(results, key)
+    return sum(values) / len(values) if values else None
+
+
+def max_changed(results):
+    values = measured(results)
+    return max(values) if values else None
+
+
+def size_text(result):
+    sizes = [result.get(key) for key in ("referenceSize", "candidateSize")]
+    if not all(sizes):
+        return ""
+    return " · ".join(f"{width}×{height}" for width, height in sizes)
 
 
 def main():
@@ -185,6 +277,8 @@ def main():
             result = compare(fixture, args.reference, args.candidate, args.output)
         except (OSError, ValueError, ImageCms.PyCMSError) as error:
             result = {"id": fixture["id"], "status": "failed", "reason": str(error)}
+            if "screen" in fixture:
+                result["screen"] = fixture["screen"]
         results.append(result)
         print(f"{result['id']}: {result['status']}")
     (args.output / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

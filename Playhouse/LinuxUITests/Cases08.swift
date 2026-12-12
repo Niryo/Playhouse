@@ -817,8 +817,9 @@ extension LinuxUIFixture {
         try attach("failed-delete-retried-after-repository-recovery")
     }
 
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
     func test_whole_screen_appearance() throws {
+        let claude = try installClaudeFixtureExecutable(named: "claude-fixture-screens")
         try launchApp(defaultParent: fixture.parent.path)
         let title = "Review import performance"
         try cli(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
@@ -893,6 +894,240 @@ extension LinuxUIFixture {
             try waitForAbsence("chat-sidebar")
             try assert(try cli(["settings", "get"])["appearance"] as? String == theme, "The appearance persists across navigation.")
         }
+
+        try cli(["settings", "set-appearance", "dark"])
+        // The board's canvas shows the app is dark again before the dark-only captures.
+        try waitUntil(timeout: .seconds(10), "The window turns dark again.") {
+            (try? self.assertPixel(of: self.waitFor("board-columns-scroll-view"), normalizedX: 0.02, normalizedY: 0.5,
+                                   rgb: (30, 30, 30), accuracy: 8)) != nil
+        }
+        try captureScreenFixtures(claude: claude, window: window)
+    }
+
+    /// The screens, modals and menus `test_whole_screen_appearance` shows in dark appearance only,
+    /// on the shared board fixture of `scripts/screen-snapshots/fixtures.json`, as the macOS
+    /// `captureScreenFixtures`, in the same order. Window captures take the main window and what
+    /// is presented over it; element captures crop one element, menu or tooltip at its own size.
+    private func captureScreenFixtures(claude: URL, window: String) throws {
+        func capture(_ surface: String) throws { try attach("screen-\(surface)-dark", windowID: window) }
+        func captureElement(_ name: String, _ id: String) throws { try attach("\(name)-dark", elementID: id) }
+        /// Crops a screen rectangle (x, y, width, height): a GTK menu, popover or tooltip is a window of its own.
+        func captureBounds(_ name: String, _ bounds: [Int]?) throws {
+            try attachScreenRegion(try unwrap(bounds, "\(name) should be on screen"), named: "\(name)-dark")
+        }
+        func seed(_ title: String) throws -> String {
+            try createTaskFixture(title: title, roots: [])
+            return try taskID(named: title)
+        }
+        func rightClickCard(_ id: String, opening item: String) throws -> AccessibleElement {
+            try moveMouseAway()
+            try rightClick(waitFor("task-card-\(id)"))
+            return try waitFor(item, timeout: .seconds(5))
+        }
+        func settle() throws {
+            try moveMouseAway()
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        // A board with a task in every column, an open epic, labels and long titles.
+        let longTitle = try seed("Migrate the settings storage to the new schema and keep every saved preference readable by older builds")
+        let shortcuts = try seed("Add keyboard shortcuts for column navigation")
+        let illustration = try seed("Polish the empty board illustration")
+        let profile = try seed("Profile the transcript renderer")
+        let cache = try seed("Cache repository suggestions per folder")
+        let wording = try seed("Confirm the release notes wording")
+        let resize = try seed("Fix the flaky sidebar resize")
+        let spacing = try seed("Tighten the composer's line height and spacing so long drafts scroll without jumping")
+        let colors = try seed("Ship the label colors")
+        try seedTaskStatus("In Progress", taskIDs: [profile, cache])
+        try seedTaskStatus("Waiting Response", taskIDs: [wording])
+        try seedTaskStatus("Review", taskIDs: [resize, spacing])
+        try seedTaskStatus("Done", taskIDs: [colors])
+        try cli(["label", "create", "--name", "Storage", "--task", longTitle, "--task", profile])
+        try cli(["label", "create", "--name", "Needs design", "--task", illustration, "--task", spacing])
+        let epic = try unwrap(try cli(["epic", "create", "--title", "Board polish", "--task", shortcuts, "--task", illustration])["id"] as? String, "epic")
+        try cli(["epic", "expand", epic])
+        _ = try waitFor("task-card-\(profile)", timeout: .seconds(10))
+        _ = try waitFor("epic-progress-\(epic)", timeout: .seconds(10))
+        _ = try waitFor("task-label-tag-\(spacing.uppercased())-0", timeout: .seconds(10))
+        _ = try waitForStableFrame("task-card-\(profile)")
+        try settle()
+        try capture("board-busy")
+        try captureElement("element-task-card", "task-card-\(profile)")
+        try captureElement("element-new-task-button", "new-task-button")
+        try captureElement("element-chat-row", "chat-sidebar-button")
+        try captureElement("element-done-archive-icon", "done-archive-button")
+
+        // The task card's menu and the sheets it opens.
+        let rename = try rightClickCard(profile, opening: "rename-task-menu-item")
+        try captureBounds("task-context-menu", popoverWindowBounds(containing: rename))
+        try captureElement("element-menu-row", "rename-task-menu-item")
+        try click(rename)
+        _ = try waitFor("rename-task-title-field", timeout: .seconds(5))
+        try settle()
+        try capture("rename-sheet")
+        try keys("Escape")
+        try waitForAbsence("rename-task-title-field")
+        try click(rightClickCard(profile, opening: "edit-task-labels-menu-item"))
+        _ = try waitForStableFrame("task-labels")
+        try settle()
+        try capture("labels-sheet")
+        try click(waitFor("task-labels-close"))
+        try waitForAbsence("task-labels")
+        try click(rightClickCard(profile, opening: "move-task-to-epic-menu-item"))
+        _ = try waitForStableFrame("epic-picker")
+        try settle()
+        try capture("add-to-epic")
+        try click(waitFor("epic-picker-close"))
+        try waitForAbsence("epic-picker")
+        try click(rightClickCard(profile, opening: "token-stats-task-menu-item"))
+        _ = try waitForStableFrame("token-stats-empty", timeout: .seconds(10))
+        try settle()
+        try capture("token-stats")
+        try click(waitFor("close-token-stats-button"))
+        try waitForAbsence("token-stats-empty")
+
+        // The board's panels and popovers.
+        try click(waitFor("done-archive-button"))
+        _ = try waitFor("done-archive-task-\(colors.uppercased())", timeout: .seconds(10))
+        _ = try waitForStableFrame("done-archive-panel")
+        try settle()
+        try capture("done-archive")
+        try click(waitFor("close-done-archive-button"))
+        try waitForAbsence("done-archive-panel")
+        try openScheduledTasksPopover()
+        _ = try waitFor("scheduled-tasks-empty", timeout: .seconds(10))
+        try settle()
+        try capture("scheduled-popover-empty")
+        try closeScheduledTasksPopover()
+        try cli(["schedule", "set", longTitle, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily summary"])
+        try cli(["schedule", "set", shortcuts, "--prompt", "Write the weekly report.", "--repeat", "weekly", "--weekday", "fri", "--time", "17:15", "--title", "Weekly report"])
+        try openScheduledTasksPopover()
+        _ = try waitFor("scheduled-task-row-\(longTitle.uppercased())", timeout: .seconds(10))
+        _ = try waitFor("scheduled-task-row-\(shortcuts.uppercased())", timeout: .seconds(10))
+        _ = try waitForStableFrame("plugin-surface-scheduled-tasks")
+        try settle()
+        try capture("scheduled-popover")
+        try closeScheduledTasksPopover()
+        try click(waitFor("monitors-sidebar"))
+        _ = try waitFor("monitor-new", timeout: .seconds(10))
+        _ = try waitFor("monitors-empty", timeout: .seconds(5))
+        try settle()
+        try capture("monitors-popover")
+        try keys("Escape")
+        try waitForAbsence("monitor-new")
+
+        // The app bar's Plugins and Debug menus, macOS's menu bar menus.
+        for (title, button, row) in [("plugins", "plugins-menu", "open-plugin-catalog"), ("debug", "debug-menu", "debug-highlight-native-atoms")] {
+            try movePointerOutsideWindow()
+            try click(waitFor(button))
+            let item = try waitFor(row, timeout: .seconds(5))
+            try captureBounds("\(title)-menu", popoverWindowBounds(containing: item))
+            try keys("Escape")
+            try waitForAbsence(row, timeout: .seconds(5))
+        }
+
+        // The Chat row's tooltip.
+        try assertNativeHelpText(for: "chat-sidebar-button", equals: "Open the standalone chat (⇧⌘C)")
+        try captureBounds("chat-tooltip", visibleTooltipWindow(near: waitFor("chat-sidebar-button")))
+        try settle()
+
+        // A transcript: a user message, the agent's markdown and tool calls, then its question.
+        let transcript = try unwrap(try cli(["task", "create", "--title", "Summarize the release checklist", "--prompt", "Fixture task description.",
+                                             "--root", fixture.primary.path, "--provider", "claude"])["id"] as? String, "transcript task")
+        try openTask(named: "Summarize the release checklist")
+        try sendTranscriptPrompt("Please show-tool-calls-inline.")
+        try waitUntil(timeout: .seconds(40), "The tool-call turn should finish with its answer.") {
+            let messages = try self.cli(["conversation", "history", transcript])["messages"] as? [[String: Any]] ?? []
+            return messages.contains { $0["role"] as? String == "assistant" && $0["phase"] as? String == "final_answer" }
+        }
+        _ = try waitFor("send-message-button", timeout: .seconds(20))
+        try sendTranscriptPrompt("Ask a structured question.")
+        _ = try waitForStableFrame("conversation-user-input-request", timeout: .seconds(20))
+        try settle()
+        try capture("transcript")
+        // Answering ends the turn; then the whole conversation reads from its first message.
+        try selectQuestionOption(identifier: "ai-question-option-question-1-Blue")
+        try click(waitFor("submit-ai-answers-button") { $0.enabled })
+        try waitForAbsence("conversation-user-input-request", timeout: .seconds(10))
+        // Stop is hidden while a question waits, so the provider's runtime tells when the turn ends.
+        try waitUntil(timeout: .seconds(30), "The answered question ends the turn.") {
+            guard let runtime = try? self.cli(["conversation", "runtime"]),
+                  let session = (try? self.cli(["task", "get", transcript]))?["claudeSessionID"] as? String else { return false }
+            return !(runtime["activeThreadIDs"] as? [String] ?? []).contains(session)
+        }
+        _ = try waitFor("send-message-button", timeout: .seconds(10))
+        try waitForAbsence("pause-response-button", timeout: .seconds(10))
+        try assert(try revealWholeTranscript(), "The whole transcript should load.")
+        for _ in 0..<20 {
+            guard try transcriptBubbles(containing: "Please show-tool-calls-inline.").isEmpty else { break }
+            try scroll(over: waitFor("conversation-scroll-view"), clicks: -10)
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        try scroll(over: waitFor("conversation-scroll-view"), clicks: -20)
+        Thread.sleep(forTimeInterval: 0.3)
+        try assert(try transcriptBubbles(containing: "Please show-tool-calls-inline.").first != nil, "The first user message should scroll into view.")
+        try settle()
+        try capture("transcript-history")
+        try backToBoard()
+
+        // The composer while a turn runs, with its Stop button.
+        try Data("120".utf8).write(to: URL(fileURLWithPath: claude.path + ".interrupt-hold-seconds"))
+        try cli(["task", "create", "--title", "Hold the screens turn", "--prompt", "Fixture task description.",
+                 "--root", fixture.primary.path, "--provider", "claude"])
+        try openTask(named: "Hold the screens turn")
+        try sendTranscriptPrompt("Hold until stopped.")
+        try waitUntil(timeout: .seconds(20), "The held turn starts.") {
+            FileManager.default.fileExists(atPath: claude.path + ".interrupt-ready")
+        }
+        let stop = try waitForStableFrame("pause-response-button", timeout: .seconds(10))
+        try settle()
+        try capture("running-turn")
+        try captureElement("element-stop-button", "pause-response-button")
+        try click(stop)
+        try waitUntil(timeout: .seconds(10), "Stop reaches the held turn.") {
+            FileManager.default.fileExists(atPath: claude.path + ".interrupt-received")
+        }
+        try Data().write(to: URL(fileURLWithPath: claude.path + ".interrupt-release"))
+        _ = try waitFor("continue-response-button", timeout: .seconds(15))
+        try backToBoard()
+
+        // New Task, with the composer's provider and model pickers.
+        try openNewTaskConversation()
+        try settle()
+        try capture("new-task")
+        try click(waitFor("conversation-provider-menu"))
+        try captureBounds("provider-picker", popoverWindowBounds(containing: waitFor("conversation-provider-claude", timeout: .seconds(5))))
+        try keys("Escape")
+        try waitForAbsence("conversation-provider-claude", timeout: .seconds(5))
+        try click(waitFor("model-picker-menu"))
+        let slider = try waitForStableFrame("model-effort-slider")
+        try captureBounds("model-picker", popoverWindowBounds(containing: slider))
+        try click(waitFor("model-picker-menu"))
+        try waitForAbsence("model-effort-slider", timeout: .seconds(5))
+        try backToBoard()
+
+        // The Plugin Catalog: a page of the main window on GTK, its own window on macOS.
+        try clickPluginsMenuItem("Plugin Catalog")
+        _ = try waitFor("plugin-catalog-atom-Stack", timeout: .seconds(10))
+        try settle()
+        // An element crop: the page fills the main window here, and macOS crops the catalog's own window.
+        try attach("plugin-catalog-dark", windowID: window)
+        try click(waitFor("close-plugin-catalog"))
+        try waitForAbsence("plugin-catalog-atom-Stack", timeout: .seconds(10))
+
+        // The Skills page's Rules and MCP tabs, opened from a task as a person does.
+        try openTask(named: "Review import performance")
+        try openRulesPage()
+        try settle()
+        try capture("skills-rules")
+        try selectSkillsTab("MCP", picker: "skills-kind-picker")
+        _ = try waitFor("mcp-page", timeout: .seconds(10))
+        try waitForAbsence("mcp-loading", timeout: .seconds(10))
+        try settle()
+        try capture("skills-mcp")
+        try click(waitFor("skills-back-button"))
+        try waitForAbsence("skills-page")
+        try backToBoard()
     }
 
     // case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.

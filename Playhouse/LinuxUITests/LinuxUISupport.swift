@@ -883,9 +883,15 @@ extension LinuxUIFixture {
         guard let first = elements.first else { return }
         let left = elements.map(\.left).min() ?? first.left, top = elements.map(\.top).min() ?? first.top
         let right = elements.map(\.right).max() ?? first.right, bottom = elements.map(\.bottom).max() ?? first.bottom
+        try attachScreenRegion([left - padding, top - padding, right - left + 2 * padding, bottom - top + 2 * padding], named: name)
+    }
+
+    /// Captures the screen rectangle `bounds` (x, y, width, height), such as a GTK menu's,
+    /// popover's or tooltip's own window, which a capture of the main window leaves out.
+    func attachScreenRegion(_ bounds: [Int], named name: String) throws {
         let url = artifacts.appendingPathComponent(name + ".png")
-        let script = "import sys\nfrom PIL import ImageGrab\nx0, y0, x1, y1 = map(int, sys.argv[2:6])\nImageGrab.grab(bbox=(max(0, x0), max(0, y0), x1, y1)).save(sys.argv[1])\n"
-        _ = try command("/usr/bin/python3", ["-c", script, url.path] + [left - padding, top - padding, right + padding, bottom + padding].map(String.init))
+        let script = "import sys\nfrom PIL import ImageGrab\nx, y, w, h = map(int, sys.argv[2:6])\nImageGrab.grab(bbox=(max(0, x), max(0, y), x + w, y + h)).save(sys.argv[1])\n"
+        _ = try command("/usr/bin/python3", ["-c", script, url.path] + bounds.map(String.init))
     }
 
     /// The bounds (x, y, width, height) of the app's popup window (a GTK popover's surface) that

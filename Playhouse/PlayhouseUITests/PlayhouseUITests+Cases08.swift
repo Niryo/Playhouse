@@ -644,9 +644,11 @@ extension PlayhouseUITests {
         XCTAssertEqual(try tasksFromBoardList().count, 0)
         attachScreenshot(named: "Failed task deletion can be retried after repository recovery")
     }
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
     func test_whole_screen_appearance() throws {
-        executionTimeAllowance = 300 // Both themes navigate eight screens and capture their settled state.
+        // Both themes navigate eight screens, then dark shows every other screen, modal and menu.
+        executionTimeAllowance = 600
+        let claude = try installClaudeFixtureExecutable(named: "claude-fixture-screens")
         launchApp(defaultParent: fixture.parent.path)
         let title = "Review import performance"
         _ = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
@@ -762,6 +764,263 @@ extension PlayhouseUITests {
             XCTAssertTrue(waitForDisappearance(element("chat-sidebar")))
             XCTAssertEqual((try runCLI(["settings", "get"])["result"] as? [String: Any])?["appearance"] as? String, theme)
         }
+
+        _ = try applyTheme("dark")
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(waitForDisappearance(settingsWindow, timeout: 10))
+        /// Crops one element, menu or tooltip out of the screen at its own size, without the window.
+        func captureElement(_ name: String, _ frame: CGRect) {
+            guard isReferenceDisplay else { return }
+            attachScreenshot(named: "\(name)-dark", frame: frame)
+        }
+        try captureScreenFixtures(claude: claude, capture: { capture($0, "dark") }, captureElement: captureElement)
+    }
+
+    /// The screens, modals and menus `test_whole_screen_appearance` shows in dark appearance only,
+    /// on the shared board fixture of `scripts/screen-snapshots/fixtures.json`: the Linux case
+    /// seeds and visits the same ones in the same order. `capture` takes the window and what is
+    /// presented over it; `captureElement` crops one element, menu or tooltip.
+    private func captureScreenFixtures(claude: URL, capture: (String) -> Void, captureElement: (String, CGRect) -> Void) throws {
+        func seed(_ title: String) throws -> String {
+            try createTaskFixture(title: title, roots: [])
+            return try taskID(named: title)
+        }
+        func rightClickCard(_ id: String, opening item: String) -> XCUIElement {
+            app.windows["main"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).hover()
+            element("task-card-\(id)").rightClick()
+            let row = app.menuItems[item]
+            XCTAssertTrue(row.waitToExist(timeout: 5), "The task card menu offers \(item).")
+            return row
+        }
+        func settle() {
+            app.windows["main"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).hover()
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        // A board with a task in every column, an open epic, labels and long titles.
+        let longTitle = try seed("Migrate the settings storage to the new schema and keep every saved preference readable by older builds")
+        let shortcuts = try seed("Add keyboard shortcuts for column navigation")
+        let illustration = try seed("Polish the empty board illustration")
+        let profile = try seed("Profile the transcript renderer")
+        let cache = try seed("Cache repository suggestions per folder")
+        let wording = try seed("Confirm the release notes wording")
+        let resize = try seed("Fix the flaky sidebar resize")
+        let spacing = try seed("Tighten the composer's line height and spacing so long drafts scroll without jumping")
+        let colors = try seed("Ship the label colors")
+        try seedTaskStatus("In Progress", taskIDs: [profile, cache])
+        try seedTaskStatus("Waiting Response", taskIDs: [wording])
+        try seedTaskStatus("Review", taskIDs: [resize, spacing])
+        try seedTaskStatus("Done", taskIDs: [colors])
+        _ = try runCLI(["label", "create", "--name", "Storage", "--task", longTitle, "--task", profile])
+        _ = try runCLI(["label", "create", "--name", "Needs design", "--task", illustration, "--task", spacing])
+        let epic = try XCTUnwrap((try runCLI(["epic", "create", "--title", "Board polish", "--task", shortcuts, "--task", illustration])["result"] as? [String: Any])?["id"] as? String)
+        _ = try runCLI(["epic", "expand", epic])
+        let card = element("task-card-\(profile)")
+        XCTAssertTrue(card.waitToExist(timeout: 10))
+        // Back in dark appearance, as the board's canvas shows (see the theme loop for the accuracy).
+        assertPixel(element("board-columns-scroll-view").screenshot().image, normalizedX: 0.02, normalizedY: 0.5, rgb: (30, 30, 30), accuracy: 16)
+        XCTAssertTrue(element("epic-progress-\(epic)").waitToExist(timeout: 10), "The open epic heads its tasks with its progress.")
+        XCTAssertTrue(element("task-label-tag-\(spacing.uppercased())-0").waitToExist(timeout: 10), "The labels tag their cards.")
+        XCTAssertTrue(waitForStableFrame(card))
+        settle()
+        capture("board-busy")
+        captureElement("element-task-card", card.frame)
+        captureElement("element-new-task-button", element("new-task-button").frame)
+        captureElement("element-chat-row", element("chat-sidebar-button").frame)
+        captureElement("element-done-archive-icon", element("done-archive-button").frame)
+
+        // The task card's menu and the sheets it opens.
+        let rename = rightClickCard(profile, opening: "rename-task-menu-item")
+        let menu = app.menus.containing(.menuItem, identifier: "rename-task-menu-item").firstMatch
+        captureElement("task-context-menu", menu.frame)
+        captureElement("element-menu-row", rename.frame)
+        rename.click()
+        let renameField = element("rename-task-title-field")
+        XCTAssertTrue(renameField.waitToExist(timeout: 5))
+        settle()
+        capture("rename-sheet")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(renameField))
+        rightClickCard(profile, opening: "edit-task-labels-menu-item").click()
+        XCTAssertTrue(element("task-labels").waitToExist(timeout: 5))
+        XCTAssertTrue(waitForStableFrame(element("task-labels")))
+        settle()
+        capture("labels-sheet")
+        element("task-labels-close").click()
+        XCTAssertTrue(waitForDisappearance(element("task-labels")))
+        rightClickCard(profile, opening: "move-task-to-epic-menu-item").click()
+        XCTAssertTrue(element("epic-picker").waitToExist(timeout: 5))
+        XCTAssertTrue(waitForStableFrame(element("epic-picker")))
+        settle()
+        capture("add-to-epic")
+        element("epic-picker-close").click()
+        XCTAssertTrue(waitForDisappearance(element("epic-picker")))
+        rightClickCard(profile, opening: "token-stats-task-menu-item").click()
+        XCTAssertTrue(element("token-stats-empty").waitToExist(timeout: 10))
+        XCTAssertTrue(waitForStableFrame(element("token-stats-empty")))
+        settle()
+        capture("token-stats")
+        element("close-token-stats-button").click()
+        XCTAssertTrue(waitForDisappearance(element("token-stats-empty")))
+
+        // The board's panels and popovers.
+        element("done-archive-button").click()
+        XCTAssertTrue(element("done-archive-task-\(colors.uppercased())").waitToExist(timeout: 10), "The archive lists the done task.")
+        XCTAssertTrue(waitForStableFrame(element("done-archive-panel")))
+        settle()
+        capture("done-archive")
+        element("close-done-archive-button").click()
+        XCTAssertTrue(waitForDisappearance(element("done-archive-panel")))
+        openScheduledTasksPopover()
+        XCTAssertTrue(element("scheduled-tasks-empty").waitToExist(timeout: 10))
+        settle()
+        capture("scheduled-popover-empty")
+        closeScheduledTasksPopover()
+        _ = try runCLI(["schedule", "set", longTitle, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily summary"])
+        _ = try runCLI(["schedule", "set", shortcuts, "--prompt", "Write the weekly report.", "--repeat", "weekly", "--weekday", "fri", "--time", "17:15", "--title", "Weekly report"])
+        openScheduledTasksPopover()
+        XCTAssertTrue(element("scheduled-task-row-\(longTitle.uppercased())").waitToExist(timeout: 10), "The popover lists the daily schedule.")
+        XCTAssertTrue(element("scheduled-task-row-\(shortcuts.uppercased())").waitToExist(timeout: 10), "The popover lists the weekly schedule.")
+        XCTAssertTrue(waitForStableFrame(element("plugin-surface-scheduled-tasks")))
+        settle()
+        capture("scheduled-popover")
+        closeScheduledTasksPopover()
+        element("monitors-sidebar").click()
+        XCTAssertTrue(element("monitor-new").waitToExist(timeout: 10))
+        XCTAssertTrue(element("monitors-empty").waitToExist(timeout: 5))
+        settle()
+        capture("monitors-popover")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(element("monitor-new")))
+
+        // The menu bar's Plugins and Debug menus; GTK opens them from its app bar.
+        for (title, row) in [("Plugins", "Plugin Catalog"), ("Debug", "Highlight Native Atoms")] {
+            let item = app.menuBars.menuBarItems[title]
+            XCTAssertTrue(item.waitToExist(timeout: 10))
+            item.click()
+            XCTAssertTrue(item.menuItems[row].waitToExist(timeout: 5), "The \(title) menu offers \(row).")
+            captureElement("\(title.lowercased())-menu", item.menus.firstMatch.frame)
+            app.typeKey(.escape, modifierFlags: [])
+            // A menu bar menu's rows stay in the accessibility tree once it closes.
+            XCTAssertTrue(waitUntil({ !item.menuItems[row].isHittable }, timeout: 5), "Escape closes the \(title) menu.")
+        }
+
+        // The Chat row's tooltip.
+        let chatRow = element("chat-sidebar-button")
+        let tooltip = app.descendants(matching: .helpTag).firstMatch
+        // The VM's help tag carries no text, so the tooltip is read on screen (see `assertShortcutHelpText`).
+        assertNativeHelpText(for: chatRow, equals: "Open the standalone chat (⇧⌘C)", until: { self.helpTag(tooltip, shows: "Open the standalone chat") })
+        captureElement("chat-tooltip", tooltip.frame)
+        settle()
+
+        // A transcript: a user message, the agent's markdown and tool calls, then its question.
+        let transcript = try XCTUnwrap((try runCLI(["task", "create", "--title", "Summarize the release checklist", "--prompt", "Fixture task description.",
+                                                    "--root", fixture.primary.path, "--provider", "claude"])["result"] as? [String: Any])?["id"] as? String)
+        openTask(named: "Summarize the release checklist")
+        let composer = element("message-composer")
+        XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 10))
+        composer.click()
+        composer.typeText("Please show-tool-calls-inline.")
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({
+            let history = (try? self.runCLI(["conversation", "history", transcript]))?["result"] as? [String: Any]
+            let messages = history?["messages"] as? [[String: Any]] ?? []
+            return messages.contains { $0["role"] as? String == "assistant" && $0["phase"] as? String == "final_answer" }
+        }, timeout: 40), "The tool-call turn should finish with its answer.")
+        XCTAssertTrue(waitUntil({ self.element("send-message-button").exists && composer.isHittable }, timeout: 20))
+        composer.click()
+        composer.typeText("Ask a structured question.")
+        element("send-message-button").click()
+        XCTAssertTrue(element("conversation-user-input-request").waitToExist(timeout: 20))
+        XCTAssertTrue(waitForStableFrame(element("conversation-user-input-request")))
+        settle()
+        capture("transcript")
+        // Answering ends the turn; then the whole conversation reads from its first message.
+        selectQuestionOption(identifier: "ai-question-option-question-1-Blue")
+        element("submit-ai-answers-button").click()
+        XCTAssertTrue(waitForDisappearance(element("conversation-user-input-request"), timeout: 10), "Submitting answers the question.")
+        // Stop is hidden while a question waits, so the provider's runtime tells when the turn ends.
+        XCTAssertTrue(waitUntil({
+            guard let runtime = (try? self.runCLI(["conversation", "runtime"]))?["result"] as? [String: Any],
+                  let task = (try? self.runCLI(["task", "get", transcript]))?["result"] as? [String: Any],
+                  let session = task["claudeSessionID"] as? String else { return false }
+            return !(runtime["activeThreadIDs"] as? [String] ?? []).contains(session)
+        }, timeout: 30), "The answered question ends the turn.")
+        XCTAssertTrue(waitUntil({ self.element("send-message-button").exists && !self.element("pause-response-button").exists }, timeout: 10))
+        XCTAssertTrue(revealWholeTranscript(), "The whole transcript should load.")
+        let firstMessage = app.groups.matching(NSPredicate(format: "label CONTAINS %@", "Please show-tool-calls-inline.")).firstMatch
+        for _ in 0..<20 {
+            guard !(firstMessage.exists && firstMessage.isHittable) else { break }
+            element("conversation-scroll-view").scroll(byDeltaX: 0, deltaY: 600)
+        }
+        XCTAssertTrue(firstMessage.isHittable, "The first user message should scroll into view.")
+        for _ in 0..<5 { element("conversation-scroll-view").scroll(byDeltaX: 0, deltaY: 600) }
+        XCTAssertTrue(firstMessage.exists, "The transcript shows its first message at the top.")
+        settle()
+        capture("transcript-history")
+        returnToBoard()
+
+        // The composer while a turn runs, with its Stop button.
+        try Data("120".utf8).write(to: URL(fileURLWithPath: claude.path + ".interrupt-hold-seconds"))
+        _ = try runCLI(["task", "create", "--title", "Hold the screens turn", "--prompt", "Fixture task description.",
+                        "--root", fixture.primary.path, "--provider", "claude"])
+        openTask(named: "Hold the screens turn")
+        XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 10))
+        composer.click()
+        composer.typeText("Hold until stopped.")
+        element("send-message-button").click()
+        let stop = element("pause-response-button")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: claude.path + ".interrupt-ready") && stop.exists }, timeout: 20))
+        XCTAssertTrue(waitForStableFrame(stop))
+        settle()
+        capture("running-turn")
+        captureElement("element-stop-button", stop.frame)
+        stop.click()
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: claude.path + ".interrupt-received") }, timeout: 10))
+        try Data().write(to: URL(fileURLWithPath: claude.path + ".interrupt-release"))
+        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 15), "Stop ends the held turn.")
+        returnToBoard()
+
+        // New Task, with the composer's provider and model pickers.
+        openNewTaskConversation()
+        settle()
+        capture("new-task")
+        element("conversation-provider-menu").click()
+        XCTAssertTrue(app.menuItems["conversation-provider-claude"].waitToExist(timeout: 5))
+        captureElement("provider-picker", app.menus.containing(.menuItem, identifier: "conversation-provider-claude").firstMatch.frame)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(app.menuItems["conversation-provider-claude"]))
+        element("model-picker-menu").click()
+        let models = app.popovers.firstMatch
+        XCTAssertTrue(element("model-effort-slider").waitToExist(timeout: 5))
+        XCTAssertTrue(waitForStableFrame(models))
+        captureElement("model-picker", models.frame)
+        element("model-picker-menu").click()
+        XCTAssertTrue(waitForDisappearance(element("model-effort-slider")))
+        returnToBoard()
+
+        // The Plugin Catalog: its own window on macOS, a page of the main window on GTK.
+        clickPluginsMenuItem("Plugin Catalog")
+        XCTAssertTrue(element("plugin-catalog-atom-Stack").waitToExist(timeout: 10))
+        let catalog = app.windows.containing(.any, identifier: "plugin-catalog-atom-Stack").firstMatch
+        XCTAssertTrue(waitForStableFrame(catalog))
+        settle()
+        captureElement("plugin-catalog", catalog.frame)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(waitForDisappearance(element("plugin-catalog-atom-Stack"), timeout: 10))
+
+        // The Skills page's Rules and MCP tabs, opened from a task as a person does.
+        openTask(named: "Review import performance")
+        openRulesPage()
+        settle()
+        capture("skills-rules")
+        selectSkillsTab("MCP", picker: "skills-kind-picker")
+        XCTAssertTrue(element("mcp-page").waitToExist(timeout: 10))
+        XCTAssertTrue(waitUntil({ !self.element("mcp-loading").exists }, timeout: 10))
+        settle()
+        capture("skills-mcp")
+        element("skills-back-button").click()
+        XCTAssertTrue(waitForDisappearance(element("skills-page")))
+        returnToBoard()
     }
 
     // case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.

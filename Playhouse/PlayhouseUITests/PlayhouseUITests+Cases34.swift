@@ -1152,7 +1152,7 @@ extension PlayhouseUITests {
     }
 
     /// Whether the help tag is on screen and its own frame reads `label`.
-    private func helpTag(_ tooltip: XCUIElement, shows label: String) -> Bool {
+    func helpTag(_ tooltip: XCUIElement, shows label: String) -> Bool {
         guard let image = tooltipImage(tooltip, inset: -4)?.0 else { return false }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate

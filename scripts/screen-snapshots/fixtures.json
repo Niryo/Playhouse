@@ -13,7 +13,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine column and card alignment in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Board"
     },
     {
       "id": "screen-board-light",
@@ -23,7 +24,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine column and card alignment in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Board"
     },
     {
       "id": "screen-task-conversation-dark",
@@ -33,7 +35,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine the composer, header and sidebar in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Conversation"
     },
     {
       "id": "screen-task-conversation-light",
@@ -43,7 +46,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine the composer, header and sidebar in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Conversation"
     },
     {
       "id": "screen-standalone-chat-dark",
@@ -53,7 +57,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine the chat sidebar, composer and board alignment in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Chat"
     },
     {
       "id": "screen-standalone-chat-light",
@@ -63,7 +68,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine the chat sidebar, composer and board alignment in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Chat"
     },
     {
       "id": "screen-settings-dark",
@@ -73,7 +79,8 @@
         "linux"
       ],
       "reason": "macOS opens Settings in a secondary window; GTK shows Settings as a page. Compare the General controls, spacing and theme.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Settings"
     },
     {
       "id": "screen-settings-light",
@@ -83,7 +90,8 @@
         "linux"
       ],
       "reason": "macOS opens Settings in a secondary window; GTK shows Settings as a page. Compare the General controls, spacing and theme.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Settings"
     },
     {
       "id": "screen-settings-folder-sheet-dark",
@@ -93,7 +101,8 @@
         "linux"
       ],
       "reason": "The app presents the platform's native folder chooser. Its shell and file list vary by desktop and test home.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Settings"
     },
     {
       "id": "screen-settings-folder-sheet-light",
@@ -103,7 +112,8 @@
         "linux"
       ],
       "reason": "The app presents the platform's native folder chooser. Its shell and file list vary by desktop and test home.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Settings"
     },
     {
       "id": "screen-theme-menu-dark",
@@ -113,7 +123,8 @@
         "linux"
       ],
       "reason": "Native theme menu presentation and typography vary between AppKit and GTK. Both captures show the same appearance choices.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Settings"
     },
     {
       "id": "screen-theme-menu-light",
@@ -123,7 +134,8 @@
         "linux"
       ],
       "reason": "Native theme menu presentation and typography vary between AppKit and GTK. Both captures show the same appearance choices.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Settings"
     },
     {
       "id": "screen-repository-popover-dark",
@@ -133,7 +145,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit provide different native popover chrome and font rasterization. Examine the contents and anchor in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Conversation"
     },
     {
       "id": "screen-repository-popover-light",
@@ -143,7 +156,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit provide different native popover chrome and font rasterization. Examine the contents and anchor in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Conversation"
     },
     {
       "id": "screen-skills-dark",
@@ -153,7 +167,8 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine the gallery header, tabs and rows in the paired capture.",
-      "requiresForeground": true
+      "requiresForeground": true,
+      "screen": "Pages"
     },
     {
       "id": "screen-skills-light",
@@ -163,6 +178,341 @@
         "linux"
       ],
       "reason": "GTK and AppKit use different font metrics and window chrome. Examine the gallery header, tabs and rows in the paired capture.",
+      "requiresForeground": true,
+      "screen": "Pages"
+    },
+    {
+      "id": "screen-board-busy-dark",
+      "screen": "Board",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the columns, the open epic, the label tags and how long titles wrap.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-done-archive-dark",
+      "screen": "Board",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the side panel's header, rows and width.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-scheduled-popover-empty-dark",
+      "screen": "Board",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the empty state's text and button.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-scheduled-popover-dark",
+      "screen": "Board",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the schedule rows and their next-run text, which follows the capture date.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-monitors-popover-dark",
+      "screen": "Board",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the empty state and the New Monitor button.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-rename-sheet-dark",
+      "screen": "Task dialogs",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "macOS shows a sheet attached to the window; GTK shows the same modal in the window. Examine the field and buttons.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-labels-sheet-dark",
+      "screen": "Task dialogs",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Modal chrome comes from each platform. Examine the label choices, their colors and the new label field.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-add-to-epic-dark",
+      "screen": "Task dialogs",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Modal chrome comes from each platform. Examine the epic choices and the new epic field.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-token-stats-dark",
+      "screen": "Task dialogs",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Modal chrome comes from each platform. Examine the empty token statistics.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-new-task-dark",
+      "screen": "Task dialogs",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the empty conversation, the composer and its controls.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-transcript-dark",
+      "screen": "Conversation",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the pending question card, its markdown and options.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-transcript-history-dark",
+      "screen": "Conversation",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the first user message, the markdown answer and the inline tool calls, scrolled to the top.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-running-turn-dark",
+      "screen": "Conversation",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the in-progress activity and the composer's Stop button.",
+      "requiresForeground": true
+    },
+    {
+      "id": "task-context-menu-dark",
+      "screen": "Menus and pickers",
+      "crop": "element",
+      "element": "rename-task-menu-item",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Each platform draws its native context menu, with its own rows, separators and shadow.",
+      "requiresForeground": true
+    },
+    {
+      "id": "plugins-menu-dark",
+      "screen": "Menus and pickers",
+      "crop": "element",
+      "element": "open-plugin-catalog",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "macOS shows Plugins in the menu bar; GTK opens the same rows from its app bar's menu button.",
+      "requiresForeground": true
+    },
+    {
+      "id": "debug-menu-dark",
+      "screen": "Menus and pickers",
+      "crop": "element",
+      "element": "debug-highlight-native-atoms",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "macOS shows Debug in the menu bar; GTK opens the same rows from its app bar's menu button.",
+      "requiresForeground": true
+    },
+    {
+      "id": "provider-picker-dark",
+      "screen": "Menus and pickers",
+      "crop": "element",
+      "element": "conversation-provider-claude",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Each platform draws its native menu for the provider choices.",
+      "requiresForeground": true
+    },
+    {
+      "id": "model-picker-dark",
+      "screen": "Menus and pickers",
+      "crop": "element",
+      "element": "model-effort-slider",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the model rows and the effort slider.",
+      "requiresForeground": true
+    },
+    {
+      "id": "chat-tooltip-dark",
+      "screen": "Menus and pickers",
+      "crop": "element",
+      "element": "chat-sidebar-button",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Each platform draws its native tooltip. Both read Open the standalone chat (⇧⌘C).",
+      "requiresForeground": true
+    },
+    {
+      "id": "plugin-catalog-dark",
+      "screen": "Pages",
+      "crop": "element",
+      "element": "plugin-catalog-atom-Stack",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "macOS opens the Plugin Catalog in a window of its own; GTK shows it as a page of the main window, so the crops differ in size.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-skills-rules-dark",
+      "screen": "Pages",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the Rules tab's header, tabs and rows.",
+      "requiresForeground": true
+    },
+    {
+      "id": "screen-skills-mcp-dark",
+      "screen": "Pages",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the MCP tab's header, tabs and rows.",
+      "requiresForeground": true
+    },
+    {
+      "id": "element-task-card-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "task-card-<id>",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Font rasterization differs. Examine the card's inset, title wrapping and label tags.",
+      "requiresForeground": true
+    },
+    {
+      "id": "element-new-task-button-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "new-task-button",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Font rasterization differs. Examine the button's size, icon and label.",
+      "requiresForeground": true
+    },
+    {
+      "id": "element-chat-row-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "chat-sidebar-button",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Font rasterization differs. Examine the row's icon, label and height.",
+      "requiresForeground": true
+    },
+    {
+      "id": "element-done-archive-icon-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "done-archive-button",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Symbol rendering differs between SF Symbols and the GTK icon theme. Examine the icon's size and weight.",
+      "requiresForeground": true
+    },
+    {
+      "id": "element-menu-row-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "rename-task-menu-item",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Each platform draws its native menu row. Examine its height, insets and label.",
+      "requiresForeground": true
+    },
+    {
+      "id": "element-stop-button-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "pause-response-button",
+      "comparison": "advisory",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "Symbol rendering differs. Examine the Stop button's size, fill and icon.",
       "requiresForeground": true
     }
   ]

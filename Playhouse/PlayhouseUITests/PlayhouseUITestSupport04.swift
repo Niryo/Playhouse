@@ -258,8 +258,13 @@ extension PlayhouseUITests {
     }
     /// Captures a window and the presentations visibly over it on one fixed canvas.
     func attachScreenshot(named name: String, within window: XCUIElement) {
-        guard let image = regionImage(of: XCUIScreen.main.screenshot(), frames: [window.frame], padding: 0) else {
-            XCTFail("Could not capture \(name) in the app window.")
+        attachScreenshot(named: name, frame: window.frame)
+    }
+    /// Captures exactly the screen rectangle `frame`, in points, at native pixel density: a window,
+    /// or one element, menu or tooltip without the window around it.
+    func attachScreenshot(named name: String, frame: CGRect) {
+        guard let image = regionImage(of: XCUIScreen.main.screenshot(), frames: [frame], padding: 0) else {
+            XCTFail("Could not capture \(name) at \(frame).")
             return
         }
         let attachment = XCTAttachment(image: image)
