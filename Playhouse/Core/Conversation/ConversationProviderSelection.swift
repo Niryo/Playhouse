@@ -236,41 +236,27 @@ extension ConversationManager {
     }
 
     /// With `provider`, only that provider is asked, so a sign-in that is being
-    /// waited on doesn't start the other one.
-    package func mcpStatus(taskID: UUID?, provider: ConversationProvider? = nil) async -> McpStatusReport {
+    /// waited on doesn't start the other one. The providers are asked at the same
+    /// time, since Codex waits for every server to start before it answers, and
+    /// `onUpdate` gets each provider's answer as it arrives.
+    package func mcpStatus(
+        taskID: UUID?, provider: ConversationProvider? = nil,
+        onUpdate: @escaping @MainActor (McpProviderStatusUpdate) -> Void = { _ in }
+    ) async -> McpStatusReport {
         var report = McpStatusReport()
         guard let workspace = mcpWorkspace(taskID: taskID) else {
             report.errors = Dictionary(uniqueKeysWithValues: ConversationProvider.allCases.map { ($0.rawValue, "The task's folders are missing.") })
             return report
         }
-        if provider == nil || provider == .claude {
-            let claude = await clients.claude.capabilities(workspace: workspace)
-            if claude.isAvailable {
-                report.claude = claude.mcpServers.map { McpProviderStatus(name: $0.name, status: $0.status, needsSignIn: $0.status == "needs-auth") }
-            } else {
-                report.errors["claude"] = claude.error ?? "Claude Code is not installed."
+        let asked = ConversationProvider.allCases.filter { provider == nil || $0 == provider }
+        await withTaskGroup(of: McpProviderStatusUpdate?.self) { group in
+            for candidate in asked {
+                group.addTask { @MainActor in await self.mcpStatus(of: candidate, workspace: workspace, named: provider == candidate) }
             }
-        }
-        if provider == nil || provider == .opencode {
-            if clients.opencode.isInstalled {
-                do {
-                    report.opencode = try await clients.opencode.mcpServerStatuses(workspace: workspace)
-                } catch {
-                    report.errors["opencode"] = error.localizedDescription
-                }
-            } else if provider == .opencode {
-                report.errors["opencode"] = "OpenCode is not installed."
-            }
-        }
-        if provider == nil || provider == .codex {
-            if clients.codex.isInstalled {
-                do {
-                    report.codex = try await clients.codex.mcpServerStatuses(workspace: workspace)
-                } catch {
-                    report.errors["codex"] = error.localizedDescription
-                }
-            } else {
-                report.errors["codex"] = "Codex is not installed."
+            for await update in group {
+                guard let update else { continue }
+                report.apply(update)
+                onUpdate(update)
             }
         }
         PlayhouseDiagnostics.record("mcp.status.read", fields: [
@@ -278,6 +264,43 @@ extension ConversationManager {
             "opencodeCount": String(report.opencode.count),
         ])
         return report
+    }
+
+    /// One provider's answer, or nil for OpenCode when it isn't installed and wasn't
+    /// asked for by name. A check asked for while the same one is running joins it.
+    private func mcpStatus(of provider: ConversationProvider, workspace: ConversationWorkspaceContext, named: Bool) async -> McpProviderStatusUpdate? {
+        let client: AnyObject = switch provider {
+        case .claude: clients.claude
+        case .codex: clients.codex
+        case .opencode: clients.opencode
+        }
+        if provider == .opencode && !clients.opencode.isInstalled && !named { return nil }
+        let key = McpStatusChecks.key(provider: provider, client: client, workspace: workspace)
+        return await McpStatusChecks.join(key) { [clients] in
+            var update = McpProviderStatusUpdate(provider: provider)
+            switch provider {
+            case .claude:
+                let claude = await clients.claude.capabilities(workspace: workspace)
+                if claude.isAvailable {
+                    update.statuses = claude.mcpServers.map { McpProviderStatus(name: $0.name, status: $0.status, needsSignIn: $0.status == "needs-auth") }
+                } else {
+                    update.error = claude.error ?? "Claude Code is not installed."
+                }
+            case .opencode:
+                guard clients.opencode.isInstalled else {
+                    update.error = "OpenCode is not installed."
+                    break
+                }
+                do { update.statuses = try await clients.opencode.mcpServerStatuses(workspace: workspace) } catch { update.error = error.localizedDescription }
+            case .codex:
+                guard clients.codex.isInstalled else {
+                    update.error = "Codex is not installed."
+                    break
+                }
+                do { update.statuses = try await clients.codex.mcpServerStatuses(workspace: workspace) } catch { update.error = error.localizedDescription }
+            }
+            return update
+        }
     }
 
     /// Starts the sign-in of an MCP server in one provider and returns the link
@@ -305,6 +328,9 @@ extension ConversationManager {
 
     /// Waits for a started sign-in to finish: signed in, failed, or timed out.
     package func mcpLoginResult(taskID: UUID?, provider: ConversationProvider, name: String) async -> McpLoginResult {
+        // A check that began before the sign-in finished reports the server as signed out,
+        // so the page's next check starts afresh instead of joining it.
+        defer { McpStatusChecks.forget(provider: provider) }
         switch provider {
         case .claude: return await clients.claude.waitForMcpLogin(name: name)
         case .codex:

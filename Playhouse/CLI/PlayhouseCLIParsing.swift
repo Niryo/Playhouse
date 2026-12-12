@@ -979,7 +979,7 @@ extension PlayhouseCLI {
             guard let operation = rest.first else { throw CLIError.usage("Missing mcp operation.") }
             let flags = try parseFlags(Array(rest.dropFirst()), valueFlags: [
                 "--task", "--server", "--scope", "--name", "--root", "--command", "--arg", "--env", "--url", "--header", "--config-json", "--provider",
-                "--tool", "--arguments", "--plugin", "--timeout",
+                "--tool", "--arguments", "--plugin", "--timeout", "--progress",
             ])
             var arguments: [String: BridgeValue] = [:]
             if let task = flags["--task"]?.first { arguments["taskID"] = .string(task) }
@@ -1063,6 +1063,10 @@ extension PlayhouseCLI {
                 return BridgeRequest(command: "mcp.bridge", arguments: arguments)
             case "status":
                 if let provider = flags["--provider"]?.first { arguments["provider"] = .string(provider) }
+                if let progress = flags["--progress"]?.first {
+                    guard let streams = Bool(progress) else { throw CLIError.usage("Use --progress true or --progress false.") }
+                    arguments["progress"] = .boolean(streams)
+                }
                 return BridgeRequest(command: "mcp.status", arguments: arguments)
             case "authenticate", "authenticate-wait":
                 arguments["provider"] = .string(try requiredFlag("--provider", flags: flags).first!)

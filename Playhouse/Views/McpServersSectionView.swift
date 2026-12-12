@@ -40,6 +40,10 @@ package struct McpServersSectionView: PHView {
     @PHState private var didOpenFocus = false
 
     private static let panelAnimation = PHAnimation.spring(response: 0.34, dampingFraction: 0.9)
+    /// Each task's last sign-in answer. Leaving the page drops its state, and a check can
+    /// take a minute (Codex waits for every server to start), so reopening the page shows
+    /// this at once while it checks again.
+    @MainActor private static var lastStatus: [UUID: McpStatusReport] = [:]
 
     /// A server's name is unique in its scope, so a repository server is told
     /// apart by its repository.
@@ -92,7 +96,9 @@ package struct McpServersSectionView: PHView {
             panels.allowsHitTesting(panel != nil)
         }
         .task {
-            // Opening the page asks both agents which servers need a sign-in, while the list loads.
+            // Opening the page asks both agents which servers need a sign-in, while the list loads,
+            // showing their last answer until the new one arrives.
+            if status == nil { status = Self.lastStatus[task.id] }
             async let statuses: Void = checkStatus()
             await reload()
             openFocus()
@@ -538,7 +544,7 @@ package struct McpServersSectionView: PHView {
     }
 
     /// Asks both agents which servers need a sign-in. It runs whenever the page
-    /// opens and after a sign-in finishes.
+    /// opens and after a sign-in finishes, and shows each agent's answer as it arrives.
     private func checkStatus() async {
         // A check asked for while one is running (a sign-in that just finished) runs right after it.
         guard !isCheckingStatus else {
@@ -549,14 +555,24 @@ package struct McpServersSectionView: PHView {
         repeat {
             recheckRequested = false
             do {
-                status = try await manager.mcpStatus(taskID: task.id)
-                let failures = (status?.errors ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key.capitalized): \($0.value)" }
-                errorMessage = failures.isEmpty ? nil : failures.joined(separator: " ")
+                let report = try await manager.mcpStatus(taskID: task.id) { update in
+                    var next = status ?? McpStatusReport()
+                    next.apply(update)
+                    showStatus(next)
+                }
+                showStatus(report)
             } catch {
                 errorMessage = error.localizedDescription
             }
         } while recheckRequested
         isCheckingStatus = false
+    }
+
+    private func showStatus(_ report: McpStatusReport) {
+        status = report
+        Self.lastStatus[task.id] = report
+        let failures = report.errors.sorted { $0.key < $1.key }.map { "\($0.key.capitalized): \($0.value)" }
+        errorMessage = failures.isEmpty ? nil : failures.joined(separator: " ")
     }
 
     private func openInBrowser(_ link: String) {

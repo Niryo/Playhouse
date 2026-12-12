@@ -622,15 +622,17 @@ extension PlayhouseUITests {
         XCTAssertEqual(Set(resumed.keys), ["claude-remote", "repo-codex-off"], "The resumed thread gets the new servers.")
         answerQuestionIfAsked()
     }
-    // case-contract: test_mcp_status_reports_sign_in_per_provider | Opening the MCP page asks both agents on its own, with no button to press, which servers they start and which need a sign-in, showing Checking sign-in… while they answer and asking again whenever the page is opened: Claude Code, asked with the task's own MCP bridge, reports each server including the ones Playhouse passes it, and Codex reports its own; a server that needs a sign-in shows a Sign in badge with the Claude or Codex logo on its row (labelled Sign in for Claude or Sign in for Codex), and the claude.ai connectors and plugin servers Claude Code starts that no file defines are listed under Also started by Claude Code in the Managed section, a connector that needs a sign-in with the same badge. Asking for one provider only asks that provider. An agent that can't be asked is reported by name on the page while the other agent's answer is still shown.
+    // case-contract: test_mcp_status_reports_sign_in_per_provider | Opening the MCP page asks both agents on its own, with no button to press, which servers they start and which need a sign-in, showing Checking sign-in… while they answer and asking again whenever the page is opened, with their last answer shown at once until the new one arrives: Claude Code, asked with the task's own MCP bridge, reports each server including the ones Playhouse passes it, and Codex reports its own; a server that needs a sign-in shows a Sign in badge with the Claude or Codex logo on its row (labelled Sign in for Claude or Sign in for Codex), and the claude.ai connectors and plugin servers Claude Code starts that no file defines are listed under Also started by Claude Code in the Managed section, a connector that needs a sign-in with the same badge. Asking for one provider only asks that provider. An agent that can't be asked is reported by name on the page while the other agent's answer is still shown. The agents are asked at the same time and each one's answer shows as soon as it arrives (mcp status --progress true streams it as an mcp_status_provider event), so Claude Code's badges appear while Codex is still checking and the check takes as long as the slower agent rather than both in turn; a check asked for while the same one is running, such as the page reopened before Codex answered, joins it so each agent is asked once, and a check after it finished asks again.
     func test_mcp_status_reports_sign_in_per_provider() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let codexStatus = URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".mcp-status")
         let codexStatusFail = URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".mcp-status-fail")
-        try? FileManager.default.removeItem(at: codexStatusFail)
+        let codexDelay = URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".mcp-status-delay")
+        let codexHold = URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".mcp-status-hold")
+        let codexLog = URL(fileURLWithPath: try XCTUnwrap(codexFixtureExecutable) + ".mcp-status-log")
+        [codexStatusFail, codexDelay, codexHold, codexLog].forEach { try? FileManager.default.removeItem(at: $0) }
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: codexStatus)
-            try? FileManager.default.removeItem(at: codexStatusFail)
+            [codexStatus, codexStatusFail, codexDelay, codexHold, codexLog].forEach { try? FileManager.default.removeItem(at: $0) }
         }
         let repository = try makeSkillRepository("mcp-status-repo", skills: [:])
         try writeMcpJSON(mcpClaudeState, ["mcpServers": ["claude-remote": ["type": "http", "url": "https://remote.example.com/mcp"]]])
@@ -645,9 +647,13 @@ extension PlayhouseUITests {
             ["name": "codex-remote", "authStatus": "notLoggedIn", "tools": [:]],
             ["name": "codex-tool", "authStatus": "unsupported", "tools": [:]],
         ])
-        // Claude Code answers slowly, so the page can be seen while it is still checking.
+        // Claude Code answers slowly, so the page can be seen while it is still checking,
+        // and Codex, waiting for its slow servers, holds its answer until the page was reopened.
         let claudeDelay = URL(fileURLWithPath: claude.path + ".mcp-status-delay")
         try "4\n".write(to: claudeDelay, atomically: true, encoding: .utf8)
+        try "Hold the sign-in status.\n".write(to: codexHold, atomically: true, encoding: .utf8)
+        func asked(_ log: URL) -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        let claudeLog = URL(fileURLWithPath: claude.path + ".mcp-status-log")
         launchApp(defaultParent: fixture.parent.path)
         let task = try createSkillsTask("MCP status", repositories: [repository], provider: "claude")
         let taskID = try XCTUnwrap(task["id"] as? String)
@@ -662,7 +668,21 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("mcp-row-claude-remote").waitToExist(timeout: 10))
         XCTAssertTrue(element("mcp-signin-claude-remote-claude").waitToExist(timeout: 30),
                       "A server Claude can't start without a sign-in is marked as soon as the page has asked.")
-        XCTAssertTrue(element("mcp-signin-codex-remote-codex").exists, "A server Codex can't start without a sign-in is marked.")
+        XCTAssertTrue(element("mcp-checking-status").exists, "Claude Code's answer shows while Codex is still checking.")
+        XCTAssertFalse(element("mcp-signin-codex-remote-codex").exists, "Codex hasn't answered yet.")
+        attachScreenshot(named: "Claude's answer shows while Codex is still checking")
+        // Leaving the page and coming back while Codex is still answering shows what has
+        // arrived at once and joins the check that is running instead of asking Codex again.
+        selectSkillsTab("Skills", picker: "skills-kind-picker")
+        selectSkillsTab("MCP", picker: "skills-kind-picker")
+        XCTAssertTrue(element("mcp-page").waitToExist(timeout: 10))
+        selectSkillsTab("Global", picker: "mcp-tab-picker")
+        XCTAssertTrue(element("mcp-signin-claude-remote-claude").waitToExist(timeout: 3), "Coming back shows Claude Code's answer at once.")
+        XCTAssertTrue(element("mcp-checking-status").exists, "The page is still checking.")
+        try FileManager.default.removeItem(at: codexHold)
+        XCTAssertTrue(element("mcp-signin-codex-remote-codex").waitToExist(timeout: 30), "A server Codex can't start without a sign-in is marked.")
+        XCTAssertEqual(asked(codexLog), 1, "Coming back while Codex is answering doesn't ask Codex a second time.")
+        XCTAssertEqual(asked(claudeLog), 2, "Claude Code, which had answered, is asked again.")
         XCTAssertFalse(element("mcp-signin-codex-tool-codex").exists, "A server that needs no sign-in is not marked.")
         // The narrow card keeps a row's sign-in badge, a provider logo and "Sign in", inside it beside the name.
         for (server, provider) in [("claude-remote", "Claude"), ("codex-remote", "Codex")] {
@@ -697,13 +717,19 @@ extension PlayhouseUITests {
         search.typeKey(.delete, modifierFlags: [])
         XCTAssertTrue(element("mcp-connector-plugin:kit:helper").waitToExist(timeout: 5), "Clearing the search shows every connector again.")
 
-        // Opening the page again asks again, now with Codex unable to answer.
+        // Opening the page again asks again, now with Codex unable to answer (slowly, so the
+        // page can be seen showing the last answer while it checks).
         try "Fail the status request.\n".write(to: codexStatusFail, atomically: true, encoding: .utf8)
+        try "6\n".write(to: codexDelay, atomically: true, encoding: .utf8)
         selectSkillsTab("Skills", picker: "skills-kind-picker")
         selectSkillsTab("MCP", picker: "skills-kind-picker")
         XCTAssertTrue(element("mcp-page").waitToExist(timeout: 10))
         XCTAssertTrue(element("mcp-checking-status").waitToExist(timeout: 10), "Opening the page checks again.")
         selectSkillsTab("Global", picker: "mcp-tab-picker")
+        XCTAssertTrue(element("mcp-signin-codex-remote-codex").exists && element("mcp-signin-claude-remote-claude").exists,
+                      "The last answer shows at once while the page checks again.")
+        XCTAssertTrue(element("mcp-checking-status").exists, "The page is still checking.")
+        attachScreenshot(named: "Opening the page again shows the last answer while it checks")
         XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("mcp-error")).contains("Codex") }, timeout: 30),
                       "An agent that can't be asked is reported by name.")
         XCTAssertTrue(element("mcp-signin-claude-remote-claude").exists, "The other agent's answer is still shown.")
@@ -711,6 +737,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Opening the page when Codex can't be asked")
         try FileManager.default.removeItem(at: codexStatusFail)
         try FileManager.default.removeItem(at: claudeDelay)
+        try FileManager.default.removeItem(at: codexDelay)
 
         let report = try XCTUnwrap(try runCLI(["mcp", "status", "--task", taskID])["result"] as? [String: Any])
         XCTAssertEqual((report["errors"] as? [String: Any])?.count, 0)
@@ -721,6 +748,7 @@ extension PlayhouseUITests {
         XCTAssertEqual((claudeOnly["codex"] as? [Any])?.count, 0, "Asking for Claude alone doesn't ask Codex.")
         XCTAssertTrue(((claudeOnly["claude"] as? [[String: Any]]) ?? []).contains { $0["name"] as? String == "claude-remote" && $0["needsSignIn"] as? Bool == true })
         assertCLIError(try runCLI(["mcp", "status", "--provider", "gemini"], expectedStatus: 2), code: "invalid_argument")
+        assertCLIError(try runCLI(["mcp", "status", "--task", taskID, "--progress", "maybe"], expectedStatus: 2), code: "invalid_argument")
         XCTAssertTrue(((report["claude"] as? [[String: Any]]) ?? []).contains { $0["name"] as? String == "codex-tool" && $0["status"] as? String == "connected" },
                       "Claude is asked with the servers Playhouse passes it.")
         try FileManager.default.removeItem(at: codexStatus)

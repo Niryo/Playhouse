@@ -515,10 +515,16 @@ package struct RemoteConversationManager {
         return (try task.decoded(BoardTaskRecord.self), prompt)
     }
 
-    package func mcpStatus(taskID: UUID, provider: ConversationProvider? = nil) async throws -> McpStatusReport {
-        var arguments: [String: BridgeValue] = ["taskID": id(taskID)]
+    /// `onUpdate` gets each provider's answer as it arrives, before the full report.
+    package func mcpStatus(
+        taskID: UUID, provider: ConversationProvider? = nil, onUpdate: @escaping @MainActor (McpProviderStatusUpdate) -> Void = { _ in }
+    ) async throws -> McpStatusReport {
+        var arguments: [String: BridgeValue] = ["taskID": id(taskID), "progress": .boolean(true)]
         if let provider { arguments["provider"] = .string(provider.rawValue) }
-        return try await daemon.call("mcp.status", arguments).decoded(McpStatusReport.self)
+        return try await daemon.call("mcp.status", arguments) { event in
+            guard event.type == "mcp_status_provider", let update = try? event.payload.decoded(McpProviderStatusUpdate.self) else { return }
+            onUpdate(update)
+        }.decoded(McpStatusReport.self)
     }
 
     /// Starts the provider's sign-in to an MCP server and returns the link to open in the browser.

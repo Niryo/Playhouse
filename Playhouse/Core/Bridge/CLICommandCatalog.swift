@@ -305,7 +305,7 @@ package enum CLICommandCatalog {
         command("rules bridge", "--task <task-id>", "Bridge a task's rules between providers.", internalUse),
         command("mcp list", "[--task <task-id>]", "List MCP servers: a task's repository servers and global servers.", board),
         command("mcp get", "--server <server-id> [--task <task-id>]", "Read one MCP server's definition.", board),
-        command("mcp status", "[--task <task-id>] [--provider <claude|codex|opencode>]", "Show whether each MCP server connects and is signed in.", board),
+        command("mcp status", "[--task <task-id>] [--provider <claude|codex|opencode>] [--progress true]", "Show whether each MCP server connects and is signed in; --progress prints each agent's answer as it arrives.", board),
         command("mcp create", "--scope <repo|global> --name <name> (--command <command> [--arg <arg>...] [--env NAME=value...] | --url <url> [--header \"Name: value\"...] | --config-json <json>) [--task <task-id>] [--root <repo-path>]",
                 "Add an MCP server.", chat),
         command("mcp update", "--server <server-id> (--command ... | --url ... | --config-json <json>) [--task <task-id>]", "Change an MCP server.", chat),
