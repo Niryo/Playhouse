@@ -39,6 +39,20 @@ def models(runtime, _session_state, message):
 def mcp_status(runtime, _session_state, message):
     # The servers a test seeds in `<executable>.mcp-status`, as Codex lists
     # the ones its own configuration defines.
+    # Each request is logged to `<executable>.mcp-status-log` as it arrives, and
+    # `<executable>.mcp-status-delay` holds the seconds the answer takes, as Codex
+    # waits for slow servers to start before it answers.
+    with open(str(runtime.sys.argv[0]) + ".mcp-status-log", "a", encoding="utf-8") as log:
+        log.write(runtime.json.dumps({"method": "mcpServerStatus/list"}) + "\n")
+    delay = runtime.Path(str(runtime.sys.argv[0]) + ".mcp-status-delay")
+    if delay.exists():
+        runtime.time.sleep(float(delay.read_text(encoding="utf-8").strip() or "0"))
+    # While `<executable>.mcp-status-hold` exists the answer waits (up to five minutes,
+    # since a GTK test takes many slow accessibility reads before it releases it).
+    hold = runtime.Path(str(runtime.sys.argv[0]) + ".mcp-status-hold")
+    held_until = runtime.time.monotonic() + 300
+    while hold.exists() and runtime.time.monotonic() < held_until:
+        runtime.time.sleep(0.1)
     # `<executable>.mcp-status-fail` makes the request fail, as when Codex can't be asked.
     if runtime.Path(str(runtime.sys.argv[0]) + ".mcp-status-fail").exists():
         runtime.write({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": "Fixture MCP status is unavailable."}})

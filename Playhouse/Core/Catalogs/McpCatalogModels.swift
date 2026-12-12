@@ -418,6 +418,31 @@ package struct McpStatusReport: Codable, Equatable, Sendable {
         self.opencode = opencode
         self.errors = errors
     }
+
+    /// Replaces one provider's part with its newer answer, keeping the others.
+    package mutating func apply(_ update: McpProviderStatusUpdate) {
+        switch update.provider {
+        case .claude: claude = update.statuses
+        case .codex: codex = update.statuses
+        case .opencode: opencode = update.statuses
+        }
+        errors[update.provider.rawValue] = update.error
+    }
+}
+
+/// One provider's answer to an MCP status check, streamed as soon as it arrives
+/// so a slow provider doesn't hold back the others.
+package struct McpProviderStatusUpdate: Codable, Equatable, Sendable {
+    package let provider: ConversationProvider
+    package var statuses: [McpProviderStatus] = []
+    /// Why the provider could not be asked.
+    package var error: String?
+
+    package init(provider: ConversationProvider, statuses: [McpProviderStatus] = [], error: String? = nil) {
+        self.provider = provider
+        self.statuses = statuses
+        self.error = error
+    }
 }
 
 /// A sign-in one provider started for an MCP server: the page opens the link

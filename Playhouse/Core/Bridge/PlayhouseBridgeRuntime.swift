@@ -1256,10 +1256,14 @@ package final class PlayhouseBridgeRuntime {
                     root: scope == .repo ? try skillRoot(in: roots) : nil,
                     roots: roots
                 ))
+                // The providers' configuration changed, so a status check that began before it is stale.
+                McpStatusChecks.forgetAll()
             case "mcp.update":
                 result = try Self.value(mcp.update(id: request.requiredString("serverID"), config: mcpConfig(), roots: skillRoots()))
+                McpStatusChecks.forgetAll()
             case "mcp.delete":
                 try mcp.delete(ids: mcpServerIDs(), roots: skillRoots())
+                McpStatusChecks.forgetAll()
                 result = .object(["deleted": .boolean(true)])
             case "mcp.enable":
                 let value = request.arguments["enabled"]
@@ -1269,6 +1273,7 @@ package final class PlayhouseBridgeRuntime {
                 result = try Self.value(mcp.setEnabled(id: request.requiredString("serverID"), enabled: enabled, roots: skillRoots()))
             case "mcp.link":
                 result = try Self.value(mcp.link(id: request.requiredString("serverID"), roots: skillRoots()))
+                McpStatusChecks.forgetAll()
             case "mcp.fix":
                 let taskID = try request.requiredUUID("taskID")
                 let plan = try mcp.fixPlan(ids: mcpServerIDs(), roots: skillRoots())
@@ -1294,7 +1299,12 @@ package final class PlayhouseBridgeRuntime {
                 }
                 switch request.command {
                 case "mcp.status":
-                    result = try Self.value(await conversations.mcpStatus(taskID: taskID, provider: provider))
+                    // With `progress`, each provider's answer streams as it arrives.
+                    let streams = request.arguments["progress"]?.bool == true
+                    result = try Self.value(await conversations.mcpStatus(taskID: taskID, provider: provider) { update in
+                        guard streams, let payload = try? Self.value(update) else { return }
+                        eventHandler(BridgeEvent(requestID: request.id, type: "mcp_status_provider", payload: payload))
+                    })
                 case "mcp.authenticate":
                     guard let provider else { throw BridgeCommandError(code: "invalid_argument", message: ConversationProvider.validValuesMessage) }
                     result = try Self.value(await conversations.startMcpLogin(taskID: taskID, provider: provider, name: request.requiredString("name")))

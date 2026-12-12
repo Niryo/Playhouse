@@ -1118,6 +1118,10 @@ def main():
                 # --mcp-config, as Claude Code reports the servers it starts.
                 # `<executable>.mcp-status-delay` holds the seconds the answer takes,
                 # so a test can see the page while it is still checking.
+                # Each request is logged to `<executable>.mcp-status-log` as it arrives,
+                # so a test can count how many checks reached Claude Code.
+                with open(str(sys.argv[0]) + ".mcp-status-log", "a", encoding="utf-8") as log:
+                    log.write(json.dumps({"subtype": "mcp_status"}) + "\n")
                 delay = Path(str(sys.argv[0]) + ".mcp-status-delay")
                 if delay.exists():
                     time.sleep(float(delay.read_text(encoding="utf-8").strip() or "0"))

@@ -153,7 +153,7 @@ class BridgeTestCases20:
             "claude-remote": {"url": "https://remote.example.com/mcp", "bearer_token_env_var": "REMOTE_TOKEN", "http_headers": {"X-Team": "core"}},
             "repo-codex-off": {"command": "repo-codex-off", "enabled": False},
         }, "The resumed thread gets the new servers.")
-    # case-contract: test_mcp_status_reports_sign_in_per_provider | Opening the MCP page asks both agents on its own, with no button to press, which servers they start and which need a sign-in, showing Checking sign-in… while they answer and asking again whenever the page is opened: Claude Code, asked with the task's own MCP bridge, reports each server including the ones Playhouse passes it, and Codex reports its own; a server that needs a sign-in shows a Sign in badge with the Claude or Codex logo on its row (labelled Sign in for Claude or Sign in for Codex), and the claude.ai connectors and plugin servers Claude Code starts that no file defines are listed under Also started by Claude Code in the Managed section, a connector that needs a sign-in with the same badge. Asking for one provider only asks that provider. An agent that can't be asked is reported by name on the page while the other agent's answer is still shown.
+    # case-contract: test_mcp_status_reports_sign_in_per_provider | Opening the MCP page asks both agents on its own, with no button to press, which servers they start and which need a sign-in, showing Checking sign-in… while they answer and asking again whenever the page is opened, with their last answer shown at once until the new one arrives: Claude Code, asked with the task's own MCP bridge, reports each server including the ones Playhouse passes it, and Codex reports its own; a server that needs a sign-in shows a Sign in badge with the Claude or Codex logo on its row (labelled Sign in for Claude or Sign in for Codex), and the claude.ai connectors and plugin servers Claude Code starts that no file defines are listed under Also started by Claude Code in the Managed section, a connector that needs a sign-in with the same badge. Asking for one provider only asks that provider. An agent that can't be asked is reported by name on the page while the other agent's answer is still shown. The agents are asked at the same time and each one's answer shows as soon as it arrives (mcp status --progress true streams it as an mcp_status_provider event), so Claude Code's badges appear while Codex is still checking and the check takes as long as the slower agent rather than both in turn; a check asked for while the same one is running, such as the page reopened before Codex answered, joins it so each agent is asked once, and a check after it finished asks again.
     def test_mcp_status_reports_sign_in_per_provider(self):
         repository = self.make_skill_repository("mcp-status-repo", {})
         self.write_json(self.mcp_claude_state, {"mcpServers": {"claude-remote": {"type": "http", "url": "https://remote.example.com/mcp"}}})
@@ -203,6 +203,53 @@ class BridgeTestCases20:
         self.assertEqual(claude_only["codex"], [], "Asking for Claude alone doesn't ask Codex.")
         self.assertTrue(any(server["name"] == "claude-remote" and server["needsSignIn"] for server in claude_only["claude"]))
         self.assert_failure(self.call_cli("mcp", "status", "--provider", "gemini", expected_status=2)[0], "invalid_argument")
+        self.assert_failure(self.call_cli("mcp", "status", "--task", task["id"], "--progress", "maybe", expected_status=2)[0], "invalid_argument")
+
+        # The agents are asked at the same time and each answer streams as it arrives:
+        # Claude Code answers while Codex still waits for its slow servers.
+        environment = {**claude, **codex}
+        claude_delay = Path(claude["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] + ".mcp-status-delay")
+        codex_delay = Path(codex["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] + ".mcp-status-delay")
+        claude_delay.write_text("3\n", encoding="utf-8")
+        codex_delay.write_text("6\n", encoding="utf-8")
+        command = ["mcp", "status", "--task", task["id"], "--progress", "true"]
+        started = time.monotonic()
+        process = self.start_cli(*command, extra_environment=environment)
+        first = json.loads(process.stdout.readline())
+        self.assertIsNone(process.poll(), "Claude Code's answer arrives while Codex is still checking.")
+        self.assertEqual(first["type"], "mcp_status_provider")
+        self.assertEqual(first["payload"]["provider"], "claude", "The faster agent's answer comes first.")
+        self.assertTrue(any(server["name"] == "claude-remote" and server["needsSignIn"] for server in first["payload"]["statuses"]))
+        response, events = self.finish_cli(process, command)
+        elapsed = time.monotonic() - started
+        self.assertEqual([event["payload"]["provider"] for event in events if event["type"] == "mcp_status_provider"], ["codex"],
+                         "Codex's answer streams once it arrives, and OpenCode, which isn't installed, sends nothing.")
+        streamed = self.assert_success(response)
+        self.assertTrue(any(server["name"] == "codex-remote" and server["needsSignIn"] for server in streamed["codex"]))
+        self.assertTrue(any(server["name"] == "claude-remote" for server in streamed["claude"]), "The final report has every answer.")
+        self.assertLess(elapsed, 8.5, f"The check takes as long as the slower agent, not both in turn (took {elapsed:.1f}s).")
+
+        # A check asked for while the same one is running joins it, so each agent is
+        # asked once for both callers; a check after it has finished asks again.
+        def asked(provider):
+            log = Path(environment[f"PLAYHOUSE_E2E_{provider.upper()}_EXECUTABLE"] + ".mcp-status-log")
+            return len(log.read_text(encoding="utf-8").splitlines()) if log.exists() else 0
+        codex_delay.write_text("3\n", encoding="utf-8")
+        before = {provider: asked(provider) for provider in ("claude", "codex")}
+        command = ["mcp", "status", "--task", task["id"]]
+        running = self.start_cli(*command, extra_environment=environment)
+        time.sleep(1.5)
+        joining = self.start_cli(*command, extra_environment=environment)
+        for process in (running, joining):
+            joined = self.assert_success(self.finish_cli(process, command)[0])
+            self.assertTrue(any(server["name"] == "claude-remote" for server in joined["claude"]))
+            self.assertTrue(any(server["name"] == "codex-remote" for server in joined["codex"]))
+        self.assertEqual({provider: asked(provider) - before[provider] for provider in ("claude", "codex")}, {"claude": 1, "codex": 1},
+                         "Two overlapping checks ask each agent once.")
+        claude_delay.unlink()
+        codex_delay.unlink()
+        self.assert_success(self.call_cli(*command, extra_environment=environment)[0])
+        self.assertEqual(asked("claude") - before["claude"], 2, "A check after the last one finished asks again.")
     # case-contract: test_mcp_authenticate_signs_in_each_provider | The Sign in badge with the Claude or Codex logo on a server (labelled Sign in for Claude or Sign in for Codex) is the button that signs in: it asks that agent to start the OAuth sign-in of that one server (Claude Code's mcp_authenticate, Codex's mcpServer/oauth/login) and returns the authorization link, which the page opens in the browser (a test build only records it, and never opens one) while the badge reads Waiting… (labelled Waiting for sign-in…). A server both agents have shows one Sign in button per agent on the same row, each just that agent's logo so the name keeps room in the narrow card (labelled the same way): each starts only its own agent's sign-in, waiting on one leaves the other clickable, and each badge clears on its own once that agent is signed in. The agent finishes the sign-in when the browser redirects back to it, and the page then checks again by itself and the badge goes away; waiting for it through the CLI keeps the bridge running and returns signed in. Starting one agent's sign-in never asks the other agent, a sign-in nobody finishes times out with a message that names the server, and waiting for a sign-in that was never started or was already reported with either agent, an unknown provider, and a blank server name are rejected or reported without starting anything.
     def test_mcp_authenticate_signs_in_each_provider(self):
         repository = self.make_skill_repository("mcp-auth-repo", {})
