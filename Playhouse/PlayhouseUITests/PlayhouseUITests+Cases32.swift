@@ -978,7 +978,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(app.buttons["model-option-claude-sonnet-5-5"].value as? String, "Selected", "The current model is checked.")
         XCTAssertEqual(option.value as? String, "Not selected")
         attachScreenshot(named: "Composer: the JavaScript model popover")
-        option.click()
+        chooseModelOption(option)
         XCTAssertTrue(waitUntil({ self.pluginText(lastJS) == "Last: model claude-opus-5-5" && js("model-picker-menu").label.hasPrefix("Model: Opus 5.5") }, timeout: 5),
                       "Choosing a model ran onPress and changed the model button.")
         XCTAssertTrue(waitUntil({ option.value as? String == "Selected" && self.app.buttons["model-option-claude-sonnet-5-5"].value as? String == "Not selected" }, timeout: 5),

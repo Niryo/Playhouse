@@ -158,13 +158,17 @@ package enum PluginAgentRuns {
             Task { await AgentRunHost.terminate(process) }
         }) {
             async let exit = AgentRunHost.waitForChildExitCode(process.pid)
-            let (stdout, stderr) = await Task.detached {
-                async let errorText = errors.fileHandleForReading.readDataToEndOfFile()
+            // These reads block for the whole run, so they get threads of their own:
+            // on the cooperative pool a few held runs would stall every request.
+            async let errorText = try? PlayhouseBackgroundOperation.run {
+                errors.fileHandleForReading.readDataToEndOfFile()
+            }
+            let stdout = (try? await PlayhouseBackgroundOperation.run {
                 try? input.fileHandleForWriting.write(contentsOf: prompt)
                 try? input.fileHandleForWriting.close()
-                let text = output.fileHandleForReading.readDataToEndOfFile()
-                return await (text, errorText)
-            }.value
+                return output.fileHandleForReading.readDataToEndOfFile()
+            }) ?? Data()
+            let stderr = await errorText ?? Data()
             return Self.outcome(stdout: stdout, stderr: stderr, exitStatus: await exit ?? 1, structured: hasSchema)
         }
     }

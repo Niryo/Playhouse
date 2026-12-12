@@ -52,7 +52,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: transient), "OpenCode answered once with only its built-in models.")
         XCTAssertFalse(app.buttons["model-option-builtin/free"].exists, "The list OpenCode answered while it loaded isn't shown.")
         attachScreenshot(named: "opencode-1-model-picker")
-        deep.click()
+        chooseModelOption(deep)
         picker.click()
         XCTAssertTrue(waitUntil({ (try? self.runCLI(["conversation", "model", taskID])["result"] as? [String: Any])?["modelID"] as? String == "fixture/deep" }, timeout: 10),
                       "Choosing a model in the picker saves it for the task.")
@@ -115,7 +115,7 @@ extension PlayhouseUITests {
         picker.click()
         let fast = app.buttons["model-option-fixture/fast"]
         XCTAssertTrue(fast.waitToExist(timeout: 10))
-        fast.click()
+        chooseModelOption(fast)
         picker.click()
         XCTAssertTrue(waitUntil({ (picker.value as? String ?? picker.label).contains("Fixture Fast") }, timeout: 10), "The picker switches the task to Fixture Fast.")
         sendFromComposer("After the model switch.")

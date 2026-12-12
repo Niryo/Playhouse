@@ -303,6 +303,17 @@ extension PlayhouseUITests {
             return !frame.isEmpty && Date().timeIntervalSince(stableSince) >= 0.4
         }, timeout: timeout)
     }
+    /// Clicks a row of an open model popover once the popover has finished zooming in, and checks
+    /// that this row is the one now checked. A row clicked while the popover still animates (which
+    /// a busy main thread, such as a transcript reloading at a turn's end, stretches) takes the
+    /// click meant for its neighbour.
+    func chooseModelOption(_ option: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(option.waitToExist(timeout: 5), "The model popover lists \(option.identifier).", file: file, line: line)
+        XCTAssertTrue(waitForStableFrame(option), "\(option.identifier) stops moving.", file: file, line: line)
+        option.click()
+        XCTAssertTrue(waitUntil({ (try? option.snapshot())?.value as? String == "Selected" }, timeout: 5),
+                      "The click checks \(option.identifier), not a row beside it.", file: file, line: line)
+    }
     /// Opens a slide-up panel (skills, rules, MCP) with one click on `control`
     /// and waits for it to finish sliding in, so the next click lands on a
     /// control that has stopped moving. One click must be enough, including

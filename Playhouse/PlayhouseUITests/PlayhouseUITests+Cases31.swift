@@ -650,7 +650,7 @@ extension PlayhouseUITests {
         modelPicker.click()
         let opusOption = app.buttons["model-option-claude-opus-5-5"]
         XCTAssertTrue(opusOption.waitToExist(timeout: 10), "The model picker offers a different Claude model.")
-        opusOption.click()
+        chooseModelOption(opusOption)
         modelPicker.click() // Dismissing the picker commits the staged selection.
         XCTAssertTrue(waitUntil({ self.element("model-picker-menu").label.contains("Opus 5.5") }, timeout: 5), "The selected model changes before the first turn.")
         XCTAssertEqual(element("message-composer").value as? String, authoringDraft, "Changing models preserves the unsent authoring draft.")
