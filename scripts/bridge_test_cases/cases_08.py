@@ -193,7 +193,7 @@ class BridgeTestCases08:
         response, _ = self.call_cli("task", "delete", broken_id)
         self.assertTrue(self.assert_success(response)["deleted"])
         self.assertFalse(broken_worktree.exists())
-    # case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset.
+    # case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
     def test_whole_screen_appearance(self):
         for theme in ("dark", "light"):
             self.assert_success(self.call_cli("settings", "set-appearance", theme)[0])
@@ -202,6 +202,51 @@ class BridgeTestCases08:
         response, _ = self.call_cli("settings", "set-appearance", "invalid", expected_status=2)
         self.assert_failure(response, "invalid_argument")
         self.assertEqual(self.assert_success(self.call_cli("settings", "get")[0])["appearance"], "light")
+
+        # The shared board of the screen fixtures, as both UI captures seed it: a task in every
+        # column, an open epic, two labels and long titles, saved across fresh CLI reads.
+        titles = (
+            "Migrate the settings storage to the new schema and keep every saved preference readable by older builds",
+            "Add keyboard shortcuts for column navigation", "Polish the empty board illustration",
+            "Profile the transcript renderer", "Cache repository suggestions per folder", "Confirm the release notes wording",
+            "Fix the flaky sidebar resize", "Tighten the composer's line height and spacing so long drafts scroll without jumping",
+            "Ship the label colors",
+        )
+        long_title, shortcuts, illustration, profile, cache, wording, resize, spacing, colors = (
+            self.create_task(title, roots=[])["id"] for title in titles)
+        statuses = {"In Progress": [profile, cache], "Waiting Response": [wording], "Review": [resize, spacing], "Done": [colors]}
+        for status, ids in statuses.items():
+            self.seed_task_status(status, *ids)
+        storage = self.assert_success(self.call_cli("label", "create", "--name", "Storage", "--task", long_title, "--task", profile)[0])
+        design = self.assert_success(self.call_cli("label", "create", "--name", "Needs design", "--task", illustration, "--task", spacing)[0])
+        epic = self.assert_success(self.call_cli("epic", "create", "--title", "Board polish", "--task", shortcuts, "--task", illustration)[0])
+        self.assert_success(self.call_cli("epic", "expand", epic["id"])[0])
+        listed = {task["id"]: task for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
+        expected = {status: set(ids) for status, ids in statuses.items()}
+        expected["Backlog"] = {long_title, shortcuts, illustration}
+        for status, ids in expected.items():
+            self.assertEqual({task_id for task_id in ids if listed[task_id]["status"] == status}, ids, status)
+        tagged = {task_id: listed[task_id]["labelIDs"] for task_id in (long_title, profile, illustration, spacing, shortcuts)}
+        self.assertEqual(tagged, {long_title: [storage["id"]], profile: [storage["id"]], illustration: [design["id"]],
+                                  spacing: [design["id"]], shortcuts: []})
+        reopened = self.assert_success(self.call_cli("epic", "get", epic["id"])[0])
+        self.assertTrue(reopened["isExpanded"], "The open epic stays open.")
+        self.assertEqual({listed[task_id].get("epicID") for task_id in (shortcuts, illustration)}, {epic["id"]})
+        # Repeating schedules turn their tasks into templates, which leave the board, so the board
+        # is read first, as the windows capture it before scheduling.
+        self.assert_success(self.call_cli("schedule", "set", long_title, "--prompt", "Summarize the day.", "--repeat", "daily",
+                                          "--time", "09:00", "--title", "Daily summary")[0])
+        self.assert_success(self.call_cli("schedule", "set", shortcuts, "--prompt", "Write the weekly report.", "--repeat", "weekly",
+                                          "--weekday", "fri", "--time", "17:15", "--title", "Weekly report")[0])
+        # A repeating schedule needs a title: the refusal saves no schedule.
+        response, _ = self.call_cli("schedule", "set", profile, "--prompt", "No title.", "--repeat", "daily", expected_status=2)
+        self.assert_failure(response, "invalid_argument")
+        self.assertIn("title", response["error"]["message"])
+
+        scheduled = json.dumps(self.assert_success(self.call_cli("schedule", "list")[0]))
+        self.assertIn(long_title, scheduled)
+        self.assertIn(shortcuts, scheduled)
+        self.assertNotIn(profile, scheduled, "The refused schedule isn't saved.")
 
     # case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.
     def test_default_parent_settings_read_write_clear_and_validation(self):

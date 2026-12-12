@@ -64,6 +64,7 @@ class AtomSnapshotComparisonTests(unittest.TestCase):
         self.write_shape(self.candidate, color="#344454")
         status, report = self.compare("tolerance", **thresholds)
         self.assertEqual((status, report["changedPixels"], report["changedFractionAboveTolerance"]), (0, 48, 0))
+        self.assertEqual(report["visiblyChangedFraction"], 0, "A one-level color change isn't a visible difference.")
 
         self.write_shape(self.candidate, offset=1)
         status, report = self.compare("tolerance", **thresholds)
@@ -123,6 +124,43 @@ class AtomSnapshotComparisonTests(unittest.TestCase):
         page = (self.output / "report.html").read_text(encoding="utf-8")
         self.assertLess(page.index("<code>missing</code>"), page.index("<code>divider.light.1x</code>"))
         self.assertIn('src="divider.light.1x/diff.png"', page)
+
+    def test_advisory_element_crop_measures_a_size_difference(self):
+        Image.new("RGB", (18, 16), "#fefefe").save(self.candidate / "divider.light.1x.png")
+        status, report = self.compare("advisory", reason="Element sizes differ", crop="element", element="divider")
+        self.assertEqual((status, report["status"]), (0, "advisory"))
+        self.assertEqual((report["referenceSize"], report["candidateSize"]), ([16, 16], [18, 16]))
+        # The two columns only Linux covers, and the shape only macOS draws, are changed.
+        self.assertEqual(report["changedPixels"], 2 * 16 + 48)
+        with Image.open(self.output / "divider.light.1x/diff.png") as diff:
+            self.assertEqual(diff.size, (18, 16))
+
+        status, report = self.compare("advisory", reason="Window captures", crop="window")
+        self.assertEqual((status, report["reason"]), (1, "Capture dimensions differ."))
+        with self.assertRaises(AssertionError):
+            self.compare("advisory", reason="No element", crop="element")
+
+    def test_report_groups_fixtures_by_screen(self):
+        shape = (self.reference / "divider.light.1x.png").read_bytes()
+        self.write_shape(self.candidate, offset=1)
+        for name in ("same", "other"):
+            for directory in (self.reference, self.candidate):
+                (directory / f"{name}.png").write_bytes(shape)
+        fixtures = [{"id": name, "comparison": "advisory", "reason": "Calibration", "platforms": ["macos", "linux"],
+                     "screen": screen}
+                    for name, screen in (("same", "Board"), ("divider.light.1x", "Menus"), ("other", "Board"))]
+        self.manifest.write_text(json.dumps({"fixtures": fixtures}), encoding="utf-8")
+        subprocess.run([
+            sys.executable, str(Path(__file__).with_name("compare.py")), "--manifest", str(self.manifest),
+            "--reference", str(self.reference), "--candidate", str(self.candidate), "--output", str(self.output),
+        ], capture_output=True, text=True, timeout=10, check=True)
+        markdown = (self.output / "report.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^## (.+)$", markdown, re.MULTILINE), ["Menus", "Board"])
+        self.assertIn("| Menus | 1 | 4.69% | 4.69% | 4.69% |", markdown)
+        self.assertIn("| Board | 2 | 0.00% | 0.00% | 0.00% |", markdown)
+        page = (self.output / "report.html").read_text(encoding="utf-8")
+        self.assertLess(page.index('<h2 id="menus">'), page.index('<h2 id="board">'))
+        self.assertIn("<td>4.69%</td>", page)
 
 
 class CatalogManifestTests(unittest.TestCase):
