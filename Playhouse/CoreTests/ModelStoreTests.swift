@@ -342,7 +342,7 @@ final class ModelStoreTests: XCTestCase {
             context.insert(BoardTask(title: "Older store"))
             try context.save()
             try container.pool.write { db in
-                // SQLite can't drop an indexed column, and a store from before the column has no index on it.
+                // A store from before limitContinueAt has no index on it either, and SQLite won't drop an indexed column.
                 try db.execute(sql: "DROP INDEX board_tasks_pending_continue")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN limitContinueAt")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN labelIDsData")
@@ -357,6 +357,8 @@ final class ModelStoreTests: XCTestCase {
         let context = PlayhouseModelContext(container: container)
         let tasks = try context.fetch(ModelFetch<BoardTask>())
         XCTAssertEqual(tasks.map(\.title), ["Older store"])
+        let indexes = try container.pool.read { db in try db.indexes(on: "board_tasks").map(\.name) }
+        XCTAssertTrue(indexes.contains("board_tasks_pending_continue"), "The upgraded store gains the index on its new column: \(indexes)")
         // A store from before labels gains their table and the tasks' column.
         let label = BoardLabel(name: "tests")
         context.insert(label)

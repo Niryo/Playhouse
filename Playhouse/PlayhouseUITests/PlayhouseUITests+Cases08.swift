@@ -670,18 +670,23 @@ extension PlayhouseUITests {
             corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: referenceSize.width - frame.width, dy: referenceSize.height - frame.height)))
         }
 
-        for theme in ["dark", "light"] {
-            func capture(_ surface: String) {
-                guard isReferenceDisplay else { return }
-                XCTAssertEqual(window.frame.size, referenceSize)
-                attachScreenshot(named: "screen-\(surface)-\(theme)", within: window)
-            }
-
+        func capture(_ surface: String, _ theme: String) {
+            guard isReferenceDisplay else { return }
+            XCTAssertEqual(window.frame.size, referenceSize)
+            attachScreenshot(named: "screen-\(surface)-\(theme)", within: window)
+        }
+        /// Saves the theme and opens Settings once the app shows it.
+        func applyTheme(_ theme: String) throws -> XCUIElement {
             _ = try runCLI(["settings", "set-appearance", theme])
             app.typeKey(",", modifierFlags: .command)
             XCTAssertTrue(settingsWindow.waitToExist(timeout: 10))
             let picker = element("appearance-picker")
             XCTAssertTrue(waitUntil({ (picker.value as? String)?.lowercased() == theme }, timeout: 10))
+            return picker
+        }
+
+        for theme in ["dark", "light"] {
+            let picker = try applyTheme(theme)
             // Settings remembers the scroll needed to reach Choose Folder in the previous theme.
             let form = element("workspace-settings-general-form")
             for _ in 0..<6 {
@@ -690,16 +695,16 @@ extension PlayhouseUITests {
                     .scroll(byDeltaX: 0, deltaY: 700)
             }
             XCTAssertTrue(picker.isHittable)
-            capture("settings")
+            capture("settings", theme)
             picker.click()
             let otherTheme = theme == "dark" ? "Light" : "Dark"
             XCTAssertTrue(settingsWindow.menuItems[otherTheme].waitToExist(timeout: 2) || settingsWindow.buttons[otherTheme].exists)
-            capture("theme-menu")
+            capture("theme-menu", theme)
             app.typeKey(.escape, modifierFlags: [])
             element("choose-default-parent-folder-button").click()
             XCTAssertTrue(openFolderPanel.waitToExist(timeout: 10))
             XCTAssertTrue(waitForStableFrame(openFolderPanel))
-            capture("settings-folder-sheet")
+            capture("settings-folder-sheet", theme)
             openFolderPanel.buttons["Cancel"].click()
             XCTAssertTrue(waitForDisappearance(openFolderPanel, timeout: 10))
             app.typeKey("w", modifierFlags: .command)
@@ -717,32 +722,42 @@ extension PlayhouseUITests {
             let accuracy = theme == "dark" ? 16 : 8
             assertPixel(canvas.screenshot().image, normalizedX: 0.02, normalizedY: 0.5,
                         rgb: (gray, gray, gray), accuracy: accuracy)
-            capture("board")
+            capture("board", theme)
 
             openTask(named: title)
             XCTAssertTrue(waitForStableFrame(element("message-composer")))
-            capture("task-conversation")
+            capture("task-conversation", theme)
             let repository = element("conversation-repository-badge-primary")
             XCTAssertTrue(repository.waitToExist(timeout: 10))
             repository.click()
             let branchFrom = element("conversation-repository-branch-from-value")
             XCTAssertTrue(waitUntil({ branchFrom.exists && self.accessibleLabelOrValue(of: branchFrom) == "main" }, timeout: 10))
-            capture("repository-popover")
+            capture("repository-popover", theme)
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(waitForDisappearance(branchFrom))
             openSkillsPage()
             let kinds = element("skills-kind-picker")
             XCTAssertTrue(waitForStableFrame(kinds))
             XCTAssertLessThanOrEqual(kinds.frame.height, 34, "The Skills, Rules, and MCP labels fit on one line.")
-            capture("skills")
+            capture("skills", theme)
             element("skills-back-button").click()
             XCTAssertTrue(waitForDisappearance(element("skills-page")))
             element("back-to-board-button").click()
             XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
+            XCTAssertEqual((try runCLI(["settings", "get"])["result"] as? [String: Any])?["appearance"] as? String, theme)
+        }
 
+        // Opening the chat grows the window by the main sidebar and the chat, and closing it keeps
+        // that width (see the standalone chat case). On a display narrower than that, the grown
+        // window puts the task header's controls past the screen's edge, so each theme shows the
+        // chat only after both have shown every other surface.
+        for theme in ["dark", "light"] {
+            _ = try applyTheme(theme)
+            app.typeKey("w", modifierFlags: .command)
+            XCTAssertTrue(waitForDisappearance(settingsWindow, timeout: 10))
             element("chat-sidebar-button").click()
             XCTAssertTrue(waitForStableFrame(element("chat-sidebar"), timeout: 10))
-            capture("standalone-chat")
+            capture("standalone-chat", theme)
             element("chat-sidebar-button").click()
             XCTAssertTrue(waitForDisappearance(element("chat-sidebar")))
             XCTAssertEqual((try runCLI(["settings", "get"])["result"] as? [String: Any])?["appearance"] as? String, theme)

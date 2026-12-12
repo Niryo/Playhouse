@@ -463,7 +463,7 @@ extension PlayhouseUITests {
         let optionID = "model-option-\(alternateID)"
         let modelOption = app.buttons.matching(identifier: optionID).firstMatch
         XCTAssertTrue(modelOption.waitToExist(timeout: 5), "The model picker should list each model returned by Codex.")
-        modelOption.click()
+        chooseModelOption(modelOption)
         let alternateName = alternateModel["name"] as? String ?? alternateID
         XCTAssertTrue(displayedModelValue().caseInsensitiveCompare(selectedModelName) == .orderedSame
             || displayedModelValue().caseInsensitiveCompare(selectedModelID) == .orderedSame,
@@ -529,7 +529,7 @@ extension PlayhouseUITests {
         let limitedOption = app.buttons["model-option-gpt-6-mini"]
         modelPicker.click()
         XCTAssertTrue(limitedOption.waitToExist(timeout: 5))
-        limitedOption.click()
+        chooseModelOption(limitedOption)
         XCTAssertTrue(modelPicker.label.contains(alternateName) && modelPicker.label.contains("effort: Extra High"),
             "The composer should retain its committed model and effort while a restricted model is being previewed.")
         XCTAssertEqual(accessibleLabelOrValue(of: element("selected-model-effort")), "Medium", "The staged selection should clamp to the model's supported effort.")
@@ -551,7 +551,7 @@ extension PlayhouseUITests {
         }, timeout: 5), "The restricted slider must not select an unsupported High effort.")
         let defaultOption = app.buttons["model-option-\(selectedModelID)"]
         XCTAssertTrue(defaultOption.waitToExist(timeout: 5))
-        defaultOption.click()
+        chooseModelOption(defaultOption)
         XCTAssertTrue(modelPicker.label.contains("GPT-6 Mini"), "The model label should remain committed until picker dismissal.")
         modelPicker.click()
         XCTAssertTrue(waitUntil({ modelPicker.label.contains(selectedModelName) }, timeout: 5))
@@ -579,7 +579,7 @@ extension PlayhouseUITests {
         let alternateOptionAfterReopen = app.buttons["model-option-\(alternateID)"]
         reopenedPicker.click()
         XCTAssertTrue(alternateOptionAfterReopen.waitToExist(timeout: 5))
-        alternateOptionAfterReopen.click()
+        chooseModelOption(alternateOptionAfterReopen)
         reopenedPicker.click()
         XCTAssertTrue(waitUntil({ modelPicker.label.contains(alternateName) }, timeout: 5))
         XCTAssertTrue(waitUntil({
@@ -603,7 +603,7 @@ extension PlayhouseUITests {
         globalModelPicker.click()
         let secondConversationModel = app.buttons["model-option-\(selectedModelID)"]
         XCTAssertTrue(secondConversationModel.waitToExist(timeout: 5))
-        secondConversationModel.click()
+        chooseModelOption(secondConversationModel)
         globalModelPicker.click()
         XCTAssertTrue(waitUntil({ globalModelPicker.label.contains(selectedModelName) }, timeout: 5))
         attachElementScreenshot(globalModelPicker, named: "The second conversation shows its own model selection")
@@ -772,7 +772,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(slider.waitToExist(timeout: 5))
         slider.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).click()
         XCTAssertTrue(waitUntil({ accessibleLabelOrValue(of: element("selected-model-effort")) == "Extra High" }, timeout: 5))
-        app.buttons["model-option-gpt-6-sol"].click()
+        chooseModelOption(app.buttons["model-option-gpt-6-sol"])
         picker.click()
         XCTAssertTrue(app.staticTexts["Send a message to Codex · Sol."].waitToExist(timeout: 10), "Selecting another model updates its short name in the label, instead of staying stuck on the default.")
         XCTAssertEqual((try runCLI(["conversation", "model", taskID])["result"] as? [String: Any])?["modelID"] as? String, "gpt-6-sol")
@@ -789,7 +789,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(transcriptMessage("Answers received: Blue / fixture-secret.").waitToExist(timeout: 15), "The Codex fixture's reply should arrive.")
         XCTAssertTrue(app.staticTexts["Codex · Sol"].waitForExistence(timeout: 10), "The sent reply's label reflects the model actually selected for the turn, not the hardcoded default.")
         picker.click()
-        app.buttons["model-option-gpt-6-luna"].click()
+        chooseModelOption(app.buttons["model-option-gpt-6-luna"])
         picker.click()
         // With a transcript the empty-state prompt is gone; the picker names the model.
         XCTAssertTrue(waitUntil({ picker.label.contains("GPT-6 Luna") }, timeout: 10))
@@ -852,7 +852,7 @@ extension PlayhouseUITests {
         let picker = element("model-picker-menu")
         XCTAssertTrue(picker.waitToExist(timeout: 10))
         picker.click()
-        app.buttons["model-option-gpt-6-sol"].click()
+        chooseModelOption(app.buttons["model-option-gpt-6-sol"])
         picker.click()
         XCTAssertTrue(app.staticTexts["Send a message to Codex · Sol."].waitToExist(timeout: 10))
         let composer = element("message-composer")
@@ -878,7 +878,7 @@ extension PlayhouseUITests {
         attachElementScreenshot(picker, named: "Reopening the Codex conversation restores Sol")
         XCTAssertFalse(element("codex-chat-error").exists)
         picker.click()
-        app.buttons["model-option-gpt-6-mini"].click()
+        chooseModelOption(app.buttons["model-option-gpt-6-mini"])
         picker.click()
         XCTAssertTrue(waitUntil({ picker.label.contains("GPT-6 Mini") }, timeout: 10))
         XCTAssertTrue(waitUntil({
@@ -896,7 +896,7 @@ extension PlayhouseUITests {
         // The thread still reports Sol, but a new turn should switch to the
         // model selected in this conversation.
         picker.click()
-        app.buttons["model-option-gpt-6-luna"].click()
+        chooseModelOption(app.buttons["model-option-gpt-6-luna"])
         picker.click()
         XCTAssertTrue(waitUntil({ picker.label.contains("GPT-6 Luna") }, timeout: 10))
         XCTAssertTrue(waitUntil({
@@ -963,7 +963,7 @@ extension PlayhouseUITests {
         // family, which Claude Code names only through its alias entries. Popovers are
         // separate windows, so the whole screen is captured.
         attachScreenshot(named: "Claude model list shows the newest version of each family", fullScreen: true)
-        app.buttons["model-option-claude-opus-5-5"].click()
+        chooseModelOption(app.buttons["model-option-claude-opus-5-5"])
         picker.click()
         XCTAssertTrue(app.staticTexts["Send a message to Claude · Opus 5.5."].waitToExist(timeout: 10))
         attachScreenshot(named: "Composer shows the selected Claude Opus 5.5 model")
@@ -980,7 +980,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(app.staticTexts["OK."].waitToExist(timeout: 15))
         XCTAssertTrue(app.staticTexts["Claude · Opus 5.5"].waitToExist(timeout: 5))
         picker.click()
-        app.buttons["model-option-claude-sonnet-5-5"].click()
+        chooseModelOption(app.buttons["model-option-claude-sonnet-5-5"])
         picker.click()
         // With a transcript the empty-state prompt is gone; the picker names the model.
         XCTAssertTrue(waitUntil({ picker.label.contains("Sonnet 5.5") }, timeout: 10))

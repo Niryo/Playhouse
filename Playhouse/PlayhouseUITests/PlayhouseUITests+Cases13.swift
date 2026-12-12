@@ -509,6 +509,11 @@ extension PlayhouseUITests {
             return turns.contains { (($0["userText"] as? String) ?? "").hasSuffix("What happened earlier?") }
         }, timeout: 20), "Claude should complete after rebuilding its session from saved history.")
         XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 30), "The recovered turn and its status nudges should finish.")
+        // No turn runs for a moment between the recovered turn and its nudge, so wait for where the
+        // nudges leave the task: neither reply reports an outcome.
+        XCTAssertTrue(waitUntil({
+            ((try? self.taskRecord(id: taskID)?["statusMessage"] as? String) ?? "").contains("one recovery prompt went unanswered")
+        }, timeout: 30), "The unanswered status nudges should leave the task Blocked.")
         fixtureHistory = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureHistoryURL)) as? [String: Any])
         fixtureTurns = try XCTUnwrap(fixtureHistory["turns"] as? [[String: Any]])
         let recoveredTurn = try XCTUnwrap(fixtureTurns.last { !(($0["userText"] as? String ?? "").localizedCaseInsensitiveContains("Playhouse internal outcome nudge:")) })
@@ -522,7 +527,8 @@ extension PlayhouseUITests {
         let todoParts = recoveryPrompt.components(separatedBy: "</playhouse-handoff-context>")
         XCTAssertFalse(todoParts.first?.contains("Review recovery") ?? true)
         XCTAssertTrue(todoParts.last?.contains("#1 [in_progress] \"Review recovery\"") == true)
-        XCTAssertTrue(transcriptMessage("What happened earlier?").exists)
+        // The nudge and its reply push the user's message above the lazily rendered rows.
+        XCTAssertTrue(scrollTranscriptUntilExists(transcriptMessage("What happened earlier?")), "The recovered turn's prompt stays in the transcript.")
         XCTAssertFalse(transcriptContains("playhouse-todo-state"))
         XCTAssertTrue(recoveryPrompt.hasSuffix("What happened earlier?"))
 

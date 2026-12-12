@@ -1451,7 +1451,7 @@ Playhouse.render(h(DMs));
         XCTAssertEqual((none["error"] as? [String: Any])?["code"] as? String, "unavailable")
     }
 
-    // case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
+    // case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. As many further runs held at once as the machine has CPUs, from another plugin, all start and are listed running, and the bridge still answers other requests at once while they run. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
     func test_plugin_agent_run_finishes_and_recovers() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-agent")
         let executable = try XCTUnwrap(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"])
@@ -1465,6 +1465,8 @@ Playhouse.render(h(DMs));
                                  name: "Deaf Plugin", icon: "ear", extra: ["events": ["app.focus"]])
         try writeInstalledPlugin("listener-plugin", source: Self.serviceListenerPluginSource, placement: "composerActions", presentation: "headless",
                                  extra: ["events": ["agent.finished"]])
+        try writeInstalledPlugin("burst-plugin", source: Self.serviceAgentPluginSource, placement: "mainSidebar", presentation: "popover",
+                                 name: "Burst Plugin", icon: "bolt", extra: ["events": ["agent.finished"]])
         // Its own daemon, so killing it leaves the UI runner's shared one alone.
         let daemon = ["PLAYHOUSE_BRIDGE_SERVICE_NAME": "\(serviceName!).agents-\(UUID().uuidString.prefix(8))"]
         launchApp(defaultParent: fixture.parent.path, environmentOverrides: daemon)
@@ -1475,10 +1477,10 @@ Playhouse.render(h(DMs));
         }
         func runs() -> [[String: Any]] { jsonLines(executable + ".agent-runs").compactMap { $0 as? [String: Any] } }
         let schema = #"{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"#
-        func run(_ plugin: String = "slack-dms", user: String, expectedStatus: Int32 = 0, extra: [String: String] = [:]) throws -> [String: Any] {
+        func run(_ plugin: String = "slack-dms", user: String, kind: String = "slack-task", expectedStatus: Int32 = 0, extra: [String: String] = [:]) throws -> [String: Any] {
             try runCLI(["agent", "run", "--plugin", plugin, "--prompt", "Draft a task for \(user).", "--model", "opus",
                         "--allowed-tool", "mcp__claude_ai_Slack__slack_read_channel", "--json-schema", schema,
-                        "--context", #"{"kind":"slack-task","userId":"\#(user)"}"#], expectedStatus: expectedStatus, extraEnvironment: daemon.merging(extra) { _, new in new })
+                        "--context", #"{"kind":"\#(kind)","userId":"\#(user)"}"#], expectedStatus: expectedStatus, extraEnvironment: daemon.merging(extra) { _, new in new })
         }
         func code(_ response: [String: Any]) -> String? { (response["error"] as? [String: Any])?["code"] as? String }
         XCTAssertEqual(code(try run("deaf-plugin", user: "U1", expectedStatus: 2)), "invalid_argument", "A plugin must list agent.finished to run an agent.")
@@ -1524,6 +1526,17 @@ Playhouse.render(h(DMs));
         attachElementScreenshot(element("plugin-surface-slack-dms"), named: "The popover started an agent run, which is still running")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitForDisappearance(element("plugin-surface-slack-dms"), timeout: 10), "Closing the popover doesn't stop the run.")
+        // As many more held runs as CPUs, from another plugin, leave the bridge answering at once.
+        let burst = ProcessInfo.processInfo.activeProcessorCount
+        // A kind its service ignores, so the burst leaves nothing on the board.
+        for index in 0..<burst { _ = try run("burst-plugin", user: "B\(index)", kind: "burst") }
+        XCTAssertTrue(waitUntil({ runs().count == 1 + burst }, timeout: 120), "Every held run started: \(runs().count)")
+        let statusStarted = Date()
+        _ = try runCLI(["status"], extraEnvironment: daemon)
+        XCTAssertLessThan(Date().timeIntervalSince(statusStarted), 10, "The bridge answers at once while \(1 + burst) agent runs are held.")
+        let held = try agentRuns()
+        XCTAssertEqual(held.count, 1 + burst)
+        XCTAssertTrue(held.allSatisfy { $0["running"] as? Bool == true }, "\(held)")
         try FileManager.default.removeItem(at: hold)
         XCTAssertTrue(waitUntil({ finished()?["status"] as? String == "done" }, timeout: 30), "The plugin's service hears agent.finished.")
         XCTAssertEqual(finished()?["runID"] as? String, runID)
@@ -1536,7 +1549,7 @@ Playhouse.render(h(DMs));
         XCTAssertEqual(pluginText(job), "no job")
         attachScreenshot(named: "The agent's result created a task, and the popover shows it")
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertEqual(try agentRuns().count, 0)
+        XCTAssertTrue(waitUntil({ (try? agentRuns())?.isEmpty == true }, timeout: 60), "Every run leaves agent runs once it ends.")
 
         // Failed, cancelled, and cut off with the daemon.
         try Data().write(to: URL(fileURLWithPath: executable + ".agent-fail"))

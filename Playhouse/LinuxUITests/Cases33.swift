@@ -252,7 +252,7 @@ extension LinuxUIFixture {
         try assert(cliErrorCode(none) == "unavailable", "\(none)")
     }
 
-    // case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
+    // case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. As many further runs held at once as the machine has CPUs, from another plugin, all start and are listed running, and the bridge still answers other requests at once while they run. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
     func test_plugin_agent_run_finishes_and_recovers() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-agent")
         let executable = try unwrap(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"])
@@ -266,6 +266,8 @@ extension LinuxUIFixture {
                                  name: "Deaf Plugin", icon: "ear", extra: ["events": ["app.focus"]])
         try writeInstalledPlugin("listener-plugin", source: Self.serviceListenerPluginSource, placement: "composerActions", presentation: "headless",
                                  extra: ["events": ["agent.finished"]])
+        try writeInstalledPlugin("burst-plugin", source: Self.serviceAgentPluginSource, placement: "mainSidebar", presentation: "popover",
+                                 name: "Burst Plugin", icon: "bolt", extra: ["events": ["agent.finished"]])
         // Its own daemon, so killing it leaves the UI runner's shared one alone.
         let daemon = ["PLAYHOUSE_BRIDGE_SERVICE_NAME": "\(sharedBridgeServiceName).agents-\(UUID().uuidString.prefix(8))"]
         try launchApp(defaultParent: fixture.parent.path, environmentOverrides: daemon)
@@ -276,10 +278,10 @@ extension LinuxUIFixture {
         }
         func runs() -> [[String: Any]] { fixtureLines(executable + ".agent-runs") }
         let schema = #"{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"#
-        func run(_ plugin: String = "slack-dms", user: String, expectedStatus: Int32 = 0, extra: [String: String] = [:]) throws -> [String: Any] {
+        func run(_ plugin: String = "slack-dms", user: String, kind: String = "slack-task", expectedStatus: Int32 = 0, extra: [String: String] = [:]) throws -> [String: Any] {
             try runCLI(["agent", "run", "--plugin", plugin, "--prompt", "Draft a task for \(user).", "--model", "opus",
                         "--allowed-tool", "mcp__claude_ai_Slack__slack_read_channel", "--json-schema", schema,
-                        "--context", #"{"kind":"slack-task","userId":"\#(user)"}"#], expectedStatus: expectedStatus, extraEnvironment: daemon.merging(extra) { _, new in new })
+                        "--context", #"{"kind":"\#(kind)","userId":"\#(user)"}"#], expectedStatus: expectedStatus, extraEnvironment: daemon.merging(extra) { _, new in new })
         }
         try assert(cliErrorCode(try run("deaf-plugin", user: "U1", expectedStatus: 2)) == "invalid_argument", "A plugin must list agent.finished to run an agent.")
         try assert(cliErrorCode(try run("no-such-plugin", user: "U1", expectedStatus: 3)) == "not_found", "An unknown plugin is not_found.")
@@ -321,6 +323,16 @@ extension LinuxUIFixture {
         try attach("The popover started an agent run, which is still running", elementID: popoverID)
         // Closing the popover doesn't stop the run.
         try closePopover(popoverID)
+        // As many more held runs as CPUs, from another plugin, leave the bridge answering at once.
+        let burst = ProcessInfo.processInfo.activeProcessorCount
+        // A kind its service ignores, so the burst leaves nothing on the board.
+        for index in 0..<burst { _ = try run("burst-plugin", user: "B\(index)", kind: "burst") }
+        try waitUntil(timeout: .seconds(120), "Every held run started: \(runs().count)") { runs().count == 1 + burst }
+        let statusStarted = Date()
+        _ = try runCLI(["status"], extraEnvironment: daemon)
+        try assert(Date().timeIntervalSince(statusStarted) < 10, "The bridge answers at once while \(1 + burst) agent runs are held.")
+        let held = try agentRuns()
+        try assert(held.count == 1 + burst && held.allSatisfy { $0["running"] as? Bool == true }, "\(held)")
         try FileManager.default.removeItem(at: hold)
         try waitUntil(timeout: .seconds(30), "The plugin's service hears agent.finished.") { finished()?["status"] as? String == "done" }
         try assert(finished()?["runID"] as? String == runID, "\(String(describing: finished()))")
@@ -335,7 +347,7 @@ extension LinuxUIFixture {
         try assert(pluginText(try query("dm-job")) == "no job", pluginText(try query("dm-job")))
         try attach("The agent's result created a task, and the popover shows it")
         try closePopover(popoverID)
-        try assert(try agentRuns().count == 0, "The finished run left agent runs.")
+        try waitUntil(timeout: .seconds(60), "Every run leaves agent runs once it ends.") { (try? agentRuns())?.isEmpty == true }
 
         // Failed, cancelled, and cut off with the daemon.
         try Data().write(to: URL(fileURLWithPath: executable + ".agent-fail"))
