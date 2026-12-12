@@ -382,7 +382,7 @@ Playhouse.render(h(DMs));
         self.assertIn("can't call MCP tools directly", refused["error"]["message"])
         self.assert_failure(self.call_cli("mcp", "call", "--tool", profile, expected_status=1)[0], "unavailable")
 
-    # case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
+    # case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. As many further runs held at once as the machine has CPUs, from another plugin, all start and are listed running, and the bridge still answers other requests at once while they run. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
     def test_plugin_agent_run_finishes_and_recovers(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-agent")
         environment = self.restart_service_environment("claude", executable)
@@ -395,11 +395,13 @@ Playhouse.render(h(DMs));
                                     manifest={"events": ["app.focus"]})
         self.write_installed_plugin("listener-plugin", self.LISTENER_SOURCE, placement="composerActions", presentation="headless",
                                     manifest={"events": ["agent.finished"]})
+        self.write_installed_plugin("burst-plugin", self.AGENT_PLUGIN_SOURCE, placement="mainSidebar", presentation="popover",
+                                    manifest={"events": ["agent.finished"]})
         schema = json.dumps({"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]})
-        def run(*extra, plugin="slack-dms", user="U7", expected_status=0, environment=environment):
+        def run(*extra, plugin="slack-dms", user="U7", kind="slack-task", expected_status=0, environment=environment):
             return self.call_cli("agent", "run", "--plugin", plugin, "--prompt", f"Draft a task for {user}.", "--model", "opus",
                                  "--allowed-tool", "mcp__claude_ai_Slack__slack_read_channel", "--allowed-tool", "mcp__claude_ai_Slack__slack_read_thread",
-                                 "--json-schema", schema, "--context", json.dumps({"kind": "slack-task", "userId": user}), *extra,
+                                 "--json-schema", schema, "--context", json.dumps({"kind": kind, "userId": user}), *extra,
                                  extra_environment=environment, expected_status=expected_status)[0]
         def finished():
             return self.plugin_state("slack-dms", environment).get("finished")
@@ -432,11 +434,23 @@ Playhouse.render(h(DMs));
                          ("opus", "mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread", json.loads(schema), False))
         self.assertEqual(launched["prompt"], "Draft a task for U7.")
         self.assertIsNone(finished(), "Nothing is heard while the agent runs.")
+        # As many more held runs as CPUs, from another plugin, leave the bridge answering at once.
+        burst = os.cpu_count() or 4
+        for index in range(burst):
+            # A kind its service ignores, so the burst leaves nothing on the board.
+            run(plugin="burst-plugin", user=f"B{index}", kind="burst")
+        self.wait_for(lambda: len(self.jsonl(f"{executable}.agent-runs")) == 1 + burst, "Every held run started.", timeout=120)
+        started = time.monotonic()
+        self.assert_success(self.call_cli("status", timeout=20, extra_environment=environment)[0])
+        self.assertLess(time.monotonic() - started, 10, f"The bridge answers at once while {1 + burst} agent runs are held.")
+        held = self.assert_success(self.call_cli("agent", "runs", extra_environment=environment)[0])["runs"]
+        self.assertEqual((len(held), all(entry["running"] for entry in held)), (1 + burst, True))
         hold.unlink()
         self.wait_for(lambda: (finished() or {}).get("status") == "done", "The plugin's service hears agent.finished.", timeout=30)
         self.assertEqual(finished(), {"status": "done", "userId": "U7", "runID": run_id, "error": None, "title": "Reply to Dana"})
         self.assertIn("Reply to Dana", board_titles(), "The service created the task from the structured result.")
-        self.assertEqual(self.assert_success(self.call_cli("agent", "runs", extra_environment=environment)[0])["runs"], [])
+        self.wait_for(lambda: self.assert_success(self.call_cli("agent", "runs", extra_environment=environment)[0])["runs"] == [],
+                      "Every run leaves agent runs once it ends.", timeout=60)
 
         # A failed run, and a cancelled one.
         Path(f"{executable}.agent-fail").touch()
