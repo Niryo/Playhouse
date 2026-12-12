@@ -65,6 +65,7 @@ extension ClaudeSessionRunner {
         workingDirectory: URL
     ) async throws -> [String: Any] {
         var environment = ClaudeCodeClient.childEnvironment(dataDirectoryOverride: owner?.dataDirectoryOverride ?? nil, configDirectoryOverride: configDirectoryOverride)
+        environment.merge(extraEnvironment) { _, extra in extra }
         if let effort { environment["CLAUDE_CODE_EFFORT_LEVEL"] = effort.rawValue }
 
         if let runsDirectory {

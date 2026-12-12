@@ -179,11 +179,24 @@ extension CodexAppServerClient {
         return threadID
     }
 
-    /// The MCP servers Codex configures for itself, with whether each needs the
-    /// user to sign in (`codex mcp login`).
-    package func mcpServerStatuses(workspace: ConversationWorkspaceContext) async throws -> [McpProviderStatus] {
+    /// The MCP servers Codex's configuration defines as seen from the task's folder
+    /// (`config/read`, with the repository's own layers), so each can be probed on
+    /// its own. Nil when Codex doesn't say.
+    package func mcpServerNames(workspace: ConversationWorkspaceContext) async throws -> [String]? {
         try await ensureInitialized(workspace: workspace)
-        let response = try await request(method: "mcpServerStatus/list", params: [:])
+        let response = try await request(method: "config/read", params: ["cwd": workspace.cwd.path])
+        guard let config = response["config"] as? [String: Any] else { return nil }
+        return ((config["mcp_servers"] as? [String: Any]) ?? [:]).keys.sorted()
+    }
+
+    /// The MCP servers Codex configures for itself, with whether each needs the
+    /// user to sign in (`codex mcp login`). Codex answers only once every server
+    /// it asks has started or timed out, so `serverName` limits it to one server.
+    package func mcpServerStatuses(
+        workspace: ConversationWorkspaceContext, serverName: String? = nil, timeout: Duration? = nil
+    ) async throws -> [McpProviderStatus] {
+        try await ensureInitialized(workspace: workspace)
+        let response = try await request(method: "mcpServerStatus/list", params: serverName.map { ["serverName": $0] } ?? [:], timeout: timeout)
         return (response["data"] as? [[String: Any]] ?? []).compactMap { server in
             guard let name = server["name"] as? String else { return nil }
             let auth = server["authStatus"] as? String ?? "unknown"

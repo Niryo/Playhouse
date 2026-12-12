@@ -1,6 +1,8 @@
 """Thread, model, question, and account protocol handlers."""
 
 import codex_fixture_turn_scenarios as _scenarios
+import codex_fixture_plugin as _plugin
+import threading
 
 
 def initialize(runtime, _session_state, message):
@@ -36,35 +38,59 @@ def models(runtime, _session_state, message):
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"data": models}})
 
 
-def mcp_status(runtime, _session_state, message):
-    # The servers a test seeds in `<executable>.mcp-status`, as Codex lists
-    # the ones its own configuration defines.
-    # Each request is logged to `<executable>.mcp-status-log` as it arrives, and
-    # `<executable>.mcp-status-delay` holds the seconds the answer takes, as Codex
-    # waits for slow servers to start before it answers.
-    with open(str(runtime.sys.argv[0]) + ".mcp-status-log", "a", encoding="utf-8") as log:
-        log.write(runtime.json.dumps({"method": "mcpServerStatus/list"}) + "\n")
-    delay = runtime.Path(str(runtime.sys.argv[0]) + ".mcp-status-delay")
-    if delay.exists():
-        runtime.time.sleep(float(delay.read_text(encoding="utf-8").strip() or "0"))
-    # While `<executable>.mcp-status-hold` exists the answer waits (up to five minutes,
-    # since a GTK test takes many slow accessibility reads before it releases it).
-    hold = runtime.Path(str(runtime.sys.argv[0]) + ".mcp-status-hold")
-    held_until = runtime.time.monotonic() + 300
-    while hold.exists() and runtime.time.monotonic() < held_until:
-        runtime.time.sleep(0.1)
-    # `<executable>.mcp-status-fail` makes the request fail, as when Codex can't be asked.
-    if runtime.Path(str(runtime.sys.argv[0]) + ".mcp-status-fail").exists():
-        runtime.write({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": "Fixture MCP status is unavailable."}})
+def config_read(runtime, _session_state, message):
+    # Codex's effective configuration: the servers a test seeds in `<executable>.mcp-status`
+    # stand for the ones its config.toml defines, which Playhouse then probes one at a time.
+    # `<executable>.config-read-fail` makes it fail, as a Codex that can't list its servers.
+    if runtime.Path(str(runtime.sys.argv[0]) + ".config-read-fail").exists():
+        runtime.write({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "Fixture config/read is unavailable."}})
         return
     seeded = runtime.Path(str(runtime.sys.argv[0]) + ".mcp-status")
     servers = runtime.json.loads(seeded.read_text(encoding="utf-8")) if seeded.exists() else []
+    runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {
+        "config": {"mcp_servers": {server["name"]: {} for server in servers}}, "origins": {}}})
+
+
+def mcp_status(runtime, _session_state, message):
+    # Answered on its own thread, as Codex answers each server when it has started,
+    # so a slow server doesn't hold back the others asked at the same time.
+    _plugin._locked_writes(runtime)
+    threading.Thread(target=_answer_mcp_status, args=(runtime, message), daemon=True).start()
+
+
+def _answer_mcp_status(runtime, message):
+    # The servers a test seeds in `<executable>.mcp-status`, as Codex lists the ones
+    # its own configuration defines; `serverName` asks about that one server only.
+    # Each request is logged to `<executable>.mcp-status-log` as it arrives, and
+    # `<executable>.mcp-status-delay` holds the seconds the answer takes, as Codex
+    # waits for slow servers to start before it answers.
+    base = str(runtime.sys.argv[0])
+    name = (message.get("params") or {}).get("serverName")
+    with open(base + ".mcp-status-log", "a", encoding="utf-8") as log:
+        log.write(runtime.json.dumps({"method": "mcpServerStatus/list", "serverName": name}) + "\n")
+    delay = runtime.Path(base + ".mcp-status-delay")
+    if delay.exists():
+        runtime.time.sleep(float(delay.read_text(encoding="utf-8").strip() or "0"))
+    # While `<executable>.mcp-status-hold` (every server) or `<executable>.mcp-status-hold-<name>`
+    # (that server) exists the answer waits, up to five minutes, since a GTK test takes many
+    # slow accessibility reads before it releases it.
+    holds = [runtime.Path(base + ".mcp-status-hold")] + ([runtime.Path(base + ".mcp-status-hold-" + name)] if name else [])
+    held_until = runtime.time.monotonic() + 300
+    while any(hold.exists() for hold in holds) and runtime.time.monotonic() < held_until:
+        runtime.time.sleep(0.1)
+    # `<executable>.mcp-status-fail` makes the request fail, as when Codex can't be asked, and
+    # `<executable>.mcp-status-fail-<name>` makes that one server's request fail.
+    if runtime.Path(base + ".mcp-status-fail").exists() or (name and runtime.Path(base + ".mcp-status-fail-" + name).exists()):
+        runtime.write({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": "Fixture MCP status is unavailable."}})
+        return
+    seeded = runtime.Path(base + ".mcp-status")
+    servers = runtime.json.loads(seeded.read_text(encoding="utf-8")) if seeded.exists() else []
     # A sign-in finishes when a test writes the server's name to
     # `<executable>.mcp-callback`, as the browser's redirect would.
-    callback = runtime.Path(str(runtime.sys.argv[0]) + ".mcp-callback")
+    callback = runtime.Path(base + ".mcp-callback")
     signed_in = set(callback.read_text(encoding="utf-8").split("\n")) if callback.exists() else set()
     servers = [{**server, "authStatus": "oAuth"} if server.get("name") in signed_in and server.get("authStatus") == "notLoggedIn" else server
-               for server in servers]
+               for server in servers if name is None or server.get("name") == name]
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"data": servers, "nextCursor": None}})
 
 

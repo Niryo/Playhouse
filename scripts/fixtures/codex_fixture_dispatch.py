@@ -85,6 +85,8 @@ def handle_message(runtime, _session_state, message):
         return _protocol.initialize(runtime, _session_state, message)
     elif message.get("method") == "model/list":
         return _protocol.models(runtime, _session_state, message)
+    elif message.get("method") == "config/read":
+        return _protocol.config_read(runtime, _session_state, message)
     elif message.get("method") == "mcpServerStatus/list":
         return _protocol.mcp_status(runtime, _session_state, message)
     elif message.get("method") == "mcpServer/oauth/login":

@@ -284,6 +284,8 @@ package struct McpServersSectionView: PHView {
                         AtomSpacer()
                         if server.needsSignIn {
                             connectorSignInButton(server)
+                        } else if let probing = status?.probingProviders(server.name), !probing.isEmpty {
+                            probingMark(name: server.name, providers: probing, testID: "mcp-connector-probing-\(server.name)")
                         } else {
                             CatalogRows.badge(server.status, icon: .circleFill, color: "secondary")
                         }
@@ -334,6 +336,15 @@ package struct McpServersSectionView: PHView {
                 AtomText(props: TextProps(text: waiting ? "Waiting…" : "Sign in", size: 10, weight: "medium", color: "orange", lineLimit: 1))
             }
         }
+    }
+
+    /// A server an agent is still probing: its status shows when that agent answers,
+    /// while the other servers' statuses already show.
+    private func probingMark(name: String, providers: [ConversationProvider], testID: String) -> some PHView {
+        AtomSpinner(
+            props: SpinnerProps(size: "mini"),
+            common: AtomCommon(testID: testID, label: "Checking \(name) with \(ConversationProvider.names(providers))…", help: "Asking \(ConversationProvider.names(providers)) whether \(name) starts and needs a sign-in")
+        )
     }
 
     private func emptyState(_ text: String, identifier: String) -> some PHView {
@@ -390,6 +401,9 @@ package struct McpServersSectionView: PHView {
                 }
             } controls: {
                 // Outside the click-to-open area, so the buttons get their own clicks.
+                if let probing = status?.probingProviders(server.name), !probing.isEmpty {
+                    probingMark(name: server.name, providers: probing, testID: "mcp-probing-\(key)")
+                }
                 signInButtons(server, key: key)
                 if server.issue != nil, server.scope != .managed {
                     CatalogRows.fixButton(name: server.name, testID: "mcp-fix-\(key)", disabled: isFixing) { fix(server) }
