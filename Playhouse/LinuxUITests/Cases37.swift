@@ -515,8 +515,14 @@ extension LinuxUIFixture {
             return (view.text ?? "").contains(text) || view.name.contains(text)
         }
         for text in [heldText, "Keep going.", queuedText] {
-            try assert(try transcriptScan { try self.queryAll("user-message-*").contains { $0.name == text } },
-                       "The user bubble shows exactly \(text)")
+            var bubbles = Set<String>()
+            let shown = try transcriptScan {
+                let names = try self.queryAll("user-message-*").map(\.name)
+                bubbles.formUnion(names)
+                return names.contains(text)
+            }
+            if !shown { try? attach("failure-window") }
+            try assert(shown, "The user bubble shows exactly \(text); bubbles seen while scrolling: \(bubbles.sorted())")
         }
         try assert(try transcriptScan { try transcriptShows("STEERED: Keep going.") }, "Claude received the steer as written.")
         try assert(try !transcriptScan { try transcriptShows(todoTag) }, "The transcript hides the todo context.")

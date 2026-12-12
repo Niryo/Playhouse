@@ -342,6 +342,8 @@ final class ModelStoreTests: XCTestCase {
             context.insert(BoardTask(title: "Older store"))
             try context.save()
             try container.pool.write { db in
+                // SQLite can't drop an indexed column, and a store from before the column has no index on it.
+                try db.execute(sql: "DROP INDEX board_tasks_pending_continue")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN limitContinueAt")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN labelIDsData")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN todosData")
