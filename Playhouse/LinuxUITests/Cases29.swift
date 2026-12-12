@@ -620,17 +620,19 @@ extension LinuxUIFixture {
         try answerQuestionIfAsked()
     }
 
-    // case-contract: test_mcp_status_reports_sign_in_per_provider | Opening the MCP page asks both agents on its own, with no button to press, which servers they start and which need a sign-in, showing Checking sign-in… while they answer and asking again whenever the page is opened, with their last answer shown at once until the new one arrives: Claude Code, asked with the task's own MCP bridge, reports each server including the ones Playhouse passes it, and Codex reports its own; a server that needs a sign-in shows a Sign in badge with the Claude or Codex logo on its row (labelled Sign in for Claude or Sign in for Codex), and the claude.ai connectors and plugin servers Claude Code starts that no file defines are listed under Also started by Claude Code in the Managed section, a connector that needs a sign-in with the same badge. Asking for one provider only asks that provider. An agent that can't be asked is reported by name on the page while the other agent's answer is still shown. The agents are asked at the same time and each one's answer shows as soon as it arrives (mcp status --progress true streams it as an mcp_status_provider event), so Claude Code's badges appear while Codex is still checking and the check takes as long as the slower agent rather than both in turn; a check asked for while the same one is running, such as the page reopened before Codex answered, joins it so each agent is asked once, and a check after it finished asks again.
+    // case-contract: test_mcp_status_reports_sign_in_per_provider | Opening the MCP page asks both agents on its own, with no button to press, which servers they start and which need a sign-in, showing Checking sign-in… while they answer and asking again whenever the page is opened, with their last answer shown at once until the new one arrives: Claude Code, asked with the task's own MCP bridge, reports each server including the ones Playhouse passes it, and Codex reports its own; a server that needs a sign-in shows a Sign in badge with the Claude or Codex logo on its row (labelled Sign in for Claude or Sign in for Codex), and the claude.ai connectors and plugin servers Claude Code starts that no file defines are listed under Also started by Claude Code in the Managed section, a connector that needs a sign-in with the same badge. Asking for one provider only asks that provider. An agent that can't be asked is reported by name on the page while the other agent's answer is still shown. The agents are asked at the same time and each server on its own, and each server's status shows as soon as it is known (mcp status --progress true streams each answer as an mcp_status_provider event naming the servers still being probed), while a server still being probed shows a loader on its row labelled Checking <server> with <agent>: Codex probes each server its configuration defines with its own request, four at a time, so a fifth starts only when one answers, and codex-tool's answer shows while slow codex-remote is still probed; Claude Code answers at once, reporting a server that is still connecting as pending, connects four servers at a time and is asked again until the pending one has settled, which keeps a loader on its row until then; Claude Code's badges appear while Codex is still checking. A Codex server that can't be checked is named in the page's error while the other servers' statuses still show, and a Codex that can't list its servers is asked for all of them at once. A check asked for while the same one is running, such as the page reopened before Codex answered, joins it and gets what already arrived, so Claude Code and each Codex server are asked once, and a check after it finished asks again.
     func test_mcp_status_reports_sign_in_per_provider() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let codexPath = try unwrap(codexFixtureExecutable, "Codex fixture")
         let codexStatus = URL(fileURLWithPath: codexPath + ".mcp-status")
-        let codexStatusFail = URL(fileURLWithPath: codexPath + ".mcp-status-fail")
+        let codexStatusFail = URL(fileURLWithPath: codexPath + ".mcp-status-fail-codex-remote")
+        let codexConfigReadFail = URL(fileURLWithPath: codexPath + ".config-read-fail")
         let codexHold = URL(fileURLWithPath: codexPath + ".mcp-status-hold")
+        let codexRemoteHold = URL(fileURLWithPath: codexPath + ".mcp-status-hold-codex-remote")
         let codexLog = URL(fileURLWithPath: codexPath + ".mcp-status-log")
-        [codexStatusFail, codexHold, codexLog].forEach { try? FileManager.default.removeItem(at: $0) }
+        [codexStatusFail, codexConfigReadFail, codexHold, codexRemoteHold, codexLog].forEach { try? FileManager.default.removeItem(at: $0) }
         defer {
-            [codexStatus, codexStatusFail, codexHold, codexLog].forEach { try? FileManager.default.removeItem(at: $0) }
+            [codexStatus, codexStatusFail, codexConfigReadFail, codexHold, codexRemoteHold, codexLog].forEach { try? FileManager.default.removeItem(at: $0) }
         }
         let repository = try makeSkillRepository("mcp-status-repo", skills: [:])
         try writeMcpJSON(mcpClaudeState, ["mcpServers": ["claude-remote": ["type": "http", "url": "https://remote.example.com/mcp"]]])
@@ -651,9 +653,19 @@ extension LinuxUIFixture {
         let claudeHold = URL(fileURLWithPath: claude.path + ".mcp-status-hold")
         try "Hold the sign-in status.\n".write(to: claudeHold, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: claudeHold) }
-        // Codex, waiting for its slow servers, holds its answer until Claude Code's was seen.
-        try "Hold the sign-in status.\n".write(to: codexHold, atomically: true, encoding: .utf8)
-        func asked(_ log: URL) -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        // plugin:kit:helper is still connecting in Claude Code, and Codex answers codex-tool at
+        // once while codex-remote, slow to start, holds its answer until the page was reopened.
+        let claudePending = URL(fileURLWithPath: claude.path + ".mcp-status-pending-plugin:kit:helper")
+        try "Still connecting.\n".write(to: claudePending, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: claudePending) }
+        try "Hold codex-remote.\n".write(to: codexRemoteHold, atomically: true, encoding: .utf8)
+        func logged(_ log: URL) -> [[String: Any]] {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+            }
+        }
+        /// Each Codex server probed, and each Claude Code process asked (its first answer).
+        func asked(_ log: URL) -> Int { logged(log).filter { ($0["answer"] as? Int ?? 1) == 1 }.count }
         let claudeLog = URL(fileURLWithPath: claude.path + ".mcp-status-log")
         try launchApp(defaultParent: fixture.parent.path)
         let task = try createSkillsTask("MCP status", repositories: [repository], provider: "claude")
@@ -668,10 +680,24 @@ extension LinuxUIFixture {
         try FileManager.default.removeItem(at: claudeHold)
         try selectSkillsTab("Global", picker: "mcp-tab-picker")
         _ = try waitFor("mcp-row-claude-remote", timeout: .seconds(10))
+        // Each server is probed on its own: codex-tool's answer shows while codex-remote still has a loader.
+        let probing = try waitFor("mcp-probing-codex-remote", timeout: .seconds(10))
+        try assert(accessibleLabelOrValue(of: probing).contains("Checking codex-remote with Codex"), "The loader names the server and agent: \(probing)")
+        try waitForAbsence("mcp-probing-codex-tool", timeout: .seconds(10))
         _ = try waitFor("mcp-signin-claude-remote-claude", timeout: .seconds(30))
         try assert(exists("mcp-checking-status"), "Claude Code's answer shows while Codex is still checking.")
-        try assert(!exists("mcp-signin-codex-remote-codex"), "Codex hasn't answered yet.")
-        try attach("Claude's answer shows while Codex is still checking")
+        try assert(exists("mcp-probing-codex-remote") && !exists("mcp-signin-codex-remote-codex"), "Codex hasn't answered for codex-remote yet.")
+        try attach("Each server shows its status as it answers")
+        try attach("A loader on the server Codex is still probing", elementID: "skills-page")
+        // A server Claude Code is still connecting shows a loader until it has settled.
+        try selectSkillsTab("Managed", picker: "mcp-tab-picker")
+        _ = try waitFor("mcp-connector-probing-plugin:kit:helper", timeout: .seconds(10))
+        try assert(exists("mcp-connector-signin-claude.ai Notes"), "The connectors that have settled already show.")
+        try attach("A server Claude Code is still connecting")
+        try attach("A loader on the server Claude Code is still connecting", elementID: "skills-page")
+        try FileManager.default.removeItem(at: claudePending)
+        try waitForAbsence("mcp-connector-probing-plugin:kit:helper", timeout: .seconds(20))
+        try assert(exists("mcp-connector-plugin:kit:helper"), "The settled server is still listed.")
         // Leaving the page and coming back while Codex is still answering shows what has
         // arrived at once and joins the check that is running instead of asking Codex again.
         try selectSkillsTab("Skills", picker: "skills-kind-picker")
@@ -680,10 +706,12 @@ extension LinuxUIFixture {
         try selectSkillsTab("Global", picker: "mcp-tab-picker")
         _ = try waitFor("mcp-signin-claude-remote-claude", timeout: .seconds(10))
         try assert(exists("mcp-checking-status"), "Coming back shows Claude Code's answer while the page is still checking.")
-        try FileManager.default.removeItem(at: codexHold)
+        try assert(exists("mcp-probing-codex-remote"), "Coming back joins the probe of codex-remote that is still running.")
+        try FileManager.default.removeItem(at: codexRemoteHold)
         _ = try waitFor("mcp-signin-codex-remote-codex", timeout: .seconds(30))
-        try assert(asked(codexLog) == 1, "Coming back while Codex is answering doesn't ask Codex a second time: \(asked(codexLog))")
-        try assert(asked(claudeLog) == 2, "Claude Code, which had answered, is asked again: \(asked(claudeLog))")
+        try waitForAbsence("mcp-probing-codex-remote", timeout: .seconds(10))
+        try assert(asked(codexLog) == 2, "Codex probed each server once: coming back while it was answering didn't ask again: \(asked(codexLog))")
+        try waitUntil(timeout: .seconds(10), "Claude Code, which had answered, is asked again: \(asked(claudeLog))") { asked(claudeLog) == 2 }
         try assert(!exists("mcp-signin-codex-tool-codex"), "A server that needs no sign-in is not marked.")
         // The narrow card keeps a row's sign-in badge, a provider logo and "Sign in", inside it beside the name.
         for (server, provider) in [("claude-remote", "Claude"), ("codex-remote", "Codex")] {
@@ -722,7 +750,7 @@ extension LinuxUIFixture {
         try replaceText(in: waitFor("mcp-search"), with: "")
         _ = try waitFor("mcp-connector-plugin:kit:helper", timeout: .seconds(5))
 
-        // Opening the page again asks again, now with Codex unable to answer.
+        // Opening the page again asks again, now with Codex unable to check codex-remote.
         try "Fail the status request.\n".write(to: codexStatusFail, atomically: true, encoding: .utf8)
         try "Hold the sign-in status.\n".write(to: claudeHold, atomically: true, encoding: .utf8)
         try "Hold the sign-in status.\n".write(to: codexHold, atomically: true, encoding: .utf8)
@@ -741,6 +769,8 @@ extension LinuxUIFixture {
         }
         try assert(exists("mcp-signin-claude-remote-claude"), "The other agent's answer is still shown.")
         try assert(!exists("mcp-signin-codex-remote-codex"), "Codex's earlier answer is not kept as if it were current.")
+        try assert(accessibleLabelOrValue(of: try query("mcp-error")).contains("Couldn't check codex-remote"), "The server that couldn't be checked is named.")
+        try assert(!exists("mcp-probing-codex-tool") && !exists("mcp-probing-codex-remote"), "Nothing is still being probed.")
         try attach("Opening the page when Codex can't be asked")
         try FileManager.default.removeItem(at: codexStatusFail)
 
@@ -758,6 +788,11 @@ extension LinuxUIFixture {
         try assertCLIError(try runCLI(["mcp", "status", "--task", taskID, "--progress", "maybe"], expectedStatus: 2), code: "invalid_argument")
         try assert(((report["claude"] as? [[String: Any]]) ?? []).contains { $0["name"] as? String == "codex-tool" && $0["status"] as? String == "connected" },
                    "Claude is asked with the servers Playhouse passes it.")
+        try "Can't list servers.\n".write(to: codexConfigReadFail, atomically: true, encoding: .utf8)
+        let whole = try unwrap(try runCLI(["mcp", "status", "--task", taskID, "--provider", "codex"])["result"] as? [String: Any], "report without a server list")
+        try assert(Set(((whole["codex"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }) == ["codex-remote", "codex-tool"],
+                   "A Codex that can't list its servers is asked for all of them at once: \(whole)")
+        try FileManager.default.removeItem(at: codexConfigReadFail)
         try FileManager.default.removeItem(at: codexStatus)
         let noCodex = try unwrap(try runCLI(["mcp", "status", "--task", taskID], extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": "none"])["result"] as? [String: Any], "report without Codex")
         try assert((noCodex["errors"] as? [String: Any])?["codex"] != nil, "An agent that can't be asked is reported by name.")
@@ -807,7 +842,8 @@ extension LinuxUIFixture {
         try selectSkillsTab("Global", picker: "mcp-tab-picker")
 
         let claudeBadge = try waitFor("mcp-signin-shared-remote-claude", timeout: .seconds(30))
-        try assert(exists("mcp-signin-codex-remote-codex"), "codex-remote needs a Codex sign-in.")
+        // Codex answers each server on its own, so its badges may follow Claude Code's.
+        _ = try waitFor("mcp-signin-codex-remote-codex", timeout: .seconds(10))
         let sharedCodexBadge = try waitFor("mcp-signin-shared-remote-codex", timeout: .seconds(3))
         try assert(exists("mcp-row-shared-remote"), "A server both agents have gets a sign-in button for each of them on the same row.")
         try assert(sharedCodexBadge.width < (try waitFor("mcp-signin-codex-remote-codex")).width,

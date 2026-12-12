@@ -84,6 +84,8 @@ package final class ClaudeSessionRunner {
     package let executable: String
     package let configDirectoryOverride: String?
     package let persistsSessions: Bool
+    /// Variables this run's process gets on top of every Claude Code process's own.
+    package var extraEnvironment: [String: String] = [:]
     package weak var owner: ClaudeCodeClient?
 
     package var outputPump: ProviderOutputPump?

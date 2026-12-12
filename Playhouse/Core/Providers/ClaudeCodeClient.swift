@@ -323,6 +323,43 @@ package final class ClaudeCodeClient: ConversationProviderClient {
         return capabilities
     }
 
+    /// Claude Code's MCP servers for the workspace, each with its status. Claude Code
+    /// answers at once and reports a server that is still connecting as `pending`, so
+    /// one session keeps asking until every server has settled (or `settleTimeout`
+    /// passes), reporting each answer that changed to `onAnswer`. Claude Code connects
+    /// `connectionBatchSize` servers at a time.
+    package func mcpServerStatuses(
+        workspace: ConversationWorkspaceContext, connectionBatchSize: Int,
+        settleTimeout: Duration = .seconds(120), pollInterval: Duration = .seconds(1),
+        onAnswer: @MainActor ([ConversationProviderCapabilities.MCPServer]) -> Void
+    ) async throws -> [ConversationProviderCapabilities.MCPServer] {
+        func servers(_ response: [String: Any]) -> [ConversationProviderCapabilities.MCPServer] {
+            (response["mcpServers"] as? [[String: Any]] ?? []).compactMap { server in
+                guard let name = server["name"] as? String else { return nil }
+                return .init(name: name, status: server["status"] as? String ?? "unknown")
+            }
+        }
+        var latest: [ConversationProviderCapabilities.MCPServer] = []
+        let batch = String(connectionBatchSize)
+        _ = try await withMetadataSession(
+            workspace: workspace,
+            environment: ["MCP_SERVER_CONNECTION_BATCH_SIZE": batch, "MCP_REMOTE_SERVER_CONNECTION_BATCH_SIZE": batch]
+        ) { runner in
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: settleTimeout)
+            latest = servers(try await runner.controlRequest(["subtype": "mcp_status"]))
+            onAnswer(latest)
+            while latest.contains(where: { $0.status == "pending" }), clock.now < deadline {
+                try await Task.sleep(for: pollInterval)
+                let next = servers(try await runner.controlRequest(["subtype": "mcp_status"]))
+                if next != latest { onAnswer(next) }
+                latest = next
+            }
+            return [:]
+        }
+        return latest
+    }
+
     /// A sign-in in progress for one MCP server. Claude Code listens for the
     /// browser's redirect inside its own process, so that process stays up until
     /// the sign-in finishes, fails, or times out.
@@ -922,6 +959,7 @@ package final class ClaudeCodeClient: ConversationProviderClient {
     /// request is made, and reads its initialize response plus one extra query.
     package func withMetadataSession(
         workspace: ConversationWorkspaceContext,
+        environment: [String: String] = [:],
         _ query: (ClaudeSessionRunner) async throws -> [String: Any]
     ) async throws -> MetadataResponse {
         guard let executable = executablePath else { throw ClientError.cliNotFound }
@@ -932,6 +970,7 @@ package final class ClaudeCodeClient: ConversationProviderClient {
             persistsSessions: false,
             owner: nil
         )
+        runner.extraEnvironment = environment
         defer { runner.shutdown() }
         let initialize = try await runner.launch(
             resume: false, mode: .code, modelID: Self.defaultModelID, effort: nil,

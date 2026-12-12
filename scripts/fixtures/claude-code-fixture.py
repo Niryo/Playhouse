@@ -1116,14 +1116,20 @@ def main():
                 # The servers a test seeds in `<executable>.mcp-status` (such as a
                 # claude.ai connector), then each server this run was passed with
                 # --mcp-config, as Claude Code reports the servers it starts.
-                # `<executable>.mcp-status-delay` holds the seconds the answer takes,
-                # so a test can see the page while it is still checking.
-                # Each request is logged to `<executable>.mcp-status-log` as it arrives,
-                # so a test can count how many checks reached Claude Code.
+                # `<executable>.mcp-status-delay` holds the seconds the process's first answer
+                # takes, so a test can see the page while it is still checking; Playhouse asks
+                # again while servers are pending, and those answers come at once.
+                # Each request is logged to `<executable>.mcp-status-log` as it arrives, with the
+                # connection batch sizes this process was started with, so a test can count how
+                # many checks reached Claude Code.
+                answers = globals().setdefault("_mcp_status_answers", [0])
+                answers[0] += 1
                 with open(str(sys.argv[0]) + ".mcp-status-log", "a", encoding="utf-8") as log:
-                    log.write(json.dumps({"subtype": "mcp_status"}) + "\n")
+                    log.write(json.dumps({"subtype": "mcp_status", "answer": answers[0],
+                                          "batch": os.environ.get("MCP_SERVER_CONNECTION_BATCH_SIZE"),
+                                          "remoteBatch": os.environ.get("MCP_REMOTE_SERVER_CONNECTION_BATCH_SIZE")}) + "\n")
                 delay = Path(str(sys.argv[0]) + ".mcp-status-delay")
-                if delay.exists():
+                if delay.exists() and answers[0] == 1:
                     time.sleep(float(delay.read_text(encoding="utf-8").strip() or "0"))
                 # While `<executable>.mcp-status-hold` exists the answer waits (up to a minute),
                 # so a test can see the checking state however long opening the page takes.
@@ -1138,6 +1144,10 @@ def main():
                 callback = Path(str(sys.argv[0]) + ".mcp-callback")
                 signed_in = set(callback.read_text(encoding="utf-8").split("\n")) if callback.exists() else set()
                 servers = [{**server, "status": "connected"} if server.get("name") in signed_in and server.get("status") == "needs-auth" else server
+                           for server in servers]
+                # While `<executable>.mcp-status-pending-<name>` exists that server is still
+                # connecting, reported as pending, as Claude Code reports a slow server.
+                servers = [{**server, "status": "pending"} if Path(str(sys.argv[0]) + ".mcp-status-pending-" + server.get("name", "")).exists() else server
                            for server in servers]
                 if "--mcp-config" in sys.argv:
                     passed = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1]).get("mcpServers", {})

@@ -403,6 +403,8 @@ package struct McpStatusReport: Codable, Equatable, Sendable {
     package var opencode: [McpProviderStatus] = []
     /// A provider that could not be asked, with why.
     package var errors: [String: String] = [:]
+    /// The servers each provider is still probing, by provider, while a check streams.
+    package var probing: [String: [String]] = [:]
 
     package func statuses(for provider: ConversationProvider) -> [McpProviderStatus] {
         switch provider {
@@ -412,6 +414,11 @@ package struct McpStatusReport: Codable, Equatable, Sendable {
         }
     }
 
+    /// The providers still probing the server.
+    package func probingProviders(_ name: String) -> [ConversationProvider] {
+        ConversationProvider.allCases.filter { probing[$0.rawValue]?.contains(name) == true }
+    }
+
     package init(claude: [McpProviderStatus] = [], codex: [McpProviderStatus] = [], opencode: [McpProviderStatus] = [], errors: [String: String] = [:]) {
         self.claude = claude
         self.codex = codex
@@ -419,28 +426,56 @@ package struct McpStatusReport: Codable, Equatable, Sendable {
         self.errors = errors
     }
 
-    /// Replaces one provider's part with its newer answer, keeping the others.
+    package init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        claude = try container.decodeIfPresent([McpProviderStatus].self, forKey: .claude) ?? []
+        codex = try container.decodeIfPresent([McpProviderStatus].self, forKey: .codex) ?? []
+        opencode = try container.decodeIfPresent([McpProviderStatus].self, forKey: .opencode) ?? []
+        errors = try container.decodeIfPresent([String: String].self, forKey: .errors) ?? [:]
+        probing = try container.decodeIfPresent([String: [String]].self, forKey: .probing) ?? [:]
+    }
+
+    /// Takes in one provider's newer answer, keeping the others. A partial answer
+    /// replaces only the servers it reports, so a server still being probed keeps
+    /// its last known status; the provider's complete answer replaces its part.
     package mutating func apply(_ update: McpProviderStatusUpdate) {
-        switch update.provider {
-        case .claude: claude = update.statuses
-        case .codex: codex = update.statuses
-        case .opencode: opencode = update.statuses
+        var part = statuses(for: update.provider)
+        if update.complete {
+            part = update.statuses
+        } else {
+            for status in update.statuses {
+                if let index = part.firstIndex(where: { $0.name == status.name }) { part[index] = status } else { part.append(status) }
+            }
         }
-        errors[update.provider.rawValue] = update.error
+        switch update.provider {
+        case .claude: claude = part
+        case .codex: codex = part
+        case .opencode: opencode = part
+        }
+        probing[update.provider.rawValue] = update.probing.isEmpty ? nil : update.probing
+        if update.complete || update.error != nil { errors[update.provider.rawValue] = update.error }
     }
 }
 
-/// One provider's answer to an MCP status check, streamed as soon as it arrives
-/// so a slow provider doesn't hold back the others.
+/// A provider's answer to an MCP status check, streamed as it arrives: each
+/// server's status as soon as it is known, while the others are still probed,
+/// so neither a slow provider nor a slow server holds back the rest.
 package struct McpProviderStatusUpdate: Codable, Equatable, Sendable {
     package let provider: ConversationProvider
+    /// The servers this answer reports; all of them when `complete`.
     package var statuses: [McpProviderStatus] = []
-    /// Why the provider could not be asked.
+    /// The servers the provider is still probing after this answer.
+    package var probing: [String] = []
+    /// The provider's full answer, which ends its check.
+    package var complete: Bool
+    /// Why the provider, or some of its servers, could not be asked.
     package var error: String?
 
-    package init(provider: ConversationProvider, statuses: [McpProviderStatus] = [], error: String? = nil) {
+    package init(provider: ConversationProvider, statuses: [McpProviderStatus] = [], probing: [String] = [], complete: Bool = true, error: String? = nil) {
         self.provider = provider
         self.statuses = statuses
+        self.probing = probing
+        self.complete = complete
         self.error = error
     }
 }
