@@ -67,9 +67,17 @@ extension LinuxUIFixture {
         let customTitle = "Write a concise task title of at most 8 words, in the imperative mood, for this request. Return only the title:"
         try replaceText(in: revealInSettingsPage30("system-prompt-editor-task-title"), with: customTitle)
         _ = try waitFor("system-prompt-save-task-title", timeout: .seconds(5)) { $0.enabled }
-        try click(revealInSettingsPage30("system-prompt-save-task-title"))
-        try waitUntil(timeout: .seconds(10), "Saving should store the prompt through the settings the CLI reads.") {
-            (try? prompt("task-title"))?["text"] as? String == customTitle
+        let saveTitle = try revealInSettingsPage30("system-prompt-save-task-title")
+        try click(saveTitle)
+        do {
+            try waitUntil(timeout: .seconds(10), "Saving should store the prompt through the settings the CLI reads.") {
+                (try? prompt("task-title"))?["text"] as? String == customTitle
+            }
+        } catch {
+            let now = (try? query("system-prompt-save-task-title")) ?? nil
+            throw LinuxUITestFailure(message: "Saving should store the prompt through the settings the CLI reads. Save clicked at "
+                + "\(saveTitle.bounds), now \(now.map { "\($0.bounds) enabled \($0.enabled)" } ?? "gone") in window \(try windowBounds()); "
+                + "status \(status("task-title")), editor \(editorText("task-title").prefix(40))")
         }
         try assert(try prompt("task-title")["custom"] as? Bool == true, "The saved title prompt is custom")
         try waitUntil(timeout: .seconds(5), "A saved change shows Custom.") { status("task-title") == "Custom" }
@@ -696,7 +704,10 @@ extension LinuxUIFixture {
             // The title itself only needs to be below the page's header; its form's rows, below it.
             let visibleTop = id == "name:System Prompts" ? try waitFor("close-workspace-settings").bottom : title.bottom
             let up = target.top < visibleTop
-            guard up || target.bottom > windowBottom - 4 else { return target }
+            // A press in the last ~20 points above the window's bottom edge doesn't reach the page's
+            // controls (a Save button there missed at 18 points up and took a press at 27), so a
+            // row that shows there isn't yet clickable.
+            guard up || target.bottom > windowBottom - 24 else { return target }
             let before = target.bounds
             let formY = (max(title.bottom, visibleTop) + windowBottom) / 2
             _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(title.left + 10), String(formY), "click", up ? "4" : "5"])

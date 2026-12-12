@@ -291,8 +291,10 @@ extension LinuxUIFixture {
         let sidebarStack = try r30SidebarRow("plugin-catalog-atom-Stack")
         try hover(sidebarStack)
         // The row's rendered text, which GTK keeps on the row's own Text, and its label.
+        var lastShown = ""
         func shows(_ words: String, label: String) throws -> Bool {
             let text = pluginText(try query("stack-hover-text")), name = try query("stack-hover")?.name
+            lastShown = "text \(text), label \(name ?? "nil")"
             return text == words && name == label
         }
         try waitUntil(timeout: .seconds(5), "The row starts idle.") { try shows("Hover this row", label: "idle") }
@@ -301,7 +303,11 @@ extension LinuxUIFixture {
         try attach("Stack atom- hovered row in the catalog")
         try attach("Stack atom- a hovered row", elementID: "stack-hover")
         try hover(sidebarStack)
-        try waitUntil(timeout: .seconds(5), "Leaving the row turns it back to idle.") { try shows("Hover this row", label: "idle") }
+        do {
+            try waitUntil(timeout: .seconds(5), "Leaving the row turns it back to idle.") { try shows("Hover this row", label: "idle") }
+        } catch {
+            throw LinuxUITestFailure(message: "Leaving the row turns it back to idle; last shown: \(lastShown)")
+        }
         try assert(abs((try waitFor("stack-edges")).width - 160) <= 1, "maxWidth caps the stretched row at 160 points.")
 
         // Text: selectable.

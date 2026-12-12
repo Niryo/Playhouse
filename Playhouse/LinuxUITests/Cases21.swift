@@ -561,7 +561,9 @@ extension LinuxUIFixture {
     // case-contract: test_claude_steers_turn_parked_on_background_work | A Claude turn whose result is already out while a background shell keeps it open is still steerable: a queued follow-up's Steer reaches the running turn instead of silently staying queued, leaves the queue, appears in the conversation, and the turn waits for Claude's answer to it before the woken parent turn ends the send. The steered follow-up is recorded inside the turn it steered rather than as a turn of its own, so the transcript keeps it in order: while the turn runs and after it ends, the turn's work stays above its bubble, as does the answer given before it while it is shown, and what the turn said after it renders below it. Once Claude's answer to the steer has its own result while the shell still holds the turn open, that answer is already recorded in history exactly once, below the steered follow-up with the answer given before the steer above it, and stays shown rather than living only in the stream; after the turn ends both earlier answers are kept once as commentary and only the woken parent turn's answer is final.
     func test_claude_steers_turn_parked_on_background_work() throws {
         let executable = try installClaudeFixtureExecutable(named: "claude-fixture-parked-steer")
-        try writeMarker(executable, "steered-answer-pause", "")
+        // The checks between the answer's result and the release (history read, layout checks,
+        // screenshot) can outlast the fixture's 30 s default pause under load.
+        try writeMarker(executable, "steered-answer-pause", Self.linuxFixtureHoldSeconds)
         defer {
             try? writeMarker(executable, "steered-answer-release", "Release the steered-answer fixture pause.\n")
             for suffix in ["steered-answer-pause", "steered-answer-ready", "steered-answer-release"] {
