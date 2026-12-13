@@ -141,6 +141,10 @@ private final class PlayhouseApplicationDelegate: NSObject, NSApplicationDelegat
     static var terminationHandler: (() async -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        // Only with PLAYHOUSE_PERF_LOG set (scripts/perf/run-macos-tart.sh).
+        PerfHarnessLog.installIfRequested()
+        #endif
         PHInputOrigin.install()
         // Monaco loads once per session, so the first diff opens into a warm editor.
         MonacoDiffWebViewHost.shared.prewarm()

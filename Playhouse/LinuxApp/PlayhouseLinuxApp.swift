@@ -99,6 +99,7 @@ struct PlayhouseLinuxApp: App {
                     .environment(agentUsageModel)
                     .environment(pluginRegistry)
                     .inspect(.onCreate) { widget in
+                        LinuxPerfLog.install()
                         Self.addSearchTasksShortcut(to: widget.widgetPointer)
                         playhouse_gtk_disable_inspector_keys(widget.widgetPointer)
                         Self.addScrollerStyles()
@@ -194,7 +195,10 @@ private struct LinuxMainWindow: PHView {
         .task(id: appearance) { playhouse_gtk_prefer_dark_theme(appearance == "light" ? 0 : 1) }
         .task { playhouse_gtk_disable_label_select_on_focus() }
         .task { PHDialogFocusReturn.install() }
-        .task(id: pluginsRevision) { await pluginRegistry.reload() }
+        .task(id: pluginsRevision) {
+            await pluginRegistry.reload()
+            LinuxPerfLog.mark("plugins-loaded")
+        }
         .task {
             guard !isLifecycleReady else { return }
             do {
@@ -206,6 +210,7 @@ private struct LinuxMainWindow: PHView {
                 cpuUsageModel.start()
                 updates.start()
                 isLifecycleReady = true
+                LinuxPerfLog.mark("lifecycle-ready")
             } catch {
                 lifecycleError = error.localizedDescription
             }
