@@ -1966,6 +1966,28 @@ static inline void playhouse_gtk_add_window_shortcut(GtkWidget *widget, guint ke
     gtk_widget_add_controller(widget, controller);
 }
 
+/// Gives `widget`'s window a hidden titlebar before GTK realizes it: GTK then decorates the window
+/// itself (client-side decorations) without its default header bar, and asks the window manager
+/// for no frame, so the window's content (`PHGtkWindowTitleBar`) starts at its top edge. Without
+/// a compositor GTK draws a solid frame around such a window instead of a shadow; the window's
+/// content is drawn edge to edge, as a macOS window's is, so that frame is removed too.
+static inline void playhouse_gtk_hide_window_titlebar(GtkWidget *widget) {
+    GtkWindow *window = GTK_WINDOW(widget);
+    if (gtk_window_get_titlebar(window) != NULL) return;
+    if (gtk_widget_get_realized(widget)) {
+        g_warning("playhouse_gtk_hide_window_titlebar: the window is already realized, so it keeps GTK's title bar");
+        return;
+    }
+    GtkWidget *titlebar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_visible(titlebar, FALSE);
+    gtk_window_set_titlebar(window, titlebar);
+    gtk_widget_add_css_class(widget, "playhouse-own-titlebar");
+    if (!g_object_get_data(G_OBJECT(gdk_display_get_default()), "playhouse-own-titlebar-css")) {
+        g_object_set_data(G_OBJECT(gdk_display_get_default()), "playhouse-own-titlebar-css", GINT_TO_POINTER(1));
+        playhouse_gtk_add_app_css("window.playhouse-own-titlebar.solid-csd { margin: 0; padding: 0; border: none; border-radius: 0; box-shadow: none; }");
+    }
+}
+
 static gboolean playhouse_window_skip_debugging(GtkWindow *window, gboolean toggle, gpointer data) {
     // Not handled: the key goes on to the window's own shortcuts.
     g_signal_stop_emission_by_name(window, "enable-debugging");

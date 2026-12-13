@@ -6,7 +6,8 @@ import Foundation
 /// "ctrl+`". The modifiers are cmd, shift, option and ctrl, and include cmd,
 /// ctrl or option, so a shortcut never takes a key from typing; the key is one
 /// character, or return, escape, tab, space or delete. A button with a
-/// shortcut names it at the end of its hover hint ("Create a new task (⌘N)").
+/// shortcut names it at the end of its hover hint ("Create a new task (⌘N)",
+/// "Create a new task (Ctrl+N)" on Linux).
 package struct AtomShortcut: Equatable, Sendable {
     package enum Modifier: String, CaseIterable, Sendable {
         // In the order macOS draws them.
@@ -19,6 +20,34 @@ package struct AtomShortcut: Equatable, Sendable {
             case .shift: "⇧"
             case .cmd: "⌘"
             }
+        }
+    }
+
+    /// The keys a shortcut takes on Linux, where Ctrl takes Cmd's place.
+    package enum LinuxModifier: String, CaseIterable, Sendable {
+        // In the order GTK names them ("Shift+Ctrl+C").
+        case shift, ctrl, alt, `super`
+
+        package var title: String {
+            switch self {
+            case .shift: "Shift"
+            case .ctrl: "Ctrl"
+            case .alt: "Alt"
+            case .super: "Super"
+            }
+        }
+    }
+
+    /// The platform convention that names a shortcut.
+    package enum Convention: Sendable {
+        case macOS, linux
+
+        package static var current: Convention {
+            #if os(Linux)
+            .linux
+            #else
+            .macOS
+            #endif
         }
     }
 
@@ -81,13 +110,41 @@ package struct AtomShortcut: Equatable, Sendable {
         }
     }
 
-    /// How a menu draws it: "⌘N", "⇧⌘D", "⌃`", "Esc".
-    package var display: String {
-        let key = switch key {
-        case .character(let character): String(character).uppercased()
-        case .named(let named): named.title
+    /// The modifiers it takes on Linux: Cmd is Ctrl, and macOS's own Ctrl is Super beside Cmd
+    /// (so Ctrl-Cmd-S stays apart from Cmd-S) and Ctrl otherwise.
+    package var linuxModifiers: [LinuxModifier] {
+        let mapped: [LinuxModifier] = modifiers.map { modifier in
+            switch modifier {
+            case .cmd: .ctrl
+            case .ctrl: modifiers.contains(.cmd) ? .super : .ctrl
+            case .option: .alt
+            case .shift: .shift
+            }
         }
-        return modifiers.map(\.symbol).joined() + key
+        return LinuxModifier.allCases.filter(mapped.contains)
+    }
+
+    /// How this platform's menus name it: "⌘N", "⇧⌘D", "⌃`" and "Esc" on macOS, "Ctrl+N",
+    /// "Shift+Ctrl+D", "Ctrl+`" and "Esc" on Linux.
+    package var display: String { display(on: .current) }
+
+    package func display(on convention: Convention) -> String {
+        switch convention {
+        case .macOS:
+            let key = switch key {
+            case .character(let character): String(character).uppercased()
+            case .named(let named): named.title
+            }
+            return modifiers.map(\.symbol).joined() + key
+        case .linux:
+            // Delete is the Backspace key, which Linux names as such.
+            let key = switch key {
+            case .character(let character): String(character).uppercased()
+            case .named(.delete): "Backspace"
+            case .named(let named): named.title
+            }
+            return (linuxModifiers.map(\.title) + [key]).joined(separator: "+")
+        }
     }
 
     /// A hover hint that ends by naming the shortcut.

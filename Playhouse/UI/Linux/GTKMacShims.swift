@@ -26,11 +26,6 @@ extension SwiftCrossUI.View {
         inspect(.afterUpdate) { widget in gtk_widget_set_cursor_from_name(widget.widgetPointer, kind?.gtkName) }
     }
 
-    /// A native button's keyboard shortcut, named at the end of its hover hint.
-    package func shortcutHelp(_ text: String, shortcut spec: String) -> some SwiftCrossUI.View {
-        nativeHelp(AtomShortcut(spec)?.help(text) ?? text)
-    }
-
     /// The content padded into a capsule that tints while the pointer is over it, as on macOS.
     package func actionButtonHoverEmphasis(padding: CGFloat = 4) -> some SwiftCrossUI.View {
         PHActionButtonHoverEmphasis(content: self, padding: Int(padding.rounded()))

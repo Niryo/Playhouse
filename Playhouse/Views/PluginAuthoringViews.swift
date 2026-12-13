@@ -105,7 +105,7 @@ package struct PluginAuthoringPreview: PHView {
                 if !isSaved || hasChanges {
                     AtomButton(props: ButtonProps(style: "automatic"), common: AtomCommon(help: isSaved ? "Reset the draft to the published plugin" : "Delete this unsaved plugin and its conversation"), action: { confirmDiscard = true }) { AtomText(props: TextProps(text: "Discard changes")) }
                 }
-                AtomButton(props: ButtonProps(style: "automatic", disabled: !hasChanges), action: { perform("plugin.save") }) { AtomText(props: TextProps(text: "Publish")) }.shortcutHelp(hasChanges ? "Publish this plugin draft" : "No unpublished changes", shortcut: AppShortcut.save)
+                AtomButton(props: ButtonProps(style: "automatic", disabled: !hasChanges, shortcut: AppShortcut.save), common: AtomCommon(help: hasChanges ? "Publish this plugin draft" : "No unpublished changes"), action: { perform("plugin.save") }) { AtomText(props: TextProps(text: "Publish")) }
             }
             AtomDivider()
             if let plugin, plugin.valid {
