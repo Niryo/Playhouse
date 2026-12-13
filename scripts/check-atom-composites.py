@@ -70,7 +70,6 @@ ALLOWLIST = {
     ("Views/PluginCatalogView.swift", "PHNavigationSplitView"): "PHNavigationSplitView {",
     ("Views/TaskConversationTranscriptView.swift", "PHScrollView"): "PHScrollView {",
     ("Views/TranscriptLayout.swift", "PHColor.clear"): "PHColor.clear.accessibilityHidden(true)",
-    ("Views/WorkspaceSettingsView.swift", "PHTabView"): "PHTabView {",
     ("Views/WorkspaceSettingsView.swift", ".background"): ".background {",
 }
 

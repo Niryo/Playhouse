@@ -8,6 +8,7 @@ import PlayhouseUI
 /// linked toggle buttons, one per option.
 package struct AtomSegmented: PHView {
     @PHEnvironment(\.phControlTint) private var tint
+    @PHEnvironment(\.phGtkFormRow) private var isFormRow
     package var props: SegmentedProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
@@ -20,16 +21,21 @@ package struct AtomSegmented: PHView {
 
     @PHViewBuilder
     private var unhighlighted: some PHView {
-        if props.style == "menu", props.showsLabel == true, let label = common.label {
-            // As SwiftUI's labeled Picker: its label, then the pop-up button, which a fitted
-            // picker keeps beside it and a form row's (`fitContent: false`) puts at the far edge.
-            AtomStack(props: StackProps(axis: "h", spacing: 8), common: layout) {
-                AtomText(props: TextProps(text: label))
-                if props.fitContent == false { AtomSpacer() }
-                popUp(AtomCommon(testID: common.testID, label: common.label, value: common.value, help: common.help))
+        if props.style == "menu" {
+            if props.showsLabel == true, let label = common.label {
+                // A labeled picker, as macOS's: its label before the pull-down, and in a form
+                // row at the row's leading edge with the pull-down at its trailing edge.
+                AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                    if isFormRow {
+                        AtomText(props: TextProps(text: label, wrap: true), common: AtomCommon(fillWidth: true, frameAlign: "leading"))
+                    } else {
+                        AtomText(props: TextProps(text: label))
+                    }
+                    menu
+                }
+            } else {
+                menu
             }
-        } else if props.style == "menu" {
-            popUp(common)
         } else {
             let radio = props.style == "radio"
             AtomStack(props: StackProps(axis: radio ? "v" : "h", spacing: radio ? 4 : 0, align: "leading"),
@@ -50,9 +56,7 @@ package struct AtomSegmented: PHView {
         }
     }
 
-    /// The pop-up button; beside its label it carries only the picker's identity, the stack
-    /// around both taking its layout.
-    private func popUp(_ common: AtomCommon) -> some PHView {
+    private var menu: some PHView {
         AtomMenu(
             props: MenuProps(
                 text: props.options.first { $0.value == props.selected }?.label ?? props.selected,
