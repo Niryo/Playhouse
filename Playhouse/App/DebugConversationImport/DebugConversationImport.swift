@@ -198,6 +198,21 @@ enum ClaudeSessionFileAdapter {
 
         for object in objects {
             let type = object["type"] as? String ?? ""
+            // The file records a compaction as a boundary line with camelCase metadata; the
+            // live stream sends the same boundary with snake_case metadata.
+            if type == "system", object["subtype"] as? String == "compact_boundary" {
+                guard turnOpen else { skip("compact_boundary:outside-turn"); continue }
+                let metadata = object["compactMetadata"] as? [String: Any] ?? [:]
+                steps.append(.message([
+                    "type": "system", "subtype": "compact_boundary", "uuid": object["uuid"] as Any,
+                    "compact_metadata": [
+                        "trigger": metadata["trigger"] as Any,
+                        "pre_tokens": metadata["preTokens"] as Any,
+                        "post_tokens": metadata["postTokens"] as Any,
+                    ] as [String: Any],
+                ]))
+                continue
+            }
             guard type == "user" || type == "assistant" else {
                 skip(type == "system" ? "system:\(object["subtype"] as? String ?? "")" : type)
                 continue
