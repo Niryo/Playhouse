@@ -722,7 +722,7 @@ package struct LabelProps: AtomProps {
 /// `AtomShortcut`) make those keys press it, window-wide, so only a window's
 /// primary or dismissing action, or one it is worth a key, should set one (a
 /// plugin can't take `AppShortcut.reserved`, the app's own keys); the
-/// hover hint (`help`) then ends by naming the shortcut, as in "Save (⌘S)". `destructive` gives it the destructive
+/// hover hint (`help`) then ends by naming the shortcut, as in "Save (⌘S)" ("Save (Ctrl+S)" on Linux). `destructive` gives it the destructive
 /// role (a push button draws its title red). `selected` marks it selected to
 /// accessibility, the current choice of a row of buttons (a ChoiceBar's).
 package struct ButtonProps: AtomProps {

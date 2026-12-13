@@ -254,3 +254,52 @@ class BridgeTestCases37:
         for audience in ("task", "chat"):
             help_text = subprocess.run([str(self.cli), "help", "--for", audience], capture_output=True, text=True, timeout=30, env=help_environment).stdout
             self.assertIn("playhouse task start <task-id>", help_text, f"The {audience} agent's help lists task start.")
+
+    # The submitted prompt starts through the shared ConversationManager.send, as task start does,
+    # so one representative provider (Claude) covers it.
+    # case-contract: test_task_prompt_submitted_starts_its_turn | task prompt <task-id> --text <prompt> --status "In Progress" --submitted true starts the task's turn at once: it answers with the task In Progress and the prompt as its submitted prompt, and the turn sends that prompt once with the task's provider. A history read while the turn launches never takes it for a prompt a restart left behind. Prompts submitted this way to several tasks one after another each run their turn to its end (Review or Waiting Response) with a thread and no restart notice, and none is left In Progress. In the window, a task started this way while the app is open shows its prompt in the transcript and finishes its turn, and its board card leaves In Progress. A submission whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, and the prompt back as the unsent draft, not In Progress.
+    def test_task_prompt_submitted_starts_its_turn(self):
+        environment = self.install_claude_fixture("claude-fixture-submitted-prompt")
+        executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
+        restart_notice = "Playhouse restarted before"
+        task_ids = [self.create_task(f"Submitted step {n}", provider="claude")["id"] for n in (1, 2, 3)]
+        for n, task_id in enumerate(task_ids, start=1):
+            started = self.assert_success(self.call_cli(
+                "task", "prompt", task_id, "--text", f"Submitted prompt {n}", "--status", "In Progress", "--submitted", "true",
+                extra_environment=environment,
+            )[0])
+            self.assertEqual(started["status"], "In Progress", "The submitted prompt answers with the task In Progress.")
+            self.assertEqual(started["pendingSubmittedPrompt"], f"Submitted prompt {n}")
+            # A window opening the task right away reconciles it while the turn launches.
+            opened = self.assert_success(self.call_cli("conversation", "history", task_id, "--include-task", extra_environment=environment)[0])
+            self.assertNotIn(restart_notice, opened["task"].get("statusMessage") or "", "A launching turn isn't taken for one a restart left behind.")
+        for n, task_id in enumerate(task_ids, start=1):
+            finished = self.wait_for_task_status(task_id, {"Review", "Waiting Response"})
+            self.assertTrue(finished.get("claudeSessionID"), "The submitted prompt's turn started a thread.")
+            self.assertNotIn(restart_notice, finished.get("statusMessage") or "")
+            history = self.assert_success(self.call_cli("conversation", "history", task_id, "--include-task")[0])
+            self.assertNotIn(restart_notice, history["task"].get("statusMessage") or "")
+            self.assertNotEqual(history["task"]["status"], "In Progress")
+            self.assertIn(f"Submitted prompt {n}", [m["text"] for m in history["messages"] if m["role"] == "user"])
+        prompts = self.fixture_user_prompts(executable)
+        for n in (1, 2, 3):
+            self.assertEqual(prompts.count(f"Submitted prompt {n}"), 1, "Each submitted prompt is sent once.")
+
+        # A submission whose turn can't begin leaves the task Blocked with its prompt as the draft.
+        failing = self.create_task("Missing provider submission", provider="claude")["id"]
+        self.assert_success(self.call_cli("task", "draft", failing, "--text", "")[0])
+        claimed = self.assert_success(self.call_cli(
+            "task", "prompt", failing, "--text", "Never runs", "--status", "In Progress", "--submitted", "true",
+            extra_environment={"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": "none"},
+        )[0])
+        self.assertEqual(claimed["status"], "In Progress")
+        deadline = time.monotonic() + 30
+        failed = self.wait_for_task_status(failing, {"Blocked"})
+        while not (failed.get("statusMessage") or "").startswith("It couldn't start") and time.monotonic() < deadline:
+            time.sleep(0.25)
+            failed = self.assert_success(self.call_cli("task", "get", failing)[0])
+        self.assertTrue(failed["statusMessage"].startswith("It couldn't start"), failed["statusMessage"])
+        self.assertIn("Claude Code wasn't found", failed["statusMessage"], "The message names why it couldn't start.")
+        self.assertEqual(failed["savedPrompt"], "Never runs")
+        self.assertTrue(failed["hasUnsentDraft"], "The prompt waits as the draft for a retry.")
+        self.assertIsNone(failed.get("pendingSubmittedPrompt"))

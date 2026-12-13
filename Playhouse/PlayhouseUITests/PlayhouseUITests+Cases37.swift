@@ -5,6 +5,18 @@ extension PlayhouseUITests {
     static let usageLimitContinueMessage = "Playhouse: the usage limit has reset. Continue the task from where you stopped."
     static let usageLimitDraft = "My own draft, typed while the task waited."
 
+    /// A rejection by the 5-hour session window while the weekly window, which resets later,
+    /// still has capacity, with the per-window breakdown Claude Code sends.
+    static func claudeSessionLimitInfo(sessionResetsAt: Int, weeklyResetsAt: Int) -> [String: Any] {
+        [
+            "status": "rejected", "rateLimitType": "five_hour", "resetsAt": sessionResetsAt, "utilization": 1.0,
+            "unifiedWindows": [
+                "five_hour": ["utilization": 1.0, "resetsAt": sessionResetsAt, "status": "rejected", "surpassedThreshold": 1],
+                "seven_day": ["utilization": 0.62, "resetsAt": weeklyResetsAt, "status": "allowed_warning", "surpassedThreshold": 0.5],
+            ],
+        ]
+    }
+
     /// The Blocked status line for a continue at `continueAt`, in the local clock.
     func usageLimitStatus(_ continueAt: Date) -> String {
         let formatter = DateFormatter()
@@ -33,12 +45,19 @@ extension PlayhouseUITests {
 
     /// The window side of a usage limit: the Blocked header says when the task continues, a
     /// draft typed meanwhile stays in the composer, and the tick's automatic continue appears as
-    /// a message from Playhouse while the draft is still there.
-    func assertUsageLimitContinuesInWindow(taskID: String, title: String, environment: [String: String], sendLimited: () throws -> Void) throws {
+    /// a message from Playhouse while the draft is still there. With `expectedContinueAt`, the
+    /// continue is at that time.
+    func assertUsageLimitContinuesInWindow(
+        taskID: String, title: String, environment: [String: String], expectedContinueAt: Date? = nil, sendLimited: () throws -> Void
+    ) throws {
         try sendLimited()
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Blocked" }, timeout: 30), "The usage limit blocks the task.")
         let blocked = try XCTUnwrap(taskRecord(id: taskID))
         let continueAt = try XCTUnwrap(scheduleDate(blocked["limitContinueAt"] as? String), "The task holds its automatic continue.")
+        if let expectedContinueAt {
+            XCTAssertEqual(continueAt.timeIntervalSince1970, expectedContinueAt.timeIntervalSince1970, accuracy: 1,
+                           "The continue is a minute after the reset of the window that blocks.")
+        }
         XCTAssertNil(blocked["schedule"] as? [String: Any], "The continue is not a schedule the user set.")
 
         openTask(named: title)
@@ -75,7 +94,7 @@ extension PlayhouseUITests {
         attachElementScreenshot(automatic, named: "Automatic continue message from Playhouse")
     }
 
-    // case-contract: test_claude_usage_limit_auto_continues | A Claude turn that Claude Code rejects for the plan's usage limit (a rejected rate_limit_event with its reset, then an error result) leaves the task Blocked with "Usage limit reached. Continues automatically …" and an internal continue a minute after the reported reset, shown as limitContinueAt in task get. It is not a user schedule: schedule list leaves it out and the task has no schedule. A tick before that time sends nothing; the continue survives a daemon restart, and a tick after it sends Playhouse's automatic continue message to the same session, which the transcript shows as the latest message, while the draft the user typed meanwhile stays unsent in the composer. Firing clears the continue, and a later tick sends nothing more. In the window the Blocked task's header shows when it continues, the typed draft stays in the composer, and after the tick the conversation shows the automatic message from Playhouse with the draft still in the composer.
+    // case-contract: test_claude_usage_limit_auto_continues | A Claude turn that Claude Code rejects for the plan's usage limit (a rejected rate_limit_event naming the 5-hour session window as the limiting one, whose per-window breakdown also shows a weekly window with capacity that resets days later, then an error result) leaves the task Blocked with "Usage limit reached. Continues automatically …" and an internal continue a minute after the blocking session window's reset, not the weekly window's, shown as limitContinueAt in task get. It is not a user schedule: schedule list leaves it out and the task has no schedule. A tick before that time sends nothing; the continue survives a daemon restart, and a tick after it sends Playhouse's automatic continue message to the same session, which the transcript shows as the latest message, while the draft the user typed meanwhile stays unsent in the composer. Firing clears the continue, and a later tick sends nothing more. In the window the Blocked task's header shows when it continues, the typed draft stays in the composer, and after the tick the conversation shows the automatic message from Playhouse with the draft still in the composer.
     func test_claude_usage_limit_auto_continues() throws {
         var environment = try installClaudeFixture(named: "claude-fixture-ui-usage-limit")
         environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_REPORT_OUTCOME"] = "1"
@@ -85,9 +104,16 @@ extension PlayhouseUITests {
             "task", "create", "--title", "Claude usage limit", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
         ])["result"] as? [String: Any])?["id"] as? String)
         _ = try runCLI(["task", "draft", taskID, "--text", ""])
-        try assertUsageLimitContinuesInWindow(taskID: taskID, title: "Claude usage limit", environment: environment) {
+        // The 5-hour session window blocks; the weekly one, which resets days later, still has capacity.
+        let sessionResetsAt = Int(Date().timeIntervalSince1970) + 7200
+        let weeklyResetsAt = sessionResetsAt + 6 * 86_400
+        let expectedContinueAt = Date(timeIntervalSince1970: TimeInterval(sessionResetsAt + 60))
+        try assertUsageLimitContinuesInWindow(taskID: taskID, title: "Claude usage limit", environment: environment, expectedContinueAt: expectedContinueAt) {
             // No limit phrase in the result: only the rejected rate_limit_event marks it a usage limit.
-            let limit: [String: Any] = ["resetsAt": Int(Date().timeIntervalSince1970) + 7200, "result": "Claude Code couldn't complete the request."]
+            let limit: [String: Any] = [
+                "resetsAt": sessionResetsAt, "result": "Claude Code couldn't complete the request.",
+                "rateLimitInfo": Self.claudeSessionLimitInfo(sessionResetsAt: sessionResetsAt, weeklyResetsAt: weeklyResetsAt),
+            ]
             try JSONSerialization.data(withJSONObject: limit).write(to: URL(fileURLWithPath: executable + ".usage-limit"))
             _ = try runCLI(["conversation", "send", taskID, "--message", "Refactor the parser."], expectedStatus: 1, extraEnvironment: environment)
         }
@@ -784,6 +810,21 @@ extension PlayhouseUITests {
     func colorDistance(_ lhs: (red: CGFloat, green: CGFloat, blue: CGFloat)?, _ rhs: (red: CGFloat, green: CGFloat, blue: CGFloat)?) -> CGFloat {
         guard let lhs, let rhs else { return .infinity }
         return max(abs(lhs.red - rhs.red), abs(lhs.green - rhs.green), abs(lhs.blue - rhs.blue))
+    }
+
+    /// A pull request link's number is colored by its state: green open, purple merged, grey closed.
+    func assertPullRequestNumberColor(_ link: XCUIElement, state: String, file: StaticString = #filePath, line: UInt = #line) {
+        let color = inkColor(of: link)
+        switch state {
+        case "closed":
+            XCTAssertNil(color, "A closed pull request's number is grey.", file: file, line: line)
+        case "merged":
+            let ink = color ?? (0, 1, 0)
+            XCTAssertTrue(ink.red > ink.green && ink.blue > ink.green, "A merged pull request's number is purple: \(String(describing: color)).", file: file, line: line)
+        default:
+            let ink = color ?? (1, 0, 1)
+            XCTAssertTrue(ink.green > ink.red + 0.1 && ink.green > ink.blue + 0.1, "An open pull request's number is green: \(String(describing: color)).", file: file, line: line)
+        }
     }
 
     // case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
@@ -2121,5 +2162,66 @@ extension PlayhouseUITests {
         XCTAssertEqual(status(), "Done")
         XCTAssertEqual(nudgeCount(), 1, "The Done task's Codex-started turn gets no recovery prompt.")
         try assertTaskArchived(title)
+    }
+
+    // The submitted prompt starts through the shared ConversationManager.send, as task start does,
+    // so one representative provider (Claude) covers it.
+    // case-contract: test_task_prompt_submitted_starts_its_turn | task prompt <task-id> --text <prompt> --status "In Progress" --submitted true starts the task's turn at once: it answers with the task In Progress and the prompt as its submitted prompt, and the turn sends that prompt once with the task's provider. A history read while the turn launches never takes it for a prompt a restart left behind. Prompts submitted this way to several tasks one after another each run their turn to its end (Review or Waiting Response) with a thread and no restart notice, and none is left In Progress. In the window, a task started this way while the app is open shows its prompt in the transcript and finishes its turn, and its board card leaves In Progress. A submission whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, and the prompt back as the unsent draft, not In Progress.
+    func test_task_prompt_submitted_starts_its_turn() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-submitted-prompt")
+        launchApp(defaultParent: fixture.parent.path)
+        let restartNotice = "Playhouse restarted before"
+        let taskIDs = try (1...3).map { try createClaudeTask("Submitted step \($0)") }
+        XCTAssertTrue(element("column-backlog").waitToExist(timeout: 10))
+        for (index, taskID) in taskIDs.enumerated() {
+            let started = try XCTUnwrap(try runCLI([
+                "task", "prompt", taskID, "--text", "Submitted prompt \(index + 1)", "--status", "In Progress", "--submitted", "true",
+            ], extraEnvironment: environment)["result"] as? [String: Any])
+            XCTAssertEqual(started["status"] as? String, "In Progress", "The submitted prompt answers with the task In Progress.")
+            XCTAssertEqual(started["pendingSubmittedPrompt"] as? String, "Submitted prompt \(index + 1)")
+        }
+        // Opening the first task right away reconciles it while its turn launches.
+        openTask(named: "Submitted step 1")
+        XCTAssertTrue(transcriptMessage("Submitted prompt 1").waitToExist(timeout: 20), "The task shows the prompt the CLI submitted.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskIDs[0])?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60),
+                      "The submitted prompt's turn runs to its end.")
+        XCTAssertFalse(element(containingAccessibilityText: restartNotice).exists, "A launching turn isn't taken for one a restart left behind.")
+        XCTAssertTrue(transcriptMessage("Submitted prompt 1").exists, "The sent prompt stays in the transcript.")
+        attachScreenshot(named: "Task started by the CLI shows its turn")
+        element("back-to-board-button").click()
+        XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
+        for (index, taskID) in taskIDs.enumerated() {
+            XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60),
+                          "Submitted step \(index + 1) runs its turn to its end.")
+            let record = try XCTUnwrap(taskRecord(id: taskID))
+            XCTAssertNotNil(record["claudeSessionID"] as? String, "The submitted prompt's turn started a thread.")
+            XCTAssertFalse((record["statusMessage"] as? String ?? "").contains(restartNotice))
+            XCTAssertTrue(waitUntil({ !self.element("column-in-progress").buttons["task-card-\(taskID.uppercased())"].exists }, timeout: 10),
+                          "The card leaves In Progress.")
+        }
+        for index in 1...3 {
+            XCTAssertEqual(claudeFixturePrompts().filter { $0 == "Submitted prompt \(index)" }.count, 1, "Each submitted prompt is sent once.")
+        }
+        attachScreenshot(named: "Board after the CLI-started turns finished")
+
+        // A submission whose turn can't begin leaves the task Blocked, its card saying why, with
+        // its prompt back as the draft.
+        let failing = try createClaudeTask("Missing provider submission")
+        _ = try runCLI(["task", "draft", failing, "--text", ""])
+        let claimed = try runCLI(["task", "prompt", failing, "--text", "Never runs", "--status", "In Progress", "--submitted", "true"],
+                                 extraEnvironment: ["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": "none"])
+        XCTAssertEqual((claimed["result"] as? [String: Any])?["status"] as? String, "In Progress", "task prompt failed: \(claimed)")
+        XCTAssertTrue(waitUntil({
+            ((try? self.taskRecord(id: failing)?["statusMessage"] as? String) ?? nil)?.hasPrefix("It couldn't start") == true
+        }, timeout: 30), "A submission whose turn can't begin says it couldn't start.")
+        let failed = try XCTUnwrap(taskRecord(id: failing))
+        XCTAssertEqual(failed["status"] as? String, "Blocked")
+        XCTAssertTrue((failed["statusMessage"] as? String ?? "").contains("Claude Code wasn't found"), "The message names why it couldn't start.")
+        XCTAssertEqual(failed["savedPrompt"] as? String, "Never runs")
+        XCTAssertEqual(failed["hasUnsentDraft"] as? Bool, true, "The prompt waits as the draft for a retry.")
+        XCTAssertNil(failed["pendingSubmittedPrompt"] as? String)
+        let failedCardMessage = element("task-status-message-\(failing.uppercased())")
+        XCTAssertTrue(failedCardMessage.waitToExist(timeout: 10), "The card shows why the task couldn't start.")
+        attachElementScreenshot(element("task-card-\(failing.uppercased())"), named: "Card of a submission whose turn couldn't start")
     }
 }

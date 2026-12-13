@@ -100,6 +100,7 @@ struct PlayhouseLinuxApp: App {
                     .environment(agentUsageModel)
                     .environment(pluginRegistry)
                     .inspect(.onCreate) { widget in
+                        LinuxPerfLog.install()
                         Self.addSearchTasksShortcut(to: widget.widgetPointer)
                         playhouse_gtk_disable_inspector_keys(widget.widgetPointer)
                         Self.addScrollerStyles()
@@ -143,12 +144,7 @@ struct PlayhouseLinuxApp: App {
         }
     }
 
-    private var windowTitle: String {
-        let configured = ProcessInfo.processInfo.environment["PLAYHOUSE_WINDOW_TITLE"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let configured, !configured.isEmpty { return configured }
-        let label = ProcessInfo.processInfo.environment["PLAYHOUSE_WORKTREE_LABEL"].flatMap { $0.isEmpty ? nil : $0 }
-        return label.map { "Playhouse — \($0)" } ?? "Playhouse"
-    }
+    private var windowTitle: String { PlayhouseAppIdentity.windowTitle() }
 }
 
 /// The main window: the board once the store's lifecycle is prepared, as on macOS.
@@ -167,12 +163,14 @@ private struct LinuxMainWindow: PHView {
 
     var body: some PHView {
         AtomStack(props: StackProps(spacing: 0, align: "leading"), common: AtomCommon(fillWidth: true, fillHeight: true)) {
+            // The window's title bar comes first, from the first frame on: GTK takes the window's
+            // decorations from it before it shows the window.
+            LinuxWindowTitleBar(open: { page = $0 })
             LinuxUpdateStatusBar(updates: updates)
             if isPluginAddModeOn, isLifecycleReady {
                 PluginModeBanner()
             }
             if isLifecycleReady {
-                LinuxAppBar(page: page, open: { page = $0 })
                 // As macOS's board window, its controls take the workspace's blue. Settings and the
                 // Plugin Catalog, windows of their own on macOS, keep the system accent.
                 KanbanBoardView()
@@ -198,7 +196,10 @@ private struct LinuxMainWindow: PHView {
         .task(id: appearance) { playhouse_gtk_prefer_dark_theme(appearance == "light" ? 0 : 1) }
         .task { playhouse_gtk_disable_label_select_on_focus() }
         .task { PHDialogFocusReturn.install() }
-        .task(id: pluginsRevision) { await pluginRegistry.reload() }
+        .task(id: pluginsRevision) {
+            await pluginRegistry.reload()
+            LinuxPerfLog.mark("plugins-loaded")
+        }
         .task {
             guard !isLifecycleReady else { return }
             do {
@@ -210,6 +211,7 @@ private struct LinuxMainWindow: PHView {
                 cpuUsageModel.start()
                 updates.start()
                 isLifecycleReady = true
+                LinuxPerfLog.mark("lifecycle-ready")
             } catch {
                 lifecycleError = error.localizedDescription
             }
@@ -223,10 +225,11 @@ private enum LinuxAppPage: Equatable {
     case pluginCatalog
 }
 
-/// The GNOME window's app bar: Settings, the Plugins menu and, in a debug build, the Debug menu,
-/// which macOS keeps in its menu bar.
-private struct LinuxAppBar: PHView {
-    let page: LinuxAppPage?
+/// The window's title bar, where macOS has its window title bar and menu bar: the window's title,
+/// then the Debug menu in a debug build, the Plugins menu and Settings, then the desktop's window
+/// buttons (`PHGtkWindowTitleBar`). It is as tall as a macOS title bar, so the board's header
+/// starts where it does on macOS.
+private struct LinuxWindowTitleBar: PHView {
     let open: (LinuxAppPage) -> Void
     @PHEnvironment(PluginRegistry.self) private var pluginRegistry
     #if DEBUG
@@ -234,25 +237,32 @@ private struct LinuxAppBar: PHView {
     #endif
 
     var body: some PHView {
-        AtomStack(props: StackProps(axis: "h", spacing: 8, fill: "window"), common: AtomCommon(fillWidth: true, paddingX: 16, paddingY: 4)) {
-            AtomSpacer()
-            #if DEBUG
-            AtomMenu(
-                props: MenuProps(text: "Debug", items: [[
-                    .init(id: "highlight", title: "Highlight Native Atoms", testID: "debug-highlight-native-atoms", checked: highlightNativeAtoms),
-                ]]),
-                common: AtomCommon(testID: "debug-menu", label: "Debug"),
-                onMenu: { if $0 == "highlight" { highlightNativeAtoms.toggle() } }
-            )
-            #endif
-            LinuxPluginsMenu(registry: pluginRegistry, openCatalog: { open(.pluginCatalog) })
-            AtomButton(
-                props: ButtonProps(style: "borderless", shortcut: "cmd+,"),
-                common: AtomCommon(testID: "open-workspace-settings", label: "Settings", help: "Open Settings"),
-                action: { open(.settings) }
-            ) {
-                AtomLabel(props: LabelProps(text: "Settings", icon: PHIcon.gearshape.name, size: 12))
+        AtomStack(props: StackProps(spacing: 0, fill: "window", material: "bar"), common: AtomCommon(testID: "window-title-bar", fillWidth: true)) {
+            PHGtkWindowTitleBar {
+                AtomStack(props: StackProps(axis: "h", spacing: 8), common: AtomCommon(height: 31, fillWidth: true, paddingX: 12)) {
+                    AtomText(props: TextProps(text: PlayhouseAppIdentity.windowTitle(), size: 13, weight: "bold", lineLimit: 1),
+                             common: AtomCommon(testID: "window-title"))
+                    AtomSpacer()
+                    #if DEBUG
+                    AtomMenu(
+                        props: MenuProps(text: "Debug", items: [[
+                            .init(id: "highlight", title: "Highlight Native Atoms", testID: "debug-highlight-native-atoms", checked: highlightNativeAtoms),
+                        ]]),
+                        common: AtomCommon(testID: "debug-menu", label: "Debug"),
+                        onMenu: { if $0 == "highlight" { highlightNativeAtoms.toggle() } }
+                    )
+                    #endif
+                    LinuxPluginsMenu(registry: pluginRegistry, openCatalog: { open(.pluginCatalog) })
+                    AtomButton(
+                        props: ButtonProps(style: "borderless", shortcut: "cmd+,"),
+                        common: AtomCommon(testID: "open-workspace-settings", label: "Settings", help: "Open Settings"),
+                        action: { open(.settings) }
+                    ) {
+                        AtomLabel(props: LabelProps(text: "Settings", icon: PHIcon.gearshape.name, size: 12))
+                    }
+                }
             }
+            AtomDivider()
         }
     }
 }

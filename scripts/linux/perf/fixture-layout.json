@@ -1,0 +1,14 @@
+{
+  "comment": "The performance harness's boards, shared by scripts/linux/perf/seed.py and the macOS reference (PlayhouseUITestPerformanceHarness.swift). Tasks per column; Done tasks fill the Done archive.",
+  "layouts": {
+    "small": [["Backlog", 5], ["In Progress", 3], ["Waiting Response", 2], ["Review", 4], ["Done", 2]],
+    "large": [["Backlog", 50], ["In Progress", 14], ["Blocked", 6], ["Waiting Response", 10], ["Review", 40], ["Done", 30]]
+  },
+  "epicTasks": {"small": 0, "large": 12},
+  "labels": {"small": ["perf-ui"], "large": ["perf-ui", "perf-backend", "perf-docs", "perf-urgent"]},
+  "words": ["Refine", "Investigate", "Port", "Measure", "Document", "Repair", "Cache", "Render", "Speed up", "Split", "Review", "Migrate", "Draft", "Profile", "Clean up", "Harden", "Batch", "Preview", "Wire", "Rename"],
+  "subjects": ["the board columns", "the transcript scroller", "the settings page", "the plugin sidebar", "the menu popovers", "the composer", "the Done archive", "the model picker", "the scheduled tasks", "the agents panel", "the diff viewer", "the update banner", "the repository picker", "the label filter", "the epic header"],
+  "shortMessages": ["Summarize what changed.", "List the files you touched."],
+  "longMessage": "Create a long history.",
+  "longTurns": 3
+}

@@ -204,9 +204,20 @@ extension PlayhouseUITests {
         target.terminate()
         return waitUntil({ target.state == .notRunning }, timeout: timeout)
     }
-    func openNewTaskConversation() {
+    /// `watchingBoard` also checks the board never shows the new task's card on the way to its
+    /// conversation (it needs a board with no cards).
+    func openNewTaskConversation(watchingBoard: Bool = false) {
         app.activate()
         element("new-task-button").click()
+        if watchingBoard {
+            let anyCard = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "task-card-")).firstMatch
+            var cardShownOnBoard = false
+            let deadline = Date().addingTimeInterval(10)
+            while !element("message-composer").exists, Date() < deadline {
+                if element("board-title").exists, anyCard.exists { cardShownOnBoard = true; break }
+            }
+            XCTAssertFalse(cardShownOnBoard, "New Task opens the conversation without first showing the new task's card on the board.")
+        }
         XCTAssertTrue(element("empty-conversation").waitToExist(timeout: 10), "New Task should create and open an empty conversation.")
         XCTAssertFalse(element("conversation-repository-search").exists, "A new conversation should keep its repository picker closed.")
         let composer = element("message-composer")
@@ -556,7 +567,7 @@ extension PlayhouseUITests {
         element("message-composer").click()
         element("message-composer").typeText(prompt)
         element("send-message-button").click()
-        XCTAssertTrue(element("ai-question-form-title").waitToExist(timeout: 10))
+        XCTAssertTrue(element("ai-question-form-title").waitToExist(timeout: 30), "The fixture turn asks its questions; a loaded VM can take over 10 seconds to start it.")
         selectQuestionOption("Blue")
         typeIntoField(element("ai-question-answer-token"), text: "fixture-secret")
         element("submit-ai-answers-button").click()

@@ -185,11 +185,16 @@ extension KanbanBoardView {
     package func openNewTask(presentingSchedule: TaskScheduleKind?) {
         guard !isCreatingNewTask else { return }
         isCreatingNewTask = true
+        // The board leaves the new task out until its conversation replaces the board: the board
+        // sees the task as soon as it is stored, and on GTK a frame of the board showing its card
+        // stayed up while the conversation was laid out.
+        let id = UUID()
+        openingNewTaskID = id
         Task { @MainActor in
-            defer { isCreatingNewTask = false }
+            defer { isCreatingNewTask = false; openingNewTaskID = nil }
             do {
                 let settings = WorkspaceSettingsManager()
-                selectedTask = try await NewBoardTaskCreation.create(in: modelContext, provider: settings.defaultConversationProvider)
+                selectedTask = try await NewBoardTaskCreation.create(in: modelContext, provider: settings.defaultConversationProvider, id: id)
                 presentScheduleOnOpen = presentingSchedule
                 isSelectedTaskNew = true
             } catch {

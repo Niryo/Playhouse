@@ -449,7 +449,7 @@ extension LinuxUIFixture {
 
         let neverStarted = try cli(["task", "create", "--title", "Never started recovery", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         let neverStartedID = try unwrap(neverStarted["id"] as? String, "the never-started task ID")
-        _ = try cli(["task", "prompt", neverStartedID, "--text", "Recover this prompt", "--status", "In Progress", "--submitted", "true"])
+        _ = try cli(["task", "prompt", neverStartedID, "--text", "Recover this prompt", "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         try click(waitFor("back-to-board-button"))
         try openTask(named: "Never started recovery")
         try waitForStatus(neverStartedID, "Waiting Response", timeout: .seconds(15))

@@ -170,6 +170,10 @@ class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases
 
 
 
+    # `task prompt --submitted true` starts the turn; with this, a test bundle's daemon only records
+    # the submitted prompt, as a restart between the save and the launch leaves it.
+    submit_without_turn = {"PLAYHOUSE_E2E_SUBMIT_WITHOUT_TURN": "1"}
+
     def call_cli(self, *command, expected_status=0, timeout=90, extra_environment=None, cli=None, input_text=None):
         environment = os.environ.copy()
         environment["PLAYHOUSE_DATA_DIRECTORY"] = str(self.data_directory)

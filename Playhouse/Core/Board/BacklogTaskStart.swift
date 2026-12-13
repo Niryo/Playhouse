@@ -49,7 +49,7 @@ extension BoardTaskManager {
 
     /// A start whose turn couldn't begin leaves the task Blocked with its description back in
     /// the composer, so the user can send it from there.
-    package func markBacklogStartFailed(_ id: UUID, reason: String) async throws {
+    package func markStartFailed(_ id: UUID, reason: String) async throws {
         try await withTaskOperationLock(id) {
             let task = try requireTask(id)
             guard !task.hasConversation else { return }
@@ -70,23 +70,67 @@ extension TaskScheduler {
     /// Starts a Backlog task now with its saved description, with its own provider and model,
     /// as Send would. The turn runs on in the daemon after this returns.
     package func startFromBacklog(_ id: UUID) async throws -> BoardTaskRecord {
-        let claim = try await tasks.claimBacklogStart(id)
+        try await launchSubmittedTurn(id, event: "task.backlog_start") { statusBefore in
+            let claim = try await tasks.claimBacklogStart(id)
+            return (claim.prompt, claim.imageDataURLs, .backlog)
+        }
+    }
+
+    /// `task prompt --submitted true`: saves the prompt as the task's submitted prompt, moves it
+    /// to In Progress and starts its turn now, as the composer's Send does. The turn runs on in
+    /// the daemon after this returns.
+    package func startSubmittedPrompt(_ id: UUID, prompt: String, imageDataURLs: [String]?) async throws -> BoardTaskRecord {
+        try await launchSubmittedTurn(id, event: "task.submitted_prompt") { statusBefore in
+            _ = try await tasks.savePrompt(id, prompt: prompt, status: .inProgress, submitted: true, imageDataURLs: imageDataURLs)
+            return (prompt, imageDataURLs ?? [], statusBefore)
+        }
+    }
+
+    /// Saves a submitted prompt with `submit` and sends it in the background. From before the
+    /// save until the send owns the turn reservation the task counts as having a send on its way,
+    /// so a history read in between (a window opening the task) doesn't take the saved prompt for
+    /// one a restart left behind. A start whose turn can't begin leaves the task Blocked.
+    private func launchSubmittedTurn(
+        _ id: UUID, event: String,
+        submit: (_ statusBefore: TaskStatus) async throws -> (prompt: String, imageDataURLs: [String], statusBefore: TaskStatus)
+    ) async throws -> BoardTaskRecord {
+        let statusBefore = try tasks.conversationSubject(id).status
+        ConversationTurnLaunch.sendWaiting(id)
+        let submission: (prompt: String, imageDataURLs: [String], statusBefore: TaskStatus)
+        do {
+            submission = try await submit(statusBefore)
+        } catch {
+            ConversationTurnLaunch.sendStoppedWaiting(id, ownsTurn: false)
+            throw error
+        }
         let conversations = conversations
         let tasks = tasks
         BridgeBackgroundWork.start {
+            var handedOver = false
             do {
                 _ = try await conversations.send(
                     taskID: id,
-                    text: claim.prompt,
-                    imageDataURLs: claim.imageDataURLs,
-                    statusBeforeSubmission: .backlog
+                    text: submission.prompt,
+                    imageDataURLs: submission.imageDataURLs,
+                    statusBeforeSubmission: submission.statusBefore,
+                    onTurnReserved: {
+                        // The send owns the turn now; a stop that arrived for this start goes to it.
+                        handedOver = true
+                        ConversationTurnLaunch.sendStoppedWaiting(id, ownsTurn: true)
+                    }
                 )
             } catch {
-                PlayhouseDiagnostics.record("task.backlog_start.turn.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
-                try? await tasks.markBacklogStartFailed(id, reason: error.localizedDescription)
+                PlayhouseDiagnostics.record("\(event).turn.failed", fields: ["taskID": id.uuidString].merging(PlayhouseDiagnostics.errorFields(error)) { _, new in new })
+                if !handedOver { ConversationTurnLaunch.sendStoppedWaiting(id, ownsTurn: false) }
+                handedOver = true
+                // A launch the user stopped already left the task Waiting Response.
+                if !ConversationTurnLaunch.isStoppedBeforeStart(error) {
+                    try? await tasks.markStartFailed(id, reason: error.localizedDescription)
+                }
             }
+            if !handedOver { ConversationTurnLaunch.sendStoppedWaiting(id, ownsTurn: false) }
         }
-        PlayhouseDiagnostics.record("task.backlog_start.started", fields: ["taskID": id.uuidString])
+        PlayhouseDiagnostics.record("\(event).started", fields: ["taskID": id.uuidString])
         return try tasks.get(id)
     }
 }

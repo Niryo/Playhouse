@@ -900,7 +900,7 @@ extension LinuxUIFixture {
         let neverStartedID = try self.taskID(named: neverStarted)
         let submitted = "Submitted before Playhouse restarted."
         _ = try runCLI(["task", "draft", neverStartedID, "--text", ""])
-        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"])
+        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title", timeout: .seconds(10))
         try open(neverStartedID)
@@ -1019,7 +1019,7 @@ extension LinuxUIFixture {
         throw LinuxUITestFailure(message: "Moving away should close the tooltip ‘\(help)’.")
     }
 
-    // case-contract: test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints | Important buttons have keyboard shortcuts that press them, and every button with a shortcut names it at the end of its hover hint, which reads exactly that text, keys and modifiers included. On the board, Command-N opens a new task, which the CLI lists as Untitled task, Shift-Command-C opens and closes the standalone chat and Shift-Command-D opens and closes the Done archive, and their hover hints read Create a new task (⌘N), Open the standalone chat (⇧⌘C) and Browse completed tasks (⇧⌘D). In the new task, Shift-Command-P turns Plan mode on and off (hint Plan before making changes (⇧⌘P)), Shift-Command-R opens the Add repository picker (hint Add a repository (⇧⌘R)), the schedule hint's Done button names Return, its default-action key (Use this schedule; Send then schedules the task (Return)), Control-Command-S hides and shows the task sidebar (hint Hide sidebar (⌃⌘S)), Shift-Command-K opens the Skills page (hint Skills, Rules & MCP (⇧⌘K)), whose close button, a Button atom with the cancel shortcut, reads Close (Esc) and, opened from a focused composer, closes it on Escape, after which typing still goes to the composer, and Command-[ returns to the board (hint Back to Kanban (⌘[)). In a Codex task with a repository worktree, Control-` opens the terminal (hint Open a terminal in this task's worktree (⌃`)) and hides it again while the shell has focus, and Command-. stops a running turn (hint Pause Codex response (⌘.)), which then offers Continue and leaves the task Waiting Response. A Button atom's shortcut prop takes default, cancel, or cmd, ctrl or option with any other modifiers and a key, joined by +: the Plugin Catalog's Button page has a Shortcut button that Shift-Command-B presses (Pressed 1 times) and whose hover hint reads Shift-Command-B presses it (⇧⌘B); `plugin render` reports that button's shortcut prop and runs its onPress, renders default, cancel and key combinations (cmd+shift+b, ctrl+option+t, option+`, cmd+], cmd+;, ctrl+return, cmd++) without errors, and reports in errors with exit 1, naming the shortcut, an invalid shortcut (empty, a modifier with no key, an unknown or repeated modifier, a key that is neither one character nor a key name, or a key with no cmd, ctrl or option, such as n, shift+n or return, which would take it from typing) and one Playhouse uses itself, whatever the order of its modifiers (cmd+n, shift+cmd+d, ctrl+`, or the menu bar's cmd+q). Diagnostics identify the Stop shortcut and join it to the daemon command, record the Plugin Catalog menu press and atom dispatch, and record CLI command outcomes.
+    // case-contract: test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints | Important buttons have keyboard shortcuts that press them, and every button with a shortcut names it at the end of its hover hint, which reads exactly that text, keys and modifiers included. On the board, Command-N opens a new task, which the CLI lists as Untitled task, Shift-Command-C opens and closes the standalone chat and Shift-Command-D opens and closes the Done archive, and their hover hints read Create a new task (⌘N), Open the standalone chat (⇧⌘C) and Browse completed tasks (⇧⌘D). On Linux, Control takes Command's place in both the keys and the hints, which name them as GTK does (Ctrl+N, Shift+Ctrl+C, Shift+Ctrl+D), and macOS's Control beside Command is Super (Ctrl+Super+S). In the new task, Shift-Command-P turns Plan mode on and off (hint Plan before making changes (⇧⌘P)), Shift-Command-R opens the Add repository picker (hint Add a repository (⇧⌘R)), the schedule hint's Done button names Return, its default-action key (Use this schedule; Send then schedules the task (Return)), Control-Command-S hides and shows the task sidebar (hint Hide sidebar (⌃⌘S)), Shift-Command-K opens the Skills page (hint Skills, Rules & MCP (⇧⌘K)), whose close button, a Button atom with the cancel shortcut, reads Close (Esc) and, opened from a focused composer, closes it on Escape, after which typing still goes to the composer, and Command-[ returns to the board (hint Back to Kanban (⌘[)). In a Codex task with a repository worktree, Control-` opens the terminal (hint Open a terminal in this task's worktree (⌃`)) and hides it again while the shell has focus, and Command-. stops a running turn (hint Pause Codex response (⌘.)), which then offers Continue and leaves the task Waiting Response. A Button atom's shortcut prop takes default, cancel, or cmd, ctrl or option with any other modifiers and a key, joined by +: the Plugin Catalog's Button page has a Shortcut button that Shift-Command-B presses (Pressed 1 times) and whose hover hint reads Shift-Command-B presses it (⇧⌘B); `plugin render` reports that button's shortcut prop and runs its onPress, renders default, cancel and key combinations (cmd+shift+b, ctrl+option+t, option+`, cmd+], cmd+;, ctrl+return, cmd++) without errors, and reports in errors with exit 1, naming the shortcut, an invalid shortcut (empty, a modifier with no key, an unknown or repeated modifier, a key that is neither one character nor a key name, or a key with no cmd, ctrl or option, such as n, shift+n or return, which would take it from typing) and one Playhouse uses itself, whatever the order of its modifiers (cmd+n, shift+cmd+d, ctrl+`, or the menu bar's cmd+q). Diagnostics identify the Stop shortcut and join it to the daemon command, record the Plugin Catalog menu press and atom dispatch, and record CLI command outcomes.
     func test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints() throws {
         // On Linux Cmd is Ctrl, and with Cmd taken by Ctrl, macOS's Ctrl is Super when the two are
         // combined (GTKAtomControls' `applyShortcut`); a lone macOS Ctrl stays Ctrl.
@@ -1037,9 +1037,9 @@ extension LinuxUIFixture {
 
         try launchApp(defaultParent: fixture.parent.path)
         _ = try waitFor("new-task-button", timeout: .seconds(15))
-        try assertShortcutHelpText(for: "new-task-button", equals: "Create a new task (⌘N)")
-        try assertShortcutHelpText(for: "chat-sidebar-button", equals: "Open the standalone chat (⇧⌘C)")
-        try assertShortcutHelpText(for: "done-archive-button", equals: "Browse completed tasks (⇧⌘D)")
+        try assertShortcutHelpText(for: "new-task-button", equals: "Create a new task (Ctrl+N)")
+        try assertShortcutHelpText(for: "chat-sidebar-button", equals: "Open the standalone chat (Shift+Ctrl+C)")
+        try assertShortcutHelpText(for: "done-archive-button", equals: "Browse completed tasks (Shift+Ctrl+D)")
 
         try keys("ctrl+shift+d")
         _ = try waitFor("done-archive-title", timeout: .seconds(5))
@@ -1056,7 +1056,7 @@ extension LinuxUIFixture {
 
         let plan = try waitFor("conversation-plan-button", timeout: .seconds(10))
         try assert(plan.value == "Off", "The new task starts with Plan mode off.")
-        try assertShortcutHelpText(for: "conversation-plan-button", equals: "Plan before making changes (⇧⌘P)")
+        try assertShortcutHelpText(for: "conversation-plan-button", equals: "Plan before making changes (Shift+Ctrl+P)")
         try keys("ctrl+shift+p")
         try waitUntil(timeout: .seconds(5), "Shift-Command-P turns Plan mode on.") { try self.isModeOn("conversation-plan-button") }
         try attach("Shift-Command-P turned Plan mode on")
@@ -1064,7 +1064,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Shift-Command-P turns it off again.") { try self.query("conversation-plan-button")?.value == "Off" }
 
         _ = try waitFor("add-conversation-repository-button", timeout: .seconds(5))
-        try assertShortcutHelpText(for: "add-conversation-repository-button", equals: "Add a repository (⇧⌘R)")
+        try assertShortcutHelpText(for: "add-conversation-repository-button", equals: "Add a repository (Shift+Ctrl+R)")
         try keys("ctrl+shift+r")
         _ = try waitFor("conversation-repository-search", timeout: .seconds(5))
         try attach("Shift-Command-R opened the repository picker")
@@ -1078,14 +1078,14 @@ extension LinuxUIFixture {
         try waitForAbsence("schedule-hint", timeout: .seconds(10))
 
         _ = try waitFor("hide-task-sidebar-button", timeout: .seconds(5))
-        try assertShortcutHelpText(for: "hide-task-sidebar-button", equals: "Hide sidebar (⌃⌘S)")
+        try assertShortcutHelpText(for: "hide-task-sidebar-button", equals: "Hide sidebar (Ctrl+Super+S)")
         try keys("ctrl+super+s")
         _ = try waitFor("task-sidebar-collapsed", timeout: .seconds(5))
         try attach("Control-Command-S hid the task sidebar")
         try keys("ctrl+super+s")
         _ = try waitFor("task-sidebar", timeout: .seconds(5))
 
-        try assertShortcutHelpText(for: "open-skills-button", equals: "Skills, Rules & MCP (⇧⌘K)")
+        try assertShortcutHelpText(for: "open-skills-button", equals: "Skills, Rules & MCP (Shift+Ctrl+K)")
         // From a focused composer, whose editor would otherwise keep Escape from the page.
         try click(waitFor("message-composer"))
         try keys("ctrl+shift+k")
@@ -1105,14 +1105,14 @@ extension LinuxUIFixture {
             return (composer?.text ?? "").isEmpty
         }
 
-        try assertShortcutHelpText(for: "back-to-board-button", equals: "Back to Kanban (⌘[)")
+        try assertShortcutHelpText(for: "back-to-board-button", equals: "Back to Kanban (Ctrl+[)")
         try keys("ctrl+bracketleft")
         _ = try waitFor("new-task-button", timeout: .seconds(10))
         try assert(try query("back-to-board-button") == nil, "Command-[ leaves the task.")
 
         try openTask(named: "Shortcut work")
         _ = try waitFor("toggle-terminal-button", timeout: .seconds(15), matching: { $0.enabled })
-        try assertShortcutHelpText(for: "toggle-terminal-button", equals: "Open a terminal in this task's worktree (⌃`)")
+        try assertShortcutHelpText(for: "toggle-terminal-button", equals: "Open a terminal in this task's worktree (Ctrl+`)")
         try keys("ctrl+grave")
         let terminal = try waitFor("task-terminal-view", timeout: .seconds(10))
         try attach("Control-backtick opened the terminal")
@@ -1131,7 +1131,7 @@ extension LinuxUIFixture {
         try sendFromComposer("Hold until stopped by a shortcut.")
         try waitUntil(timeout: .seconds(20), "The turn is running.") { FileManager.default.fileExists(atPath: ready.path) }
         _ = try waitFor("pause-response-button", timeout: .seconds(20), matching: { $0.enabled })
-        try assertShortcutHelpText(for: "pause-response-button", equals: "Pause Codex response (⌘.)")
+        try assertShortcutHelpText(for: "pause-response-button", equals: "Pause Codex response (Ctrl+.)")
         try keys("ctrl+period")
         try waitUntil(timeout: .seconds(10), "Command-. stops the turn.") { FileManager.default.fileExists(atPath: received.path) }
         try Data("acknowledge interrupt\n".utf8).write(to: release)
@@ -1144,7 +1144,7 @@ extension LinuxUIFixture {
         let pressCount = try waitFor("button-press-count", timeout: .seconds(10))
         try assert(pluginText(pressCount) == "Pressed 0 times", "The Button page starts at no presses: \(pluginText(pressCount))")
         _ = try waitFor("button-shortcut")
-        try assertShortcutHelpText(for: "button-shortcut", equals: "Shift-Command-B presses it (⇧⌘B)")
+        try assertShortcutHelpText(for: "button-shortcut", equals: "Shift-Command-B presses it (Shift+Ctrl+B)")
         try keys("ctrl+shift+b")
         try waitUntil(timeout: .seconds(5), "Shift-Command-B presses the Shortcut button, which runs its onPress.") {
             self.pluginText(try self.query("button-press-count")) == "Pressed 1 times"

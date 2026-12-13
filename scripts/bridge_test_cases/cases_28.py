@@ -564,7 +564,7 @@ class BridgeTestCases28:
         submitted = "Submitted before Playhouse restarted."
         self.assert_success(self.call_cli("task", "draft", never_started, "--text", "")[0])
         self.assert_success(self.call_cli(
-            "task", "prompt", never_started, "--text", submitted, "--status", "In Progress", "--submitted", "true"
+            "task", "prompt", never_started, "--text", submitted, "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn,
         )[0])
         reopened = self.assert_success(self.call_cli("conversation", "history", never_started, "--include-task")[0])
         self.assertEqual(reopened["messages"], [], "A task with no messages has an empty conversation.")

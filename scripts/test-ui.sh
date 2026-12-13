@@ -28,8 +28,15 @@ fi
 shift
 
 ui_cases=()
+perf_harness=""
 while (( $# > 0 )); do
   case "$1" in
+    --perf-harness)
+      # The macOS reference for the Linux performance harness (scripts/perf/run-macos-tart.sh):
+      # <sizes>:<runs>:<soak minutes>:<idle seconds>, run instead of the contract cases.
+      perf_harness="${2:?--perf-harness needs <sizes>:<runs>:<soak minutes>:<idle seconds>}"
+      shift 2
+      ;;
     --case)
       if (( $# < 2 )) || [[ "$2" == --* ]]; then
         printf 'Expected a test case ID after --case.\n' >&2
@@ -44,6 +51,14 @@ while (( $# > 0 )); do
       ;;
   esac
 done
+if [[ -n "${perf_harness}" ]]; then
+  if (( ${#ui_cases[@]} > 0 )); then
+    printf 'Use --perf-harness without --case.\n' >&2
+    exit 2
+  fi
+  # No contract cases run, so no dashboard tracks them.
+  export PLAYHOUSE_UI_DASHBOARD=0
+fi
 
 if [[ "${PLAYHOUSE_UI_TESTS_CONFIRMED:-0}" != "1" ]]; then
   bash "${repository_root}/scripts/confirm-ui-tests.sh"
@@ -51,7 +66,7 @@ fi
 
 test_output_dir="$(mktemp -d "${TMPDIR:-/tmp}/playhouse-ui.XXXXXX")"
 prepare_workspace_changes=0
-if (( ${#ui_cases[@]} == 0 )); then
+if (( ${#ui_cases[@]} == 0 )) && [[ -z "${perf_harness}" ]]; then
   prepare_workspace_changes=1
 else
   for ui_case in "${ui_cases[@]}"; do
@@ -412,6 +427,43 @@ if [[ -x "${compiled_app}/Contents/MacOS/playhouse-cli" ]]; then
 fi
 run_started_marker="${test_output_dir}/.run-started"
 touch "${run_started_marker}"
+if [[ -n "${perf_harness}" ]]; then
+  IFS=: read -r perf_sizes perf_runs perf_soak perf_idle <<< "${perf_harness}"
+  perf_dir="${fixture_root}/perf"
+  rm -rf "${perf_dir}"
+  mkdir -p "${perf_dir}"
+  cp "${repository_root}/scripts/linux/perf/fixture-layout.json" "${perf_dir}/"
+  python3 "${repository_root}/scripts/perf/sample-processes.py" "${perf_dir}/samples.log" "${compiled_app}/Contents/MacOS" &
+  perf_sampler_pid=$!
+  # On every exit: the sampler stops (the VM stays up for later runs) and the logs reach the host.
+  finish_perf() {
+    kill "${perf_sampler_pid}" 2>/dev/null || true
+    cp -R "${perf_dir}" "${test_output_dir}/perf" 2>/dev/null || true
+    printf 'macOS performance reference logs: %s\n' "${test_output_dir}/perf"
+  }
+  trap 'finish_perf; pkill -P "${bridge_watcher_pid}" 2>/dev/null || true; kill "${bridge_watcher_pid}" 2>/dev/null || true; cleanup' EXIT
+  # Each size seeds its board (about 10 minutes for the large one), then runs the scenarios,
+  # the idle samples and the soak; the watchdog ends a stuck harness so it can't hold the VM.
+  perf_timeout_seconds=$(( 1800 + perf_runs * 600 + perf_soak * 60 + perf_runs * perf_idle * 2 ))
+  perf_status=0
+  for perf_size in ${perf_sizes//,/ }; do
+    printf '\nmacOS performance reference: %s fixture\n' "${perf_size}"
+    set +e
+    TEST_RUNNER_PLAYHOUSE_PERF_HARNESS=1 TEST_RUNNER_PLAYHOUSE_PERF_SIZE="${perf_size}" TEST_RUNNER_PLAYHOUSE_PERF_RUNS="${perf_runs}" \
+      TEST_RUNNER_PLAYHOUSE_PERF_SOAK_MINUTES="${perf_soak}" TEST_RUNNER_PLAYHOUSE_PERF_IDLE_SECONDS="${perf_idle}" \
+      caffeinate -d "${watchdog_command[@]}" "${perf_timeout_seconds}" "${test_output_dir}/perf-timeout-${perf_size}.png" \
+      xcodebuild test-without-building "${base_test_arguments[@]}" \
+      -resultBundlePath "${test_output_dir}/Playhouse-perf-${perf_size}.xcresult" -test-timeouts-enabled NO \
+      -only-testing:PlayhouseUITests/PlayhouseUITests/testPerformanceHarness \
+      "PLAYHOUSE_APP_BUNDLE_IDENTIFIER=${app_bundle_identifier}" 2>&1 | tail -40
+    xcodebuild_status="${PIPESTATUS[0]}"
+    set -e
+    if (( xcodebuild_status != 0 )); then perf_status=1; fi
+    pkill -x Playhouse >/dev/null 2>&1 || true
+    pkill -x PlayhouseUITests-Runner >/dev/null 2>&1 || true
+  done
+  exit "${perf_status}"
+fi
 for (( batch_index=0; batch_index<batch_count; batch_index++ )); do
   first_case=$(( batch_index * batch_size ))
   batch_cases=("${selected_cases[@]:first_case:batch_size}")

@@ -200,10 +200,8 @@ def main() -> int:
             # Window controls use `.nativeHelp`: SwiftUI's `.help` alone does not present its
             # tooltip for most controls in the main window. Menu items (menu-bar commands and
             # `Menu`/`.contextMenu` content) are native menu items and keep `.help`.
-            # `.shortcutHelp(text, shortcut:)` is `.nativeHelp` naming the control's keyboard shortcut.
             help_modifier = r"\.help" if in_menu else r"\.nativeHelp"
-            help_match = (re.search(help_modifier + r"\(\s*(\"(?:\\.|[^\"\\])*\"|[^)\n]+)\s*\)", chain)
-                          or (None if in_menu else re.search(r"\.shortcutHelp\(\s*(\"(?:\\.|[^\"\\])*\"|[^\n]+?)\s*,\s*shortcut:", chain)))
+            help_match = re.search(help_modifier + r"\(\s*(\"(?:\\.|[^\"\\])*\"|[^)\n]+)\s*\)", chain)
             if not help_match and native_gtk and not in_menu:
                 # `playhouse_set_tooltip_text` is the shim's tooltip setter, which keeps a tooltip off under an open menu.
                 help_match = re.search(r"(?:gtk_widget|playhouse)_set_tooltip_text\([^,\n]+,\s*([^\n)]+)\)", chain)

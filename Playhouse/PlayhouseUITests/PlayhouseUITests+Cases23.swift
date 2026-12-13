@@ -438,7 +438,7 @@ extension PlayhouseUITests {
 
         let neverStarted = try XCTUnwrap(try runCLI(["task", "create", "--title", "Never started recovery", "--prompt", "Fixture task description.", "--root", fixture.primary.path])["result"] as? [String: Any])
         let neverStartedID = try XCTUnwrap(neverStarted["id"] as? String)
-        _ = try runCLI(["task", "prompt", neverStartedID, "--text", "Recover this prompt", "--status", "In Progress", "--submitted", "true"])
+        _ = try runCLI(["task", "prompt", neverStartedID, "--text", "Recover this prompt", "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         element("back-to-board-button").click()
         openTask(named: "Never started recovery")
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: neverStartedID)?["status"] as? String) == "Waiting Response" }, timeout: 15))

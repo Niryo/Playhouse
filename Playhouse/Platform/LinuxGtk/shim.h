@@ -1,6 +1,11 @@
 #include <fontconfig/fontconfig.h>
 #include <gtk/gtk.h>
 #include <math.h>
+#include <unistd.h>
+#include <signal.h>
+#include <glib-unix.h>
+#include <dlfcn.h>
+#include <string.h>
 
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
@@ -606,11 +611,359 @@ static inline void playhouse_present_active_window(void) {
     if (window) gtk_window_present(window);
 }
 
+/* Popups: menus, popovers and tooltips.
+ *
+ * Every GTK menu, popover and tooltip is a popup surface of its own. The theme draws it as a
+ * rounded shape inside a transparent shadow margin (and, for a popover, beside a transparent
+ * strip around its arrow), and GDK creates each popup window with a transparent background
+ * until its first frame. On an X11 display without a compositing manager (Xvfb with openbox, a
+ * bare window manager) transparency isn't composited, so all of that shows as opaque black:
+ * black corners and margins around every popup, and a black block where a menu opens before
+ * its rows are drawn. There, each popup window starts out in its own background color and is cut
+ * to its outline with the X Shape extension, which needs no compositor: its rounded shape and a
+ * popover's arrow, wherever GTK points it (`playhouse_popup_reshape`). A composited desktop keeps
+ * GTK's own transparent popups, with their shadows. The colors, borders, sizes and menu rows below
+ * follow macOS's menus, popovers and help tags in each appearance. */
+
+typedef struct {
+    guint32 background, tooltip_background;
+} PlayhousePopupColors;
+
+// Each Swift module that imports this header compiles its own copy of these functions, so their
+// state lives on the display, never in a static.
+static inline gboolean playhouse_popups_dark(GdkDisplay *display) {
+    return !display || !g_object_get_data(G_OBJECT(display), "playhouse-popups-light");
+}
+
+static inline PlayhousePopupColors playhouse_popup_colors(GdkDisplay *display) {
+    return playhouse_popups_dark(display) ? (PlayhousePopupColors){ 0x1e1e1e, 0x2b2e2f } : (PlayhousePopupColors){ 0xf6f6f6, 0xefefef };
+}
+
+static inline gboolean playhouse_display_composited(GdkDisplay *display) {
+    return display && gdk_display_is_composited(display);
+}
+
+static void playhouse_popups_restyle(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return;
+    GtkCssProvider *provider = g_object_get_data(G_OBJECT(display), "playhouse-popups-css");
+    if (!provider) {
+        provider = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_set_data_full(G_OBJECT(display), "playhouse-popups-css", provider, g_object_unref);
+    }
+    PlayhousePopupColors colors = playhouse_popup_colors(display);
+    gboolean dark = playhouse_popups_dark(display);
+    gchar *css = g_strdup_printf(
+        // A popover and its arrow, outlined as a macOS popover; corners rounded as macOS rounds a
+        // popover and a menu.
+        "popover > contents, popover > arrow { background-color: #%06x; color: %s; border: 1px solid %s; }\n"
+        "popover > contents { border-radius: 10px; }\n"
+        // A menu: 5-point insets above and below its rows, as an NSMenu.
+        "popover.menu > contents { padding: 5px 0; border-radius: 6px; }\n"
+        // A row: 24 points tall, its highlight inset 5 points from the menu's sides, its title
+        // 16 points from the menu's leading edge (39 after a leading icon).
+        "popover.menu button.ph-menu-row { min-height: 24px; padding: 0 14px 0 11px; margin: 0 5px; border-radius: 4px;"
+        " background: none; box-shadow: none; border: none; color: %s; }\n"
+        "popover.menu button.ph-menu-row:hover, popover.menu button.ph-menu-row:focus-visible,"
+        " popover.menu button.ph-menu-row:checked { background-color: %s; color: #ffffff; }\n"
+        "popover.menu button.ph-menu-row:disabled { color: %s; }\n"
+        "popover.menu button.ph-menu-row > box { border-spacing: 7px; }\n"
+        "popover.menu button.ph-menu-row .ph-menu-row-leading { min-width: 16px; }\n"
+        // A section's title, as an NSMenu's section header.
+        "popover.menu label.title { font-size: 11px; font-weight: bold; color: %s; padding: 3px 16px 2px 16px; margin: 0; }\n"
+        "popover.menu separator { margin: 5px 16px; min-height: 1px; background-color: %s; }\n"
+        // A help tag.
+        "tooltip.background { background-color: #%06x; color: %s; border: 1px solid %s; border-radius: 4px;"
+        " padding: 1px 5px; box-shadow: none; }\n"
+        "tooltip.background label { font-size: 11px; }\n"
+        "tooltip.background > box { border-spacing: 0; }\n",
+        colors.background, dark ? "#f6f6f6" : "#1d1d1f", dark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)",
+        dark ? "#f6f6f6" : "#1d1d1f",
+        dark ? "#1d64d0" : "#2c91fb",
+        dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.3)",
+        dark ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.45)",
+        dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)",
+        colors.tooltip_background, dark ? "#f2f2f2" : "#1d1d1f", dark ? "#424546" : "#c6c6c6");
+    gchar *full = playhouse_display_composited(display) ? g_strdup(css) : g_strconcat(css,
+        // Nothing to composite a shadow into: the popup is cut to its own outline instead.
+        "popover > contents, tooltip.background { box-shadow: none; }\n", NULL);
+    gtk_css_provider_load_from_string(provider, full);
+    g_free(full);
+    g_free(css);
+}
+
+/// Points a tooltip's popup at the pointer as a macOS help tag is: its top 19 points below the
+/// pointer and its leading edge 20 points before it (as measured on macOS), flipped above it or
+/// slid sideways to stay on the screen. GTK centers a
+/// tooltip under the widget instead (within 32 points of the pointer), so a wide row's tooltip
+/// ran past the window's leading edge, and it has no API to place one. Every present of a
+/// tooltip's surface passes through here; other popups keep their layout.
+typedef gboolean (*PlayhousePopupPresent)(GdkPopup *, int, int, GdkPopupLayout *);
+
+static inline GQuark playhouse_popup_present_quark(void) {
+    return g_quark_from_static_string("playhouse-popup-original-present");
+}
+
+/// GDK's own `present` for `type`: the one saved when its interface slot was wrapped, on it or
+/// on the type it derives from.
+static inline PlayhousePopupPresent playhouse_popup_original_present(GType type) {
+    for (; type; type = g_type_parent(type)) {
+        PlayhousePopupPresent original = (PlayhousePopupPresent)g_type_get_qdata(type, playhouse_popup_present_quark());
+        if (original) return original;
+    }
+    return NULL;
+}
+
+static gboolean playhouse_popup_present(GdkPopup *popup, int width, int height, GdkPopupLayout *layout) {
+    PlayhousePopupPresent original = playhouse_popup_original_present(G_OBJECT_TYPE(popup));
+    GdkSurface *parent = g_object_get_data(G_OBJECT(popup), "playhouse-tooltip-surface") ? gdk_popup_get_parent(popup) : NULL;
+    GdkSeat *seat = parent ? gdk_display_get_default_seat(gdk_surface_get_display(parent)) : NULL;
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    double x, y;
+    if (!pointer || !gdk_surface_get_device_position(parent, pointer, &x, &y, NULL))
+        return original(popup, width, height, layout);
+    GdkRectangle rect = { (int)round(x) - 20, (int)round(y), 1, 19 };
+    GdkPopupLayout *placed = gdk_popup_layout_copy(layout);
+    gdk_popup_layout_set_anchor_rect(placed, &rect);
+    gdk_popup_layout_set_rect_anchor(placed, GDK_GRAVITY_SOUTH_WEST);
+    gdk_popup_layout_set_surface_anchor(placed, GDK_GRAVITY_NORTH_WEST);
+    gdk_popup_layout_set_anchor_hints(placed, GDK_ANCHOR_FLIP_Y | GDK_ANCHOR_SLIDE_X);
+    gdk_popup_layout_set_offset(placed, 0, 0);
+    gboolean presented = original(popup, width, height, placed);
+    gdk_popup_layout_unref(placed);
+    return presented;
+}
+
+/// The head of GDK's private `GdkPopupInterface` (gdk/gdkpopupprivate.h, unchanged since GTK
+/// 4.0): its first slot after the type header is `present`.
+typedef struct {
+    GTypeInterface g_iface;
+    gboolean (*present)(GdkPopup *, int, int, GdkPopupLayout *);
+} PlayhousePopupInterfaceHead;
+
+static void playhouse_popup_place_tooltips(GdkSurface *surface) {
+    g_object_set_data(G_OBJECT(surface), "playhouse-tooltip-surface", GINT_TO_POINTER(1));
+    // The slot's layout is known for GTK 4 (checked through 4.22); elsewhere GTK keeps placing it.
+    if (gtk_get_major_version() != 4) return;
+    GType type = G_OBJECT_TYPE(surface);
+    PlayhousePopupInterfaceHead *iface = g_type_interface_peek(G_OBJECT_GET_CLASS(surface), GDK_TYPE_POPUP);
+    // A type deriving from a wrapped one inherits the wrapper (or a copy of this function from
+    // another module, which finds the same saved original): never save a wrapper as the original.
+    if (!iface || g_type_get_qdata(type, playhouse_popup_present_quark()) || playhouse_popup_original_present(type)) return;
+    g_type_set_qdata(type, playhouse_popup_present_quark(), (gpointer)iface->present);
+    iface->present = playhouse_popup_present;
+}
+
+/// Starts an X11 popup window in its background color rather than transparent black, which a
+/// display without a compositor shows until GTK draws the popup's first frame.
+static void playhouse_popup_fill_window(GdkSurface *surface, guint32 rgb) {
+    extern void *gdk_x11_display_get_xdisplay(GdkDisplay *display);
+    extern unsigned long gdk_x11_surface_get_xid(GdkSurface *surface);
+    GdkDisplay *display = gdk_surface_get_display(surface);
+    GType x11 = g_type_from_name("GdkX11Display");
+    if (!x11 || !g_type_is_a(G_OBJECT_TYPE(display), x11)) return;
+    // GDK's X11 backend has loaded Xlib; looking it up keeps the app from linking it itself.
+    int (*set_background)(void *, unsigned long, unsigned long) = (int (*)(void *, unsigned long, unsigned long))dlsym(RTLD_DEFAULT, "XSetWindowBackground");
+    if (!set_background) return;
+    unsigned long pixel = rgb | (gdk_display_is_rgba(display) ? 0xff000000ul : 0);
+    set_background(gdk_x11_display_get_xdisplay(display), gdk_x11_surface_get_xid(surface), pixel);
+}
+
+/// An X rectangle (Xlib's `XRectangle`).
+typedef struct {
+    short x, y;
+    unsigned short width, height;
+} PlayhouseXRectangle;
+
+/// What a popup's outline follows: its size, where it opened and (for a popover) what it points
+/// at and where its content sits.
+typedef struct {
+    int width, height, x, y, content[4], pointing[4];
+} PlayhousePopupGeometry;
+
+/// The pixels of `width` × `height` inside a rounded rectangle, as a region.
+static cairo_region_t *playhouse_rounded_region(int width, int height, double x, double y, double w, double h, double radius) {
+    cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, MAX(width, 1), MAX(height, 1));
+    cairo_t *cr = cairo_create(image);
+    radius = MIN(radius, MIN(w, h) / 2);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - radius, y + radius, radius, -G_PI / 2, 0);
+    cairo_arc(cr, x + w - radius, y + h - radius, radius, 0, G_PI / 2);
+    cairo_arc(cr, x + radius, y + h - radius, radius, G_PI / 2, G_PI);
+    cairo_arc(cr, x + radius, y + radius, radius, G_PI, 3 * G_PI / 2);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    cairo_region_t *region = gdk_cairo_region_create_from_surface(image);
+    cairo_surface_destroy(image);
+    return region;
+}
+
+/// Cuts an X11 popup window to its outline (the X Shape extension's bounding shape), so on a
+/// display without a compositor nothing outside the popup's rounded shape and arrow is drawn:
+/// that area shows what is under the popup, as a composited one does. A popover with an arrow
+/// takes the outline GTK computes for its input region (its rounded content and its arrow, on
+/// the side and at the point GTK placed it); a menu and a tooltip are their rounded content.
+/// The outline is set again whenever the popup's geometry changes, so the arrow follows the
+/// popover as it flips, slides or follows its anchor.
+static void playhouse_popup_reshape(GdkFrameClock *clock, GtkWidget *widget) {
+    extern void *gdk_x11_display_get_xdisplay(GdkDisplay *display);
+    extern unsigned long gdk_x11_surface_get_xid(GdkSurface *surface);
+    GdkSurface *surface = gtk_widget_get_mapped(widget) ? gtk_native_get_surface(GTK_NATIVE(widget)) : NULL;
+    if (!surface) return;
+    if (playhouse_display_composited(gdk_surface_get_display(surface))) {
+        // A compositor started since the popup was cut: it draws GTK's transparent popup whole again.
+        if (!g_object_get_data(G_OBJECT(widget), "playhouse-popup-shaped")) return;
+        void (*combine_mask)(void *, unsigned long, int, int, int, unsigned long, int) =
+            (void (*)(void *, unsigned long, int, int, int, unsigned long, int))dlsym(RTLD_DEFAULT, "XShapeCombineMask");
+        if (combine_mask) combine_mask(gdk_x11_display_get_xdisplay(gdk_surface_get_display(surface)), gdk_x11_surface_get_xid(surface),
+                                       0 /* ShapeBounding */, 0, 0, 0 /* None */, 0 /* ShapeSet */);
+        g_object_set_data(G_OBJECT(widget), "playhouse-popup-shaped", NULL);
+        return;
+    }
+    GtkPopover *popover = GTK_IS_POPOVER(widget) ? GTK_POPOVER(widget) : NULL;
+    GtkWidget *content = popover ? gtk_widget_get_first_child(widget) : NULL;
+    PlayhousePopupGeometry geometry = { gdk_surface_get_width(surface), gdk_surface_get_height(surface),
+                                        gdk_popup_get_position_x(GDK_POPUP(surface)), gdk_popup_get_position_y(GDK_POPUP(surface)) };
+    graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, geometry.width, geometry.height);
+    double offset_x = 0, offset_y = 0;
+    if (content && gtk_widget_compute_bounds(content, widget, &bounds)) {
+        gtk_native_get_surface_transform(GTK_NATIVE(widget), &offset_x, &offset_y);
+        bounds.origin.x += offset_x;
+        bounds.origin.y += offset_y;
+    }
+    geometry.content[0] = (int)bounds.origin.x, geometry.content[1] = (int)bounds.origin.y;
+    geometry.content[2] = (int)bounds.size.width, geometry.content[3] = (int)bounds.size.height;
+    GdkRectangle pointing = { 0 };
+    if (popover) gtk_popover_get_pointing_to(popover, &pointing);
+    geometry.pointing[0] = pointing.x, geometry.pointing[1] = pointing.y, geometry.pointing[2] = pointing.width, geometry.pointing[3] = pointing.height;
+    PlayhousePopupGeometry *shaped = g_object_get_data(G_OBJECT(widget), "playhouse-popup-shaped");
+    if (shaped && memcmp(shaped, &geometry, sizeof geometry) == 0) return;
+    // Xlib and libXext are GDK's X11 backend's own; looking them up keeps the app from linking them.
+    typedef PlayhouseXRectangle *(*GetRectangles)(void *, unsigned long, int, int *, int *);
+    typedef void (*CombineRectangles)(void *, unsigned long, int, int, int, PlayhouseXRectangle *, int, int, int);
+    GetRectangles get_rectangles = (GetRectangles)dlsym(RTLD_DEFAULT, "XShapeGetRectangles");
+    CombineRectangles combine = (CombineRectangles)dlsym(RTLD_DEFAULT, "XShapeCombineRectangles");
+    int (*xfree)(void *) = (int (*)(void *))dlsym(RTLD_DEFAULT, "XFree");
+    if (!get_rectangles || !combine || !xfree) return;
+
+    void *xdisplay = gdk_x11_display_get_xdisplay(gdk_surface_get_display(surface));
+    unsigned long xid = gdk_x11_surface_get_xid(surface);
+    int scale = gdk_surface_get_scale_factor(surface);
+    cairo_region_t *region;
+    if (popover && gtk_popover_get_has_arrow(popover)) {
+        // GTK's input region is the popover's outline: its rounded content and its arrow.
+        int count = 0, ordering = 0;
+        PlayhouseXRectangle *input = get_rectangles(xdisplay, xid, 2 /* ShapeInput */, &count, &ordering);
+        region = cairo_region_create();
+        for (int i = 0; i < count; i++) {
+            cairo_rectangle_int_t rect = { input[i].x, input[i].y, input[i].width, input[i].height };
+            cairo_region_union_rectangle(region, &rect);
+        }
+        if (input) xfree(input);
+        if (count == 0) {
+            cairo_region_destroy(region);
+            return;
+        }
+        scale = 1;
+    } else {
+        double radius = popover ? (gtk_widget_has_css_class(widget, "menu") ? 6 : 10) : 4;
+        region = playhouse_rounded_region(geometry.width, geometry.height, bounds.origin.x, bounds.origin.y,
+                                          bounds.size.width, bounds.size.height, radius);
+    }
+    int n = cairo_region_num_rectangles(region);
+    PlayhouseXRectangle *rects = g_new(PlayhouseXRectangle, MAX(n, 1));
+    for (int i = 0; i < n; i++) {
+        cairo_rectangle_int_t rect;
+        cairo_region_get_rectangle(region, i, &rect);
+        rects[i] = (PlayhouseXRectangle){ rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
+    }
+    combine(xdisplay, xid, 0 /* ShapeBounding */, 0, 0, rects, n, 0 /* ShapeSet */, 0 /* Unsorted */);
+    g_free(rects);
+    cairo_region_destroy(region);
+    g_object_set_data_full(G_OBJECT(widget), "playhouse-popup-shaped", g_memdup2(&geometry, sizeof geometry), g_free);
+}
+
+static gboolean playhouse_popup_realize_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    GObject *object = g_value_get_object(&values[0]);
+    gboolean tooltip = g_strcmp0(G_OBJECT_TYPE_NAME(object), "GtkTooltipWindow") == 0;
+    if (!tooltip && !GTK_IS_POPOVER(object)) return TRUE;
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(object));
+    if (!surface) return TRUE;
+    if (tooltip) {
+        // macOS tooltips never take clicks: a tooltip shown below the pointer took the click
+        // meant for a control that moved under it (a Worked for row's toggle once it expanded).
+        cairo_region_t *empty = cairo_region_create();
+        gdk_surface_set_input_region(surface, empty);
+        cairo_region_destroy(empty);
+        playhouse_popup_place_tooltips(surface);
+    }
+    if (!playhouse_display_composited(gdk_surface_get_display(surface))) {
+        PlayhousePopupColors colors = playhouse_popup_colors(gdk_surface_get_display(surface));
+        playhouse_popup_fill_window(surface, tooltip ? colors.tooltip_background : colors.background);
+        // A new surface needs its outline set; the frame clock is its parent window's.
+        g_object_set_data(object, "playhouse-popup-shaped", NULL);
+        GdkFrameClock *clock = gdk_surface_get_frame_clock(surface);
+        if (clock && g_object_get_data(object, "playhouse-popup-clock") != clock) {
+            g_object_set_data(object, "playhouse-popup-clock", clock);
+            g_signal_connect_object(clock, "after-paint", G_CALLBACK(playhouse_popup_reshape), object, 0);
+        }
+    }
+    return TRUE;
+}
+
+static void playhouse_popups_composited_changed(GObject *display, GParamSpec *spec, gpointer data) {
+    playhouse_popups_restyle();
+}
+
+/// Installs the popup handling above once for the default display.
+static inline void playhouse_popups_install(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display || g_object_get_data(G_OBJECT(display), "playhouse-popups")) return;
+    g_object_set_data(G_OBJECT(display), "playhouse-popups", display);
+    g_signal_add_emission_hook(g_signal_lookup("realize", GTK_TYPE_WIDGET), 0, playhouse_popup_realize_hook, NULL, NULL);
+    g_signal_connect(display, "notify::composited", G_CALLBACK(playhouse_popups_composited_changed), NULL);
+    playhouse_popups_restyle();
+}
+
+static void playhouse_menu_button_align_popup(GtkMenuButton *button, gpointer data) {
+    GtkPopover *popover = gtk_menu_button_get_popover(button);
+    GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(button));
+    graphene_rect_t bounds;
+    if (!popover || !root || !gtk_widget_compute_bounds(GTK_WIDGET(button), GTK_WIDGET(root), &bounds)) return;
+    // A popover not shown yet measures as nothing; its content measures as it will lay out.
+    GtkWidget *content = gtk_popover_get_child(popover);
+    int width = 0;
+    if (content) gtk_widget_measure(content, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &width, NULL, NULL);
+    gboolean fits = bounds.origin.x + width <= gtk_widget_get_width(GTK_WIDGET(root));
+    gtk_widget_set_halign(GTK_WIDGET(popover), fits ? GTK_ALIGN_START : GTK_ALIGN_END);
+}
+
+/// Opens a menu button's menu as a macOS pull-down or menu-bar menu: below the button with no
+/// arrow, its leading edge under the button's, or its trailing edge under the button's when it
+/// would otherwise run past the window's trailing edge. GTK centers it under the button and only
+/// keeps it on the screen, so the app bar's Plugins menu ran past the window. The alignment is
+/// chosen as each popup opens, from the mouse or the keyboard.
+static inline void playhouse_menu_button_open_as_menu(GtkWidget *button) {
+    GtkMenuButton *menu = GTK_MENU_BUTTON(button);
+    GtkPopover *popover = gtk_menu_button_get_popover(menu);
+    if (popover) gtk_popover_set_has_arrow(popover, FALSE);
+    if (g_object_get_data(G_OBJECT(button), "playhouse-opens-as-menu")) return;
+    g_object_set_data(G_OBJECT(button), "playhouse-opens-as-menu", button);
+    gtk_menu_button_set_create_popup_func(menu, playhouse_menu_button_align_popup, NULL, NULL);
+}
+
 /// GTK draws its own widgets (entries, scrollbars, popovers) from the theme's light or dark
-/// variant; SwiftCrossUI's GTK backend can't set a window's color scheme, so the app sets it.
+/// variant; SwiftCrossUI's GTK backend can't set a window's color scheme, so the app sets it,
+/// and the popups' colors with it.
 static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
     GtkSettings *settings = gtk_settings_get_default();
     if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", dark, NULL);
+    GdkDisplay *display = gdk_display_get_default();
+    if (display) g_object_set_data(G_OBJECT(display), "playhouse-popups-light", dark ? NULL : GINT_TO_POINTER(1));
+    playhouse_popups_install();
+    playhouse_popups_restyle();
 }
 
 /// A selectable label never selects all its text as it takes the keyboard (a closing popover
@@ -1211,8 +1564,8 @@ static inline void playhouse_widget_size_request(GtkWidget *widget, int *width, 
 }
 
 /// Turns the tooltips of `widget` and its descendants off (and back on), so a context menu opened
-/// over them isn't covered by a tooltip that takes the clicks meant for its items, as macOS hides
-/// tooltips while a menu is open. Only the tooltips this turned off are turned back on.
+/// over them isn't covered by a tooltip hiding its items, as macOS hides tooltips while a menu is
+/// open. Only the tooltips this turned off are turned back on.
 static void playhouse_suppress_subtree_tooltips(GtkWidget *widget, gboolean suppressed) {
     for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
         playhouse_suppress_subtree_tooltips(child, suppressed);
@@ -1234,8 +1587,13 @@ static inline void playhouse_suppress_tooltips(GtkWidget *widget, gboolean suppr
 
 /// Sets a widget's tooltip as `gtk_widget_set_tooltip_text`, except that under an open context
 /// menu (see `playhouse_suppress_tooltips`) it stays off until the menu closes, so a re-render
-/// while the menu is open doesn't bring back the tooltip the menu hid.
+/// while the menu is open doesn't bring back the tooltip the menu hid. GTK's tooltip is a popup
+/// surface that takes pointer input on X11, so a tooltip shown below the pointer took the click
+/// meant for a control that moved under it (a Worked for row's toggle once the row expanded).
+/// macOS tooltips never take clicks, so every tooltip surface is made click-through as it is
+/// realized, and placed and drawn as a macOS help tag (`playhouse_popups_install`).
 static inline void playhouse_set_tooltip_text(GtkWidget *widget, const char *text) {
+    playhouse_popups_install();
     gtk_widget_set_tooltip_text(widget, text);
     if (!gtk_widget_get_has_tooltip(widget)) return;
     for (GtkWidget *ancestor = widget; ancestor; ancestor = gtk_widget_get_parent(ancestor)) {
@@ -1942,6 +2300,28 @@ static inline void playhouse_gtk_add_window_shortcut(GtkWidget *widget, guint ke
     gtk_widget_add_controller(widget, controller);
 }
 
+/// Gives `widget`'s window a hidden titlebar before GTK realizes it: GTK then decorates the window
+/// itself (client-side decorations) without its default header bar, and asks the window manager
+/// for no frame, so the window's content (`PHGtkWindowTitleBar`) starts at its top edge. Without
+/// a compositor GTK draws a solid frame around such a window instead of a shadow; the window's
+/// content is drawn edge to edge, as a macOS window's is, so that frame is removed too.
+static inline void playhouse_gtk_hide_window_titlebar(GtkWidget *widget) {
+    GtkWindow *window = GTK_WINDOW(widget);
+    if (gtk_window_get_titlebar(window) != NULL) return;
+    if (gtk_widget_get_realized(widget)) {
+        g_warning("playhouse_gtk_hide_window_titlebar: the window is already realized, so it keeps GTK's title bar");
+        return;
+    }
+    GtkWidget *titlebar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_visible(titlebar, FALSE);
+    gtk_window_set_titlebar(window, titlebar);
+    gtk_widget_add_css_class(widget, "playhouse-own-titlebar");
+    if (!g_object_get_data(G_OBJECT(gdk_display_get_default()), "playhouse-own-titlebar-css")) {
+        g_object_set_data(G_OBJECT(gdk_display_get_default()), "playhouse-own-titlebar-css", GINT_TO_POINTER(1));
+        playhouse_gtk_add_app_css("window.playhouse-own-titlebar.solid-csd { margin: 0; padding: 0; border: none; border-radius: 0; box-shadow: none; }");
+    }
+}
+
 static gboolean playhouse_window_skip_debugging(GtkWindow *window, gboolean toggle, gpointer data) {
     // Not handled: the key goes on to the window's own shortcuts.
     g_signal_stop_emission_by_name(window, "enable-debugging");
@@ -2152,4 +2532,246 @@ static inline void playhouse_gtk_add_hover_handler(GtkWidget *widget, void *cont
     g_signal_connect(controller, "enter", G_CALLBACK(playhouse_hover_entered), handler);
     g_signal_connect(controller, "leave", G_CALLBACK(playhouse_hover_left), handler);
     gtk_widget_add_controller(widget, controller);
+}
+
+// MARK: Performance log
+
+/// The performance harness's event log (`scripts/linux/perf`), written only while the app runs
+/// with PLAYHOUSE_LINUX_PERF set to its path. Each line is `<event> <monotonic µs> …`, on the
+/// clock the harness reads, so it can time an input it sent to the frames that followed:
+///   render <t> <toplevel|popup> <native type> <surface> <layouts> <commits> <texts>
+///                                   a frame that drew the surface finished, with the
+///                                   SwiftCrossUI layout work done since the previous frame
+///   surface-mapped <t> <kind> <type> <surface>, surface-unmapped …
+///   map <t> <id> <x> <y> <w> <h> <native type>, unmap <t> <id>
+///                                   a widget whose identifier starts with one of
+///                                   PLAYHOUSE_LINUX_PERF_WATCH's comma-separated prefixes was
+///                                   mapped (with its bounds in its window) or unmapped
+///   mark <t> <name>                 a point the app reports itself (`playhouse_perf_mark`)
+///   beat <t>                        the main loop is free (every 250 ms)
+///   stall <start> <end>             the main loop ran nothing else for over 100 ms
+///   where <t> <id> <x> <y> <w> <h> <native type>, then located <t>
+///                                   on SIGHUP, every mapped watched widget's current bounds
+///   ticker <t> <on|off>             SIGUSR1 stops the beats and stall checks, so they add no
+///                                   wakeups while the harness measures idle CPU; SIGUSR2 resumes
+typedef void (*playhouse_perf_stats_fn)(long *layouts, long *commits, long *texts);
+
+typedef struct {
+    FILE *out;
+    char **watch;
+    playhouse_perf_stats_fn stats;
+    long layouts, commits, texts;
+    guint ticker;
+    gint64 lastTick, lastBeat;
+    const char *toplevelRendered, *popupRendered;
+    GdkSurface *toplevelSurface, *popupSurface;
+    GPtrArray *mapped;
+} PlayhousePerfLog;
+
+/// One log per process. Swift emits a header's static functions into each object file that
+/// inlines them, so the state hangs off the display rather than a static variable.
+static PlayhousePerfLog *playhouse_perf_log(void) {
+    static PlayhousePerfLog none;
+    GdkDisplay *display = gdk_display_get_default();
+    PlayhousePerfLog *log = display ? g_object_get_data(G_OBJECT(display), "playhouse-perf-log") : NULL;
+    return log ? log : &none;
+}
+
+static inline void playhouse_perf_mark(const char *name) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    if (log->out) fprintf(log->out, "mark %lld %s\n", (long long)g_get_monotonic_time(), name);
+}
+
+static const char *playhouse_perf_surface_kind(GdkSurface *surface) {
+    return GDK_IS_POPUP(surface) ? "popup" : "toplevel";
+}
+
+/// GTK's own `render` handler stops the signal's emission, so a surface's drawing is seen from
+/// an emission hook, and its frame is logged once the frame clock finishes the frame.
+static gboolean playhouse_perf_rendering(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    GdkSurface *surface = g_value_get_object(&values[0]);
+    const char *type = g_object_get_data(G_OBJECT(surface), "playhouse-perf");
+    if (GDK_IS_POPUP(surface)) {
+        log->popupRendered = type ? type : "popup";
+        log->popupSurface = surface;
+    } else {
+        log->toplevelRendered = type ? type : "toplevel";
+        log->toplevelSurface = surface;
+    }
+    return TRUE;
+}
+
+/// Writes `<kind> <t> <id> <x> <y> <w> <h> <native type>` when the widget's identifier is watched.
+static void playhouse_perf_write_bounds(PlayhousePerfLog *log, const char *kind, long long now, GtkWidget *widget) {
+    const char *identifier = gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget));
+    if (!identifier) return;
+    for (char **prefix = log->watch; *prefix; prefix++) {
+        if (**prefix && g_str_has_prefix(identifier, *prefix)) {
+            graphene_rect_t bounds;
+            GtkWidget *native = GTK_WIDGET(gtk_widget_get_native(widget));
+            if (!native || !gtk_widget_compute_bounds(widget, native, &bounds)) graphene_rect_init(&bounds, -1, -1, 0, 0);
+            fprintf(log->out, "%s %lld %s %.0f %.0f %.0f %.0f %s\n", kind, now, identifier, bounds.origin.x, bounds.origin.y,
+                    bounds.size.width, bounds.size.height, native ? G_OBJECT_TYPE_NAME(native) : "-");
+            return;
+        }
+    }
+}
+
+/// Reports the watched widgets mapped since the last frame. An atom names its widget after
+/// inserting it, so the identifier is read once the frame that shows it is done.
+static void playhouse_perf_report_mapped(PlayhousePerfLog *log) {
+    if (!log->mapped || !log->mapped->len) return;
+    long long now = (long long)g_get_monotonic_time();
+    for (guint index = 0; index < log->mapped->len; index++) {
+        GtkWidget *widget = g_ptr_array_index(log->mapped, index);
+        if (gtk_widget_get_mapped(widget)) playhouse_perf_write_bounds(log, "map", now, widget);
+    }
+    g_ptr_array_set_size(log->mapped, 0);
+}
+
+static void playhouse_perf_locate_widget(PlayhousePerfLog *log, long long now, GtkWidget *widget) {
+    if (!gtk_widget_get_mapped(widget)) return;
+    playhouse_perf_write_bounds(log, "where", now, widget);
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        playhouse_perf_locate_widget(log, now, child);
+}
+
+/// SIGHUP: writes a `where` line with the current bounds of every mapped watched widget, then
+/// `located`, so the harness finds controls without reading the accessibility tree (a client
+/// reading it makes GTK send D-Bus updates for every change, which would slow what it measures).
+static gboolean playhouse_perf_locate(gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    long long now = (long long)g_get_monotonic_time();
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint index = 0; log->watch && index < g_list_model_get_n_items(windows); index++) {
+        GtkWidget *window = g_list_model_get_item(windows, index);
+        playhouse_perf_locate_widget(log, now, window);
+        g_object_unref(window);
+    }
+    fprintf(log->out, "located %lld\n", now);
+    return G_SOURCE_CONTINUE;
+}
+
+static void playhouse_perf_frame_painted(GdkFrameClock *clock, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    playhouse_perf_report_mapped(log);
+    if (!log->toplevelRendered && !log->popupRendered) return;
+    long layouts = 0, commits = 0, texts = 0;
+    if (log->stats) log->stats(&layouts, &commits, &texts);
+    long long now = (long long)g_get_monotonic_time();
+    if (log->toplevelRendered)
+        fprintf(log->out, "render %lld toplevel %s %p %ld %ld %ld\n", now, log->toplevelRendered, log->toplevelSurface,
+                layouts - log->layouts, commits - log->commits, texts - log->texts);
+    if (log->popupRendered)
+        fprintf(log->out, "render %lld popup %s %p %ld %ld %ld\n", now, log->popupRendered, log->popupSurface,
+                log->toplevelRendered ? 0 : layouts - log->layouts, log->toplevelRendered ? 0 : commits - log->commits,
+                log->toplevelRendered ? 0 : texts - log->texts);
+    log->layouts = layouts; log->commits = commits; log->texts = texts;
+    log->toplevelRendered = log->popupRendered = NULL;
+}
+
+static void playhouse_perf_surface_mapped(GdkSurface *surface, GParamSpec *spec, gpointer data) {
+    fprintf(playhouse_perf_log()->out, "surface-%s %lld %s %s %p\n", gdk_surface_get_mapped(surface) ? "mapped" : "unmapped",
+            (long long)g_get_monotonic_time(), playhouse_perf_surface_kind(surface), (const char *)data, (void *)surface);
+}
+
+/// Follows the frames of a native widget's surface (a window, a popover) once.
+static void playhouse_perf_follow_native(GtkWidget *widget) {
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
+    if (!surface || g_object_get_data(G_OBJECT(surface), "playhouse-perf")) return;
+    const char *type = g_intern_string(G_OBJECT_TYPE_NAME(widget));
+    g_object_set_data(G_OBJECT(surface), "playhouse-perf", (gpointer)type);
+    g_signal_connect(surface, "notify::mapped", G_CALLBACK(playhouse_perf_surface_mapped), (gpointer)type);
+    // A popup may share its parent's frame clock; each clock is followed once.
+    GdkFrameClock *clock = gdk_surface_get_frame_clock(surface);
+    if (clock && !g_object_get_data(G_OBJECT(clock), "playhouse-perf")) {
+        g_object_set_data(G_OBJECT(clock), "playhouse-perf", GINT_TO_POINTER(1));
+        g_signal_connect_after(clock, "after-paint", G_CALLBACK(playhouse_perf_frame_painted), NULL);
+    }
+    fprintf(playhouse_perf_log()->out, "surface %lld %s %s %p\n", (long long)g_get_monotonic_time(),
+            playhouse_perf_surface_kind(surface), type, (void *)surface);
+}
+
+static gboolean playhouse_perf_mapping(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    if (!log->out) return TRUE;
+    GtkWidget *widget = g_value_get_object(&values[0]);
+    if (GTK_IS_NATIVE(widget)) playhouse_perf_follow_native(widget);
+    if (!log->watch) return TRUE;
+    if (!data) {
+        g_ptr_array_add(log->mapped, g_object_ref(widget));
+        return TRUE;
+    }
+    const char *identifier = gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget));
+    if (identifier) {
+        for (char **prefix = log->watch; *prefix; prefix++) {
+            if (**prefix && g_str_has_prefix(identifier, *prefix)) {
+                fprintf(log->out, "unmap %lld %s\n", (long long)g_get_monotonic_time(), identifier);
+                break;
+            }
+        }
+    }
+    return TRUE;
+}
+
+static gboolean playhouse_perf_tick(gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    gint64 now = g_get_monotonic_time();
+    if (log->lastTick && now - log->lastTick > 100000)
+        fprintf(log->out, "stall %lld %lld\n", (long long)log->lastTick, (long long)now);
+    if (now - log->lastBeat >= 250000) {
+        fprintf(log->out, "beat %lld\n", (long long)now);
+        log->lastBeat = now;
+    }
+    log->lastTick = now;
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean playhouse_perf_toggle_ticker(gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    gboolean on = GPOINTER_TO_INT(data);
+    if (on && !log->ticker) {
+        log->lastTick = 0;
+        log->ticker = g_timeout_add(25, playhouse_perf_tick, NULL);
+    } else if (!on && log->ticker) {
+        g_source_remove(log->ticker);
+        log->ticker = 0;
+    }
+    fprintf(log->out, "ticker %lld %s\n", (long long)g_get_monotonic_time(), on ? "on" : "off");
+    return G_SOURCE_CONTINUE;
+}
+
+/// Starts the log at `path`, following every native surface from now on and the windows that
+/// already exist. `watch` is the comma-separated identifier prefixes to report mapping for.
+static inline void playhouse_perf_install(const char *path, const char *watch, playhouse_perf_stats_fn stats) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display || g_object_get_data(G_OBJECT(display), "playhouse-perf-log")) return;
+    FILE *out = fopen(path, "a");
+    if (!out) return;
+    PlayhousePerfLog *log = g_new0(PlayhousePerfLog, 1);
+    log->out = out;
+    log->mapped = g_ptr_array_new_with_free_func(g_object_unref);
+    g_object_set_data(G_OBJECT(display), "playhouse-perf-log", log);
+    setvbuf(log->out, NULL, _IOLBF, 0);
+    log->watch = watch && *watch ? g_strsplit(watch, ",", -1) : NULL;
+    log->stats = stats;
+    if (stats) stats(&log->layouts, &log->commits, &log->texts);
+    fprintf(log->out, "start %lld %d\n", (long long)g_get_monotonic_time(), (int)getpid());
+    GType widget = GTK_TYPE_WIDGET;
+    g_type_class_unref(g_type_class_ref(widget));
+    g_signal_add_emission_hook(g_signal_lookup("map", widget), 0, playhouse_perf_mapping, NULL, NULL);
+    g_signal_add_emission_hook(g_signal_lookup("unmap", widget), 0, playhouse_perf_mapping, GINT_TO_POINTER(1), NULL);
+    g_type_class_unref(g_type_class_ref(GDK_TYPE_SURFACE));
+    g_signal_add_emission_hook(g_signal_lookup("render", GDK_TYPE_SURFACE), 0, playhouse_perf_rendering, NULL, NULL);
+    g_unix_signal_add(SIGUSR1, playhouse_perf_toggle_ticker, GINT_TO_POINTER(0));
+    g_unix_signal_add(SIGUSR2, playhouse_perf_toggle_ticker, GINT_TO_POINTER(1));
+    g_unix_signal_add(SIGHUP, playhouse_perf_locate, NULL);
+    playhouse_perf_toggle_ticker(GINT_TO_POINTER(1));
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint index = 0; index < g_list_model_get_n_items(windows); index++) {
+        GtkWidget *window = g_list_model_get_item(windows, index);
+        if (gtk_widget_get_realized(window)) playhouse_perf_follow_native(window);
+        g_object_unref(window);
+    }
 }

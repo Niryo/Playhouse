@@ -126,7 +126,7 @@ class BridgeTestCases10:
         sent_prompt = "Already sent prompt."
         # The created task's description is its draft; clear it so the submitted prompt is the last sent one.
         self.assert_success(self.call_cli("task", "draft", task["id"], "--text", "")[0])
-        self.assert_success(self.call_cli("task", "prompt", task["id"], "--text", sent_prompt, "--status", "In Progress", "--submitted", "true")[0])
+        self.assert_success(self.call_cli("task", "prompt", task["id"], "--text", sent_prompt, "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn)[0])
         pending = [{
             "id": "11111111-1111-1111-1111-111111111111", "messageID": "assistant-message", "blockID": 0,
             "startOffset": 3, "endBlockID": 0, "endOffset": 15, "text": "first phrase", "comment": "Explain this", "pending": True,

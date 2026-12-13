@@ -200,13 +200,8 @@ extension LinuxUIFixture {
         // The same branch again is rejected in the window and leaves the task unchanged.
         let firstBranchField = try waitFor("conversation-repository-new-worktree-branch", timeout: .seconds(5))
         try replaceText(in: firstBranchField, with: "second-line")
-        // The first Add worktree press can be lost as the settings update for the chosen branch.
-        // A repeat must be rejected without adding a worktree.
-        for _ in 0..<3 {
-            try click(waitForStableFrame("conversation-repository-add-worktree-button", timeout: .seconds(5)))
-            if (try? waitFor("codex-chat-error", timeout: .seconds(4))) != nil { break }
-        }
-        let error = try waitFor("codex-chat-error", timeout: .seconds(6))
+        try click(waitForStableFrame("conversation-repository-add-worktree-button", timeout: .seconds(5)))
+        let error = try waitFor("codex-chat-error", timeout: .seconds(10))
         let errorText = accessibleLabelOrValue(of: error) + (error.value ?? "")
         try assert(errorText.contains("already has a worktree on branch 'second-line'"), errorText)
         try assert(try worktreeRecords30(taskID).count == 2, "A rejected worktree changes nothing")
@@ -594,6 +589,7 @@ extension LinuxUIFixture {
         try assert(headerLink621.left >= chip.left + chip.width - 1, "The link sits right of the repository name")
         try assert(holds30(capsule, headerLink621) && holds30(capsule, chip), "The link sits inside the repository chip: \(capsule.bounds) \(headerLink621.bounds)")
         try assert(try queryAll("task-header-pr-link-621").count == 1, "No separate link stands outside the chip")
+        try assertPullRequestNumberColor(headerLink621, state: "closed", name: "pr-link-621-closed-ink")
         try attach("Task header links its closed pull request inside the repository chip")
         try attach("The repository chip with its closed pull request link", elementID: "conversation-repository-chip-primary")
         try click(chip)
@@ -627,6 +623,8 @@ extension LinuxUIFixture {
         let earlierHeaderLink = try waitFor("task-header-pr-link-621", timeout: .seconds(5)) { $0.value == "closed" }
         try assert(headerLink623.label == "Pull request #623", "The header link names its pull request: \(headerLink623.label)")
         try assert(earlierHeaderLink.left + earlierHeaderLink.width <= headerLink623.left, "The earlier PR comes first")
+        try assertPullRequestNumberColor(headerLink623, state: "open", name: "pr-link-623-open-ink")
+        try assertPullRequestNumberColor(earlierHeaderLink, state: "closed", name: "pr-link-621-earlier-ink")
         let relinkedChip = try waitFor("conversation-repository-badge-primary", timeout: .seconds(5))
         let relinkedCapsule = try waitFor("conversation-repository-chip-primary", timeout: .seconds(5))
         try assert(earlierHeaderLink.left >= relinkedChip.left + relinkedChip.width - 1, "Both links sit right of the repository name")

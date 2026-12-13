@@ -531,6 +531,21 @@ package final class PlayhouseBridgeRuntime {
                     PlayhouseDiagnostics.record("chat.page.close_turn.settle_failed", fields: fields)
                 }
                 result = try Self.value(["page": page])
+            case "task.prompt.save" where request.arguments["submitted"]?.bool == true
+                // Recovery tests record a submitted prompt whose turn never started, as a
+                // restart between the save and the launch leaves one.
+                && !(PlayhouseAppIdentity.isTestBundle && request.arguments["__submitWithoutTurn"]?.bool == true):
+                guard let prompt = request.arguments["prompt"]?.string,
+                      !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "A submitted prompt must contain text.")
+                }
+                guard request.arguments["status"]?.string == TaskStatus.inProgress.rawValue else {
+                    throw PlayhouseManagerError.invalidTransition("A submitted prompt must place the task in Progress.")
+                }
+                let scheduler = TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
+                result = try Self.value(try await scheduler.startSubmittedPrompt(
+                    request.requiredUUID("taskID"), prompt: prompt, imageDataURLs: request.arguments["images"]?.strings
+                ))
             case "task.rename", "task.repository.add", "task.repository.add-batch", "task.repository.add-worktree", "task.repository.replace",
                  "task.repository.recent", "task.repository.edit", "task.repository.resolve", "task.repository.renew", "task.repository.remove",
                  "task.prompt.save", "task.draft.save", "task.comments.save", "task.comments.edit",

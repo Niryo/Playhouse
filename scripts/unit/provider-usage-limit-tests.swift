@@ -93,6 +93,55 @@ struct ProviderUsageLimitTests {
         expect(ProviderUsageLimitParsing.statusMessage(continueAt: at(15, 1), providerMessage: "", now: now, calendar: tokyo),
                "Usage limit reached. Continues automatically tomorrow at 00:01.", "the time and day follow the local zone")
 
+        // Claude's rejected rate_limit_event through to the continue, as the Claude client and the
+        // conversation layer chain them: the event's blocking reset, else the error text's.
+        // On 2026-12-13 at 10:30 in Jerusalem the session window resets at 14:00 (12:00 UTC) and
+        // the weekly one on 2026-12-19 at 23:00 (21:00 UTC).
+        let jerusalem = TimeZone(identifier: "Asia/Jerusalem")!
+        var jerusalemCalendar = Calendar(identifier: .gregorian)
+        jerusalemCalendar.timeZone = jerusalem
+        let limitedAt = Date(timeIntervalSince1970: 1_797_150_600)
+        func json(_ text: String) -> [String: Any] {
+            (try! JSONSerialization.jsonObject(with: Data(text.utf8))) as! [String: Any]
+        }
+        func claudeContinue(event: String, text: String) -> Date? {
+            let reported = ClaudeRateLimitEvent.parse(json(event))?.blockingResetsAt.map { Date(timeIntervalSince1970: $0) }
+            let limit = ProviderUsageLimitError.detect(provider: "claude", text: text, reportedResetsAt: reported, force: true, now: limitedAt)
+            return limit?.resetsAt.map { ProviderUsageLimitParsing.continueDate(resetsAt: $0, now: limitedAt) }
+        }
+        func jerusalemTime(_ date: Date?) -> String {
+            guard let date else { return "none" }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = jerusalem
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            return formatter.string(from: date)
+        }
+        let sessionThenWeekly = """
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1797163200,"utilization":1.0,
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200,"status":"rejected"},
+           "seven_day":{"utilization":0.62,"resetsAt":1797714000,"status":"allowed_warning"}}}}
+        """
+        let sessionContinue = claudeContinue(event: sessionThenWeekly, text: "Claude Code couldn't complete the request.")
+        expect(jerusalemTime(sessionContinue), "2026-12-13 14:01", "a blocked session with weekly capacity continues a minute after the session resets")
+        expect(ProviderUsageLimitParsing.statusMessage(continueAt: sessionContinue, providerMessage: "", now: limitedAt, calendar: jerusalemCalendar),
+               "Usage limit reached. Continues automatically at 14:01.", "the status line names the session's continue")
+        let ambiguous = """
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected",
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200},"seven_day":{"utilization":0.62,"resetsAt":1797714000}}}}
+        """
+        expect(jerusalemTime(claudeContinue(event: ambiguous, text: "You've hit your limit · resets 2pm (Asia/Jerusalem)")), "2026-12-13 14:01",
+               "an event naming no blocking window leaves the reset to the error text")
+        expect(jerusalemTime(claudeContinue(event: ambiguous, text: "You've hit your limit")), "none",
+               "no blocking window and no reset in the text leaves the reset unknown for the usage snapshot")
+        let bothExhausted = """
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1797163200,
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200,"status":"rejected"},
+           "seven_day":{"utilization":1.0,"resetsAt":1797714000,"status":"rejected"}}}}
+        """
+        expect(jerusalemTime(claudeContinue(event: bothExhausted, text: "You've hit your limit · resets 2pm (Asia/Jerusalem)")), "2026-12-19 23:01",
+               "with both windows exhausted the turn continues a minute after the later, weekly reset")
+
         // The usage snapshot as the last source.
         let current = now.timeIntervalSince1970
         let exhausted = AgentUsageSnapshot(windows: [

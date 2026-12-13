@@ -27,9 +27,11 @@
 		A1000000000000000000001E /* PlayhouseUI in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000007 /* PlayhouseUI */; };
 		A100000000000000000000DB /* DebugConversationImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000DB /* DebugConversationImport.swift */; };
 		B1000000000000000000BE01 /* TranscriptBenchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000BE01 /* TranscriptBenchmark.swift */; };
+		B10000000000000000000F01 /* PerfHarnessLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000F01 /* PerfHarnessLog.swift */; };
 		C6BBA1ABA379B1A5BACB2D9A /* PlayhouseUITestSupport01.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDEAE2E2FD777185DE714AC8 /* PlayhouseUITestSupport01.swift */; };
 		6E810F521A3454FDBB24AC6C /* PlayhouseUITestSupport02.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F89ACA61AB93B9315B0AD33 /* PlayhouseUITestSupport02.swift */; };
 		11441B83B82B75454EFBC200 /* PlayhouseUITestSupport03.swift in Sources */ = {isa = PBXBuildFile; fileRef = F328138C44EDA7534209E395 /* PlayhouseUITestSupport03.swift */; };
+		B10000000000000000000F02 /* PlayhouseUITestPerformanceHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000F02 /* PlayhouseUITestPerformanceHarness.swift */; };
 		9B529FE39FDAF050C904FE3A /* PlayhouseUITestSupport04.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D62755B25D5ECCF1C0756EB /* PlayhouseUITestSupport04.swift */; };
 		FC71939010CF910E39460ABE /* PlayhouseUITestInfrastructure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C3C829C28468AAEC418A41 /* PlayhouseUITestInfrastructure.swift */; };
 		A224163509EF519EF3A94DB5 /* PlayhouseUITests+Cases01.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EE32439730E34DA73B4AE9 /* PlayhouseUITests+Cases01.swift */; };
@@ -105,11 +107,13 @@
 		F0A6DC7B7695FC1EF8FDFB21 /* PlayhouseUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PlayhouseUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A200000000000000000000DB /* DebugConversationImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugConversationImport/DebugConversationImport.swift; sourceTree = "<group>"; };
 		B2000000000000000000BE01 /* TranscriptBenchmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptBenchmark.swift; sourceTree = "<group>"; };
+		B20000000000000000000F01 /* PerfHarnessLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfHarnessLog.swift; sourceTree = "<group>"; };
 		B20000000000000000000070 /* PlayhouseCLIUtilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseCLIUtilities.swift; sourceTree = "<group>"; };
 		B20000000000000000000071 /* PlayhouseCLIParsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseCLIParsing.swift; sourceTree = "<group>"; };
 		FDEAE2E2FD777185DE714AC8 /* PlayhouseUITestSupport01.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseUITestSupport01.swift; sourceTree = "<group>"; };
 		8F89ACA61AB93B9315B0AD33 /* PlayhouseUITestSupport02.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseUITestSupport02.swift; sourceTree = "<group>"; };
 		F328138C44EDA7534209E395 /* PlayhouseUITestSupport03.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseUITestSupport03.swift; sourceTree = "<group>"; };
+		B20000000000000000000F02 /* PlayhouseUITestPerformanceHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseUITestPerformanceHarness.swift; sourceTree = "<group>"; };
 		1D62755B25D5ECCF1C0756EB /* PlayhouseUITestSupport04.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseUITestSupport04.swift; sourceTree = "<group>"; };
 		09C3C829C28468AAEC418A41 /* PlayhouseUITestInfrastructure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayhouseUITestInfrastructure.swift; sourceTree = "<group>"; };
 		62EE32439730E34DA73B4AE9 /* PlayhouseUITests+Cases01.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayhouseUITests+Cases01.swift"; sourceTree = "<group>"; };
@@ -254,6 +258,7 @@
 				FDEAE2E2FD777185DE714AC8 /* PlayhouseUITestSupport01.swift */,
 				8F89ACA61AB93B9315B0AD33 /* PlayhouseUITestSupport02.swift */,
 				F328138C44EDA7534209E395 /* PlayhouseUITestSupport03.swift */,
+				B20000000000000000000F02 /* PlayhouseUITestPerformanceHarness.swift */,
 				1D62755B25D5ECCF1C0756EB /* PlayhouseUITestSupport04.swift */,
 			);
 			name = PlayhouseUITests;
@@ -287,6 +292,7 @@
 				A200000000000000000000E1 /* TaskTerminalPanel.swift */,
 				A2000000000000000000F7A4 /* UpdateController.swift */,
 				B2000000000000000000BE01 /* TranscriptBenchmark.swift */,
+				B20000000000000000000F01 /* PerfHarnessLog.swift */,
 				A2000000000000000000000E /* MonacoDiffEditor.swift */,
 				A200000000000000000000DB /* DebugConversationImport.swift */,
 				A200000000000000000000F1 /* Plugins */,
@@ -682,6 +688,7 @@
 				C6BBA1ABA379B1A5BACB2D9A /* PlayhouseUITestSupport01.swift in Sources */,
 				6E810F521A3454FDBB24AC6C /* PlayhouseUITestSupport02.swift in Sources */,
 				11441B83B82B75454EFBC200 /* PlayhouseUITestSupport03.swift in Sources */,
+				B10000000000000000000F02 /* PlayhouseUITestPerformanceHarness.swift in Sources */,
 				9B529FE39FDAF050C904FE3A /* PlayhouseUITestSupport04.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -710,6 +717,7 @@
 				A1000000000000000000000E /* MonacoDiffEditor.swift in Sources */,
 				A100000000000000000000DB /* DebugConversationImport.swift in Sources */,
 				B1000000000000000000BE01 /* TranscriptBenchmark.swift in Sources */,
+				B10000000000000000000F01 /* PerfHarnessLog.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

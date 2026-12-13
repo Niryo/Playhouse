@@ -89,19 +89,37 @@ class BridgeTestCases32:
         return environment, executable
 
     @staticmethod
-    def write_claude_usage_limit(executable, resets_at, result):
-        Path(str(executable) + ".usage-limit").write_text(json.dumps({"resetsAt": resets_at, "result": result}), encoding="utf-8")
+    def write_claude_usage_limit(executable, resets_at, result, rate_limit_info=None):
+        limit = {"resetsAt": resets_at, "result": result}
+        if rate_limit_info is not None:
+            limit["rateLimitInfo"] = rate_limit_info
+        Path(str(executable) + ".usage-limit").write_text(json.dumps(limit), encoding="utf-8")
 
-    # case-contract: test_claude_usage_limit_auto_continues | A Claude turn that Claude Code rejects for the plan's usage limit (a rejected rate_limit_event with its reset, then an error result) leaves the task Blocked with "Usage limit reached. Continues automatically …" and an internal continue a minute after the reported reset, shown as limitContinueAt in task get. It is not a user schedule: schedule list leaves it out and the task has no schedule. A tick before that time sends nothing; the continue survives a daemon restart, and a tick after it sends Playhouse's automatic continue message to the same session, which the transcript shows as the latest message, while the draft the user typed meanwhile stays unsent in the composer. Firing clears the continue, and a later tick sends nothing more. In the window the Blocked task's header shows when it continues, the typed draft stays in the composer, and after the tick the conversation shows the automatic message from Playhouse with the draft still in the composer.
+    @staticmethod
+    def claude_session_limit_info(session_resets_at, weekly_resets_at):
+        """A rejection by the 5-hour session window while the weekly window, which resets later,
+        still has capacity, with the per-window breakdown Claude Code sends."""
+        return {
+            "status": "rejected", "rateLimitType": "five_hour", "resetsAt": session_resets_at, "utilization": 1.0,
+            "unifiedWindows": {
+                "five_hour": {"utilization": 1.0, "resetsAt": session_resets_at, "status": "rejected", "surpassedThreshold": 1},
+                "seven_day": {"utilization": 0.62, "resetsAt": weekly_resets_at, "status": "allowed_warning", "surpassedThreshold": 0.5},
+            },
+        }
+
+    # case-contract: test_claude_usage_limit_auto_continues | A Claude turn that Claude Code rejects for the plan's usage limit (a rejected rate_limit_event naming the 5-hour session window as the limiting one, whose per-window breakdown also shows a weekly window with capacity that resets days later, then an error result) leaves the task Blocked with "Usage limit reached. Continues automatically …" and an internal continue a minute after the blocking session window's reset, not the weekly window's, shown as limitContinueAt in task get. It is not a user schedule: schedule list leaves it out and the task has no schedule. A tick before that time sends nothing; the continue survives a daemon restart, and a tick after it sends Playhouse's automatic continue message to the same session, which the transcript shows as the latest message, while the draft the user typed meanwhile stays unsent in the composer. Firing clears the continue, and a later tick sends nothing more. In the window the Blocked task's header shows when it continues, the typed draft stays in the composer, and after the tick the conversation shows the automatic message from Playhouse with the draft still in the composer.
     def test_claude_usage_limit_auto_continues(self):
         environment, executable = self.claude_usage_limit_fixture("claude-fixture-usage-limit")
         task_id = self.create_task("Claude usage limit", provider="claude")["id"]
         self.assert_success(self.call_cli("task", "draft", task_id, "--text", "")[0])
         resets_at = int(time.time()) + 2 * 3600
+        weekly_resets_at = resets_at + 6 * 86400
 
         def send_limited():
             # No limit phrase in the result: only the rejected rate_limit_event marks it a usage limit.
-            self.write_claude_usage_limit(executable, resets_at, "Claude Code couldn't complete the request.")
+            # The session window blocks; the weekly one, which resets days later, does not.
+            self.write_claude_usage_limit(executable, resets_at, "Claude Code couldn't complete the request.",
+                                          self.claude_session_limit_info(resets_at, weekly_resets_at))
             return self.call_cli("conversation", "send", task_id, "--message", "Refactor the parser.", expected_status=1, extra_environment=environment)[0]
 
         session_before = []

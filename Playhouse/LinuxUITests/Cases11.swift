@@ -156,7 +156,7 @@ extension LinuxUIFixture {
         let neverStartedID = try self.taskID(named: neverStarted)
         let submitted = "Submitted before Playhouse restarted."
         let laterDraft = "Typed after sending, before the restart."
-        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"])
+        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         _ = try runCLI(["task", "draft", neverStartedID, "--text", laterDraft])
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title", timeout: .seconds(10))
@@ -173,7 +173,7 @@ extension LinuxUIFixture {
         let neverStartedImage = "Image prompt whose turn never started"
         try createTaskFixture(title: neverStartedImage, roots: [fixture.primary.path])
         let neverStartedImageID = try self.taskID(named: neverStartedImage)
-        _ = try runCLI(["task", "prompt", neverStartedImageID, "--text", submitted, "--image", validImage.path, "--status", "In Progress", "--submitted", "true"])
+        _ = try runCLI(["task", "prompt", neverStartedImageID, "--text", submitted, "--image", validImage.path, "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title", timeout: .seconds(10))
         try openTask(named: neverStartedImage)

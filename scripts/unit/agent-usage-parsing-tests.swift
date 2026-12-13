@@ -39,6 +39,44 @@ struct AgentUsageParsingTests {
         expect(stable?.windows.first?.usedPercent, nil, "missing utilization stays unknown")
         expect(stable?.windows.first?.resetsAt, 1_900_500_000, "millisecond reset time is normalised")
 
+        expect(full?.blockingResetsAt, nil, "an event that isn't rejected blocks nothing")
+        expect(stable?.blockingResetsAt, 1_900_500_000, "a rejected event's limiting window blocks")
+
+        // Claude: a rejection decides its continue only by the windows that block.
+        let sessionBlocked = ClaudeRateLimitEvent.parse(json("""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1797163200,"utilization":1.0,
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200,"status":"rejected","surpassedThreshold":1},
+           "seven_day":{"utilization":0.62,"resetsAt":1797714000,"status":"allowed_warning","surpassedThreshold":0.5}}}}
+        """))
+        expect(sessionBlocked?.windows.map(\.resetsAt), [1_797_163_200, 1_797_714_000], "both windows are still shown")
+        expect(sessionBlocked?.blockingResetsAt, 1_797_163_200, "a weekly window with capacity doesn't hold back the session's reset")
+        let bothBlocked = ClaudeRateLimitEvent.parse(json("""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1797163200,
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200,"status":"rejected"},
+           "seven_day":{"utilization":1.0,"resetsAt":1797714000,"status":"rejected"}}}}
+        """))
+        expect(bothBlocked?.blockingResetsAt, 1_797_714_000, "with every window exhausted the latest reset decides")
+        let unnamed = ClaudeRateLimitEvent.parse(json("""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected",
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200},"seven_day":{"utilization":0.62,"resetsAt":1797714000}}}}
+        """))
+        expect(unnamed?.windows.count, 2, "windows without a status are still shown")
+        expect(unnamed?.blockingResetsAt, nil, "a rejection that names no blocking window has no reset")
+        let overCap = ClaudeRateLimitEvent.parse(json("""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","unifiedWindows":[{"type":"seven_day","utilization":1.2,"resetsAt":1797714000}]}}
+        """))
+        expect(overCap?.blockingResetsAt, nil, "utilization past the cap alone isn't a blocking window")
+        let missingReset = ClaudeRateLimitEvent.parse(json("""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day",
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200,"status":"rejected"},"seven_day":{"utilization":1.0,"status":"rejected"}}}}
+        """))
+        expect(missingReset?.blockingResetsAt, nil, "a blocking window without a reset leaves the reset unknown")
+        let fromBreakdown = ClaudeRateLimitEvent.parse(json("""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour",
+         "unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1797163200,"status":"rejected"}}}}
+        """))
+        expect(fromBreakdown?.blockingResetsAt, 1_797_163_200, "the limiting window's reset may come from its breakdown")
+
         // Claude: empty, unknown and malformed fields never throw.
         expect(ClaudeRateLimitEvent.parse(json(#"{"type":"rate_limit_event"}"#)) == nil, true, "event without info is ignored")
         let odd = ClaudeRateLimitEvent.parse(json(#"{"rate_limit_info":{"status":"future_status","rateLimitType":"weird_new_limit","unifiedWindows":[{"type":"five_hour","utilization":"0.5"},"junk",7]}}"#))
