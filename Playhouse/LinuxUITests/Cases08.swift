@@ -1381,32 +1381,19 @@ extension LinuxUIFixture {
     }
 
     /// Scrolls Settings' General form (560 x 420, macOS's Form size) until `id` lies inside its
-    /// visible area, as XCUITest scrolls an element into view before clicking it.
+    /// visible area, as XCUITest scrolls an element into view before clicking it. The wheel turns
+    /// in the form's left margin, outside its rows.
     private func revealInSettingsForm(_ id: String) throws -> AccessibleElement {
-        // The visible area is measured from the picker at the form's top, so first scroll back up
-        // what an earlier reveal scrolled. The pointer sits just below the page's Back button,
-        // which is inside the form at any scroll position.
-        let back = try waitFor("close-workspace-settings", timeout: .seconds(10))
-        var anchor = try waitFor("appearance-picker", timeout: .seconds(10))
-        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(anchor.midX), String(back.bottom + 100)])
-        for _ in 0..<30 {
-            _ = try command("/usr/bin/xdotool", ["click", "4"])
-            Thread.sleep(forTimeInterval: 0.15)
-            let scrolled = try waitFor("appearance-picker")
-            if scrolled.top == anchor.top { break }
-            anchor = scrolled
-        }
-        // The picker is the form's first row: 20 points of form padding, the section title and its group's 12.
-        let visibleBottom = anchor.top - 60 + 420
+        let form = try waitFor("workspace-settings-general-form", timeout: .seconds(10))
         var target = try waitFor(id, timeout: .seconds(10))
-        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(anchor.midX), String(anchor.midY)])
-        for _ in 0..<30 {
-            guard target.bottom > visibleBottom - 4 else { break }
-            _ = try command("/usr/bin/xdotool", ["click", "5"])
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(form.left + 8), String(form.midY)])
+        for _ in 0..<40 {
+            guard target.top < form.top || target.bottom > form.bottom - 4 else { break }
+            _ = try command("/usr/bin/xdotool", ["click", target.top < form.top ? "4" : "5"])
             Thread.sleep(forTimeInterval: 0.15)
             target = try waitFor(id)
         }
-        try assert(target.bottom <= visibleBottom - 4, "\(id) should scroll into the Settings form: \(target.bounds)")
+        try assert(target.top >= form.top && target.bottom <= form.bottom - 4, "\(id) should scroll into the Settings form: \(target.bounds) in \(form.bounds)")
         return target
     }
 

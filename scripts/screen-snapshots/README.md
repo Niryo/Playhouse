@@ -76,7 +76,8 @@ committing updated reference PNGs.
 Every fixture is advisory except the menu and popover element crops gated below. The table records each fixture's changed and visibly
 changed pixels, last measured on 2026-12-13 after the GTK app started drawing its icons
 with its bundled glyphs (Linux parity 1.3), and its menus, popovers and tooltips
-rows after they took macOS's layout (Linux parity 3.3), from the Linux run in Docker
+rows after they took macOS's layout (Linux parity 3.3), and its Settings rows after
+Settings took macOS's tabs and grouped form rows (Linux parity 3.4), from the Linux run in Docker
 against the Tart references in this directory. A task that brings a screen closer to macOS
 updates its rows, and a task that tightens a fixture to `tolerance` records its
 `maxChannelDelta` and `maxChangedFraction` in the Mode column. On a display
@@ -112,12 +113,12 @@ platforms, so only element crops list their sizes.
 | Conversation | `screen-running-turn-dark` | window | advisory | 27.45% | 3.45% |  |
 | Chat | `screen-standalone-chat-dark` | window | advisory | 23.39% | 3.13% |  |
 | Chat | `screen-standalone-chat-light` | window | advisory | 7.82% | 2.93% |  |
-| Settings | `screen-settings-dark` | window | advisory | 61.59% | 11.73% |  |
-| Settings | `screen-settings-light` | window | advisory | 33.06% | 7.86% |  |
-| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 68.94% | 35.30% |  |
-| Settings | `screen-settings-folder-sheet-light` | window | advisory | 42.75% | 14.13% |  |
-| Settings | `screen-theme-menu-dark` | window | advisory | 61.58% | 11.80% |  |
-| Settings | `screen-theme-menu-light` | window | advisory | 33.31% | 8.01% |  |
+| Settings | `screen-settings-dark` | window | advisory | 55.30% | 10.07% |  |
+| Settings | `screen-settings-light` | window | advisory | 26.86% | 7.06% |  |
+| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 64.47% | 33.81% |  |
+| Settings | `screen-settings-folder-sheet-light` | window | advisory | 36.63% | 12.43% |  |
+| Settings | `screen-theme-menu-dark` | window | advisory | 55.31% | 10.30% |  |
+| Settings | `screen-theme-menu-light` | window | advisory | 27.22% | 7.24% |  |
 | Pages | `screen-skills-dark` | window | advisory | 31.54% | 2.60% |  |
 | Pages | `screen-skills-light` | window | advisory | 16.29% | 3.87% |  |
 | Pages | `plugin-catalog-dark` | element | advisory | 100.00% | 99.91% | 1114×680 · 1680×900 |
@@ -144,8 +145,9 @@ platforms, so only element crops list their sizes.
   The fixture tasks are created during each run, so their date labels can
   change when the captures are taken on different days, and so can the
   Scheduled Tasks popover's next-run times.
-- GTK Settings presents General and System Prompts within the main window.
-  macOS presents the same controls in a separate tabbed Settings window.
+- GTK Settings is a page of the main window, with the same General and
+  System Prompts tabs and grouped rows centered at the Settings window's
+  width; macOS presents them in a separate Settings window over the board.
   The Plugin Catalog is likewise a window of its own on macOS and a page of
   the main window on GTK, so its fixture is an element crop.
 - The folder chooser and theme menu use native presentation on each platform.
