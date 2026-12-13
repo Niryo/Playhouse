@@ -127,6 +127,11 @@ def scoped(code: str, views: list[str]) -> str:
     return "".join(c if keep[i] or c == "\n" else " " for i, c in enumerate(code))
 
 
+# A date a composite shows goes through `Date.playhouseFormatted`, which formats it in the user's
+# display locale on both platforms (Linux Foundation's current locale ignores the environment).
+DATE_FORMAT = re.compile(r"\.formatted\(\s*(?:date:|\.dateTime\b)")
+
+
 def violations(path: Path) -> list[tuple[int, str]]:
     code = strip_comments_and_strings(path.read_text(encoding="utf-8"))
     name = path.relative_to(SOURCES).as_posix()
@@ -136,7 +141,7 @@ def violations(path: Path) -> list[tuple[int, str]]:
     dialogs = native_dialog_bodies(code)
     lines = code.splitlines()
     found = []
-    patterns = [RAW_VIEW, STYLING_MODIFIER, RAW_COLOR]
+    patterns = [RAW_VIEW, STYLING_MODIFIER, RAW_COLOR, DATE_FORMAT]
     if views:
         patterns.append(RAW_APP_VIEW)
     allowed = set()
@@ -175,7 +180,10 @@ def main() -> int:
                 print(f"{len(found):5}  {name}")
             continue
         for line, token in found:
-            errors.append(f"Playhouse/{name}:{line}: {token} in a composite; compose atoms and style them with their props")
+            if DATE_FORMAT.match(token):
+                errors.append(f"Playhouse/{name}:{line}: {token} formats a date in Foundation's locale; use Date.playhouseFormatted")
+            else:
+                errors.append(f"Playhouse/{name}:{line}: {token} in a composite; compose atoms and style them with their props")
     if summary:
         return 0
     for error in errors:

@@ -78,6 +78,8 @@ final class LinuxUIFixture {
 
     private(set) var app = Process()
     private let appPath: String
+    /// The app's bundled fonts and their `metrics.json` (`PHBundledFonts`), staged beside it.
+    var bundledFontsDirectory: String { URL(fileURLWithPath: appPath).deletingLastPathComponent().appendingPathComponent("Assets/Fonts").path }
     let cliPath: String
     let scripts: String
     let workspace: String

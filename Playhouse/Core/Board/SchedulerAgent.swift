@@ -2,14 +2,14 @@ import Foundation
 import GRDB
 
 package enum ScheduleFormatting {
-    /// "Today 15:00", "Tomorrow 09:00", or "Mon 9 Nov, 09:00".
+    /// "Today 15:00", "Tomorrow 09:00", or "Mon, Nov 9, 09:00" (in the display locale).
     package static func relativeTime(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
-        let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        let time = date.playhouseFormatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
         if calendar.isDate(date, inSameDayAs: now) { return "Today \(time)" }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
             return "Tomorrow \(time)"
         }
-        return "\(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))), \(time)"
+        return "\(date.playhouseFormatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))), \(time)"
     }
 }
 

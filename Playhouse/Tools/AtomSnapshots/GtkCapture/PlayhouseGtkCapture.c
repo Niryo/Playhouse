@@ -14,8 +14,10 @@ typedef struct {
 static gboolean capture_frame(gpointer data) {
     Capture *capture = data;
     GtkWidget *widget = capture->widget;
+    // Content taller than the fixture's frame overflows it, as a fixed SwiftUI frame lets it on
+    // macOS; the capture keeps the frame's top and crops the rest (the viewport below).
     if (!gtk_widget_get_mapped(widget) || gtk_widget_get_width(widget) != capture->width ||
-        gtk_widget_get_height(widget) != capture->height) {
+        gtk_widget_get_height(widget) < capture->height) {
         if (++capture->attempts < 250) return G_SOURCE_CONTINUE;
         g_printerr("Timed out waiting for GTK capture %s: requested %dx%d, allocated %dx%d, mapped=%d\n",
                    capture->filename, capture->width, capture->height,
@@ -42,7 +44,7 @@ static gboolean capture_frame(gpointer data) {
     GdkPaintable *paintable = gtk_widget_paintable_new(widget);
     GtkSnapshot *snapshot = gtk_snapshot_new();
     gtk_snapshot_scale(snapshot, capture->scale, capture->scale);
-    gdk_paintable_snapshot(paintable, GDK_SNAPSHOT(snapshot), capture->width, capture->height);
+    gdk_paintable_snapshot(paintable, GDK_SNAPSHOT(snapshot), gtk_widget_get_width(widget), gtk_widget_get_height(widget));
     GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
     gboolean saved = FALSE;
     if (node) {

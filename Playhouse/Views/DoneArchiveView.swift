@@ -83,7 +83,7 @@ package struct DoneArchiveModel: Codable, Equatable {
         Row(
             id: task.id.uuidString,
             title: task.title,
-            date: task.createdAt.formatted(date: .long, time: .omitted),
+            date: task.createdAt.playhouseFormatted(date: .long, time: .omitted),
             pullRequests: task.repositoryWorktrees.isEmpty ? nil : pullRequests(task, busy: isCreatingPullRequests)
         )
     }

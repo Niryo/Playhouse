@@ -817,7 +817,7 @@ extension LinuxUIFixture {
         try attach("failed-delete-retried-after-repository-recovery")
     }
 
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
     func test_whole_screen_appearance() throws {
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-screens")
         try launchApp(defaultParent: fixture.parent.path)
@@ -829,6 +829,22 @@ extension LinuxUIFixture {
         // inward at the display edge, which here is also the right edge of the main window.
         try command("/usr/bin/xdotool", ["windowsize", "--sync", window, "1680", "900"])
         try command("/usr/bin/xdotool", ["windowmove", "--sync", window, "240", "100"])
+
+        /// Text keeps one line where macOS's system font gives it one (the bundled font with SF
+        /// Pro's metrics), and a card shows its creation date as macOS's medium date: US English,
+        /// as the test display sets no locale.
+        func assertLineBreaksAndDate() throws {
+            let documentID = try taskID(named: "Document the export options")
+            let documentTitle = try waitForStableFrame("task-title-\(documentID)")
+            try assert(documentTitle.height <= 24, "The card title Document the export options fits on one line: \(documentTitle.bounds)")
+            let monitors = try waitFor("monitors-sidebar")
+            try assert(monitors.height <= 40, "The sidebar's Monitors entry fits on one line: \(monitors.bounds)")
+            let createdAt = try unwrap((try taskRecord(id: documentID)?["createdAt"] as? String)
+                .flatMap { ISO8601DateFormatter().date(from: $0) }, "the task's creation date")
+            let expected = createdAt.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "en_US")))
+            let shown = pluginText(try waitFor("task-created-time-\(documentID)"))
+            try assert(shown == expected, "The card shows its creation date as a medium date, \(expected): \(shown)")
+        }
 
         for theme in ["dark", "light"] {
             func capture(_ surface: String) throws {
@@ -862,6 +878,7 @@ extension LinuxUIFixture {
             try assertPixel(of: waitFor("board-columns-scroll-view"), normalizedX: 0.02, normalizedY: 0.5,
                             rgb: (gray, gray, gray), accuracy: 8)
             try capture("board")
+            try assertLineBreaksAndDate()
 
             try openTask(named: title)
             _ = try waitForStableFrame("message-composer")

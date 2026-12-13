@@ -560,7 +560,8 @@ extension LinuxUIFixture {
         let replyID = try unwrap(reply["id"] as? String)
         let recordedAt = try unwrap(ISO8601DateFormatter().date(from: try unwrap(reply["createdAt"] as? String)))
         try assert(abs(recordedAt.timeIntervalSinceNow) < 120, "The reply carries the time Playhouse stored it.")
-        let recordedLabel = recordedAt.formatted(.dateTime.hour().minute())
+        // The app shows times in US English when no locale is set, as the test display sets none.
+        let recordedLabel = recordedAt.formatted(.dateTime.hour().minute().locale(Locale(identifier: "en_US")))
         _ = try waitFor("message-time-\(replyID)", timeout: .seconds(15))
         try relaunchApp()
         try openTask(named: "Codex timestamp UI")

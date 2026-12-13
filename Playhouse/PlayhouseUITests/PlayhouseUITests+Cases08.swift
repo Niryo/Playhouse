@@ -644,7 +644,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(try tasksFromBoardList().count, 0)
         attachScreenshot(named: "Failed task deletion can be retried after repository recovery")
     }
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
     func test_whole_screen_appearance() throws {
         // Both themes navigate eight screens, then dark shows every other screen, modal and menu.
         executionTimeAllowance = 600
@@ -687,6 +687,22 @@ extension PlayhouseUITests {
             return picker
         }
 
+        /// Text keeps one line where the system font's metrics give it one (the bundled font on
+        /// Linux), and a card shows its creation date as a medium date in the user's locale.
+        func assertLineBreaksAndDate() throws {
+            let documentID = try taskID(named: "Document the export options")
+            let documentTitle = element("task-title-\(documentID)")
+            XCTAssertTrue(documentTitle.waitToExist(timeout: 5))
+            XCTAssertLessThanOrEqual(documentTitle.frame.height, 24, "The card title Document the export options fits on one line.")
+            let monitors = element("monitors-sidebar")
+            XCTAssertTrue(monitors.waitToExist(timeout: 5))
+            XCTAssertLessThanOrEqual(monitors.frame.height, 40, "The sidebar's Monitors entry fits on one line.")
+            let createdAt = try XCTUnwrap((try taskRecord(id: documentID)?["createdAt"] as? String)
+                .flatMap { ISO8601DateFormatter().date(from: $0) }, "The task records when it was created.")
+            XCTAssertEqual(pluginText(element("task-created-time-\(documentID)")), createdAt.formatted(date: .abbreviated, time: .omitted),
+                           "The card shows its creation date as a medium date.")
+        }
+
         for theme in ["dark", "light"] {
             let picker = try applyTheme(theme)
             // Settings remembers the scroll needed to reach Choose Folder in the previous theme.
@@ -725,6 +741,7 @@ extension PlayhouseUITests {
             assertPixel(canvas.screenshot().image, normalizedX: 0.02, normalizedY: 0.5,
                         rgb: (gray, gray, gray), accuracy: accuracy)
             capture("board", theme)
+            try assertLineBreaksAndDate()
 
             openTask(named: title)
             XCTAssertTrue(waitForStableFrame(element("message-composer")))

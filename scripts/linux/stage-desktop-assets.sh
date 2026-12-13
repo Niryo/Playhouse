@@ -18,6 +18,10 @@ for imageset in "$assets"/*.imageset; do
     fi
   done
 done
+# The app's bundled fonts (PHBundledFonts), which it loads for its own process only.
+fonts="${1}/Resources/LinuxFonts"
+install -d "$(dirname "$logo")/Fonts"
+install -m 644 "$fonts"/*.ttf "$fonts"/*-OFL.txt "$fonts"/metrics.json "$(dirname "$logo")/Fonts/"
 install -d "$(dirname "$icon")"
 python3 - "$assets/AppIcon.appiconset/AppIcon.png" "$icon" <<'PY'
 import sys

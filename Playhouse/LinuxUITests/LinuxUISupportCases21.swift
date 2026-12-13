@@ -193,29 +193,11 @@ extension LinuxUIFixture {
         }
     }
 
-    /// The height and line count Pango gives `text` wrapped at `width` pixels in the default
-    /// sans-serif face at `size` pixels, to tell how a GTK label laid it out.
+    /// The height and line count Pango gives `text` wrapped at `width` pixels in the app's system
+    /// font at `size` pixels, to tell how a GTK label laid it out.
     func renderedTextLayout(_ text: String, size: Double, width: Int) throws -> (height: Int, lines: Int) {
-        let script = """
-            import sys, gi
-            gi.require_version('Pango', '1.0')
-            gi.require_version('PangoCairo', '1.0')
-            from gi.repository import Pango, PangoCairo
-            context = PangoCairo.FontMap.get_default().create_context()
-            context.set_round_glyph_positions(False)
-            layout = Pango.Layout.new(context)
-            font = Pango.FontDescription.from_string('Sans')
-            font.set_absolute_size(float(sys.argv[2]) * Pango.SCALE)
-            layout.set_font_description(font)
-            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            layout.set_width(int(sys.argv[3]) * Pango.SCALE)
-            layout.set_text(sys.argv[1], -1)
-            print(layout.get_pixel_extents()[1].height, layout.get_line_count())
-            """
-        let output = String(decoding: try command("/usr/bin/python3", ["-c", script, text, String(size), String(width)]), as: UTF8.self)
-        let parts = output.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-        guard parts.count == 2 else { throw LinuxUITestFailure(message: "Pango gave no layout: \(output)") }
-        return (parts[0], parts[1])
+        let layout = try appTextLayout(text, size: size, width: width)
+        return (Int(layout.height), layout.lines)
     }
 
     /// The task's stored conversation state, as the macOS `conversationState` (read with Python's

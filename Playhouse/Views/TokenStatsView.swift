@@ -361,7 +361,7 @@ extension TokenStatsModel {
             turns: summary.turns.map { turn in
                 Turn(
                     id: turn.id,
-                    recordedAt: turn.recordedAt.formatted(date: .abbreviated, time: .shortened),
+                    recordedAt: turn.recordedAt.playhouseFormatted(date: .abbreviated, time: .shortened),
                     provider: turn.provider.displayName,
                     total: format(turn.totalTokens),
                     tools: turn.tools.isEmpty ? nil : turn.tools.joined(separator: " · ")

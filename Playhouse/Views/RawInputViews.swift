@@ -428,7 +428,7 @@ package struct RawInputSheet: PHView {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let date = formatter.date(from: timestamp) ?? ISO8601DateFormatter().date(from: timestamp)
-        return date?.formatted(date: .abbreviated, time: .standard) ?? timestamp
+        return date?.playhouseFormatted(date: .abbreviated, time: .standard) ?? timestamp
     }
 
     private func exportRequest(_ request: TaskRawInputPage.Request, open: Bool) async {

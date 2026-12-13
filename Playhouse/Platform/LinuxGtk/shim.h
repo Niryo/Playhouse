@@ -1,3 +1,4 @@
+#include <fontconfig/fontconfig.h>
 #include <gtk/gtk.h>
 #include <math.h>
 
@@ -605,6 +606,27 @@ static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
 static inline void playhouse_gtk_disable_label_select_on_focus(void) {
     GtkSettings *settings = gtk_settings_get_default();
     if (settings) g_object_set(settings, "gtk-label-select-on-focus", FALSE, NULL);
+}
+
+/// Adds the fonts in `directory` to this process's fontconfig configuration (nothing is installed
+/// on the system) and puts `monospace_family` first wherever the generic `monospace` family is
+/// asked for: GTK's `.monospace` class, Pango markup and the terminal. Call it before GTK starts,
+/// as Pango keeps the fonts it found. Returns 0 if fontconfig took neither.
+static inline int playhouse_add_app_fonts(const char *directory, const char *monospace_family) {
+    FcConfig *config = FcConfigGetCurrent();
+    if (!config || !FcConfigAppFontAddDir(config, (const FcChar8 *)directory)) return 0;
+    gchar *escaped = g_markup_escape_text(monospace_family, -1);
+    // An alias's <prefer> would land after the system's own monospace choice; prepend_first
+    // puts the family ahead of it.
+    gchar *rules = g_strdup_printf(
+        "<?xml version=\"1.0\"?><fontconfig><match target=\"pattern\">"
+        "<test name=\"family\"><string>monospace</string></test>"
+        "<edit name=\"family\" mode=\"prepend_first\" binding=\"strong\"><string>%s</string></edit>"
+        "</match></fontconfig>", escaped);
+    FcBool parsed = FcConfigParseAndLoadFromMemory(config, (const FcChar8 *)rules, FcTrue);
+    g_free(rules);
+    g_free(escaped);
+    return parsed ? 1 : 0;
 }
 
 static inline void playhouse_quit_application(void) {

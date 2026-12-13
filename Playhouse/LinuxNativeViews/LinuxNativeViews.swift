@@ -110,7 +110,9 @@ enum LinuxPangoMarkup {
             paragraphTails.insert(lastCluster.location)
         }
         let points = boundaries.sorted()
-        var result = "<span font_size=\"\(pangoSize(baseFont))\" foreground=\"\(baseColor.hex(in: environment))\">"
+        let baseAttributes = PHBundledFonts.markupAttributes(baseFont, pointsPerPixel: pointsPerPixel)
+            .map { " " + $0 }.joined()
+        var result = "<span font_size=\"\(pangoSize(baseFont))\"\(baseAttributes) foreground=\"\(baseColor.hex(in: environment))\">"
         for (start, end) in zip(points, points.dropFirst()) where end > start {
             let range = NSRange(location: start, length: end - start)
             let attributes = text.attributes(at: start, effectiveRange: nil)
@@ -119,7 +121,7 @@ enum LinuxPangoMarkup {
                 span.append("font_size=\"\(pangoSize(font))\"")
                 span.append("weight=\"\(font.pangoWeight)\"")
                 if font.isItalic { span.append("style=\"italic\"") }
-                if font.isMonospaced { span.append("font_family=\"monospace\"") }
+                span += PHBundledFonts.markupAttributes(font, pointsPerPixel: pointsPerPixel)
             }
             if let paragraph = attributes[.paragraphStyle] as? PHParagraphStyle,
                paragraph.lineSpacing > 0 {
