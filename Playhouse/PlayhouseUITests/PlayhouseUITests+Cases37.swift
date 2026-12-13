@@ -2122,4 +2122,65 @@ extension PlayhouseUITests {
         XCTAssertEqual(nudgeCount(), 1, "The Done task's Codex-started turn gets no recovery prompt.")
         try assertTaskArchived(title)
     }
+
+    // The submitted prompt starts through the shared ConversationManager.send, as task start does,
+    // so one representative provider (Claude) covers it.
+    // case-contract: test_task_prompt_submitted_starts_its_turn | task prompt <task-id> --text <prompt> --status "In Progress" --submitted true starts the task's turn at once: it answers with the task In Progress and the prompt as its submitted prompt, and the turn sends that prompt once with the task's provider. A history read while the turn launches never takes it for a prompt a restart left behind. Prompts submitted this way to several tasks one after another each run their turn to its end (Review or Waiting Response) with a thread and no restart notice, and none is left In Progress. In the window, a task started this way while the app is open shows its prompt in the transcript and finishes its turn, and its board card leaves In Progress. A submission whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, and the prompt back as the unsent draft, not In Progress.
+    func test_task_prompt_submitted_starts_its_turn() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-submitted-prompt")
+        launchApp(defaultParent: fixture.parent.path)
+        let restartNotice = "Playhouse restarted before"
+        let taskIDs = try (1...3).map { try createClaudeTask("Submitted step \($0)") }
+        XCTAssertTrue(element("column-backlog").waitToExist(timeout: 10))
+        for (index, taskID) in taskIDs.enumerated() {
+            let started = try XCTUnwrap(try runCLI([
+                "task", "prompt", taskID, "--text", "Submitted prompt \(index + 1)", "--status", "In Progress", "--submitted", "true",
+            ], extraEnvironment: environment)["result"] as? [String: Any])
+            XCTAssertEqual(started["status"] as? String, "In Progress", "The submitted prompt answers with the task In Progress.")
+            XCTAssertEqual(started["pendingSubmittedPrompt"] as? String, "Submitted prompt \(index + 1)")
+        }
+        // Opening the first task right away reconciles it while its turn launches.
+        openTask(named: "Submitted step 1")
+        XCTAssertTrue(transcriptMessage("Submitted prompt 1").waitToExist(timeout: 20), "The task shows the prompt the CLI submitted.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskIDs[0])?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60),
+                      "The submitted prompt's turn runs to its end.")
+        XCTAssertFalse(element(containingAccessibilityText: restartNotice).exists, "A launching turn isn't taken for one a restart left behind.")
+        XCTAssertTrue(transcriptMessage("Submitted prompt 1").exists, "The sent prompt stays in the transcript.")
+        attachScreenshot(named: "Task started by the CLI shows its turn")
+        element("back-to-board-button").click()
+        XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
+        for (index, taskID) in taskIDs.enumerated() {
+            XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String).map(Self.settledAfterTurn.contains) == true }, timeout: 60),
+                          "Submitted step \(index + 1) runs its turn to its end.")
+            let record = try XCTUnwrap(taskRecord(id: taskID))
+            XCTAssertNotNil(record["claudeSessionID"] as? String, "The submitted prompt's turn started a thread.")
+            XCTAssertFalse((record["statusMessage"] as? String ?? "").contains(restartNotice))
+            XCTAssertTrue(waitUntil({ !self.element("column-in-progress").buttons["task-card-\(taskID.uppercased())"].exists }, timeout: 10),
+                          "The card leaves In Progress.")
+        }
+        for index in 1...3 {
+            XCTAssertEqual(claudeFixturePrompts().filter { $0 == "Submitted prompt \(index)" }.count, 1, "Each submitted prompt is sent once.")
+        }
+        attachScreenshot(named: "Board after the CLI-started turns finished")
+
+        // A submission whose turn can't begin leaves the task Blocked, its card saying why, with
+        // its prompt back as the draft.
+        let failing = try createClaudeTask("Missing provider submission")
+        _ = try runCLI(["task", "draft", failing, "--text", ""])
+        let claimed = try runCLI(["task", "prompt", failing, "--text", "Never runs", "--status", "In Progress", "--submitted", "true"],
+                                 extraEnvironment: ["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": "none"])
+        XCTAssertEqual((claimed["result"] as? [String: Any])?["status"] as? String, "In Progress", "task prompt failed: \(claimed)")
+        XCTAssertTrue(waitUntil({
+            ((try? self.taskRecord(id: failing)?["statusMessage"] as? String) ?? nil)?.hasPrefix("It couldn't start") == true
+        }, timeout: 30), "A submission whose turn can't begin says it couldn't start.")
+        let failed = try XCTUnwrap(taskRecord(id: failing))
+        XCTAssertEqual(failed["status"] as? String, "Blocked")
+        XCTAssertTrue((failed["statusMessage"] as? String ?? "").contains("Claude Code wasn't found"), "The message names why it couldn't start.")
+        XCTAssertEqual(failed["savedPrompt"] as? String, "Never runs")
+        XCTAssertEqual(failed["hasUnsentDraft"] as? Bool, true, "The prompt waits as the draft for a retry.")
+        XCTAssertNil(failed["pendingSubmittedPrompt"] as? String)
+        let failedCardMessage = element("task-status-message-\(failing.uppercased())")
+        XCTAssertTrue(failedCardMessage.waitToExist(timeout: 10), "The card shows why the task couldn't start.")
+        attachElementScreenshot(element("task-card-\(failing.uppercased())"), named: "Card of a submission whose turn couldn't start")
+    }
 }

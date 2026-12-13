@@ -200,13 +200,8 @@ extension LinuxUIFixture {
         // The same branch again is rejected in the window and leaves the task unchanged.
         let firstBranchField = try waitFor("conversation-repository-new-worktree-branch", timeout: .seconds(5))
         try replaceText(in: firstBranchField, with: "second-line")
-        // The first Add worktree press can be lost as the settings update for the chosen branch.
-        // A repeat must be rejected without adding a worktree.
-        for _ in 0..<3 {
-            try click(waitForStableFrame("conversation-repository-add-worktree-button", timeout: .seconds(5)))
-            if (try? waitFor("codex-chat-error", timeout: .seconds(4))) != nil { break }
-        }
-        let error = try waitFor("codex-chat-error", timeout: .seconds(6))
+        try click(waitForStableFrame("conversation-repository-add-worktree-button", timeout: .seconds(5)))
+        let error = try waitFor("codex-chat-error", timeout: .seconds(10))
         let errorText = accessibleLabelOrValue(of: error) + (error.value ?? "")
         try assert(errorText.contains("already has a worktree on branch 'second-line'"), errorText)
         try assert(try worktreeRecords30(taskID).count == 2, "A rejected worktree changes nothing")

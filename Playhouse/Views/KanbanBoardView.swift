@@ -218,7 +218,7 @@ package struct KanbanBoardView: PHView {
     }
     /// Board cards. Recurring schedule templates aren't board tasks; the Scheduled Tasks popover
     /// lists them, and each of their runs appears here as its own task.
-    package var tasks: [BoardTask] { allTasks.filter { !$0.isRecurringScheduleTemplate && !deletingTaskIDs.contains($0.id) } }
+    package var tasks: [BoardTask] { allTasks.filter { !$0.isRecurringScheduleTemplate && !deletingTaskIDs.contains($0.id) && $0.id != openingNewTaskID } }
     /// Every epic, oldest first; `openEpics(members:)` are those still on the Backlog.
     @PHState package var epicsQuery = ModelQuery<BoardEpic>(ModelFetch(sortBy: [("createdAt", true)]))
     /// Every task in an epic, done ones too, so an epic can count its started and done tasks.
@@ -240,6 +240,8 @@ package struct KanbanBoardView: PHView {
     /// Opens the next new task with the schedule hint already showing, set to this kind.
     @PHState package var presentScheduleOnOpen: TaskScheduleKind?
     @PHState package var isCreatingNewTask = false
+    /// The task New Task is creating, which the board leaves out until its conversation opens.
+    @PHState package var openingNewTaskID: UUID?
     @PHState package var saveError: String?
     @PHState package var lifecycleResetNotice: String?
     @PHState package var draggedTaskID: UUID?

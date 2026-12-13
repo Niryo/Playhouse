@@ -480,7 +480,7 @@ class BridgeTestCases15:
         restart_prompt = "Restore this submitted prompt after an unexpected restart."
         saved_prompt, _ = self.call_cli(
             "task", "prompt", restart_task["id"], "--text", restart_prompt,
-            "--status", "In Progress", "--submitted", "true",
+            "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn,
         )
         self.assertEqual(self.assert_success(saved_prompt)["pendingSubmittedPrompt"], restart_prompt)
         restarted_history, _ = self.call_cli("conversation", "history", restart_task["id"])
@@ -516,7 +516,7 @@ class BridgeTestCases15:
         threaded_prompt = "Continue the existing conversation after restart."
         saved_thread_prompt, _ = self.call_cli(
             "task", "prompt", threaded_restart["id"], "--text", threaded_prompt,
-            "--status", "In Progress", "--submitted", "true",
+            "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn,
         )
         self.assertEqual(self.assert_success(saved_thread_prompt)["pendingSubmittedPrompt"], threaded_prompt)
         recovered_thread_history, _ = self.call_cli(

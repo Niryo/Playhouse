@@ -150,6 +150,10 @@ extension BridgeRequest {
         if let installer = environment["PLAYHOUSE_E2E_PROVIDER_INSTALLER"], !installer.isEmpty {
             configuredRequest.arguments["__providerInstaller"] = .string(installer)
         }
+        // Records a submitted prompt without starting its turn; the daemon honors it only in a test bundle.
+        if environment["PLAYHOUSE_E2E_SUBMIT_WITHOUT_TURN"] == "1" {
+            configuredRequest.arguments["__submitWithoutTurn"] = .boolean(true)
+        }
         // Test overrides for the release feed; the daemon honors them only in a test bundle.
         for (name, argument) in BridgeContract.updateOverrideArguments {
             if let value = environment[name], !value.isEmpty { configuredRequest.arguments[argument] = .string(value) }

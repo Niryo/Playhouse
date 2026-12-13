@@ -72,8 +72,10 @@ extension BoardTaskManager {
         return BoardTaskRecord(task: task)
     }
 
+    /// `id` names the new task, so a window that opens it as it is created (New Task) can tell
+    /// it apart while the board is still showing.
     @discardableResult
-    package func create(title: String, repositories: [RepositoryWorktreeSpec], contextFolders: [String], provider: ConversationProvider = .codex, prompt: String? = nil) async throws -> BoardTaskRecord {
+    package func create(title: String, repositories: [RepositoryWorktreeSpec], contextFolders: [String], provider: ConversationProvider = .codex, prompt: String? = nil, id: UUID? = nil) async throws -> BoardTaskRecord {
         let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedTitle.isEmpty else { throw PlayhouseManagerError.invalidTitle }
         let folders = try Self.normalizeOptionalRoots(contextFolders)
@@ -95,6 +97,7 @@ extension BoardTaskManager {
         }
         let roots = try Self.normalizeOptionalRoots(worktrees.map(\.repositoryPath) + folders)
         let task = BoardTask(title: normalizedTitle, status: .backlog, workspaceRootPaths: roots, conversationProvider: provider)
+        if let id { task.id = id }
         task.conversationContextModeRawValue = preferences.string(forKey: WorkspaceSettings.conversationContextModeKey)
         task.repositoryWorktrees = worktrees
         task.contextFolderPaths = folders

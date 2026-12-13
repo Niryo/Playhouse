@@ -1332,7 +1332,7 @@ extension PlayhouseUITests {
         let neverStartedID = try self.taskID(named: neverStarted)
         let submitted = "Submitted before Playhouse restarted."
         _ = try runCLI(["task", "draft", neverStartedID, "--text", ""])
-        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"])
+        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         element("back-to-board-button").click()
         XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
         open(neverStarted)

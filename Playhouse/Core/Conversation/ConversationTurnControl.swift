@@ -506,6 +506,7 @@ extension ConversationManager {
         composerSubmission: ConversationComposerSubmission? = nil,
         contextPageIDs: [String] = [],
         startsNewChatPage: Bool = false,
+        onTurnReserved: (() -> Void)? = nil,
         onTurnStarting: (() -> Void)? = nil,
         onUpdate: @escaping (ConversationUpdate) -> Void = { _ in },
         onUserInput: @escaping (ConversationUserInputRequest) async -> Void = { _ in },
@@ -573,6 +574,7 @@ extension ConversationManager {
                 defer { ConversationTurnLaunch.end(taskID) }
                 ownsTurnReservation = true
                 ConversationTurnLaunch.sendStoppedWaiting(taskID, ownsTurn: true)
+                onTurnReserved?()
                 // What was suggested after the previous turn no longer follows the conversation.
                 self.clearPromptSuggestion(taskID: taskID, turnStarting: true)
                 // A send that waited behind a turn its task's deletion stopped hands the

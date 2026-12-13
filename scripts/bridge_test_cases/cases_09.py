@@ -251,7 +251,7 @@ class BridgeTestCases09:
         stale_prompt = "Restore a stale submitted prompt to the composer."
         saved, _ = self.call_cli(
             "task", "prompt", stale_task["id"], "--text", stale_prompt,
-            "--status", "In Progress", "--submitted", "true",
+            "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn,
         )
         stale_record = self.assert_success(saved)
         self.assertEqual(stale_record["pendingSubmittedPrompt"], stale_prompt)
