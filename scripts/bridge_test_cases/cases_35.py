@@ -122,7 +122,7 @@ class BridgeTestCases35:
         self.assertEqual(done["status"], "Done")
         self.assertEqual([item["number"] for item in done["linkedPullRequests"]], [736], "The Done task keeps its link-only pull request listed.")
 
-    # case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone.
+    # case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows its repository name alongside its number on the card and in the task header.
     def test_task_pr_autopilot_checks_out_link_only_pull_request(self):
         gh_state, detect_log, gh_environment = self.install_detect_gh_fixture("autopilot-link-gh-fixture")
         suggestions = self.data_directory / "suggestions"
@@ -172,9 +172,11 @@ class BridgeTestCases35:
         gh_state.write_text(states, encoding="utf-8")
         self.complete_fixture_turn(task["id"])
         self.assert_success(self.call_cli(*link, cloned_url, extra_environment=gh_environment)[0])
-        unreachable = autopilot()
-        self.assertEqual(unreachable["action"], "stalled")
-        self.assertIn("Could not resolve to a Repository", unreachable["reason"])
+        self.set_pull_request_mode(task["id"], "autopilot", extra_environment=gh_environment)
+        self.wait_for(lambda: current()["status"] == "Waiting Response", "Choosing Green follows the URL-linked pull request.")
+        self.assertIn("Could not resolve to a Repository", current()["statusMessage"])
+        self.assertEqual(self.pull_request_mode(task["id"]), "autopilot")
+        self.set_pull_request_mode(task["id"], None)
         self.assertEqual([item["number"] for item in current()["linkedPullRequests"]], [741], "It stays linked by URL.")
         self.assertFalse((suggestions / "autopilot").exists())
 
@@ -182,21 +184,34 @@ class BridgeTestCases35:
         # checks out the pull request's existing branch before its fix turn.
         gh_state.write_text(states + f"clone.playhouse-test/autopilot={cloned_remote}\n", encoding="utf-8")
         self.complete_fixture_turn(task["id"])
-        observed = {}
-
-        def while_fixing(environment):
-            observed["task"] = current()
+        executable = self.data_directory / "codex-fixture"
+        hold = executable.with_suffix(".hold-release")
+        active = executable.with_suffix(".turn-active")
+        release = executable.with_suffix(".turn-release")
+        fixture_environment = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable), **gh_environment}
+        hold.touch()
+        try:
+            self.set_pull_request_mode(task["id"], "autopilot", extra_environment=fixture_environment)
+            self.wait_for(active.exists, "Choosing Green should clone the repository and start a fix turn.", timeout=60)
+            during = current()
             gh_state.write_text(states.replace("741.checks=failure", "741.checks=pending") + f"clone.playhouse-test/autopilot={cloned_remote}\n", encoding="utf-8")
-
-        fixed = self.drive_held_fixture_command(task["id"], ["task", "pr", "autopilot", task["id"]], "completed",
-                                                on_hold=while_fixing, extra_environment=gh_environment)
-        self.assertEqual(fixed["action"], "fixed")
+            self.set_pull_request_mode(task["id"], None)
+            self.assert_success(self.call_cli("task", "outcome", task["id"], "completed", extra_environment=fixture_environment)[0])
+        finally:
+            release.write_text("Release the fixture turn.\n", encoding="utf-8")
+            hold.unlink(missing_ok=True)
+        self.wait_for(lambda: any(
+            event.get("event") == "plugin.pull_request_mode.followed"
+            and event.get("taskID") == task["id"] and event.get("trigger") == "mode" and event.get("action") == "fixed"
+            for event in self.diagnostic_events()
+        ), "The Green mode pass finishes.", timeout=60)
+        self.wait_for(lambda: not active.exists(), "The fix turn releases its fixture.")
+        release.unlink(missing_ok=True)
         clone = suggestions / "autopilot"
         self.assertTrue((clone / ".git").is_dir(), "The missing repository is cloned into the suggestions folder.")
         cloned = [line.split("\t") for line in detect_log.read_text(encoding="utf-8").splitlines() if line.startswith("clone\t")]
         # The unreachable attempt before it is logged too, at the same destination.
         self.assertEqual([(repository, Path(destination).resolve()) for _, repository, destination in cloned], [("playhouse-test/autopilot", clone.resolve())] * 2)
-        during = observed["task"]
         self.assertEqual(during["status"], "In Progress")
         self.assertEqual(during.get("linkedPullRequests", []), [], "The pull request moved onto the worktree.")
         record = during["repositoryWorktrees"][0]
@@ -217,13 +232,17 @@ class BridgeTestCases35:
         # A repository already under the suggestions folder is found by its origin, not cloned.
         clones_before = [line for line in detect_log.read_text(encoding="utf-8").splitlines() if line.startswith("clone\t")]
         gh_state.write_text(
-            states.replace("741.checks=failure", "741.checks=success")
+            states.replace("741.checks=failure", "741=merged")
             + f"head.pr-744=744\n744.checks=failure\n744.remote={local_remote}\nhead.fork-green=745\n745.fork=true\n745.checks=success\n",
             encoding="utf-8",
         )
         self.assert_success(self.call_cli(*link, "https://github.com/playhouse-test/existing/pull/744", extra_environment=gh_environment)[0])
         # A green fork's pull request beside it is left linked by URL and doesn't stop the fix.
         self.assert_success(self.call_cli(*link, "https://github.com/playhouse-test/autopilot/pull/745", extra_environment=gh_environment)[0])
+        self.assert_success(self.call_cli("task", "pr", "status", task["id"], extra_environment=gh_environment)[0])
+        mixed = current()
+        self.assertTrue(mixed["repositoryWorktrees"][0]["isPullRequestMerged"])
+        self.assertEqual([item["number"] for item in mixed["linkedPullRequests"] if not item["isPullRequestMerged"]], [744, 745])
         found = self.drive_held_fixture_command(task["id"], ["task", "pr", "autopilot", task["id"]], "completed", extra_environment=gh_environment)
         self.assertEqual(found["action"], "fixed")
         self.assertEqual([line for line in detect_log.read_text(encoding="utf-8").splitlines() if line.startswith("clone\t")], clones_before)

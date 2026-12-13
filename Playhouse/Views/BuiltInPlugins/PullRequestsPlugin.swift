@@ -159,17 +159,19 @@ package struct PullRequestsPlugin: PHView {
         let current = (status != TaskStatus.backlog.rawValue && !repositories.isEmpty ? worktreeLinked : []) + linkOnly
         PHForEach(Array((pastLinks + current).enumerated()), id: \.offset) { index, link in
             let health = link.closed ? nil : index < pastLinks.count ? (link.merged ? PullRequestHealth.merged : nil) : health(of: link)
+            let title = link.worktreePath.isEmpty ? "\(displayName(link)) #\(link.number)" : "#\(link.number)"
             AtomLink(
                 props: LinkProps(url: link.url, emphasis: 5),
                 common: AtomCommon(
-                    testID: "task-pr-link-\(taskID)-\(link.number)", value: link.closed ? "closed" : health?.rawValue ?? "unknown",
+                    testID: "task-pr-link-\(taskID)-\(link.number)", label: title,
+                    value: link.closed ? "closed" : health?.rawValue ?? "unknown",
                     help: displayName(link) + (link.closed ? " · closed" : health.map { " · \(Self.healthDescription($0))" } ?? "")
                         + (problem(of: link).map { " · \($0)" } ?? ""),
                     minWidth: 30, minHeight: 30
                 )
             ) {
                 AtomText(props: TextProps(
-                    text: "#\(link.number)", size: 10, weight: "semibold", design: "monospaced",
+                    text: title, size: 10, weight: "semibold", design: "monospaced",
                     color: link.closed ? "secondary" : Self.healthColor(health)
                 ))
             }

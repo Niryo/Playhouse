@@ -1174,7 +1174,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(((done["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }, [736], "The Done task keeps its link-only pull request listed.")
     }
 
-    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone.
+    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows its repository name alongside its number on the card and in the task header.
     func test_task_pr_autopilot_checks_out_link_only_pull_request() throws {
         let executable = try makeCodexFixture(emptyQuestions: false)
         codexFixtureExecutable = executable.path
@@ -1208,21 +1208,40 @@ extension PlayhouseUITests {
         }
         /// Runs one autopilot pass whose fix turn the fixture holds, checks the task while it
         /// runs, then completes the turn and returns the pass's result.
-        func heldAutopilotPass(whileHeld: () throws -> Void) throws -> [String: Any] {
+        func heldAutopilotPass(fromPill: Bool = false, whileHeld: () throws -> Void) throws {
             try Data().write(to: holdRelease, options: .atomic)
             defer { try? FileManager.default.removeItem(at: holdRelease) }
+            if fromPill {
+                element("back-to-board-button").click()
+                revealOnBoard(element("task-pr-mode-\(taskID)"))
+                try selectPullRequestMode("autopilot", taskID: taskID)
+            }
             var result: [String: Any]?
             let finished = DispatchGroup()
-            DispatchQueue.global().async(group: finished) {
-                result = (try? self.runCLI(["task", "pr", "autopilot", taskID], extraEnvironment: ghEnvironment))?["result"] as? [String: Any]
+            if !fromPill {
+                DispatchQueue.global().async(group: finished) {
+                    result = (try? self.runCLI(["task", "pr", "autopilot", taskID], extraEnvironment: ghEnvironment))?["result"] as? [String: Any]
+                }
             }
             XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: turnActive.path) }, timeout: 60), "Autopilot should send a fix turn.")
+            if fromPill {
+                try setPullRequestMode(nil, taskID: taskID)
+                openTask(named: "Autopilot link-only UI")
+            }
             try whileHeld()
             _ = try runCLI(["task", "outcome", taskID, "completed"])
             try "Release the fixture turn.\n".write(to: turnRelease, atomically: true, encoding: .utf8)
             XCTAssertEqual(finished.wait(timeout: .now() + 60), .success)
             XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: turnActive.path) }, timeout: 10))
-            return try XCTUnwrap(result)
+            if fromPill {
+                XCTAssertTrue(waitUntil({
+                    ((try? self.diagnosticEvents()) ?? []).contains {
+                        $0["event"] as? String == "plugin.pull_request_mode.followed" && $0["taskID"] as? String == taskID
+                            && $0["trigger"] as? String == "mode" && $0["action"] as? String == "fixed"
+                    }
+                }, timeout: 30), "The Green mode pass finishes.")
+            }
+            if !fromPill { XCTAssertEqual(result?["action"] as? String, "fixed") }
         }
 
         // A merged link-only pull request is shown merged and left alone.
@@ -1265,9 +1284,23 @@ extension PlayhouseUITests {
         try states.write(to: stateURL, atomically: true, encoding: .utf8)
         try completeCurrentTaskWithFixtureAnswers(taskTitle: "Autopilot link-only UI")
         _ = try runCLI(link + [clonedURL], extraEnvironment: ghEnvironment)
-        let unreachable = try autopilot()
-        XCTAssertEqual(unreachable["action"] as? String, "stalled")
-        XCTAssertTrue((unreachable["reason"] as? String ?? "").contains("Could not resolve to a Repository"), String(describing: unreachable["reason"]))
+        let headerLink = app.links["task-header-pr-link-741"]
+        XCTAssertTrue(headerLink.waitToExist(timeout: 10))
+        XCTAssertEqual(headerLink.label, "Pull request autopilot #741")
+        attachScreenshot(named: "URL-linked pull request names its repository in the header")
+        attachElementScreenshot(headerLink, named: "URL-linked PR label in the header")
+        element("back-to-board-button").click()
+        let cardLink = app.links["task-pr-link-\(taskID)-741"]
+        XCTAssertTrue(cardLink.waitToExist(timeout: 10))
+        XCTAssertEqual(cardLink.label, "autopilot #741")
+        revealOnBoard(element("task-pr-mode-\(taskID)"))
+        attachScreenshot(named: "URL-linked pull request and its mode picker on the card")
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "URL-linked PR label and mode picker on the card")
+        try selectPullRequestMode("autopilot", taskID: taskID)
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Waiting Response" }, timeout: 20))
+        XCTAssertTrue((try taskRecord(id: taskID)?["statusMessage"] as? String ?? "").contains("Could not resolve to a Repository"))
+        try setPullRequestMode(nil, taskID: taskID)
+        openTask(named: "Autopilot link-only UI")
         XCTAssertEqual(try linkedPullRequestNumbers(taskID), [741], "It stays linked by URL.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: suggestions.appendingPathComponent("autopilot").path))
 
@@ -1278,7 +1311,7 @@ extension PlayhouseUITests {
         try completeCurrentTaskWithFixtureAnswers(taskTitle: "Autopilot link-only UI")
         let clone = suggestions.appendingPathComponent("autopilot", isDirectory: true)
         var during: [String: Any] = [:]
-        let fixed = try heldAutopilotPass {
+        try heldAutopilotPass(fromPill: true) {
             during = try XCTUnwrap(try self.taskRecord(id: taskID))
             try (states.replacingOccurrences(of: "741.checks=failure", with: "741.checks=pending") + cloneLine).write(to: stateURL, atomically: true, encoding: .utf8)
             // The pull request now sits in the cloned worktree's chip.
@@ -1290,7 +1323,6 @@ extension PlayhouseUITests {
             self.attachScreenshot(named: "Autopilot checked out the link-only pull request and is fixing it")
             self.attachElementScreenshot(chip, named: "The cloned worktree's chip links the pull request")
         }
-        XCTAssertEqual(fixed["action"] as? String, "fixed")
         XCTAssertTrue(FileManager.default.fileExists(atPath: clone.appendingPathComponent(".git").path), "The missing repository is cloned into the suggestions folder.")
         let cloned = clones().map { $0.components(separatedBy: "\t") }
         // The unreachable attempt before it is logged too, at the same destination.
@@ -1315,13 +1347,21 @@ extension PlayhouseUITests {
         XCTAssertTrue(prompt.contains("#741"), prompt)
 
         // A repository already under the suggestions folder is found by its origin, not cloned.
-        try (states.replacingOccurrences(of: "741.checks=failure", with: "741.checks=success") + cloneLine
+        try (states.replacingOccurrences(of: "741.checks=failure", with: "741=merged") + cloneLine
             + "head.pr-744=744\n744.checks=failure\n744.remote=\(localRemote.path)\nhead.fork-green=745\n745.fork=true\n745.checks=success\n").write(to: stateURL, atomically: true, encoding: .utf8)
         _ = try runCLI(link + ["https://github.com/playhouse-test/existing/pull/744"], extraEnvironment: ghEnvironment)
         // A green fork's pull request beside it is left linked by URL and doesn't stop the fix.
         _ = try runCLI(link + ["https://github.com/playhouse-test/autopilot/pull/745"], extraEnvironment: ghEnvironment)
-        let found = try heldAutopilotPass {}
-        XCTAssertEqual(found["action"] as? String, "fixed")
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+        element("back-to-board-button").click()
+        let mergedCardLink = app.links["task-pr-link-\(taskID)-741"]
+        XCTAssertTrue(waitUntil({ mergedCardLink.exists && mergedCardLink.value as? String == "merged" }, timeout: 20))
+        revealOnBoard(element("task-pr-mode-\(taskID)"))
+        XCTAssertTrue(element("task-pr-mode-\(taskID)").exists)
+        attachScreenshot(named: "Mode picker stays visible beside a merged worktree PR and open URL-linked PR")
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "Mode picker on a mixed PR card")
+        openTask(named: "Autopilot link-only UI")
+        try heldAutopilotPass {}
         XCTAssertEqual(clones().count, 2, "The repository found locally isn't cloned.")
         let second = try XCTUnwrap(try worktreeRecords(taskID).first { $0["pullRequestNumber"] as? Int == 744 })
         XCTAssertEqual((second["repositoryPath"] as? String).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }, existing.resolvingSymlinksInPath().path)

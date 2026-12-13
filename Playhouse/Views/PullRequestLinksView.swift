@@ -13,12 +13,20 @@ package struct PullRequestLinkModel: Codable, Equatable {
     package var repository: String
     /// "open", "merged" or "closed", the chip's value and the end of its help.
     package var state: String
+    package var isLinkOnly: Bool?
 
-    package init(number: Int, url: String, repository: String, state: String) {
+    package var title: String {
+        let reference = "#\(number)"
+        guard isLinkOnly == true, let name = repository.split(separator: "/").last else { return reference }
+        return "\(name) \(reference)"
+    }
+
+    package init(number: Int, url: String, repository: String, state: String, isLinkOnly: Bool? = nil) {
         self.number = number
         self.url = url
         self.repository = repository
         self.state = state
+        self.isLinkOnly = isLinkOnly
     }
 }
 
@@ -31,7 +39,7 @@ extension PullRequestLinkModel {
 
     /// Pull requests linked by URL alone, named by their GitHub repository; no chip holds them.
     package static func links(linkOnly records: [LinkedPullRequestRecord]) -> [PullRequestLinkModel] {
-        records.map { PullRequestLinkModel(number: $0.number, url: $0.url, repository: $0.repository, state: $0.pullRequestState) }
+        records.map { PullRequestLinkModel(number: $0.number, url: $0.url, repository: $0.repository, state: $0.pullRequestState, isLinkOnly: true) }
     }
 
     package static func links(current: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord]) -> [PullRequestLinkModel] {
@@ -106,11 +114,11 @@ package struct PullRequestLink: PHView {
         AtomLink(
             props: LinkProps(url: link.url),
             common: AtomCommon(
-                testID: "\(prefix)task-header-pr-link-\(link.number)", label: "Pull request #\(link.number)", value: link.state,
+                testID: "\(prefix)task-header-pr-link-\(link.number)", label: "Pull request \(link.title)", value: link.state,
                 help: "Open pull request #\(link.number) of \(link.repository) on GitHub · \(link.state)"
             )
         ) {
-            AtomText(props: TextProps(text: "#\(link.number)", size: 13, weight: "semibold", design: "monospaced", color: link.stateColor, lineLimit: 1), common: padding)
+            AtomText(props: TextProps(text: link.title, size: 13, weight: "semibold", design: "monospaced", color: link.stateColor, lineLimit: 1), common: padding)
         }
     }
 
