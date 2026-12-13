@@ -7,7 +7,7 @@ import PlayhouseCore
 
 package struct PHGtkButton<Label: PHView>: PHView {
     @PHEnvironment(\.diagnosticTaskID) private var taskID
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.self) private var environment
     private let diagnostic: PHControlDiagnostic?
     private let sourceFile: StaticString
     private let sourceLine: UInt
@@ -56,8 +56,11 @@ package struct PHGtkButton<Label: PHView>: PHView {
         }
         .inspect(.afterUpdate) { button in
             if hasBezel {
-                GTKInputAppearance.apply("ph-input-button", dark: colorScheme == .dark, to: button.widgetPointer)
+                GTKInputAppearance.apply("ph-input-button", dark: environment.colorScheme == .dark, to: button.widgetPointer)
             }
+            // As AppKit, a prominent button's bezel takes the window's tint.
+            GTKInputAppearance.applyTint(props.style == "prominent" ? environment.phControlTint.resolve(in: environment) : nil,
+                                         to: button.widgetPointer)
             setGTKClass("ph-input-button", on: button, active: hasBezel)
             setGTKClass("ph-input-large", on: button, active: hasBezel && props.controlSize == "large")
             activator.widget = button
@@ -90,8 +93,18 @@ package struct PHGtkButton<Label: PHView>: PHView {
             }
         }
         .buttonStyle(style)
-        .environment(\.phLinkButtonLabel, props.style == "link")
+        .environment(\.phButtonLabelColor, labelColor)
         .disabled(props.disabled == true)
+    }
+
+    /// As SwiftUI's link style draws its label in the accent color and its prominent style in white
+    /// on the tinted bezel.
+    private var labelColor: SwiftCrossUI.Color? {
+        switch props.style {
+        case "link": .accentColor
+        case "prominent": .white
+        default: nil
+        }
     }
 
     private var controlDiagnostic: PHControlDiagnostic {
@@ -352,7 +365,7 @@ package struct PHGtkSymbol: PHView {
         let pointSize = size ?? (inheritsStyle ? font.pointSize : 13)
         if let glyph = PHBundledIcons.glyph(name), pointSize.isFinite, pointSize > 0 {
             let frame = glyph.size(pointSize: min(pointSize, 1024))
-            let tint = color.map { GTKAtomAppearance.contentColor($0) }
+            let tint = color.map { GTKAtomAppearance.contentColor($0) } ?? environment.phButtonLabelColor
                 ?? (inheritsStyle ? environment.foregroundColor : nil) ?? GTKAtomAppearance.contentColor(nil)
             let rgba = tint.resolve(in: environment)
             PHGtkGlyph(icon: name, weight: weight ?? (inheritsStyle ? font.weight : .regular),

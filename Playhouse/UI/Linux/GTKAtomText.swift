@@ -2,19 +2,8 @@
 import PlayhouseCore
 import SwiftCrossUI
 
-private enum PHLinkButtonLabelKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    var phLinkButtonLabel: Bool {
-        get { self[PHLinkButtonLabelKey.self] }
-        set { self[PHLinkButtonLabelKey.self] = newValue }
-    }
-}
-
 package struct PHGtkAtomText: PHView {
-    @Environment(\.phLinkButtonLabel) private var linkButtonLabel
+    @Environment(\.phButtonLabelColor) private var buttonLabelColor
     private let text: String
     private let props: TextProps
     private let common: AtomCommon
@@ -29,7 +18,7 @@ package struct PHGtkAtomText: PHView {
         Text(props.strikethrough == true ? Self.struckThrough(text) : text)
             .phAccessibility(common)
             .font(font)
-            .foregroundColor(linkButtonLabel && props.color == nil ? .accentColor : GTKAtomAppearance.contentColor(props.color))
+            .foregroundColor(props.color == nil ? buttonLabelColor ?? GTKAtomAppearance.contentColor(nil) : GTKAtomAppearance.contentColor(props.color))
             .multilineTextAlignment(alignment)
             // As on macOS: extra space between characters and between wrapped lines.
             .tracking(props.tracking ?? 0)

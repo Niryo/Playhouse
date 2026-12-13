@@ -9,6 +9,8 @@ import SwiftUI
 enum MacAtomSnapshots {
     @MainActor
     static func main() throws {
+        // Before anything else creates the shared application as a plain NSApplication.
+        _ = ActiveSnapshotApplication.shared
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard arguments.count == 3 else {
             throw AtomSnapshotError(message: "Usage: playhouse-atom-snapshots <manifest.json> <PluginRuntime resources> <output directory>")
@@ -66,18 +68,30 @@ enum MacAtomSnapshots {
 
     @MainActor
     private static func hostedImage<Content: View>(_ content: Content, fixture: AtomSnapshotInputs.Fixture) -> CGImage? {
-        let application = NSApplication.shared
-        application.setActivationPolicy(.accessory)
+        let application = ActiveSnapshotApplication.shared
+        // A regular app: AppKit draws an accessory app's switches and segmented controls inactive.
+        application.setActivationPolicy(.regular)
         let size = CGSize(width: Int(fixture.width), height: Int(fixture.height))
         let frame = CGRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = KeySnapshotWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let hosting = NSHostingView(rootView: content)
+        let hosting = NSHostingView(rootView: content.environment(\.controlActiveState, .key))
         hosting.frame = frame
         window.contentView = hosting
         window.appearance = NSAppearance(named: fixture.theme == "dark" ? .darkAqua : .aqua)
-        window.orderBack(nil)
+        // The app's controls draw as in its active key window: an inactive window draws a
+        // prominent button, an on switch and a selected segment gray instead of in the accent
+        // color. The switch and segmented control also need the window made key and the app's
+        // activation asked for, though under `tart exec` it never becomes active. No control has
+        // the keyboard, as in a window nobody has clicked into yet.
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
         defer { window.close() }
+        let deadline = Date().addingTimeInterval(3)
+        while !NSRunningApplication.current.isActive, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
         // Let work the atoms start on appearing finish first: an Image's picture loads asynchronously.
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         hosting.layoutSubtreeIfNeeded()
@@ -102,6 +116,28 @@ enum MacAtomSnapshots {
             }
         })
     }
+}
+
+/// The app, always active: AppKit draws a control inactive while its app isn't, even in a key
+/// window. The first `shared` call creates this class.
+private final class ActiveSnapshotApplication: NSApplication {
+    override var isActive: Bool { true }
+}
+
+/// A window that draws as the active app's key window. The tool runs outside the login session
+/// (`tart exec`), where it can't become the active app, so the window reports itself key, main
+/// and active to the checks AppKit's and SwiftUI's controls make when they draw.
+private final class KeySnapshotWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+    // AppKit's own checks of whether a window draws its controls active.
+    @objc func _hasActiveAppearance() -> Bool { true }
+    @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
+    @objc func _hasActiveControls() -> Bool { true }
+    @objc func _hasKeyAppearance() -> Bool { true }
+    @objc func _hasMainAppearance() -> Bool { true }
 }
 
 /// The app's AppKit text views, so an Editor, Markdown prose or a StepSlider draws as in the app.

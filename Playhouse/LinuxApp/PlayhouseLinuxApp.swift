@@ -173,7 +173,10 @@ private struct LinuxMainWindow: PHView {
             }
             if isLifecycleReady {
                 LinuxAppBar(page: page, open: { page = $0 })
+                // As macOS's board window, its controls take the workspace's blue. Settings and the
+                // Plugin Catalog, windows of their own on macOS, keep the system accent.
                 KanbanBoardView()
+                    .tint(WorkspaceTheme.accent)
                     .atomPage(PageProps(isPresented: page != nil), common: AtomCommon(testID: "linux-app-page")) {
                         if let page { LinuxAppPageView(page: page, close: { self.page = nil }) }
                     }

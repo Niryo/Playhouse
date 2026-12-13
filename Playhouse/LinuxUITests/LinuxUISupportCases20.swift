@@ -38,6 +38,73 @@ extension LinuxUIFixture {
         }
     }
 
+    /// The macOS `accentShare(of:)`: the share of `element` in an accent blue (the system accent and
+    /// the workspace's tint, not the grays and whites around them), sampled on a 24 by 8 grid.
+    func accentShare(of element: AccessibleElement) throws -> Double {
+        let grid = sampleGrid(columns: 24, rows: 8)
+        let samples = try pixels(of: element, at: grid)
+        let accent = samples.filter(isAccent).count
+        return Double(accent) / Double(max(1, samples.count))
+    }
+
+    /// The middles of a grid of cells over `element`, as fractions of its size, from `fromX` across.
+    private func sampleGrid(columns: Int, rows: Int, fromX: Double = 0) -> [(Double, Double)] {
+        var points: [(Double, Double)] = []
+        let width: Double = 1 - fromX
+        for column in 0..<columns {
+            let x: Double = fromX + width * (Double(column) + 0.5) / Double(columns)
+            for row in 0..<rows {
+                points.append((x, (Double(row) + 0.5) / Double(rows)))
+            }
+        }
+        return points
+    }
+
+    /// An accent blue: the system accent or the workspace's tint, not grays and whites.
+    private func isAccent(_ sample: (Int, Int, Int)) -> Bool {
+        let (red, green, blue) = sample
+        return blue >= 170 && blue - red >= 120 && green <= 170
+    }
+
+    /// The macOS `accentMean(of:)`: the mean color of `element`'s accent pixels, nil when it has none.
+    func accentMean(of element: AccessibleElement) throws -> (Double, Double, Double)? {
+        let grid = sampleGrid(columns: 24, rows: 8)
+        let accent = try pixels(of: element, at: grid).filter(isAccent)
+        guard !accent.isEmpty else { return nil }
+        let count = Double(accent.count)
+        let red = Double(accent.reduce(0) { $0 + $1.0 }) / count
+        let green = Double(accent.reduce(0) { $0 + $1.1 }) / count
+        let blue = Double(accent.reduce(0) { $0 + $1.2 }) / count
+        return (red, green, blue)
+    }
+
+    /// The macOS `trailingInk(of:)`: samples in the trailing quarter of `element` that stand out
+    /// from its background at its leading edge, as a pull-down's chevron after its title.
+    func trailingInk(of element: AccessibleElement) throws -> Int {
+        let grid: [(Double, Double)] = [(0.01, 0.5)] + sampleGrid(columns: 10, rows: 10, fromX: 0.75)
+        let samples = try pixels(of: element, at: grid)
+        let background = samples[0]
+        return samples.dropFirst().filter { sample in
+            let red: Int = abs(sample.0 - background.0)
+            let green: Int = abs(sample.1 - background.1)
+            let blue: Int = abs(sample.2 - background.2)
+            return max(red, green, blue) > 60
+        }.count
+    }
+
+    /// The macOS `brightCentroid(of:)`: the middle of `element`'s near-white pixels, as fractions of
+    /// its width and height, sampled on a 24 by 24 grid; nil when it draws none.
+    func brightCentroid(of element: AccessibleElement) throws -> (x: Double, y: Double)? {
+        let grid = sampleGrid(columns: 24, rows: 24)
+        let samples = try pixels(of: element, at: grid)
+        var bright: [(Double, Double)] = []
+        for (point, sample) in zip(grid, samples) where min(sample.0, sample.1, sample.2) >= 225 { bright.append(point) }
+        guard !bright.isEmpty else { return nil }
+        let x = bright.reduce(0.0) { $0 + $1.0 } / Double(bright.count)
+        let y = bright.reduce(0.0) { $0 + $1.1 } / Double(bright.count)
+        return (x, y)
+    }
+
     /// The macOS `assertTrackThickness`: the share of the slider's rows that the accent-filled
     /// track covers, a tenth of the way along it.
     func assertTrackThickness(_ slider: AccessibleElement) throws {

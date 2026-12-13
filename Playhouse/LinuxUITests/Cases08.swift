@@ -817,7 +817,7 @@ extension LinuxUIFixture {
         try attach("failed-delete-retried-after-repository-recovery")
     }
 
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
     func test_whole_screen_appearance() throws {
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-screens")
         try launchApp(defaultParent: fixture.parent.path)
@@ -857,6 +857,15 @@ extension LinuxUIFixture {
                 ($0.value ?? "").lowercased() == theme || self.pluginText($0).lowercased() == theme
             }
             try moveMouseAway()
+            // The Theme row: its label at the leading edge, the pop-up at the trailing one, and the
+            // on Sounds switch in the accent color.
+            let picker = try waitFor("appearance-picker")
+            let themeLabel = try unwrap(try queryAll("name:Theme").first { $0.width > 0 && $0.right <= picker.left },
+                                        "the Theme row's label")
+            try assert(abs(themeLabel.midY - picker.midY) <= 6, "Theme and its pop-up share a row: \(themeLabel.bounds) vs \(picker.bounds)")
+            try assert(picker.left - themeLabel.right > 150, "Theme and its pop-up sit at the row's two edges: \(themeLabel.bounds) vs \(picker.bounds)")
+            let soundsShare = try accentShare(of: waitFor("status-sounds-toggle"))
+            try assert(soundsShare > 0.02, "The on Sounds switch is drawn in the accent color (\(soundsShare)).")
             try capture("settings")
             try click(waitFor("appearance-picker"))
             _ = try waitFor("name:\(theme == "dark" ? "Light" : "Dark")")
@@ -971,6 +980,10 @@ extension LinuxUIFixture {
         try capture("board-busy")
         try captureElement("element-task-card", "task-card-\(profile)")
         try captureElement("element-new-task-button", "new-task-button")
+        let newTaskShare = try accentShare(of: waitFor("new-task-button"))
+        try assert(newTaskShare > 0.4, "New Task's bezel is the board's tint (\(newTaskShare)).")
+        let newTaskBlue = try accentMean(of: waitFor("new-task-button"))?.2 ?? 0
+        try assert(abs(newTaskBlue - 204) <= 15, "The board's tint is the workspace's blue (#007ACC), not the system accent (blue \(newTaskBlue)).")
         try captureElement("element-chat-row", "chat-sidebar-button")
         try captureElement("element-done-archive-icon", "done-archive-button")
 
@@ -1100,6 +1113,8 @@ extension LinuxUIFixture {
         try settle()
         try capture("running-turn")
         try captureElement("element-stop-button", "pause-response-button")
+        let glyph = try unwrap(try brightCentroid(of: stop), "the Stop button's glyph")
+        try assert(abs(glyph.x - 0.5) <= 0.1 && abs(glyph.y - 0.5) <= 0.1, "The stop glyph is centered in its button: \(glyph)")
         try click(stop)
         try waitUntil(timeout: .seconds(10), "Stop reaches the held turn.") {
             FileManager.default.fileExists(atPath: claude.path + ".interrupt-received")
@@ -1112,6 +1127,9 @@ extension LinuxUIFixture {
         try openNewTaskConversation()
         try settle()
         try capture("new-task")
+        // The closed provider pull-down's title and chevron take the board's tint.
+        let providerShare = try accentShare(of: waitFor("conversation-provider-menu"))
+        try assert(providerShare > 0.02, "The provider pull-down is drawn in the board's tint (\(providerShare)).")
         try click(waitFor("conversation-provider-menu"))
         try captureBounds("provider-picker", popoverWindowBounds(containing: waitFor("conversation-provider-claude", timeout: .seconds(5))))
         try keys("Escape")

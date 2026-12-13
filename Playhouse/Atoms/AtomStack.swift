@@ -47,14 +47,15 @@ package struct AtomStack<Content: PHView>: PHView {
     }
 
     #if os(Linux)
+    /// A leading-aligned column with a fixed width may contain a wider row. Keep the row's leading
+    /// edge visible when the native frame must clip the excess.
+    private var keepsLeadingEdge: Bool {
+        common.width != nil && common.frameAlign == nil && props.align == "leading" && props.axis != "h" && props.axis != "z"
+    }
+
     private var gtkLayout: AtomCommon {
         var layout = common
-        // A leading-aligned column may contain a wider row. Keep the row's
-        // leading edge visible when the native frame must clip the excess.
-        if layout.width != nil, layout.frameAlign == nil,
-           props.align == "leading", props.axis != "h", props.axis != "z" {
-            layout.frameAlign = "leading"
-        }
+        if keepsLeadingEdge { layout.frameAlign = "leading" }
         return layout
     }
 
@@ -64,8 +65,16 @@ package struct AtomStack<Content: PHView>: PHView {
         layout.minHeight = nil
         let placement = PHGtkStack<Content>.surfaceAlignment(for: props) ?? .center
         let sizing = AtomCommon(minWidth: common.minWidth, minHeight: common.minHeight)
-        return PHGtkStack(props: props, content: content)
-            .fixedSize(horizontal: props.capsule == true && common.width == nil && common.maxWidth == nil && common.fillWidth != true, vertical: false)
+        var stack = PHAnyView(PHGtkStack(props: props, content: content)
+            .fixedSize(horizontal: props.capsule == true && common.width == nil && common.maxWidth == nil && common.fillWidth != true, vertical: false))
+        if keepsLeadingEdge, let width = common.width {
+            // A column narrower than its width sits in the middle, as in SwiftUI's frame: only a
+            // wider one is pinned to the leading edge (the Stop button's glyph sat at the left).
+            // The width frames the column with its horizontal padding.
+            let inset = 2 * atomInset(common.paddingX) + atomInset(common.paddingLeading) + atomInset(common.paddingTrailing)
+            stack = PHAnyView(stack.frame(minWidth: max(0, width - Double(inset)), alignment: .center))
+        }
+        return stack
             .atomCommon(layout, atom: atom, accessibility: false, stretchAlignment: placement)
             .atomCommon(sizing, atom: atom, accessibility: false, stretchAlignment: placement)
             .phStackAppearance(props, onHover: pointerChanged)
