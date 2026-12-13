@@ -52,6 +52,12 @@ def parse_fixtures(manifest):
                 raise ValueError(f"{name}: maxChannelDelta must be an integer from 0 to 254")
             if type(fraction) not in (int, float) or not math.isfinite(fraction) or not 0 <= fraction < 1:
                 raise ValueError(f"{name}: maxChangedFraction must be from 0 up to 1")
+        if "maxSizeDelta" in fixture:
+            size_delta = fixture["maxSizeDelta"]
+            if crop != "element" or mode != "tolerance":
+                raise ValueError(f"{name}: maxSizeDelta applies only to an element crop in tolerance mode")
+            if type(size_delta) is not int or not 0 <= size_delta <= 64:
+                raise ValueError(f"{name}: maxSizeDelta must be an integer from 0 to 64")
     return fixtures
 
 
@@ -87,10 +93,15 @@ def compare(fixture, reference_dir, candidate_dir, output_dir):
     if "screen" in fixture:
         result["screen"] = fixture["screen"]
     if reference.size != candidate.size:
-        if fixture.get("crop") != "element" or mode != "advisory":
+        # A gated element crop may differ in size by up to its maxSizeDelta in each dimension
+        # (each platform's font sets a menu's or tooltip's size); the area only one covers still
+        # counts against its tolerance.
+        size_delta = fixture.get("maxSizeDelta", 0) if mode == "tolerance" else None
+        within = size_delta is not None and all(abs(a - b) <= size_delta for a, b in zip(reference.size, candidate.size))
+        if fixture.get("crop") != "element" or (mode != "advisory" and not within):
             return {**result, "status": "failed", "reason": "Capture dimensions differ."}
         # An element is as large as each platform lays it out, so its size is part of what an
-        # advisory crop measures: both sit at the top left of one canvas, and the area only one
+        # element crop measures: both sit at the top left of one canvas, and the area only one
         # of them covers counts as changed.
         canvas = (max(reference.width, candidate.width), max(reference.height, candidate.height))
         reference, candidate = (pad(image, canvas) for image in (reference, candidate))

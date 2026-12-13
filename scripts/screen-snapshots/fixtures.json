@@ -329,13 +329,16 @@
       "screen": "Menus and pickers",
       "crop": "element",
       "element": "rename-task-menu-item",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Each platform draws its native context menu, with its own rows, separators and shadow.",
-      "requiresForeground": true
+      "reason": "Each platform draws the card's menu with its own font; GTK lays out the same rows, icons, insets and colors (PHGtkMenuRow).",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.32,
+      "maxSizeDelta": 10
     },
     {
       "id": "plugins-menu-dark",
@@ -347,7 +350,7 @@
         "macos",
         "linux"
       ],
-      "reason": "macOS shows Plugins in the menu bar; GTK opens the same rows from its app bar's menu button.",
+      "reason": "macOS shows Plugins in the menu bar; GTK opens the same rows from its app bar's menu button. The macOS menu bar draws it in the system's appearance over the desktop (light and translucent in Tart), so it stays advisory.",
       "requiresForeground": true
     },
     {
@@ -360,7 +363,7 @@
         "macos",
         "linux"
       ],
-      "reason": "macOS shows Debug in the menu bar; GTK opens the same rows from its app bar's menu button.",
+      "reason": "macOS shows Debug in the menu bar; GTK opens the same rows from its app bar's menu button. The macOS menu bar draws it in the system's appearance over the desktop (light and translucent in Tart), so it stays advisory.",
       "requiresForeground": true
     },
     {
@@ -368,39 +371,48 @@
       "screen": "Menus and pickers",
       "crop": "element",
       "element": "conversation-provider-claude",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Each platform draws its native menu for the provider choices.",
-      "requiresForeground": true
+      "reason": "Each platform draws the provider picker's popover with its own font and glyphs.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.33,
+      "maxSizeDelta": 16
     },
     {
       "id": "model-picker-dark",
       "screen": "Menus and pickers",
       "crop": "element",
       "element": "model-effort-slider",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the model rows and the effort slider.",
-      "requiresForeground": true
+      "reason": "Each platform draws the model picker's popover with its own font, slider and glyphs.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.24,
+      "maxSizeDelta": 12
     },
     {
       "id": "chat-tooltip-dark",
       "screen": "Menus and pickers",
       "crop": "element",
       "element": "chat-sidebar-button",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Each platform draws its native tooltip. Both read Open the standalone chat (⇧⌘C).",
-      "requiresForeground": true
+      "reason": "GTK names the shortcut Shift+Ctrl+C where macOS shows ⇧⌘C, so its help tag is wider; its height, colors and border match.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.5,
+      "maxSizeDelta": 40
     },
     {
       "id": "plugin-catalog-dark",
@@ -494,13 +506,16 @@
       "screen": "Elements",
       "crop": "element",
       "element": "rename-task-menu-item",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Each platform draws its native menu row. Examine its height, insets and label.",
-      "requiresForeground": true
+      "reason": "Each platform draws the Rename row with its own font and glyphs at the same inset and height.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.3,
+      "maxSizeDelta": 8
     },
     {
       "id": "element-stop-button-dark",

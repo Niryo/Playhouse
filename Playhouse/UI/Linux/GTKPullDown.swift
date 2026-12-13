@@ -123,23 +123,13 @@ private final class MenuAnchor: Gtk.Widget {
         var newRows: [Gtk.Button] = []
         for (groupIndex, items) in groups.enumerated() {
             for (itemIndex, item) in items.enumerated() {
-                let row = Gtk.Button(label: item.title)
-                    // no-pointer: the native menu supplies item tracking.
-                    // no-tooltip: the menu item displays its action name.
-                row.hasFrame = false
-                applyGTKAccessibility(AtomCommon(testID: item.testID, label: item.title, help: item.help), to: row)
-                gtk_widget_add_css_class(row.widgetPointer, "model")
-                gtk_widget_set_sensitive(row.widgetPointer, item.disabled == true || item.informational == true ? 0 : 1)
-                if item.destructive == true { gtk_widget_add_css_class(row.widgetPointer, "destructive-action") }
-                if let image = (item.icon.map(PHIcon.init(named:)) ?? (item.checked == true ? .checkmark : nil))
-                    .flatMap({ icon in MainActor.assumeIsolated { PHBundledIcons.image(icon) } }),
-                   let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
-                    let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
-                    let button = UnsafeMutableRawPointer(row.widgetPointer).assumingMemoryBound(to: GtkButton.self)
-                    gtk_box_append(box, image)
-                    gtk_box_append(box, gtk_label_new(item.title))
-                    gtk_button_set_child(button, content)
+                // GTK configures its widgets on the main thread only. A destructive row is drawn
+                // like the others, as NSMenu draws one.
+                let row = MainActor.assumeIsolated {
+                    PHGtkMenuRow.make(title: item.title, icon: item.icon.map(PHIcon.init(named:)), checked: item.checked == true)
                 }
+                applyGTKAccessibility(AtomCommon(testID: item.testID, label: item.title, help: item.help), to: row)
+                gtk_widget_set_sensitive(row.widgetPointer, item.disabled == true || item.informational == true ? 0 : 1)
                 row.clicked = { [weak self] _ in
                     guard let self else { return }
                     gtk_menu_button_popdown(self.opaquePointer)
@@ -153,6 +143,7 @@ private final class MenuAnchor: Gtk.Widget {
         // Clearing the popup first disables the native toggle button and cancels a held press.
         // GTK detaches the previous popup itself when attaching the replacement.
         gtk_menu_button_set_popover(opaquePointer, popup.widgetPointer)
+        playhouse_menu_button_open_as_menu(widgetPointer)
         menu = popup
         rows = newRows
     }

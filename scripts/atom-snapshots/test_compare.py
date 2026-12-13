@@ -140,6 +140,24 @@ class AtomSnapshotComparisonTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.compare("advisory", reason="No element", crop="element")
 
+    def test_tolerance_element_crop_allows_a_bounded_size_difference(self):
+        # Linux draws the same shape two columns wider: within maxSizeDelta it is compared, and
+        # the columns only Linux covers count against the tolerance.
+        image = Image.new("RGB", (18, 16), "#fefefe")
+        ImageDraw.Draw(image).rectangle((3, 4, 10, 9), fill="#334455")
+        image.save(self.candidate / "divider.light.1x.png")
+        gated = dict(reason="Menus", crop="element", element="divider", maxChannelDelta=8)
+        status, report = self.compare("tolerance", maxChangedFraction=0.15, maxSizeDelta=2, **gated)
+        self.assertEqual((status, report["status"], report["changedPixels"]), (0, "passed", 2 * 16))
+        status, report = self.compare("tolerance", maxChangedFraction=0.05, maxSizeDelta=2, **gated)
+        self.assertEqual((status, report["status"]), (1, "failed"))
+        status, report = self.compare("tolerance", maxChangedFraction=0.15, maxSizeDelta=1, **gated)
+        self.assertEqual((status, report["reason"]), (1, "Capture dimensions differ."))
+        status, report = self.compare("tolerance", maxChangedFraction=0.15, **gated)
+        self.assertEqual((status, report["reason"]), (1, "Capture dimensions differ."))
+        with self.assertRaises(AssertionError):
+            self.compare("tolerance", maxChangedFraction=0.15, maxSizeDelta=2, reason="Window", crop="window", maxChannelDelta=8)
+
     def test_report_groups_fixtures_by_screen(self):
         shape = (self.reference / "divider.light.1x.png").read_bytes()
         self.write_shape(self.candidate, offset=1)

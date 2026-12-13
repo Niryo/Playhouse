@@ -140,9 +140,7 @@ INPUT_CONSTRUCTORS = {
     "UI/SwiftUI/PlayhouseUIShims.swift": (3, 1),
     "UI/Linux/GTKPresentation.swift": (2, 1),
     "UI/Linux/GTKAtomControls.swift": (1, 0),
-    "UI/Linux/GTKContextMenu.swift": (1, 0),
-    "UI/Linux/GTKMenuTree.swift": (1, 0),
-    "UI/Linux/GTKPullDown.swift": (1, 0),
+    "UI/Linux/GTKMenuRow.swift": (1, 0),
 }
 
 
