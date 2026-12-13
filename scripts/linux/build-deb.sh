@@ -61,6 +61,9 @@ bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$target/Assets/Playhouse
   "$root/usr/share/icons/hicolor/512x512/apps/com.playhouse.app.png"
 install -m 644 /src/LICENSE "$root/usr/share/doc/playhouse/copyright"
 install -m 644 Resources/LinuxFonts/*-OFL.txt "$root/usr/share/doc/playhouse/"
+for license in Resources/LinuxIcons/*-LICENSE.txt; do
+  install -m 644 "$license" "$root/usr/share/doc/playhouse/icons-$(basename "$license")"
+done
 install -m 644 /src/scripts/linux/playhouse.desktop "$root/usr/share/applications/com.playhouse.app.desktop"
 for unit in playhouse-scheduler.service playhouse-scheduler.timer; do
   install -D -m 644 "/src/scripts/linux/$unit" "$root/usr/lib/systemd/user/$unit"

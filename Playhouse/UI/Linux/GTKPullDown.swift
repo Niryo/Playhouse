@@ -58,14 +58,14 @@ private final class MenuAnchor: Gtk.Widget {
 
     private struct Label: Equatable {
         let text: String?
-        let icon: String?
+        let icon: PHIcon?
         let iconSize: Int32
     }
 
     func configure(_ props: MenuProps, common: AtomCommon, onMenu: @escaping (String) -> Void) {
         self.onMenu = onMenu
         let nextLabel = Label(text: props.text.flatMap { $0.isEmpty ? nil : $0 },
-                              icon: props.icon.map { PHIcon(named: $0).iconThemeName },
+                              icon: props.icon.map(PHIcon.init(named:)),
                               iconSize: Int32(min(128, max(1, props.size ?? 16)).rounded()))
         if displayedLabel != nextLabel {
             displayedLabel = nextLabel
@@ -87,7 +87,8 @@ private final class MenuAnchor: Gtk.Widget {
     }
 
     private func setLabel(_ label: Label) {
-        if let icon = label.icon, let image = gtk_image_new_from_icon_name(icon) {
+        // GTK configures its widgets on the main thread only.
+        if let image = label.icon.flatMap({ icon in MainActor.assumeIsolated { PHBundledIcons.image(icon) } }) {
             gtk_image_set_pixel_size(OpaquePointer(image), label.iconSize)
             if let text = label.text, let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
                 let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
@@ -130,11 +131,12 @@ private final class MenuAnchor: Gtk.Widget {
                 gtk_widget_add_css_class(row.widgetPointer, "model")
                 gtk_widget_set_sensitive(row.widgetPointer, item.disabled == true || item.informational == true ? 0 : 1)
                 if item.destructive == true { gtk_widget_add_css_class(row.widgetPointer, "destructive-action") }
-                if let icon = item.icon.map({ PHIcon(named: $0).iconThemeName }) ?? (item.checked == true ? "object-select-symbolic" : nil),
+                if let image = (item.icon.map(PHIcon.init(named:)) ?? (item.checked == true ? .checkmark : nil))
+                    .flatMap({ icon in MainActor.assumeIsolated { PHBundledIcons.image(icon) } }),
                    let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
                     let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
                     let button = UnsafeMutableRawPointer(row.widgetPointer).assumingMemoryBound(to: GtkButton.self)
-                    gtk_box_append(box, gtk_image_new_from_icon_name(icon))
+                    gtk_box_append(box, image)
                     gtk_box_append(box, gtk_label_new(item.title))
                     gtk_button_set_child(button, content)
                 }

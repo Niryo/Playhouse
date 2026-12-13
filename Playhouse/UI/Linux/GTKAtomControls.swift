@@ -328,48 +328,36 @@ package struct PHGtkMultilineInput: PHView {
     }
 }
 
+/// A Playhouse icon in its bundled glyph (`PHBundledIcons`), at the frame SwiftUI gives the SF
+/// Symbol for the point size. Like `Image(systemName:)`, an icon that inherits its style takes the
+/// environment's font size, weight and foreground color where it doesn't name its own.
 package struct PHGtkSymbol: PHView {
     @Environment(\.self) private var environment
     private let name: PHIcon
     private let size: Double?
+    private let weight: Font.Weight?
     private let color: String?
     private let inheritsStyle: Bool
 
-    package init(name: PHIcon, size: Double?, color: String?, inheritsStyle: Bool = false) {
+    package init(name: PHIcon, size: Double?, weight: Font.Weight? = nil, color: String?, inheritsStyle: Bool = false) {
         self.name = name
         self.size = size
+        self.weight = weight
         self.color = color
         self.inheritsStyle = inheritsStyle
     }
 
     @ViewBuilder package var body: some PHView {
-        let symbol = GTKContentSymbol(name)
-        let pointSize = size ?? (inheritsStyle && symbol != nil ? environment.resolvedFont.pointSize : 13)
-        let pixels = Int(exactly: pointSize.rounded()).map { max(1, min($0, 1024)) } ?? 13
-        if let symbol {
-            let inheritedColor = inheritsStyle ? environment.foregroundColor : nil
+        let font = environment.resolvedFont
+        let pointSize = size ?? (inheritsStyle ? font.pointSize : 13)
+        if let glyph = PHBundledIcons.glyph(name), pointSize.isFinite, pointSize > 0 {
+            let frame = glyph.size(pointSize: min(pointSize, 1024))
             let tint = color.map { GTKAtomAppearance.contentColor($0) }
-                ?? inheritedColor ?? GTKAtomAppearance.contentColor(nil)
-            symbol.view(pixels: Double(pixels), color: tint)
-        } else {
-            let rgba = GTKAtomAppearance.contentColor(color).resolve(in: environment)
-            NativeSymbol(iconName: name.iconThemeName, pixels: pixels, color: Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity))
-                .frame(width: Double(pixels), height: Double(pixels))
-        }
-    }
-
-    /// Styled on every update, from the view's latest value, so a change (an icon turning
-    /// orange) reaches the image.
-    private struct NativeSymbol: GtkWidgetRepresentable {
-        let iconName: String
-        let pixels: Int
-        let color: Gtk.Color
-
-        func makeGtkWidget(context: Context) -> Gtk.Image { Gtk.Image() }
-        func updateGtkWidget(_ image: Gtk.Image, context: Context) {
-            image.iconName = iconName
-            image.pixelSize = pixels
-            image.css.set(property: .foregroundColor(color))
+                ?? (inheritsStyle ? environment.foregroundColor : nil) ?? GTKAtomAppearance.contentColor(nil)
+            let rgba = tint.resolve(in: environment)
+            PHGtkGlyph(icon: name, weight: weight ?? (inheritsStyle ? font.weight : .regular),
+                       width: max(1, Int(frame.width.rounded())), height: max(1, Int(frame.height.rounded())),
+                       color: Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity))
         }
     }
 }

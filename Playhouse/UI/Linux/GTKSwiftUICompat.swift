@@ -271,7 +271,7 @@ package func phInputSource() -> String { "gtk_activation" }
 package func phDiagnosticWindow() -> String? { nil }
 public typealias PHTextAlignment = SwiftCrossUI.HorizontalAlignment
 
-/// SwiftUI's `Image` for a Playhouse icon: the freedesktop icon a GTK image draws.
+/// SwiftUI's `Image` for a Playhouse icon: its bundled glyph, sized and colored by the environment.
 public struct PHImage: SwiftCrossUI.View {
     private let icon: PHIcon
     private let size: Double?

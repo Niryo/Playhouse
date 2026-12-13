@@ -226,7 +226,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "System Prompts tab after Reset to Default")
         app.typeKey("w", modifierFlags: .command)
     }
-    // case-contract: test_plugin_renderer_commits_minimal_ops_and_runs_handlers | The Plugins menu opens the Plugin Catalog, whose sidebar lists every atom (Stack, Text, Markdown, Icon, Image, Label, Button, Link, Spinner, Spacer, PillPicker, Card, Disclosure, Panel, Meter, Scroll, Divider, ChoiceBar, Toggle, TextField, Segmented, Menu, PressArea, Overlay, Editor, Popover, StepSlider, Modal, Page, SidePanel, ResizeHandle, DatePicker) and the Task Item, Agents Info, Token Stats, Skills Page, Repository Chips, Composer and Done Archive examples; each atom page renders its JavaScript page through the React renderer into native SwiftUI with no plugin error and lists the atom's props. Clicking a Button atom runs its JavaScript onPress handler, whose state change commits a single text op on that Text's string node, and clicking a Disclosure's title runs its onToggle handler, which collapses it (its children hide while staying in the tree: one commit updating only the Disclosure's props and the state readout) and expands it again, and clicking a ChoiceBar's option runs its onChange handler with that option's value, which selects it (one commit updating only the ChoiceBar's props and the readout), while clicking the option already selected commits nothing, and the Scroll page's scroll view shrinks to its four rows, then, once added rows pass its 120-point maxHeight, stays 120 points tall and scrolls to reach the last row. On the Skills page's controls' pages, clicking the Toggle runs its onToggle handler, which flips it (one commit updating only the Toggle's props and the readout), typing in the TextField runs onChange with the new text, Return in it runs onSubmit and an arrow key runs onArrow with its direction, choosing a Segmented segment runs onChange with its value, choosing a Menu item runs onMenu with that item's id, and the PressArea tells a click (onPress) from a press and hold (onLongPress). On the Overlay page, the badge drawn over the chip's top trailing corner leaves the chip its own size and runs its own onPress. `plugin render` runs a plugin headlessly through the same runtime and node tree: the first render is one commit, each event sent by testID runs its handler and commits only the ops for the nodes that changed (a toggled label is one text op on one node), an interval advanced with --advance updates only its own node, and every bundled catalog page renders without errors. An unknown atom, an unknown or mistyped prop, a missing required prop, an event the atom doesn't raise, a child the atom can't hold, a string outside a Text or Markdown, or a handler that throws is reported in errors with exit 1 (a mistyped or missing prop, decoded straight from the plugin's values, names its path and what is wrong, such as size: expected a number, found a string or options.0.label: missing), and an event for a missing testID, an event the atom has no handler for, or an unknown catalog page is refused as invalid_argument. Commits, the plugin's props and event values cross between JavaScript and Swift as JavaScript values with JSON.stringify's rules: props keep their types and nesting, NaN becomes null, a Date becomes its ISO string, undefined, function and inherited fields are left out of nested values, toJSON is called once per value (one that returns itself gives an empty object), an event value arrives as a string, and a circular prop or an op whose node id is out of range is reported in errors. The Button page also shows a link-style Button and a large one (taller than a regular Button), each running onPress, the Menu page's disabled Run Now item is shown but can't be chosen, and the Icon page draws the app logo asset in its own colors (original) in a 50-point frame with its accessibility label; a mistyped original or Menu item disabled is reported with its path. The Scroll page's lazy paged list raises onEndReached each time its end scrolls into view: it starts at 1 pages loaded, and scrolling to its end appends a page and then, scrolled to the new end, another (2, then 3 pages loaded); in `plugin render` each onEndReached is one commit that adds the page's rows and changes the readout. The TextField page's plain field (style plain) draws no border on its rounded Stack, so it is shorter than the rounded field, and typing in it runs its onChange. On the Editor page, Return in the editor runs onSubmit with the typed text (Last: submit hi) and Command-Return runs onSteerSubmit (Last: steer), and on the PillPicker page choosing the PR option runs onChange with its value (Selected: pr).
+    // case-contract: test_plugin_renderer_commits_minimal_ops_and_runs_handlers | The Plugins menu opens the Plugin Catalog, whose sidebar lists every atom (Stack, Text, Markdown, Icon, Image, Label, Button, Link, Spinner, Spacer, PillPicker, Card, Disclosure, Panel, Meter, Scroll, Divider, ChoiceBar, Toggle, TextField, Segmented, Menu, PressArea, Overlay, Editor, Popover, StepSlider, Modal, Page, SidePanel, ResizeHandle, DatePicker) and the Task Item, Agents Info, Token Stats, Skills Page, Repository Chips, Composer and Done Archive examples; each atom page renders its JavaScript page through the React renderer into native SwiftUI with no plugin error and lists the atom's props. Clicking a Button atom runs its JavaScript onPress handler, whose state change commits a single text op on that Text's string node, and clicking a Disclosure's title runs its onToggle handler, which collapses it (its children hide while staying in the tree: one commit updating only the Disclosure's props and the state readout) and expands it again, and clicking a ChoiceBar's option runs its onChange handler with that option's value, which selects it (one commit updating only the ChoiceBar's props and the readout), while clicking the option already selected commits nothing, and the Scroll page's scroll view shrinks to its four rows, then, once added rows pass its 120-point maxHeight, stays 120 points tall and scrolls to reach the last row. On the Skills page's controls' pages, clicking the Toggle runs its onToggle handler, which flips it (one commit updating only the Toggle's props and the readout), typing in the TextField runs onChange with the new text, Return in it runs onSubmit and an arrow key runs onArrow with its direction, choosing a Segmented segment runs onChange with its value, choosing a Menu item runs onMenu with that item's id, and the PressArea tells a click (onPress) from a press and hold (onLongPress). On the Overlay page, the badge drawn over the chip's top trailing corner leaves the chip its own size and runs its own onPress. `plugin render` runs a plugin headlessly through the same runtime and node tree: the first render is one commit, each event sent by testID runs its handler and commits only the ops for the nodes that changed (a toggled label is one text op on one node), an interval advanced with --advance updates only its own node, and every bundled catalog page renders without errors. An unknown atom, an unknown or mistyped prop, a missing required prop, an event the atom doesn't raise, a child the atom can't hold, a string outside a Text or Markdown, or a handler that throws is reported in errors with exit 1 (a mistyped or missing prop, decoded straight from the plugin's values, names its path and what is wrong, such as size: expected a number, found a string or options.0.label: missing), and an event for a missing testID, an event the atom has no handler for, or an unknown catalog page is refused as invalid_argument. Commits, the plugin's props and event values cross between JavaScript and Swift as JavaScript values with JSON.stringify's rules: props keep their types and nesting, NaN becomes null, a Date becomes its ISO string, undefined, function and inherited fields are left out of nested values, toJSON is called once per value (one that returns itself gives an empty object), an event value arrives as a string, and a circular prop or an op whose node id is out of range is reported in errors. The Button page also shows a link-style Button and a large one (taller than a regular Button), each running onPress, the Menu page's disabled Run Now item is shown but can't be chosen and its Edit… item shows its pencil icon before its title, and the Icon page draws the app logo asset in its own colors (original) in a 50-point frame with its accessibility label, and its gallery shows every Playhouse icon once, in order and labelled with its SF Symbol name, each at that symbol's frame and ink box (archivebox at 15 points takes an 18 by 16 frame and draws 15 by 14 points of ink) and drawn by a glyph the app bundles for Linux; a mistyped original or Menu item disabled is reported with its path. The Scroll page's lazy paged list raises onEndReached each time its end scrolls into view: it starts at 1 pages loaded, and scrolling to its end appends a page and then, scrolled to the new end, another (2, then 3 pages loaded); in `plugin render` each onEndReached is one commit that adds the page's rows and changes the readout. The TextField page's plain field (style plain) draws no border on its rounded Stack, so it is shorter than the rounded field, and typing in it runs its onChange. On the Editor page, Return in the editor runs onSubmit with the typed text (Last: submit hi) and Command-Return runs onSteerSubmit (Last: steer), and on the PillPicker page choosing the PR option runs onChange with its value (Selected: pr).
     func test_plugin_renderer_commits_minimal_ops_and_runs_handlers() throws {
         executionTimeAllowance = 1200 // It opens every Catalog page before exercising the individual controls.
         launchApp(defaultParent: fixture.parent.path)
@@ -306,6 +306,31 @@ extension PlayhouseUITests {
         assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (177, 54, 171), accuracy: 35)
         assertPixel(logoImage, normalizedX: 0.80, normalizedY: 0.80, rgb: (240, 82, 121), accuracy: 30)
         attachScreenshot(named: "Icon atom with an original-color asset")
+        // The gallery shows every PHIcon once, each labelled with its SF Symbol name, at the symbol's frame.
+        let gallery = element("icon-gallery")
+        XCTAssertTrue(gallery.waitToExist(timeout: 10), "The Icon page shows its gallery of every Playhouse icon.")
+        // One accessibility snapshot and one screenshot of the gallery: querying 99 elements one by one
+        // takes most of a minute.
+        func images(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+            (node.elementType == .image ? [node] : []) + node.children.flatMap(images)
+        }
+        let galleryIcons = images(try gallery.snapshot()).map { (label: $0.label, frame: $0.frame) }
+        let galleryLabels = galleryIcons.map(\.label)
+        XCTAssertEqual(galleryIcons.count, 99, "The gallery shows each of PHIcon's 99 icons.")
+        XCTAssertEqual(Set(galleryLabels).count, 99, "The gallery shows each icon once.")
+        for name in ["archivebox", "tray", "bubble.left.and.bubble.right", "arrow.up", "arrow.triangle.branch", "sparkle", "lightbulb.max", "person.2"] {
+            XCTAssertTrue(galleryLabels.contains(name), "The gallery labels the \(name) icon with its name.")
+        }
+        attachScreenshot(named: "Icon gallery with every Playhouse icon", around: [gallery])
+        let galleryImage = try XCTUnwrap(elementBitmap(gallery), "The gallery has a screenshot.")
+        // The ink, which both platforms draw at the SF Symbol's size (the accessibility frame of an
+        // SF Symbol is its alignment rect, not its layout frame, so the frame itself is checked by the CLI).
+        let archivebox = try XCTUnwrap(galleryIcons.first { $0.label == "archivebox" })
+        let archiveboxInk = inkSize(of: archivebox.frame, in: galleryImage, at: gallery.frame.origin)
+        XCTAssertEqual(archiveboxInk.width, 15, accuracy: 1.5, "archivebox at 15 points draws 15 points of ink across.")
+        XCTAssertEqual(archiveboxInk.height, 14, accuracy: 1.5, "archivebox at 15 points draws 14 points of ink down.")
+        let blank = galleryIcons.filter { inkSize(of: $0.frame, in: galleryImage, at: gallery.frame.origin, margin: 0).width < 1 }.map(\.label)
+        XCTAssertEqual(blank, [], "Every gallery icon draws its glyph.")
 
         catalogSidebarRow("plugin-catalog-atom-Disclosure").click()
         let disclosureToggle = element("disclosure-toggle")
@@ -432,6 +457,13 @@ extension PlayhouseUITests {
         XCTAssertTrue(disabledItem.exists, "The Menu shows its disabled item.")
         XCTAssertFalse(disabledItem.isEnabled, "A disabled Menu item can't be chosen.")
         attachScreenshot(named: "Menu atom open with its groups")
+        // The Edit… item draws its pencil in the image column before the titles, where the Reveal item,
+        // which has no icon, draws nothing.
+        let editItem = app.menuItems.matching(identifier: "menu-edit").firstMatch
+        let revealItem = app.menuItems["Reveal in Finder"]
+        let titleStart = firstInkedColumn(in: revealItem)
+        XCTAssertNotNil(titleStart, "The Reveal item draws its title.")
+        XCTAssertGreaterThan(inkedPixels(in: editItem, before: titleStart ?? 0), 4, "The Edit… item shows its pencil icon before its title.")
         delete.click()
         XCTAssertTrue(waitUntil({ self.pluginText(self.element("menu-chosen")) == "Chosen: delete" }, timeout: 5), "onMenu received the item's id.")
 
@@ -1780,5 +1812,59 @@ extension PlayhouseUITests {
         try "623=merged\n".write(to: stateURL, atomically: true, encoding: .utf8)
         XCTAssertEqual((try runCLI(["task", "move", taskID, "Done"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])?["status"] as? String, "Done")
         assertCLIError(try runCLI(link + ["https://github.com/playhouse-test/fixture/pull/621"], expectedStatus: 1, extraEnvironment: ghEnvironment), code: "invalid_transition")
+    }
+}
+
+extension PlayhouseUITests {
+    /// The size, in points, of what is drawn in `frame` (screen points) of `image`, an element screenshot
+    /// whose top left is at `origin`: the box around the pixels that stand out from the screenshot's
+    /// top-left background, looking `margin` points past the frame.
+    func inkSize(of frame: CGRect, in image: (NSBitmapImageRep, CGFloat), at origin: CGPoint, margin: CGFloat = 4) -> CGSize {
+        let (bitmap, scale) = image
+        let background = rgb(bitmap, 0, 0)
+        let area = frame.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -margin, dy: -margin)
+        var (x0, y0, x1, y1) = (Int.max, Int.max, -1, -1)
+        for x in max(0, Int(area.minX * scale))..<max(0, min(bitmap.pixelsWide, Int(area.maxX * scale))) {
+            for y in max(0, Int(area.minY * scale))..<max(0, min(bitmap.pixelsHigh, Int(area.maxY * scale)))
+            where zip(rgb(bitmap, x, y), background).map({ abs($0 - $1) }).max() ?? 0 > 60 {
+                x0 = min(x0, x); y0 = min(y0, y); x1 = max(x1, x + 1); y1 = max(y1, y + 1)
+            }
+        }
+        return x1 < 0 ? .zero : CGSize(width: CGFloat(x1 - x0) / scale, height: CGFloat(y1 - y0) / scale)
+    }
+
+    /// The first column of `element`'s screenshot, in points from its leading edge, holding a pixel that
+    /// stands out from the background at its leading edge.
+    func firstInkedColumn(in element: XCUIElement) -> CGFloat? {
+        guard let (bitmap, scale) = elementBitmap(element) else { return nil }
+        let background = rgb(bitmap, 0, bitmap.pixelsHigh / 2)
+        for x in 0..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh where zip(rgb(bitmap, x, y), background).map({ abs($0 - $1) }).max() ?? 0 > 60 {
+                return CGFloat(x) / scale
+            }
+        }
+        return nil
+    }
+
+    /// The pixels of `element`'s screenshot left of `column` points that stand out from its background.
+    func inkedPixels(in element: XCUIElement, before column: CGFloat) -> Int {
+        guard let (bitmap, scale) = elementBitmap(element) else { return 0 }
+        let background = rgb(bitmap, 0, bitmap.pixelsHigh / 2)
+        var inked = 0
+        for x in 0..<min(bitmap.pixelsWide, Int((column - 2) * scale)) {
+            for y in 0..<bitmap.pixelsHigh where zip(rgb(bitmap, x, y), background).map({ abs($0 - $1) }).max() ?? 0 > 60 { inked += 1 }
+        }
+        return inked
+    }
+
+    private func elementBitmap(_ element: XCUIElement) -> (NSBitmapImageRep, CGFloat)? {
+        guard element.frame.width > 0,
+              let image = element.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return (NSBitmapImageRep(cgImage: image), CGFloat(image.width) / element.frame.width)
+    }
+
+    private func rgb(_ bitmap: NSBitmapImageRep, _ x: Int, _ y: Int) -> [Int] {
+        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return [0, 0, 0] }
+        return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
     }
 }

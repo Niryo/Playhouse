@@ -3,7 +3,7 @@ import Foundation
 // Linux ports of the renderer cases in PlayhouseUITests/PlayhouseUITests+Cases30.swift
 // (test_plugin_renderer_commits_minimal_ops_and_runs_handlers, test_plugin_composite_props_and_new_atoms).
 extension LinuxUIFixture {
-    // case-contract: test_plugin_renderer_commits_minimal_ops_and_runs_handlers | The Plugins menu opens the Plugin Catalog, whose sidebar lists every atom (Stack, Text, Markdown, Icon, Image, Label, Button, Link, Spinner, Spacer, PillPicker, Card, Disclosure, Panel, Meter, Scroll, Divider, ChoiceBar, Toggle, TextField, Segmented, Menu, PressArea, Overlay, Editor, Popover, StepSlider, Modal, Page, SidePanel, ResizeHandle, DatePicker) and the Task Item, Agents Info, Token Stats, Skills Page, Repository Chips, Composer and Done Archive examples; each atom page renders its JavaScript page through the React renderer into native SwiftUI with no plugin error and lists the atom's props. Clicking a Button atom runs its JavaScript onPress handler, whose state change commits a single text op on that Text's string node, and clicking a Disclosure's title runs its onToggle handler, which collapses it (its children hide while staying in the tree: one commit updating only the Disclosure's props and the state readout) and expands it again, and clicking a ChoiceBar's option runs its onChange handler with that option's value, which selects it (one commit updating only the ChoiceBar's props and the readout), while clicking the option already selected commits nothing, and the Scroll page's scroll view shrinks to its four rows, then, once added rows pass its 120-point maxHeight, stays 120 points tall and scrolls to reach the last row. On the Skills page's controls' pages, clicking the Toggle runs its onToggle handler, which flips it (one commit updating only the Toggle's props and the readout), typing in the TextField runs onChange with the new text, Return in it runs onSubmit and an arrow key runs onArrow with its direction, choosing a Segmented segment runs onChange with its value, choosing a Menu item runs onMenu with that item's id, and the PressArea tells a click (onPress) from a press and hold (onLongPress). On the Overlay page, the badge drawn over the chip's top trailing corner leaves the chip its own size and runs its own onPress. `plugin render` runs a plugin headlessly through the same runtime and node tree: the first render is one commit, each event sent by testID runs its handler and commits only the ops for the nodes that changed (a toggled label is one text op on one node), an interval advanced with --advance updates only its own node, and every bundled catalog page renders without errors. An unknown atom, an unknown or mistyped prop, a missing required prop, an event the atom doesn't raise, a child the atom can't hold, a string outside a Text or Markdown, or a handler that throws is reported in errors with exit 1 (a mistyped or missing prop, decoded straight from the plugin's values, names its path and what is wrong, such as size: expected a number, found a string or options.0.label: missing), and an event for a missing testID, an event the atom has no handler for, or an unknown catalog page is refused as invalid_argument. Commits, the plugin's props and event values cross between JavaScript and Swift as JavaScript values with JSON.stringify's rules: props keep their types and nesting, NaN becomes null, a Date becomes its ISO string, undefined, function and inherited fields are left out of nested values, toJSON is called once per value (one that returns itself gives an empty object), an event value arrives as a string, and a circular prop or an op whose node id is out of range is reported in errors. The Button page also shows a link-style Button and a large one (taller than a regular Button), each running onPress, the Menu page's disabled Run Now item is shown but can't be chosen, and the Icon page draws the app logo asset in its own colors (original) in a 50-point frame with its accessibility label; a mistyped original or Menu item disabled is reported with its path. The Scroll page's lazy paged list raises onEndReached each time its end scrolls into view: it starts at 1 pages loaded, and scrolling to its end appends a page and then, scrolled to the new end, another (2, then 3 pages loaded); in `plugin render` each onEndReached is one commit that adds the page's rows and changes the readout. The TextField page's plain field (style plain) draws no border on its rounded Stack, so it is shorter than the rounded field, and typing in it runs its onChange. On the Editor page, Return in the editor runs onSubmit with the typed text (Last: submit hi) and Command-Return runs onSteerSubmit (Last: steer), and on the PillPicker page choosing the PR option runs onChange with its value (Selected: pr).
+    // case-contract: test_plugin_renderer_commits_minimal_ops_and_runs_handlers | The Plugins menu opens the Plugin Catalog, whose sidebar lists every atom (Stack, Text, Markdown, Icon, Image, Label, Button, Link, Spinner, Spacer, PillPicker, Card, Disclosure, Panel, Meter, Scroll, Divider, ChoiceBar, Toggle, TextField, Segmented, Menu, PressArea, Overlay, Editor, Popover, StepSlider, Modal, Page, SidePanel, ResizeHandle, DatePicker) and the Task Item, Agents Info, Token Stats, Skills Page, Repository Chips, Composer and Done Archive examples; each atom page renders its JavaScript page through the React renderer into native SwiftUI with no plugin error and lists the atom's props. Clicking a Button atom runs its JavaScript onPress handler, whose state change commits a single text op on that Text's string node, and clicking a Disclosure's title runs its onToggle handler, which collapses it (its children hide while staying in the tree: one commit updating only the Disclosure's props and the state readout) and expands it again, and clicking a ChoiceBar's option runs its onChange handler with that option's value, which selects it (one commit updating only the ChoiceBar's props and the readout), while clicking the option already selected commits nothing, and the Scroll page's scroll view shrinks to its four rows, then, once added rows pass its 120-point maxHeight, stays 120 points tall and scrolls to reach the last row. On the Skills page's controls' pages, clicking the Toggle runs its onToggle handler, which flips it (one commit updating only the Toggle's props and the readout), typing in the TextField runs onChange with the new text, Return in it runs onSubmit and an arrow key runs onArrow with its direction, choosing a Segmented segment runs onChange with its value, choosing a Menu item runs onMenu with that item's id, and the PressArea tells a click (onPress) from a press and hold (onLongPress). On the Overlay page, the badge drawn over the chip's top trailing corner leaves the chip its own size and runs its own onPress. `plugin render` runs a plugin headlessly through the same runtime and node tree: the first render is one commit, each event sent by testID runs its handler and commits only the ops for the nodes that changed (a toggled label is one text op on one node), an interval advanced with --advance updates only its own node, and every bundled catalog page renders without errors. An unknown atom, an unknown or mistyped prop, a missing required prop, an event the atom doesn't raise, a child the atom can't hold, a string outside a Text or Markdown, or a handler that throws is reported in errors with exit 1 (a mistyped or missing prop, decoded straight from the plugin's values, names its path and what is wrong, such as size: expected a number, found a string or options.0.label: missing), and an event for a missing testID, an event the atom has no handler for, or an unknown catalog page is refused as invalid_argument. Commits, the plugin's props and event values cross between JavaScript and Swift as JavaScript values with JSON.stringify's rules: props keep their types and nesting, NaN becomes null, a Date becomes its ISO string, undefined, function and inherited fields are left out of nested values, toJSON is called once per value (one that returns itself gives an empty object), an event value arrives as a string, and a circular prop or an op whose node id is out of range is reported in errors. The Button page also shows a link-style Button and a large one (taller than a regular Button), each running onPress, the Menu page's disabled Run Now item is shown but can't be chosen and its Edit… item shows its pencil icon before its title, and the Icon page draws the app logo asset in its own colors (original) in a 50-point frame with its accessibility label, and its gallery shows every Playhouse icon once, in order and labelled with its SF Symbol name, each at that symbol's frame and ink box (archivebox at 15 points takes an 18 by 16 frame and draws 15 by 14 points of ink) and drawn by a glyph the app bundles for Linux; a mistyped original or Menu item disabled is reported with its path. The Scroll page's lazy paged list raises onEndReached each time its end scrolls into view: it starts at 1 pages loaded, and scrolling to its end appends a page and then, scrolled to the new end, another (2, then 3 pages loaded); in `plugin render` each onEndReached is one commit that adds the page's rows and changes the readout. The TextField page's plain field (style plain) draws no border on its rounded Stack, so it is shorter than the rounded field, and typing in it runs its onChange. On the Editor page, Return in the editor runs onSubmit with the typed text (Last: submit hi) and Command-Return runs onSteerSubmit (Last: steer), and on the PillPicker page choosing the PR option runs onChange with its value (Selected: pr).
     func test_plugin_renderer_commits_minimal_ops_and_runs_handlers() throws {
         try launchApp(defaultParent: fixture.parent.path)
         try click(waitFor("plugins-menu"))
@@ -92,6 +92,24 @@ extension LinuxUIFixture {
             try assert(nearest <= accuracy, "The logo keeps its own color \(expected) near \(spot): off by \(nearest)")
         }
         try attach("Icon atom with an original-color asset")
+        // The gallery shows every PHIcon once, each labelled with its SF Symbol name, at the symbol's frame,
+        // drawn by the glyph the app bundles for it: an icon without a glyph has no element, and one whose
+        // glyph GTK can't draw leaves its frame blank, which the ink check below catches.
+        let galleryElement = try waitFor("icon-gallery")
+        let galleryIcons = try queryInside("icon-gallery").filter { $0.name != "Icon gallery" && !$0.name.isEmpty && $0.width > 0 }
+        let galleryNames = Set(galleryIcons.map(\.name))
+        try assert(galleryIcons.count == 99 && galleryNames.count == 99,
+                   "The gallery shows each of PHIcon's 99 icons once: \(galleryIcons.count) icons, \(galleryNames.count) names")
+        for name in ["archivebox", "tray", "bubble.left.and.bubble.right", "arrow.up", "arrow.triangle.branch", "sparkle", "lightbulb.max", "person.2"] {
+            try assert(galleryNames.contains(name), "The gallery labels the \(name) icon with its name.")
+        }
+        let archivebox = try unwrap(galleryIcons.first { $0.name == "archivebox" }, "the archivebox icon")
+        try attach("Icon gallery with every Playhouse icon", elementID: "icon-gallery")
+        // The ink both platforms draw at the SF Symbol's size, as macOS measures it (the frame itself is checked by the CLI).
+        let ink = try r30InkSize("Icon gallery with every Playhouse icon", of: archivebox, in: galleryElement)
+        try assert(abs(ink[0] - 15) <= 1.5 && abs(ink[1] - 14) <= 1.5, "archivebox at 15 points draws 15 by 14 points of ink: \(ink)")
+        let blank = try r30BlankIcons("Icon gallery with every Playhouse icon", in: galleryElement, icons: galleryIcons)
+        try assert(blank.isEmpty, "Every gallery icon draws its glyph; blank: \(blank)")
 
         try click(r30SidebarRow("plugin-catalog-atom-Disclosure"))
         let disclosureToggle = try waitFor("disclosure-toggle") { $0.value == "Expanded" }
@@ -206,6 +224,13 @@ extension LinuxUIFixture {
         let disabledItem = try waitFor("menu-disabled")
         try assert(!disabledItem.enabled, "A disabled Menu item can't be chosen.")
         try attach("Menu atom open with its groups")
+        // The Edit… row draws its pencil from the bundled glyphs, as an image before its title.
+        let editRow = try waitFor("menu-edit")
+        let pencil = try unwrap(try queryInside("menu-edit", role: "image").first { $0.width > 0 }, "the Edit… row's icon")
+        let title = try unwrap(try queryInside("menu-edit", role: "label").first { $0.label.contains("Edit") && $0.width > 0 }, "the Edit… row's title")
+        try assert(pencil.right <= title.left && pencil.height >= 10, "The pencil leads the title: \(pencil.bounds), \(title.bounds)")
+        try attach("Menu Edit row with its pencil icon", elementID: "menu-edit")
+        try assert(try r30BlankIcons("Menu Edit row with its pencil icon", in: editRow, icons: [pencil]).isEmpty, "The pencil draws its glyph.")
         try click(delete)
         _ = try waitFor("menu-chosen") { self.pluginText($0) == "Chosen: delete" }
 
@@ -481,6 +506,50 @@ extension LinuxUIFixture {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         return formatter.string(from: try unwrap(calendar.date(byAdding: component, value: 1, to: date), "the shifted date"))
+    }
+
+    /// The icons whose frames in the capture of `container` hold no pixel that stands out from the
+    /// background, as the macOS case checks with `inkSize`.
+    private func r30BlankIcons(_ attachment: String, in container: AccessibleElement, icons: [AccessibleElement]) throws -> [String] {
+        let frames = icons.map { [$0.name, "\($0.left - container.left)", "\($0.top - container.top)", "\($0.width)", "\($0.height)"] }
+        let encoded = String(decoding: try JSONEncoder().encode(frames), as: UTF8.self)
+        let path = artifacts.appendingPathComponent(attachment + ".png").path
+        let finding = """
+            import json, sys
+            from PIL import Image
+            with Image.open(sys.argv[1]) as image:
+                image = image.convert('RGB')
+                background = image.getpixel((0, 0))
+                blank = []
+                for name, x, y, w, h in json.loads(sys.argv[2]):
+                    x, y, w, h = int(x), int(y), int(w), int(h)
+                    inked = sum(1 for i in range(max(x, 0), min(x + w, image.width)) for j in range(max(y, 0), min(y + h, image.height))
+                                if max(abs(a - b) for a, b in zip(image.getpixel((i, j)), background)) > 60)
+                    if inked < 4:
+                        blank.append(name)
+                print(json.dumps(blank))
+            """
+        return try JSONDecoder().decode([String].self, from: command("/usr/bin/python3", ["-c", finding, path, encoded]))
+    }
+
+    /// The width and height of what `icon` draws in the capture of `container`, as macOS's `inkSize`.
+    private func r30InkSize(_ attachment: String, of icon: AccessibleElement, in container: AccessibleElement) throws -> [Double] {
+        let frame = [icon.left - container.left - 4, icon.top - container.top - 4, icon.width + 8, icon.height + 8]
+        let path = artifacts.appendingPathComponent(attachment + ".png").path
+        let measuring = """
+            import json, sys
+            from PIL import Image
+            with Image.open(sys.argv[1]) as image:
+                image = image.convert('RGB')
+                background = image.getpixel((0, 0))
+                x, y, w, h = json.loads(sys.argv[2])
+                inked = [(i, j) for i in range(max(x, 0), min(x + w, image.width)) for j in range(max(y, 0), min(y + h, image.height))
+                         if max(abs(a - b) for a, b in zip(image.getpixel((i, j)), background)) > 60]
+                xs = [i for i, _ in inked]; ys = [j for _, j in inked]
+                print(json.dumps([max(xs) + 1 - min(xs), max(ys) + 1 - min(ys)] if inked else [0, 0]))
+            """
+        let encoded = String(decoding: try JSONEncoder().encode(frame), as: UTF8.self)
+        return try JSONDecoder().decode([Double].self, from: command("/usr/bin/python3", ["-c", measuring, path, encoded]))
     }
 
     private func r30Pixels(_ attachment: String, _ coordinates: [[Double]]) throws -> [[Int]] {

@@ -1,0 +1,992 @@
+{
+  "archivebox" : {
+    "height" : 104,
+    "ink" : [
+      12,
+      7,
+      109.5,
+      97
+    ],
+    "width" : 122
+  },
+  "arrow.clockwise" : {
+    "height" : 119,
+    "ink" : [
+      9.5,
+      7,
+      95.5,
+      112
+    ],
+    "width" : 105
+  },
+  "arrow.down" : {
+    "height" : 107,
+    "ink" : [
+      12.5,
+      7.5,
+      86.5,
+      99.5
+    ],
+    "width" : 99
+  },
+  "arrow.down.circle" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "arrow.down.right.and.arrow.up.left" : {
+    "height" : 112,
+    "ink" : [
+      12.5,
+      7.5,
+      107.5,
+      105
+    ],
+    "width" : 120
+  },
+  "arrow.down.to.line" : {
+    "height" : 116,
+    "ink" : [
+      12.5,
+      7.5,
+      86.5,
+      108.5
+    ],
+    "width" : 99
+  },
+  "arrow.left" : {
+    "height" : 89,
+    "ink" : [
+      12,
+      7.5,
+      102.5,
+      81.5
+    ],
+    "width" : 115
+  },
+  "arrow.right" : {
+    "height" : 89,
+    "ink" : [
+      12,
+      7.5,
+      102.5,
+      81.5
+    ],
+    "width" : 115
+  },
+  "arrow.triangle.2.circlepath" : {
+    "height" : 114,
+    "ink" : [
+      0,
+      7,
+      117,
+      106.5
+    ],
+    "width" : 117
+  },
+  "arrow.triangle.branch" : {
+    "height" : 106,
+    "ink" : [
+      13,
+      7.5,
+      103,
+      99
+    ],
+    "width" : 116
+  },
+  "arrow.triangle.merge" : {
+    "height" : 111,
+    "ink" : [
+      12.5,
+      8,
+      71,
+      103.5
+    ],
+    "width" : 83
+  },
+  "arrow.triangle.swap" : {
+    "height" : 111,
+    "ink" : [
+      13,
+      7.5,
+      108.5,
+      103
+    ],
+    "width" : 122
+  },
+  "arrow.up" : {
+    "height" : 107,
+    "ink" : [
+      12.5,
+      7.5,
+      86.5,
+      99.5
+    ],
+    "width" : 99
+  },
+  "arrow.up.left.and.arrow.down.right" : {
+    "height" : 108,
+    "ink" : [
+      12.5,
+      7.5,
+      105.5,
+      100.5
+    ],
+    "width" : 118
+  },
+  "arrow.uturn.backward" : {
+    "height" : 106,
+    "ink" : [
+      12.5,
+      7.5,
+      105,
+      98.5
+    ],
+    "width" : 117
+  },
+  "arrow.uturn.backward.circle" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "bubble.left.and.bubble.right" : {
+    "height" : 126,
+    "ink" : [
+      12.5,
+      7,
+      152.5,
+      118.5
+    ],
+    "width" : 165
+  },
+  "bubble.left.and.text.bubble.right" : {
+    "height" : 126,
+    "ink" : [
+      12.5,
+      7,
+      152.5,
+      118.5
+    ],
+    "width" : 165
+  },
+  "chart.bar" : {
+    "height" : 106,
+    "ink" : [
+      12.5,
+      7,
+      136.5,
+      99
+    ],
+    "width" : 149
+  },
+  "checklist" : {
+    "height" : 113,
+    "ink" : [
+      12.5,
+      7,
+      122,
+      105.5
+    ],
+    "width" : 134
+  },
+  "checklist.checked" : {
+    "height" : 113,
+    "ink" : [
+      12.5,
+      7,
+      122,
+      105.5
+    ],
+    "width" : 134
+  },
+  "checkmark" : {
+    "height" : 98,
+    "ink" : [
+      12.5,
+      7.5,
+      96.5,
+      91
+    ],
+    "width" : 109
+  },
+  "checkmark.circle" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "checkmark.circle.fill" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "checkmark.seal" : {
+    "height" : 129,
+    "ink" : [
+      9,
+      9,
+      120,
+      120
+    ],
+    "width" : 129
+  },
+  "chevron.backward" : {
+    "height" : 99,
+    "ink" : [
+      6.5,
+      7,
+      54,
+      91.5
+    ],
+    "width" : 73
+  },
+  "chevron.down" : {
+    "height" : 62,
+    "ink" : [
+      12,
+      7,
+      97,
+      54.5
+    ],
+    "width" : 109
+  },
+  "chevron.left" : {
+    "height" : 99,
+    "ink" : [
+      6.5,
+      7,
+      54,
+      91.5
+    ],
+    "width" : 73
+  },
+  "chevron.left.forwardslash.chevron.right" : {
+    "height" : 108,
+    "ink" : [
+      12,
+      8,
+      149,
+      100.5
+    ],
+    "width" : 161
+  },
+  "chevron.right" : {
+    "height" : 99,
+    "ink" : [
+      19,
+      7,
+      66.5,
+      91.5
+    ],
+    "width" : 73
+  },
+  "chevron.up" : {
+    "height" : 62,
+    "ink" : [
+      12,
+      7,
+      97,
+      54.5
+    ],
+    "width" : 109
+  },
+  "circle" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "circle.dashed" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "circle.fill" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "clock" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "clock.arrow.circlepath" : {
+    "height" : 114,
+    "ink" : [
+      0,
+      7,
+      109,
+      106.5
+    ],
+    "width" : 118
+  },
+  "clock.fill" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "command" : {
+    "height" : 107,
+    "ink" : [
+      12.5,
+      7.5,
+      104.5,
+      99.5
+    ],
+    "width" : 117
+  },
+  "doc.on.doc" : {
+    "height" : 137,
+    "ink" : [
+      12,
+      7,
+      112,
+      130
+    ],
+    "width" : 124
+  },
+  "doc.text.magnifyingglass" : {
+    "height" : 134,
+    "ink" : [
+      12.5,
+      7.5,
+      102,
+      120
+    ],
+    "width" : 107
+  },
+  "ellipsis" : {
+    "height" : 33,
+    "ink" : [
+      9.5,
+      7,
+      100.5,
+      25.5
+    ],
+    "width" : 110
+  },
+  "exclamationmark.triangle" : {
+    "height" : 107,
+    "ink" : [
+      10.5,
+      7,
+      113,
+      100
+    ],
+    "width" : 123
+  },
+  "exclamationmark.triangle.fill" : {
+    "height" : 107,
+    "ink" : [
+      10.5,
+      7,
+      113,
+      100
+    ],
+    "width" : 123
+  },
+  "externaldrive.badge.exclamationmark" : {
+    "height" : 112,
+    "ink" : [
+      0,
+      7,
+      128,
+      98
+    ],
+    "width" : 140
+  },
+  "eye" : {
+    "height" : 98,
+    "ink" : [
+      10.5,
+      7,
+      144,
+      90.5
+    ],
+    "width" : 154
+  },
+  "eye.slash" : {
+    "height" : 119,
+    "ink" : [
+      10.5,
+      14.5,
+      144,
+      104
+    ],
+    "width" : 154
+  },
+  "folder" : {
+    "height" : 104,
+    "ink" : [
+      12,
+      7.5,
+      123,
+      97
+    ],
+    "width" : 135
+  },
+  "folder.badge.gearshape" : {
+    "height" : 112,
+    "ink" : [
+      12,
+      13,
+      135,
+      104.5
+    ],
+    "width" : 135
+  },
+  "folder.fill" : {
+    "height" : 104,
+    "ink" : [
+      12,
+      7.5,
+      123,
+      97
+    ],
+    "width" : 135
+  },
+  "gauge.open.with.lines.needle.33percent.and.arrowtriangle.from.0percent.to.50percent" : {
+    "height" : 149,
+    "ink" : [
+      9.5,
+      8,
+      129.5,
+      141.5
+    ],
+    "width" : 139
+  },
+  "gearshape" : {
+    "height" : 119,
+    "ink" : [
+      9.5,
+      7.5,
+      114,
+      112
+    ],
+    "width" : 123
+  },
+  "gearshape.2" : {
+    "height" : 121,
+    "ink" : [
+      9.5,
+      7.5,
+      143.5,
+      114
+    ],
+    "width" : 153
+  },
+  "gearshape.2.fill" : {
+    "height" : 122,
+    "ink" : [
+      9,
+      7.5,
+      144,
+      114.5
+    ],
+    "width" : 153
+  },
+  "hammer" : {
+    "height" : 137,
+    "ink" : [
+      12,
+      11.5,
+      136,
+      128.5
+    ],
+    "width" : 148
+  },
+  "hand.raised.fill" : {
+    "height" : 119,
+    "ink" : [
+      24.5,
+      7.5,
+      102.5,
+      112
+    ],
+    "width" : 119
+  },
+  "info.circle" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "largecircle.fill.circle" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "lightbulb.max" : {
+    "height" : 149,
+    "ink" : [
+      12,
+      7.5,
+      127.5,
+      141.5
+    ],
+    "width" : 140
+  },
+  "link" : {
+    "height" : 124,
+    "ink" : [
+      11,
+      10,
+      114.5,
+      113.5
+    ],
+    "width" : 126
+  },
+  "list.bullet.rectangle" : {
+    "height" : 104,
+    "ink" : [
+      12.5,
+      7,
+      127.5,
+      97
+    ],
+    "width" : 140
+  },
+  "lock.fill" : {
+    "height" : 110,
+    "ink" : [
+      14,
+      7,
+      80.5,
+      103
+    ],
+    "width" : 95
+  },
+  "lock.open" : {
+    "height" : 110,
+    "ink" : [
+      12.5,
+      7,
+      113,
+      102.5
+    ],
+    "width" : 125
+  },
+  "magnifyingglass" : {
+    "height" : 111,
+    "ink" : [
+      11.5,
+      7.5,
+      107,
+      104
+    ],
+    "width" : 118
+  },
+  "map" : {
+    "height" : 111,
+    "ink" : [
+      12,
+      7.5,
+      113.5,
+      104
+    ],
+    "width" : 126
+  },
+  "network" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "number" : {
+    "height" : 110,
+    "ink" : [
+      12,
+      7.5,
+      99.5,
+      102.5
+    ],
+    "width" : 112
+  },
+  "paperclip" : {
+    "height" : 125,
+    "ink" : [
+      11.5,
+      10,
+      104.5,
+      114.5
+    ],
+    "width" : 116
+  },
+  "pause.circle.fill" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "pencil" : {
+    "height" : 93,
+    "ink" : [
+      12,
+      8,
+      89.5,
+      85.5
+    ],
+    "width" : 101
+  },
+  "pencil.line" : {
+    "height" : 108,
+    "ink" : [
+      11.5,
+      15,
+      104,
+      92.5
+    ],
+    "width" : 115
+  },
+  "person.2" : {
+    "height" : 112,
+    "ink" : [
+      12.5,
+      7.5,
+      148.5,
+      98
+    ],
+    "width" : 161
+  },
+  "person.crop.circle" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
+  "photo" : {
+    "height" : 104,
+    "ink" : [
+      12.5,
+      7,
+      127.5,
+      97
+    ],
+    "width" : 140
+  },
+  "play.fill" : {
+    "height" : 97,
+    "ink" : [
+      12.5,
+      7.5,
+      85.5,
+      89.5
+    ],
+    "width" : 87
+  },
+  "plus" : {
+    "height" : 95,
+    "ink" : [
+      12,
+      7,
+      92.5,
+      87.5
+    ],
+    "width" : 105
+  },
+  "plus.square.dashed" : {
+    "height" : 104,
+    "ink" : [
+      12,
+      7,
+      102,
+      97
+    ],
+    "width" : 114
+  },
+  "puzzlepiece.extension" : {
+    "height" : 109,
+    "ink" : [
+      12.5,
+      7.5,
+      132,
+      102
+    ],
+    "width" : 141
+  },
+  "questionmark" : {
+    "height" : 108,
+    "ink" : [
+      12.5,
+      7.5,
+      65.5,
+      100.5
+    ],
+    "width" : 78
+  },
+  "repeat" : {
+    "height" : 101,
+    "ink" : [
+      12.5,
+      7,
+      116.5,
+      94
+    ],
+    "width" : 129
+  },
+  "scope" : {
+    "height" : 133,
+    "ink" : [
+      9,
+      7,
+      127.5,
+      125.5
+    ],
+    "width" : 137
+  },
+  "server.rack" : {
+    "height" : 104,
+    "ink" : [
+      12.5,
+      7,
+      127.5,
+      97
+    ],
+    "width" : 140
+  },
+  "sidebar.left" : {
+    "height" : 104,
+    "ink" : [
+      12.5,
+      7,
+      127.5,
+      97
+    ],
+    "width" : 140
+  },
+  "sparkle" : {
+    "height" : 110,
+    "ink" : [
+      10.5,
+      7.5,
+      105.5,
+      102.5
+    ],
+    "width" : 116
+  },
+  "sparkles" : {
+    "height" : 126,
+    "ink" : [
+      10.5,
+      7.5,
+      101,
+      119
+    ],
+    "width" : 111
+  },
+  "square.and.pencil" : {
+    "height" : 119,
+    "ink" : [
+      18,
+      15.5,
+      114.5,
+      111.5
+    ],
+    "width" : 122
+  },
+  "square.dashed" : {
+    "height" : 104,
+    "ink" : [
+      12,
+      7,
+      102,
+      97
+    ],
+    "width" : 114
+  },
+  "square.dashed.inset.filled" : {
+    "height" : 104,
+    "ink" : [
+      12,
+      7,
+      102,
+      97
+    ],
+    "width" : 114
+  },
+  "square.on.square" : {
+    "height" : 117,
+    "ink" : [
+      12.5,
+      7.5,
+      116,
+      110
+    ],
+    "width" : 128
+  },
+  "square.stack.3d.up.fill" : {
+    "height" : 133,
+    "ink" : [
+      13,
+      18,
+      112.5,
+      125.5
+    ],
+    "width" : 125
+  },
+  "stop.fill" : {
+    "height" : 94,
+    "ink" : [
+      12,
+      7,
+      91.5,
+      86.5
+    ],
+    "width" : 104
+  },
+  "tag.fill" : {
+    "height" : 125,
+    "ink" : [
+      11.5,
+      7,
+      120.5,
+      116
+    ],
+    "width" : 131
+  },
+  "terminal" : {
+    "height" : 104,
+    "ink" : [
+      12.5,
+      7,
+      127.5,
+      97
+    ],
+    "width" : 140
+  },
+  "text.bubble" : {
+    "height" : 116,
+    "ink" : [
+      12,
+      7.5,
+      119.5,
+      108.5
+    ],
+    "width" : 132
+  },
+  "text.line.first.and.arrowtriangle.forward" : {
+    "height" : 110,
+    "ink" : [
+      0,
+      10,
+      123,
+      102.5
+    ],
+    "width" : 136
+  },
+  "trash" : {
+    "height" : 123,
+    "ink" : [
+      7,
+      7,
+      101.5,
+      115.5
+    ],
+    "width" : 109
+  },
+  "tray" : {
+    "height" : 98,
+    "ink" : [
+      12.5,
+      7.5,
+      127.5,
+      91
+    ],
+    "width" : 140
+  },
+  "wand.and.stars" : {
+    "height" : 111,
+    "ink" : [
+      11.5,
+      7,
+      107,
+      103
+    ],
+    "width" : 124
+  },
+  "xmark" : {
+    "height" : 93,
+    "ink" : [
+      13,
+      8,
+      90.5,
+      85.5
+    ],
+    "width" : 103
+  },
+  "xmark.circle.fill" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  }
+}
