@@ -364,9 +364,6 @@ extension LinuxUIFixture {
     fileprivate func deleteTaskFromContextMenu(_ title: String) throws {
         let id = try taskID(named: title)
         try rightClick(waitFor("task-card-\(id)", timeout: .seconds(5)))
-        if (try? waitFor("delete-task-menu-item", timeout: .seconds(5))) == nil {
-            try rightClick(waitFor("task-card-\(id)", timeout: .seconds(5)))
-        }
         try click(waitFor("delete-task-menu-item", timeout: .seconds(10)))
     }
 

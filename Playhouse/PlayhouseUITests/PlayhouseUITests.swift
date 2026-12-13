@@ -12,6 +12,9 @@ final class PlayhouseUITests: XCTestCase {
     static var suiteAbortReason: String?
     /// A turn that ends unsettled with nothing running earns exactly one private recovery prompt.
     static let outcomeRecoveryPrompts = 1
+    /// `task prompt --submitted true` starts the turn; with this a test bundle's daemon only records the
+    /// submitted prompt, as a restart between the save and the launch leaves it.
+    static let submitWithoutTurn = ["PLAYHOUSE_E2E_SUBMIT_WITHOUT_TURN": "1"]
 
     var app: XCUIApplication!
     var fixture: WorkspaceFixture!

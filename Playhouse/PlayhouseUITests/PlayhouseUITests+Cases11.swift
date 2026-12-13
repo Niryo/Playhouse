@@ -162,7 +162,7 @@ extension PlayhouseUITests {
         let neverStartedID = try self.taskID(named: neverStarted)
         let submitted = "Submitted before Playhouse restarted."
         let laterDraft = "Typed after sending, before the restart."
-        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"])
+        _ = try runCLI(["task", "prompt", neverStartedID, "--text", submitted, "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         _ = try runCLI(["task", "draft", neverStartedID, "--text", laterDraft])
         element("back-to-board-button").click()
         XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
@@ -177,7 +177,7 @@ extension PlayhouseUITests {
         let neverStartedImage = "Image prompt whose turn never started"
         try createTaskFixture(title: neverStartedImage, roots: [fixture.primary.path])
         let neverStartedImageID = try self.taskID(named: neverStartedImage)
-        _ = try runCLI(["task", "prompt", neverStartedImageID, "--text", submitted, "--image", validImage.path, "--status", "In Progress", "--submitted", "true"])
+        _ = try runCLI(["task", "prompt", neverStartedImageID, "--text", submitted, "--image", validImage.path, "--status", "In Progress", "--submitted", "true"], extraEnvironment: Self.submitWithoutTurn)
         element("back-to-board-button").click()
         XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
         openTask(named: neverStartedImage)

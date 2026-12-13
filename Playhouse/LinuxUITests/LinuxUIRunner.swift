@@ -75,6 +75,9 @@ typealias LinuxUICase = (LinuxUIFixture) throws -> Void
 
 final class LinuxUIFixture {
     static let fixtureTaskPrompt = "Fixture task description."
+    /// `task prompt --submitted true` starts the turn; with this a test bundle's daemon only records the
+    /// submitted prompt, as a restart between the save and the launch leaves it.
+    static let submitWithoutTurn = ["PLAYHOUSE_E2E_SUBMIT_WITHOUT_TURN": "1"]
 
     private(set) var app = Process()
     private let appPath: String

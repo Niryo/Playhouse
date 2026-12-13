@@ -868,14 +868,6 @@ extension LinuxUIFixture {
         }
         try assert(native("skills-page") != nil, "The native page stays open.")
         try click(reveal("open-skills-button"))
-        // The catalog can spend a full accessibility timeout rebuilding this page. If the first
-        // click was lost and both the button and the closed state are still present, press once more.
-        if (try? waitFor("skills-page", timeout: .seconds(10))) == nil,
-           let closed = try? snapshot(["open-skills-button", "skills-page", lastAction]),
-           let reopen = closed["open-skills-button"], closed["skills-page"] == nil,
-           pluginText(closed[lastAction]) == "Last: back" {
-            try click(reopen)
-        }
         _ = try waitFor("skills-page", timeout: .seconds(90))
         try waitUntil(timeout: .seconds(5), "The Skills button opened the page again.") { pluginText(js(lastAction)) == "Last: open" }
         try assert(pluginText(native("last-action")) == "Last: done selecting", "The native page keeps its own state.")
@@ -2340,11 +2332,6 @@ extension LinuxUIFixture {
                 try attachRegionScreenshot([row, callLine], named: "Playhouse's outcome report is a Worked for row with its own call tokens")
             }
             try click(waitFor("codex-activity-toggle-\(call)"))
-            // GTK has been seen dropping this press: the pointer reaches the toggle, whose tooltip
-            // shows, but the row stays open (cause still open; see docs/linux-ui-porting.md).
-            if (try? waitForAbsence("conversation-item-token-usage-\(call)", timeout: .seconds(2))) == nil {
-                try click(waitFor("codex-activity-toggle-\(call)"))
-            }
             try waitForAbsence("conversation-item-token-usage-\(call)", timeout: .seconds(5))
         }
         try click(waitFor("codex-activity-disclosure"))

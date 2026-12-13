@@ -427,7 +427,7 @@ class BridgeTestCases08:
             [str(self.primary), str(self.empty_git_repository)],
             "A failed restore must preserve the ordered repository defaults.",
         )
-    # case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation, centered over the composer, prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
+    # case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation, the board never showing the new task's card on the way, with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation, centered over the composer, prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
     def test_new_task_has_empty_conversation_history(self):
         response, _ = self.call_cli("task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.")
         task_id = self.assert_success(response)["id"]
@@ -671,7 +671,7 @@ class BridgeTestCases08:
         # A send of the draft itself clears the mark even when the draft text matches.
         self.assert_success(self.call_cli("task", "draft", task_id, "--text", typed_draft)[0])
         sent = self.assert_success(self.call_cli(
-            "task", "prompt", task_id, "--text", typed_draft, "--status", "In Progress", "--submitted", "true"
+            "task", "prompt", task_id, "--text", typed_draft, "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn,
         )[0])
         self.assertFalse(sent["hasUnsentDraft"])
         self.assertEqual(sent["pendingSubmittedPrompt"], typed_draft)
@@ -680,7 +680,7 @@ class BridgeTestCases08:
         submitted = "Submitted before Playhouse restarted."
         later_draft = "Typed after sending, before the restart."
         self.assert_success(self.call_cli(
-            "task", "prompt", never_started, "--text", submitted, "--status", "In Progress", "--submitted", "true"
+            "task", "prompt", never_started, "--text", submitted, "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn,
         )[0])
         self.assert_success(self.call_cli("task", "draft", never_started, "--text", later_draft)[0])
         recovered = self.assert_success(self.call_cli("task", "reconcile", never_started)[0])
@@ -693,7 +693,7 @@ class BridgeTestCases08:
         self.assert_success(self.call_cli("task", "draft", never_started_image, "--text", "")[0])
         self.assert_success(self.call_cli(
             "task", "prompt", never_started_image, "--text", submitted, "--image", image,
-            "--status", "In Progress", "--submitted", "true",
+            "--status", "In Progress", "--submitted", "true", extra_environment=self.submit_without_turn,
         )[0])
         recovered_image = self.assert_success(self.call_cli("task", "reconcile", never_started_image)[0])
         self.assertEqual(recovered_image["savedPrompt"], submitted)

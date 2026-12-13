@@ -1177,8 +1177,8 @@ static inline void playhouse_widget_size_request(GtkWidget *widget, int *width, 
 }
 
 /// Turns the tooltips of `widget` and its descendants off (and back on), so a context menu opened
-/// over them isn't covered by a tooltip that takes the clicks meant for its items, as macOS hides
-/// tooltips while a menu is open. Only the tooltips this turned off are turned back on.
+/// over them isn't covered by a tooltip hiding its items, as macOS hides tooltips while a menu is
+/// open. Only the tooltips this turned off are turned back on.
 static void playhouse_suppress_subtree_tooltips(GtkWidget *widget, gboolean suppressed) {
     for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
         playhouse_suppress_subtree_tooltips(child, suppressed);
@@ -1198,10 +1198,31 @@ static inline void playhouse_suppress_tooltips(GtkWidget *widget, gboolean suppr
     if (suppressed) gtk_widget_trigger_tooltip_query(widget);
 }
 
+static gboolean playhouse_tooltip_realize_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    GObject *object = g_value_get_object(&values[0]);
+    if (g_strcmp0(G_OBJECT_TYPE_NAME(object), "GtkTooltipWindow") != 0) return TRUE;
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(object));
+    if (surface) {
+        cairo_region_t *empty = cairo_region_create();
+        gdk_surface_set_input_region(surface, empty);
+        cairo_region_destroy(empty);
+    }
+    return TRUE;
+}
+
 /// Sets a widget's tooltip as `gtk_widget_set_tooltip_text`, except that under an open context
 /// menu (see `playhouse_suppress_tooltips`) it stays off until the menu closes, so a re-render
-/// while the menu is open doesn't bring back the tooltip the menu hid.
+/// while the menu is open doesn't bring back the tooltip the menu hid. GTK's tooltip is a popup
+/// surface that takes pointer input on X11, so a tooltip shown below the pointer took the click
+/// meant for a control that moved under it (a Worked for row's toggle once the row expanded).
+/// macOS tooltips never take clicks, so every tooltip surface is made click-through as it is
+/// realized.
 static inline void playhouse_set_tooltip_text(GtkWidget *widget, const char *text) {
+    GObject *display = G_OBJECT(gdk_display_get_default());
+    if (display && !g_object_get_data(display, "playhouse-tooltip-realize-hook")) {
+        g_object_set_data(display, "playhouse-tooltip-realize-hook", display);
+        g_signal_add_emission_hook(g_signal_lookup("realize", GTK_TYPE_WIDGET), 0, playhouse_tooltip_realize_hook, NULL, NULL);
+    }
     gtk_widget_set_tooltip_text(widget, text);
     if (!gtk_widget_get_has_tooltip(widget)) return;
     for (GtkWidget *ancestor = widget; ancestor; ancestor = gtk_widget_get_parent(ancestor)) {

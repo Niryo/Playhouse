@@ -408,6 +408,71 @@ extension LinuxUIFixture {
             try assert(help.contains("playhouse task start <task-id>"), "The \(audience) agent's help lists task start")
         }
     }
+
+    // The submitted prompt starts through the shared ConversationManager.send, as task start does,
+    // so one representative provider (Claude) covers it.
+    // case-contract: test_task_prompt_submitted_starts_its_turn | task prompt <task-id> --text <prompt> --status "In Progress" --submitted true starts the task's turn at once: it answers with the task In Progress and the prompt as its submitted prompt, and the turn sends that prompt once with the task's provider. A history read while the turn launches never takes it for a prompt a restart left behind. Prompts submitted this way to several tasks one after another each run their turn to its end (Review or Waiting Response) with a thread and no restart notice, and none is left In Progress. In the window, a task started this way while the app is open shows its prompt in the transcript and finishes its turn, and its board card leaves In Progress. A submission whose turn can't begin (its provider isn't installed) leaves the task Blocked with a status message saying it couldn't start and why, and the prompt back as the unsent draft, not In Progress.
+    func test_task_prompt_submitted_starts_its_turn() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-submitted-prompt")
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let restartNotice = "Playhouse restarted before"
+        let taskIDs = try (1...3).map { try createClaudeTask("Submitted step \($0)") }
+        _ = try waitFor("column-backlog", timeout: .seconds(10))
+        for (index, taskID) in taskIDs.enumerated() {
+            let started = try cli([
+                "task", "prompt", taskID, "--text", "Submitted prompt \(index + 1)", "--status", "In Progress", "--submitted", "true",
+            ], extraEnvironment: environment)
+            try assert(started["status"] as? String == "In Progress", "The submitted prompt answers with the task In Progress")
+            try assert(started["pendingSubmittedPrompt"] as? String == "Submitted prompt \(index + 1)", "The prompt is the submitted prompt")
+        }
+        // Opening the first task right away reconciles it while its turn launches.
+        try openTask(named: "Submitted step 1")
+        try waitUntil(timeout: .seconds(20), "The task shows the prompt the CLI submitted") { try transcriptMessage("Submitted prompt 1") != nil }
+        try waitForSettledTask(taskIDs[0], "The submitted prompt's turn runs to its end")
+        try assert(!((try taskRecord(id: taskIDs[0])?["statusMessage"] as? String ?? "").contains(restartNotice)),
+                   "A launching turn isn't taken for one a restart left behind")
+        try assert(try transcriptMessage("Submitted prompt 1") != nil, "The sent prompt stays in the transcript")
+        try attach("Task started by the CLI shows its turn")
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("board-title", timeout: .seconds(10))
+        _ = try waitFor("column-in-progress", timeout: .seconds(10))
+        for (index, taskID) in taskIDs.enumerated() {
+            try waitForSettledTask(taskID, "Submitted step \(index + 1) runs its turn to its end")
+            let record = try unwrap(try taskRecord(id: taskID), "task")
+            try assert(record["claudeSessionID"] as? String != nil, "The submitted prompt's turn started a thread")
+            try assert(!((record["statusMessage"] as? String ?? "").contains(restartNotice)), "No restart notice")
+            // Waiting Response can stack above In Progress in one column, so the card must lie
+            // outside the In Progress column's rectangle, read again as the board settles.
+            try waitUntil(timeout: .seconds(10), "The card leaves In Progress") {
+                guard let card = try query("task-card-\(taskID)"), let inProgress = try query("column-in-progress") else { return false }
+                return card.left >= inProgress.right || card.right <= inProgress.left
+                    || card.top >= inProgress.bottom || card.bottom <= inProgress.top
+            }
+        }
+        for index in 1...3 {
+            try assert(claudeFixturePrompts().filter { $0 == "Submitted prompt \(index)" }.count == 1, "Each submitted prompt is sent once")
+        }
+        try attach("Board after the CLI-started turns finished")
+
+        // A submission whose turn can't begin leaves the task Blocked, its card saying why, with
+        // its prompt back as the draft.
+        let failing = try createClaudeTask("Missing provider submission")
+        try cli(["task", "draft", failing, "--text", ""])
+        let claimed = try cli(["task", "prompt", failing, "--text", "Never runs", "--status", "In Progress", "--submitted", "true"],
+                              extraEnvironment: ["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": "none"])
+        try assert(claimed["status"] as? String == "In Progress", "The submission answers with the task In Progress")
+        try waitUntil(timeout: .seconds(30), "A submission whose turn can't begin says it couldn't start") {
+            (try taskRecord(id: failing)?["statusMessage"] as? String ?? "").hasPrefix("It couldn't start")
+        }
+        let failed = try unwrap(try taskRecord(id: failing), "task")
+        try assert(failed["status"] as? String == "Blocked", "The task is Blocked")
+        try assert((failed["statusMessage"] as? String ?? "").contains("Claude Code wasn't found"), "The message names why it couldn't start")
+        try assert(failed["savedPrompt"] as? String == "Never runs", "The prompt is the draft again")
+        try assert(failed["hasUnsentDraft"] as? Bool == true, "The prompt waits as the draft for a retry")
+        try assert(failed["pendingSubmittedPrompt"] == nil || failed["pendingSubmittedPrompt"] is NSNull, "No submitted prompt is left")
+        _ = try waitFor("task-status-message-\(failing)", timeout: .seconds(10))
+        try attach("Card of a submission whose turn couldn't start", elementID: "task-card-\(failing)")
+    }
 }
 
 extension LinuxUIFixture {
@@ -416,5 +481,6 @@ extension LinuxUIFixture {
         "test_task_dependencies_start_the_task_once_all_are_done": { try $0.test_task_dependencies_start_the_task_once_all_are_done() },
         "test_task_dependencies_reject_cycles_and_can_be_removed": { try $0.test_task_dependencies_reject_cycles_and_can_be_removed() },
         "test_task_start_sends_backlog_task_with_its_description": { try $0.test_task_start_sends_backlog_task_with_its_description() },
+        "test_task_prompt_submitted_starts_its_turn": { try $0.test_task_prompt_submitted_starts_its_turn() },
     ]
 }
