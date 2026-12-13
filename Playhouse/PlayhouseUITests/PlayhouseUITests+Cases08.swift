@@ -644,7 +644,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(try tasksFromBoardList().count, 0)
         attachScreenshot(named: "Failed task deletion can be retried after repository recovery")
     }
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
     func test_whole_screen_appearance() throws {
         // Both themes navigate eight screens, then dark shows every other screen, modal and menu.
         executionTimeAllowance = 600
@@ -713,6 +713,14 @@ extension PlayhouseUITests {
                     .scroll(byDeltaX: 0, deltaY: 700)
             }
             XCTAssertTrue(picker.isHittable)
+            // The Theme row: its label at the leading edge, the pop-up at the trailing one, and the
+            // on Sounds switch in the accent color.
+            let themeLabel = settingsWindow.staticTexts["Theme"]
+            XCTAssertTrue(themeLabel.waitToExist(timeout: 5), "The Theme row is labelled.")
+            XCTAssertLessThan(themeLabel.frame.maxX, picker.frame.minX, "Theme labels the pop-up from its leading side.")
+            XCTAssertEqual(themeLabel.frame.midY, picker.frame.midY, accuracy: 6, "Theme and its pop-up share a row.")
+            XCTAssertGreaterThan(picker.frame.minX - themeLabel.frame.maxX, 150, "Theme and its pop-up sit at the row's two edges.")
+            XCTAssertGreaterThan(accentShare(of: element("status-sounds-toggle")), 0.02, "The on Sounds switch is drawn in the accent color.")
             capture("settings", theme)
             picker.click()
             let otherTheme = theme == "dark" ? "Light" : "Dark"
@@ -886,6 +894,8 @@ extension PlayhouseUITests {
         capture("board-busy")
         captureElement("element-task-card", card.frame)
         captureElement("element-new-task-button", element("new-task-button").frame)
+        XCTAssertGreaterThan(accentShare(of: element("new-task-button")), 0.4, "New Task's bezel is the board's tint.")
+        XCTAssertEqual(accentMean(of: element("new-task-button"))?[2] ?? 0, 204, accuracy: 15, "The board's tint is the workspace's blue (#007ACC), not the system accent.")
         captureElement("element-chat-row", element("chat-sidebar-button").frame)
         captureElement("element-done-archive-icon", element("done-archive-button").frame)
 
@@ -1086,6 +1096,9 @@ extension PlayhouseUITests {
         settle()
         capture("running-turn")
         captureElement("element-stop-button", stop.frame)
+        let glyph = try XCTUnwrap(brightCentroid(of: stop), "The Stop button draws its glyph.")
+        XCTAssertEqual(glyph.x, 0.5, accuracy: 0.1, "The stop glyph is centered across its button.")
+        XCTAssertEqual(glyph.y, 0.5, accuracy: 0.1, "The stop glyph is centered down its button.")
         stop.click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: claude.path + ".interrupt-received") }, timeout: 10))
         try Data().write(to: URL(fileURLWithPath: claude.path + ".interrupt-release"))
@@ -1096,6 +1109,8 @@ extension PlayhouseUITests {
         openNewTaskConversation()
         settle()
         capture("new-task")
+        // The closed provider pull-down's title and chevron take the board's tint.
+        XCTAssertGreaterThan(accentShare(of: element("conversation-provider-menu")), 0.02, "The provider pull-down is drawn in the board's tint.")
         element("conversation-provider-menu").click()
         XCTAssertTrue(app.menuItems["conversation-provider-claude"].waitToExist(timeout: 5))
         captureElement("provider-picker", app.menus.containing(.menuItem, identifier: "conversation-provider-claude").firstMatch.frame)

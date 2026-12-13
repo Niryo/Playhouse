@@ -1,6 +1,8 @@
 #if os(Linux)
 import CGtkPlayhouse
+import Foundation
 import Gtk
+import SwiftCrossUI
 
 /// Style the native input widgets while retaining GTK keyboard and accessibility behavior.
 @MainActor
@@ -22,6 +24,53 @@ package enum GTKInputAppearance {
         }
     }
 
+    private static var tintProviders: [String: Gtk.CSSProvider] = [:]
+
+    /// Draws the control's selected state in `tint` (a prominent button's bezel, an on switch), as
+    /// AppKit draws them in the window's tint; nil leaves it untinted. Each tint is a CSS class
+    /// whose rules are added the first time a control uses it.
+    package static func applyTint(_ tint: SwiftCrossUI.Color.Resolved?, to widget: UnsafeMutablePointer<GtkWidget>) {
+        let name = tint.map(tintClass)
+        if let classes = gtk_widget_get_css_classes(widget) {
+            var index = 0
+            while let pointer = classes[index] {
+                let existing = String(cString: pointer)
+                if existing.hasPrefix("ph-tint-"), existing != name { gtk_widget_remove_css_class(widget, existing) }
+                index += 1
+            }
+            g_strfreev(classes)
+        }
+        guard let tint, let name else { return }
+        if tintProviders[name] == nil {
+            let styles = Gtk.CSSProvider(priority: UInt32(GTK_STYLE_PROVIDER_PRIORITY_USER))
+            styles.loadCss(from: tintCSS(name, color: hex(tint)))
+            tintProviders[name] = styles
+        }
+        gtk_widget_add_css_class(widget, name)
+    }
+
+    private static func channel(_ value: Float) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
+
+    private static func hex(_ color: SwiftCrossUI.Color.Resolved) -> String {
+        String(format: "#%02x%02x%02x", channel(color.red), channel(color.green), channel(color.blue))
+    }
+
+    private static func tintClass(_ color: SwiftCrossUI.Color.Resolved) -> String {
+        "ph-tint-" + hex(color).dropFirst()
+    }
+
+    /// AppKit's tinted states: a prominent bezel darkens while pressed, and a disabled on switch
+    /// keeps its tint at half strength.
+    private static func tintCSS(_ name: String, color: String) -> String {
+        """
+        button.ph-input-button.suggested-action.\(name),
+        button.ph-input-button.suggested-action.\(name):hover { background: \(color); }
+        button.ph-input-button.suggested-action.\(name):active { background: shade(\(color), 0.85); }
+        switch.ph-input-switch.\(name):checked { background: \(color); }
+        switch.ph-input-switch.\(name):checked:disabled { background: alpha(\(color), 0.5); }
+        """
+    }
+
     private static let css = """
         button.ph-input-button {
             border: none; border-radius: 6px; box-shadow: none; background: #e9e9e9;
@@ -33,8 +82,12 @@ package enum GTKInputAppearance {
         button.ph-input-button:active { background: #cecece; }
         button.ph-input-button.ph-input-dark:active { background: #484848; }
         button.ph-input-button:disabled { opacity: 0.5; }
+        /* AppKit's keyboard focus ring: three points of the system accent at about half strength
+           (measured on the Settings pop-up), not GNOME's blue. */
         .ph-input-button:focus-visible, .ph-input-menu > button:focus-visible,
-        switch.ph-input-switch:focus-visible { outline: 2px solid #3584e4; outline-offset: 1px; }
+        switch.ph-input-switch:focus-visible { outline: 3px solid alpha(#007aff, 0.55); outline-offset: 0; }
+        .ph-input-button.ph-input-dark:focus-visible, .ph-input-menu.ph-input-dark > button:focus-visible,
+        switch.ph-input-switch.ph-input-dark:focus-visible { outline-color: #22729f; }
 
         entry.ph-input-entry, textview.ph-multiline-input {
             min-height: 0; padding: 3px 5px; border-radius: 6px;
@@ -47,7 +100,7 @@ package enum GTKInputAppearance {
         entry.ph-input-entry.ph-input-small { padding-top: 1px; padding-bottom: 1px; }
         entry.ph-input-entry.ph-input-large { padding-top: 5px; padding-bottom: 5px; }
         entry.ph-input-entry:focus-within, textview.ph-multiline-input:focus-within {
-            border-color: #3584e4; box-shadow: 0 0 0 1px #3584e4;
+            border-color: alpha(#007aff, 0.55); box-shadow: 0 0 0 2px alpha(#007aff, 0.55);
         }
         entry.ph-input-entry.ph-input-plain, textview.ph-multiline-input.ph-input-plain {
             padding: 0; border: none; background: none; box-shadow: none; outline: none;

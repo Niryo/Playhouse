@@ -664,6 +664,12 @@ exit "$test_status"
 GUEST_SCRIPT
 test_status=$?
 set -e
+# `tart exec` can report success for a guest script that failed (a reference render that
+# crashed left the old references in place), so the status the guest recorded decides.
+if (( test_status == 0 )) && [[ -s "${run_artifacts}/exit-status.txt" ]]; then
+	test_status="$(tr -dc '0-9' < "${run_artifacts}/exit-status.txt")"
+	test_status="${test_status:-1}"
+fi
 
 if (( atom_references == 1 && test_status == 0 )); then
 	references="${repository_root}/scripts/atom-snapshots/macos"

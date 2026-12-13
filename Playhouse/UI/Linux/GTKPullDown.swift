@@ -36,11 +36,77 @@ package struct PHGtkPullDown: PHView {
         let latest: LatestMenu
         let rendered: (MenuProps, AtomCommon, (String) -> Void)
 
-        func makeGtkWidget(context: Context) -> MenuAnchor { MenuAnchor() }
+        /// Styled and labelled before GTK first measures it: measured unstyled, the anchor kept
+        /// GTK's 34-point button height and pushed its row down.
+        func makeGtkWidget(context: Context) -> MenuAnchor {
+            let anchor = MenuAnchor()
+            updateGtkWidget(anchor, context: context)
+            return anchor
+        }
+
         func updateGtkWidget(_ widget: MenuAnchor, context: Context) {
             let (props, common, onMenu) = latest.value ?? rendered
-            GTKInputAppearance.apply("ph-input-menu", dark: context.environment.colorScheme == .dark, to: widget.widgetPointer)
-            widget.configure(props, common: common, onMenu: onMenu)
+            let environment = context.environment
+            GTKInputAppearance.apply("ph-input-menu", dark: environment.colorScheme == .dark, to: widget.widgetPointer)
+            widget.configure(props, common: common, label: MenuLabel(props, environment: environment), onMenu: onMenu)
+        }
+    }
+}
+
+/// What a Menu atom's anchor shows, resolved for its window: the macOS pull-down's symbol, text
+/// and arrow at the sizes and weights the props name.
+private struct MenuLabel: Equatable {
+    enum Indicator: Equatable { case none, chevron, upDown }
+
+    let text: String?
+    let icon: PHIcon?
+    let badge: PHIcon?
+    let iconSize: Double
+    let iconWeight: Font.Weight
+    let textSize: Double
+    let textWeight: Font.Weight
+    let textColor: Gtk.Color
+    let iconColor: Gtk.Color
+    let indicator: Indicator
+    let popUp: Bool
+
+    @MainActor
+    init(_ props: MenuProps, environment: EnvironmentValues) {
+        func resolved(_ color: SwiftCrossUI.Color) -> Gtk.Color {
+            let rgba = color.resolve(in: environment)
+            return Gtk.Color(rgba.red, rgba.green, rgba.blue, rgba.opacity)
+        }
+        text = props.text.flatMap { $0.isEmpty ? nil : $0 }
+        icon = props.icon.map(PHIcon.init(named:))
+        badge = props.badgeIcon.map(PHIcon.init(named:))
+        iconSize = min(128, max(1, props.size ?? 13))
+        iconWeight = Self.weight(props.weight)
+        textSize = min(128, max(1, props.textSize ?? 13))
+        textWeight = Self.weight(props.textWeight)
+        popUp = props.style == "bordered"
+        indicator = props.indicator == true ? (popUp ? .upDown : .chevron) : .none
+        if popUp {
+            // A pop-up button's title is the control's text color.
+            textColor = resolved(GTKAtomAppearance.contentColor(nil))
+            iconColor = textColor
+        } else if let tint = environment.phTint {
+            // In a window with a tint, AppKit draws a borderless pull-down's whole label in it,
+            // whatever color the label names (the composer's provider picker, a row's ⋯ menu).
+            textColor = resolved(tint)
+            iconColor = textColor
+        } else {
+            // Without one, its title and arrow take the label color and its symbol its own.
+            textColor = resolved(GTKAtomAppearance.contentColor(nil))
+            iconColor = resolved(GTKAtomAppearance.contentColor(props.color ?? "secondary"))
+        }
+    }
+
+    private static func weight(_ name: String?) -> Font.Weight {
+        switch name {
+        case "medium": .medium
+        case "semibold": .semibold
+        case "bold": .bold
+        default: .regular
         }
     }
 }
@@ -54,24 +120,18 @@ private final class MenuAnchor: Gtk.Widget {
     private var menu: Gtk.Popover?
     private var rows: [Gtk.Button] = []
     private var onMenu: ((String) -> Void)?
-    private var displayedLabel: Label?
+    private var displayedLabel: MenuLabel?
+    /// The label's parts, kept so their CSS stays applied.
+    private var labelParts: [Gtk.Widget] = []
 
-    private struct Label: Equatable {
-        let text: String?
-        let icon: PHIcon?
-        let iconSize: Int32
-    }
-
-    func configure(_ props: MenuProps, common: AtomCommon, onMenu: @escaping (String) -> Void) {
+    func configure(_ props: MenuProps, common: AtomCommon, label: MenuLabel, onMenu: @escaping (String) -> Void) {
         self.onMenu = onMenu
-        let nextLabel = Label(text: props.text.flatMap { $0.isEmpty ? nil : $0 },
-                              icon: props.icon.map(PHIcon.init(named:)),
-                              iconSize: Int32(min(128, max(1, props.size ?? 16)).rounded()))
-        if displayedLabel != nextLabel {
-            displayedLabel = nextLabel
-            setLabel(nextLabel)
+        if displayedLabel != label {
+            displayedLabel = label
+            setLabel(label)
         }
-        gtk_menu_button_set_always_show_arrow(opaquePointer, props.indicator == true ? 1 : 0)
+        // The label draws its own indicator, in the label's color, instead of GTK's arrow.
+        gtk_menu_button_set_always_show_arrow(opaquePointer, 0)
         let bordered = props.style == "bordered"
         gtk_menu_button_set_has_frame(opaquePointer, bordered ? 1 : 0)
         if bordered { gtk_widget_add_css_class(widgetPointer, "ph-input-bordered") }
@@ -86,23 +146,98 @@ private final class MenuAnchor: Gtk.Widget {
         }
     }
 
-    private func setLabel(_ label: Label) {
-        // GTK configures its widgets on the main thread only.
-        if let image = label.icon.flatMap({ icon in MainActor.assumeIsolated { PHBundledIcons.image(icon) } }) {
-            gtk_image_set_pixel_size(OpaquePointer(image), label.iconSize)
-            if let text = label.text, let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
-                let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
-                gtk_box_append(box, image)
-                gtk_box_append(box, gtk_label_new(text))
-                gtk_menu_button_set_child(opaquePointer, content)
-            } else {
-                gtk_menu_button_set_child(opaquePointer, image)
-            }
-        } else if let text = label.text {
-            gtk_menu_button_set_label(opaquePointer, text)
-        } else {
+    private func setLabel(_ label: MenuLabel) {
+        guard label.icon != nil || label.badge != nil || label.text != nil else {
+            labelParts = []
             gtk_menu_button_set_icon_name(opaquePointer, "open-menu-symbolic")
+            return
         }
+        let row = Gtk.Box(orientation: .horizontal, spacing: 5)
+        var parts: [Gtk.Widget] = [row]
+        func add(_ part: Gtk.Widget?, to box: Gtk.Box) {
+            guard let part else { return }
+            gtk_widget_set_valign(part.widgetPointer, GTK_ALIGN_CENTER)
+            box.add(part)
+            parts.append(part)
+        }
+        if let icon = label.icon {
+            add(Self.glyph(icon, pointSize: label.iconSize, weight: label.iconWeight, color: label.iconColor), to: row)
+        }
+        if let badge = label.badge {
+            add(Self.glyph(badge, pointSize: label.textSize, weight: label.textWeight, color: label.iconColor), to: row)
+        }
+        // AppKit's pull-down arrow sits 3 points after the title, closer than the label's 5.
+        let titled = label.text != nil && label.indicator == .chevron
+        let trailing = titled ? Gtk.Box(orientation: .horizontal, spacing: 3) : row
+        if titled { add(trailing, to: row) }
+        if let text = label.text {
+            let title = Gtk.Label(string: text)
+            title.css.set(properties: Self.textCSS(size: label.textSize, weight: label.textWeight, color: label.textColor))
+            add(title, to: trailing)
+            if label.popUp {
+                // A pop-up button's title starts at its leading edge and its chevrons sit at the
+                // trailing one, as in AppKit.
+                gtk_widget_set_hexpand(title.widgetPointer, 1)
+                gtk_label_set_xalign(OpaquePointer(title.widgetPointer), 0)
+            }
+        }
+        switch label.indicator {
+        case .none: break
+        case .chevron:
+            // A small bold chevron in the title's color.
+            add(Self.glyph(.chevronDown, pointSize: 7, weight: .bold, color: label.textColor), to: trailing)
+        case .upDown:
+            // AppKit's pop-up arrows: a chevron up over a chevron down.
+            let arrows = Gtk.Box(orientation: .vertical, spacing: 1)
+            for chevron in [PHIcon.chevronUp, .chevronDown] {
+                add(Self.glyph(chevron, pointSize: 6, weight: .bold, color: label.textColor), to: arrows)
+            }
+            add(arrows, to: row)
+        }
+        gtk_menu_button_set_child(opaquePointer, row.widgetPointer)
+        labelParts = parts
+    }
+
+    /// A bundled glyph at its SF Symbol frame for `pointSize`, as the Icon atom draws it. A
+    /// GtkImage, which keeps the size it is given (a GtkPicture asks for the SVG's own size).
+    private static func glyph(_ icon: PHIcon, pointSize: Double, weight: Font.Weight, color: Gtk.Color) -> Gtk.Widget? {
+        // GTK configures its widgets on the main thread only.
+        MainActor.assumeIsolated {
+            guard let glyph = PHBundledIcons.glyph(icon), let paintable = PHBundledIcons.paintable(icon, weight: weight),
+                  let pointer = gtk_image_new_from_paintable(paintable) else { return nil }
+            let image = Gtk.Widget(pointer)
+            let frame = glyph.size(pointSize: pointSize)
+            gtk_image_set_pixel_size(OpaquePointer(pointer), Int32(max(1, max(frame.width, frame.height).rounded())))
+            image.css.set(properties: [
+                .foregroundColor(color),
+                CSSProperty(key: "-gtk-icon-weight", value: "\(Int(PHBundledIcons.gtkWeight(weight)))"),
+            ])
+            return image
+        }
+    }
+
+    private static func cssWeight(_ weight: Font.Weight) -> Int {
+        switch weight {
+        case .medium: 500
+        case .semibold: 600
+        case .bold: 700
+        default: 400
+        }
+    }
+
+    /// The text's font as a Text atom's: the app's system family and tracking at the size and
+    /// weight the props name.
+    private static func textCSS(size: Double, weight: Font.Weight, color: Gtk.Color) -> [CSSProperty] {
+        var properties: [CSSProperty] = [
+            .foregroundColor(color), .fontSize(size), .fontWeight(cssWeight(weight)),
+        ]
+        if let family = GtkBackend.systemFontFamily {
+            properties.append(.fontFamily("\"\(family)\""))
+        }
+        if let tracking = GtkBackend.systemFontTracking?(size, weight), tracking != 0 {
+            properties.append(CSSProperty(key: "letter-spacing", value: "\(tracking)px"))
+        }
+        return properties
     }
 
     private func replaceMenu(_ groups: [[MenuProps.Item]]) {

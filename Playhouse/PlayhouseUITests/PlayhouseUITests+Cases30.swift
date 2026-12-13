@@ -249,7 +249,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "System Prompts tab after Reset to Default")
         app.typeKey("w", modifierFlags: .command)
     }
-    // case-contract: test_plugin_renderer_commits_minimal_ops_and_runs_handlers | The Plugins menu opens the Plugin Catalog, whose sidebar lists every atom (Stack, Text, Markdown, Icon, Image, Label, Button, Link, Spinner, Spacer, PillPicker, Card, Disclosure, Panel, Meter, Scroll, Divider, ChoiceBar, Toggle, TextField, Segmented, Menu, PressArea, Overlay, Editor, Popover, StepSlider, Modal, Page, SidePanel, ResizeHandle, DatePicker) and the Task Item, Agents Info, Token Stats, Skills Page, Repository Chips, Composer and Done Archive examples; each atom page renders its JavaScript page through the React renderer into native SwiftUI with no plugin error and lists the atom's props. Clicking a Button atom runs its JavaScript onPress handler, whose state change commits a single text op on that Text's string node, and clicking a Disclosure's title runs its onToggle handler, which collapses it (its children hide while staying in the tree: one commit updating only the Disclosure's props and the state readout) and expands it again, and clicking a ChoiceBar's option runs its onChange handler with that option's value, which selects it (one commit updating only the ChoiceBar's props and the readout), while clicking the option already selected commits nothing, and the Scroll page's scroll view shrinks to its four rows, then, once added rows pass its 120-point maxHeight, stays 120 points tall and scrolls to reach the last row. On the Skills page's controls' pages, clicking the Toggle runs its onToggle handler, which flips it (one commit updating only the Toggle's props and the readout), typing in the TextField runs onChange with the new text, Return in it runs onSubmit and an arrow key runs onArrow with its direction, choosing a Segmented segment runs onChange with its value, choosing a Menu item runs onMenu with that item's id, and the PressArea tells a click (onPress) from a press and hold (onLongPress). On the Overlay page, the badge drawn over the chip's top trailing corner leaves the chip its own size and runs its own onPress. `plugin render` runs a plugin headlessly through the same runtime and node tree: the first render is one commit, each event sent by testID runs its handler and commits only the ops for the nodes that changed (a toggled label is one text op on one node), an interval advanced with --advance updates only its own node, and every bundled catalog page renders without errors. An unknown atom, an unknown or mistyped prop, a missing required prop, an event the atom doesn't raise, a child the atom can't hold, a string outside a Text or Markdown, or a handler that throws is reported in errors with exit 1 (a mistyped or missing prop, decoded straight from the plugin's values, names its path and what is wrong, such as size: expected a number, found a string or options.0.label: missing), and an event for a missing testID, an event the atom has no handler for, or an unknown catalog page is refused as invalid_argument. Commits, the plugin's props and event values cross between JavaScript and Swift as JavaScript values with JSON.stringify's rules: props keep their types and nesting, NaN becomes null, a Date becomes its ISO string, undefined, function and inherited fields are left out of nested values, toJSON is called once per value (one that returns itself gives an empty object), an event value arrives as a string, and a circular prop or an op whose node id is out of range is reported in errors. The Button page also shows a link-style Button and a large one (taller than a regular Button), each running onPress, the Menu page's disabled Run Now item is shown but can't be chosen and its Edit… item shows its pencil icon before its title, and the Icon page draws the app logo asset in its own colors (original) in a 50-point frame with its accessibility label, and its gallery shows every Playhouse icon once, in order and labelled with its SF Symbol name, each at that symbol's frame and ink box (archivebox at 15 points takes an 18 by 16 frame and draws 15 by 14 points of ink) and drawn by a glyph the app bundles for Linux; a mistyped original or Menu item disabled is reported with its path. The Scroll page's lazy paged list raises onEndReached each time its end scrolls into view: it starts at 1 pages loaded, and scrolling to its end appends a page and then, scrolled to the new end, another (2, then 3 pages loaded); in `plugin render` each onEndReached is one commit that adds the page's rows and changes the readout. The TextField page's plain field (style plain) draws no border on its rounded Stack, so it is shorter than the rounded field, and typing in it runs its onChange. On the Editor page, Return in the editor runs onSubmit with the typed text (Last: submit hi) and Command-Return runs onSteerSubmit (Last: steer), and on the PillPicker page choosing the PR option runs onChange with its value (Selected: pr).
+    // case-contract: test_plugin_renderer_commits_minimal_ops_and_runs_handlers | The Plugins menu opens the Plugin Catalog, whose sidebar lists every atom (Stack, Text, Markdown, Icon, Image, Label, Button, Link, Spinner, Spacer, PillPicker, Card, Disclosure, Panel, Meter, Scroll, Divider, ChoiceBar, Toggle, TextField, Segmented, Menu, PressArea, Overlay, Editor, Popover, StepSlider, Modal, Page, SidePanel, ResizeHandle, DatePicker) and the Task Item, Agents Info, Token Stats, Skills Page, Repository Chips, Composer and Done Archive examples; each atom page renders its JavaScript page through the React renderer into native SwiftUI with no plugin error and lists the atom's props. Clicking a Button atom runs its JavaScript onPress handler, whose state change commits a single text op on that Text's string node, and clicking a Disclosure's title runs its onToggle handler, which collapses it (its children hide while staying in the tree: one commit updating only the Disclosure's props and the state readout) and expands it again, and clicking a ChoiceBar's option runs its onChange handler with that option's value, which selects it (one commit updating only the ChoiceBar's props and the readout), while clicking the option already selected commits nothing, and the Scroll page's scroll view shrinks to its four rows, then, once added rows pass its 120-point maxHeight, stays 120 points tall and scrolls to reach the last row. On the Skills page's controls' pages, clicking the Toggle runs its onToggle handler, which flips it (one commit updating only the Toggle's props and the readout), typing in the TextField runs onChange with the new text, Return in it runs onSubmit and an arrow key runs onArrow with its direction, choosing a Segmented segment runs onChange with its value, choosing a Menu item runs onMenu with that item's id, and the PressArea tells a click (onPress) from a press and hold (onLongPress). On the Overlay page, the badge drawn over the chip's top trailing corner leaves the chip its own size and runs its own onPress. `plugin render` runs a plugin headlessly through the same runtime and node tree: the first render is one commit, each event sent by testID runs its handler and commits only the ops for the nodes that changed (a toggled label is one text op on one node), an interval advanced with --advance updates only its own node, and every bundled catalog page renders without errors. An unknown atom, an unknown or mistyped prop, a missing required prop, an event the atom doesn't raise, a child the atom can't hold, a string outside a Text or Markdown, or a handler that throws is reported in errors with exit 1 (a mistyped or missing prop, decoded straight from the plugin's values, names its path and what is wrong, such as size: expected a number, found a string or options.0.label: missing), and an event for a missing testID, an event the atom has no handler for, or an unknown catalog page is refused as invalid_argument. Commits, the plugin's props and event values cross between JavaScript and Swift as JavaScript values with JSON.stringify's rules: props keep their types and nesting, NaN becomes null, a Date becomes its ISO string, undefined, function and inherited fields are left out of nested values, toJSON is called once per value (one that returns itself gives an empty object), an event value arrives as a string, and a circular prop or an op whose node id is out of range is reported in errors. The Button page also shows a link-style Button and a large one (taller than a regular Button), each running onPress, the Menu page's disabled Run Now item is shown but can't be chosen and its Edit… item shows its pencil icon before its title, and its text pull-down (Codex, with its chevron, as the composer's provider picker) opens its items and runs onMenu with the chosen id (Chosen: claude); its chevron follows the title, which, with no tint set, is drawn in the label color; the prominent Button's bezel (in the system accent, as the Catalog sets no tint), the on Toggle's track, the chosen Segmented segment and the chosen radio button draw in the accent color, while a bordered Button, the switched-off Toggle and a segment not chosen don't, and the Icon page draws the app logo asset in its own colors (original) in a 50-point frame with its accessibility label, and its gallery shows every Playhouse icon once, in order and labelled with its SF Symbol name, each at that symbol's frame and ink box (archivebox at 15 points takes an 18 by 16 frame and draws 15 by 14 points of ink) and drawn by a glyph the app bundles for Linux; a mistyped original or Menu item disabled is reported with its path. The Scroll page's lazy paged list raises onEndReached each time its end scrolls into view: it starts at 1 pages loaded, and scrolling to its end appends a page and then, scrolled to the new end, another (2, then 3 pages loaded); in `plugin render` each onEndReached is one commit that adds the page's rows and changes the readout. The TextField page's plain field (style plain) draws no border on its rounded Stack, so it is shorter than the rounded field, and typing in it runs its onChange. On the Editor page, Return in the editor runs onSubmit with the typed text (Last: submit hi) and Command-Return runs onSteerSubmit (Last: steer), and on the PillPicker page choosing the PR option runs onChange with its value (Selected: pr).
     func test_plugin_renderer_commits_minimal_ops_and_runs_handlers() throws {
         executionTimeAllowance = 1200 // It opens every Catalog page before exercising the individual controls.
         launchApp(defaultParent: fixture.parent.path)
@@ -307,6 +307,10 @@ extension PlayhouseUITests {
         let large = element("button-large")
         XCTAssertTrue(linkStyled.exists && large.exists, "The Button page shows a link-style and a large button.")
         XCTAssertGreaterThan(large.frame.height, element("button-automatic").frame.height, "A large Button is taller than a regular one.")
+        // The prominent bezel takes the window's accent color; a bordered one stays gray.
+        XCTAssertGreaterThan(accentShare(of: element("button-prominent")), 0.4, "The prominent Button's bezel is the accent color.")
+        XCTAssertGreaterThanOrEqual(accentMean(of: element("button-prominent"))?[2] ?? 0, 235, "With no tint, the Catalog draws it in the system accent.")
+        XCTAssertLessThan(accentShare(of: element("button-bordered")), 0.05, "A bordered Button's bezel isn't tinted.")
         large.hover()
         attachScreenshot(named: "Button atom hovered bordered control")
         linkStyled.click()
@@ -429,8 +433,10 @@ extension PlayhouseUITests {
         let toggle = element("toggle-demo")
         XCTAssertTrue(toggle.waitToExist(timeout: 10))
         XCTAssertTrue(isOn(toggle), "The Toggle page's switch starts on.")
+        XCTAssertGreaterThan(accentShare(of: toggle), 0.25, "An on switch's track is the accent color.")
         toggle.click()
         XCTAssertTrue(waitUntil({ !self.isOn(toggle) && self.pluginText(self.element("toggle-state")) == "Off" }, timeout: 5), "onToggle flipped the switch off.")
+        XCTAssertTrue(waitUntil({ self.accentShare(of: toggle) < 0.05 }, timeout: 5), "An off switch's track is gray.")
         XCTAssertTrue(waitUntil({ self.pluginText(commit).hasPrefix("Commit 2: update, text → nodes ") }, timeout: 5),
                       "Toggling updated only the Toggle's props and the readout: \(pluginText(commit))")
         attachScreenshot(named: "Toggle atom switched off")
@@ -467,6 +473,11 @@ extension PlayhouseUITests {
         segmented.radioButtons["Global"].click()
         XCTAssertTrue(waitUntil({ self.pluginText(self.element("segmented-selected")) == "Selected: global" }, timeout: 5), "onChange received the segment's value.")
         XCTAssertTrue(waitUntil({ self.isOn(segmented.radioButtons["Global"]) }, timeout: 5))
+        XCTAssertTrue(waitUntil({ self.accentShare(of: segmented.radioButtons["Global"]) > 0.4 }, timeout: 5), "The chosen segment is the accent color.")
+        XCTAssertLessThan(accentShare(of: segmented.radioButtons["Repo"]), 0.05, "A segment not chosen isn't tinted.")
+        // The page's radio buttons show the same choice.
+        let radioGlobal = element("segmented-radio").radioButtons["Global"]
+        XCTAssertTrue(waitUntil({ self.accentShare(of: radioGlobal) > 0.05 }, timeout: 5), "The chosen radio button is the accent color.")
         attachScreenshot(named: "Segmented atom on Global")
 
         catalogSidebarRow("plugin-catalog-atom-Menu").click()
@@ -489,6 +500,18 @@ extension PlayhouseUITests {
         XCTAssertGreaterThan(inkedPixels(in: editItem, before: titleStart ?? 0), 4, "The Edit… item shows its pencil icon before its title.")
         delete.click()
         XCTAssertTrue(waitUntil({ self.pluginText(self.element("menu-chosen")) == "Chosen: delete" }, timeout: 5), "onMenu received the item's id.")
+        // A text pull-down with its chevron, as the composer's provider picker.
+        let textMenu = element("menu-text")
+        XCTAssertTrue(textMenu.waitToExist(timeout: 5))
+        XCTAssertNotNil(firstInkedColumn(in: textMenu), "The text pull-down draws its title.")
+        XCTAssertGreaterThan(trailingInk(of: textMenu), 4, "A chevron follows the title.")
+        XCTAssertLessThan(accentShare(of: textMenu), 0.05, "With no tint, the pull-down draws its title in the label color.")
+        textMenu.click()
+        let claude = app.menuItems.matching(identifier: "menu-text-claude").firstMatch
+        XCTAssertTrue(claude.waitToExist(timeout: 5), "The text pull-down opens its items.")
+        claude.click()
+        XCTAssertTrue(waitUntil({ self.pluginText(self.element("menu-chosen")) == "Chosen: claude" }, timeout: 5), "The text pull-down's onMenu received the item's id.")
+        attachScreenshot(named: "Menu atom text pull-down after choosing Claude")
 
         catalogSidebarRow("plugin-catalog-atom-Editor").click()
         let editorInput = app.descendants(matching: .textView).matching(identifier: "editor-input").firstMatch
@@ -1870,6 +1893,61 @@ extension PlayhouseUITests {
             }
         }
         return nil
+    }
+
+    /// The share of `element`'s screenshot in an accent blue: the system accent and the workspace's
+    /// tint, not the grays and whites around them.
+    func accentShare(of element: XCUIElement) -> Double {
+        guard let (bitmap, _) = elementBitmap(element), bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 else { return 0 }
+        var accent = 0
+        for x in 0..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh {
+                let pixel = rgb(bitmap, x, y)
+                if pixel[2] >= 170, pixel[2] - pixel[0] >= 120, pixel[1] <= 170 { accent += 1 }
+            }
+        }
+        return Double(accent) / Double(bitmap.pixelsWide * bitmap.pixelsHigh)
+    }
+
+    /// The mean color of `element`'s accent pixels (as `accentShare` counts them), to tell the
+    /// board's tint (#007ACC) from the system accent (#007AFF); nil when it has none.
+    func accentMean(of element: XCUIElement) -> [Double]? {
+        guard let (bitmap, _) = elementBitmap(element) else { return nil }
+        var sum = [0.0, 0.0, 0.0], count = 0.0
+        for x in 0..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh {
+                let pixel = rgb(bitmap, x, y)
+                guard pixel[2] >= 170, pixel[2] - pixel[0] >= 120, pixel[1] <= 170 else { continue }
+                sum = zip(sum, pixel).map { $0 + Double($1) }; count += 1
+            }
+        }
+        return count > 0 ? sum.map { $0 / count } : nil
+    }
+
+    /// The pixels in the trailing quarter of `element`'s screenshot that stand out from its
+    /// background at its leading edge: a pull-down's chevron after its title.
+    func trailingInk(of element: XCUIElement) -> Int {
+        guard let (bitmap, _) = elementBitmap(element) else { return 0 }
+        let background = rgb(bitmap, 0, bitmap.pixelsHigh / 2)
+        var inked = 0
+        for x in (bitmap.pixelsWide * 3 / 4)..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh where zip(rgb(bitmap, x, y), background).map({ abs($0 - $1) }).max() ?? 0 > 60 { inked += 1 }
+        }
+        return inked
+    }
+
+    /// The middle of `element`'s near-white pixels (a glyph drawn in white), as fractions of its
+    /// width and height; nil when it draws none.
+    func brightCentroid(of element: XCUIElement) -> CGPoint? {
+        guard let (bitmap, _) = elementBitmap(element), bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 else { return nil }
+        var sumX = 0.0, sumY = 0.0, count = 0.0
+        for x in 0..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh where rgb(bitmap, x, y).min() ?? 0 >= 225 {
+                sumX += Double(x) + 0.5; sumY += Double(y) + 0.5; count += 1
+            }
+        }
+        guard count > 0 else { return nil }
+        return CGPoint(x: sumX / count / Double(bitmap.pixelsWide), y: sumY / count / Double(bitmap.pixelsHigh))
     }
 
     /// The pixels of `element`'s screenshot left of `column` points that stand out from its background.

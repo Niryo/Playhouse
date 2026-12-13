@@ -87,9 +87,6 @@ extension PHView {
         switch name {
         case nil, "primary":
             .adaptive(light: SwiftCrossUI.Color.black.opacity(216.0 / 255), dark: SwiftCrossUI.Color.white.opacity(216.0 / 255))
-        case "accent":
-            .adaptive(light: SwiftCrossUI.Color(red: 0, green: 136.0 / 255, blue: 1),
-                      dark: SwiftCrossUI.Color(red: 0, green: 145.0 / 255, blue: 1))
         default:
             GTKAtomAppearance.color(name)
         }
