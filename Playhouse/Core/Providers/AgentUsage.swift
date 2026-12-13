@@ -177,10 +177,16 @@ package enum ClaudeRateLimitEvent {
     package struct Parsed: Equatable {
         package var status: AgentUsageStatus?
         package var windows: [AgentUsageWindow]
+        /// For a rejected event, when every window that blocks requests has reset: the latest
+        /// reset among the limiting window the top level names and the windows whose own status
+        /// is rejected. nil when the event names no blocking window, or one without a reset, so
+        /// a window that still has capacity never decides when a blocked turn can go on.
+        package var blockingResetsAt: Double?
 
-        package init(status: AgentUsageStatus? = nil, windows: [AgentUsageWindow]) {
+        package init(status: AgentUsageStatus? = nil, windows: [AgentUsageWindow], blockingResetsAt: Double? = nil) {
             self.status = status
             self.windows = windows
+            self.blockingResetsAt = blockingResetsAt
         }
     }
 
@@ -188,25 +194,44 @@ package enum ClaudeRateLimitEvent {
         let info = (message["rate_limit_info"] as? [String: Any]) ?? (message["rateLimitInfo"] as? [String: Any]) ?? message
         let status = (info["status"] as? String).flatMap(statusValue)
         var windows: [String: AgentUsageWindow] = [:]
+        // The windows the event says are blocking, with their resets where it gives them.
+        var blocking: [String: Double?] = [:]
+        func noteBlocking(_ id: String, _ object: [String: Any]) {
+            if let reset = AgentUsageParsing.timestamp(object["resetsAt"] ?? object["resets_at"]) {
+                blocking[id] = reset
+            } else if blocking[id] == nil {
+                blocking[id] = .some(nil)
+            }
+        }
 
         if let type = (info["rateLimitType"] as? String) ?? (info["rate_limit_type"] as? String), !type.isEmpty {
             windows[type] = window(id: type, from: info)
+            // The top-level fields describe the currently limiting window.
+            if status == .rejected { noteBlocking(type, info) }
         }
-        // The per-window breakdown, keyed by window name or listed with a type.
+        // The per-window breakdown, keyed by window name or listed with a type. A window's own
+        // status is rejected only at or past its limit; its utilization alone is no evidence,
+        // since usage can legitimately run past a window's cap.
+        func add(_ id: String, _ object: [String: Any]) {
+            windows[id] = merged(windows[id], window(id: id, from: object))
+            if status == .rejected, (object["status"] as? String).flatMap(statusValue) == .rejected { noteBlocking(id, object) }
+        }
         let unified = info["unifiedWindows"] ?? info["unified_windows"]
         if let byName = unified as? [String: Any] {
             for (id, value) in byName {
                 guard let object = value as? [String: Any] else { continue }
-                windows[id] = merged(windows[id], window(id: id, from: object))
+                add(id, object)
             }
         } else if let list = unified as? [Any] {
             for case let object as [String: Any] in list {
                 guard let id = (object["rateLimitType"] as? String) ?? (object["type"] as? String) ?? (object["window"] as? String) else { continue }
-                windows[id] = merged(windows[id], window(id: id, from: object))
+                add(id, object)
             }
         }
         if status == nil, windows.isEmpty { return nil }
-        return Parsed(status: status, windows: windows.values.sorted(by: windowOrder))
+        let resets = blocking.values.compactMap { $0 }
+        let blockingResetsAt = !blocking.isEmpty && resets.count == blocking.count ? resets.max() : nil
+        return Parsed(status: status, windows: windows.values.sorted(by: windowOrder), blockingResetsAt: blockingResetsAt)
     }
 
     package static func statusValue(_ raw: String) -> AgentUsageStatus? {

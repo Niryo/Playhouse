@@ -5,6 +5,18 @@ extension PlayhouseUITests {
     static let usageLimitContinueMessage = "Playhouse: the usage limit has reset. Continue the task from where you stopped."
     static let usageLimitDraft = "My own draft, typed while the task waited."
 
+    /// A rejection by the 5-hour session window while the weekly window, which resets later,
+    /// still has capacity, with the per-window breakdown Claude Code sends.
+    static func claudeSessionLimitInfo(sessionResetsAt: Int, weeklyResetsAt: Int) -> [String: Any] {
+        [
+            "status": "rejected", "rateLimitType": "five_hour", "resetsAt": sessionResetsAt, "utilization": 1.0,
+            "unifiedWindows": [
+                "five_hour": ["utilization": 1.0, "resetsAt": sessionResetsAt, "status": "rejected", "surpassedThreshold": 1],
+                "seven_day": ["utilization": 0.62, "resetsAt": weeklyResetsAt, "status": "allowed_warning", "surpassedThreshold": 0.5],
+            ],
+        ]
+    }
+
     /// The Blocked status line for a continue at `continueAt`, in the local clock.
     func usageLimitStatus(_ continueAt: Date) -> String {
         let formatter = DateFormatter()
@@ -33,12 +45,19 @@ extension PlayhouseUITests {
 
     /// The window side of a usage limit: the Blocked header says when the task continues, a
     /// draft typed meanwhile stays in the composer, and the tick's automatic continue appears as
-    /// a message from Playhouse while the draft is still there.
-    func assertUsageLimitContinuesInWindow(taskID: String, title: String, environment: [String: String], sendLimited: () throws -> Void) throws {
+    /// a message from Playhouse while the draft is still there. With `expectedContinueAt`, the
+    /// continue is at that time.
+    func assertUsageLimitContinuesInWindow(
+        taskID: String, title: String, environment: [String: String], expectedContinueAt: Date? = nil, sendLimited: () throws -> Void
+    ) throws {
         try sendLimited()
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Blocked" }, timeout: 30), "The usage limit blocks the task.")
         let blocked = try XCTUnwrap(taskRecord(id: taskID))
         let continueAt = try XCTUnwrap(scheduleDate(blocked["limitContinueAt"] as? String), "The task holds its automatic continue.")
+        if let expectedContinueAt {
+            XCTAssertEqual(continueAt.timeIntervalSince1970, expectedContinueAt.timeIntervalSince1970, accuracy: 1,
+                           "The continue is a minute after the reset of the window that blocks.")
+        }
         XCTAssertNil(blocked["schedule"] as? [String: Any], "The continue is not a schedule the user set.")
 
         openTask(named: title)
@@ -75,7 +94,7 @@ extension PlayhouseUITests {
         attachElementScreenshot(automatic, named: "Automatic continue message from Playhouse")
     }
 
-    // case-contract: test_claude_usage_limit_auto_continues | A Claude turn that Claude Code rejects for the plan's usage limit (a rejected rate_limit_event with its reset, then an error result) leaves the task Blocked with "Usage limit reached. Continues automatically …" and an internal continue a minute after the reported reset, shown as limitContinueAt in task get. It is not a user schedule: schedule list leaves it out and the task has no schedule. A tick before that time sends nothing; the continue survives a daemon restart, and a tick after it sends Playhouse's automatic continue message to the same session, which the transcript shows as the latest message, while the draft the user typed meanwhile stays unsent in the composer. Firing clears the continue, and a later tick sends nothing more. In the window the Blocked task's header shows when it continues, the typed draft stays in the composer, and after the tick the conversation shows the automatic message from Playhouse with the draft still in the composer.
+    // case-contract: test_claude_usage_limit_auto_continues | A Claude turn that Claude Code rejects for the plan's usage limit (a rejected rate_limit_event naming the 5-hour session window as the limiting one, whose per-window breakdown also shows a weekly window with capacity that resets days later, then an error result) leaves the task Blocked with "Usage limit reached. Continues automatically …" and an internal continue a minute after the blocking session window's reset, not the weekly window's, shown as limitContinueAt in task get. It is not a user schedule: schedule list leaves it out and the task has no schedule. A tick before that time sends nothing; the continue survives a daemon restart, and a tick after it sends Playhouse's automatic continue message to the same session, which the transcript shows as the latest message, while the draft the user typed meanwhile stays unsent in the composer. Firing clears the continue, and a later tick sends nothing more. In the window the Blocked task's header shows when it continues, the typed draft stays in the composer, and after the tick the conversation shows the automatic message from Playhouse with the draft still in the composer.
     func test_claude_usage_limit_auto_continues() throws {
         var environment = try installClaudeFixture(named: "claude-fixture-ui-usage-limit")
         environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_REPORT_OUTCOME"] = "1"
@@ -85,9 +104,16 @@ extension PlayhouseUITests {
             "task", "create", "--title", "Claude usage limit", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
         ])["result"] as? [String: Any])?["id"] as? String)
         _ = try runCLI(["task", "draft", taskID, "--text", ""])
-        try assertUsageLimitContinuesInWindow(taskID: taskID, title: "Claude usage limit", environment: environment) {
+        // The 5-hour session window blocks; the weekly one, which resets days later, still has capacity.
+        let sessionResetsAt = Int(Date().timeIntervalSince1970) + 7200
+        let weeklyResetsAt = sessionResetsAt + 6 * 86_400
+        let expectedContinueAt = Date(timeIntervalSince1970: TimeInterval(sessionResetsAt + 60))
+        try assertUsageLimitContinuesInWindow(taskID: taskID, title: "Claude usage limit", environment: environment, expectedContinueAt: expectedContinueAt) {
             // No limit phrase in the result: only the rejected rate_limit_event marks it a usage limit.
-            let limit: [String: Any] = ["resetsAt": Int(Date().timeIntervalSince1970) + 7200, "result": "Claude Code couldn't complete the request."]
+            let limit: [String: Any] = [
+                "resetsAt": sessionResetsAt, "result": "Claude Code couldn't complete the request.",
+                "rateLimitInfo": Self.claudeSessionLimitInfo(sessionResetsAt: sessionResetsAt, weeklyResetsAt: weeklyResetsAt),
+            ]
             try JSONSerialization.data(withJSONObject: limit).write(to: URL(fileURLWithPath: executable + ".usage-limit"))
             _ = try runCLI(["conversation", "send", taskID, "--message", "Refactor the parser."], expectedStatus: 1, extraEnvironment: environment)
         }
