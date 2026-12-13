@@ -155,7 +155,7 @@ private final class MenuTreeButton: Gtk.Widget {
             case .toggle(let isOn):
                 if let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
                     let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
-                    let check = gtk_image_new_from_icon_name("object-select-symbolic")
+                    let check = MainActor.assumeIsolated { PHBundledIcons.image(.checkmark) }
                     gtk_widget_set_opacity(check, isOn ? 1 : 0)
                     gtk_box_append(box, check)
                     gtk_box_append(box, gtk_label_new(entry.title))
@@ -169,7 +169,7 @@ private final class MenuTreeButton: Gtk.Widget {
                     gtk_widget_set_hexpand(title, 1)
                     gtk_label_set_xalign(OpaquePointer(title), 0)
                     gtk_box_append(box, title)
-                    gtk_box_append(box, gtk_image_new_from_icon_name("go-next-symbolic"))
+                    gtk_box_append(box, MainActor.assumeIsolated { PHBundledIcons.image(.chevronRight) })
                     gtk_button_set_child(button, content)
                 }
                 let child = makeMenu(children)

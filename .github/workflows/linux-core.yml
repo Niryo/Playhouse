@@ -21,6 +21,8 @@ jobs:
         run: python3 scripts/check-module-boundaries.py
       - name: Check composites are built from atoms
         run: python3 scripts/check-atom-composites.py
+      - name: Check every icon has a bundled Linux glyph
+        run: python3 scripts/check-icon-glyphs.py
       - name: Check native button feedback
         run: python3 scripts/check-button-feedback.py
       - name: Check hover-revealed scrollers

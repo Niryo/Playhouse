@@ -12,7 +12,11 @@ package struct AtomIcon: PHView {
                                                                 original: props.original == true, color: props.color) {
             image.atomCommon(common, atom: .icon)
         } else {
-            PHGtkSymbol(name: props.name.map(PHIcon.init(named:)) ?? .questionmark, size: props.size, color: props.color)
+            // As `AtomFont.font`: a size, weight or text style sets the whole font (13 points,
+            // regular weight where it names neither), and an icon with none inherits the surrounding font.
+            let explicit = props.size != nil || props.weight != nil || props.textStyle != nil
+            PHGtkSymbol(name: props.name.map(PHIcon.init(named:)) ?? .questionmark, size: props.size ?? (explicit ? 13 : nil),
+                        weight: explicit ? AtomFont.weight(props.weight) : nil, color: props.color, inheritsStyle: true)
                 .atomCommon(common, atom: .icon)
         }
         #else

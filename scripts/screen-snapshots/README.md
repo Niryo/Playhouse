@@ -74,8 +74,8 @@ committing updated reference PNGs.
 ## Baselines
 
 Every fixture is advisory. The table records each fixture's changed and visibly
-changed pixels, last measured on 2026-12-13 after the GTK app started drawing text
-in its bundled fonts (Linux parity 1.2), from the Linux run in Docker
+changed pixels, last measured on 2026-12-13 after the GTK app started drawing its icons
+with its bundled glyphs (Linux parity 1.3), from the Linux run in Docker
 against the Tart references in this directory. A task that brings a screen closer to macOS
 updates its rows, and a task that tightens a fixture to `tolerance` records its
 `maxChannelDelta` and `maxChangedFraction` in the Mode column. A GTK menu,
@@ -86,50 +86,50 @@ platforms, so only element crops list their sizes.
 
 | Screen | Fixture | Crop | Mode | Changed | Visibly changed | Size (macOS · Linux) |
 | --- | --- | --- | --- | --: | --: | --- |
-| Board | `screen-board-dark` | window | advisory | 22.52% | 2.55% |  |
-| Board | `screen-board-light` | window | advisory | 6.10% | 2.34% |  |
-| Board | `screen-board-busy-dark` | window | advisory | 39.16% | 9.87% |  |
-| Board | `screen-done-archive-dark` | window | advisory | 40.41% | 10.01% |  |
-| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 48.86% | 18.56% |  |
-| Board | `screen-scheduled-popover-dark` | window | advisory | 44.93% | 15.62% |  |
-| Board | `screen-monitors-popover-dark` | window | advisory | 39.44% | 9.77% |  |
-| Task dialogs | `screen-rename-sheet-dark` | window | advisory | 100.00% | 15.00% |  |
-| Task dialogs | `screen-labels-sheet-dark` | window | advisory | 100.00% | 14.22% |  |
+| Board | `screen-board-dark` | window | advisory | 22.49% | 2.54% |  |
+| Board | `screen-board-light` | window | advisory | 6.11% | 2.34% |  |
+| Board | `screen-board-busy-dark` | window | advisory | 39.22% | 9.83% |  |
+| Board | `screen-done-archive-dark` | window | advisory | 40.47% | 9.97% |  |
+| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 48.92% | 18.51% |  |
+| Board | `screen-scheduled-popover-dark` | window | advisory | 44.87% | 15.58% |  |
+| Board | `screen-monitors-popover-dark` | window | advisory | 39.38% | 9.74% |  |
+| Task dialogs | `screen-rename-sheet-dark` | window | advisory | 100.00% | 14.97% |  |
+| Task dialogs | `screen-labels-sheet-dark` | window | advisory | 100.00% | 14.21% |  |
 | Task dialogs | `screen-add-to-epic-dark` | window | advisory | 100.00% | 14.34% |  |
 | Task dialogs | `screen-token-stats-dark` | window | advisory | 100.00% | 18.26% |  |
 | Task dialogs | `screen-new-task-dark` | window | advisory | 25.61% | 1.78% |  |
-| Conversation | `screen-task-conversation-dark` | window | advisory | 25.19% | 1.68% |  |
-| Conversation | `screen-task-conversation-light` | window | advisory | 3.68% | 1.57% |  |
-| Conversation | `screen-repository-popover-dark` | window | advisory | 32.26% | 3.64% |  |
-| Conversation | `screen-repository-popover-light` | window | advisory | 11.17% | 3.27% |  |
-| Conversation | `screen-transcript-dark` | window | advisory | 31.17% | 4.84% |  |
+| Conversation | `screen-task-conversation-dark` | window | advisory | 25.16% | 1.67% |  |
+| Conversation | `screen-task-conversation-light` | window | advisory | 3.67% | 1.57% |  |
+| Conversation | `screen-repository-popover-dark` | window | advisory | 32.24% | 3.63% |  |
+| Conversation | `screen-repository-popover-light` | window | advisory | 11.16% | 3.26% |  |
+| Conversation | `screen-transcript-dark` | window | advisory | 31.17% | 4.83% |  |
 | Conversation | `screen-transcript-history-dark` | window | advisory | 35.74% | 4.88% |  |
-| Conversation | `screen-running-turn-dark` | window | advisory | 27.56% | 3.48% |  |
-| Chat | `screen-standalone-chat-dark` | window | advisory | 23.39% | 3.11% |  |
-| Chat | `screen-standalone-chat-light` | window | advisory | 7.80% | 2.90% |  |
-| Settings | `screen-settings-dark` | window | advisory | 61.58% | 11.73% |  |
+| Conversation | `screen-running-turn-dark` | window | advisory | 27.45% | 3.45% |  |
+| Chat | `screen-standalone-chat-dark` | window | advisory | 23.39% | 3.13% |  |
+| Chat | `screen-standalone-chat-light` | window | advisory | 7.82% | 2.93% |  |
+| Settings | `screen-settings-dark` | window | advisory | 61.59% | 11.73% |  |
 | Settings | `screen-settings-light` | window | advisory | 33.06% | 7.86% |  |
-| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 68.94% | 35.28% |  |
+| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 68.94% | 35.30% |  |
 | Settings | `screen-settings-folder-sheet-light` | window | advisory | 42.75% | 14.13% |  |
-| Settings | `screen-theme-menu-dark` | window | advisory | 61.61% | 11.94% |  |
-| Settings | `screen-theme-menu-light` | window | advisory | 33.27% | 8.20% |  |
-| Pages | `screen-skills-dark` | window | advisory | 31.53% | 2.60% |  |
-| Pages | `screen-skills-light` | window | advisory | 16.28% | 3.87% |  |
+| Settings | `screen-theme-menu-dark` | window | advisory | 61.63% | 11.91% |  |
+| Settings | `screen-theme-menu-light` | window | advisory | 33.34% | 8.20% |  |
+| Pages | `screen-skills-dark` | window | advisory | 31.54% | 2.60% |  |
+| Pages | `screen-skills-light` | window | advisory | 16.29% | 3.87% |  |
 | Pages | `plugin-catalog-dark` | element | advisory | 100.00% | 99.91% | 1114×680 · 1680×900 |
 | Pages | `screen-skills-rules-dark` | window | advisory | 31.67% | 2.68% |  |
-| Pages | `screen-skills-mcp-dark` | window | advisory | 31.87% | 2.81% |  |
+| Pages | `screen-skills-mcp-dark` | window | advisory | 31.87% | 2.80% |  |
 | Menus and pickers | `task-context-menu-dark` | element | advisory | 99.94% | 51.79% | 126×130 · 126×188 |
-| Menus and pickers | `plugins-menu-dark` | element | advisory | 100.00% | 98.36% | 416×272 · 416×387 |
+| Menus and pickers | `plugins-menu-dark` | element | advisory | 100.00% | 98.38% | 416×272 · 416×387 |
 | Menus and pickers | `debug-menu-dark` | element | advisory | 100.00% | 98.75% | 171×58 · 196×76 |
-| Menus and pickers | `provider-picker-dark` | element | advisory | 100.00% | 60.32% | 144×93 · 157×145 |
+| Menus and pickers | `provider-picker-dark` | element | advisory | 100.00% | 60.30% | 144×93 · 157×145 |
 | Menus and pickers | `model-picker-dark` | element | advisory | 99.68% | 77.03% | 346×202 · 344×216 |
 | Menus and pickers | `chat-tooltip-dark` | element | advisory | 100.00% | 99.15% | 189×18 · 235×31 |
-| Elements | `element-task-card-dark` | element | advisory | 99.73% | 10.95% | 236×96 · 236×99 |
-| Elements | `element-new-task-button-dark` | element | advisory | 99.35% | 99.25% | 120×30 · 124×24 |
-| Elements | `element-chat-row-dark` | element | advisory | 100.00% | 9.11% | 192×34 · 192×33 |
-| Elements | `element-done-archive-icon-dark` | element | advisory | 99.61% | 31.73% | 54×38 · 54×30 |
+| Elements | `element-task-card-dark` | element | advisory | 99.71% | 10.49% | 236×96 · 236×99 |
+| Elements | `element-new-task-button-dark` | element | advisory | 99.20% | 99.09% | 120×30 · 124×24 |
+| Elements | `element-chat-row-dark` | element | advisory | 99.98% | 8.90% | 192×34 · 192×33 |
+| Elements | `element-done-archive-icon-dark` | element | advisory | 99.61% | 31.34% | 54×38 · 54×30 |
 | Elements | `element-menu-row-dark` | element | advisory | 95.77% | 47.78% | 126×24 · 108×34 |
-| Elements | `element-stop-button-dark` | element | advisory | 98.75% | 21.64% | 31×31 · 31×31 |
+| Elements | `element-stop-button-dark` | element | advisory | 98.75% | 22.16% | 31×31 · 31×31 |
 
 ## Differences to expect
 

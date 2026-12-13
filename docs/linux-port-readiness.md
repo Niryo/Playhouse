@@ -144,7 +144,7 @@ GTK owns the main loop, so a Foundation `Timer` never fires in the app; repeatin
 
 ### Icons
 
-`UI/Neutral/PHIcon.swift` names every icon the atoms and composites use as an enum case. `named(_:)` covers plugin-supplied names. Each case has `sfSymbolName` for macOS and `iconThemeName`, a freedesktop icon-theme name a GTK backend can use. Plugins keep passing icon names as strings, and the names are still SF Symbol names.
+`UI/Neutral/PHIcon.swift` names every icon the atoms and composites use as an enum case. `named(_:)` covers plugin-supplied names. Each case has `sfSymbolName`, the SF Symbol macOS draws. The GTK app draws the glyph it bundles for that symbol (`Playhouse/Resources/LinuxIcons/<sfSymbolName>.svg`), at the symbol's frame and stroke weight and in the atom's color, whatever the desktop's icon theme; `scripts/check-icon-glyphs.py` fails the build when a case has none. Plugins keep passing icon names as strings, and the names are still SF Symbol names; a name with no Playhouse icon draws nothing on either platform.
 
 ## Where the boundaries are weaker than they look
 

@@ -18,6 +18,10 @@ for imageset in "$assets"/*.imageset; do
     fi
   done
 done
+# The app's icon glyphs (PHBundledIcons), one per PHIcon; the check fails a build missing one.
+python3 "$(dirname "$0")/../check-icon-glyphs.py" --playhouse "${1}"
+install -d "$(dirname "$logo")/Icons"
+install -m 644 "${1}/Resources/LinuxIcons"/*.svg "${1}/Resources/LinuxIcons"/*-LICENSE.txt "$(dirname "$logo")/Icons/"
 # The app's bundled fonts (PHBundledFonts), which it loads for its own process only.
 fonts="${1}/Resources/LinuxFonts"
 install -d "$(dirname "$logo")/Fonts"

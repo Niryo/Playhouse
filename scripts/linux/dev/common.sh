@@ -73,7 +73,7 @@ exec 9>/build/dev.lock; flock 9
 mkdir -p /work && tar -C /src --exclude=Playhouse/.build --exclude=Playhouse/.swiftpm -cf - Playhouse Vendor | tar -C /work -xf -
 cp /src/scripts/linux/Package.resolved /work/Playhouse/Package.resolved
 key=$( { cd /work && find Playhouse Vendor -type f ! -path "Playhouse/LinuxUITests/*" ! -path "Playhouse/.build/*" ! -path "Playhouse/.swiftpm/*" -print0 \
-  | sort -z | xargs -0 sha1sum; sha1sum /src/scripts/linux/stage-desktop-assets.sh /src/scripts/app-profile.sh; swift --version 2>&1; echo build-v2 "${build[@]}" "$PLAYHOUSE_SOURCE_WORKTREE" "$PLAYHOUSE_SOURCE_PRIMARY_WORKTREE"; } | sha1sum | cut -c1-16)
+  | sort -z | xargs -0 sha1sum; sha1sum /src/scripts/linux/stage-desktop-assets.sh /src/scripts/check-icon-glyphs.py /src/scripts/app-profile.sh; swift --version 2>&1; echo build-v2 "${build[@]}" "$PLAYHOUSE_SOURCE_WORKTREE" "$PLAYHOUSE_SOURCE_PRIMARY_WORKTREE"; } | sha1sum | cut -c1-16)
 app=/build/snapshots/app-$key
 # The per-run snapshots of earlier versions of this script.
 rm -rf /build/runs

@@ -37,7 +37,7 @@ package enum AtomFont {
         return font
     }
 
-    private static func weight(_ name: String?) -> PHFont.Weight {
+    package static func weight(_ name: String?) -> PHFont.Weight {
         switch name {
         case "medium": .medium
         case "semibold": .semibold

@@ -34,6 +34,18 @@ static inline void playhouse_gtk_accessibility_selection(GtkWidget *widget, int 
         gtk_accessible_update_state(accessible, GTK_ACCESSIBLE_STATE_SELECTED, selected, -1);
 }
 
+/// A bundled icon glyph (Resources/LinuxIcons) as a symbolic GtkSvg at a stroke weight from 1 to
+/// 1000, where 400 draws the authored stroke. The caller owns the returned reference.
+static inline GdkPaintable *playhouse_icon_svg_new(const void *data, size_t length, double weight) {
+    GBytes *bytes = g_bytes_new(data, length);
+    GtkSvg *svg = gtk_svg_new_from_bytes(bytes);
+    g_bytes_unref(bytes);
+    if (!svg)
+        return NULL;
+    gtk_svg_set_weight(svg, weight);
+    return GDK_PAINTABLE(svg);
+}
+
 typedef void (*playhouse_drag_update_fn)(void *context, double x, double y);
 typedef void (*playhouse_drag_end_fn)(void *context);
 typedef void (*playhouse_release_fn)(void *context);
