@@ -170,10 +170,18 @@ package struct PullRequestsPlugin: PHView {
                     minWidth: 30, minHeight: 30
                 )
             ) {
-                AtomText(props: TextProps(
-                    text: title, size: 10, weight: "semibold", design: "monospaced",
-                    color: link.closed ? "secondary" : Self.healthColor(health)
-                ))
+                // The repository name above the number: a card's few points per link shorten the
+                // name to one line, never breaking it mid-word or cutting the number.
+                let color = link.closed ? "secondary" : Self.healthColor(health)
+                AtomStack(props: StackProps(axis: "v", spacing: 0)) {
+                    if link.worktreePath.isEmpty {
+                        AtomText(props: TextProps(text: displayName(link), size: 10, weight: "semibold", design: "monospaced", color: color, lineLimit: 1))
+                    }
+                    AtomText(
+                        props: TextProps(text: "#\(link.number)", size: 10, weight: "semibold", design: "monospaced", color: color, lineLimit: 1),
+                        common: AtomCommon(fixedSize: true)
+                    )
+                }
             }
         }
     }

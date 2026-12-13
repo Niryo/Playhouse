@@ -335,9 +335,84 @@ extension LinuxUIFixture {
         try assert(try linkedNumbersLinked(taskID) == [745], "The green fork's pull request stays linked by URL.")
     }
 
+    // case-contract: test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails | A worktree whose pull request can't be opened (its branch has no remote to publish to) doesn't stop Green or Merge from acting on a pull request the task already links by URL. Without such a link, choosing Merge in Review records the failed creation and follows nothing. With an open link-only pull request whose repository isn't checked out anywhere, choosing Merge still records the failed creation, then its pass clones the repository into the repository suggestions folder, adds a worktree on the pull request's existing head branch tracking origin, moves the pull request onto it and merges it once green; the task's own worktree keeps no pull request and the task stays in Review.
+    func test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"], "gh state"))
+        let detectLogURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_DETECT_LOG"], "gh detect log"))
+        let createLogURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_CREATE_LOG"], "gh create log"))
+        let suggestions = dataDirectory.appendingPathComponent("suggestions", isDirectory: true)
+        try FileManager.default.createDirectory(at: suggestions, withIntermediateDirectories: true)
+        let remote = try makeGitHubRemoteLinked("mode-link-remote", branches: ["pr-751"])
+        try launchApp(defaultParent: suggestions.path, environmentOverrides: ghEnvironment)
+        let created = try unwrap(try runCLI([
+            "task", "create", "--title", "Merge URL-linked PR UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path,
+            "--merge-target", "\(fixture.primary.path)=main",
+        ])["result"] as? [String: Any], "created task")
+        let taskID = try unwrap(created["id"] as? String, "task ID")
+        func events(_ name: String, _ fields: [String: String] = [:]) -> [[String: Any]] {
+            ((try? self.diagnosticEvents()) ?? []).filter { event in
+                event["event"] as? String == name && event["taskID"] as? String == taskID
+                    && fields.allSatisfy { event[$0.key] as? String == $0.value }
+            }
+        }
+        try openTask(named: "Merge URL-linked PR UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Merge URL-linked PR UI")
+        let own = try unwrap(try worktreesLinked(taskID).first?["worktreePath"] as? String, "the task's own worktree")
+        try click(waitFor("back-to-board-button"))
+        try assert(try taskRecord(id: taskID)?["status"] as? String == "Review", "The task reaches Review")
+
+        // With nothing linked, a pull request that couldn't be opened isn't followed.
+        try selectPullRequestMode("merge", taskID: taskID)
+        try waitUntil(timeout: .seconds(15), "Choosing Merge tries to open the task's pull request.") { !events("task.review.auto_pr.failed", ["trigger": "mode"]).isEmpty }
+        try assert((events("task.review.auto_pr.failed", ["trigger": "mode"]).first?["error"] as? String ?? "").contains("no Git remote configured for publishing"), "The failure names the publish step")
+        try assert(staysFalse(for: 2) { !events("plugin.pull_request_mode.follow", ["trigger": "mode"]).isEmpty }, "Nothing is followed while no pull request is linked.")
+        try setPullRequestMode(nil, taskID: taskID)
+
+        // An open pull request linked by URL alone, in a repository nothing has checked out.
+        try "head.pr-751=751\n751=unmerged\n751.base=main\n751.remote=\(remote.path)\nclone.playhouse-test/mode-link=\(remote.path)\n"
+            .write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "link", taskID, "--url", "https://github.com/playhouse-test/mode-link/pull/751"], extraEnvironment: ghEnvironment)
+        _ = try waitFor("task-pr-link-\(taskID)-751", timeout: .seconds(10)) { $0.label == "mode-link #751" }
+        _ = try revealOnBoard("task-pr-mode-\(taskID)")
+        try attach("Review card with an unpublishable worktree and a URL-linked PR")
+        try attach("URL-linked PR and mode picker before Merge", elementID: "task-card-\(taskID)")
+        try selectPullRequestMode("merge", taskID: taskID)
+        try waitUntil(timeout: .seconds(15), "The task's own pull request still can't be opened.") { events("task.review.auto_pr.failed", ["trigger": "mode"]).count == 2 }
+        try waitUntil(timeout: .seconds(60), "Merge goes on to the URL-linked pull request.") { !events("plugin.pull_request_mode.followed", ["trigger": "mode"]).isEmpty }
+        try assert(events("plugin.pull_request_mode.followed", ["trigger": "mode"]).last?["action"] as? String == "merged", "The Merge pass merges it")
+        // Its only pull request merged, the card shows the merged checkmark in place of the link.
+        _ = try waitFor("task-complete-merged-pr-\(taskID)", timeout: .seconds(20))
+        try assert(try query("task-pr-link-\(taskID)-751") == nil, "The merged checkmark replaces the link")
+        _ = try revealOnBoard("task-card-\(taskID)")
+        try attach("Merge cloned, checked out and merged the URL-linked PR")
+        try attach("Merged URL-linked PR completes the card", elementID: "task-card-\(taskID)")
+        let createLog = (try? String(contentsOf: createLogURL, encoding: .utf8)) ?? ""
+        try assert(createLog.contains("merged\t751\t"), createLog)
+        try assert(!createLog.contains("created\t"), "The failed branch never reached gh pr create.")
+
+        let clone = suggestions.appendingPathComponent("mode-link", isDirectory: true)
+        try assert(FileManager.default.fileExists(atPath: clone.appendingPathComponent(".git").path), "The missing repository is cloned into the suggestions folder.")
+        let cloned = ((try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+            .filter { $0.hasPrefix("clone\t") }.map { $0.components(separatedBy: "\t") }
+        try assert(cloned.map { $0[1] } == ["playhouse-test/mode-link"] && cloned.map { resolvedLinked($0[2]) } == [resolvedLinked(clone.path)], "\(cloned)")
+        try assert(try taskRecord(id: taskID)?["status"] as? String == "Review", "The task stays in Review")
+        try assert(try linkedNumbersLinked(taskID) == [], "The pull request moved onto its new worktree.")
+        let records = try worktreesLinked(taskID)
+        try assert(records.first { $0["worktreePath"] as? String == own }?["pullRequestNumber"] as? Int == nil, "The task's own worktree keeps no pull request")
+        let record = try unwrap(records.first { $0["pullRequestNumber"] as? Int == 751 }, "cloned worktree")
+        try assert(resolvedLinked(record["repositoryPath"] as? String) == resolvedLinked(clone.path), "The worktree is of the clone")
+        try assert(record["branch"] as? String == "pr-751" && record["mergeTarget"] as? String == "main" && record["isPullRequestMerged"] as? Bool == true, "\(record)")
+        let worktreeURL = URL(fileURLWithPath: try unwrap(record["worktreePath"] as? String, "worktree path"))
+        try assert(try runGitOutput(worktreeURL, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/pr-751", "It tracks origin")
+        try assert(try runGitOutput(worktreeURL, "rev-parse", "HEAD") == (try runGitOutput(remote, "rev-parse", "refs/heads/pr-751")), "It is origin's head")
+    }
+
     static let casesLinkedPullRequests: [String: LinuxUICase] = [
         "test_task_pr_link_by_url_without_worktree": { try $0.test_task_pr_link_by_url_without_worktree() },
         "test_task_pr_autopilot_checks_out_link_only_pull_request": { try $0.test_task_pr_autopilot_checks_out_link_only_pull_request() },
+        "test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails": { try $0.test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails() },
     ]
 }
 

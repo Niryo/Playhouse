@@ -250,6 +250,61 @@ class BridgeTestCases35:
         self.assertEqual((str(Path(second["repositoryPath"]).resolve()), second["branch"]), (str(existing.resolve()), "pr-744"))
         self.assertEqual([item["number"] for item in current()["linkedPullRequests"]], [745], "The green fork's pull request stays linked by URL.")
 
+    # case-contract: test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails | A worktree whose pull request can't be opened (its branch has no remote to publish to) doesn't stop Green or Merge from acting on a pull request the task already links by URL. Without such a link, choosing Merge in Review records the failed creation and follows nothing. With an open link-only pull request whose repository isn't checked out anywhere, choosing Merge still records the failed creation, then its pass clones the repository into the repository suggestions folder, adds a worktree on the pull request's existing head branch tracking origin, moves the pull request onto it and merges it once green; the task's own worktree keeps no pull request and the task stays in Review.
+    def test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails(self):
+        gh_state, detect_log, gh_environment = self.install_detect_gh_fixture("mode-link-merge-gh-fixture")
+        create_log = detect_log.with_name("create-calls")
+        suggestions = self.data_directory / "suggestions"
+        suggestions.mkdir()
+        self.assert_success(self.call_cli("settings", "set-parent", suggestions)[0])
+        remote = self.create_github_remote("mode-link-remote", ["pr-751"])
+        task = self.create_repo_task("Merge a URL-linked PR", [self.primary], merge_targets={self.primary: "main"}, materialize=True)
+        self.assertEqual(task["status"], "Review")
+        own = task["repositoryWorktrees"][0]["worktreePath"]
+
+        def events(name, **fields):
+            return [event for event in self.diagnostic_events() if event.get("event") == name and event.get("taskID") == task["id"]
+                    and all(event.get(key) == value for key, value in fields.items())]
+
+        def current():
+            return self.assert_success(self.call_cli("task", "get", task["id"])[0])
+
+        # With nothing linked, a pull request that couldn't be opened isn't followed.
+        self.set_pull_request_mode(task["id"], "merge", extra_environment=gh_environment)
+        self.wait_for(lambda: events("task.review.auto_pr.failed", trigger="mode"), "Choosing Merge tries to open the task's pull request.")
+        self.assertIn("no Git remote configured for publishing", events("task.review.auto_pr.failed", trigger="mode")[0]["error"])
+        time.sleep(2)
+        self.assertEqual(events("plugin.pull_request_mode.follow", trigger="mode"), [], "Nothing is followed while no pull request is linked.")
+        self.set_pull_request_mode(task["id"], None)
+
+        # An open pull request linked by URL alone, in a repository nothing has checked out.
+        url = "https://github.com/playhouse-test/mode-link/pull/751"
+        gh_state.write_text(
+            f"head.pr-751=751\n751=unmerged\n751.base=main\n751.remote={remote}\nclone.playhouse-test/mode-link={remote}\n", encoding="utf-8",
+        )
+        self.assert_success(self.call_cli("task", "pr", "link", task["id"], "--url", url, extra_environment=gh_environment)[0])
+        self.set_pull_request_mode(task["id"], "merge", extra_environment=gh_environment)
+        self.wait_for(lambda: len(events("task.review.auto_pr.failed", trigger="mode")) == 2, "The task's own pull request still can't be opened.")
+        self.wait_for(lambda: events("plugin.pull_request_mode.followed", trigger="mode"), "Merge goes on to the URL-linked pull request.", timeout=60)
+        self.assertEqual(events("plugin.pull_request_mode.followed", trigger="mode")[-1]["action"], "merged")
+        self.assertIn("merged\t751\t", create_log.read_text(encoding="utf-8"))
+        self.assertNotIn("created\t", create_log.read_text(encoding="utf-8"), "The failed branch never reached gh pr create.")
+
+        clone = suggestions / "mode-link"
+        self.assertTrue((clone / ".git").is_dir(), "The missing repository is cloned into the suggestions folder.")
+        cloned = [line.split("\t") for line in detect_log.read_text(encoding="utf-8").splitlines() if line.startswith("clone\t")]
+        self.assertEqual([(repository, Path(destination).resolve()) for _, repository, destination in cloned], [("playhouse-test/mode-link", clone.resolve())])
+        after = current()
+        self.assertEqual(after["status"], "Review")
+        self.assertEqual(after.get("linkedPullRequests", []), [], "The pull request moved onto its new worktree.")
+        self.assertIsNone(next(item for item in after["repositoryWorktrees"] if item["worktreePath"] == own).get("pullRequestNumber"))
+        record = next(item for item in after["repositoryWorktrees"] if item.get("pullRequestNumber") == 751)
+        self.assertEqual((str(Path(record["repositoryPath"]).resolve()), record["branch"], record["mergeTarget"], record["isPullRequestMerged"]),
+                         (str(clone.resolve()), "pr-751", "main", True))
+        worktree = Path(record["worktreePath"])
+        self.assertEqual(self.run_git(worktree, "rev-parse", "--abbrev-ref", "@{upstream}").strip(), "origin/pr-751")
+        self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD").strip(), self.run_git(remote, "rev-parse", "refs/heads/pr-751").strip())
+
     # case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, expect task outcome completed to be rejected while any todo is pending or in progress, start a todo (mark it in progress) when they begin it and unset one they set aside unfinished, giving the add, start, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), start marks a todo in progress in place until it is completed, cancelled or unset (starting a completed one moves it to the bottom, in progress), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (an in-progress one turns pending in place and a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out and an in-progress one's circle a spinner, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, a started todo in progress, an unset in-progress todo pending again in place, and an in-progress todo checked once completed, and orders done todos above the rest (pending or in progress), each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos (never in-progress ones) drop off the top, only as many as needed, so no undone todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list. Board turns receive a hidden snapshot of the current todo IDs, titles and statuses. A turn without todos, a standalone chat turn and an active steer have no snapshot. An optimized queued follow-up gets the updated status and no earlier snapshot in its seed. The transcript shows the actual messages, and long lists summarize completed and cancelled todos by count while keeping the open rows.
     def test_task_todos_float_beside_the_conversation(self):
         environment = self.install_claude_fixture("claude-fixture-todos")

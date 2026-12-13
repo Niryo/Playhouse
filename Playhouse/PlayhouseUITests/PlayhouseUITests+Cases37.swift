@@ -1369,6 +1369,85 @@ extension PlayhouseUITests {
         XCTAssertEqual(try linkedPullRequestNumbers(taskID), [745], "The green fork's pull request stays linked by URL.")
     }
 
+    // case-contract: test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails | A worktree whose pull request can't be opened (its branch has no remote to publish to) doesn't stop Green or Merge from acting on a pull request the task already links by URL. Without such a link, choosing Merge in Review records the failed creation and follows nothing. With an open link-only pull request whose repository isn't checked out anywhere, choosing Merge still records the failed creation, then its pass clones the repository into the repository suggestions folder, adds a worktree on the pull request's existing head branch tracking origin, moves the pull request onto it and merges it once green; the task's own worktree keeps no pull request and the task stays in Review.
+    func test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"]))
+        let detectLogURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_DETECT_LOG"]))
+        let createLogURL = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_CREATE_LOG"]))
+        let suggestions = dataDirectory.appendingPathComponent("suggestions", isDirectory: true)
+        try FileManager.default.createDirectory(at: suggestions, withIntermediateDirectories: true)
+        let remote = try makeGitHubRemote("mode-link-remote", branches: ["pr-751"])
+        launchApp(defaultParent: suggestions.path, environmentOverrides: ghEnvironment)
+        let created = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Merge URL-linked PR UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path,
+            "--merge-target", "\(fixture.primary.path)=main",
+        ])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(created["id"] as? String)
+        func events(_ name: String, _ fields: [String: String] = [:]) -> [[String: Any]] {
+            ((try? self.diagnosticEvents()) ?? []).filter { event in
+                event["event"] as? String == name && event["taskID"] as? String == taskID
+                    && fields.allSatisfy { event[$0.key] as? String == $0.value }
+            }
+        }
+        openTask(named: "Merge URL-linked PR UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Merge URL-linked PR UI")
+        let own = try XCTUnwrap(try worktreeRecords(taskID).first?["worktreePath"] as? String)
+        element("back-to-board-button").click()
+        XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Review")
+
+        // With nothing linked, a pull request that couldn't be opened isn't followed.
+        try selectPullRequestMode("merge", taskID: taskID)
+        XCTAssertTrue(waitUntil({ !events("task.review.auto_pr.failed", ["trigger": "mode"]).isEmpty }, timeout: 15), "Choosing Merge tries to open the task's pull request.")
+        XCTAssertTrue((events("task.review.auto_pr.failed", ["trigger": "mode"]).first?["error"] as? String ?? "").contains("no Git remote configured for publishing"))
+        XCTAssertFalse(waitUntil({ !events("plugin.pull_request_mode.follow", ["trigger": "mode"]).isEmpty }, timeout: 2), "Nothing is followed while no pull request is linked.")
+        try setPullRequestMode(nil, taskID: taskID)
+
+        // An open pull request linked by URL alone, in a repository nothing has checked out.
+        try "head.pr-751=751\n751=unmerged\n751.base=main\n751.remote=\(remote.path)\nclone.playhouse-test/mode-link=\(remote.path)\n"
+            .write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "link", taskID, "--url", "https://github.com/playhouse-test/mode-link/pull/751"], extraEnvironment: ghEnvironment)
+        let cardLink = app.links["task-pr-link-\(taskID)-751"]
+        XCTAssertTrue(cardLink.waitToExist(timeout: 10))
+        XCTAssertEqual(cardLink.label, "mode-link #751")
+        revealOnBoard(element("task-pr-mode-\(taskID)"))
+        attachScreenshot(named: "Review card with an unpublishable worktree and a URL-linked PR")
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "URL-linked PR and mode picker before Merge")
+        try selectPullRequestMode("merge", taskID: taskID)
+        XCTAssertTrue(waitUntil({ events("task.review.auto_pr.failed", ["trigger": "mode"]).count == 2 }, timeout: 15), "The task's own pull request still can't be opened.")
+        XCTAssertTrue(waitUntil({ !events("plugin.pull_request_mode.followed", ["trigger": "mode"]).isEmpty }, timeout: 60), "Merge goes on to the URL-linked pull request.")
+        XCTAssertEqual(events("plugin.pull_request_mode.followed", ["trigger": "mode"]).last?["action"] as? String, "merged")
+        // Its only pull request merged, the card shows the merged checkmark in place of the link.
+        XCTAssertTrue(element("task-complete-merged-pr-\(taskID)").waitToExist(timeout: 20), "The card shows the pull request merged.")
+        XCTAssertFalse(app.links["task-pr-link-\(taskID)-751"].exists)
+        revealOnBoard(element("task-card-\(taskID)"))
+        attachScreenshot(named: "Merge cloned, checked out and merged the URL-linked PR")
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "Merged URL-linked PR completes the card")
+        let createLog = (try? String(contentsOf: createLogURL, encoding: .utf8)) ?? ""
+        XCTAssertTrue(createLog.contains("merged\t751\t"), createLog)
+        XCTAssertFalse(createLog.contains("created\t"), "The failed branch never reached gh pr create.")
+
+        let clone = suggestions.appendingPathComponent("mode-link", isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.appendingPathComponent(".git").path), "The missing repository is cloned into the suggestions folder.")
+        let cloned = ((try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+            .filter { $0.hasPrefix("clone\t") }.map { $0.components(separatedBy: "\t") }
+        XCTAssertEqual(cloned.map { $0[1] }, ["playhouse-test/mode-link"])
+        XCTAssertEqual(cloned.map { URL(fileURLWithPath: $0[2]).resolvingSymlinksInPath().path }, [clone.resolvingSymlinksInPath().path])
+        XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Review")
+        XCTAssertEqual(try linkedPullRequestNumbers(taskID), [], "The pull request moved onto its new worktree.")
+        let records = try worktreeRecords(taskID)
+        XCTAssertNil(records.first { $0["worktreePath"] as? String == own }?["pullRequestNumber"] as? Int)
+        let record = try XCTUnwrap(records.first { $0["pullRequestNumber"] as? Int == 751 })
+        XCTAssertEqual((record["repositoryPath"] as? String).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }, clone.resolvingSymlinksInPath().path)
+        XCTAssertEqual(record["branch"] as? String, "pr-751")
+        XCTAssertEqual(record["mergeTarget"] as? String, "main")
+        XCTAssertEqual(record["isPullRequestMerged"] as? Bool, true)
+        let worktreeURL = URL(fileURLWithPath: try XCTUnwrap(record["worktreePath"] as? String))
+        XCTAssertEqual(try runGitOutput(worktreeURL, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/pr-751")
+        XCTAssertEqual(try runGitOutput(worktreeURL, "rev-parse", "HEAD"), try runGitOutput(remote, "rev-parse", "refs/heads/pr-751"))
+    }
+
     // case-contract: test_task_todos_float_beside_the_conversation | A task's agent keeps todos, checkpoints of its work, with `task todo`: Playhouse's task instructions (the same text Claude and Codex get) tell it to break multi-step work into small todos, work them one at a time, complete each when done, cancel unneeded ones, list them before finishing and skip them for small work, and once they use todos to keep at least one open while still working, unset a todo they go back to instead of leaving everything checked, add one for new work before completing the last open one and complete the last only when the work is finished, just before reporting the outcome, expect task outcome completed to be rejected while any todo is pending or in progress, start a todo (mark it in progress) when they begin it and unset one they set aside unfinished, giving the add, start, complete, cancel, unset and list commands. A Claude agent following them adds three todos in one call, completes the first and cancels the second, and those commands show in the conversation history as timeline tool rows like any other call, while the text written before and after them still reads as one answer. `task todo add` numbers new todos after the last one (1, 2, 3…), several per call; complete and cancel set a todo's status in place (completed, cancelled), start marks a todo in progress in place until it is completed, cancelled or unset (starting a completed one moves it to the bottom, in progress), and unset makes a completed or cancelled todo pending again and moves it to the bottom of the list with its number (an in-progress one turns pending in place and a pending one stays put), a leading # being accepted; each answers with every todo, and `task todo list` and `task get` list them in order across fresh CLI reads. A blank or overlong title, more todos than a task holds (50), a todo number the task lacks or that isn't a number, a missing --title and an unknown task are rejected without changing the todos, the old `task todo reopen` is refused as undeclared, and a Done task's todos can't change. In the window, the task's conversation shows its todos as a bare, spaced list with no panel or header floating at the transcript's leading edge, centered on its height, counting done ones (completed or cancelled) against all, each row valued by its status with cancelled ones crossed out and an in-progress one's circle a spinner, and the transcript's messages make room for it instead of running under it; it stays in place while the transcript scrolls and follows todo changes the CLI makes while the task is open, showing an unset todo pending at the bottom, a started todo in progress, an unset in-progress todo pending again in place, and an in-progress todo checked once completed, and orders done todos above the rest (pending or in progress), each in list order, so a todo cancelled below pending ones moves up above them. It shows at most 12 todos: past that, done todos (never in-progress ones) drop off the top, only as many as needed, so no undone todo drops while a done one shows, and an "N more" count below the last one shown counts the rest, so completing the top todos reveals the bottom ones until none wait. It is still there after a relaunch, and a task with no todos shows no list. Board turns receive a hidden snapshot of the current todo IDs, titles and statuses. A turn without todos, a standalone chat turn and an active steer have no snapshot. An optimized queued follow-up gets the updated status and no earlier snapshot in its seed. The transcript shows the actual messages, and long lists summarize completed and cancelled todos by count while keeping the open rows.
     func test_task_todos_float_beside_the_conversation() throws {
         executionTimeAllowance = 360 // Six Claude turns (about 20 s each in the VM), a relaunch and a dozen todo states.

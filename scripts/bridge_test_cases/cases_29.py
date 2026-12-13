@@ -358,8 +358,12 @@ Playhouse.render(h(DMs));
             profile: {"content": [{"type": "text", "text": "Nir Yosef"}]}, channel: {"content": [{"type": "text", "text": "hi"}]},
         }), encoding="utf-8")
         Path(f"{executable}.mcp-call-delay").write_text(json.dumps({channel: 4}), encoding="utf-8")
-        timed_out = self.call_cli("mcp", "call", "--tool", channel, "--timeout", "1", extra_environment=environment, expected_status=1)[0]
+        timed_out = self.call_cli("mcp", "call", "--tool", channel, "--timeout", "1", extra_environment=idle, expected_status=1)[0]
         self.assert_failure(timed_out, "timeout")
+        # The timed-out call stopped its session; no idle shutdown is left to stop it again.
+        time.sleep(3)
+        stops = [event.get("bridgeRequestID") for event in self.diagnostic_events() if event.get("event") == "mcp.call.session.stopped"]
+        self.assertEqual(len(stops), len(set(stops)), "A session the timeout dropped isn't stopped a second time.")
         task_id = self.create_task(title="Slow plugin move")["id"]
         started = time.monotonic()
         self.assert_success(self.call_cli("plugin", "event", "task.statusChanged", "--payload",
@@ -374,13 +378,19 @@ Playhouse.render(h(DMs));
                                   for event in self.diagnostic_events()), "The timed-out handlers are reported in diagnostics.", timeout=15)
         time.sleep(5)
         self.assertEqual(self.plugin_state("slow-service")["after"], "Review", "A handler past its timeout is given up on, with its runtime.")
+        # Later cases share this daemon: a call with the short idle lifetime lets the warm session stop now, not after a minute.
+        self.assert_success(self.call_cli("mcp", "call", "--tool", profile, extra_environment=idle)[0])
 
         # Claude Code that can't call tools directly, or none at all.
         unsupported = self.install_claude_fixture("claude-fixture-no-mcp-call")
-        refused = self.call_cli("mcp", "call", "--tool", profile, extra_environment=unsupported, expected_status=1)[0]
+        refused = self.call_cli("mcp", "call", "--tool", profile, extra_environment={**unsupported, "PLAYHOUSE_E2E_MCP_SESSION_IDLE_SECONDS": "1"},
+                                expected_status=1)[0]
         self.assert_failure(refused, "unavailable")
         self.assertIn("can't call MCP tools directly", refused["error"]["message"])
         self.assert_failure(self.call_cli("mcp", "call", "--tool", profile, expected_status=1)[0], "unavailable")
+        session_events = lambda name: sum(event.get("event") == name for event in self.diagnostic_events())
+        self.wait_for(lambda: session_events("mcp.call.session.stopped") >= session_events("mcp.call.session.started"),
+                      "Every warm session this case started stops before the next case uses the daemon.", timeout=15)
 
     # case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. As many further runs held at once as the machine has CPUs, from another plugin, all start and are listed running, and the bridge still answers other requests at once while they run. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
     def test_plugin_agent_run_finishes_and_recovers(self):
