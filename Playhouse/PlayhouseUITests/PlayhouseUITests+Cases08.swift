@@ -644,7 +644,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(try tasksFromBoardList().count, 0)
         attachScreenshot(named: "Failed task deletion can be retried after repository recovery")
     }
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape: the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
     func test_whole_screen_appearance() throws {
         // Both themes navigate eight screens, then dark shows every other screen, modal and menu.
         executionTimeAllowance = 600
@@ -794,7 +794,8 @@ extension PlayhouseUITests {
     }
 
     /// A menu's, popover's or help tag's pixels in the screen rectangle `frame`, one sample per
-    /// point, as the GTK case's `popupPixels`: the brightest channel at its corners (a point in),
+    /// point, as the GTK case's `popupPixels`: the brightest channel at its corners (a point in,
+    /// outside its rounded corners),
     /// for each band (a screen row range), where its runs of ink start, in points from its leading
     /// edge, and its brightest channel anywhere. Ink is what differs from the popup's background
     /// 4 points in.
@@ -830,10 +831,10 @@ extension PlayhouseUITests {
         return (corners, runs, peak)
     }
 
-    /// No corner of a menu, popover or help tag is black: its rounded corners show what lies
-    /// behind it, where GTK without a compositor once drew black.
+    /// No corner of a menu, popover or help tag is black: outside its rounded shape it shows what
+    /// lies behind it, where GTK without a compositor draws black unless the popup is cut to its outline.
     private func assertNoBlackCorners(_ corners: [Int], _ popup: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(corners.count == 4 && corners.allSatisfy { $0 >= 12 }, "\(popup) draws nothing black around its shape: corners \(corners)", file: file, line: line)
+        XCTAssertTrue(!corners.isEmpty && corners.allSatisfy { $0 >= 12 }, "\(popup) draws nothing black around its shape: corners \(corners)", file: file, line: line)
     }
 
     /// The screens, modals and menus `test_whole_screen_appearance` shows in dark appearance only,
@@ -944,7 +945,18 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("scheduled-tasks-empty").waitToExist(timeout: 10))
         settle()
         capture("scheduled-popover-empty")
-        assertNoBlackCorners(popupPixels(app.popovers.firstMatch.frame).corners, "The Scheduled Tasks popover")
+        // Its lower corners (its top rises past the window) and the window beside its arrow show
+        // what lies under it, never black.
+        assertNoBlackCorners(Array(popupPixels(app.popovers.firstMatch.frame).corners.suffix(2)), "The Scheduled Tasks popover")
+        // Its arrow points at the row, outlined like its border, just past the row's trailing edge.
+        let entry = element("plugin-entry-scheduled-tasks").frame
+        let arrow = popupPixels(CGRect(x: entry.maxX + 1, y: entry.midY - 4, width: 8, height: 9)).peak
+        XCTAssertGreaterThanOrEqual(arrow, 60, "The Scheduled Tasks popover's arrow points at its row, outlined.")
+        // The arrow keeps the popover's body off the row; without it the body sits against the row.
+        let schedulesSurface = element("plugin-surface-scheduled-tasks").frame
+        XCTAssertGreaterThanOrEqual(schedulesSurface.minX - entry.maxX, 12, "The Scheduled Tasks popover's arrow keeps its body off the row: \(schedulesSurface) beside \(entry).")
+        let besideArrow = [entry.midY - 13, entry.midY + 9].map { popupPixels(CGRect(x: entry.maxX + 2, y: $0, width: 4, height: 4)).peak }
+        assertNoBlackCorners(besideArrow, "The Scheduled Tasks popover beside its arrow")
         closeScheduledTasksPopover()
         _ = try runCLI(["schedule", "set", longTitle, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily summary"])
         _ = try runCLI(["schedule", "set", shortcuts, "--prompt", "Write the weekly report.", "--repeat", "weekly", "--weekday", "fri", "--time", "17:15", "--title", "Weekly report"])

@@ -95,9 +95,9 @@ platforms, so only element crops list their sizes.
 | Board | `screen-board-light` | window | advisory | 6.11% | 2.34% |  |
 | Board | `screen-board-busy-dark` | window | advisory | 39.22% | 9.83% |  |
 | Board | `screen-done-archive-dark` | window | advisory | 40.47% | 9.97% |  |
-| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 46.75% | 9.21% |  |
-| Board | `screen-scheduled-popover-dark` | window | advisory | 42.39% | 8.37% |  |
-| Board | `screen-monitors-popover-dark` | window | advisory | 36.94% | 7.51% |  |
+| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 46.76% | 9.26% |  |
+| Board | `screen-scheduled-popover-dark` | window | advisory | 42.40% | 8.43% |  |
+| Board | `screen-monitors-popover-dark` | window | advisory | 36.96% | 7.62% |  |
 | Task dialogs | `screen-rename-sheet-dark` | window | advisory | 100.00% | 14.97% |  |
 | Task dialogs | `screen-labels-sheet-dark` | window | advisory | 100.00% | 14.21% |  |
 | Task dialogs | `screen-add-to-epic-dark` | window | advisory | 100.00% | 14.34% |  |
@@ -105,8 +105,8 @@ platforms, so only element crops list their sizes.
 | Task dialogs | `screen-new-task-dark` | window | advisory | 25.61% | 1.78% |  |
 | Conversation | `screen-task-conversation-dark` | window | advisory | 25.16% | 1.67% |  |
 | Conversation | `screen-task-conversation-light` | window | advisory | 3.67% | 1.57% |  |
-| Conversation | `screen-repository-popover-dark` | window | advisory | 31.92% | 2.20% |  |
-| Conversation | `screen-repository-popover-light` | window | advisory | 10.96% | 1.95% |  |
+| Conversation | `screen-repository-popover-dark` | window | advisory | 31.93% | 2.32% |  |
+| Conversation | `screen-repository-popover-light` | window | advisory | 10.94% | 1.99% |  |
 | Conversation | `screen-transcript-dark` | window | advisory | 31.17% | 4.83% |  |
 | Conversation | `screen-transcript-history-dark` | window | advisory | 35.74% | 4.88% |  |
 | Conversation | `screen-running-turn-dark` | window | advisory | 27.45% | 3.45% |  |
@@ -123,17 +123,17 @@ platforms, so only element crops list their sizes.
 | Pages | `plugin-catalog-dark` | element | advisory | 100.00% | 99.91% | 1114×680 · 1680×900 |
 | Pages | `screen-skills-rules-dark` | window | advisory | 31.67% | 2.68% |  |
 | Pages | `screen-skills-mcp-dark` | window | advisory | 31.87% | 2.80% |  |
-| Menus and pickers | `task-context-menu-dark` | element | tolerance (Δ16, ≤32%, ±10 px) | 97.67% | 24.83% | 126×130 · 134×132 |
+| Menus and pickers | `task-context-menu-dark` | element | tolerance (Δ16, ≤32%, ±10 px) | 97.68% | 24.92% | 126×130 · 134×132 |
 | Menus and pickers | `plugins-menu-dark` | element | advisory | 99.95% | 98.20% | 416×272 · 433×269 |
 | Menus and pickers | `debug-menu-dark` | element | advisory | 100.00% | 98.75% | 171×58 · 181×58 |
-| Menus and pickers | `provider-picker-dark` | element | tolerance (Δ16, ≤33%, ±16 px) | 99.96% | 26.06% | 144×93 · 157×95 |
-| Menus and pickers | `model-picker-dark` | element | tolerance (Δ16, ≤24%, ±12 px) | 97.10% | 16.76% | 346×202 · 338×198 |
-| Menus and pickers | `chat-tooltip-dark` | element | tolerance (Δ16, ≤50%, ±40 px) | 99.87% | 41.27% | 189×18 · 222×18 |
+| Menus and pickers | `provider-picker-dark` | element | tolerance (Δ16, ≤33%, ±16 px) | 99.96% | 26.12% | 144×93 · 157×95 |
+| Menus and pickers | `model-picker-dark` | element | tolerance (Δ16, ≤24%, ±12 px) | 97.01% | 19.53% | 346×202 · 338×210 |
+| Menus and pickers | `chat-tooltip-dark` | element | tolerance (Δ16, ≤50%, ±40 px) | 99.95% | 40.74% | 189×18 · 222×18 |
 | Elements | `element-task-card-dark` | element | advisory | 99.71% | 10.49% | 236×96 · 236×99 |
 | Elements | `element-new-task-button-dark` | element | advisory | 99.20% | 99.09% | 120×30 · 124×24 |
 | Elements | `element-chat-row-dark` | element | advisory | 99.98% | 8.90% | 192×34 · 192×33 |
 | Elements | `element-done-archive-icon-dark` | element | advisory | 99.61% | 31.34% | 54×38 · 54×30 |
-| Elements | `element-menu-row-dark` | element | tolerance (Δ16, ≤30%, ±8 px) | 99.64% | 22.06% | 126×24 · 122×24 |
+| Elements | `element-menu-row-dark` | element | tolerance (Δ16, ≤30%, ±8 px) | 99.64% | 22.85% | 126×24 · 122×24 |
 | Elements | `element-stop-button-dark` | element | advisory | 98.75% | 22.16% | 31×31 · 31×31 |
 
 ## Differences to expect

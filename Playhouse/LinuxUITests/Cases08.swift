@@ -814,7 +814,7 @@ extension LinuxUIFixture {
         try attach("failed-delete-retried-after-repository-recovery")
     }
 
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape: the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
     func test_whole_screen_appearance() throws {
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-screens")
         try launchApp(defaultParent: fixture.parent.path)
@@ -1024,7 +1024,19 @@ extension LinuxUIFixture {
         try settle()
         try capture("scheduled-popover-empty")
         let schedulesPopover = try unwrap(try popoverWindowBounds(containing: emptySchedules), "The Scheduled Tasks popover should be on screen.")
-        try assertNoBlackCorners(try popupPixels(schedulesPopover).corners, "The Scheduled Tasks popover")
+        // Its lower corners (its top rises past the window, over the screen's own background) and
+        // the window beside its arrow show what lies under it, never black.
+        try assertNoBlackCorners(Array(try popupPixels(schedulesPopover).corners.suffix(2)), "The Scheduled Tasks popover")
+        // Its arrow points at the row, outlined like its border, just past the row's trailing edge.
+        let entry = try waitFor("plugin-entry-scheduled-tasks")
+        let arrow = try popupPixels([entry.right + 1, entry.midY - 4, 8, 9]).peak
+        try assert(arrow >= 60, "The Scheduled Tasks popover's arrow should point at its row, outlined: brightest channel \(arrow)")
+        // The arrow keeps the popover's body off the row; without it the body sits against the row.
+        let schedulesSurface = try waitFor("plugin-surface-scheduled-tasks")
+        try assert(schedulesSurface.left - entry.right >= 12,
+                   "The Scheduled Tasks popover's arrow should keep its body off the row: \(schedulesSurface.bounds) beside \(entry.bounds)")
+        let besideArrow = try [entry.midY - 13, entry.midY + 9].map { try popupPixels([entry.right + 2, $0, 4, 4]).peak }
+        try assertNoBlackCorners(besideArrow, "The Scheduled Tasks popover beside its arrow")
         try closeScheduledTasksPopover()
         try cli(["schedule", "set", longTitle, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily summary"])
         try cli(["schedule", "set", shortcuts, "--prompt", "Write the weekly report.", "--repeat", "weekly", "--weekday", "fri", "--time", "17:15", "--title", "Weekly report"])
@@ -1399,7 +1411,7 @@ extension LinuxUIFixture {
     }
 
     /// A popup's pixels in the screen rectangle `bounds`, as the macOS `popupPixels`: the
-    /// brightest channel at its corners (a point in), and, for each band (a screen row range),
+    /// brightest channel at its corners (a point in, outside its rounded corners), and, for each band (a screen row range),
     /// where its runs of ink start, in points from the popup's leading edge, and its brightest
     /// channel anywhere. Ink is what differs from the popup's background 4 points in.
     private func popupPixels(_ bounds: [Int], bands: [(Int, Int)] = []) throws -> (corners: [Int], runs: [[Int]], peak: Int) {
@@ -1426,11 +1438,11 @@ extension LinuxUIFixture {
         return (result["corners"] as? [Int] ?? [], result["runs"] as? [[Int]] ?? [], result["peak"] as? Int ?? 0)
     }
 
-    /// No corner of a popup is black: GTK draws a popup's transparent margin and rounded corners
-    /// black where nothing composites them, while a macOS menu, popover or help tag shows what
-    /// lies behind them.
+    /// No corner of a popup is black: outside its rounded shape it shows what lies under it, as a
+    /// macOS menu, popover or help tag does, where GTK without a compositor draws black unless the
+    /// popup is cut to its outline.
     private func assertNoBlackCorners(_ corners: [Int], _ popup: String) throws {
-        try assert(corners.count == 4 && corners.allSatisfy { $0 >= 12 }, "\(popup) should draw nothing black around its shape: corners \(corners)")
+        try assert(!corners.isEmpty && corners.allSatisfy { $0 >= 12 }, "\(popup) should draw nothing black around its shape: corners \(corners)")
     }
 
     /// Samples the element's on-screen pixel at the normalized point, as the macOS `assertPixel`.

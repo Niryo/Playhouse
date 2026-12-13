@@ -5,6 +5,7 @@
 #include <signal.h>
 #include <glib-unix.h>
 #include <dlfcn.h>
+#include <string.h>
 
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
@@ -618,10 +619,11 @@ static inline void playhouse_present_active_window(void) {
  * until its first frame. On an X11 display without a compositing manager (Xvfb with openbox, a
  * bare window manager) transparency isn't composited, so all of that shows as opaque black:
  * black corners and margins around every popup, and a black block where a menu opens before
- * its rows are drawn. There, popups are square, shadowless and arrowless, and their window
- * starts out in their own background color; a composited desktop keeps the theme's rounded,
- * shadowed popups. The colors, sizes and menu rows below follow macOS's menus, popovers and
- * help tags in each appearance. */
+ * its rows are drawn. There, each popup window starts out in its own background color and is cut
+ * to its outline with the X Shape extension, which needs no compositor: its rounded shape and a
+ * popover's arrow, wherever GTK points it (`playhouse_popup_reshape`). A composited desktop keeps
+ * GTK's own transparent popups, with their shadows. The colors, borders, sizes and menu rows below
+ * follow macOS's menus, popovers and help tags in each appearance. */
 
 typedef struct {
     guint32 background, tooltip_background;
@@ -653,9 +655,12 @@ static void playhouse_popups_restyle(void) {
     PlayhousePopupColors colors = playhouse_popup_colors(display);
     gboolean dark = playhouse_popups_dark(display);
     gchar *css = g_strdup_printf(
-        "popover > contents, popover > arrow { background-color: #%06x; color: %s; }\n"
+        // A popover and its arrow, outlined as a macOS popover; corners rounded as macOS rounds a
+        // popover and a menu.
+        "popover > contents, popover > arrow { background-color: #%06x; color: %s; border: 1px solid %s; }\n"
+        "popover > contents { border-radius: 10px; }\n"
         // A menu: 5-point insets above and below its rows, as an NSMenu.
-        "popover.menu > contents { padding: 5px 0; }\n"
+        "popover.menu > contents { padding: 5px 0; border-radius: 6px; }\n"
         // A row: 24 points tall, its highlight inset 5 points from the menu's sides, its title
         // 16 points from the menu's leading edge (39 after a leading icon).
         "popover.menu button.ph-menu-row { min-height: 24px; padding: 0 14px 0 11px; margin: 0 5px; border-radius: 4px;"
@@ -673,7 +678,7 @@ static void playhouse_popups_restyle(void) {
         " padding: 1px 5px; box-shadow: none; }\n"
         "tooltip.background label { font-size: 11px; }\n"
         "tooltip.background > box { border-spacing: 0; }\n",
-        colors.background, dark ? "#f6f6f6" : "#1d1d1f",
+        colors.background, dark ? "#f6f6f6" : "#1d1d1f", dark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)",
         dark ? "#f6f6f6" : "#1d1d1f",
         dark ? "#1d64d0" : "#2c91fb",
         dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.3)",
@@ -681,9 +686,8 @@ static void playhouse_popups_restyle(void) {
         dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)",
         colors.tooltip_background, dark ? "#f2f2f2" : "#1d1d1f", dark ? "#424546" : "#c6c6c6");
     gchar *full = playhouse_display_composited(display) ? g_strdup(css) : g_strconcat(css,
-        // Nothing to composite the transparent margin and corners into: square, shadowless popups.
-        "popover > contents, tooltip.background { border-radius: 0; box-shadow: none; }\n"
-        "popover > contents { border: 1px solid ", dark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.14)", "; }\n", NULL);
+        // Nothing to composite a shadow into: the popup is cut to its own outline instead.
+        "popover > contents, tooltip.background { box-shadow: none; }\n", NULL);
     gtk_css_provider_load_from_string(provider, full);
     g_free(full);
     g_free(css);
@@ -766,6 +770,121 @@ static void playhouse_popup_fill_window(GdkSurface *surface, guint32 rgb) {
     set_background(gdk_x11_display_get_xdisplay(display), gdk_x11_surface_get_xid(surface), pixel);
 }
 
+/// An X rectangle (Xlib's `XRectangle`).
+typedef struct {
+    short x, y;
+    unsigned short width, height;
+} PlayhouseXRectangle;
+
+/// What a popup's outline follows: its size, where it opened and (for a popover) what it points
+/// at and where its content sits.
+typedef struct {
+    int width, height, x, y, content[4], pointing[4];
+} PlayhousePopupGeometry;
+
+/// The pixels of `width` × `height` inside a rounded rectangle, as a region.
+static cairo_region_t *playhouse_rounded_region(int width, int height, double x, double y, double w, double h, double radius) {
+    cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, MAX(width, 1), MAX(height, 1));
+    cairo_t *cr = cairo_create(image);
+    radius = MIN(radius, MIN(w, h) / 2);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - radius, y + radius, radius, -G_PI / 2, 0);
+    cairo_arc(cr, x + w - radius, y + h - radius, radius, 0, G_PI / 2);
+    cairo_arc(cr, x + radius, y + h - radius, radius, G_PI / 2, G_PI);
+    cairo_arc(cr, x + radius, y + radius, radius, G_PI, 3 * G_PI / 2);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    cairo_region_t *region = gdk_cairo_region_create_from_surface(image);
+    cairo_surface_destroy(image);
+    return region;
+}
+
+/// Cuts an X11 popup window to its outline (the X Shape extension's bounding shape), so on a
+/// display without a compositor nothing outside the popup's rounded shape and arrow is drawn:
+/// that area shows what is under the popup, as a composited one does. A popover with an arrow
+/// takes the outline GTK computes for its input region (its rounded content and its arrow, on
+/// the side and at the point GTK placed it); a menu and a tooltip are their rounded content.
+/// The outline is set again whenever the popup's geometry changes, so the arrow follows the
+/// popover as it flips, slides or follows its anchor.
+static void playhouse_popup_reshape(GdkFrameClock *clock, GtkWidget *widget) {
+    extern void *gdk_x11_display_get_xdisplay(GdkDisplay *display);
+    extern unsigned long gdk_x11_surface_get_xid(GdkSurface *surface);
+    GdkSurface *surface = gtk_widget_get_mapped(widget) ? gtk_native_get_surface(GTK_NATIVE(widget)) : NULL;
+    if (!surface) return;
+    if (playhouse_display_composited(gdk_surface_get_display(surface))) {
+        // A compositor started since the popup was cut: it draws GTK's transparent popup whole again.
+        if (!g_object_get_data(G_OBJECT(widget), "playhouse-popup-shaped")) return;
+        void (*combine_mask)(void *, unsigned long, int, int, int, unsigned long, int) =
+            (void (*)(void *, unsigned long, int, int, int, unsigned long, int))dlsym(RTLD_DEFAULT, "XShapeCombineMask");
+        if (combine_mask) combine_mask(gdk_x11_display_get_xdisplay(gdk_surface_get_display(surface)), gdk_x11_surface_get_xid(surface),
+                                       0 /* ShapeBounding */, 0, 0, 0 /* None */, 0 /* ShapeSet */);
+        g_object_set_data(G_OBJECT(widget), "playhouse-popup-shaped", NULL);
+        return;
+    }
+    GtkPopover *popover = GTK_IS_POPOVER(widget) ? GTK_POPOVER(widget) : NULL;
+    GtkWidget *content = popover ? gtk_widget_get_first_child(widget) : NULL;
+    PlayhousePopupGeometry geometry = { gdk_surface_get_width(surface), gdk_surface_get_height(surface),
+                                        gdk_popup_get_position_x(GDK_POPUP(surface)), gdk_popup_get_position_y(GDK_POPUP(surface)) };
+    graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, geometry.width, geometry.height);
+    double offset_x = 0, offset_y = 0;
+    if (content && gtk_widget_compute_bounds(content, widget, &bounds)) {
+        gtk_native_get_surface_transform(GTK_NATIVE(widget), &offset_x, &offset_y);
+        bounds.origin.x += offset_x;
+        bounds.origin.y += offset_y;
+    }
+    geometry.content[0] = (int)bounds.origin.x, geometry.content[1] = (int)bounds.origin.y;
+    geometry.content[2] = (int)bounds.size.width, geometry.content[3] = (int)bounds.size.height;
+    GdkRectangle pointing = { 0 };
+    if (popover) gtk_popover_get_pointing_to(popover, &pointing);
+    geometry.pointing[0] = pointing.x, geometry.pointing[1] = pointing.y, geometry.pointing[2] = pointing.width, geometry.pointing[3] = pointing.height;
+    PlayhousePopupGeometry *shaped = g_object_get_data(G_OBJECT(widget), "playhouse-popup-shaped");
+    if (shaped && memcmp(shaped, &geometry, sizeof geometry) == 0) return;
+    // Xlib and libXext are GDK's X11 backend's own; looking them up keeps the app from linking them.
+    typedef PlayhouseXRectangle *(*GetRectangles)(void *, unsigned long, int, int *, int *);
+    typedef void (*CombineRectangles)(void *, unsigned long, int, int, int, PlayhouseXRectangle *, int, int, int);
+    GetRectangles get_rectangles = (GetRectangles)dlsym(RTLD_DEFAULT, "XShapeGetRectangles");
+    CombineRectangles combine = (CombineRectangles)dlsym(RTLD_DEFAULT, "XShapeCombineRectangles");
+    int (*xfree)(void *) = (int (*)(void *))dlsym(RTLD_DEFAULT, "XFree");
+    if (!get_rectangles || !combine || !xfree) return;
+
+    void *xdisplay = gdk_x11_display_get_xdisplay(gdk_surface_get_display(surface));
+    unsigned long xid = gdk_x11_surface_get_xid(surface);
+    int scale = gdk_surface_get_scale_factor(surface);
+    cairo_region_t *region;
+    if (popover && gtk_popover_get_has_arrow(popover)) {
+        // GTK's input region is the popover's outline: its rounded content and its arrow.
+        int count = 0, ordering = 0;
+        PlayhouseXRectangle *input = get_rectangles(xdisplay, xid, 2 /* ShapeInput */, &count, &ordering);
+        region = cairo_region_create();
+        for (int i = 0; i < count; i++) {
+            cairo_rectangle_int_t rect = { input[i].x, input[i].y, input[i].width, input[i].height };
+            cairo_region_union_rectangle(region, &rect);
+        }
+        if (input) xfree(input);
+        if (count == 0) {
+            cairo_region_destroy(region);
+            return;
+        }
+        scale = 1;
+    } else {
+        double radius = popover ? (gtk_widget_has_css_class(widget, "menu") ? 6 : 10) : 4;
+        region = playhouse_rounded_region(geometry.width, geometry.height, bounds.origin.x, bounds.origin.y,
+                                          bounds.size.width, bounds.size.height, radius);
+    }
+    int n = cairo_region_num_rectangles(region);
+    PlayhouseXRectangle *rects = g_new(PlayhouseXRectangle, MAX(n, 1));
+    for (int i = 0; i < n; i++) {
+        cairo_rectangle_int_t rect;
+        cairo_region_get_rectangle(region, i, &rect);
+        rects[i] = (PlayhouseXRectangle){ rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
+    }
+    combine(xdisplay, xid, 0 /* ShapeBounding */, 0, 0, rects, n, 0 /* ShapeSet */, 0 /* Unsorted */);
+    g_free(rects);
+    cairo_region_destroy(region);
+    g_object_set_data_full(G_OBJECT(widget), "playhouse-popup-shaped", g_memdup2(&geometry, sizeof geometry), g_free);
+}
+
 static gboolean playhouse_popup_realize_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
     GObject *object = g_value_get_object(&values[0]);
     gboolean tooltip = g_strcmp0(G_OBJECT_TYPE_NAME(object), "GtkTooltipWindow") == 0;
@@ -783,7 +902,13 @@ static gboolean playhouse_popup_realize_hook(GSignalInvocationHint *hint, guint 
     if (!playhouse_display_composited(gdk_surface_get_display(surface))) {
         PlayhousePopupColors colors = playhouse_popup_colors(gdk_surface_get_display(surface));
         playhouse_popup_fill_window(surface, tooltip ? colors.tooltip_background : colors.background);
-        if (!tooltip) gtk_popover_set_has_arrow(GTK_POPOVER(object), FALSE);
+        // A new surface needs its outline set; the frame clock is its parent window's.
+        g_object_set_data(object, "playhouse-popup-shaped", NULL);
+        GdkFrameClock *clock = gdk_surface_get_frame_clock(surface);
+        if (clock && g_object_get_data(object, "playhouse-popup-clock") != clock) {
+            g_object_set_data(object, "playhouse-popup-clock", clock);
+            g_signal_connect_object(clock, "after-paint", G_CALLBACK(playhouse_popup_reshape), object, 0);
+        }
     }
     return TRUE;
 }
