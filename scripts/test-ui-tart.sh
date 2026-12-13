@@ -31,6 +31,7 @@ usage() {
 	cat <<'USAGE'
 Usage: scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] [--show-vm] [--live-provider <claude|codex>] [--case <case-id>]...
        scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --atom-references
+       scripts/test-ui-tart.sh [--vm <tart-vm>] --perf-reference <sizes>:<runs>:<soak minutes>:<idle seconds>
 
 Runs visible UI tests in a persistent Tart macOS VM. It snapshots the checkout
 inside the VM and copies test artifacts back to the host.
@@ -38,6 +39,8 @@ Pass --show-vm to open the VM display through Screen Sharing.
 The VM remains running for subsequent focused runs by default.
 Pass --atom-references to render the macOS atom snapshot references in the VM
 instead of running UI tests, replacing scripts/atom-snapshots/macos.
+Pass --perf-reference to drive the Linux performance harness's scenarios on macOS
+instead of running UI tests; scripts/perf/run-macos-tart.sh runs it and reads the results.
 Pass --stop-vm-after-run to stop it after this invocation.
 Pass --reset-vm-state to terminate leftover app/test processes first.
 The runner holds the host repository's .e2e.lock for the full UI test session.
@@ -64,6 +67,7 @@ live_provider=""
 keep_vm=1
 reset_vm_state=0
 atom_references=0
+perf_reference=""
 while (($#)); do
 	case "$1" in
 		--vm)
@@ -97,6 +101,11 @@ while (($#)); do
 		--reset-vm-state)
 			reset_vm_state=1
 			shift
+			;;
+		--perf-reference)
+			# scripts/perf/run-macos-tart.sh: <sizes>:<runs>:<soak minutes>:<idle seconds>.
+			perf_reference="${2:?--perf-reference needs <sizes>:<runs>:<soak minutes>:<idle seconds>}"
+			shift 2
 			;;
 		--atom-references)
 			atom_references=1
@@ -134,6 +143,12 @@ if (( atom_references == 1 )); then
 		exit 2
 	fi
 	ui_cases=(--atom-references)
+elif [[ -n "$perf_reference" ]]; then
+	if ((${#ui_cases[@]} > 0)) || [[ -n "$live_provider" ]]; then
+		printf 'Use --perf-reference without --case or --live-provider.\n' >&2
+		exit 2
+	fi
+	ui_cases=(--perf-harness "$perf_reference")
 elif ((${#ui_cases[@]} == 0)); then
 	ui_cases=(--all-cases)
 fi

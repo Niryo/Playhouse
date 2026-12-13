@@ -1,6 +1,9 @@
 #include <fontconfig/fontconfig.h>
 #include <gtk/gtk.h>
 #include <math.h>
+#include <unistd.h>
+#include <signal.h>
+#include <glib-unix.h>
 
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
@@ -2173,4 +2176,246 @@ static inline void playhouse_gtk_add_hover_handler(GtkWidget *widget, void *cont
     g_signal_connect(controller, "enter", G_CALLBACK(playhouse_hover_entered), handler);
     g_signal_connect(controller, "leave", G_CALLBACK(playhouse_hover_left), handler);
     gtk_widget_add_controller(widget, controller);
+}
+
+// MARK: Performance log
+
+/// The performance harness's event log (`scripts/linux/perf`), written only while the app runs
+/// with PLAYHOUSE_LINUX_PERF set to its path. Each line is `<event> <monotonic µs> …`, on the
+/// clock the harness reads, so it can time an input it sent to the frames that followed:
+///   render <t> <toplevel|popup> <native type> <surface> <layouts> <commits> <texts>
+///                                   a frame that drew the surface finished, with the
+///                                   SwiftCrossUI layout work done since the previous frame
+///   surface-mapped <t> <kind> <type> <surface>, surface-unmapped …
+///   map <t> <id> <x> <y> <w> <h> <native type>, unmap <t> <id>
+///                                   a widget whose identifier starts with one of
+///                                   PLAYHOUSE_LINUX_PERF_WATCH's comma-separated prefixes was
+///                                   mapped (with its bounds in its window) or unmapped
+///   mark <t> <name>                 a point the app reports itself (`playhouse_perf_mark`)
+///   beat <t>                        the main loop is free (every 250 ms)
+///   stall <start> <end>             the main loop ran nothing else for over 100 ms
+///   where <t> <id> <x> <y> <w> <h> <native type>, then located <t>
+///                                   on SIGHUP, every mapped watched widget's current bounds
+///   ticker <t> <on|off>             SIGUSR1 stops the beats and stall checks, so they add no
+///                                   wakeups while the harness measures idle CPU; SIGUSR2 resumes
+typedef void (*playhouse_perf_stats_fn)(long *layouts, long *commits, long *texts);
+
+typedef struct {
+    FILE *out;
+    char **watch;
+    playhouse_perf_stats_fn stats;
+    long layouts, commits, texts;
+    guint ticker;
+    gint64 lastTick, lastBeat;
+    const char *toplevelRendered, *popupRendered;
+    GdkSurface *toplevelSurface, *popupSurface;
+    GPtrArray *mapped;
+} PlayhousePerfLog;
+
+/// One log per process. Swift emits a header's static functions into each object file that
+/// inlines them, so the state hangs off the display rather than a static variable.
+static PlayhousePerfLog *playhouse_perf_log(void) {
+    static PlayhousePerfLog none;
+    GdkDisplay *display = gdk_display_get_default();
+    PlayhousePerfLog *log = display ? g_object_get_data(G_OBJECT(display), "playhouse-perf-log") : NULL;
+    return log ? log : &none;
+}
+
+static inline void playhouse_perf_mark(const char *name) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    if (log->out) fprintf(log->out, "mark %lld %s\n", (long long)g_get_monotonic_time(), name);
+}
+
+static const char *playhouse_perf_surface_kind(GdkSurface *surface) {
+    return GDK_IS_POPUP(surface) ? "popup" : "toplevel";
+}
+
+/// GTK's own `render` handler stops the signal's emission, so a surface's drawing is seen from
+/// an emission hook, and its frame is logged once the frame clock finishes the frame.
+static gboolean playhouse_perf_rendering(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    GdkSurface *surface = g_value_get_object(&values[0]);
+    const char *type = g_object_get_data(G_OBJECT(surface), "playhouse-perf");
+    if (GDK_IS_POPUP(surface)) {
+        log->popupRendered = type ? type : "popup";
+        log->popupSurface = surface;
+    } else {
+        log->toplevelRendered = type ? type : "toplevel";
+        log->toplevelSurface = surface;
+    }
+    return TRUE;
+}
+
+/// Writes `<kind> <t> <id> <x> <y> <w> <h> <native type>` when the widget's identifier is watched.
+static void playhouse_perf_write_bounds(PlayhousePerfLog *log, const char *kind, long long now, GtkWidget *widget) {
+    const char *identifier = gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget));
+    if (!identifier) return;
+    for (char **prefix = log->watch; *prefix; prefix++) {
+        if (**prefix && g_str_has_prefix(identifier, *prefix)) {
+            graphene_rect_t bounds;
+            GtkWidget *native = GTK_WIDGET(gtk_widget_get_native(widget));
+            if (!native || !gtk_widget_compute_bounds(widget, native, &bounds)) graphene_rect_init(&bounds, -1, -1, 0, 0);
+            fprintf(log->out, "%s %lld %s %.0f %.0f %.0f %.0f %s\n", kind, now, identifier, bounds.origin.x, bounds.origin.y,
+                    bounds.size.width, bounds.size.height, native ? G_OBJECT_TYPE_NAME(native) : "-");
+            return;
+        }
+    }
+}
+
+/// Reports the watched widgets mapped since the last frame. An atom names its widget after
+/// inserting it, so the identifier is read once the frame that shows it is done.
+static void playhouse_perf_report_mapped(PlayhousePerfLog *log) {
+    if (!log->mapped || !log->mapped->len) return;
+    long long now = (long long)g_get_monotonic_time();
+    for (guint index = 0; index < log->mapped->len; index++) {
+        GtkWidget *widget = g_ptr_array_index(log->mapped, index);
+        if (gtk_widget_get_mapped(widget)) playhouse_perf_write_bounds(log, "map", now, widget);
+    }
+    g_ptr_array_set_size(log->mapped, 0);
+}
+
+static void playhouse_perf_locate_widget(PlayhousePerfLog *log, long long now, GtkWidget *widget) {
+    if (!gtk_widget_get_mapped(widget)) return;
+    playhouse_perf_write_bounds(log, "where", now, widget);
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        playhouse_perf_locate_widget(log, now, child);
+}
+
+/// SIGHUP: writes a `where` line with the current bounds of every mapped watched widget, then
+/// `located`, so the harness finds controls without reading the accessibility tree (a client
+/// reading it makes GTK send D-Bus updates for every change, which would slow what it measures).
+static gboolean playhouse_perf_locate(gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    long long now = (long long)g_get_monotonic_time();
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint index = 0; log->watch && index < g_list_model_get_n_items(windows); index++) {
+        GtkWidget *window = g_list_model_get_item(windows, index);
+        playhouse_perf_locate_widget(log, now, window);
+        g_object_unref(window);
+    }
+    fprintf(log->out, "located %lld\n", now);
+    return G_SOURCE_CONTINUE;
+}
+
+static void playhouse_perf_frame_painted(GdkFrameClock *clock, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    playhouse_perf_report_mapped(log);
+    if (!log->toplevelRendered && !log->popupRendered) return;
+    long layouts = 0, commits = 0, texts = 0;
+    if (log->stats) log->stats(&layouts, &commits, &texts);
+    long long now = (long long)g_get_monotonic_time();
+    if (log->toplevelRendered)
+        fprintf(log->out, "render %lld toplevel %s %p %ld %ld %ld\n", now, log->toplevelRendered, log->toplevelSurface,
+                layouts - log->layouts, commits - log->commits, texts - log->texts);
+    if (log->popupRendered)
+        fprintf(log->out, "render %lld popup %s %p %ld %ld %ld\n", now, log->popupRendered, log->popupSurface,
+                log->toplevelRendered ? 0 : layouts - log->layouts, log->toplevelRendered ? 0 : commits - log->commits,
+                log->toplevelRendered ? 0 : texts - log->texts);
+    log->layouts = layouts; log->commits = commits; log->texts = texts;
+    log->toplevelRendered = log->popupRendered = NULL;
+}
+
+static void playhouse_perf_surface_mapped(GdkSurface *surface, GParamSpec *spec, gpointer data) {
+    fprintf(playhouse_perf_log()->out, "surface-%s %lld %s %s %p\n", gdk_surface_get_mapped(surface) ? "mapped" : "unmapped",
+            (long long)g_get_monotonic_time(), playhouse_perf_surface_kind(surface), (const char *)data, (void *)surface);
+}
+
+/// Follows the frames of a native widget's surface (a window, a popover) once.
+static void playhouse_perf_follow_native(GtkWidget *widget) {
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
+    if (!surface || g_object_get_data(G_OBJECT(surface), "playhouse-perf")) return;
+    const char *type = g_intern_string(G_OBJECT_TYPE_NAME(widget));
+    g_object_set_data(G_OBJECT(surface), "playhouse-perf", (gpointer)type);
+    g_signal_connect(surface, "notify::mapped", G_CALLBACK(playhouse_perf_surface_mapped), (gpointer)type);
+    // A popup may share its parent's frame clock; each clock is followed once.
+    GdkFrameClock *clock = gdk_surface_get_frame_clock(surface);
+    if (clock && !g_object_get_data(G_OBJECT(clock), "playhouse-perf")) {
+        g_object_set_data(G_OBJECT(clock), "playhouse-perf", GINT_TO_POINTER(1));
+        g_signal_connect_after(clock, "after-paint", G_CALLBACK(playhouse_perf_frame_painted), NULL);
+    }
+    fprintf(playhouse_perf_log()->out, "surface %lld %s %s %p\n", (long long)g_get_monotonic_time(),
+            playhouse_perf_surface_kind(surface), type, (void *)surface);
+}
+
+static gboolean playhouse_perf_mapping(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    if (!log->out) return TRUE;
+    GtkWidget *widget = g_value_get_object(&values[0]);
+    if (GTK_IS_NATIVE(widget)) playhouse_perf_follow_native(widget);
+    if (!log->watch) return TRUE;
+    if (!data) {
+        g_ptr_array_add(log->mapped, g_object_ref(widget));
+        return TRUE;
+    }
+    const char *identifier = gtk_buildable_get_buildable_id(GTK_BUILDABLE(widget));
+    if (identifier) {
+        for (char **prefix = log->watch; *prefix; prefix++) {
+            if (**prefix && g_str_has_prefix(identifier, *prefix)) {
+                fprintf(log->out, "unmap %lld %s\n", (long long)g_get_monotonic_time(), identifier);
+                break;
+            }
+        }
+    }
+    return TRUE;
+}
+
+static gboolean playhouse_perf_tick(gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    gint64 now = g_get_monotonic_time();
+    if (log->lastTick && now - log->lastTick > 100000)
+        fprintf(log->out, "stall %lld %lld\n", (long long)log->lastTick, (long long)now);
+    if (now - log->lastBeat >= 250000) {
+        fprintf(log->out, "beat %lld\n", (long long)now);
+        log->lastBeat = now;
+    }
+    log->lastTick = now;
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean playhouse_perf_toggle_ticker(gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    gboolean on = GPOINTER_TO_INT(data);
+    if (on && !log->ticker) {
+        log->lastTick = 0;
+        log->ticker = g_timeout_add(25, playhouse_perf_tick, NULL);
+    } else if (!on && log->ticker) {
+        g_source_remove(log->ticker);
+        log->ticker = 0;
+    }
+    fprintf(log->out, "ticker %lld %s\n", (long long)g_get_monotonic_time(), on ? "on" : "off");
+    return G_SOURCE_CONTINUE;
+}
+
+/// Starts the log at `path`, following every native surface from now on and the windows that
+/// already exist. `watch` is the comma-separated identifier prefixes to report mapping for.
+static inline void playhouse_perf_install(const char *path, const char *watch, playhouse_perf_stats_fn stats) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display || g_object_get_data(G_OBJECT(display), "playhouse-perf-log")) return;
+    FILE *out = fopen(path, "a");
+    if (!out) return;
+    PlayhousePerfLog *log = g_new0(PlayhousePerfLog, 1);
+    log->out = out;
+    log->mapped = g_ptr_array_new_with_free_func(g_object_unref);
+    g_object_set_data(G_OBJECT(display), "playhouse-perf-log", log);
+    setvbuf(log->out, NULL, _IOLBF, 0);
+    log->watch = watch && *watch ? g_strsplit(watch, ",", -1) : NULL;
+    log->stats = stats;
+    if (stats) stats(&log->layouts, &log->commits, &log->texts);
+    fprintf(log->out, "start %lld %d\n", (long long)g_get_monotonic_time(), (int)getpid());
+    GType widget = GTK_TYPE_WIDGET;
+    g_type_class_unref(g_type_class_ref(widget));
+    g_signal_add_emission_hook(g_signal_lookup("map", widget), 0, playhouse_perf_mapping, NULL, NULL);
+    g_signal_add_emission_hook(g_signal_lookup("unmap", widget), 0, playhouse_perf_mapping, GINT_TO_POINTER(1), NULL);
+    g_type_class_unref(g_type_class_ref(GDK_TYPE_SURFACE));
+    g_signal_add_emission_hook(g_signal_lookup("render", GDK_TYPE_SURFACE), 0, playhouse_perf_rendering, NULL, NULL);
+    g_unix_signal_add(SIGUSR1, playhouse_perf_toggle_ticker, GINT_TO_POINTER(0));
+    g_unix_signal_add(SIGUSR2, playhouse_perf_toggle_ticker, GINT_TO_POINTER(1));
+    g_unix_signal_add(SIGHUP, playhouse_perf_locate, NULL);
+    playhouse_perf_toggle_ticker(GINT_TO_POINTER(1));
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint index = 0; index < g_list_model_get_n_items(windows); index++) {
+        GtkWidget *window = g_list_model_get_item(windows, index);
+        if (gtk_widget_get_realized(window)) playhouse_perf_follow_native(window);
+        g_object_unref(window);
+    }
 }
