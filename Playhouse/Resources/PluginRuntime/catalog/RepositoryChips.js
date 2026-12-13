@@ -14,16 +14,17 @@ function keyed(element, index) {
   return element && React.cloneElement(element, { key: element.key != null ? element.key : String(index) });
 }
 
-// A pull request's link inside its chip, right of the name: the merge icon
-// colored by its state (green open, purple merged, grey closed) and its number.
+// A pull request's link inside its chip, right of the name: its number,
+// colored by its state (green open, purple merged, grey closed).
 function PullRequestLink(props) {
-  var link = props.link, color = link.state === "merged" ? "purple" : link.state === "closed" ? "secondary" : "green";
+  var link = props.link, color = link.state === "merged" ? "purple" : link.state === "closed" ? "gray" : "green";
   return h(Link, {
     url: link.url, testID: props.prefix + "task-header-pr-link-" + link.number, label: "Pull request #" + link.number, value: link.state,
     help: "Open pull request #" + link.number + " of " + link.repository + " on GitHub · " + link.state
-  }, h(Stack, { axis: "h", spacing: 4, paddingY: 7, paddingLeading: 1, paddingTrailing: 7 },
-    h(Icon, { name: "arrow.triangle.merge", size: 11, weight: "semibold", color: color }),
-    h(Text, { size: 13, weight: "semibold", design: "monospaced", color: "primary", lineLimit: 1 }, "#" + link.number)));
+  }, h(Text, {
+    size: 13, weight: "semibold", design: "monospaced", color: color, lineLimit: 1,
+    paddingY: 7, paddingLeading: 1, paddingTrailing: 7
+  }, "#" + link.number));
 }
 
 // One chip per repository, however many worktrees it has: its name, then a
