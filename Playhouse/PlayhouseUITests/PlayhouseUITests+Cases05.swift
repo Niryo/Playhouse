@@ -130,6 +130,8 @@ extension PlayhouseUITests {
         XCTAssertLessThanOrEqual(headerMerged.frame.maxX, headerNew.frame.minX + 1, "The merged PR comes first.")
         XCTAssertTrue(renewedChip.frame.insetBy(dx: -1, dy: -1).contains(headerMerged.frame), "The merged PR sits in the repository's chip.")
         XCTAssertTrue(renewedChip.frame.insetBy(dx: -1, dy: -1).contains(headerNew.frame), "The new PR sits in the same chip.")
+        assertPullRequestNumberColor(headerMerged, state: "merged")
+        assertPullRequestNumberColor(headerNew, state: "open")
         attachElementScreenshot(renewedChip, named: "The renewed repository's chip links its merged and new pull requests")
         element("back-to-board-button").click()
 

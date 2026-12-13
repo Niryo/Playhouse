@@ -257,6 +257,42 @@ extension LinuxUIFixture {
         return output.trimmingCharacters(in: .whitespacesAndNewlines) == "yes"
     }
 
+    /// The average color (0...1) of the saturated pixels in a capture of `element`, as the macOS
+    /// `inkColor(of:)`: tinted text without the surface behind it; nil when none are saturated.
+    func captureInkColor(of element: AccessibleElement, name: String) throws -> (red: Double, green: Double, blue: Double)? {
+        try attachRegionScreenshot([element], named: name, padding: 0)
+        let script = """
+            import sys, colorsys
+            from PIL import Image
+            total, count = [0.0, 0.0, 0.0], 0
+            with Image.open(sys.argv[1]) as image:
+                for r, g, b in image.convert('RGB').getdata():
+                    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+                    if s > 0.35 and v > 0.25:
+                        total = [total[0] + r / 255, total[1] + g / 255, total[2] + b / 255]; count += 1
+            print(' '.join(str(value / count) for value in total) if count >= 8 else 'none')
+            """
+        let output = String(decoding: try command("/usr/bin/python3", ["-c", script, artifacts.appendingPathComponent(name + ".png").path]), as: UTF8.self)
+        let values = output.split(separator: " ").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return values.count == 3 ? (values[0], values[1], values[2]) : nil
+    }
+
+    /// A pull request link's number is colored by its state, as the macOS
+    /// `assertPullRequestNumberColor`: green open, purple merged, grey closed.
+    func assertPullRequestNumberColor(_ link: AccessibleElement, state: String, name: String) throws {
+        let color = try captureInkColor(of: link, name: name)
+        switch state {
+        case "closed":
+            try assert(color == nil, "A closed pull request's number is grey: \(String(describing: color))")
+        case "merged":
+            let ink = color ?? (0, 1, 0)
+            try assert(ink.red > ink.green && ink.blue > ink.green, "A merged pull request's number is purple: \(String(describing: color))")
+        default:
+            let ink = color ?? (1, 0, 1)
+            try assert(ink.green > ink.red + 0.1 && ink.green > ink.blue + 0.1, "An open pull request's number is green: \(String(describing: color))")
+        }
+    }
+
     /// Types a command line into a terminal and presses Return.
     func typeInTerminal(_ terminal: AccessibleElement, _ line: String) throws {
         try click(terminal)

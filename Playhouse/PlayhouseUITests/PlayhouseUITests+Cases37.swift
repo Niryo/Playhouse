@@ -812,6 +812,21 @@ extension PlayhouseUITests {
         return max(abs(lhs.red - rhs.red), abs(lhs.green - rhs.green), abs(lhs.blue - rhs.blue))
     }
 
+    /// A pull request link's number is colored by its state: green open, purple merged, grey closed.
+    func assertPullRequestNumberColor(_ link: XCUIElement, state: String, file: StaticString = #filePath, line: UInt = #line) {
+        let color = inkColor(of: link)
+        switch state {
+        case "closed":
+            XCTAssertNil(color, "A closed pull request's number is grey.", file: file, line: line)
+        case "merged":
+            let ink = color ?? (0, 1, 0)
+            XCTAssertTrue(ink.red > ink.green && ink.blue > ink.green, "A merged pull request's number is purple: \(String(describing: color)).", file: file, line: line)
+        default:
+            let ink = color ?? (1, 0, 1)
+            XCTAssertTrue(ink.green > ink.red + 0.1 && ink.green > ink.blue + 0.1, "An open pull request's number is green: \(String(describing: color)).", file: file, line: line)
+        }
+    }
+
     // case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
     func test_task_labels_tag_cards_beside_their_epic() throws {
         launchApp(defaultParent: fixture.parent.path)

@@ -58,10 +58,11 @@ extension PullRequestLinkModel {
     }
 
     /// The state's color: green while open, purple once merged, grey when closed.
+    /// Grey is a plain color: a link's hierarchical secondary style would take its tint.
     package var stateColor: String {
         switch state {
         case "merged": "purple"
-        case "closed": "secondary"
+        case "closed": "gray"
         default: "green"
         }
     }
@@ -69,7 +70,7 @@ extension PullRequestLinkModel {
 
 /// The task header's pull request links that no repository chip holds (their
 /// repository left the task), composed only of plugin atoms: a capsule per
-/// linked pull request, its merge icon colored by the state the task last
+/// linked pull request, its number colored by the state the task last
 /// recorded, opening the pull request on GitHub. Every other pull request is
 /// linked inside its repository chip.
 package struct TaskHeaderPullRequestLinks: PHView {
@@ -93,8 +94,8 @@ package struct TaskHeaderPullRequestLinks: PHView {
     }
 }
 
-/// A pull request's link, as a repository chip and the header show it: the
-/// merge icon colored by the recorded state and the number, opening the pull
+/// A pull request's link, as a repository chip and the header show it: its
+/// number in the task card's style, colored by the recorded state, opening the pull
 /// request on GitHub. `padding` pads its content, so the padding is clickable.
 package struct PullRequestLink: PHView {
     package let link: PullRequestLinkModel
@@ -109,10 +110,7 @@ package struct PullRequestLink: PHView {
                 help: "Open pull request #\(link.number) of \(link.repository) on GitHub · \(link.state)"
             )
         ) {
-            AtomStack(props: StackProps(axis: "h", spacing: 4), common: padding) {
-                AtomIcon(props: IconProps(name: PHIcon.arrowTriangleMerge.name, size: 11, weight: "semibold", color: link.stateColor))
-                AtomText(props: TextProps(text: "#\(link.number)", size: 13, weight: "semibold", design: "monospaced", color: "primary", lineLimit: 1))
-            }
+            AtomText(props: TextProps(text: "#\(link.number)", size: 13, weight: "semibold", design: "monospaced", color: link.stateColor, lineLimit: 1), common: padding)
         }
     }
 

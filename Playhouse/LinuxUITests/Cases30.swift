@@ -589,6 +589,7 @@ extension LinuxUIFixture {
         try assert(headerLink621.left >= chip.left + chip.width - 1, "The link sits right of the repository name")
         try assert(holds30(capsule, headerLink621) && holds30(capsule, chip), "The link sits inside the repository chip: \(capsule.bounds) \(headerLink621.bounds)")
         try assert(try queryAll("task-header-pr-link-621").count == 1, "No separate link stands outside the chip")
+        try assertPullRequestNumberColor(headerLink621, state: "closed", name: "pr-link-621-closed-ink")
         try attach("Task header links its closed pull request inside the repository chip")
         try attach("The repository chip with its closed pull request link", elementID: "conversation-repository-chip-primary")
         try click(chip)
@@ -622,6 +623,8 @@ extension LinuxUIFixture {
         let earlierHeaderLink = try waitFor("task-header-pr-link-621", timeout: .seconds(5)) { $0.value == "closed" }
         try assert(headerLink623.label == "Pull request #623", "The header link names its pull request: \(headerLink623.label)")
         try assert(earlierHeaderLink.left + earlierHeaderLink.width <= headerLink623.left, "The earlier PR comes first")
+        try assertPullRequestNumberColor(headerLink623, state: "open", name: "pr-link-623-open-ink")
+        try assertPullRequestNumberColor(earlierHeaderLink, state: "closed", name: "pr-link-621-earlier-ink")
         let relinkedChip = try waitFor("conversation-repository-badge-primary", timeout: .seconds(5))
         let relinkedCapsule = try waitFor("conversation-repository-chip-primary", timeout: .seconds(5))
         try assert(earlierHeaderLink.left >= relinkedChip.left + relinkedChip.width - 1, "Both links sit right of the repository name")
