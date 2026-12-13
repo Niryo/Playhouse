@@ -21,6 +21,7 @@ package struct AtomButton<Content: PHView>: PHView {
         PHGtkButton(props: props, common: helpNamingShortcut, diagnostic: diagnostic, file: sourceFile, line: sourceLine, action: action) {
             linuxLabel
         }
+        .phGtkOverhang(horizontal: overhangs ? (props.emphasis ?? 0) + (common.paddingX ?? 0) : 0, vertical: overhangs ? props.emphasis ?? 0 : 0)
         .atomCommon(outsideButton, atom: .button, accessibility: false)
         #else
         if props.style == "menuItem", let title = props.title {
@@ -64,7 +65,10 @@ package struct AtomButton<Content: PHView>: PHView {
         case "bordered", "prominent", "automatic":
             let height: CGFloat = props.controlSize == "small" ? 20 : (props.controlSize == "large" ? 28 : 24)
             let inset: CGFloat = props.controlSize == "small" ? 10 : 12
-            label = PHAnyView(label.padding(.horizontal, inset).frame(minHeight: height))
+            // macOS's bezel keeps its insets above and below a label taller than a line of text,
+            // as beside it: a 30-point icon in a regular bordered button is 38 points tall.
+            let verticalInset = Int((height - 16) / 2)
+            label = PHAnyView(label.padding(.horizontal, inset).padding(.vertical, verticalInset).frame(minHeight: height))
         default:
             if props.controlSize == "large" {
                 label = PHAnyView(label.padding(.vertical, 4))
@@ -128,11 +132,11 @@ package struct AtomButton<Content: PHView>: PHView {
         ])
     }
 
-    #if !os(Linux)
     private var isFixedSize: Bool { common.width != nil || common.height != nil }
     /// A fixed-size capsule already spills past its slot.
     private var overhangs: Bool { props.overhang == true && !isFixedSize }
 
+    #if !os(Linux)
     /// The frame sizes the content: framed outside a 10 pt capsule, a 30 pt
     /// button left its "PR" 10 pt and truncated it to "…". A fixed size is the
     /// button's slot, the click target, and the capsule spills past it;

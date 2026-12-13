@@ -24,14 +24,6 @@ extension PHView {
         if common.fillWidth == true || common.fillHeight == true || common.minWidth != nil ||
             common.minHeight != nil || common.maxWidth != nil || common.maxHeight != nil {
             let placement = alignment ?? stretchAlignment ?? (common.fillWidth == true ? .leading : .center)
-            // SwiftUI's frame grows to what it is offered up to a finite maximum, but this one grows
-            // only to an infinite one: a filling frame with a maximum stretches first, then is capped.
-            let stretchesWidth = common.fillWidth == true && common.maxWidth != nil
-            let stretchesHeight = common.fillHeight == true && common.maxHeight != nil
-            if stretchesWidth || stretchesHeight {
-                view = PHAnyView(view.frame(maxWidth: stretchesWidth ? .infinity : nil, maxHeight: stretchesHeight ? .infinity : nil,
-                                            alignment: placement))
-            }
             view = PHAnyView(view.frame(
                 minWidth: common.minWidth, maxWidth: common.maxWidth ?? (common.fillWidth == true ? .infinity : nil),
                 minHeight: common.minHeight, maxHeight: common.maxHeight ?? (common.fillHeight == true ? .infinity : nil),

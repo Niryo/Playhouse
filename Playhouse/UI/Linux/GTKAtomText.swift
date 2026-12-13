@@ -24,6 +24,7 @@ package struct PHGtkAtomText: PHView {
             .tracking(props.tracking ?? 0)
             .lineSpacing(props.lineSpacing ?? 0)
             .lineLimit(props.lineLimit)
+            .truncationMode(truncationMode)
             .textSelectionEnabled(props.selectable == true)
             .fixedSize(horizontal: false, vertical: props.wrap == true)
     }
@@ -32,6 +33,14 @@ package struct PHGtkAtomText: PHView {
     /// character, which GTK draws through the glyph.
     private static func struckThrough(_ text: String) -> String {
         text.map { $0.isNewline ? String($0) : "\($0)\u{0336}" }.joined()
+    }
+
+    private var truncationMode: Text.TruncationMode {
+        switch props.truncation {
+        case "head": .head
+        case "middle": .middle
+        default: .tail
+        }
     }
 
     private var alignment: HorizontalAlignment {

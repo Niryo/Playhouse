@@ -83,6 +83,21 @@ extension PHAlignment {
 }
 
 extension PHView {
+    /// SwiftUI's negative padding for an overhanging control (a hover capsule that spills past
+    /// its row without heightening it): the view lays out that much smaller on each side and
+    /// draws, and takes the pointer, past its bounds, up to the nearest container that clips on
+    /// purpose, as a Stack's shadow does.
+    @PHViewBuilder
+    package func phGtkOverhang(horizontal: Double, vertical: Double) -> some PHView {
+        if horizontal == 0 && vertical == 0 {
+            self
+        } else {
+            padding(.horizontal, -Int(horizontal.rounded()))
+                .padding(.vertical, -Int(vertical.rounded()))
+                .inspect(.afterUpdate) { widget in playhouse_gtk_overhang(widget.widgetPointer) }
+        }
+    }
+
     private func stackStrokeColor(_ name: String?) -> SwiftCrossUI.Color {
         switch name {
         case nil, "primary":

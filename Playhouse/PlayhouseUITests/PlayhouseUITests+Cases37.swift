@@ -472,7 +472,7 @@ extension PlayhouseUITests {
         try XCTUnwrap(try runCLI(arguments)["result"] as? [String: Any], "CLI \(arguments) returned no object.")
     }
 
-    // case-contract: test_epic_groups_backlog_tasks_and_reports_progress | An epic groups board tasks under a title and can be renamed (in the window from its right-click menu): tasks join it at creation or later, a task added to another epic leaves its first one, and removed tasks stay on the board as ordinary tasks; every task record names its epic. The epic counts its tasks as waiting (Backlog), in progress (In Progress, Waiting Response, Review or Blocked) and done, keeps started and done tasks as members with their statuses (in the window its in progress and done counts list those titles, and a title opens its task), and saves whether it is open across fresh CLI reads. It can be marked done only once every task is done, which takes it off the epic list (epic list --all still shows it); a task of it leaving Done, a task added to it, or reopening it returns it to the list. Blank titles, unknown epics, removing a task that isn't a member, and marking an unfinished or empty epic done are rejected without changing anything.
+    // case-contract: test_epic_groups_backlog_tasks_and_reports_progress | An epic groups board tasks under a title and can be renamed (in the window from its right-click menu): tasks join it at creation or later, a task added to another epic leaves its first one, and removed tasks stay on the board as ordinary tasks; every task record names its epic. The epic counts its tasks as waiting (Backlog), in progress (In Progress, Waiting Response, Review or Blocked) and done, keeps started and done tasks as members with their statuses (in the window its in progress and done counts list those titles, and a title opens its task), and saves whether it is open across fresh CLI reads (in the window, opening it from its header leaves the Backlog column where it was, and the header's help tag doesn't come back over the counts the click uncovered while the pointer stays on the header). It can be marked done only once every task is done, which takes it off the epic list (epic list --all still shows it); a task of it leaving Done, a task added to it, or reopening it returns it to the list. Blank titles, unknown epics, removing a task that isn't a member, and marking an unfinished or empty epic done are rejected without changing anything.
     func test_epic_groups_backlog_tasks_and_reports_progress() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         launchApp(defaultParent: fixture.parent.path)
@@ -531,8 +531,13 @@ extension PlayhouseUITests {
 
         // The header opens the epic, and the choice is saved: its progress header counts the
         // started tasks as in progress, over its waiting task's card.
+        let backlogLeft = backlog.frame.minX
         toggle.click()
         XCTAssertTrue(waitUntil({ isInsideEpic(2) }, timeout: 5), "Opening the epic shows its waiting task inside it.")
+        XCTAssertEqual(backlog.frame.minX, backlogLeft, accuracy: 1, "Opening the epic leaves the Backlog column where it was.")
+        // The pointer rests on the header: its help tag, hidden by the click, stays away from the counts below it.
+        Thread.sleep(forTimeInterval: 2.5)
+        XCTAssertFalse(app.descendants(matching: .helpTag).firstMatch.exists, "The header's help tag doesn't come back over the epic's counts after the click.")
         XCTAssertEqual(toggle.value as? String, "Expanded")
         XCTAssertTrue(waitUntil({ (try? self.epicCLI(["epic", "get", epicID]))?["isExpanded"] as? Bool == true }, timeout: 5), "Opening the epic is saved.")
         XCTAssertTrue(element("epic-progress-\(epicID)").exists, "The open epic heads its tasks with its progress.")

@@ -48,7 +48,9 @@ package struct AtomCard<Content: PHView>: PHView {
     private var pressable: some PHView {
         AtomButton(props: ButtonProps(style: "plain"), common: buttonCommon, action: onPress) {
             AtomPanel(
-                props: PanelProps(fill: "window", cornerRadius: 12, stroke: "primary", strokeOpacity: 0.07, align: "leading"),
+                // Opaque, as macOS fills a card with the window background; the panel's default
+                // 5% fill let the column's tint (Waiting Response's purple) show through.
+                props: PanelProps(fill: "window", fillOpacity: 1, cornerRadius: 12, stroke: "primary", strokeOpacity: 0.07, align: "leading"),
                 common: AtomCommon(fillWidth: common.fillWidth, padding: common.padding ?? CardProps.defaultPadding),
                 content: content
             )
@@ -73,10 +75,13 @@ package struct AtomCard<Content: PHView>: PHView {
         return PHGeometryReader { proxy in
             PHVStack(spacing: 0) {
                 PHSpacer(minLength: 0)
-                fill.frame(width: 4, height: proxy.size.height.isFinite ? proxy.size.height * filled : 0)
+                // Rounded ends, as macOS clips the meter to the card's corner shape, which a
+                // 4-point-wide strip rounds to half its width.
+                PHRoundedRectangle(cornerRadius: 2).fill(fill)
+                    .frame(width: 4, height: proxy.size.height.isFinite ? proxy.size.height * filled : 0)
             }
             .frame(width: 4, height: proxy.size.height.isFinite ? proxy.size.height : 0)
-            .background(track)
+            .background(PHRoundedRectangle(cornerRadius: 2).fill(track))
         }
         .frame(width: 4)
         .padding(.vertical, 1)

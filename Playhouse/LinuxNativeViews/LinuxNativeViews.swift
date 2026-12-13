@@ -318,10 +318,11 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
         let gtkWidget = context.coordinator.labelWidget ?? gtkWidget
         let natural = Double(playhouse_widget_natural_width(gtkWidget.widgetPointer))
-        // Markdown prose fills the width it is offered, as macOS's text view does, so what is
-        // drawn over a short reply (the selection's Comment and Side chat pill) is placed in the
-        // reply's column rather than squeezed into its few characters.
-        let width = proposal.width.map { $0.isFinite ? (text.isAssistantText ? $0 : min($0, natural)) : natural } ?? natural
+        // The text fills the width it is offered, as macOS's text view does: a short message's
+        // bubble is as wide as its column allows, and what is drawn over a short reply (the
+        // selection's Comment and Side chat pill) is placed in the reply's column rather than
+        // squeezed into its few characters.
+        let width = proposal.width.map { $0.isFinite ? $0 : natural } ?? natural
         let height = Double(playhouse_widget_height_for_width(gtkWidget.widgetPointer, Int32(max(1, width.rounded(.up)))))
         return ViewSize(width, height)
     }

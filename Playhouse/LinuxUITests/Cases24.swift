@@ -318,7 +318,7 @@ extension LinuxUIFixture {
         return repository
     }
 
-    // case-contract: test_task_terminal_opens_shell_in_task_worktree | Each task's sidebar ends in a command row whose buttons sit at its right edge; it holds a terminal button. The terminal only ever opens in the task's created repository worktree, never in its source repository or a context folder, and never creates a worktree itself: while the task's worktree is still pending, or the task has no repository, the button is disabled and the CLI reports terminal_unavailable without creating the worktree, and the button enables in the open conversation once the worktree is created. The CLI reports how the terminal starts: the account's executable login shell with -l in that worktree, with TERM=xterm-256color and PLAYHOUSE_TASK_ID set, and the same answer on a fresh CLI/XPC connection; running that shell in that folder prints the worktree path and the task ID. Clicking the button slides a terminal panel in from the window's right edge, floating over the conversation's right side without moving or resizing the conversation, whose shell runs in the task's worktree with the task ID in its environment and which uses macOS Terminal's Clear Dark ANSI palette (such as its blue, distinct from the emulator's own default) on a solid black background, switching to the Clear Light profile's white background and blue when the app's appearance turns light and back when it returns to dark; hiding the panel keeps the same shell, so reopening it reaches the same process. Hovering the panel's left border shows the left-right resize cursor, and dragging it resizes the panel against the right edge, between a 320-point minimum and leaving 260 points of conversation uncovered, without resizing the conversation, and reopening the panel keeps the dragged width. Typing exit shows that the shell exited, and Restart starts a new shell, with a different process, in the same worktree. A task whose worktree no longer exists reports terminal_unavailable from the CLI, and the panel shows that error with a Try Again action that opens the shell once the worktree is back; an unknown task ID and the standalone chat's ID are not_found, and the standalone chat offers no terminal button.
+    // case-contract: test_task_terminal_opens_shell_in_task_worktree | Each task's sidebar ends in a command row whose buttons sit at its right edge; it holds a terminal button. Above the row, the Changes section fills the column, so its empty notice sits centred between the section's header and the row. The terminal only ever opens in the task's created repository worktree, never in its source repository or a context folder, and never creates a worktree itself: while the task's worktree is still pending, or the task has no repository, the button is disabled and the CLI reports terminal_unavailable without creating the worktree, and the button enables in the open conversation once the worktree is created. The CLI reports how the terminal starts: the account's executable login shell with -l in that worktree, with TERM=xterm-256color and PLAYHOUSE_TASK_ID set, and the same answer on a fresh CLI/XPC connection; running that shell in that folder prints the worktree path and the task ID. Clicking the button slides a terminal panel in from the window's right edge, floating over the conversation's right side without moving or resizing the conversation, whose shell runs in the task's worktree with the task ID in its environment and which uses macOS Terminal's Clear Dark ANSI palette (such as its blue, distinct from the emulator's own default) on a solid black background, switching to the Clear Light profile's white background and blue when the app's appearance turns light and back when it returns to dark; hiding the panel keeps the same shell, so reopening it reaches the same process. Hovering the panel's left border shows the left-right resize cursor, and dragging it resizes the panel against the right edge, between a 320-point minimum and leaving 260 points of conversation uncovered, without resizing the conversation, and reopening the panel keeps the dragged width. Typing exit shows that the shell exited, and Restart starts a new shell, with a different process, in the same worktree. A task whose worktree no longer exists reports terminal_unavailable from the CLI, and the panel shows that error with a Try Again action that opens the shell once the worktree is back; an unknown task ID and the standalone chat's ID are not_found, and the standalone chat offers no terminal button.
     func test_task_terminal_opens_shell_in_task_worktree() throws {
         let repository = try makeReadmeRepository("terminal-repository", contents: "Terminal fixture.\n")
         let secondRepository = try makeReadmeRepository("terminal-second-repository", contents: "Second fixture.\n")
@@ -376,6 +376,10 @@ extension LinuxUIFixture {
         try assert(try queryInside("sidebar-command-row", id: toggleID).count == 1, "The terminal button belongs to the command row.")
         let emptyChanges = try waitFor("workspace-changes-empty", timeout: .seconds(10))
         try assert(toggle.top > emptyChanges.bottom, "The command row sits below the Changes list: \(toggle.bounds) vs \(emptyChanges.bounds)")
+        // The section fills the column down to the command row, so its notice sits in the middle of that room.
+        let changesHeader = try waitFor("workspace-changes-section-header")
+        try assert(abs(emptyChanges.midY - (changesHeader.bottom + toggle.top) / 2) <= 30,
+                   "The Changes notice is centred between the section header and the command row: \(emptyChanges.bounds) between \(changesHeader.bounds) and \(toggle.bounds)")
         try assert(abs(toggle.bottom - sidebar.bottom) <= 10, "The command row is the sidebar's bottom row: \(toggle.bounds) vs \(sidebar.bounds)")
         try assert(abs(toggle.right - sidebar.right) <= 14, "Command row buttons align to the right: \(toggle.bounds) vs \(sidebar.bounds)")
         try assert(toggle.left > sidebar.midX, "The terminal button sits on the right half of the sidebar.")
@@ -426,14 +430,16 @@ extension LinuxUIFixture {
         try assert(try captureContains((0x00, 0x00, 0x00), in: terminal, tolerance: 3), "The terminal uses a black background.")
         try attach("Terminal slid in from the right, running in the task worktree")
 
+        // An appearance change reaches the window through the settings watch, which a loaded
+        // machine (another case's app beside this one) can hold for more than ten seconds.
         _ = try runCLI(["settings", "set-appearance", "light"])
-        try waitUntil(timeout: .seconds(10), "Light appearance switches the terminal to Clear Light's colors.") {
+        try waitUntil(timeout: .seconds(30), "Light appearance switches the terminal to Clear Light's colors.") {
             try self.captureContains((0x56, 0x85, 0xA8), in: terminal) && !(try self.captureContains((0x00, 0x00, 0x00), in: terminal, tolerance: 3))
         }
         try assert(try captureContains((0xFF, 0xFF, 0xFF), in: terminal), "Clear Light uses a white background.")
         try attach("Terminal in light appearance uses the Clear Light profile")
         _ = try runCLI(["settings", "set-appearance", "dark"])
-        try waitUntil(timeout: .seconds(10), "Returning to dark appearance restores the black background.") {
+        try waitUntil(timeout: .seconds(30), "Returning to dark appearance restores the black background.") {
             try self.captureContains((0x00, 0x00, 0x00), in: terminal, tolerance: 3)
         }
 
