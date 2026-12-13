@@ -169,14 +169,6 @@ extension View {
         // Hidden from accessibility so the extra view cannot become, or resize, the control's element.
         help(text).background(NativeToolTip(text: text).accessibilityHidden(true))
     }
-
-    /// A native button's keyboard shortcut (an `AtomShortcut` spec, usually an
-    /// `AppShortcut`), named at the end of its `nativeHelp` hover hint.
-    package func shortcutHelp(_ text: String, shortcut spec: String) -> some View {
-        let shortcut = AtomShortcut(spec)
-        return keyboardShortcut(shortcut?.keyboardShortcut)
-            .nativeHelp(shortcut?.help(text) ?? text)
-    }
 }
 
 extension AtomShortcut {

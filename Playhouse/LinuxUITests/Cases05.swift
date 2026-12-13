@@ -157,6 +157,8 @@ extension LinuxUIFixture {
                        && link.left + link.width <= renewedChip.left + renewedChip.width + 1 && link.top + link.height <= renewedChip.top + renewedChip.height + 1,
                        "Both PRs sit in the repository's chip: \(renewedChip.bounds) \(link.bounds)")
         }
+        try assertPullRequestNumberColor(headerMerged, state: "merged", name: "pr-link-123-merged-ink")
+        try assertPullRequestNumberColor(headerNew, state: "open", name: "pr-link-501-open-ink")
         try attach("the-renewed-repository-chip-links-its-merged-and-new-prs", elementID: "conversation-repository-chip-primary")
         try click(waitFor("back-to-board-button"))
 

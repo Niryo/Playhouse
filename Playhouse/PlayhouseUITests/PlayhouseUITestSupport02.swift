@@ -567,7 +567,7 @@ extension PlayhouseUITests {
         element("message-composer").click()
         element("message-composer").typeText(prompt)
         element("send-message-button").click()
-        XCTAssertTrue(element("ai-question-form-title").waitToExist(timeout: 10))
+        XCTAssertTrue(element("ai-question-form-title").waitToExist(timeout: 30), "The fixture turn asks its questions; a loaded VM can take over 10 seconds to start it.")
         selectQuestionOption("Blue")
         typeIntoField(element("ai-question-answer-token"), text: "fixture-secret")
         element("submit-ai-answers-button").click()

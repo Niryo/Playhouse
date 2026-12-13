@@ -33,6 +33,8 @@ package struct PHGtkSwitch: PHView {
         func updateGtkWidget(_ toggle: Gtk.Switch, context: Context) {
             let widget = toggle.widgetPointer
             GTKInputAppearance.apply("ph-input-switch", dark: context.environment.colorScheme == .dark, to: widget)
+            // As AppKit's switch, the track of an on switch takes the window's tint.
+            GTKInputAppearance.applyTint(context.environment.phControlTint.resolve(in: context.environment), to: widget)
             for size in ["mini", "small"] {
                 let name = "ph-input-\(size)"
                 if props.size == size { gtk_widget_add_css_class(widget, name) }

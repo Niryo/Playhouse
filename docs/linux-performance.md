@@ -155,7 +155,7 @@ Measured on 2026-12-13, same setup as the baseline, 3 runs per scenario (medians
 
 What changed: a reuse boundary around each board column and card, the GTK window keeping the whole board behind `.equatable()`, and the fork reusing a clean node's final layout at any proposal it was laid out at since its last commit (see "Layout reuse" in `docs/linux-ui-porting.md`). On the small board, Settings back to the board settles in 124–175 ms.
 
-What still costs, for the next tasks: Back builds the whole board again (about four layouts per node on a fresh build, about ten `GtkFixed` per atom from wrapping modifiers, and GTK stacks ignore `lazy`), and opening a task tears it down (about 1 s on the large board); `TaskConversationView` has no reuse boundaries inside it, so each state its open sets lays out the whole conversation again; and `PHTabView` on GTK builds every Settings tab at once.
+What still costs, for the next tasks: Back builds the whole board again (about four layouts per node on a fresh build, about ten `GtkFixed` per atom from wrapping modifiers, and GTK stacks ignore `lazy`), and opening a task tears it down (about 1 s on the large board); `TaskConversationView` has no reuse boundaries inside it, so each state its open sets lays out the whole conversation again. (These numbers predate Linux parity 3.4, whose `AtomTabs` builds only the chosen Settings tab on GTK instead of stacking both.)
 
 ## Hotspots
 

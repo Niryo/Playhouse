@@ -7,7 +7,8 @@ import PlayhouseViews
 /// The app bar's Plugins menu, as macOS's menu-bar `PluginsMenuContent`: Add Plugin mode, the
 /// Plugin Catalog, the built-in plugins with Enable or Disable, each installed plugin with its
 /// placement, its first error, Enable or Disable, Edit, Delete and a disabled Settings, each
-/// unsaved plugin with Edit and Delete, and Reload Plugins. Each plugin is a submenu.
+/// unsaved plugin with Edit and Delete, and Reload Plugins. Each plugin is a submenu led by its
+/// icon, as on macOS.
 struct LinuxPluginsMenu: PHView {
     let registry: PluginRegistry
     let openCatalog: () -> Void
@@ -33,7 +34,7 @@ struct LinuxPluginsMenu: PHView {
         let unsaved = registry.authoringSessions.compactMap { session -> PHMenuTreeEntry? in
             guard let pluginID = session.authoredPluginID, !registry.plugins.contains(where: { $0.id == pluginID }) else { return nil }
             let placement = session.pluginPlacement.flatMap(PluginPlacement.init(rawValue:))?.title ?? session.pluginPlacement ?? ""
-            return .init(id: "unsaved:\(pluginID)", title: "\(session.title) — \(placement) (Unsaved)", kind: .submenu([.init(entries: [
+            return .init(id: "unsaved:\(pluginID)", title: "\(session.title) — \(placement) (Unsaved)", icon: .squareDashed, kind: .submenu([.init(entries: [
                 .init(id: "edit:\(pluginID)", title: "Edit…", testID: "plugins-menu-edit-\(pluginID)", help: "Open this plugin's editor"),
                 .init(id: "delete-unsaved:\(pluginID)", title: "Delete…", testID: "plugins-menu-delete-\(pluginID)",
                       help: "Delete this unsaved plugin and its conversation"),
@@ -63,6 +64,7 @@ struct LinuxPluginsMenu: PHView {
             ]
         }
         return .init(id: "plugin:\(plugin.id)", title: "\(plugin.name) — \(placement)\(plugin.enabled ? "" : " (Disabled)")",
+                     icon: plugin.valid ? PHIcon(named: plugin.icon) : .exclamationmarkTriangle, testID: "plugins-menu-plugin-\(plugin.id)",
                      kind: .submenu([.init(entries: items)]))
     }
 

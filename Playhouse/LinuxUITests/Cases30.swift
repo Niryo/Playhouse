@@ -26,7 +26,7 @@ extension LinuxUIFixture {
         try assert(stored() == 250, "A rejected maximum should leave the stored one alone.")
     }
 
-    // case-contract: test_settings_system_prompts_customize_and_reset | `settings prompts` lists the five prompts Playhouse sends on its own, in order pr-description, green, merge-conflicts, task-title and prompt-suggestion, each with its title, when it is used, its default text and its current text, all at their defaults. `settings set-prompt` saves a changed prompt from --text or from a --file (trimmed), which is reported as custom and persists across fresh reads; text equal to the default is stored as no change; blank text, text over 8,000 characters and an unknown prompt are invalid_argument and leave the stored prompt alone, and resetting an unknown prompt is invalid_argument too. A changed task title prompt is what the next title generation sends to the task's provider, followed by the task's request, and `settings reset-prompt` returns a prompt to its default, which the next title generation sends again. In the visible UI, Workspace Settings has a System Prompts tab beside General that shows each prompt in an editor with a Default status; editing the task title prompt and clicking Save stores it where the bridge reads it and shows Custom, a prompt changed through the CLI shows in the open tab, and Reset to Default returns a prompt to its default.
+    // case-contract: test_settings_system_prompts_customize_and_reset | `settings prompts` lists the five prompts Playhouse sends on its own, in order pr-description, green, merge-conflicts, task-title and prompt-suggestion, each with its title, when it is used, its default text and its current text, all at their defaults. `settings set-prompt` saves a changed prompt from --text or from a --file (trimmed), which is reported as custom and persists across fresh reads; text equal to the default is stored as no change; blank text, text over 8,000 characters and an unknown prompt are invalid_argument and leave the stored prompt alone, and resetting an unknown prompt is invalid_argument too. A changed task title prompt is what the next title generation sends to the task's provider, followed by the task's request, and `settings reset-prompt` returns a prompt to its default, which the next title generation sends again. In the visible UI, Workspace Settings opens on General, whose grouped rows put a row's label at its leading inset and its control at its trailing one (the Theme label before the appearance picker, a toggle's label on one line before its switch), with a System Prompts tab beside General in one row of tabs; choosing System Prompts shows, in place of General's form, each prompt in an editor with a Default status; editing the task title prompt and clicking Save stores it where the bridge reads it and shows Custom, a prompt changed through the CLI shows in the open tab, and Reset to Default returns a prompt to its default.
     func test_settings_system_prompts_customize_and_reset() throws {
         let executable = try makeCodexFixture(emptyQuestions: false)
         codexFixtureExecutable = executable.path
@@ -44,15 +44,35 @@ extension LinuxUIFixture {
         })
         let defaultTitle = try unwrap(defaults["task-title"], "default title prompt")
 
-        // Linux shows Settings as one page of the main window with each tab's content under its
-        // title (macOS: a Settings window with a toolbar tab per page), so the System Prompts tab
-        // is the titled section that follows General's.
+        // Linux shows Settings as a page of the main window (macOS: the Settings window), with the
+        // same General and System Prompts tabs in a row above the chosen tab's form.
         try keys("ctrl+comma")
-        let general = try waitFor("name:General", timeout: .seconds(10))
-        _ = try waitFor("close-workspace-settings")
-        let promptsTab = try revealInSettingsPage30("name:System Prompts")
-        try assert(promptsTab.top > general.top && abs(promptsTab.left - general.left) <= 4,
-                   "The System Prompts tab sits beside General, after it on the page: \(promptsTab.bounds) vs \(general.bounds)")
+        _ = try waitFor("close-workspace-settings", timeout: .seconds(10))
+        let general = try waitFor("workspace-settings-tab-general", timeout: .seconds(10))
+        let promptsTab = try waitFor("workspace-settings-tab-system-prompts")
+        try assert(general.name == "General" && promptsTab.name == "System Prompts", "The tabs are General and System Prompts: \(general.name) \(promptsTab.name)")
+        try assert(abs(promptsTab.midY - general.midY) <= 2 && promptsTab.left >= general.right,
+                   "The System Prompts tab sits beside General, after it in the tab row: \(promptsTab.bounds) vs \(general.bounds)")
+        try assert(general.value == "selected" && promptsTab.value != "selected", "Settings opens on General: \(general.value ?? "") \(promptsTab.value ?? "")")
+        // General's rows are grouped as macOS's form rows: a row's label at its leading inset and
+        // its control at its trailing one, so the Theme label leads the appearance picker's row and
+        // a toggle's label runs on one line to its switch.
+        let generalForm = try waitFor("workspace-settings-general-form")
+        let picker = try waitFor("appearance-picker")
+        let themeLabel = try unwrap(try queryAll("name:Theme").filter { $0.right <= picker.left }.min { $0.left < $1.left }, "Theme label")
+        try assert(abs(themeLabel.midY - picker.midY) <= 4 && themeLabel.left - generalForm.left <= 40 && generalForm.right - picker.right <= 40,
+                   "The Theme label leads the picker's row, the picker at its trailing edge: \(themeLabel.bounds) \(picker.bounds) in \(generalForm.bounds)")
+        let soundsToggle = try waitFor("status-sounds-toggle")
+        let soundsLabel = try waitFor("name:Play a sound when a task needs attention")
+        try assert(generalForm.right - soundsToggle.right <= 40 && soundsLabel.left - generalForm.left <= 40
+                   && abs(soundsLabel.midY - soundsToggle.midY) <= 4 && soundsLabel.height <= 24,
+                   "A toggle's label runs on one line from the row's leading edge to its switch at the trailing edge: \(soundsLabel.bounds) \(soundsToggle.bounds) in \(generalForm.bounds)")
+        try attach("General tab with grouped rows")
+        try attach("Settings tab row", elementID: "workspace-settings-bar")
+        try click(promptsTab)
+        _ = try waitFor("workspace-settings-tab-system-prompts", timeout: .seconds(5)) { $0.value == "selected" }
+        _ = try waitFor("workspace-settings-system-prompts-form", timeout: .seconds(5))
+        try waitForAbsence("workspace-settings-general-form", timeout: .seconds(5))
         func editorText(_ id: String) -> String { ((try? query("system-prompt-editor-\(id)")) ?? nil).map(fieldText30) ?? "" }
         func status(_ id: String) -> String { accessibleLabelOrValue(of: (try? query("system-prompt-status-\(id)")) ?? nil) }
         for id in ids {
@@ -83,6 +103,8 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "A saved change shows Custom.") { status("task-title") == "Custom" }
         _ = try waitFor("system-prompt-save-task-title", timeout: .seconds(5)) { !$0.enabled }
         try attach("Task title prompt edited in the System Prompts tab", elementID: "system-prompt-editor-task-title")
+        // The editor draws macOS's dark text background (the Skills and Rules editors share it).
+        try assertPixel(revealInSettingsPage30("system-prompt-editor-task-title"), normalizedX: 0.97, normalizedY: 0.85, rgb: (30, 30, 30), accuracy: 6)
 
         // A blank prompt is refused, and the saved one stays.
         try replaceText(in: revealInSettingsPage30("system-prompt-editor-task-title"), with: "")
@@ -589,6 +611,7 @@ extension LinuxUIFixture {
         try assert(headerLink621.left >= chip.left + chip.width - 1, "The link sits right of the repository name")
         try assert(holds30(capsule, headerLink621) && holds30(capsule, chip), "The link sits inside the repository chip: \(capsule.bounds) \(headerLink621.bounds)")
         try assert(try queryAll("task-header-pr-link-621").count == 1, "No separate link stands outside the chip")
+        try assertPullRequestNumberColor(headerLink621, state: "closed", name: "pr-link-621-closed-ink")
         try attach("Task header links its closed pull request inside the repository chip")
         try attach("The repository chip with its closed pull request link", elementID: "conversation-repository-chip-primary")
         try click(chip)
@@ -622,6 +645,8 @@ extension LinuxUIFixture {
         let earlierHeaderLink = try waitFor("task-header-pr-link-621", timeout: .seconds(5)) { $0.value == "closed" }
         try assert(headerLink623.label == "Pull request #623", "The header link names its pull request: \(headerLink623.label)")
         try assert(earlierHeaderLink.left + earlierHeaderLink.width <= headerLink623.left, "The earlier PR comes first")
+        try assertPullRequestNumberColor(headerLink623, state: "open", name: "pr-link-623-open-ink")
+        try assertPullRequestNumberColor(earlierHeaderLink, state: "closed", name: "pr-link-621-earlier-ink")
         let relinkedChip = try waitFor("conversation-repository-badge-primary", timeout: .seconds(5))
         let relinkedCapsule = try waitFor("conversation-repository-chip-primary", timeout: .seconds(5))
         try assert(earlierHeaderLink.left >= relinkedChip.left + relinkedChip.width - 1, "Both links sit right of the repository name")
@@ -667,14 +692,15 @@ extension LinuxUIFixture {
         element.text ?? element.value ?? ""
     }
 
-    /// Scrolls Settings' General form until `id` lies inside its visible part, as XCUITest
-    /// scrolls an element into view (Linux shows the form in its own 420-point scroll view).
-    private func settingsControl30(_ id: String) throws -> AccessibleElement {
-        let form = try waitFor("workspace-settings-general-form", timeout: .seconds(10))
+    /// Scrolls a Settings tab's form until `id` lies inside its visible part, as XCUITest scrolls
+    /// an element into view (each tab's form is its own scroll view under the tab row). The wheel
+    /// turns in the form's left margin, outside the prompt editors, which scroll on their own.
+    private func settingsControl30(_ id: String, form formID: String = "workspace-settings-general-form") throws -> AccessibleElement {
+        let form = try waitFor(formID, timeout: .seconds(10))
         func inside(_ element: AccessibleElement) -> Bool { element.top >= form.top && element.bottom <= form.bottom }
         var target = try waitFor(id, timeout: .seconds(10))
-        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(form.midX), String(form.midY)])
-        for _ in 0..<40 {
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(form.left + 8), String(form.midY)])
+        for _ in 0..<60 {
             guard !inside(target) else { break }
             _ = try command("/usr/bin/xdotool", ["click", target.top < form.top ? "4" : "5"])
             Thread.sleep(forTimeInterval: 0.15)
@@ -685,36 +711,10 @@ extension LinuxUIFixture {
     }
 
     /// Scrolls the System Prompts tab until `id` is fully visible, as XCUITest scrolls an element
-    /// into view before clicking it. On Linux the tab is its own 420-point scroll form under its
-    /// title, on a page that scrolls too when the window is shorter than both tabs. The wheel
-    /// turns in the form's left margin, outside the prompt editors, which scroll on their own;
-    /// when the form has no further to go, it turns in the page's gap above the tab's title.
+    /// into view before clicking it.
     @discardableResult
     private func revealInSettingsPage30(_ id: String) throws -> AccessibleElement {
-        let window = try windowBounds()
-        let windowBottom = window[1] + window[3]
-        var target = try waitFor(id, timeout: .seconds(10))
-        for _ in 0..<60 {
-            let title = try waitFor("name:System Prompts")
-            // The title itself only needs to be below the page's header; its form's rows, below it.
-            let visibleTop = id == "name:System Prompts" ? try waitFor("close-workspace-settings").bottom : title.bottom
-            let up = target.top < visibleTop
-            // A press in the last ~20 points above the window's bottom edge doesn't reach the page's
-            // controls (a Save button there missed at 18 points up and took a press at 27), so a
-            // row that shows there isn't yet clickable.
-            guard up || target.bottom > windowBottom - 24 else { return target }
-            let before = target.bounds
-            let formY = (max(title.bottom, visibleTop) + windowBottom) / 2
-            _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(title.left + 10), String(formY), "click", up ? "4" : "5"])
-            Thread.sleep(forTimeInterval: 0.15)
-            target = try waitFor(id)
-            if target.bounds == before {
-                _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(title.left + 10), String(title.top - 12), "click", up ? "4" : "5"])
-                Thread.sleep(forTimeInterval: 0.15)
-                target = try waitFor(id)
-            }
-        }
-        throw LinuxUITestFailure(message: "\(id) should scroll into the System Prompts tab: \(target.bounds) in \(window)")
+        try settingsControl30(id, form: "workspace-settings-system-prompts-form")
     }
 
     private func attachBounds30(_ bounds: [Int], named name: String) throws {

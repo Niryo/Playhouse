@@ -5,7 +5,7 @@ import Glibc
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases01.swift.
 extension LinuxUIFixture {
-    // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label, displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
+    // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
     func test_service_reports_bridge_version() throws {
         try launchApp(defaultParent: fixture.parent.path)
         try assert(try appWindowIDs().count == 1, "Playhouse should open one board window on launch.")
@@ -71,6 +71,7 @@ extension LinuxUIFixture {
             try assert(zip(pixel.prefix(3), point.1).allSatisfy { abs($0 - $1) <= point.2 }, "AppIcon at \(point.0): \(pixel) vs \(point.1)")
         }
         try assert(try appWindowTitle() == "Playhouse — Playhouse UI Test Worktree", "The window is titled with the worktree label: \(try appWindowTitle())")
+        try assertWindowTitleBarHoldsAppCommands()
         try relaunchApp()
         _ = try waitFor("board-title", timeout: .seconds(15))
         _ = try waitFor("name:Kanban sidebar")
@@ -786,6 +787,48 @@ extension LinuxUIFixture {
     fileprivate func appWindowIDs() throws -> [String] {
         String(decoding: try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)], status: nil),
                as: UTF8.self).split(separator: "\n").map(String.init)
+    }
+
+    /// macOS keeps Plugins, Debug and Settings in its menu bar, so the window's content starts with
+    /// its title bar and then the board's header. On Linux the window draws its own title bar
+    /// (client-side decorations, with no window-manager frame) at the window's top edge: it shows
+    /// the window's title and holds those commands, and the header follows it with no row between.
+    fileprivate func assertWindowTitleBarHoldsAppCommands() throws {
+        let window = try windowBounds()
+        let extents = String(decoding: try command("/usr/bin/xprop", ["-id", try mainWindowID(), "_NET_FRAME_EXTENTS"], status: nil), as: UTF8.self)
+        try assert(!extents.contains("=") || extents.contains("= 0, 0, 0, 0"),
+                   "The window manager should draw no frame or title bar around the window: \(extents)")
+        let found = try queryEach(["window-title-bar", "window-title", "debug-menu", "plugins-menu", "open-workspace-settings", "name:Kanban header"])
+        let bar = try unwrap(found["window-title-bar"] ?? nil, "window title bar")
+        let header = try unwrap(found["name:Kanban header"] ?? nil, "Kanban header")
+        try assert(abs(bar.top - window[1]) <= 1 && abs(bar.left - window[0]) <= 1 && abs(bar.width - window[2]) <= 1,
+                   "The title bar should span the window's top edge: bar=\(bar.bounds), window=\(window)")
+        // A macOS title bar is 32 points tall, which is where the board's header starts there.
+        try assert(abs(bar.height - 32) <= 1, "The title bar should be as tall as a macOS title bar: \(bar.bounds)")
+        // The header's content sits its 24-point top inset below the title bar, with no row between.
+        try assert(abs(header.top - window[1] - (32 + 24)) <= 2, "The board header should start right below the title bar: header=\(header.bounds), bar=\(bar.bounds), window=\(window)")
+        let title = try unwrap(found["window-title"] ?? nil, "window title")
+        try assert(title.text == "Playhouse — Playhouse UI Test Worktree" && contains(bar, title),
+                   "The title bar should show the window's title: \(title.text) \(title.bounds)")
+        // GTK's menu button reports its frame a pixel above the bar it is drawn in, so each control
+        // is placed by its center.
+        func inBar(_ element: AccessibleElement) -> Bool {
+            element.midX >= bar.left && element.midX <= bar.right && element.midY >= bar.top && element.midY <= bar.bottom
+        }
+        for id in ["debug-menu", "plugins-menu", "open-workspace-settings"] {
+            let control = try unwrap(found[id] ?? nil, id)
+            try assert(control.enabled && inBar(control), "\(id) should sit in the window's title bar: \(control.bounds), bar=\(bar.bounds)")
+        }
+        // With no window-manager frame, the title bar carries the desktop's window buttons, after
+        // the app's commands (the test desktop's layout puts them at the end).
+        let settings = try unwrap(found["open-workspace-settings"] ?? nil, "Settings")
+        for name in ["Minimize", "Close"] {
+            let button = try waitFor("name:\(name)")
+            try assert(button.enabled && inBar(button) && button.left >= settings.right,
+                       "The title bar should end with the window's \(name) button: \(button.bounds), bar=\(bar.bounds), settings=\(settings.bounds)")
+        }
+        try attach("window-title-bar-holds-app-commands")
+        try attach("window-title-bar", elementID: "window-title-bar")
     }
 
     fileprivate func appWindowTitle() throws -> String {

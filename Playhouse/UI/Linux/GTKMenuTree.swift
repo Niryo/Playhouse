@@ -18,14 +18,17 @@ package struct PHMenuTreeEntry: Equatable {
 
     package var id: String
     package var title: String
+    /// The row's leading icon, as a macOS menu item's image.
+    package var icon: PHIcon?
     package var testID: String?
     package var help: String?
     package var disabled = false
     package var kind: Kind = .action
 
-    package init(id: String, title: String, testID: String? = nil, help: String? = nil, disabled: Bool = false, kind: Kind = .action) {
+    package init(id: String, title: String, icon: PHIcon? = nil, testID: String? = nil, help: String? = nil, disabled: Bool = false, kind: Kind = .action) {
         self.id = id
         self.title = title
+        self.icon = icon
         self.testID = testID
         self.help = help
         self.disabled = disabled
@@ -116,6 +119,7 @@ private final class MenuTreeButton: Gtk.Widget {
         rows = []
         popovers = []
         gtk_menu_button_set_popover(opaquePointer, makeMenu(sections).widgetPointer)
+        playhouse_menu_button_open_as_menu(widgetPointer)
     }
 
     /// A popover menu of `sections`. A submenu is a row of its own (GTK's submenu rows reach no
@@ -140,38 +144,22 @@ private final class MenuTreeButton: Gtk.Widget {
         let popup = Gtk.Popover(gtk_popover_menu_new_from_model(UnsafeMutablePointer<GMenuModel>(menu)))
         popovers.append(popup)
         for (slot, entry) in custom {
-            let row = Gtk.Button(label: entry.title)
-                // no-pointer: the native menu supplies item tracking.
-                // no-tooltip: the menu item displays its action name.
-            row.hasFrame = false
-            let button = UnsafeMutableRawPointer(row.widgetPointer).assumingMemoryBound(to: GtkButton.self)
-            // Rows read from the leading edge, as a menu's titles do.
-            if let label = gtk_button_get_child(button) { gtk_widget_set_halign(label, GTK_ALIGN_START) }
+            // GTK configures its widgets on the main thread only.
+            let row = MainActor.assumeIsolated {
+                // A toggle that is off shows no mark and no gap for one, as an NSMenu item.
+                var checked = false
+                if case .toggle(true) = entry.kind { checked = true }
+                var opensSubmenu = false
+                if case .submenu = entry.kind { opensSubmenu = true }
+                return PHGtkMenuRow.make(title: entry.title, icon: entry.icon, checked: checked, submenu: opensSubmenu)
+            }
             applyGTKAccessibility(AtomCommon(testID: entry.testID, label: entry.title, help: entry.help), to: row)
-            gtk_widget_add_css_class(row.widgetPointer, "model")
             gtk_widget_set_sensitive(row.widgetPointer, entry.disabled || entry.kind == .info ? 0 : 1)
             var submenu: Gtk.Popover?
             switch entry.kind {
             case .toggle(let isOn):
-                if let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) {
-                    let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
-                    let check = MainActor.assumeIsolated { PHBundledIcons.image(.checkmark) }
-                    gtk_widget_set_opacity(check, isOn ? 1 : 0)
-                    gtk_box_append(box, check)
-                    gtk_box_append(box, gtk_label_new(entry.title))
-                    gtk_button_set_child(button, content)
-                }
                 playhouse_gtk_accessibility_checked(row.widgetPointer, isOn ? 1 : 0)
             case .submenu(let children):
-                if let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12) {
-                    let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
-                    let title = gtk_label_new(entry.title)
-                    gtk_widget_set_hexpand(title, 1)
-                    gtk_label_set_xalign(OpaquePointer(title), 0)
-                    gtk_box_append(box, title)
-                    gtk_box_append(box, MainActor.assumeIsolated { PHBundledIcons.image(.chevronRight) })
-                    gtk_button_set_child(button, content)
-                }
                 let child = makeMenu(children)
                 gtk_widget_set_parent(child.widgetPointer, row.widgetPointer)
                 gtk_popover_set_position(child.popoverPointer, GTK_POS_RIGHT)

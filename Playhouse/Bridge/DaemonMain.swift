@@ -355,6 +355,8 @@ enum PlayhouseBridgeDaemonMain {
         // or not a window is open.
         MainActor.assumeIsolated {
             PluginServiceHost.services = [PullRequestModeService()]
+            // The daemon serves every history read, so it numbers stored conversations in the background.
+            ConversationManager.numbersConversationsInBackground = true
             // Script plugins' background halves, found per event from the request's store.
             PluginServiceHost.scriptServices = { await JavaScriptPluginService.services($0) }
         }

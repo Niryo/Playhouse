@@ -7,6 +7,8 @@ import PlayhouseUI
 /// `onChange` with its value. The menu style is a pull-down; the others are
 /// linked toggle buttons, one per option.
 package struct AtomSegmented: PHView {
+    @PHEnvironment(\.phControlTint) private var tint
+    @PHEnvironment(\.phGtkFormRow) private var isFormRow
     package var props: SegmentedProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
@@ -20,16 +22,20 @@ package struct AtomSegmented: PHView {
     @PHViewBuilder
     private var unhighlighted: some PHView {
         if props.style == "menu" {
-            AtomMenu(
-                props: MenuProps(
-                    text: props.options.first { $0.value == props.selected }?.label ?? props.selected,
-                    indicator: true, disabled: props.disabled,
-                    items: [props.options.map { MenuProps.Item(id: $0.value, title: $0.label, checked: $0.value == props.selected) }],
-                    style: "bordered"
-                ),
-                common: common,
-                onMenu: { if $0 != props.selected { onChange($0) } }
-            )
+            if props.showsLabel == true, let label = common.label {
+                // A labeled picker, as macOS's: its label before the pull-down, and in a form
+                // row at the row's leading edge with the pull-down at its trailing edge.
+                AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                    if isFormRow {
+                        AtomText(props: TextProps(text: label, wrap: true), common: AtomCommon(fillWidth: true, frameAlign: "leading"))
+                    } else {
+                        AtomText(props: TextProps(text: label))
+                    }
+                    menu
+                }
+            } else {
+                menu
+            }
         } else {
             let radio = props.style == "radio"
             AtomStack(props: StackProps(axis: radio ? "v" : "h", spacing: radio ? 4 : 0, align: "leading"),
@@ -50,9 +56,27 @@ package struct AtomSegmented: PHView {
         }
     }
 
+    private var menu: some PHView {
+        AtomMenu(
+            props: MenuProps(
+                text: props.options.first { $0.value == props.selected }?.label ?? props.selected,
+                indicator: true, disabled: props.disabled,
+                items: [props.options.map { MenuProps.Item(id: $0.value, title: $0.label, checked: $0.value == props.selected) }],
+                style: "bordered"
+            ),
+            common: common,
+            onMenu: { if $0 != props.selected { onChange($0) } }
+        )
+    }
+
     private func options(radio: Bool) -> some PHView {
         PHForEach(Array(props.options.enumerated()), id: \.element.value) { index, option in
             let selected = option.value == props.selected
+            // As AppKit, the chosen segment or radio button takes the window's tint, with its label
+            // or dot in white. A disabled control shows it at 45%: GTK already draws the disabled
+            // button at half strength, so the fill itself takes 90%.
+            let tinted = selected
+            let fill = props.disabled == true ? tint.opacity(0.9) : tint
             AtomButton(
                 props: ButtonProps(style: "plain", disabled: props.disabled, selected: selected, title: option.label),
                 common: common.childControl(AtomCommon(testID: common.testID.map { "\($0)-\(option.value)" },
@@ -60,17 +84,17 @@ package struct AtomSegmented: PHView {
                 action: { if !selected { onChange(option.value) } }
             ) {
                 let label = AtomText(
-                    props: TextProps(text: option.label, size: 13, lineLimit: 1),
+                    props: TextProps(text: option.label, size: 13, color: tinted && !radio ? "white" : nil, lineLimit: 1),
                     common: AtomCommon(fixedSize: common.width == nil && props.fitContent != false)
                 )
                 if radio {
                     PHHStack(spacing: 5) {
                         PHCircle()
-                            .fill(PHColor.primary.opacity(selected ? 0.18 : 0.12))
+                            .fill(tinted ? fill : PHColor.primary.opacity(0.12))
                             .frame(width: 16, height: 16)
                             .overlay {
                                 if selected {
-                                    PHCircle().fill(PHColor.primary).frame(width: 5, height: 5)
+                                    PHCircle().fill(tinted ? PHColor.white : PHColor.primary).frame(width: 6, height: 6)
                                 }
                             }
                         label
@@ -79,7 +103,7 @@ package struct AtomSegmented: PHView {
                     label
                         .padding(.horizontal, 10)
                         .frame(minWidth: 65, minHeight: 24)
-                        .background(PHRoundedRectangle(cornerRadius: 6).fill(PHColor.primary.opacity(selected ? 0.13 : 0)))
+                        .background(PHRoundedRectangle(cornerRadius: 6).fill(tinted ? fill : PHColor.clear))
                 }
             }
         }

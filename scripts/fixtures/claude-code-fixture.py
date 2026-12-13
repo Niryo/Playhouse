@@ -1328,11 +1328,15 @@ def main():
             # `.usage-limit` ({"resetsAt": epoch seconds or null, "result": text}) makes the next
             # turn fail on the plan's usage limit, as Claude Code reports it: a rejected
             # `rate_limit_event` carrying the reset, then an error result. Later turns succeed.
+            # A `rateLimitInfo` object is sent as the event's `rate_limit_info` instead, for the
+            # per-window breakdown Claude Code adds.
             usage_limit = Path(str(sys.argv[0]) + ".usage-limit")
             if usage_limit.exists():
                 limit = json.loads(usage_limit.read_text(encoding="utf-8"))
                 usage_limit.unlink(missing_ok=True)
-                if limit.get("resetsAt"):
+                if limit.get("rateLimitInfo"):
+                    write({"type": "rate_limit_event", "rate_limit_info": limit["rateLimitInfo"]})
+                elif limit.get("resetsAt"):
                     write({"type": "rate_limit_event", "rate_limit_info": {
                         "status": "rejected", "rateLimitType": "five_hour", "resetsAt": limit["resetsAt"], "utilization": 1.0}})
                 turn["failure"] = limit["result"]

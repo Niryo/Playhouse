@@ -73,15 +73,21 @@ committing updated reference PNGs.
 
 ## Baselines
 
-Every fixture is advisory. The table records each fixture's changed and visibly
+Every fixture is advisory except the menu and popover element crops gated below. The table records each fixture's changed and visibly
 changed pixels, last measured on 2026-12-13 after the GTK app started drawing its icons
-with its bundled glyphs (Linux parity 1.3), from the Linux run in Docker
+with its bundled glyphs (Linux parity 1.3), and its menus, popovers and tooltips
+rows after they took macOS's layout (Linux parity 3.3), and its Settings rows after
+Settings took macOS's tabs and grouped form rows (Linux parity 3.4), from the Linux run in Docker
 against the Tart references in this directory. A task that brings a screen closer to macOS
 updates its rows, and a task that tightens a fixture to `tolerance` records its
-`maxChannelDelta` and `maxChangedFraction` in the Mode column. A GTK menu,
-popover or tooltip crop includes GTK's shadow margin, which offsets its
-contents from the macOS crop, so match the two crops' geometry before moving
-one of those fixtures to `tolerance`. Window captures are 1680 × 900 on both
+`maxChannelDelta` and `maxChangedFraction` in the Mode column. On a display
+without a compositor (the UI tests' Xvfb) a GTK menu, popover or tooltip is
+square and has no shadow margin, so its crop is its own frame, as the macOS
+crop is. An element crop in `tolerance` mode may also set `maxSizeDelta`, the
+most pixels by which the two crops' widths and heights may differ (each
+platform's font sets a menu's size); within it the crops are compared on one
+canvas and the area only one covers counts against `maxChangedFraction`, and
+past it the comparison fails. Window captures are 1680 × 900 on both
 platforms, so only element crops list their sizes.
 
 | Screen | Fixture | Crop | Mode | Changed | Visibly changed | Size (macOS · Linux) |
@@ -90,9 +96,9 @@ platforms, so only element crops list their sizes.
 | Board | `screen-board-light` | window | advisory | 6.11% | 2.34% |  |
 | Board | `screen-board-busy-dark` | window | advisory | 39.22% | 9.83% |  |
 | Board | `screen-done-archive-dark` | window | advisory | 40.47% | 9.97% |  |
-| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 48.92% | 18.51% |  |
-| Board | `screen-scheduled-popover-dark` | window | advisory | 44.87% | 15.58% |  |
-| Board | `screen-monitors-popover-dark` | window | advisory | 39.38% | 9.74% |  |
+| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 46.76% | 9.26% |  |
+| Board | `screen-scheduled-popover-dark` | window | advisory | 42.40% | 8.43% |  |
+| Board | `screen-monitors-popover-dark` | window | advisory | 36.96% | 7.62% |  |
 | Task dialogs | `screen-rename-sheet-dark` | window | advisory | 100.00% | 14.97% |  |
 | Task dialogs | `screen-labels-sheet-dark` | window | advisory | 100.00% | 14.21% |  |
 | Task dialogs | `screen-add-to-epic-dark` | window | advisory | 100.00% | 14.34% |  |
@@ -100,35 +106,35 @@ platforms, so only element crops list their sizes.
 | Task dialogs | `screen-new-task-dark` | window | advisory | 25.61% | 1.78% |  |
 | Conversation | `screen-task-conversation-dark` | window | advisory | 25.16% | 1.67% |  |
 | Conversation | `screen-task-conversation-light` | window | advisory | 3.67% | 1.57% |  |
-| Conversation | `screen-repository-popover-dark` | window | advisory | 32.24% | 3.63% |  |
-| Conversation | `screen-repository-popover-light` | window | advisory | 11.16% | 3.26% |  |
+| Conversation | `screen-repository-popover-dark` | window | advisory | 31.93% | 2.32% |  |
+| Conversation | `screen-repository-popover-light` | window | advisory | 10.94% | 1.99% |  |
 | Conversation | `screen-transcript-dark` | window | advisory | 31.17% | 4.83% |  |
 | Conversation | `screen-transcript-history-dark` | window | advisory | 35.74% | 4.88% |  |
 | Conversation | `screen-running-turn-dark` | window | advisory | 27.45% | 3.45% |  |
 | Chat | `screen-standalone-chat-dark` | window | advisory | 23.39% | 3.13% |  |
 | Chat | `screen-standalone-chat-light` | window | advisory | 7.82% | 2.93% |  |
-| Settings | `screen-settings-dark` | window | advisory | 61.59% | 11.73% |  |
-| Settings | `screen-settings-light` | window | advisory | 33.06% | 7.86% |  |
-| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 68.94% | 35.30% |  |
-| Settings | `screen-settings-folder-sheet-light` | window | advisory | 42.75% | 14.13% |  |
-| Settings | `screen-theme-menu-dark` | window | advisory | 61.63% | 11.91% |  |
-| Settings | `screen-theme-menu-light` | window | advisory | 33.34% | 8.20% |  |
+| Settings | `screen-settings-dark` | window | advisory | 55.30% | 10.07% |  |
+| Settings | `screen-settings-light` | window | advisory | 26.86% | 7.06% |  |
+| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 64.47% | 33.81% |  |
+| Settings | `screen-settings-folder-sheet-light` | window | advisory | 36.63% | 12.43% |  |
+| Settings | `screen-theme-menu-dark` | window | advisory | 55.31% | 10.30% |  |
+| Settings | `screen-theme-menu-light` | window | advisory | 27.22% | 7.24% |  |
 | Pages | `screen-skills-dark` | window | advisory | 31.54% | 2.60% |  |
 | Pages | `screen-skills-light` | window | advisory | 16.29% | 3.87% |  |
 | Pages | `plugin-catalog-dark` | element | advisory | 100.00% | 99.91% | 1114×680 · 1680×900 |
 | Pages | `screen-skills-rules-dark` | window | advisory | 31.67% | 2.68% |  |
 | Pages | `screen-skills-mcp-dark` | window | advisory | 31.87% | 2.80% |  |
-| Menus and pickers | `task-context-menu-dark` | element | advisory | 99.94% | 51.79% | 126×130 · 126×188 |
-| Menus and pickers | `plugins-menu-dark` | element | advisory | 100.00% | 98.38% | 416×272 · 416×387 |
-| Menus and pickers | `debug-menu-dark` | element | advisory | 100.00% | 98.75% | 171×58 · 196×76 |
-| Menus and pickers | `provider-picker-dark` | element | advisory | 100.00% | 60.30% | 144×93 · 157×145 |
-| Menus and pickers | `model-picker-dark` | element | advisory | 99.68% | 77.03% | 346×202 · 344×216 |
-| Menus and pickers | `chat-tooltip-dark` | element | advisory | 100.00% | 99.15% | 189×18 · 235×31 |
+| Menus and pickers | `task-context-menu-dark` | element | tolerance (Δ16, ≤32%, ±10 px) | 97.68% | 24.92% | 126×130 · 134×132 |
+| Menus and pickers | `plugins-menu-dark` | element | advisory | 99.95% | 98.20% | 416×272 · 433×269 |
+| Menus and pickers | `debug-menu-dark` | element | advisory | 100.00% | 98.75% | 171×58 · 181×58 |
+| Menus and pickers | `provider-picker-dark` | element | tolerance (Δ16, ≤33%, ±16 px) | 99.96% | 26.12% | 144×93 · 157×95 |
+| Menus and pickers | `model-picker-dark` | element | tolerance (Δ16, ≤24%, ±12 px) | 97.01% | 19.53% | 346×202 · 338×210 |
+| Menus and pickers | `chat-tooltip-dark` | element | tolerance (Δ16, ≤50%, ±40 px) | 99.95% | 40.74% | 189×18 · 222×18 |
 | Elements | `element-task-card-dark` | element | advisory | 99.71% | 10.49% | 236×96 · 236×99 |
 | Elements | `element-new-task-button-dark` | element | advisory | 99.20% | 99.09% | 120×30 · 124×24 |
 | Elements | `element-chat-row-dark` | element | advisory | 99.98% | 8.90% | 192×34 · 192×33 |
 | Elements | `element-done-archive-icon-dark` | element | advisory | 99.61% | 31.34% | 54×38 · 54×30 |
-| Elements | `element-menu-row-dark` | element | advisory | 95.77% | 47.78% | 126×24 · 108×34 |
+| Elements | `element-menu-row-dark` | element | tolerance (Δ16, ≤30%, ±8 px) | 99.64% | 22.85% | 126×24 · 122×24 |
 | Elements | `element-stop-button-dark` | element | advisory | 98.75% | 22.16% | 31×31 · 31×31 |
 
 ## Differences to expect
@@ -139,8 +145,9 @@ platforms, so only element crops list their sizes.
   The fixture tasks are created during each run, so their date labels can
   change when the captures are taken on different days, and so can the
   Scheduled Tasks popover's next-run times.
-- GTK Settings presents General and System Prompts within the main window.
-  macOS presents the same controls in a separate tabbed Settings window.
+- GTK Settings is a page of the main window, with the same General and
+  System Prompts tabs and grouped rows centered at the Settings window's
+  width; macOS presents them in a separate Settings window over the board.
   The Plugin Catalog is likewise a window of its own on macOS and a page of
   the main window on GTK, so its fixture is an element crop.
 - The folder chooser and theme menu use native presentation on each platform.
@@ -148,5 +155,8 @@ platforms, so only element crops list their sizes.
   paths even when the initial folder points to the same fixture.
 - Popover placement and shadow rendering use the platform windowing system.
   The repository popover shows the same pending repository and resolved branches.
-  A GTK menu, popover or tooltip crop includes GTK's shadow margin around its
-  surface; the macOS crop is the menu's or help tag's own frame.
+  A trailing popover such as Scheduled Tasks centers on its sidebar row on both
+  platforms, so its top runs past the window's top in both window captures.
+- The macOS Plugins and Debug menus are menu bar menus, drawn in the system's
+  appearance over the desktop (light and translucent in Tart), while GTK draws
+  them in the app's appearance from its app bar.

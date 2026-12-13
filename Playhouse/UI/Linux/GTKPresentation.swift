@@ -657,36 +657,3 @@ public protocol PHAnimatable {
     var animatableData: AnimatableData { get set }
 }
 #endif
-
-#if os(Linux)
-/// SwiftUI's tab view. GTK's settings pages show every tab's content in one column, each under
-/// the title its `tabItem` gives.
-public struct PHTabView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
-    private let content: Content
-
-    public init(@SwiftCrossUI.ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    public var body: some SwiftCrossUI.View {
-        SwiftCrossUI.ScrollView {
-            SwiftCrossUI.VStack(alignment: .leading, spacing: 24) { content }
-                .padding(20)
-        }
-        .inspect(.afterUpdate) { scroll in
-            guard let native = scroll as? Gtk.ScrolledWindow else { return }
-            gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
-        }
-    }
-}
-
-extension SwiftCrossUI.View {
-    /// The tab's title, shown above its content.
-    public func tabItem<Label: SwiftCrossUI.View>(@SwiftCrossUI.ViewBuilder _ label: () -> Label) -> some SwiftCrossUI.View {
-        SwiftCrossUI.VStack(alignment: .leading, spacing: 12) {
-            label()
-            self
-        }
-    }
-}
-#endif

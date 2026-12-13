@@ -364,9 +364,7 @@ extension TaskConversationView {
                     .accessibilityIdentifier("schedule-remove-button")
                 }
                 AtomSpacer()
-                AtomButton(props: ButtonProps(style: "prominent", disabled: validation != nil), action: confirmScheduleHint) { AtomText(props: TextProps(text: "Done")) }
-                    .shortcutHelp(savedSchedule != nil ? "Save this schedule" : "Use this schedule; Send then schedules the task", shortcut: "default")
-                    .accessibilityIdentifier("schedule-done-button")
+                AtomButton(props: ButtonProps(style: "prominent", disabled: validation != nil, shortcut: "default"), common: AtomCommon(testID: "schedule-done-button", help: savedSchedule != nil ? "Save this schedule" : "Use this schedule; Send then schedules the task"), action: confirmScheduleHint) { AtomText(props: TextProps(text: "Done")) }
             }
         }
         .accessibilityElement(children: .contain)

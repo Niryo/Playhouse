@@ -376,6 +376,16 @@ package struct PlayhouseRequestContext: Sendable {
 }
 
 package enum PlayhouseAppIdentity {
+    /// The main window's title on both platforms: `PLAYHOUSE_WINDOW_TITLE` when set, otherwise
+    /// "Playhouse — <label>" for a worktree build that scripts/run.sh launches with
+    /// `PLAYHOUSE_WORKTREE_LABEL`, and "Playhouse" for the primary app.
+    package static func windowTitle(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        let configured = environment["PLAYHOUSE_WINDOW_TITLE"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let configured, !configured.isEmpty { return configured }
+        let label = environment["PLAYHOUSE_WORKTREE_LABEL"].flatMap { $0.isEmpty ? nil : $0 }
+        return label.map { "Playhouse — \($0)" } ?? "Playhouse"
+    }
+
     package static func siblingExecutable(_ name: String) -> URL? {
         #if os(Linux)
         let executable = POSIX.currentExecutablePath().map { URL(fileURLWithPath: $0) }

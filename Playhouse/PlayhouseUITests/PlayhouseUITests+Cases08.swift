@@ -644,7 +644,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(try tasksFromBoardList().count, 0)
         attachScreenshot(named: "Failed task deletion can be retried after repository recovery")
     }
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
     func test_whole_screen_appearance() throws {
         // Both themes navigate eight screens, then dark shows every other screen, modal and menu.
         executionTimeAllowance = 600
@@ -713,6 +713,14 @@ extension PlayhouseUITests {
                     .scroll(byDeltaX: 0, deltaY: 700)
             }
             XCTAssertTrue(picker.isHittable)
+            // The Theme row: its label at the leading edge, the pop-up at the trailing one, and the
+            // on Sounds switch in the accent color.
+            let themeLabel = settingsWindow.staticTexts["Theme"]
+            XCTAssertTrue(themeLabel.waitToExist(timeout: 5), "The Theme row is labelled.")
+            XCTAssertLessThan(themeLabel.frame.maxX, picker.frame.minX, "Theme labels the pop-up from its leading side.")
+            XCTAssertEqual(themeLabel.frame.midY, picker.frame.midY, accuracy: 6, "Theme and its pop-up share a row.")
+            XCTAssertGreaterThan(picker.frame.minX - themeLabel.frame.maxX, 150, "Theme and its pop-up sit at the row's two edges.")
+            XCTAssertGreaterThan(accentShare(of: element("status-sounds-toggle")), 0.02, "The on Sounds switch is drawn in the accent color.")
             capture("settings", theme)
             picker.click()
             let otherTheme = theme == "dark" ? "Light" : "Dark"
@@ -793,6 +801,50 @@ extension PlayhouseUITests {
         try captureScreenFixtures(claude: claude, capture: { capture($0, "dark") }, captureElement: captureElement)
     }
 
+    /// A menu's, popover's or help tag's pixels in the screen rectangle `frame`, one sample per
+    /// point, as the GTK case's `popupPixels`: the brightest channel at its corners (a point in,
+    /// outside its rounded corners),
+    /// for each band (a screen row range), where its runs of ink start, in points from its leading
+    /// edge, and its brightest channel anywhere. Ink is what differs from the popup's background
+    /// 4 points in.
+    private func popupPixels(_ frame: CGRect, bands: [(CGFloat, CGFloat)] = []) -> (corners: [Int], runs: [[Int]], peak: Int) {
+        guard let image = regionImage(of: XCUIScreen.main.screenshot(), frames: [frame], padding: 0)?
+            .cgImage(forProposedRect: nil, context: nil, hints: nil), frame.width >= 4, frame.height >= 4 else { return ([], [], 0) }
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let scale = CGFloat(image.width) / frame.width
+        let width = Int(frame.width), height = Int(frame.height)
+        func rgb(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let px = min(image.width - 1, Int((CGFloat(x) + 0.5) * scale)), py = min(image.height - 1, Int((CGFloat(y) + 0.5) * scale))
+            guard let color = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { return (0, 0, 0) }
+            return (Int(color.redComponent * 255), Int(color.greenComponent * 255), Int(color.blueComponent * 255))
+        }
+        let corners = [(1, 1), (width - 2, 1), (1, height - 2), (width - 2, height - 2)].map { point -> Int in
+            let pixel = rgb(point.0, point.1)
+            return max(pixel.0, pixel.1, pixel.2)
+        }
+        let runs = bands.map { band -> [Int] in
+            let top = max(0, Int(band.0 - frame.minY)), bottom = min(height, Int(band.1 - frame.minY))
+            guard top < bottom else { return [] }
+            let background = rgb(4, (top + bottom) / 2)
+            // The popup's outer 3 points are its border, not its content.
+            let ink = (0..<width).map { x in
+                (3..<(width - 3)).contains(x) && (top..<bottom).contains { y in
+                    let pixel = rgb(x, y)
+                    return max(abs(pixel.0 - background.0), abs(pixel.1 - background.1), abs(pixel.2 - background.2)) > 48
+                }
+            }
+            return (0..<width).filter { ink[$0] && ($0 == 0 || !ink[$0 - 1]) }
+        }
+        let peak = (0..<height).flatMap { y in (0..<width).map { x in rgb(x, y) } }.map { max($0.0, $0.1, $0.2) }.max() ?? 0
+        return (corners, runs, peak)
+    }
+
+    /// No corner of a menu, popover or help tag is black: outside its rounded shape it shows what
+    /// lies behind it, where GTK without a compositor draws black unless the popup is cut to its outline.
+    private func assertNoBlackCorners(_ corners: [Int], _ popup: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(!corners.isEmpty && corners.allSatisfy { $0 >= 12 }, "\(popup) draws nothing black around its shape: corners \(corners)", file: file, line: line)
+    }
+
     /// The screens, modals and menus `test_whole_screen_appearance` shows in dark appearance only,
     /// on the shared board fixture of `scripts/screen-snapshots/fixtures.json`: the Linux case
     /// seeds and visits the same ones in the same order. `capture` takes the window and what is
@@ -842,12 +894,24 @@ extension PlayhouseUITests {
         capture("board-busy")
         captureElement("element-task-card", card.frame)
         captureElement("element-new-task-button", element("new-task-button").frame)
+        XCTAssertGreaterThan(accentShare(of: element("new-task-button")), 0.4, "New Task's bezel is the board's tint.")
+        XCTAssertEqual(accentMean(of: element("new-task-button"))?[2] ?? 0, 204, accuracy: 15, "The board's tint is the workspace's blue (#007ACC), not the system accent.")
         captureElement("element-chat-row", element("chat-sidebar-button").frame)
         captureElement("element-done-archive-icon", element("done-archive-button").frame)
 
-        // The task card's menu and the sheets it opens.
+        // The task card's menu and the sheets it opens: it opens with its top leading corner at
+        // the pointer, each row leads with its icon before a title read from the leading edge, and
+        // nothing around it is drawn black (the GTK case checks its menu alike).
         let rename = rightClickCard(profile, opening: "rename-task-menu-item")
         let menu = app.menus.containing(.menuItem, identifier: "rename-task-menu-item").firstMatch
+        let pointer = card.frame
+        XCTAssertLessThanOrEqual(abs(menu.frame.minX - pointer.midX), 10, "The card menu \(menu.frame) opens at the pointer \(pointer.midX).")
+        XCTAssertLessThanOrEqual(abs(menu.frame.minY - pointer.midY), 10, "The card menu \(menu.frame) opens at the pointer \(pointer.midY).")
+        let renameRow = popupPixels(menu.frame, bands: [(rename.frame.minY, rename.frame.maxY)])
+        assertNoBlackCorners(renameRow.corners, "The task card menu")
+        let renameInk = renameRow.runs.first ?? []
+        XCTAssertTrue(renameInk.count >= 2 && (10...28).contains(renameInk[0]) && (32...48).contains(renameInk[1]),
+                      "The Rename row shows its icon 10–28 points in, then its title 32–48 points in: \(renameInk)")
         captureElement("task-context-menu", menu.frame)
         captureElement("element-menu-row", rename.frame)
         rename.click()
@@ -891,6 +955,18 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("scheduled-tasks-empty").waitToExist(timeout: 10))
         settle()
         capture("scheduled-popover-empty")
+        // Its lower corners (its top rises past the window) and the window beside its arrow show
+        // what lies under it, never black.
+        assertNoBlackCorners(Array(popupPixels(app.popovers.firstMatch.frame).corners.suffix(2)), "The Scheduled Tasks popover")
+        // Its arrow points at the row, outlined like its border, just past the row's trailing edge.
+        let entry = element("plugin-entry-scheduled-tasks").frame
+        let arrow = popupPixels(CGRect(x: entry.maxX + 1, y: entry.midY - 4, width: 8, height: 9)).peak
+        XCTAssertGreaterThanOrEqual(arrow, 60, "The Scheduled Tasks popover's arrow points at its row, outlined.")
+        // The arrow keeps the popover's body off the row; without it the body sits against the row.
+        let schedulesSurface = element("plugin-surface-scheduled-tasks").frame
+        XCTAssertGreaterThanOrEqual(schedulesSurface.minX - entry.maxX, 12, "The Scheduled Tasks popover's arrow keeps its body off the row: \(schedulesSurface) beside \(entry).")
+        let besideArrow = [entry.midY - 13, entry.midY + 9].map { popupPixels(CGRect(x: entry.maxX + 2, y: $0, width: 4, height: 4)).peak }
+        assertNoBlackCorners(besideArrow, "The Scheduled Tasks popover beside its arrow")
         closeScheduledTasksPopover()
         _ = try runCLI(["schedule", "set", longTitle, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily summary"])
         _ = try runCLI(["schedule", "set", shortcuts, "--prompt", "Write the weekly report.", "--repeat", "weekly", "--weekday", "fri", "--time", "17:15", "--title", "Weekly report"])
@@ -915,7 +991,26 @@ extension PlayhouseUITests {
             XCTAssertTrue(item.waitToExist(timeout: 10))
             item.click()
             XCTAssertTrue(item.menuItems[row].waitToExist(timeout: 5), "The \(title) menu offers \(row).")
-            captureElement("\(title.lowercased())-menu", item.menus.firstMatch.frame)
+            // It opens below its title with its whole width on the screen (inside the window on
+            // GTK, which opens it from its app bar), and nothing around it is drawn black.
+            let menuFrame = item.menus.firstMatch.frame
+            let screen = NSScreen.main?.frame.size ?? .zero
+            XCTAssertTrue(menuFrame.minX >= 0 && menuFrame.maxX <= screen.width && menuFrame.minY >= item.frame.maxY - 2,
+                          "The \(title) menu \(menuFrame) opens below its title on the screen \(screen).")
+            if title == "Plugins" {
+                // Add Plugin Mode and Plugin Catalog read from one inset.
+                // A built-in plugin's row leads with its icon, then its title.
+                let rows = ["Add Plugin Mode", "Plugin Catalog", "Scheduled Tasks — Main sidebar"].map { item.menuItems[$0].frame }
+                let pixels = popupPixels(menuFrame, bands: rows.map { ($0.minY, $0.maxY) })
+                assertNoBlackCorners(pixels.corners, "The Plugins menu")
+                let insets = pixels.runs.prefix(2).map { $0.first ?? -1 }
+                XCTAssertTrue(insets.count == 2 && insets.allSatisfy { (12...22).contains($0) } && abs(insets[0] - insets[1]) <= 2,
+                              "Add Plugin Mode and Plugin Catalog start 12–22 points in, at one inset: \(insets)")
+                let plugin = pixels.runs.count == 3 ? pixels.runs[2] : []
+                XCTAssertTrue(plugin.count >= 2 && (12...22).contains(plugin[0]) && (32...44).contains(plugin[1]),
+                              "The Scheduled Tasks plugin row shows its icon 12–22 points in, then its title 32–44 points in: \(plugin)")
+            }
+            captureElement("\(title.lowercased())-menu", menuFrame)
             app.typeKey(.escape, modifierFlags: [])
             // A menu bar menu's rows stay in the accessibility tree once it closes.
             XCTAssertTrue(waitUntil({ !item.menuItems[row].isHittable }, timeout: 5), "Escape closes the \(title) menu.")
@@ -926,6 +1021,16 @@ extension PlayhouseUITests {
         let tooltip = app.descendants(matching: .helpTag).firstMatch
         // The VM's help tag carries no text, so the tooltip is read on screen (see `assertShortcutHelpText`).
         assertNativeHelpText(for: chatRow, equals: "Open the standalone chat (⇧⌘C)", until: { self.helpTag(tooltip, shows: "Open the standalone chat") })
+        // Just below the pointer with its leading edge a little before it, inside the window's leading edge.
+        let mouse = NSEvent.mouseLocation, screenHeight = NSScreen.screens.first?.frame.height ?? 0
+        let hoverPoint = CGPoint(x: mouse.x, y: screenHeight - mouse.y)
+        XCTAssertTrue(tooltip.frame.minX >= app.windows["main"].frame.minX && (hoverPoint.y...hoverPoint.y + 32).contains(tooltip.frame.minY)
+                      && (hoverPoint.x - 32...hoverPoint.x + 4).contains(tooltip.frame.minX),
+                      "The Chat row's help tag \(tooltip.frame) opens just below and before the pointer \(hoverPoint), inside the window's leading edge.")
+        let tooltipPixels = popupPixels(tooltip.frame)
+        assertNoBlackCorners(tooltipPixels.corners, "The Chat row's help tag")
+        // Its text is near white on its dark gray.
+        XCTAssertGreaterThanOrEqual(tooltipPixels.peak, 225, "The Chat row's help tag text is near white.")
         captureElement("chat-tooltip", tooltip.frame)
         settle()
 
@@ -991,6 +1096,9 @@ extension PlayhouseUITests {
         settle()
         capture("running-turn")
         captureElement("element-stop-button", stop.frame)
+        let glyph = try XCTUnwrap(brightCentroid(of: stop), "The Stop button draws its glyph.")
+        XCTAssertEqual(glyph.x, 0.5, accuracy: 0.1, "The stop glyph is centered across its button.")
+        XCTAssertEqual(glyph.y, 0.5, accuracy: 0.1, "The stop glyph is centered down its button.")
         stop.click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: claude.path + ".interrupt-received") }, timeout: 10))
         try Data().write(to: URL(fileURLWithPath: claude.path + ".interrupt-release"))
@@ -1001,6 +1109,8 @@ extension PlayhouseUITests {
         openNewTaskConversation()
         settle()
         capture("new-task")
+        // The closed provider pull-down's title and chevron take the board's tint.
+        XCTAssertGreaterThan(accentShare(of: element("conversation-provider-menu")), 0.02, "The provider pull-down is drawn in the board's tint.")
         element("conversation-provider-menu").click()
         XCTAssertTrue(app.menuItems["conversation-provider-claude"].waitToExist(timeout: 5))
         captureElement("provider-picker", app.menus.containing(.menuItem, identifier: "conversation-provider-claude").firstMatch.frame)

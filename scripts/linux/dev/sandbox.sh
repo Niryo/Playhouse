@@ -26,6 +26,7 @@ export PLAYHOUSE_DATA_DIRECTORY=$d/data
 export PLAYHOUSE_E2E_DEFAULTS_SUITE=$d/data/preferences
 export PLAYHOUSE_BRIDGE_SERVICE_NAME=$bridge.sandbox$N
 export PLAYHOUSE_MUTE_SOUNDS=1
+export PLAYHOUSE_WORKTREE_LABEL="Playhouse UI Test Worktree"
 export XDG_RUNTIME_DIR=$d/runtime
 export XDG_CONFIG_HOME=$d/config
 export GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo

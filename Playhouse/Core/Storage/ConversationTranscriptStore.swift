@@ -60,6 +60,15 @@ package struct ConversationTranscript: Codable, Equatable {
         package let segmentID: String
         package var messages: [ConversationMessage] = []
         package var activities: [ConversationActivity] = []
+        /// Each stored message's and activity's place in the conversation, keyed by its ID, as
+        /// the store read it. Every row takes its place when it is first written and keeps it,
+        /// so the conversation's order is stored rather than worked out from its other rows.
+        /// Empty for turns not read from the store, and for rows of a conversation stored
+        /// before rows had a place, until it is numbered (`assignStoredOrder`).
+        package var messageOrders: [String: Int] = [:]
+        package var activityOrders: [String: Int] = [:]
+
+        private enum CodingKeys: String, CodingKey { case id, segmentID, messages, activities }
 
         package init(id: String, segmentID: String, messages: [ConversationMessage] = [], activities: [ConversationActivity] = []) {
             self.id = id
@@ -268,8 +277,29 @@ package final class ConversationTranscriptStore {
         configuration.busyMode = .timeout(30)
         pool = try DatabasePool(path: databaseURL.path, configuration: configuration)
         _ = chmod(databaseURL.path, 0o600)
-        try pool.write { db in try db.execute(sql: Self.schema) }
+        try pool.write { db in
+            try db.execute(sql: Self.schema)
+            // Stores created before rows had a place gain the columns; their rows stay unnumbered
+            // until each conversation is numbered on its first history read.
+            for table in ["conversation_messages", "conversation_activities"] where !(try db.columns(in: table).contains { $0.name == "seq" }) {
+                try db.execute(sql: "ALTER TABLE \(table) ADD COLUMN seq INTEGER")
+            }
+            if !(try db.columns(in: "conversation_activities").contains { $0.name == "is_compaction" }) {
+                try db.execute(sql: "ALTER TABLE conversation_activities ADD COLUMN is_compaction INTEGER NOT NULL DEFAULT 0")
+            }
+            try db.execute(sql: Self.orderIndexes)
+        }
     }
+
+    /// Rows are read in conversation order by `seq`; the partial indexes find a conversation
+    /// still to be numbered, and its compactions, without scanning its other rows.
+    private static let orderIndexes = """
+    CREATE INDEX IF NOT EXISTS conversation_messages_order ON conversation_messages(task_id, seq);
+    CREATE INDEX IF NOT EXISTS conversation_activities_order ON conversation_activities(task_id, seq);
+    CREATE INDEX IF NOT EXISTS conversation_messages_unordered ON conversation_messages(task_id) WHERE seq IS NULL;
+    CREATE INDEX IF NOT EXISTS conversation_activities_unordered ON conversation_activities(task_id) WHERE seq IS NULL;
+    CREATE INDEX IF NOT EXISTS conversation_activities_compactions ON conversation_activities(task_id, seq) WHERE is_compaction = 1;
+    """
 
     private static let schema = """
     CREATE TABLE IF NOT EXISTS conversation_state (
@@ -544,15 +574,20 @@ package final class ConversationTranscriptStore {
                 self.userTexts = userTexts
             }
         }
+        /// A stored message: its turn, its ID, and its place in the conversation.
+        package struct Message {
+            package let turnID: String
+            package let id: String
+            package let order: Int?
+        }
         package var turns: [Turn]
-        /// Whether any stored message carries its own timeline position, or any
-        /// activity is a context compaction. Either one can reorder composed
-        /// history, so a page cannot be read by stored position alone.
-        package var hasPositionedElements: Bool
+        /// Every message in conversation order; nil when a message has no place yet, as in a
+        /// conversation stored before rows had one.
+        package var orderedMessages: [Message]?
 
-        package init(turns: [Turn], hasPositionedElements: Bool) {
+        package init(turns: [Turn], orderedMessages: [Message]? = nil) {
             self.turns = turns
-            self.hasPositionedElements = hasPositionedElements
+            self.orderedMessages = orderedMessages
         }
     }
 
@@ -561,10 +596,11 @@ package final class ConversationTranscriptStore {
         return try pool.read { db in
             var messageIDs: [String: [String]] = [:]
             var userTexts: [String: [String]] = [:]
+            var messages: [Outline.Message] = []
             for row in try Row.fetchAll(
                 db,
                 sql: """
-                SELECT turn_id, id, json_extract(payload, '$.role') AS role, \
+                SELECT turn_id, id, seq, \
                 CASE WHEN json_extract(payload, '$.role') = 'user' THEN json_extract(payload, '$.text') END AS user_text \
                 FROM conversation_messages WHERE task_id = ? ORDER BY position
                 """,
@@ -572,21 +608,118 @@ package final class ConversationTranscriptStore {
             ) {
                 let turnID: String = row["turn_id"]
                 messageIDs[turnID, default: []].append(row["id"])
+                messages.append(Outline.Message(turnID: turnID, id: row["id"], order: row["seq"]))
                 if let text: String = row["user_text"] { userTexts[turnID, default: []].append(text) }
             }
             let turns = try Row.fetchAll(db, sql: "SELECT id, segment_id FROM conversation_turns WHERE task_id = ? ORDER BY seq", arguments: [key]).map { row in
                 let id: String = row["id"]
                 return Outline.Turn(id: id, segmentID: row["segment_id"], messageIDs: messageIDs[id] ?? [], userTexts: userTexts[id] ?? [])
             }
-            let positioned = try Bool.fetchOne(
+            let ordered = messages.contains { $0.order == nil } ? nil : messages.sorted { $0.order! < $1.order! }
+            return Outline(turns: turns, orderedMessages: ordered)
+        }
+    }
+
+    /// Every context compaction of the conversation with its place, read through their own
+    /// index: none of the conversation's other activities is read.
+    package func contextCompactions(_ taskID: UUID) throws -> [(turnID: String, activity: ConversationActivity, order: Int)] {
+        try pool.read { db in
+            try Row.fetchAll(
                 db,
-                sql: """
-                SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE task_id = ? AND json_extract(payload, '$.timelineOrder') IS NOT NULL)
-                    OR EXISTS(SELECT 1 FROM conversation_activities WHERE task_id = ? AND json_extract(payload, '$.isContextCompaction') = 1)
-                """,
-                arguments: [key, key]
-            ) ?? true
-            return Outline(turns: turns, hasPositionedElements: positioned)
+                sql: "SELECT turn_id, payload, seq FROM conversation_activities WHERE task_id = ? AND is_compaction = 1 AND seq IS NOT NULL ORDER BY seq",
+                arguments: [taskID.uuidString]
+            ).map { row in
+                (row["turn_id"], try Self.decode(ConversationActivity.self, row["payload"]), row["seq"])
+            }
+        }
+    }
+
+    /// A stored message or activity, as the conversation's order names it.
+    package enum RowKey: Hashable {
+        case message(turnID: String, id: String)
+        case activity(turnID: String, id: String)
+
+        package var turnID: String {
+            switch self {
+            case let .message(turnID, _), let .activity(turnID, _): turnID
+            }
+        }
+    }
+
+    /// Whether every stored message and activity of the conversation has its place. Rows
+    /// stored before rows had one, or by a build that did not record it, have none.
+    package func hasStoredOrder(_ taskID: UUID) throws -> Bool {
+        try pool.read { db in try Self.hasStoredOrder(db, key: taskID.uuidString) }
+    }
+
+    /// The conversations with a row that has no place yet, found through the partial indexes
+    /// without reading any numbered row.
+    package func unorderedTaskIDs() throws -> [UUID] {
+        try pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT task_id FROM conversation_messages WHERE seq IS NULL
+                UNION SELECT task_id FROM conversation_activities WHERE seq IS NULL
+                """).compactMap(UUID.init(uuidString:))
+        }
+    }
+
+    private static func hasStoredOrder(_ db: Database, key: String) throws -> Bool {
+        try !(Bool.fetchOne(
+            db,
+            sql: """
+            SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE task_id = ? AND seq IS NULL)
+                OR EXISTS(SELECT 1 FROM conversation_activities WHERE task_id = ? AND seq IS NULL)
+            """,
+            arguments: [key, key]
+        ) ?? true)
+    }
+
+    /// Numbers a conversation whose rows have no place yet, once, in one transaction: `order`
+    /// lists the rows in conversation order, and any row it leaves out follows the rows of its
+    /// own turn. Returns the number of rows numbered, zero when the conversation already had
+    /// its order (another reader may have numbered it first).
+    @discardableResult
+    package func assignStoredOrder(_ taskID: UUID, order: (ConversationTranscript) -> [RowKey]) throws -> Int {
+        let key = taskID.uuidString
+        // The order is worked out from a read, so the writer lock is held only to store it; a
+        // row written in between is not in it and follows the rows of its turn.
+        let transcript = try pool.read { db in try Self.load(db, taskID: taskID, selection: .all, includeImages: false) }
+        let computed = order(transcript)
+        return try pool.write { db in
+            guard !(try Self.hasStoredOrder(db, key: key)) else { return 0 }
+            // The rows as they are now, IDs only, so none written since the read is left without a place.
+            var rowsByTurn: [String: [RowKey]] = [:]
+            for (table, makeKey) in [("conversation_messages", RowKey.message), ("conversation_activities", RowKey.activity)] {
+                for row in try Row.fetchAll(db, sql: "SELECT turn_id, id FROM \(table) WHERE task_id = ? ORDER BY position", arguments: [key]) {
+                    rowsByTurn[row["turn_id"], default: []].append(makeKey(row["turn_id"], row["id"]))
+                }
+            }
+            let turnIDs = try String.fetchAll(db, sql: "SELECT id FROM conversation_turns WHERE task_id = ? ORDER BY seq", arguments: [key])
+            var keys = computed
+            var listed = Set(keys)
+            // Rows the order left out follow the last listed row of their turn, or the turns before it.
+            var cursor = 0
+            for turnID in turnIDs {
+                let missing = (rowsByTurn[turnID] ?? []).filter { listed.insert($0).inserted }
+                let insertion = keys.lastIndex { $0.turnID == turnID }.map { $0 + 1 } ?? min(cursor, keys.count)
+                keys.insert(contentsOf: missing, at: insertion)
+                cursor = max(cursor, insertion + missing.count)
+            }
+            for (index, row) in keys.enumerated() {
+                switch row {
+                case let .message(turnID, id):
+                    try db.execute(sql: "UPDATE conversation_messages SET seq = ? WHERE task_id = ? AND turn_id = ? AND id = ?",
+                                   arguments: [index + 1, key, turnID, id])
+                case let .activity(turnID, id):
+                    try db.execute(sql: "UPDATE conversation_activities SET seq = ? WHERE task_id = ? AND turn_id = ? AND id = ?",
+                                   arguments: [index + 1, key, turnID, id])
+                }
+            }
+            try db.execute(
+                sql: "UPDATE conversation_activities SET is_compaction = COALESCE(json_extract(payload, '$.isContextCompaction'), 0) WHERE task_id = ?",
+                arguments: [key]
+            )
+            return keys.count
         }
     }
 
@@ -722,6 +855,9 @@ package final class ConversationTranscriptStore {
             }
             for table in ["conversation_messages", "conversation_activities"] {
                 try db.execute(sql: "UPDATE \(table) SET task_id = ? WHERE task_id = ?", arguments: [target, source])
+                // The moved rows' places came from another conversation: the target is numbered
+                // again on its next history read, from its turns' new order.
+                try db.execute(sql: "UPDATE \(table) SET seq = NULL WHERE task_id = ?", arguments: [target])
             }
             for table in ["conversation_call_usage", "conversation_item_aliases"] {
                 try db.execute(sql: "UPDATE OR IGNORE \(table) SET task_id = ? WHERE task_id = ?", arguments: [target, source])
@@ -814,34 +950,44 @@ package final class ConversationTranscriptStore {
         guard !turnRows.isEmpty else { return transcript }
 
         var messagesByTurn: [String: [ConversationMessage]] = [:]
+        var messageOrders: [String: [String: Int]] = [:]
         let imageColumn = includeImages ? "image_data_urls" : "NULL AS image_data_urls"
         for row in try Row.fetchAll(
             db,
-            sql: "SELECT turn_id, payload, \(imageColumn) FROM conversation_messages WHERE task_id = ?\(turnFilter.sql) ORDER BY position",
+            sql: "SELECT turn_id, payload, seq, \(imageColumn) FROM conversation_messages WHERE task_id = ?\(turnFilter.sql) ORDER BY position",
             arguments: StatementArguments([key] + turnFilter.arguments)
         ) {
             var message = try decode(ConversationMessage.self, row["payload"])
             if let images: String = row["image_data_urls"] {
                 message.imageDataURLs = try decode([String].self, images)
             }
-            messagesByTurn[row["turn_id"], default: []].append(message)
+            let turnID: String = row["turn_id"]
+            if let order: Int = row["seq"] { messageOrders[turnID, default: [:]][message.id] = order }
+            messagesByTurn[turnID, default: []].append(message)
         }
         var activitiesByTurn: [String: [ConversationActivity]] = [:]
+        var activityOrders: [String: [String: Int]] = [:]
         for row in try Row.fetchAll(
             db,
-            sql: "SELECT turn_id, payload FROM conversation_activities WHERE task_id = ?\(turnFilter.sql) ORDER BY position",
+            sql: "SELECT turn_id, payload, seq FROM conversation_activities WHERE task_id = ?\(turnFilter.sql) ORDER BY position",
             arguments: StatementArguments([key] + turnFilter.arguments)
         ) {
-            activitiesByTurn[row["turn_id"], default: []].append(try decode(ConversationActivity.self, row["payload"]))
+            let activity = try decode(ConversationActivity.self, row["payload"])
+            let turnID: String = row["turn_id"]
+            if let order: Int = row["seq"] { activityOrders[turnID, default: [:]][activity.id] = order }
+            activitiesByTurn[turnID, default: []].append(activity)
         }
         transcript.turns = turnRows.map { row in
             let id: String = row["id"]
-            return ConversationTranscript.Turn(
+            var turn = ConversationTranscript.Turn(
                 id: id,
                 segmentID: row["segment_id"],
                 messages: messagesByTurn[id] ?? [],
                 activities: activitiesByTurn[id] ?? []
             )
+            turn.messageOrders = messageOrders[id] ?? [:]
+            turn.activityOrders = activityOrders[id] ?? [:]
+            return turn
         }
         return transcript
     }
@@ -890,6 +1036,13 @@ package final class ConversationTranscriptStore {
             }
         }
         var nextSeq: Int?
+        // Whether the conversation is numbered is read before this write adds any row, which it
+        // adds unnumbered: an empty conversation counts as numbered, so it is from its first row.
+        let addsRows = transcript.turns.contains { turn in
+            originalTurns[turn.id].map { $0.messages.map(\.id) != turn.messages.map(\.id) || $0.activities.map(\.id) != turn.activities.map(\.id) }
+                ?? !(turn.messages.isEmpty && turn.activities.isEmpty)
+        }
+        let ordered = addsRows ? try hasStoredOrder(db, key: key) : false
         for turn in transcript.turns {
             let previous = originalTurns[turn.id]
             if let previous {
@@ -912,6 +1065,91 @@ package final class ConversationTranscriptStore {
             }
             try saveMessages(db, key: key, turnID: turn.id, from: previous?.messages ?? [], to: turn.messages)
             try saveActivities(db, key: key, turnID: turn.id, from: previous?.activities ?? [], to: turn.activities)
+            if ordered, previous?.messages.map(\.id) != turn.messages.map(\.id) || previous?.activities.map(\.id) != turn.activities.map(\.id) {
+                try placeRows(db, key: key, turn: turn, previous: previous)
+            }
+        }
+    }
+
+    /// Gives the turn's new rows their place in the conversation, and moves a message its turn
+    /// reordered: a message goes before the next message of its turn that keeps its place, and
+    /// otherwise, as every new activity does, after the turn's last row. A row written in the
+    /// slot of one this write removed, such as a final answer replacing its progress message or
+    /// a compaction's finish replacing its start, takes that row's place. Places are never
+    /// reused: making room moves every later row of the conversation down by one.
+    private static func placeRows(_ db: Database, key: String, turn: ConversationTranscript.Turn, previous: ConversationTranscript.Turn?) throws {
+        func places(_ table: String) throws -> [String: Int?] {
+            Dictionary(try Row.fetchAll(db, sql: "SELECT id, seq FROM \(table) WHERE task_id = ? AND turn_id = ?", arguments: [key, turn.id]).map {
+                ($0["id"] as String, $0["seq"] as Int?)
+            }, uniquingKeysWith: { first, _ in first })
+        }
+        var messageOrders = try places("conversation_messages")
+        var activityOrders = try places("conversation_activities")
+        func set(_ table: String, _ id: String, _ order: Int) throws {
+            try db.execute(sql: "UPDATE \(table) SET seq = ? WHERE task_id = ? AND turn_id = ? AND id = ?", arguments: [order, key, turn.id, id])
+        }
+        func makeRoom(at order: Int) throws {
+            for table in ["conversation_messages", "conversation_activities"] {
+                try db.execute(sql: "UPDATE \(table) SET seq = seq + 1 WHERE task_id = ? AND seq >= ?", arguments: [key, order])
+            }
+            messageOrders = messageOrders.mapValues { $0.map { $0 >= order ? $0 + 1 : $0 } }
+            activityOrders = activityOrders.mapValues { $0.map { $0 >= order ? $0 + 1 : $0 } }
+        }
+        func afterTurn() throws -> Int {
+            if let last = (messageOrders.values.compactMap { $0 } + activityOrders.values.compactMap { $0 }).max() { return last + 1 }
+            // The turn has no placed row yet: it follows every row of the turns before it, which
+            // for the newest turn is every row, found through the order index.
+            let turnOrder = try Int.fetchOne(db, sql: "SELECT seq FROM conversation_turns WHERE task_id = ? AND id = ?", arguments: [key, turn.id]) ?? Int.max
+            if try !(Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE task_id = ? AND seq > ?)", arguments: [key, turnOrder]) ?? true) {
+                let last = try ["conversation_messages", "conversation_activities"].compactMap { table in
+                    try Int.fetchOne(db, sql: "SELECT MAX(seq) FROM \(table) WHERE task_id = ?", arguments: [key])
+                }.max()
+                return (last ?? 0) + 1
+            }
+            let last = try ["conversation_messages", "conversation_activities"].compactMap { table in
+                try Int.fetchOne(db, sql: """
+                    SELECT MAX(r.seq) FROM \(table) r JOIN conversation_turns t ON t.task_id = r.task_id AND t.id = r.turn_id
+                    WHERE r.task_id = ? AND t.seq < ?
+                    """, arguments: [key, turnOrder])
+            }.max()
+            return (last ?? 0) + 1
+        }
+        /// The place of the row this write removed from `index`, for the new row written there.
+        func inherited<Item: Identifiable>(_ index: Int, in rows: [Item], from previousRows: [Item], orders: [String: Int]) -> Int? where Item.ID == String {
+            guard index < previousRows.count, !rows.contains(where: { $0.id == previousRows[index].id }) else { return nil }
+            return orders[previousRows[index].id]
+        }
+
+        var last: Int?
+        for (index, message) in turn.messages.enumerated() {
+            var order = messageOrders[message.id] ?? nil
+            if order == nil, let slot = inherited(index, in: turn.messages, from: previous?.messages ?? [], orders: previous?.messageOrders ?? [:]),
+               last.map({ slot > $0 }) ?? true {
+                order = slot
+                messageOrders[message.id] = slot
+                try set("conversation_messages", message.id, slot)
+            }
+            if let order, last.map({ order > $0 }) ?? true {
+                last = order
+                continue
+            }
+            let next = turn.messages[(index + 1)...].lazy.compactMap { messageOrders[$0.id] ?? nil }.first { candidate in last.map { candidate > $0 } ?? true }
+            let place = try next ?? afterTurn()
+            try makeRoom(at: place)
+            messageOrders[message.id] = place
+            try set("conversation_messages", message.id, place)
+            last = place
+        }
+        for (index, activity) in turn.activities.enumerated() where (activityOrders[activity.id] ?? nil) == nil {
+            let place: Int
+            if let slot = inherited(index, in: turn.activities, from: previous?.activities ?? [], orders: previous?.activityOrders ?? [:]) {
+                place = slot
+            } else {
+                place = try afterTurn()
+                try makeRoom(at: place)
+            }
+            activityOrders[activity.id] = place
+            try set("conversation_activities", activity.id, place)
         }
     }
 
@@ -955,13 +1193,14 @@ package final class ConversationTranscriptStore {
             if let (oldPosition, old) = previous[activity.id], oldPosition == position, old == activity { continue }
             try db.execute(
                 sql: """
-                INSERT INTO conversation_activities (task_id, turn_id, id, position, background_task_id, payload) VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO conversation_activities (task_id, turn_id, id, position, background_task_id, payload, is_compaction) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(task_id, turn_id, id) DO UPDATE SET
                     position = excluded.position,
                     background_task_id = excluded.background_task_id,
-                    payload = excluded.payload
+                    payload = excluded.payload,
+                    is_compaction = excluded.is_compaction
                 """,
-                arguments: [key, turnID, activity.id, position, activity.backgroundTaskID, try json(activity)]
+                arguments: [key, turnID, activity.id, position, activity.backgroundTaskID, try json(activity), activity.isContextCompaction]
             )
         }
     }

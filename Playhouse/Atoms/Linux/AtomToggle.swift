@@ -4,6 +4,7 @@ import PlayhouseUI
 
 package struct AtomToggle: PHView {
     @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
+    @PHEnvironment(\.phGtkFormRow) private var isFormRow
     package let props: ToggleProps
     package let common: AtomCommon
     package let onToggle: () -> Void
@@ -24,8 +25,14 @@ package struct AtomToggle: PHView {
     private var unhighlighted: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 8), common: layout) {
             if props.showsLabel == true, let label = common.label {
-                AtomText(props: TextProps(text: label))
-                AtomSpacer()
+                // In a form row the label takes the row's room, so it wraps only where the row
+                // ends; beside a Spacer, a SwiftCrossUI stack splits the room between the two.
+                if isFormRow {
+                    AtomText(props: TextProps(text: label, wrap: true), common: AtomCommon(fillWidth: true, frameAlign: "leading"))
+                } else {
+                    AtomText(props: TextProps(text: label))
+                    AtomSpacer()
+                }
             }
             PHGtkSwitch(props: props, common: common, onToggle: {
                 PHControlDiagnostic(control: common.diagnosticControl, taskID: diagnosticTaskID, state: [
