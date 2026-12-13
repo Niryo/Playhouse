@@ -176,12 +176,12 @@ class BridgeTestCases34:
     def label(self, label_id):
         return self.assert_success(self.call_cli("label", "get", label_id)[0])
 
-    # case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
+    # case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color, and renaming the epic renames its tag on the card while the labels stay to its right (the task keeping its epic and labels across fresh CLI reads). Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
     def test_task_labels_tag_cards_beside_their_epic(self):
         labeled = self.create_task("Labeled task")["id"]
         other = self.create_task("Other task")["id"]
         plain = self.create_task("Plain task")["id"]
-        self.assert_success(self.call_cli("epic", "create", "--title", "Label epic", "--task", labeled)[0])
+        label_epic = self.assert_success(self.call_cli("epic", "create", "--title", "Label epic", "--task", labeled)[0])["id"]
         self.assertEqual(self.label_ids(labeled), [], "A task starts with no labels.")
         self.assertEqual(self.assert_success(self.call_cli("label", "list")[0]), [], "The board starts with no labels.")
 
@@ -204,6 +204,11 @@ class BridgeTestCases34:
         self.assertEqual(listed[labeled]["labelIDs"], [bug["id"], frontend["id"]])
         self.assertEqual(listed[plain]["labelIDs"], [])
         self.assertIsNotNone(listed[labeled].get("epicID"), "Labels sit beside the task's epic, not in place of it.")
+        renamed = self.assert_success(self.call_cli("epic", "rename", label_epic, "--title", "Renamed label epic")[0])
+        self.assertEqual(renamed["title"], "Renamed label epic")
+        self.assertEqual(self.epic(label_epic)["title"], "Renamed label epic", "Renaming the epic is saved across fresh CLI reads.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", labeled)[0])["epicID"], label_epic, "A renamed epic keeps its tasks.")
+        self.assertEqual(self.label_ids(labeled), [bug["id"], frontend["id"]], "Renaming the epic leaves the task's labels.")
         labels = self.assert_success(self.call_cli("label", "list")[0])
         self.assertEqual([label["name"] for label in labels], ["Bug", "frontend"], "label list orders labels by name.")
         self.assertEqual([len(label["tasks"]) for label in labels], [1, 2])

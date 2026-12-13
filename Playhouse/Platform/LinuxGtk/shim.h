@@ -2588,9 +2588,11 @@ static inline void playhouse_gtk_add_hover_handler(GtkWidget *widget, void *cont
 /// The performance harness's event log (`scripts/linux/perf`), written only while the app runs
 /// with PLAYHOUSE_LINUX_PERF set to its path. Each line is `<event> <monotonic µs> …`, on the
 /// clock the harness reads, so it can time an input it sent to the frames that followed:
-///   render <t> <toplevel|popup> <native type> <surface> <layouts> <commits> <texts>
+///   render <t> <toplevel|popup> <native type> <surface> <layouts> <commits> <texts> <gtk layout µs> <paint µs>
 ///                                   a frame that drew the surface finished, with the
-///                                   SwiftCrossUI layout work done since the previous frame
+///                                   SwiftCrossUI layout work done since the previous frame and
+///                                   the time its frame clock spent in GTK's layout (measure and
+///                                   allocate) and paint (snapshot and render) phases
 ///   surface-mapped <t> <kind> <type> <surface>, surface-unmapped …
 ///   map <t> <id> <x> <y> <w> <h> <native type>, unmap <t> <id>
 ///                                   a widget whose identifier starts with one of
@@ -2610,6 +2612,8 @@ typedef struct {
     char **watch;
     playhouse_perf_stats_fn stats;
     long layouts, commits, texts;
+    gint64 phaseStart, layoutTime, paintTime;
+    gpointer phaseClock;
     guint ticker;
     gint64 lastTick, lastBeat;
     const char *toplevelRendered, *popupRendered;
@@ -2710,14 +2714,35 @@ static void playhouse_perf_frame_painted(GdkFrameClock *clock, gpointer data) {
     if (log->stats) log->stats(&layouts, &commits, &texts);
     long long now = (long long)g_get_monotonic_time();
     if (log->toplevelRendered)
-        fprintf(log->out, "render %lld toplevel %s %p %ld %ld %ld\n", now, log->toplevelRendered, log->toplevelSurface,
-                layouts - log->layouts, commits - log->commits, texts - log->texts);
+        fprintf(log->out, "render %lld toplevel %s %p %ld %ld %ld %lld %lld\n", now, log->toplevelRendered, log->toplevelSurface,
+                layouts - log->layouts, commits - log->commits, texts - log->texts,
+                (long long)log->layoutTime, (long long)log->paintTime);
     if (log->popupRendered)
-        fprintf(log->out, "render %lld popup %s %p %ld %ld %ld\n", now, log->popupRendered, log->popupSurface,
+        fprintf(log->out, "render %lld popup %s %p %ld %ld %ld %lld %lld\n", now, log->popupRendered, log->popupSurface,
                 log->toplevelRendered ? 0 : layouts - log->layouts, log->toplevelRendered ? 0 : commits - log->commits,
-                log->toplevelRendered ? 0 : texts - log->texts);
+                log->toplevelRendered ? 0 : texts - log->texts,
+                log->toplevelRendered ? 0 : (long long)log->layoutTime, log->toplevelRendered ? 0 : (long long)log->paintTime);
     log->layouts = layouts; log->commits = commits; log->texts = texts;
+    log->layoutTime = log->paintTime = 0;
     log->toplevelRendered = log->popupRendered = NULL;
+}
+
+/// A frame clock phase starts (an emission hook, which runs before every handler, GDK's own
+/// included) and ends (connected after them).
+static gboolean playhouse_perf_phase_started(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    log->phaseStart = g_get_monotonic_time();
+    log->phaseClock = g_value_get_object(&values[0]);
+    return TRUE;
+}
+
+static void playhouse_perf_phase_ended(GdkFrameClock *clock, gpointer data) {
+    PlayhousePerfLog *log = playhouse_perf_log();
+    // Only the followed clocks end a phase; another clock's start (one never followed) is dropped.
+    if (!log->phaseStart || log->phaseClock != (gpointer)clock) return;
+    gint64 elapsed = g_get_monotonic_time() - log->phaseStart;
+    if (data) log->paintTime += elapsed; else log->layoutTime += elapsed;
+    log->phaseStart = 0;
 }
 
 static void playhouse_perf_surface_mapped(GdkSurface *surface, GParamSpec *spec, gpointer data) {
@@ -2737,6 +2762,8 @@ static void playhouse_perf_follow_native(GtkWidget *widget) {
     if (clock && !g_object_get_data(G_OBJECT(clock), "playhouse-perf")) {
         g_object_set_data(G_OBJECT(clock), "playhouse-perf", GINT_TO_POINTER(1));
         g_signal_connect_after(clock, "after-paint", G_CALLBACK(playhouse_perf_frame_painted), NULL);
+        g_signal_connect_after(clock, "layout", G_CALLBACK(playhouse_perf_phase_ended), NULL);
+        g_signal_connect_after(clock, "paint", G_CALLBACK(playhouse_perf_phase_ended), GINT_TO_POINTER(1));
     }
     fprintf(playhouse_perf_log()->out, "surface %lld %s %s %p\n", (long long)g_get_monotonic_time(),
             playhouse_perf_surface_kind(surface), type, (void *)surface);
@@ -2813,6 +2840,9 @@ static inline void playhouse_perf_install(const char *path, const char *watch, p
     g_signal_add_emission_hook(g_signal_lookup("unmap", widget), 0, playhouse_perf_mapping, GINT_TO_POINTER(1), NULL);
     g_type_class_unref(g_type_class_ref(GDK_TYPE_SURFACE));
     g_signal_add_emission_hook(g_signal_lookup("render", GDK_TYPE_SURFACE), 0, playhouse_perf_rendering, NULL, NULL);
+    g_type_class_unref(g_type_class_ref(GDK_TYPE_FRAME_CLOCK));
+    g_signal_add_emission_hook(g_signal_lookup("layout", GDK_TYPE_FRAME_CLOCK), 0, playhouse_perf_phase_started, NULL, NULL);
+    g_signal_add_emission_hook(g_signal_lookup("paint", GDK_TYPE_FRAME_CLOCK), 0, playhouse_perf_phase_started, NULL, NULL);
     g_unix_signal_add(SIGUSR1, playhouse_perf_toggle_ticker, GINT_TO_POINTER(0));
     g_unix_signal_add(SIGUSR2, playhouse_perf_toggle_ticker, GINT_TO_POINTER(1));
     g_unix_signal_add(SIGHUP, playhouse_perf_locate, NULL);

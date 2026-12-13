@@ -310,14 +310,14 @@ extension LinuxUIFixture {
         (try cliEnvelope(arguments, status: status)["error"] as? [String: Any])?["code"] as? String
     }
 
-    // case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color. Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
+    // case-contract: test_task_labels_tag_cards_beside_their_epic | Labels belong to the board, like epics: label create makes one, trimmed, with its own color, optionally on tasks, and label add and label remove put it on any task or take it off, a task keeping its labels in the order they were added and adding one it has being skipped; every task record (task get and task list) lists its label IDs across fresh CLI reads, an empty list for a task with none, and label get lists the label's tasks. In the window, Labels in a card's right-click menu lists every board label with its task count, creates a new label on the task from its field (by Create or Return), and puts an existing label on another task or takes it off by its row; the card's menu names its items Add to Epic, Labels, Rename, Token Stats and Delete, none ending in an ellipsis; each card shows its labels as tags in the label's color on its epic tag's row, to the right of the epic's tag, or on their own for a task with no epic, so two tasks with one label show the same tag in the same color, and renaming the epic renames its tag on the card while the labels stay to its right (the task keeping its epic and labels across fresh CLI reads). Taking a label off its last task, by label remove or by its row, deletes the label, so the board keeps no empty label. Blank, overlong and duplicate names (in any letter case), taking a label off a task that lacks it, and unknown labels and tasks are rejected without changing anything.
     func test_task_labels_tag_cards_beside_their_epic() throws {
         try launchApp()
         let labeled = try createTask("Labeled task")
         let other = try createTask("Other task")
         let plain = try createTask("Plain task")
         func labelID(_ name: String) throws -> String? { try labelsByName()[name]?["id"] as? String }
-        _ = try cli(["epic", "create", "--title", "Label epic", "--task", labeled])
+        let labelEpic = try unwrap(try cli(["epic", "create", "--title", "Label epic", "--task", labeled])["id"] as? String, "label epic id")
         // A started task of the epic carries the epic's tag on its card.
         try seedTaskStatus("In Progress", taskIDs: [labeled])
         _ = try revealOnBoard("task-card-\(labeled)")
@@ -404,6 +404,12 @@ extension LinuxUIFixture {
         try assert(first.left >= epicTag.right - 1, "A label sits to the right of the epic's tag: \(first.bounds) vs \(epicTag.bounds)")
         try assert(second.left >= first.right - 1, "Labels follow in the order they were added: \(second.bounds) vs \(first.bounds)")
         try attach("task-labels-card", elementID: "task-card-\(labeled)")
+        // Renaming the epic renames the tag on the card the board keeps, its labels still to its right.
+        _ = try cli(["epic", "rename", labelEpic, "--title", "Renamed label epic"])
+        let renamedTag = try waitFor("task-epic-tag-\(labeled)", timeout: .seconds(10)) { $0.name == "Epic: Renamed label epic" }
+        let labelAfterRename = try waitFor("task-label-tag-\(labeled)-0") { $0.name == "Label: tests" }
+        try assert(labelAfterRename.left >= renamedTag.right - 1, "The labels stay to the right of the renamed epic's tag: \(labelAfterRename.bounds) vs \(renamedTag.bounds)")
+        try attach("task-labels-card-renamed-epic", elementID: "task-card-\(labeled)")
         _ = try revealOnBoard("task-card-\(other)")
         let otherLabel = try waitFor("task-label-tag-\(other)-0", timeout: .seconds(5)) { $0.name == "Label: tests" && $0.value == colors["tests"]! }
         try assert(try query("task-epic-tag-\(other)") == nil, "A task with no epic shows its labels on their own")
