@@ -511,6 +511,147 @@ class BridgeTestCases12:
                 self.assert_success(self.call_cli("conversation", "model", model_task_id)[0])["modelID"], "claude-history-newer",
                 "The model comes from the newest stored assistant message that names one, not the oldest turn or the remembered selection.",
             )
+    # case-contract: test_conversation_history_pages_compacted_claude_transcript | A Claude conversation whose older turn compacted its context twice mid-turn stores every message, tool call and compaction with its own place in the conversation as it is written, and is read page by page from the stored turns each page covers, never by composing the whole conversation: CLI/XPC pages read with --limit and --before join into the complete ordered history with the timeline order the complete read gives every message, and every page carries both compaction rows placed between the messages they came between, the newest page included although it holds neither. A conversation stored before rows had a place, its compaction rows recorded without the message they follow, is numbered once on its next read in the order its history showed, each compaction placed by when it finished, and then pages from the stored turns without being numbered again; a timeline position a stored row's own payload carries no longer moves it. A bridge daemon also numbers every such conversation in the background shortly after its first history read of the store, without that conversation being read, so reopening it in the visible UI reads its newest page by the stored order and numbers nothing again. Reopening such a conversation in the visible UI numbers it and reads only the newest page from the stored turns, which leaves out the compacting turn and its rows, and scrolling up reads the older page from the stored turns and reveals each compaction row after the prompt or the summary before it and before the summary Claude Code continued from.
+    def test_conversation_history_pages_compacted_claude_transcript(self):
+        executable = self.install_provider_fixture("claude", "claude-fixture-compacted-history")
+        fixtures = {"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(executable)}
+        task_id = self.create_task("Compacted paged history", roots=[self.primary])["id"]
+        self.assert_success(self.call_cli("conversation", "provider", task_id, "set", "claude")[0])
+        for message in ("Long history turn 1.", "compact twice mid turn", "Long history turn 2.", "Long history turn 3.",
+                        "Long history turn 4.", "Say hello."):
+            self.assert_success(self.call_cli("conversation", "send", task_id, "--message", message, extra_environment=fixtures)[0])
+        key = task_id.upper()
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            unplaced = sum(connection.execute(f"SELECT COUNT(*) FROM {table} WHERE task_id = ? AND seq IS NULL", (key,)).fetchone()[0]
+                           for table in ("conversation_messages", "conversation_activities"))
+        self.assertEqual(unplaced, 0, "Each row takes its place as it is written, before any history read.")
+
+        def complete_history():
+            history = self.assert_success(self.call_cli("conversation", "history", task_id)[0])
+            rows = [row for row in history["activities"] if row.get("isContextCompaction")]
+            self.assertEqual([row["compaction"]["preTokens"] for row in rows], [170000, 168000], "Both mid-turn compactions are rows.")
+            order = {message["text"]: message["timelineOrder"] for message in history["messages"]}
+            self.assertEqual(len({message["timelineOrder"] for message in history["messages"]} | {row["timelineOrder"] for row in rows}),
+                             len(history["messages"]) + 2, "Every message and compaction has its own place in the timeline.")
+            self.assertLess(order["Reading the build log before the first compaction."], rows[0]["timelineOrder"])
+            self.assertLess(rows[0]["timelineOrder"], order["Checking the log again between compactions."])
+            self.assertLess(order["Checking the log again between compactions."], rows[1]["timelineOrder"])
+            self.assertLess(rows[1]["timelineOrder"], order["Long history turn 2."], "The compacting turn's rows come before the next turn.")
+            return history, rows
+
+        def history_reads():
+            return [event for event in self.diagnostic_events()
+                    if event.get("event") == "conversation.history.read" and event.get("taskID") == key]
+
+        def read_pages(full, source):
+            reads_before = len(history_reads())
+            pages = [self.assert_success(self.call_cli("conversation", "history", task_id, "--limit", "40")[0])]
+            while pages[0]["earlierMessageCount"]:
+                before = pages[0]["messages"][0]["id"]
+                pages.insert(0, self.assert_success(self.call_cli("conversation", "history", task_id, "--limit", "40", "--before", before)[0]))
+            self.assertEqual([message for page in pages for message in page["messages"]], full["messages"],
+                             "Pages join into the complete ordered history, timeline order included.")
+            for page in pages:
+                self.assertEqual(page["activities"], full["activities"], "Every page carries the conversation's activities and its compactions.")
+            self.assertEqual({read["source"] for read in history_reads()[reads_before:]}, {source})
+            return pages
+
+        full, rows = complete_history()
+        prompt_index = next(index for index, message in enumerate(full["messages"]) if message["text"] == "compact twice mid turn")
+        self.assertLess(prompt_index, len(full["messages"]) - 80, "The compacting turn lies before the newest 80 messages a reader opens on.")
+        pages = read_pages(full, "stored-page")
+        self.assertGreaterEqual(len(pages), 3)
+        self.assertNotIn("compact twice mid turn", [message["text"] for message in pages[-1]["messages"]],
+                         "The compacting turn lies before the newest page.")
+        self.assertEqual([row for row in pages[-1]["activities"] if row.get("isContextCompaction")], rows,
+                         "The newest page places the compactions of turns it does not hold.")
+
+        def timeline(history):
+            entries = [(message["timelineOrder"], message["id"]) for message in history["messages"]]
+            entries += [(row["timelineOrder"], row["id"]) for row in history["activities"] if row.get("isContextCompaction")]
+            return [entry for _, entry in sorted(entries)]
+
+        def order_events():
+            return [event for event in self.diagnostic_events()
+                    if event.get("event") == "conversation.order.assigned" and event.get("taskID") == key]
+
+        def unplaced_rows(connection):
+            return sum(connection.execute(f"SELECT COUNT(*) FROM {table} WHERE task_id = ? AND seq IS NULL", (key,)).fetchone()[0]
+                       for table in ("conversation_messages", "conversation_activities"))
+
+        # Every message and activity took its place as it was written, so nothing is numbered on read.
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            self.assertEqual(unplaced_rows(connection), 0, "Live rows are stored with their place in the conversation.")
+        self.assertEqual(order_events(), [], "A conversation recorded with its places is never numbered again.")
+
+        # A conversation stored before rows had a place, its compactions recorded without the message they
+        # follow, is numbered once on its next read, in the order its history showed: each compaction where it finished.
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            stripped = 0
+            for turn_id, row_id, payload in connection.execute(
+                "SELECT turn_id, id, payload FROM conversation_activities WHERE task_id = ?", (key,)
+            ).fetchall():
+                activity = json.loads(payload)
+                if activity.get("isContextCompaction"):
+                    self.assertIsNotNone(activity.pop("afterMessageID", None), "A new compaction row records the message it follows.")
+                    connection.execute("UPDATE conversation_activities SET payload = ? WHERE task_id = ? AND turn_id = ? AND id = ?",
+                                       (json.dumps(activity), key, turn_id, row_id))
+                    stripped += 1
+            # A call recorded before calls kept the message they follow is left out of the derived order and still gets a place.
+            connection.execute(
+                "UPDATE conversation_activities SET payload = json_remove(payload, '$.afterMessageID') WHERE task_id = ? AND id = "
+                "(SELECT id FROM conversation_activities WHERE task_id = ? AND is_compaction = 0 ORDER BY seq LIMIT 1)", (key, key)
+            )
+            for table in ("conversation_messages", "conversation_activities"):
+                connection.execute(f"UPDATE {table} SET seq = NULL WHERE task_id = ?", (key,))
+            self.assertGreater(unplaced_rows(connection), len(full["messages"]), "Every row of the conversation is stored without its place.")
+        self.assertEqual(stripped, 2)
+        numbered, _ = complete_history()
+        self.assertEqual(timeline(numbered), timeline(full), "Numbering keeps every message and compaction where history showed it.")
+        events = order_events()
+        self.assertEqual(len(events), 1, events)
+        self.assertGreater(int(events[0]["rowCount"]), len(full["messages"]), "Tool calls are numbered with the messages.")
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            self.assertEqual(unplaced_rows(connection), 0)
+        read_pages(numbered, "stored-page")
+        self.assertEqual(len(order_events()), 1, "The conversation is numbered once, not on every read.")
+
+        # A position a row's own payload carries no longer moves it: its stored place decides.
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            connection.execute(
+                "UPDATE conversation_activities SET payload = json_set(payload, '$.timelineOrder', 0) "
+                "WHERE task_id = ? AND id = ?", (key, rows[0]["id"])
+            )
+            connection.execute(
+                "UPDATE conversation_messages SET payload = json_set(payload, '$.timelineOrder', 0) "
+                "WHERE task_id = ? AND id = ?", (key, full["messages"][-1]["id"])
+            )
+        positioned, _ = complete_history()
+        self.assertEqual(timeline(positioned), timeline(full))
+        read_pages(positioned, "stored-page")
+
+        # A daemon numbers every conversation stored without places in the background, shortly after its first
+        # history read of the store, without that conversation being read.
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            # Without stored places a row's own position would order it again, so the positions written above go.
+            for table in ("conversation_messages", "conversation_activities"):
+                connection.execute(f"UPDATE {table} SET payload = json_remove(payload, '$.timelineOrder'), seq = NULL WHERE task_id = ?", (key,))
+            self.assertGreater(unplaced_rows(connection), len(full["messages"]))
+        other = self.create_task("Background numbering trigger", roots=[self.primary])["id"]
+        fresh_daemon = self.restart_service_environment("claude", executable)
+        events_before, reads_before = len(order_events()), len(history_reads())
+        self.assert_success(self.call_cli("conversation", "history", other, extra_environment=fresh_daemon)[0])
+        self.wait_for(lambda: len(order_events()) > events_before, "The fresh daemon numbers the conversation in the background.", timeout=30)
+        self.assertEqual(order_events()[-1]["trigger"], "background")
+        self.assertEqual(len(history_reads()), reads_before, "The conversation is numbered without being read.")
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            self.assertEqual(unplaced_rows(connection), 0)
+        self.wait_for(lambda: any(event.get("event") == "conversation.order.background" and event.get("numberedConversationCount") == "1"
+                                  for event in self.diagnostic_events()), "The background pass reports the conversation it numbered.")
+        background, _ = complete_history()
+        self.assertEqual(timeline(background), timeline(full))
+        read_pages(background, "stored-page")
+        self.assertEqual(len(order_events()), events_before + 1, "Reads after the background pass number nothing.")
     # case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows appear inside the expanded Worked for section alongside other Codex activity and remain clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
     def test_conversation_shows_subagent_delegation(self):
         task_id = self.create_task(title="Subagent delegation")["id"]

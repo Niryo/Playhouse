@@ -23,6 +23,8 @@ extension ConversationManager {
             throw BridgeCommandError(code: "invalid_argument", message: "Read history before a message, after a message, or from a chat page; choose one.")
         }
         attachCodexThread(taskID: taskID, onActionRequest: onActionRequest)
+        startBackgroundNumbering()
+        try await ensureStoredOrder(taskID: taskID)
         var source = "composed"
         var history: ConversationHistory
         // The turn of the first message after a page, which runs on past it when the page's last message shares it.
@@ -179,57 +181,130 @@ extension ConversationManager {
         return index
     }
 
-    /// A page read straight from stored rows, loading only the turns it covers.
-    /// It applies wherever composing the whole transcript would order these
-    /// messages by stored position alone: no positioned elements and turns whose
-    /// segments never move backward. Otherwise returns nil and the caller
-    /// composes the whole history and slices it. Also returns the turn of the first
-    /// message after the page, nil when the page runs to the newest message.
+    /// Numbers a conversation stored before its rows had a place in it, once, in the order its
+    /// history showed them, before `history` reads it. Later reads, and every row written since,
+    /// use the stored order.
+    package func ensureStoredOrder(taskID: UUID) async throws {
+        let store = try transcripts
+        guard try !store.hasStoredOrder(taskID) else { return }
+        // Off the main actor: numbering reads the whole conversation and waits for the writer.
+        let directory = store.databaseURL.deletingLastPathComponent()
+        let numbered = try await PlayhouseBackgroundOperation.run(priority: .userInitiated) {
+            try Self.assignStoredOrder(ConversationTranscriptStore.open(directory: directory), taskID: taskID)
+        }
+        Self.recordStoredOrder(numbered, taskID: taskID, trigger: "read")
+    }
+
+    /// Numbers one conversation, if it still needs it: the rows numbered, zero when another
+    /// reader numbered it first, and how long it took.
+    package nonisolated static func assignStoredOrder(_ store: ConversationTranscriptStore, taskID: UUID) throws -> (rows: Int, durationMs: Int) {
+        let started = Date()
+        let rows = try store.assignStoredOrder(taskID) { Self.storedOrderRows($0) }
+        return (rows, Int(Date().timeIntervalSince(started) * 1_000))
+    }
+
+    private static func recordStoredOrder(_ numbered: (rows: Int, durationMs: Int), taskID: UUID, trigger: String) {
+        guard numbered.rows > 0 else { return }
+        PlayhouseDiagnostics.record("conversation.order.assigned", fields: [
+            "taskID": taskID.uuidString,
+            "trigger": trigger,
+            "rowCount": String(numbered.rows),
+            "durationMs": String(numbered.durationMs),
+        ])
+    }
+
+    /// Whether this process numbers the conversations of each store it serves in the background.
+    /// The bridge daemon turns it on: it serves every history read, so one process does the work.
+    package static var numbersConversationsInBackground = false
+    private static var storesNumberedInBackground: Set<String> = []
+    /// How long the numbering waits after the store's first history read, so the conversation
+    /// that read opens, and the requests around it, go first.
+    package static let backgroundNumberingDelay: Duration = .seconds(5)
+
+    /// Numbers, once per store and process, every conversation stored before rows had a place,
+    /// one at a time off the main actor, so each is read by stored order without waiting for its
+    /// own first read to number it. A conversation that gains unnumbered rows later (from an older
+    /// build) is numbered on its next read; the next daemon numbers whatever is left.
+    package func startBackgroundNumbering() {
+        guard Self.numbersConversationsInBackground, let store = try? transcripts,
+              Self.storesNumberedInBackground.insert(store.databaseURL.standardizedFileURL.path).inserted else { return }
+        let directory = store.databaseURL.deletingLastPathComponent()
+        BridgeBackgroundWork.start(countsAsWorkForUpdate: false) {
+            try? await Task.sleep(for: Self.backgroundNumberingDelay)
+            let started = Date()
+            let taskIDs = (try? await PlayhouseBackgroundOperation.run {
+                try ConversationTranscriptStore.open(directory: directory).unorderedTaskIDs()
+            }) ?? []
+            var conversations = 0
+            var rows = 0
+            var failures = 0
+            for taskID in taskIDs {
+                do {
+                    let numbered = try await PlayhouseBackgroundOperation.run {
+                        try Self.assignStoredOrder(ConversationTranscriptStore.open(directory: directory), taskID: taskID)
+                    }
+                    Self.recordStoredOrder(numbered, taskID: taskID, trigger: "background")
+                    if numbered.rows > 0 {
+                        conversations += 1
+                        rows += numbered.rows
+                    }
+                } catch {
+                    failures += 1
+                    var fields = PlayhouseDiagnostics.errorFields(error)
+                    fields["taskID"] = taskID.uuidString
+                    PlayhouseDiagnostics.record("conversation.order.background_failed", fields: fields)
+                }
+            }
+            PlayhouseDiagnostics.record("conversation.order.background", fields: [
+                "pendingConversationCount": String(taskIDs.count),
+                "numberedConversationCount": String(conversations),
+                "failedConversationCount": String(failures),
+                "rowCount": String(rows),
+                "durationMs": String(Int(Date().timeIntervalSince(started) * 1_000)),
+            ])
+        }
+    }
+
+    /// A page read straight from stored rows, loading only the turns it covers. Every message
+    /// and context compaction has its stored place in the conversation, so the page is the
+    /// messages before `beforeMessageID` (or the newest) in that order, and each keeps its
+    /// place as its timeline order: no other turn is read to work it out. Every page carries
+    /// the conversation's compactions, read through their own index. Returns nil, and the
+    /// caller composes the whole history and slices it, while the conversation has rows
+    /// without a place or turns whose segments move backward. Also returns the turn of the
+    /// first message after the page, nil when the page runs to the newest message.
     package func storedTranscriptPage(
         taskID: UUID, messageLimit: Int, beforeMessageID: String?
     ) throws -> (history: ConversationHistory, turnIDAfterPage: String?)? {
         let store = try transcripts
         let state = try store.readState(taskID)
         let outline = try store.outline(taskID)
-        guard !outline.hasPositionedElements else { return nil }
-        // Composition orders by segment before position, so stored order holds
-        // only while every turn's segment is known and never moves backward.
+        guard let orderedMessages = outline.orderedMessages else { return nil }
+        // Provider dividers follow the turns' segments, which hold only while no turn's segment moves backward.
         var segmentIndex = -1
         for turn in outline.turns {
             guard let index = state.segmentIndex(of: turn.segmentID), index >= segmentIndex else { return nil }
             segmentIndex = index
         }
         let visibleTurns = outline.turns.filter { !$0.userTexts.contains(where: Self.isPrivateOutcomeReminderPrompt) }
-        let messageIDs = visibleTurns.flatMap(\.messageIDs)
+        let visibleTurnIDs = Set(visibleTurns.map(\.id))
+        let messages = orderedMessages.filter { visibleTurnIDs.contains($0.turnID) }
         let end: Int
         if let beforeMessageID {
-            guard let index = messageIDs.firstIndex(of: beforeMessageID) else {
+            guard let index = messages.firstIndex(where: { $0.id == beforeMessageID }) else {
                 throw BridgeCommandError(code: "not_found", message: "That message is not in this conversation's history.")
             }
             end = index
         } else {
-            end = messageIDs.count
+            end = messages.count
         }
         let start = max(0, end - messageLimit)
-        // The turns overlapping [start, end), plus the latest visible turn, whose
-        // activities the conversation shows wherever the page falls.
-        var covered: [String] = []
-        var offset = 0
-        var firstCoveredOffset = 0
-        var turnIDAfterPage: String?
-        for turn in visibleTurns {
-            let range = offset..<(offset + turn.messageIDs.count)
-            if range.overlaps(start..<end) {
-                if covered.isEmpty { firstCoveredOffset = offset }
-                covered.append(turn.id)
-            }
-            if range.contains(end) { turnIDAfterPage = turn.id }
-            offset = range.upperBound
-        }
+        let page = messages[start..<end]
+        let covered = Set(page.map(\.turnID))
         // The latest turn is the latest one the user started; status nudges after it only add their work.
         let latestIndex = visibleTurns.lastIndex { !$0.userTexts.contains(where: PrivateOutcomeNudgeMarker.matches) } ?? (visibleTurns.endIndex - 1)
         let activityTurns = latestIndex >= 0 ? Array(visibleTurns[latestIndex...]) : []
-        var selection = ConversationTranscriptStore.TurnSelection(turnIDs: Set(covered))
+        var selection = ConversationTranscriptStore.TurnSelection(turnIDs: covered)
         selection.turnIDs.formUnion(activityTurns.map(\.id))
         var partial = try store.read(taskID, turns: selection, includeImages: false)
         let latestTurn = partial.turns.last { $0.id == activityTurns.first?.id }
@@ -237,19 +312,22 @@ extension ConversationManager {
             .flatMap { $0.activities.filter { $0.isSubagent || $0.isTimelineToolCall } }
         partial.turns = partial.turns.filter { covered.contains($0.id) }
         let composed = Self.compose(transcript: partial)
-        let pageStart = start - firstCoveredOffset
-        // Composition numbers the covered turns from zero; every visible message
-        // before them precedes them in the whole conversation's timeline.
-        let pageMessages = composed.messages.dropFirst(pageStart).prefix(end - start).map { message -> ConversationMessage in
-            var message = message
-            message.timelineOrder = message.timelineOrder.map { $0 + firstCoveredOffset }
-            return message
-        }
+        // A row written between the outline and this read can be missing a place; compose it whole then.
+        guard Self.hasStoredOrder(partial) else { return nil }
+        let pageOrders = Set(page.compactMap(\.order))
+        let pageMessages = composed.messages.filter { $0.timelineOrder.map(pageOrders.contains) == true }
         let earlierTurnIDs = visibleTurns.prefix(max(latestIndex, 0)).map(\.id)
         let pageMessageIDs = Set(pageMessages.map(\.id))
+        let compactions = try store.contextCompactions(taskID).filter { visibleTurnIDs.contains($0.turnID) }.map { row in
+            var activity = row.activity
+            activity.timelineOrder = row.order
+            return activity
+        }
+        // As in `compose`, compactions come placed in the timeline, never as the latest turn's own rows.
+        let latestActivities = (latestTurn?.activities ?? []).filter { !$0.isContextCompaction }
         return (ConversationHistory(
-            messages: Array(pageMessages),
-            activities: try store.subagentActivities(taskID, turnIDs: earlierTurnIDs) + (latestTurn?.activities ?? []) + nudgeWork,
+            messages: pageMessages,
+            activities: try store.subagentActivities(taskID, turnIDs: earlierTurnIDs) + latestActivities + nudgeWork + compactions,
             timelineActivities: ConversationActivity.visibleTimelineActivities(
                 composed.timelineActivities, visibleMessageIDs: pageMessageIDs, excludedTurnIDs: []
             ),
@@ -258,8 +336,8 @@ extension ConversationManager {
             pendingUserInputRequest: visiblePendingUserInputRequest(taskID: taskID, transcript: state),
             providerBoundaries: Self.providerBoundaries(segments: state.segments, turns: visibleTurns),
             earlierMessageCount: start,
-            laterMessageCount: messageIDs.count - end
-        ), turnIDAfterPage)
+            laterMessageCount: messages.count - end
+        ), end < messages.count ? messages[end].turnID : nil)
     }
 
     package func composedHistory(taskID: UUID) throws -> ConversationHistory {
@@ -408,7 +486,7 @@ extension ConversationManager {
     /// The index of the turn message a compaction row follows: the message it was recorded after,
     /// or, for a row recorded without one, the last message written before its compaction finished.
     /// Nil when neither is known, so the row stays after the turn's messages.
-    package static func compactionAnchor(_ activity: ConversationActivity, in messages: [ConversationMessage], recordedAt: Date?) -> Int? {
+    package nonisolated static func compactionAnchor(_ activity: ConversationActivity, in messages: [ConversationMessage], recordedAt: Date?) -> Int? {
         if let afterMessageID = activity.afterMessageID,
            let index = messages.firstIndex(where: { $0.id == afterMessageID }) {
             return index
@@ -461,16 +539,41 @@ extension ConversationManager {
     /// Orders every visible element by provider segment, then by its position
     /// within that segment's turns, and inserts a divider wherever the
     /// provider changes.
-    package static func compose(transcript: ConversationTranscript) -> ConversationHistory {
-        enum Element {
-            case message(ConversationMessage)
-            case compaction(ConversationActivity)
-        }
-        var elements: [(segment: Int, order: Int, tieBreak: Int, element: Element)] = []
-        let segments = transcript.segments
-        let privateTranscriptReminderTurnIDs = Set(transcript.turns.compactMap { turn in
+    /// A message or context compaction: what takes a place of its own in the timeline.
+    package enum TimelineElement {
+        case message(ConversationMessage)
+        case compaction(ConversationActivity)
+    }
+
+    /// The turns `compose` leaves out: private reminders Playhouse sent on its own.
+    package nonisolated static func privateReminderTurnIDs(_ transcript: ConversationTranscript) -> Set<String> {
+        Set(transcript.turns.compactMap { turn in
             turn.messages.contains { $0.role == .user && Self.isPrivateOutcomeReminderPrompt($0.text) } ? turn.id : nil
         })
+    }
+
+    /// Whether every message and compaction `compose` shows has its stored place, so the
+    /// timeline is the stored order rather than one worked out from the turns.
+    package static func hasStoredOrder(_ transcript: ConversationTranscript) -> Bool {
+        let hidden = privateReminderTurnIDs(transcript)
+        return transcript.turns.allSatisfy { turn in
+            hidden.contains(turn.id)
+                || (turn.messages.allSatisfy { turn.messageOrders[$0.id] != nil }
+                    && turn.activities.allSatisfy { !$0.isContextCompaction || turn.activityOrders[$0.id] != nil })
+        }
+    }
+
+    /// Every message and compaction `compose` shows, in timeline order, each with its segment
+    /// and turn. With `storedOrder`, each takes its stored place. Without it, as for a
+    /// conversation stored before rows had a place, the order is worked out from the turns:
+    /// a turn's messages in turn order (or at a position a message carries of its own), each
+    /// compaction after the message it followed, or the last one written before it finished.
+    package nonisolated static func timelineElements(
+        _ transcript: ConversationTranscript, storedOrder: Bool
+    ) -> [(segment: Int, order: Int, turnID: String, element: TimelineElement)] {
+        var elements: [(segment: Int, order: Int, tieBreak: Int, turnID: String, element: TimelineElement)] = []
+        let segments = transcript.segments
+        let privateTranscriptReminderTurnIDs = privateReminderTurnIDs(transcript)
         let compactionRecordedAt = Dictionary(
             (transcript.contextCompactions ?? []).map { ($0.id, $0.recordedAt) }, uniquingKeysWith: { first, _ in first }
         )
@@ -478,10 +581,19 @@ extension ConversationManager {
         for turn in transcript.turns {
             if privateTranscriptReminderTurnIDs.contains(turn.id) { continue }
             let segment = transcript.segmentIndex(of: turn.segmentID) ?? segments.count
+            if storedOrder {
+                for message in turn.messages {
+                    elements.append((segment, turn.messageOrders[message.id] ?? 0, 0, turn.id, .message(message)))
+                }
+                for activity in turn.activities where activity.isContextCompaction {
+                    elements.append((segment, turn.activityOrders[activity.id] ?? 0, 0, turn.id, .compaction(activity)))
+                }
+                continue
+            }
             var messagePositions: [(order: Int, tieBreak: Int)] = []
             for message in turn.messages {
                 let position = (message.timelineOrder ?? localOrder, 0)
-                elements.append((segment, position.0, position.1, .message(message)))
+                elements.append((segment, position.0, position.1, turn.id, .message(message)))
                 messagePositions.append(position)
                 localOrder += 1
             }
@@ -495,26 +607,61 @@ extension ConversationManager {
                         let count = compactionsAfterMessage[anchor, default: 0] + 1
                         compactionsAfterMessage[anchor] = count
                         let position = messagePositions[anchor]
-                        elements.append((segment, position.order, position.tieBreak + count, .compaction(activity)))
+                        elements.append((segment, position.order, position.tieBreak + count, turn.id, .compaction(activity)))
                     } else {
-                        elements.append((segment, activity.timelineOrder ?? localOrder, 0, .compaction(activity)))
+                        elements.append((segment, activity.timelineOrder ?? localOrder, 0, turn.id, .compaction(activity)))
                     }
                 }
                 localOrder += 1
             }
         }
         elements.sort { ($0.segment, $0.order, $0.tieBreak) < ($1.segment, $1.order, $1.tieBreak) }
+        return elements.map { ($0.segment, $0.order, $0.turnID, $0.element) }
+    }
+
+    /// Every stored row of a conversation stored before rows had a place, in the order its
+    /// history showed them: each message and compaction where `compose` worked it out, each
+    /// tool call right after the message it followed. The store places the rest (rows of
+    /// private reminder turns, calls recorded without their message) after their turn's rows.
+    package nonisolated static func storedOrderRows(_ transcript: ConversationTranscript) -> [ConversationTranscriptStore.RowKey] {
+        var callsByMessage: [String: [String: [String]]] = [:]
+        for turn in transcript.turns {
+            for activity in turn.activities where !activity.isContextCompaction {
+                if let anchor = activity.afterMessageID { callsByMessage[turn.id, default: [:]][anchor, default: []].append(activity.id) }
+            }
+        }
+        var rows: [ConversationTranscriptStore.RowKey] = []
+        for item in timelineElements(transcript, storedOrder: false) {
+            switch item.element {
+            case let .message(message):
+                rows.append(.message(turnID: item.turnID, id: message.id))
+                for id in callsByMessage[item.turnID]?[message.id] ?? [] { rows.append(.activity(turnID: item.turnID, id: id)) }
+            case let .compaction(activity):
+                rows.append(.activity(turnID: item.turnID, id: activity.id))
+            }
+        }
+        return rows
+    }
+
+    package static func compose(transcript: ConversationTranscript) -> ConversationHistory {
+        let segments = transcript.segments
+        let privateTranscriptReminderTurnIDs = privateReminderTurnIDs(transcript)
+        let storedOrder = hasStoredOrder(transcript)
+        let elements = timelineElements(transcript, storedOrder: storedOrder)
 
         var messages: [ConversationMessage] = []
         var compactions: [ConversationActivity] = []
         var lastMessageBeforeSegment: [Int: String] = [:]
         var lastMessageID: String?
         var nextSegment = 0
-        for (order, item) in elements.enumerated() {
+        for (index, item) in elements.enumerated() {
             while nextSegment <= item.segment, nextSegment < segments.count {
                 lastMessageBeforeSegment[nextSegment] = lastMessageID
                 nextSegment += 1
             }
+            // A stored place is the element's place in the whole conversation, whichever of its
+            // turns this transcript holds; an order worked out here numbers these elements alone.
+            let order = storedOrder ? item.order : index
             switch item.element {
             case .message(var message):
                 message.timelineOrder = order

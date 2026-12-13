@@ -503,6 +503,209 @@ extension PlayhouseUITests {
                       "Opening the conversation shows the model its stored turns last ran on.")
         attachElementScreenshot(historyModelPicker, named: "Model resolved from the conversation's stored turns")
     }
+    // case-contract: test_conversation_history_pages_compacted_claude_transcript | A Claude conversation whose older turn compacted its context twice mid-turn stores every message, tool call and compaction with its own place in the conversation as it is written, and is read page by page from the stored turns each page covers, never by composing the whole conversation: CLI/XPC pages read with --limit and --before join into the complete ordered history with the timeline order the complete read gives every message, and every page carries both compaction rows placed between the messages they came between, the newest page included although it holds neither. A conversation stored before rows had a place, its compaction rows recorded without the message they follow, is numbered once on its next read in the order its history showed, each compaction placed by when it finished, and then pages from the stored turns without being numbered again; a timeline position a stored row's own payload carries no longer moves it. A bridge daemon also numbers every such conversation in the background shortly after its first history read of the store, without that conversation being read, so reopening it in the visible UI reads its newest page by the stored order and numbers nothing again. Reopening such a conversation in the visible UI numbers it and reads only the newest page from the stored turns, which leaves out the compacting turn and its rows, and scrolling up reads the older page from the stored turns and reveals each compaction row after the prompt or the summary before it and before the summary Claude Code continued from.
+    func test_conversation_history_pages_compacted_claude_transcript() throws {
+        try installClaudeFixtureExecutable(named: "claude-fixture-compacted-history")
+        launchApp(defaultParent: fixture.parent.path)
+        let created = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Compacted paged history", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
+        ])["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(created["id"] as? String)
+        for message in ["Long history turn 1.", "compact twice mid turn", "Long history turn 2.", "Long history turn 3.", "Long history turn 4.", "Say hello."] {
+            _ = try runCLI(["conversation", "send", taskID, "--message", message])
+        }
+        let key = taskID.uppercased()
+        let unplacedOnWrite = try ["conversation_messages", "conversation_activities"].reduce(0) { total, table in
+            total + ((try conversationRows("SELECT COUNT(*) FROM \(table) WHERE task_id = '\(key)' AND seq IS NULL").first?.first ?? nil).flatMap { Int($0) } ?? -1)
+        }
+        XCTAssertEqual(unplacedOnWrite, 0, "Each row takes its place as it is written, before any history read.")
+        // Playhouse's outcome nudges follow the turns that report none; read the history once they settle.
+        func historyCount() -> Int {
+            (((try? runCLI(["conversation", "history", taskID]))?["result"] as? [String: Any])?["messages"] as? [Any])?.count ?? 0
+        }
+        var settledCount = -1
+        XCTAssertTrue(waitUntil({
+            let count = historyCount()
+            defer { settledCount = count }
+            guard count == settledCount, noTurnIsRunning() else { return false }
+            // A nudge can land just after the turns stop; the count must hold for a few seconds.
+            let held = Date().addingTimeInterval(3)
+            while Date() < held {
+                guard historyCount() == count else { return false }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            return true
+        }, timeout: 60), "The conversation's turns and outcome nudges should settle.")
+        func compactions(_ history: [String: Any]) -> [[String: Any]] {
+            (history["activities"] as? [[String: Any]] ?? []).filter { $0["isContextCompaction"] as? Bool == true }
+        }
+        func historyReads() throws -> [[String: Any]] {
+            try diagnosticEvents().filter { $0["event"] as? String == "conversation.history.read" && $0["taskID"] as? String == key }
+        }
+        func readPages(matching full: [String: Any], source: String) throws -> [[String: Any]] {
+            let readsBefore = try historyReads().count
+            var pages = [try XCTUnwrap(try runCLI(["conversation", "history", taskID, "--limit", "40"])["result"] as? [String: Any])]
+            while (pages[0]["earlierMessageCount"] as? Int ?? 0) > 0 {
+                let before = try XCTUnwrap(((pages[0]["messages"] as? [[String: Any]])?.first)?["id"] as? String)
+                pages.insert(try XCTUnwrap(try runCLI(["conversation", "history", taskID, "--limit", "40", "--before", before])["result"] as? [String: Any]), at: 0)
+            }
+            XCTAssertEqual(pages.flatMap { $0["messages"] as? [[String: Any]] ?? [] } as NSArray, (full["messages"] as? [[String: Any]] ?? []) as NSArray,
+                           "Pages join into the complete ordered history, timeline order included.")
+            for page in pages {
+                XCTAssertEqual((page["activities"] as? [Any] ?? []) as NSArray, (full["activities"] as? [Any] ?? []) as NSArray,
+                               "Every page carries the conversation's activities and its compactions.")
+            }
+            XCTAssertEqual(Set(try historyReads().dropFirst(readsBefore).compactMap { $0["source"] as? String }), [source])
+            return pages
+        }
+        let full = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        let rows = compactions(full)
+        XCTAssertEqual(rows.compactMap { ($0["compaction"] as? [String: Any])?["preTokens"] as? Int }, [170000, 168000], "Both mid-turn compactions are rows.")
+        let total = (full["messages"] as? [Any])?.count ?? 0
+        let promptIndex = try XCTUnwrap((full["messages"] as? [[String: Any]] ?? []).firstIndex { $0["text"] as? String == "compact twice mid turn" })
+        XCTAssertLessThan(promptIndex, total - 80, "The compacting turn lies before the newest 80 messages a reader opens on.")
+        let pages = try readPages(matching: full, source: "stored-page")
+        XCTAssertGreaterThanOrEqual(pages.count, 3)
+        XCTAssertFalse((pages.last?["messages"] as? [[String: Any]] ?? []).contains { $0["text"] as? String == "compact twice mid turn" },
+                       "The compacting turn lies before the newest page.")
+        XCTAssertEqual(compactions(try XCTUnwrap(pages.last)) as NSArray, rows as NSArray, "The newest page places the compactions of turns it does not hold.")
+        func orderEvents() throws -> [[String: Any]] {
+            try diagnosticEvents().filter { $0["event"] as? String == "conversation.order.assigned" && $0["taskID"] as? String == key }
+        }
+        func unplacedRows() throws -> Int {
+            try ["conversation_messages", "conversation_activities"].reduce(0) { total, table in
+                let count = try conversationRows("SELECT COUNT(*) FROM \(table) WHERE task_id = '\(key)' AND seq IS NULL").first?.first ?? nil
+                return total + (count.flatMap { Int($0) } ?? -1)
+            }
+        }
+        func timeline(_ history: [String: Any]) -> [String] {
+            let messages = (history["messages"] as? [[String: Any]] ?? []).map { ($0["timelineOrder"] as? Int ?? -1, $0["id"] as? String ?? "") }
+            let rows = compactions(history).map { ($0["timelineOrder"] as? Int ?? -1, $0["id"] as? String ?? "") }
+            return (messages + rows).sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        // Every message and activity took its place as it was written, so nothing is numbered on read.
+        XCTAssertEqual(try unplacedRows(), 0, "Live rows are stored with their place in the conversation.")
+        XCTAssertTrue(try orderEvents().isEmpty, "A conversation recorded with its places is never numbered again.")
+
+        // A conversation stored before rows had a place, its compactions recorded without the message they
+        // follow, is numbered once on its next read, in the order its history showed: each compaction where it finished.
+        var strippedRows = 0
+        for row in try conversationRows("SELECT turn_id, id, payload FROM conversation_activities WHERE task_id = '\(key)'") {
+            guard let turnID = row[0], let rowID = row[1], let payload = row[2],
+                  var activity = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+                  activity["isContextCompaction"] as? Bool == true else { continue }
+            XCTAssertNotNil(activity.removeValue(forKey: "afterMessageID"), "A new compaction row records the message it follows.")
+            let stripped = String(decoding: try JSONSerialization.data(withJSONObject: activity), as: UTF8.self)
+            strippedRows += 1
+            try conversationExecute("""
+                UPDATE conversation_activities SET payload = '\(stripped.replacingOccurrences(of: "'", with: "''"))'
+                WHERE task_id = '\(key)' AND turn_id = '\(turnID)' AND id = '\(rowID)'
+                """)
+        }
+        XCTAssertEqual(strippedRows, 2)
+        // A call recorded before calls kept the message they follow is left out of the derived order and still gets a place.
+        try conversationExecute("""
+            UPDATE conversation_activities SET payload = json_remove(payload, '$.afterMessageID') WHERE task_id = '\(key)' AND id =
+            (SELECT id FROM conversation_activities WHERE task_id = '\(key)' AND is_compaction = 0 ORDER BY seq LIMIT 1)
+            """)
+        try conversationExecute("UPDATE conversation_messages SET seq = NULL WHERE task_id = '\(key)'")
+        try conversationExecute("UPDATE conversation_activities SET seq = NULL WHERE task_id = '\(key)'")
+        XCTAssertGreaterThan(try unplacedRows(), total, "Every row of the conversation is stored without its place.")
+
+        let readsBeforeOpen = try historyReads().count
+        openTask(named: "Compacted paged history")
+        let scrollView = element("conversation-scroll-view")
+        XCTAssertTrue(waitUntil({ (scrollView.value as? String)?.hasSuffix(" of \(total) messages") == true }, timeout: 20),
+                      "Reopening shows the newest page.")
+        let openReads = try historyReads().dropFirst(readsBeforeOpen)
+        XCTAssertTrue(openReads.contains {
+            $0["messageLimit"] as? String == "80" && $0["returnedMessageCount"] as? String == "80"
+                && $0["earlierMessageCount"] as? String == "\(total - 80)" && $0["source"] as? String == "stored-page"
+        }, "Opening reads only the newest 80 messages from the stored turns, not the whole compacted conversation.")
+        XCTAssertFalse(openReads.contains { $0["source"] as? String == "composed" }, "Opening never composes the whole conversation.")
+        XCTAssertEqual(try orderEvents().count, 1, "Opening numbers the conversation stored without places, once.")
+        XCTAssertEqual(try unplacedRows(), 0)
+        let firstRow = app.descendants(matching: .any)["context-compaction-row-\(try XCTUnwrap(rows[0]["id"] as? String))"]
+        let secondRow = app.descendants(matching: .any)["context-compaction-row-\(try XCTUnwrap(rows[1]["id"] as? String))"]
+        let firstSummary = app.groups.matching(NSPredicate(format: "label CONTAINS %@", "Continued after the first compaction.")).firstMatch
+        let secondSummary = app.groups.matching(NSPredicate(format: "label CONTAINS %@", "Continued after the second compaction.")).firstMatch
+        XCTAssertFalse(firstRow.exists || secondRow.exists || transcriptMessage("compact twice mid turn").exists,
+                       "The compacting turn and its rows are not on the newest page.")
+        attachScreenshot(named: "Compacted Claude history opens on the newest page")
+
+        let readsBeforePaging = try historyReads().count
+        XCTAssertTrue(scrollTranscriptUntilExists(secondRow), "Scrolling up reveals the second compaction of the older turn.")
+        XCTAssertTrue(scrollTranscriptUntilExists(firstRow), "Scrolling up reveals the first compaction of the older turn.")
+        let pagingReads = try historyReads().dropFirst(readsBeforePaging)
+        XCTAssertTrue(pagingReads.contains { $0["beforeMessageProvided"] as? String == "true" && $0["source"] as? String == "stored-page" },
+                      "Scrolling up reads the older page from the stored turns it covers.")
+        XCTAssertFalse(pagingReads.contains { $0["source"] as? String == "composed" }, "Paging never composes the whole conversation.")
+        XCTAssertTrue(firstSummary.waitToExist(timeout: 5) && secondSummary.waitToExist(timeout: 5), "The messages each compaction was summarized into are shown.")
+        XCTAssertLessThan(transcriptMessage("compact twice mid turn").frame.minY, firstRow.frame.minY, "The first compaction follows the prompt.")
+        XCTAssertLessThan(firstRow.frame.minY, firstSummary.frame.minY, "The first compaction comes before the message it was summarized into.")
+        XCTAssertLessThan(firstSummary.frame.minY, secondRow.frame.minY, "The second compaction follows the messages written after the first one.")
+        XCTAssertLessThan(secondRow.frame.minY, secondSummary.frame.minY, "The second compaction comes before the message it was summarized into.")
+        attachScreenshot(named: "Compaction rows of an older page between their messages")
+        attachElementScreenshot(firstRow, named: "First compaction row of the older turn")
+
+        let numbered = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        XCTAssertEqual(timeline(numbered), timeline(full), "Numbering keeps every message and compaction where history showed it.")
+        _ = try readPages(matching: numbered, source: "stored-page")
+        XCTAssertEqual(try orderEvents().count, 1, "The conversation is numbered once, not on every read.")
+
+        // A position a row's own payload carries no longer moves it: its stored place decides.
+        try conversationExecute("""
+            UPDATE conversation_activities SET payload = json_set(payload, '$.timelineOrder', 0)
+            WHERE task_id = '\(key)' AND id = '\(try XCTUnwrap(rows[0]["id"] as? String))'
+            """)
+        try conversationExecute("""
+            UPDATE conversation_messages SET payload = json_set(payload, '$.timelineOrder', 0)
+            WHERE task_id = '\(key)' AND id = '\(try XCTUnwrap((full["messages"] as? [[String: Any]])?.last?["id"] as? String))'
+            """)
+        let positioned = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        XCTAssertEqual(timeline(positioned), timeline(full))
+        _ = try readPages(matching: positioned, source: "stored-page")
+
+        // A daemon numbers every conversation stored without places in the background, shortly after its first
+        // history read of the store, without that conversation being read; reopening it then reads it by that order.
+        returnToBoard()
+        // Without stored places a row's own position would order it again, so the positions written above go.
+        try conversationExecute("UPDATE conversation_messages SET payload = json_remove(payload, '$.timelineOrder'), seq = NULL WHERE task_id = '\(key)'")
+        try conversationExecute("UPDATE conversation_activities SET payload = json_remove(payload, '$.timelineOrder'), seq = NULL WHERE task_id = '\(key)'")
+        XCTAssertGreaterThan(try unplacedRows(), total, "Every row of the conversation is stored without its place.")
+        let otherID = try XCTUnwrap((try runCLI([
+            "task", "create", "--title", "Background numbering trigger", "--prompt", "Fixture task description.", "--root", fixture.primary.path,
+        ])["result"] as? [String: Any])?["id"] as? String)
+        let freshDaemon = restartServiceEnvironment()
+        let eventsBefore = try orderEvents().count
+        let readsBefore = try historyReads().count
+        // The sandboxed runner can't start a daemon itself: the relaunched window starts the fresh one.
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: freshDaemon)
+        XCTAssertTrue(element("board-title").waitToExist(timeout: 10), "The relaunched app opens on the board.")
+        XCTAssertEqual(try historyReads().count, readsBefore, "Relaunching reads no history of the conversation.")
+        _ = try runCLI(["conversation", "history", otherID], extraEnvironment: freshDaemon)
+        XCTAssertTrue(waitUntil({ ((try? orderEvents())?.count ?? 0) > eventsBefore }, timeout: 30),
+                      "The fresh daemon numbers the conversation in the background.")
+        XCTAssertEqual(try orderEvents().last?["trigger"] as? String, "background")
+        XCTAssertEqual(try historyReads().count, readsBefore, "The conversation is numbered without being read.")
+        XCTAssertEqual(try unplacedRows(), 0)
+        XCTAssertTrue(waitUntil({
+            ((try? self.diagnosticEvents()) ?? []).contains {
+                $0["event"] as? String == "conversation.order.background" && $0["numberedConversationCount"] as? String == "1"
+            }
+        }, timeout: 10), "The background pass reports the conversation it numbered.")
+        openTask(named: "Compacted paged history")
+        let reopenedScrollView = element("conversation-scroll-view")
+        XCTAssertTrue(waitUntil({ (reopenedScrollView.value as? String)?.hasSuffix(" of \(total) messages") == true }, timeout: 20),
+                      "Reopening shows the newest page.")
+        let reopenReads = try historyReads().dropFirst(readsBefore)
+        XCTAssertTrue(reopenReads.contains { $0["source"] as? String == "stored-page" }, "Reopening reads the newest page by the stored order.")
+        XCTAssertFalse(reopenReads.contains { $0["source"] as? String == "composed" }, "Reopening never composes the whole conversation.")
+        let background = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        XCTAssertEqual(timeline(background), timeline(full))
+        _ = try readPages(matching: background, source: "stored-page")
+        XCTAssertEqual(try orderEvents().count, eventsBefore + 1, "Reads after the background pass number nothing.")
+    }
     // case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows appear inside the expanded Worked for section alongside other Codex activity and remain clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
     func test_conversation_shows_subagent_delegation() throws {
         let fixtureRoot = WorkspaceFixture.root
