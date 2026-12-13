@@ -487,13 +487,9 @@ private struct SkillEditorPanel: PHView {
                     AtomText(props: TextProps(text: "\(skill.name) comes with its provider and is read-only.", color: "secondary", textStyle: "callout"))
                 }
                 AtomSpacer()
-                AtomButton(props: ButtonProps(style: "automatic"), action: onClose) { AtomText(props: TextProps(text: readOnly ? "Close" : "Cancel")) }
-                    .shortcutHelp(readOnly ? "Close the skill" : "Discard changes", shortcut: "cancel")
-                    .accessibilityIdentifier("skill-editor-cancel")
+                AtomButton(props: ButtonProps(style: "automatic", shortcut: "cancel"), common: AtomCommon(testID: "skill-editor-cancel", help: readOnly ? "Close the skill" : "Discard changes"), action: onClose) { AtomText(props: TextProps(text: readOnly ? "Close" : "Cancel")) }
                 if !readOnly {
-                    AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving), action: { save() }) { AtomText(props: TextProps(text: "Save")) }
-                        .shortcutHelp("Save SKILL.md", shortcut: AppShortcut.save)
-                        .accessibilityIdentifier("skill-editor-save")
+                    AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving, shortcut: AppShortcut.save), common: AtomCommon(testID: "skill-editor-save", help: "Save SKILL.md"), action: { save() }) { AtomText(props: TextProps(text: "Save")) }
                 }
             }
         }
@@ -585,12 +581,8 @@ private struct NewSkillPanel: PHView {
                     AtomText(props: TextProps(text: errorMessage, color: "red", textStyle: "callout")).accessibilityIdentifier("new-skill-error")
                 }
                 AtomSpacer()
-                AtomButton(props: ButtonProps(style: "automatic"), action: onClose) { AtomText(props: TextProps(text: "Cancel")) }
-                    .shortcutHelp("Close without creating a skill", shortcut: "cancel")
-                    .accessibilityIdentifier("new-skill-cancel")
-                AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving), action: { create() }) { AtomText(props: TextProps(text: "Create")) }
-                    .shortcutHelp("Create the skill", shortcut: AppShortcut.save)
-                    .accessibilityIdentifier("new-skill-create")
+                AtomButton(props: ButtonProps(style: "automatic", shortcut: "cancel"), common: AtomCommon(testID: "new-skill-cancel", help: "Close without creating a skill"), action: onClose) { AtomText(props: TextProps(text: "Cancel")) }
+                AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving, shortcut: AppShortcut.save), common: AtomCommon(testID: "new-skill-create", help: "Create the skill"), action: { create() }) { AtomText(props: TextProps(text: "Create")) }
             }
         }
     }

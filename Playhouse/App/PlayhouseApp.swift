@@ -19,14 +19,7 @@ struct PlayhouseApp: App {
     @State private var updateController: UpdateController
     @State private var pluginRegistry = PluginRegistry()
 
-    private var windowTitle: String {
-        let configuredTitle = ProcessInfo.processInfo.environment["PLAYHOUSE_WINDOW_TITLE"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let configuredTitle, !configuredTitle.isEmpty { return configuredTitle }
-        let label = ProcessInfo.processInfo.environment["PLAYHOUSE_WORKTREE_LABEL"]
-            .flatMap { $0.isEmpty ? nil : $0 }
-        return label.map { "Playhouse — \($0)" } ?? "Playhouse"
-    }
+    private var windowTitle: String { PlayhouseAppIdentity.windowTitle() }
 
     init() {
         Platform.services = MacPlatformServices()

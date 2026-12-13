@@ -447,13 +447,9 @@ private struct RuleEditorPanel: PHView {
                     AtomText(props: TextProps(text: "Your organization manages this file, so it is read-only.", color: "secondary", textStyle: "callout"))
                 }
                 AtomSpacer()
-                AtomButton(props: ButtonProps(style: "automatic"), action: onClose) { AtomText(props: TextProps(text: rule.editable ? "Cancel" : "Close")) }
-                    .shortcutHelp(rule.editable ? "Discard changes" : "Close the rule", shortcut: "cancel")
-                    .accessibilityIdentifier("rule-editor-cancel")
+                AtomButton(props: ButtonProps(style: "automatic", shortcut: "cancel"), common: AtomCommon(testID: "rule-editor-cancel", help: rule.editable ? "Discard changes" : "Close the rule"), action: onClose) { AtomText(props: TextProps(text: rule.editable ? "Cancel" : "Close")) }
                 if rule.editable {
-                    AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving), action: { save() }) { AtomText(props: TextProps(text: "Save")) }
-                        .shortcutHelp("Save the rule", shortcut: AppShortcut.save)
-                        .accessibilityIdentifier("rule-editor-save")
+                    AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving, shortcut: AppShortcut.save), common: AtomCommon(testID: "rule-editor-save", help: "Save the rule"), action: { save() }) { AtomText(props: TextProps(text: "Save")) }
                 }
             }
         }
@@ -551,12 +547,8 @@ private struct NewRulePanel: PHView {
                     AtomText(props: TextProps(text: errorMessage, color: "red", textStyle: "callout")).accessibilityIdentifier("new-rule-error")
                 }
                 AtomSpacer()
-                AtomButton(props: ButtonProps(style: "automatic"), action: onClose) { AtomText(props: TextProps(text: "Cancel")) }
-                    .shortcutHelp("Close without creating a rule", shortcut: "cancel")
-                    .accessibilityIdentifier("new-rule-cancel")
-                AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving), action: { create() }) { AtomText(props: TextProps(text: "Create")) }
-                    .shortcutHelp("Create the rule", shortcut: AppShortcut.save)
-                    .accessibilityIdentifier("new-rule-create")
+                AtomButton(props: ButtonProps(style: "automatic", shortcut: "cancel"), common: AtomCommon(testID: "new-rule-cancel", help: "Close without creating a rule"), action: onClose) { AtomText(props: TextProps(text: "Cancel")) }
+                AtomButton(props: ButtonProps(style: "prominent", disabled: isSaving, shortcut: AppShortcut.save), common: AtomCommon(testID: "new-rule-create", help: "Create the rule"), action: { create() }) { AtomText(props: TextProps(text: "Create")) }
             }
         }
     }

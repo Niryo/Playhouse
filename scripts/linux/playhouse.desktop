@@ -6,4 +6,5 @@ Icon=com.playhouse.app
 Type=Application
 Categories=Development;
 StartupNotify=true
+StartupWMClass=playhouse
 Terminal=false

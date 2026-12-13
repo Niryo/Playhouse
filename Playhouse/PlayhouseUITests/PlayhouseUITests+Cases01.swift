@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label, displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
+    // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
     func test_service_reports_bridge_version() throws {
         launchApp(defaultParent: fixture.parent.path)
         XCTAssertEqual(app.windows.count, 1, "Playhouse should open one board window on launch.")
@@ -77,6 +77,19 @@ extension PlayhouseUITests {
         assertIconPixel(0.76, 0.82, (240, 82, 121), accuracy: 20)
         assertIconPixel(0.02, 0.02, (44, 47, 54), accuracy: 5)
         XCTAssertEqual(app.windows.firstMatch.title, "Playhouse — Playhouse UI Test Worktree")
+        // The window starts with its 32-point title bar and then the board's header: the app's
+        // own commands are in the menu bar, not in a row of the window.
+        let window = app.windows.firstMatch.frame
+        let header = element(containingAccessibilityText: "Kanban header").frame
+        // The header's content sits its 24-point top inset below the title bar, with no row between.
+        XCTAssertEqual(header.minY - window.minY, 32 + 24, accuracy: 2, "The board header should start right below the title bar: header=\(header), window=\(window)")
+        for menu in ["Plugins", "Debug"] {
+            XCTAssertTrue(app.menuBars.menuBarItems[menu].exists, "The \(menu) menu should be in the menu bar.")
+        }
+        let appMenu = app.menuBars.menuBarItems.element(boundBy: 1)
+        appMenu.click()
+        XCTAssertTrue(appMenu.menuItems["Settings…"].waitToExist(timeout: 5), "Settings should be the app menu's command.")
+        app.typeKey(.escape, modifierFlags: [])
         relaunchApp()
         XCTAssertTrue(element("board-title").waitToExist(timeout: 15), "The board should reopen after relaunch.")
         XCTAssertTrue(element(withAccessibilityLabel: "Kanban sidebar").exists, "The sidebar should remain visible after relaunch.")

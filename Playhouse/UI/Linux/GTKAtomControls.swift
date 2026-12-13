@@ -130,13 +130,13 @@ package struct PHGtkButton<Label: PHView>: PHView {
             playhouse_gtk_set_button_shortcut(widget, 0, 0, GdkModifierType(rawValue: 0), 0)
             return
         }
+        // The same keys its hover hint names (`AtomShortcut.linuxModifiers`).
         var modifiers: UInt32 = 0
-        for modifier in shortcut.modifiers {
+        for modifier in shortcut.linuxModifiers {
             switch modifier {
-            case .cmd: modifiers |= GDK_CONTROL_MASK.rawValue
-            // With Cmd taken by Ctrl, macOS's Ctrl is Super (Ctrl-Cmd-S stays apart from Cmd-S).
-            case .ctrl: modifiers |= shortcut.modifiers.contains(.cmd) ? GDK_SUPER_MASK.rawValue : GDK_CONTROL_MASK.rawValue
-            case .option: modifiers |= GDK_ALT_MASK.rawValue
+            case .ctrl: modifiers |= GDK_CONTROL_MASK.rawValue
+            case .super: modifiers |= GDK_SUPER_MASK.rawValue
+            case .alt: modifiers |= GDK_ALT_MASK.rawValue
             case .shift: modifiers |= GDK_SHIFT_MASK.rawValue
             }
         }
