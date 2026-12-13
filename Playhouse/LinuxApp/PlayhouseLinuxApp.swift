@@ -175,6 +175,7 @@ private struct LinuxMainWindow: PHView {
             if isLifecycleReady {
                 LinuxAppBar(page: page, open: { page = $0 })
                 KanbanBoardView()
+                    .equatable()
                     .atomPage(PageProps(isPresented: page != nil), common: AtomCommon(testID: "linux-app-page")) {
                         if let page { LinuxAppPageView(page: page, close: { self.page = nil }) }
                     }

@@ -123,7 +123,7 @@ products += [
 
 #if os(Linux)
 packageDependencies += [
-    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "60991815eeedc81e752acffa107bb0f5640dab9d"),
+    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "91e09f238731cb459adb282b44f56f7a6518a6d1"),
 ]
 targets += [
     .target(

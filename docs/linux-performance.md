@@ -29,7 +29,7 @@ Both have three short conversations (two turns each, from the `codex-fixture-ui`
 
 With `PLAYHOUSE_LINUX_PERF=<path>`, the GTK app appends an event log there ("Performance log" in `Playhouse/Platform/LinuxGtk/shim.h`, installed by `Playhouse/LinuxApp/LinuxPerfLog.swift`); without it nothing is installed. Every line carries a `CLOCK_MONOTONIC` timestamp:
 
-- `render`: a frame clock finished a frame that drew a window or a popup (from an emission hook on `GdkSurface::render` and the clock's `after-paint`), with the SwiftCrossUI layout computations, commits and text measurements since the previous frame (the fork's `LayoutStats`). `PLAYHOUSE_GTK_DUMP` resets those counters every two seconds, so don't combine the two.
+- `render`: a frame clock finished a frame that drew a window or a popup (from an emission hook on `GdkSurface::render` and the clock's `after-paint`), with the SwiftCrossUI layout computations, commits and text measurements since the previous frame (the fork's `LayoutStats`), and the time the frame clock spent in GTK's own `layout` (measure and allocate) and `paint` (snapshot and render) phases. Whatever else a stall holds is the app's own work on the main loop: SwiftCrossUI building, laying out and committing nodes, and GTK creating and destroying their widgets. `PLAYHOUSE_GTK_DUMP` resets the layout counters every two seconds, so don't combine the two.
 - `map`/`unmap`: a widget whose identifier starts with one of `PLAYHOUSE_LINUX_PERF_WATCH`'s prefixes was mapped or unmapped, so a scenario knows its target screen is up.
 - `surface-mapped`: a popup's X window was mapped (before its first frame, it shows black).
 - `stall`: the main loop ran nothing else for more than 100 ms; `beat`: it is free (every 250 ms).
@@ -42,6 +42,7 @@ With `PLAYHOUSE_LINUX_PERF=<path>`, the GTK app appends an event log there ("Per
 - **target**: the first frame after the scenario's target widget mapped (for example `conversation-scroll-view` when opening a conversation).
 - **settled**: the last frame before the app went quiet (no frame and no stall for 0.5 s while the main loop kept beating). This is the number the budgets use for screen switches.
 - **frames**, **layouts**, **stall_ms**: frames painted until settled, the layout computations in them, and the main-loop time spent in stalls.
+- **gtk_layout_ms**, **paint_ms**: GTK's measure and allocate, and its snapshot and render, in those frames (in each run's record, not the summary table).
 - **popup_first** and **popup_mapped**: for menus and popovers, the first frame drawn in the popup, and when its window appeared (black until that frame).
 - **after_last_input**: for scrolling, the last frame after the last of 10 wheel notches sent over 200 ms.
 - **lost_presses**: when a press shows nothing (no target screen or popup within 30 s), the driver presses once more, as a few Linux UI cases do, and counts it here. The baseline runs below lost none.
@@ -137,6 +138,24 @@ Reading the table:
 - **Memory** grows without bound: see Hotspots, item 6. macOS grows too in its soak (204 to 399 MB over 34 loops), much less per loop.
 - **The macOS column is an upper bound, not the target.** It is a Debug build in a VM without a GPU. XCUITest reads the accessibility tree after every action, and the app's work answering it lands in the measured passes: that is why macOS Back on the small board reads 1.2 s, when the same press on the large board settles in 27 ms in most runs. Its menu first frames (`NSMenu` tracking, `NSPopover` shown after its animation) and keystrokes are closer to what a person sees. The Plugins menu is timed from the harness's marker, since a menu bar click never reaches the app.
 
+
+## Screen switches after Linux parity 2.2
+
+Measured on 2026-12-13, same setup as the baseline, 3 runs per scenario (medians). Layout counts don't depend on the Docker VM's load, so they compare across runs; times do only under similar load.
+
+| Switch, large board (150 tasks) | Layouts before → after | Settled before (baseline) → after |
+| --- | --- | --- |
+| Open a task's conversation | 143k → 168k | 3.9 s → 3.3 s |
+| Back to the board | 396k → 267k | 5.0 s → 3.9 s |
+| Open Chat | 429k → 56k | 4.1 s → 2.2 s |
+| Close Chat | 394k → 24k | 4.0 s → 1.1 s |
+| Open Settings | 409k → 19k | 3.5 s → 1.4 s |
+| Settings back to the board | 398k → 3.7k | 3.8 s → 0.4 s |
+| New Task until the composer shows | 995k → 188k | 7.2 s → 3.3 s |
+
+What changed: a reuse boundary around each board column and card, the GTK window keeping the whole board behind `.equatable()`, and the fork reusing a clean node's final layout at any proposal it was laid out at since its last commit (see "Layout reuse" in `docs/linux-ui-porting.md`). On the small board, Settings back to the board settles in 124–175 ms.
+
+What still costs, for the next tasks: Back builds the whole board again (about four layouts per node on a fresh build, about ten `GtkFixed` per atom from wrapping modifiers, and GTK stacks ignore `lazy`), and opening a task tears it down (about 1 s on the large board); `TaskConversationView` has no reuse boundaries inside it, so each state its open sets lays out the whole conversation again; and `PHTabView` on GTK builds every Settings tab at once.
 
 ## Hotspots
 
