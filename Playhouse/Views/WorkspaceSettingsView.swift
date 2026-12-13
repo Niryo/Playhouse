@@ -22,11 +22,15 @@ package struct WorkspaceSettingsView: PHView {
     }
 
     package var body: some PHView {
-        PHTabView {
-            general
-                .tabItem { AtomLabel(props: LabelProps(text: "General", icon: PHIcon.gearshape.name)) }
-            SystemPromptsSettingsView()
-                .tabItem { AtomLabel(props: LabelProps(text: "System Prompts", icon: PHIcon.textBubble.name)) }
+        AtomTabs(tabs: [
+            .init(id: "general", title: "General", icon: PHIcon.gearshape.name),
+            .init(id: "system-prompts", title: "System Prompts", icon: PHIcon.textBubble.name),
+        ], common: AtomCommon(testID: "workspace-settings")) { tab in
+            if tab == "general" {
+                general
+            } else {
+                SystemPromptsSettingsView()
+            }
         }
         .preferredColorScheme(appearance == "light" ? .light : .dark)
     }
@@ -322,7 +326,7 @@ package struct SystemPromptsSettingsView: PHView {
     }
 
     package var body: some PHView {
-        AtomStack(props: StackProps(layout: "form"), common: AtomCommon(width: 640, height: 420)) {
+        AtomStack(props: StackProps(layout: "form"), common: AtomCommon(testID: "workspace-settings-system-prompts-form", width: 640, height: 420)) {
             AtomStack(props: StackProps(layout: "section")) {
                 AtomText(props: TextProps(text: "Change how the agent writes these. Playhouse still adds what each flow needs, such as the task's conversation or its Git and outcome rules, so a changed prompt can't break the flow.", size: 12, color: "secondary", wrap: true))
                     // The Form's first row carries its scroller reveal.

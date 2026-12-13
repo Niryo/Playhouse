@@ -115,7 +115,7 @@ extension PlayhouseUITests {
             "PLAYHOUSE_MUTE_SOUNDS=1 should reach the process that plays the sounds, so they play at volume 0."
         )
     }
-    // case-contract: test_settings_system_prompts_customize_and_reset | `settings prompts` lists the five prompts Playhouse sends on its own, in order pr-description, green, merge-conflicts, task-title and prompt-suggestion, each with its title, when it is used, its default text and its current text, all at their defaults. `settings set-prompt` saves a changed prompt from --text or from a --file (trimmed), which is reported as custom and persists across fresh reads; text equal to the default is stored as no change; blank text, text over 8,000 characters and an unknown prompt are invalid_argument and leave the stored prompt alone, and resetting an unknown prompt is invalid_argument too. A changed task title prompt is what the next title generation sends to the task's provider, followed by the task's request, and `settings reset-prompt` returns a prompt to its default, which the next title generation sends again. In the visible UI, Workspace Settings has a System Prompts tab beside General that shows each prompt in an editor with a Default status; editing the task title prompt and clicking Save stores it where the bridge reads it and shows Custom, a prompt changed through the CLI shows in the open tab, and Reset to Default returns a prompt to its default.
+    // case-contract: test_settings_system_prompts_customize_and_reset | `settings prompts` lists the five prompts Playhouse sends on its own, in order pr-description, green, merge-conflicts, task-title and prompt-suggestion, each with its title, when it is used, its default text and its current text, all at their defaults. `settings set-prompt` saves a changed prompt from --text or from a --file (trimmed), which is reported as custom and persists across fresh reads; text equal to the default is stored as no change; blank text, text over 8,000 characters and an unknown prompt are invalid_argument and leave the stored prompt alone, and resetting an unknown prompt is invalid_argument too. A changed task title prompt is what the next title generation sends to the task's provider, followed by the task's request, and `settings reset-prompt` returns a prompt to its default, which the next title generation sends again. In the visible UI, Workspace Settings opens on General, whose grouped rows put a row's label at its leading inset and its control at its trailing one (the Theme label before the appearance picker, a toggle's label on one line before its switch), with a System Prompts tab beside General in one row of tabs; choosing System Prompts shows, in place of General's form, each prompt in an editor with a Default status; editing the task title prompt and clicking Save stores it where the bridge reads it and shows Custom, a prompt changed through the CLI shows in the open tab, and Reset to Default returns a prompt to its default.
     func test_settings_system_prompts_customize_and_reset() throws {
         let executable = try makeCodexFixture(emptyQuestions: false)
         codexFixtureExecutable = executable.path
@@ -137,11 +137,34 @@ extension PlayhouseUITests {
         XCTAssertTrue(settingsWindow.waitToExist(timeout: 10), "Workspace Settings did not open.")
         let promptsTab = settingsWindow.toolbars.buttons["System Prompts"]
         XCTAssertTrue(promptsTab.waitToExist(timeout: 5), "Settings should have a System Prompts tab.")
-        XCTAssertTrue(settingsWindow.toolbars.buttons["General"].exists, "The System Prompts tab sits beside General.")
-        promptsTab.click()
+        let generalTab = settingsWindow.toolbars.buttons["General"]
+        XCTAssertTrue(generalTab.exists, "The System Prompts tab sits beside General.")
+        XCTAssertEqual(promptsTab.frame.midY, generalTab.frame.midY, accuracy: 2, "The tabs share one row.")
+        XCTAssertGreaterThanOrEqual(promptsTab.frame.minX, generalTab.frame.maxX, "System Prompts comes after General in the row.")
         func control(_ identifier: String) -> XCUIElement {
             settingsWindow.descendants(matching: .any).matching(identifier: identifier).firstMatch
         }
+        XCTAssertTrue(control("workspace-settings-general-form").waitToExist(timeout: 5), "Settings opens on General.")
+        // General's rows are grouped form rows: a row's label at its leading inset and its control
+        // at its trailing one, so the Theme label leads the appearance picker's row and a toggle's
+        // label runs on one line to its switch.
+        let generalForm = control("workspace-settings-general-form").frame
+        let picker = control("appearance-picker").frame
+        let themeLabel = settingsWindow.staticTexts["Theme"].frame
+        XCTAssertEqual(themeLabel.midY, picker.midY, accuracy: 4, "The Theme label shares the picker's row.")
+        XCTAssertLessThanOrEqual(themeLabel.maxX, picker.minX, "The Theme label leads the picker.")
+        XCTAssertLessThanOrEqual(themeLabel.minX - generalForm.minX, 40, "The Theme label sits at the row's leading inset.")
+        XCTAssertLessThanOrEqual(generalForm.maxX - picker.maxX, 40, "The picker sits at the row's trailing edge.")
+        let soundsToggle = control("status-sounds-toggle").frame
+        let soundsLabel = settingsWindow.staticTexts["Play a sound when a task needs attention"].frame
+        XCTAssertLessThanOrEqual(generalForm.maxX - soundsToggle.maxX, 40, "The switch sits at the row's trailing edge.")
+        XCTAssertLessThanOrEqual(soundsLabel.minX - generalForm.minX, 40, "The toggle's label starts at the row's leading inset.")
+        XCTAssertEqual(soundsLabel.midY, soundsToggle.midY, accuracy: 4, "The toggle's label shares its switch's row.")
+        XCTAssertLessThanOrEqual(soundsLabel.height, 24, "The toggle's label runs on one line.")
+        attachScreenshot(named: "General tab with grouped rows")
+        promptsTab.click()
+        XCTAssertTrue(control("workspace-settings-system-prompts-form").waitToExist(timeout: 5), "The System Prompts tab shows its form.")
+        XCTAssertTrue(control("workspace-settings-general-form").waitForNonExistence(timeout: 5), "The System Prompts form takes General's place.")
         func editorText(_ id: String) -> String { control("system-prompt-editor-\(id)").value as? String ?? "" }
         /// Scrolls the tab's form until `element` is on screen. The wheel turns at the form's
         /// left margin, outside the prompt editors, which scroll on their own.

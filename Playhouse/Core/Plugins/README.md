@@ -303,6 +303,13 @@ Native composition props used by the converted views:
   using `style: "menuItem"` and submenus with `Menu` using `style: "submenu"`.
   Menu entries can display informational text, and `style: "automatic"`
   retains the platform's standard pull-down button in ordinary views.
+- Settings' General and System Prompts tabs use `AtomTabs`, a native-only
+  atom-layer view that is not in `AtomType`. On macOS it is SwiftUI's tab
+  view, which the Settings window draws as its toolbar (window chrome no
+  plugin surface can host). On GTK it is a row of `Button`s, each a column
+  `Stack` of an `Icon` over a `Text` (the chosen one accent-colored on a
+  `primary` 0.08 fill, radius 6), above a `Divider` and the chosen tab's
+  content, so a plugin builds the same row from those atoms.
 
 ### Defaults
 

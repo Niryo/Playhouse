@@ -7,6 +7,7 @@ import PlayhouseUI
 /// `onChange` with its value. The menu style is a pull-down; the others are
 /// linked toggle buttons, one per option.
 package struct AtomSegmented: PHView {
+    @PHEnvironment(\.phGtkFormRow) private var isFormRow
     package var props: SegmentedProps
     package var common = AtomCommon()
     package let onChange: (String) -> Void
@@ -20,16 +21,20 @@ package struct AtomSegmented: PHView {
     @PHViewBuilder
     private var unhighlighted: some PHView {
         if props.style == "menu" {
-            AtomMenu(
-                props: MenuProps(
-                    text: props.options.first { $0.value == props.selected }?.label ?? props.selected,
-                    indicator: true, disabled: props.disabled,
-                    items: [props.options.map { MenuProps.Item(id: $0.value, title: $0.label, checked: $0.value == props.selected) }],
-                    style: "bordered"
-                ),
-                common: common,
-                onMenu: { if $0 != props.selected { onChange($0) } }
-            )
+            if props.showsLabel == true, let label = common.label {
+                // A labeled picker, as macOS's: its label before the pull-down, and in a form
+                // row at the row's leading edge with the pull-down at its trailing edge.
+                AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                    if isFormRow {
+                        AtomText(props: TextProps(text: label, wrap: true), common: AtomCommon(fillWidth: true, frameAlign: "leading"))
+                    } else {
+                        AtomText(props: TextProps(text: label))
+                    }
+                    menu
+                }
+            } else {
+                menu
+            }
         } else {
             let radio = props.style == "radio"
             AtomStack(props: StackProps(axis: radio ? "v" : "h", spacing: radio ? 4 : 0, align: "leading"),
@@ -48,6 +53,19 @@ package struct AtomSegmented: PHView {
             }
             .phAccessibility(AtomCommon(testID: common.testID, label: common.label, value: props.options.first { $0.value == props.selected }?.label))
         }
+    }
+
+    private var menu: some PHView {
+        AtomMenu(
+            props: MenuProps(
+                text: props.options.first { $0.value == props.selected }?.label ?? props.selected,
+                indicator: true, disabled: props.disabled,
+                items: [props.options.map { MenuProps.Item(id: $0.value, title: $0.label, checked: $0.value == props.selected) }],
+                style: "bordered"
+            ),
+            common: common,
+            onMenu: { if $0 != props.selected { onChange($0) } }
+        )
     }
 
     private func options(radio: Bool) -> some PHView {

@@ -1054,6 +1054,14 @@ private struct LinuxPlainTextEditor: GtkWidgetRepresentable {
         let textView = gtk_text_view_new()!
         gtk_text_view_set_monospace(asTextView(textView), 1)
         gtk_text_view_set_wrap_mode(asTextView(textView), GTK_WRAP_WORD_CHAR)
+        // As macOS's bezeled text view: a hairline border, the 13-point monospaced system font
+        // and its text inset (6 by 8 points, plus the text container's 5-point line padding).
+        Self.installStyle()
+        gtk_widget_add_css_class(scroll.widgetPointer, "playhouse-plain-editor")
+        gtk_text_view_set_left_margin(asTextView(textView), 11)
+        gtk_text_view_set_right_margin(asTextView(textView), 11)
+        gtk_text_view_set_top_margin(asTextView(textView), 8)
+        gtk_text_view_set_bottom_margin(asTextView(textView), 8)
         gtk_scrolled_window_set_child(OpaquePointer(scroll.widgetPointer), textView)
         gtk_widget_set_vexpand(scroll.widgetPointer, 1)
         context.coordinator.attach(textView)
@@ -1062,6 +1070,25 @@ private struct LinuxPlainTextEditor: GtkWidgetRepresentable {
 
     func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
         context.coordinator.update(editor)
+        // macOS's text background: near black in dark appearance, white in light.
+        if context.environment.colorScheme == .dark {
+            gtk_widget_add_css_class(widget.widgetPointer, "dark")
+        } else {
+            gtk_widget_remove_css_class(widget.widgetPointer, "dark")
+        }
+    }
+
+    @MainActor private static var hasInstalledStyle = false
+
+    @MainActor private static func installStyle() {
+        guard !hasInstalledStyle else { return }
+        hasInstalledStyle = true
+        playhouse_gtk_add_app_css("""
+            scrolledwindow.playhouse-plain-editor { border: 1px solid alpha(currentColor, 0.18); }
+            scrolledwindow.playhouse-plain-editor textview { font-size: 13px; }
+            scrolledwindow.playhouse-plain-editor textview, scrolledwindow.playhouse-plain-editor textview text { background-color: #ffffff; }
+            scrolledwindow.playhouse-plain-editor.dark textview, scrolledwindow.playhouse-plain-editor.dark textview text { background-color: #1e1e1e; }
+            """)
     }
 
     /// Fills the space offered, as macOS's text editor does; the scrolled window's own natural
