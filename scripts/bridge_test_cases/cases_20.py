@@ -242,8 +242,9 @@ class BridgeTestCases20:
                 self.assertLess(time.monotonic(), deadline, message)
                 time.sleep(0.1)
 
-        claude_delay = Path(claude_executable + ".mcp-status-delay")
-        claude_delay.write_text("3\n", encoding="utf-8")
+        # Claude Code is held until Codex's first answers are in, so the order doesn't hang on timing.
+        claude_held = Path(claude_executable + ".mcp-status-hold")
+        claude_held.write_text("Hold Claude Code.\n", encoding="utf-8")
         slow_codex = Path(codex_executable + ".mcp-status-hold-codex-remote")
         slow_codex.write_text("Hold codex-remote.\n", encoding="utf-8")
         process, lines = stream()
@@ -253,6 +254,7 @@ class BridgeTestCases20:
         fast = next_answer(lines)
         self.assertEqual((fast["provider"], [server["name"] for server in fast["statuses"]], fast["probing"]), ("codex", ["codex-tool"], ["codex-remote"]),
                          "A server that answers shows while a slow one is still probed.")
+        claude_held.unlink()
         claude_answer = next_answer(lines)
         self.assertEqual((claude_answer["provider"], claude_answer["complete"]), ("claude", True))
         self.assertTrue(any(server["name"] == "claude-remote" and server["needsSignIn"] for server in claude_answer["statuses"]))
@@ -265,7 +267,6 @@ class BridgeTestCases20:
         self.assertTrue(any(server["name"] == "codex-remote" and server["needsSignIn"] for server in streamed["codex"]))
         self.assertTrue(any(server["name"] == "claude-remote" for server in streamed["claude"]), "The final report has every answer.")
         self.assertEqual(streamed["probing"], {}, "Nothing is being probed once the check is done.")
-        claude_delay.unlink()
 
         # Codex probes its servers four at a time: a fifth starts only when one answers.
         seeded = Path(codex_executable + ".mcp-status")
@@ -336,7 +337,7 @@ class BridgeTestCases20:
         # it has finished asks again.
         def asked(executable):
             return len(logged(executable))
-        claude_delay.write_text("3\n", encoding="utf-8")
+        claude_held.write_text("Hold Claude Code.\n", encoding="utf-8")
         held = Path(codex_executable + ".mcp-status-hold")
         held.write_text("Hold every server.\n", encoding="utf-8")
         before = {executable: asked(executable) for executable in (claude_executable, codex_executable)}
@@ -347,13 +348,13 @@ class BridgeTestCases20:
         self.assertEqual((replayed["provider"], sorted(replayed["probing"])), ("codex", ["codex-remote", "codex-tool"]),
                          "A caller that joins gets the answers that already arrived.")
         held.unlink()
+        claude_held.unlink()
         joined, _ = finish(joining, joining_lines)
         for report in (joined, self.assert_success(self.finish_cli(running, ["mcp", "status"])[0])):
             self.assertTrue(any(server["name"] == "claude-remote" for server in report["claude"]))
             self.assertEqual(sorted(server["name"] for server in report["codex"]), ["codex-remote", "codex-tool"])
         self.assertEqual({executable: asked(executable) - before[executable] for executable in before}, {claude_executable: 1, codex_executable: 2},
                          "Two overlapping checks ask Claude Code once and each Codex server once.")
-        claude_delay.unlink()
         self.assert_success(self.call_cli("mcp", "status", "--task", task["id"], extra_environment=environment)[0])
         self.assertEqual(asked(claude_executable) - before[claude_executable], 2, "A check after the last one finished asks again.")
     # case-contract: test_mcp_authenticate_signs_in_each_provider | The Sign in badge with the Claude or Codex logo on a server (labelled Sign in for Claude or Sign in for Codex) is the button that signs in: it asks that agent to start the OAuth sign-in of that one server (Claude Code's mcp_authenticate, Codex's mcpServer/oauth/login) and returns the authorization link, which the page opens in the browser (a test build only records it, and never opens one) while the badge reads Waiting… (labelled Waiting for sign-in…). A server both agents have shows one Sign in button per agent on the same row, each just that agent's logo so the name keeps room in the narrow card (labelled the same way): each starts only its own agent's sign-in, waiting on one leaves the other clickable, and each badge clears on its own once that agent is signed in. The agent finishes the sign-in when the browser redirects back to it, and the page then checks again by itself and the badge goes away; waiting for it through the CLI keeps the bridge running and returns signed in. Starting one agent's sign-in never asks the other agent, a sign-in nobody finishes times out with a message that names the server, and waiting for a sign-in that was never started or was already reported with either agent, an unknown provider, and a blank server name are rejected or reported without starting anything.

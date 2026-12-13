@@ -658,7 +658,14 @@ extension PlayhouseUITests {
         XCTAssertEqual(try taskRecord(id: goalTaskID)?["pendingCommentCount"] as? Int, 1, "The comment stays unsent after resuming.")
         XCTAssertTrue(element("pending-comment-count").exists, "The composer still shows the unsent comment.")
         attachScreenshot(named: "Resumed Claude goal with the comment still unsent")
-        element("discard-pending-comments-button").click()
+        // The met goal's row closes and its prompt suggestion opens above the composer a moment
+        // after the turn ends, moving the comment chip; a click before that lands on empty space.
+        XCTAssertTrue(waitUntil({ !row.exists && self.element("prompt-suggestion-chip").exists }, timeout: 20),
+                      "The resumed goal settles: its row closes and its suggestion shows.")
+        let discardComments = element("discard-pending-comments-button")
+        XCTAssertTrue(waitForStableFrame(discardComments), "The comment chip stops moving before it is discarded.")
+        discardComments.click()
+        XCTAssertTrue(element("pending-comment-count").waitForNonExistence(timeout: 5), "Discarding removes the comment chip.")
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: goalTaskID)?["pendingCommentCount"] as? Int) == 0 }, timeout: 10))
         // The first achievement may have scrolled out of the lazy transcript; both stay recorded.
         let secondAnswers = transcriptMessages("assistant", "The goal is met: \(second)")
