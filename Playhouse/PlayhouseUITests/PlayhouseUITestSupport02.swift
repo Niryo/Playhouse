@@ -1298,14 +1298,23 @@ extension PlayhouseUITests {
             reachedTop = scrollTranscriptToTop()
         }
         let step = -max(100, scrollView.frame.height * 0.6)
+        var stalledSteps = 0
         for _ in 0..<400 {
             // Rows near the viewport are realized a moment after a scroll lands.
             if waitUntil(found, timeout: 0.5) { return (true, true) }
             guard let current = position() else { return (false, false) }
             if current >= 0.999 { return (found(), reachedTop) }
             scrollView.scroll(byDeltaX: 0, deltaY: step)
-            // A step that does not move the scroller would end the scan short of the bottom.
-            guard let moved = position(), moved > current else { return (found(), false) }
+            // The scroller's value can lag a step that lands on the bottom edge, reading the
+            // position from before it, so only a scroller that keeps not moving ends the scan
+            // short of the bottom; a lagging one reads the bottom on the next pass.
+            guard let moved = position() else { return (found(), false) }
+            if moved > current {
+                stalledSteps = 0
+            } else {
+                stalledSteps += 1
+                if stalledSteps >= 3 { return (found(), false) }
+            }
         }
         return (found(), false)
     }
