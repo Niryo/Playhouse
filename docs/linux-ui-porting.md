@@ -57,6 +57,7 @@ PlayhouseUI pins `https://github.com/Niryo/swift-cross-ui` (branch `playhouse-po
 
 ## Known pitfalls
 
+- **Menus, popovers and tooltips** are GTK popup surfaces. `playhouse_popups_install` and `playhouse_popups_restyle` in `shim.h` style every one of them as macOS does (colors, menu rows, help tags), place tooltips below the pointer as macOS help tags, open menu buttons' menus as macOS pull-downs (`playhouse_menu_button_open_as_menu`), and, on a display without a compositor (Xvfb), draw them square and arrowless with their windows filled from the start, since GTK shows every transparent popup pixel as black there. Every menu row comes from `PHGtkMenuRow`, so the card menu, the pull-downs and the app bar's menus share its layout. Check a popup change on a composited desktop too (`xcompmgr` in the dev container).
 - A SwiftCrossUI composite's `body` is flattened into its node's children. A `.inspect(.onCreate)` returned straight from `body` never runs; use `inspectedNode(content) { widget in ... }` (see `GTKDragDrop.swift`).
 - `shim.h` is static inline. The dev scripts touch the Swift files that import it when it changes.
 - `Platform/LinuxVte/shim.h` (the terminal's VTE helpers) is static inline too, but the dev scripts don't track it: after changing it, touch `LinuxNativeViews/LinuxTerminalPanel.swift`.

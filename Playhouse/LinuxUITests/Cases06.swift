@@ -271,8 +271,10 @@ extension LinuxUIFixture {
                 return [x, y, width, height]
             }
         // The menu is the one window holding all of its items; a tooltip over an item holds only part of them.
+        // An item counts by its middle, as `popoverWindowBounds` finds a popup: GTK reports a popup's rows
+        // a few points off where it draws them, which a menu without a shadow margin no longer absorbs.
         let menuWindow = windows.filter { window in
-            menuItems.allSatisfy { $0.left >= window[0] && $0.right <= window[0] + window[2] && $0.top >= window[1] && $0.bottom <= window[1] + window[3] }
+            menuItems.allSatisfy { $0.midX >= window[0] && $0.midX <= window[0] + window[2] && $0.midY >= window[1] && $0.midY <= window[1] + window[3] }
         }.max { $0[2] * $0[3] < $1[2] * $1[3] }
         try assert(menuWindow != nil, "The open card menu's window should be found among \(windows).")
         let overlays = windows.filter { window in

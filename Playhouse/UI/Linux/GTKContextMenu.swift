@@ -53,13 +53,10 @@ private final class GTKContextClick: Gtk.GestureClick {
         // Explicit control labels and identifiers are needed because GTK's
         // model-generated buttons expose an empty name to AT-SPI.
         menuItems = items.enumerated().map { index, item in
-            let button = Gtk.Button(label: item.title)
-                // no-pointer: GTK menus use the desktop's standard arrow cursor.
-                // no-tooltip: The visible menu item already names the action.
-            button.hasFrame = false
+            // As the macOS card's menu: every row has its icon (a circle when it names none), and
+            // a destructive row is drawn like the others, as NSMenu draws it.
+            let button = PHGtkMenuRow.make(title: item.title, icon: item.icon.map(PHIcon.init(named:)) ?? .circle)
             applyGTKAccessibility(AtomCommon(testID: item.testID, label: item.title), to: button)
-            gtk_widget_add_css_class(button.widgetPointer, "model")
-            if item.destructive == true { gtk_widget_add_css_class(button.widgetPointer, "destructive-action") }
             button.clicked = { [weak self, weak menu] _ in
                 if let self, let menu { gtk_popover_popdown(self.popoverPointer(menu)) }
                 PHControlDiagnostic(control: diagnosticID ?? item.testID ?? item.title, taskID: taskID,
@@ -82,6 +79,8 @@ private final class GTKContextClick: Gtk.GestureClick {
         gtk_widget_set_parent(menu.widgetPointer, widget.widgetPointer)
         menu.parentWidget = widget
         var anchor = GdkRectangle(x: Int32(x.rounded()), y: Int32(y.rounded()), width: 1, height: 1)
+        // As a macOS context menu, its top leading corner at the pointer (GTK centers it there).
+        gtk_widget_set_halign(menu.widgetPointer, GTK_ALIGN_START)
         gtk_popover_set_pointing_to(popoverPointer(menu), &anchor)
         // As on macOS, the menu hides the tooltips of what it opened over (such as a card's token
         // badge), which would otherwise show on top of its items and take their clicks.

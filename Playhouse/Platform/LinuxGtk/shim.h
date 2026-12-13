@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <glib-unix.h>
+#include <dlfcn.h>
 
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
@@ -609,11 +610,235 @@ static inline void playhouse_present_active_window(void) {
     if (window) gtk_window_present(window);
 }
 
+/* Popups: menus, popovers and tooltips.
+ *
+ * Every GTK menu, popover and tooltip is a popup surface of its own. The theme draws it as a
+ * rounded shape inside a transparent shadow margin (and, for a popover, beside a transparent
+ * strip around its arrow), and GDK creates each popup window with a transparent background
+ * until its first frame. On an X11 display without a compositing manager (Xvfb with openbox, a
+ * bare window manager) transparency isn't composited, so all of that shows as opaque black:
+ * black corners and margins around every popup, and a black block where a menu opens before
+ * its rows are drawn. There, popups are square, shadowless and arrowless, and their window
+ * starts out in their own background color; a composited desktop keeps the theme's rounded,
+ * shadowed popups. The colors, sizes and menu rows below follow macOS's menus, popovers and
+ * help tags in each appearance. */
+
+typedef struct {
+    guint32 background, tooltip_background;
+} PlayhousePopupColors;
+
+// Each Swift module that imports this header compiles its own copy of these functions, so their
+// state lives on the display, never in a static.
+static inline gboolean playhouse_popups_dark(GdkDisplay *display) {
+    return !display || !g_object_get_data(G_OBJECT(display), "playhouse-popups-light");
+}
+
+static inline PlayhousePopupColors playhouse_popup_colors(GdkDisplay *display) {
+    return playhouse_popups_dark(display) ? (PlayhousePopupColors){ 0x1e1e1e, 0x2b2e2f } : (PlayhousePopupColors){ 0xf6f6f6, 0xefefef };
+}
+
+static inline gboolean playhouse_display_composited(GdkDisplay *display) {
+    return display && gdk_display_is_composited(display);
+}
+
+static void playhouse_popups_restyle(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return;
+    GtkCssProvider *provider = g_object_get_data(G_OBJECT(display), "playhouse-popups-css");
+    if (!provider) {
+        provider = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_set_data_full(G_OBJECT(display), "playhouse-popups-css", provider, g_object_unref);
+    }
+    PlayhousePopupColors colors = playhouse_popup_colors(display);
+    gboolean dark = playhouse_popups_dark(display);
+    gchar *css = g_strdup_printf(
+        "popover > contents, popover > arrow { background-color: #%06x; color: %s; }\n"
+        // A menu: 5-point insets above and below its rows, as an NSMenu.
+        "popover.menu > contents { padding: 5px 0; }\n"
+        // A row: 24 points tall, its highlight inset 5 points from the menu's sides, its title
+        // 16 points from the menu's leading edge (39 after a leading icon).
+        "popover.menu button.ph-menu-row { min-height: 24px; padding: 0 14px 0 11px; margin: 0 5px; border-radius: 4px;"
+        " background: none; box-shadow: none; border: none; color: %s; }\n"
+        "popover.menu button.ph-menu-row:hover, popover.menu button.ph-menu-row:focus-visible,"
+        " popover.menu button.ph-menu-row:checked { background-color: %s; color: #ffffff; }\n"
+        "popover.menu button.ph-menu-row:disabled { color: %s; }\n"
+        "popover.menu button.ph-menu-row > box { border-spacing: 7px; }\n"
+        "popover.menu button.ph-menu-row .ph-menu-row-leading { min-width: 16px; }\n"
+        // A section's title, as an NSMenu's section header.
+        "popover.menu label.title { font-size: 11px; font-weight: bold; color: %s; padding: 3px 16px 2px 16px; margin: 0; }\n"
+        "popover.menu separator { margin: 5px 16px; min-height: 1px; background-color: %s; }\n"
+        // A help tag.
+        "tooltip.background { background-color: #%06x; color: %s; border: 1px solid %s; border-radius: 4px;"
+        " padding: 1px 5px; box-shadow: none; }\n"
+        "tooltip.background label { font-size: 11px; }\n"
+        "tooltip.background > box { border-spacing: 0; }\n",
+        colors.background, dark ? "#f6f6f6" : "#1d1d1f",
+        dark ? "#f6f6f6" : "#1d1d1f",
+        dark ? "#1d64d0" : "#2c91fb",
+        dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.3)",
+        dark ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.45)",
+        dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)",
+        colors.tooltip_background, dark ? "#f2f2f2" : "#1d1d1f", dark ? "#424546" : "#c6c6c6");
+    gchar *full = playhouse_display_composited(display) ? g_strdup(css) : g_strconcat(css,
+        // Nothing to composite the transparent margin and corners into: square, shadowless popups.
+        "popover > contents, tooltip.background { border-radius: 0; box-shadow: none; }\n"
+        "popover > contents { border: 1px solid ", dark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.14)", "; }\n", NULL);
+    gtk_css_provider_load_from_string(provider, full);
+    g_free(full);
+    g_free(css);
+}
+
+/// Points a tooltip's popup at the pointer as a macOS help tag is: its top 19 points below the
+/// pointer and its leading edge 20 points before it (as measured on macOS), flipped above it or
+/// slid sideways to stay on the screen. GTK centers a
+/// tooltip under the widget instead (within 32 points of the pointer), so a wide row's tooltip
+/// ran past the window's leading edge, and it has no API to place one. Every present of a
+/// tooltip's surface passes through here; other popups keep their layout.
+typedef gboolean (*PlayhousePopupPresent)(GdkPopup *, int, int, GdkPopupLayout *);
+
+static inline GQuark playhouse_popup_present_quark(void) {
+    return g_quark_from_static_string("playhouse-popup-original-present");
+}
+
+/// GDK's own `present` for `type`: the one saved when its interface slot was wrapped, on it or
+/// on the type it derives from.
+static inline PlayhousePopupPresent playhouse_popup_original_present(GType type) {
+    for (; type; type = g_type_parent(type)) {
+        PlayhousePopupPresent original = (PlayhousePopupPresent)g_type_get_qdata(type, playhouse_popup_present_quark());
+        if (original) return original;
+    }
+    return NULL;
+}
+
+static gboolean playhouse_popup_present(GdkPopup *popup, int width, int height, GdkPopupLayout *layout) {
+    PlayhousePopupPresent original = playhouse_popup_original_present(G_OBJECT_TYPE(popup));
+    GdkSurface *parent = g_object_get_data(G_OBJECT(popup), "playhouse-tooltip-surface") ? gdk_popup_get_parent(popup) : NULL;
+    GdkSeat *seat = parent ? gdk_display_get_default_seat(gdk_surface_get_display(parent)) : NULL;
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    double x, y;
+    if (!pointer || !gdk_surface_get_device_position(parent, pointer, &x, &y, NULL))
+        return original(popup, width, height, layout);
+    GdkRectangle rect = { (int)round(x) - 20, (int)round(y), 1, 19 };
+    GdkPopupLayout *placed = gdk_popup_layout_copy(layout);
+    gdk_popup_layout_set_anchor_rect(placed, &rect);
+    gdk_popup_layout_set_rect_anchor(placed, GDK_GRAVITY_SOUTH_WEST);
+    gdk_popup_layout_set_surface_anchor(placed, GDK_GRAVITY_NORTH_WEST);
+    gdk_popup_layout_set_anchor_hints(placed, GDK_ANCHOR_FLIP_Y | GDK_ANCHOR_SLIDE_X);
+    gdk_popup_layout_set_offset(placed, 0, 0);
+    gboolean presented = original(popup, width, height, placed);
+    gdk_popup_layout_unref(placed);
+    return presented;
+}
+
+/// The head of GDK's private `GdkPopupInterface` (gdk/gdkpopupprivate.h, unchanged since GTK
+/// 4.0): its first slot after the type header is `present`.
+typedef struct {
+    GTypeInterface g_iface;
+    gboolean (*present)(GdkPopup *, int, int, GdkPopupLayout *);
+} PlayhousePopupInterfaceHead;
+
+static void playhouse_popup_place_tooltips(GdkSurface *surface) {
+    g_object_set_data(G_OBJECT(surface), "playhouse-tooltip-surface", GINT_TO_POINTER(1));
+    // The slot's layout is known for GTK 4 (checked through 4.22); elsewhere GTK keeps placing it.
+    if (gtk_get_major_version() != 4) return;
+    GType type = G_OBJECT_TYPE(surface);
+    PlayhousePopupInterfaceHead *iface = g_type_interface_peek(G_OBJECT_GET_CLASS(surface), GDK_TYPE_POPUP);
+    // A type deriving from a wrapped one inherits the wrapper (or a copy of this function from
+    // another module, which finds the same saved original): never save a wrapper as the original.
+    if (!iface || g_type_get_qdata(type, playhouse_popup_present_quark()) || playhouse_popup_original_present(type)) return;
+    g_type_set_qdata(type, playhouse_popup_present_quark(), (gpointer)iface->present);
+    iface->present = playhouse_popup_present;
+}
+
+/// Starts an X11 popup window in its background color rather than transparent black, which a
+/// display without a compositor shows until GTK draws the popup's first frame.
+static void playhouse_popup_fill_window(GdkSurface *surface, guint32 rgb) {
+    extern void *gdk_x11_display_get_xdisplay(GdkDisplay *display);
+    extern unsigned long gdk_x11_surface_get_xid(GdkSurface *surface);
+    GdkDisplay *display = gdk_surface_get_display(surface);
+    GType x11 = g_type_from_name("GdkX11Display");
+    if (!x11 || !g_type_is_a(G_OBJECT_TYPE(display), x11)) return;
+    // GDK's X11 backend has loaded Xlib; looking it up keeps the app from linking it itself.
+    int (*set_background)(void *, unsigned long, unsigned long) = (int (*)(void *, unsigned long, unsigned long))dlsym(RTLD_DEFAULT, "XSetWindowBackground");
+    if (!set_background) return;
+    unsigned long pixel = rgb | (gdk_display_is_rgba(display) ? 0xff000000ul : 0);
+    set_background(gdk_x11_display_get_xdisplay(display), gdk_x11_surface_get_xid(surface), pixel);
+}
+
+static gboolean playhouse_popup_realize_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
+    GObject *object = g_value_get_object(&values[0]);
+    gboolean tooltip = g_strcmp0(G_OBJECT_TYPE_NAME(object), "GtkTooltipWindow") == 0;
+    if (!tooltip && !GTK_IS_POPOVER(object)) return TRUE;
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(object));
+    if (!surface) return TRUE;
+    if (tooltip) {
+        // macOS tooltips never take clicks: a tooltip shown below the pointer took the click
+        // meant for a control that moved under it (a Worked for row's toggle once it expanded).
+        cairo_region_t *empty = cairo_region_create();
+        gdk_surface_set_input_region(surface, empty);
+        cairo_region_destroy(empty);
+        playhouse_popup_place_tooltips(surface);
+    }
+    if (!playhouse_display_composited(gdk_surface_get_display(surface))) {
+        PlayhousePopupColors colors = playhouse_popup_colors(gdk_surface_get_display(surface));
+        playhouse_popup_fill_window(surface, tooltip ? colors.tooltip_background : colors.background);
+        if (!tooltip) gtk_popover_set_has_arrow(GTK_POPOVER(object), FALSE);
+    }
+    return TRUE;
+}
+
+static void playhouse_popups_composited_changed(GObject *display, GParamSpec *spec, gpointer data) {
+    playhouse_popups_restyle();
+}
+
+/// Installs the popup handling above once for the default display.
+static inline void playhouse_popups_install(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display || g_object_get_data(G_OBJECT(display), "playhouse-popups")) return;
+    g_object_set_data(G_OBJECT(display), "playhouse-popups", display);
+    g_signal_add_emission_hook(g_signal_lookup("realize", GTK_TYPE_WIDGET), 0, playhouse_popup_realize_hook, NULL, NULL);
+    g_signal_connect(display, "notify::composited", G_CALLBACK(playhouse_popups_composited_changed), NULL);
+    playhouse_popups_restyle();
+}
+
+static void playhouse_menu_button_align_popup(GtkMenuButton *button, gpointer data) {
+    GtkPopover *popover = gtk_menu_button_get_popover(button);
+    GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(button));
+    graphene_rect_t bounds;
+    if (!popover || !root || !gtk_widget_compute_bounds(GTK_WIDGET(button), GTK_WIDGET(root), &bounds)) return;
+    // A popover not shown yet measures as nothing; its content measures as it will lay out.
+    GtkWidget *content = gtk_popover_get_child(popover);
+    int width = 0;
+    if (content) gtk_widget_measure(content, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &width, NULL, NULL);
+    gboolean fits = bounds.origin.x + width <= gtk_widget_get_width(GTK_WIDGET(root));
+    gtk_widget_set_halign(GTK_WIDGET(popover), fits ? GTK_ALIGN_START : GTK_ALIGN_END);
+}
+
+/// Opens a menu button's menu as a macOS pull-down or menu-bar menu: below the button with no
+/// arrow, its leading edge under the button's, or its trailing edge under the button's when it
+/// would otherwise run past the window's trailing edge. GTK centers it under the button and only
+/// keeps it on the screen, so the app bar's Plugins menu ran past the window. The alignment is
+/// chosen as each popup opens, from the mouse or the keyboard.
+static inline void playhouse_menu_button_open_as_menu(GtkWidget *button) {
+    GtkMenuButton *menu = GTK_MENU_BUTTON(button);
+    GtkPopover *popover = gtk_menu_button_get_popover(menu);
+    if (popover) gtk_popover_set_has_arrow(popover, FALSE);
+    if (g_object_get_data(G_OBJECT(button), "playhouse-opens-as-menu")) return;
+    g_object_set_data(G_OBJECT(button), "playhouse-opens-as-menu", button);
+    gtk_menu_button_set_create_popup_func(menu, playhouse_menu_button_align_popup, NULL, NULL);
+}
+
 /// GTK draws its own widgets (entries, scrollbars, popovers) from the theme's light or dark
-/// variant; SwiftCrossUI's GTK backend can't set a window's color scheme, so the app sets it.
+/// variant; SwiftCrossUI's GTK backend can't set a window's color scheme, so the app sets it,
+/// and the popups' colors with it.
 static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
     GtkSettings *settings = gtk_settings_get_default();
     if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", dark, NULL);
+    GdkDisplay *display = gdk_display_get_default();
+    if (display) g_object_set_data(G_OBJECT(display), "playhouse-popups-light", dark ? NULL : GINT_TO_POINTER(1));
+    playhouse_popups_install();
+    playhouse_popups_restyle();
 }
 
 /// A selectable label never selects all its text as it takes the keyboard (a closing popover
@@ -1235,31 +1460,15 @@ static inline void playhouse_suppress_tooltips(GtkWidget *widget, gboolean suppr
     if (suppressed) gtk_widget_trigger_tooltip_query(widget);
 }
 
-static gboolean playhouse_tooltip_realize_hook(GSignalInvocationHint *hint, guint count, const GValue *values, gpointer data) {
-    GObject *object = g_value_get_object(&values[0]);
-    if (g_strcmp0(G_OBJECT_TYPE_NAME(object), "GtkTooltipWindow") != 0) return TRUE;
-    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(object));
-    if (surface) {
-        cairo_region_t *empty = cairo_region_create();
-        gdk_surface_set_input_region(surface, empty);
-        cairo_region_destroy(empty);
-    }
-    return TRUE;
-}
-
 /// Sets a widget's tooltip as `gtk_widget_set_tooltip_text`, except that under an open context
 /// menu (see `playhouse_suppress_tooltips`) it stays off until the menu closes, so a re-render
 /// while the menu is open doesn't bring back the tooltip the menu hid. GTK's tooltip is a popup
 /// surface that takes pointer input on X11, so a tooltip shown below the pointer took the click
 /// meant for a control that moved under it (a Worked for row's toggle once the row expanded).
 /// macOS tooltips never take clicks, so every tooltip surface is made click-through as it is
-/// realized.
+/// realized, and placed and drawn as a macOS help tag (`playhouse_popups_install`).
 static inline void playhouse_set_tooltip_text(GtkWidget *widget, const char *text) {
-    GObject *display = G_OBJECT(gdk_display_get_default());
-    if (display && !g_object_get_data(display, "playhouse-tooltip-realize-hook")) {
-        g_object_set_data(display, "playhouse-tooltip-realize-hook", display);
-        g_signal_add_emission_hook(g_signal_lookup("realize", GTK_TYPE_WIDGET), 0, playhouse_tooltip_realize_hook, NULL, NULL);
-    }
+    playhouse_popups_install();
     gtk_widget_set_tooltip_text(widget, text);
     if (!gtk_widget_get_has_tooltip(widget)) return;
     for (GtkWidget *ancestor = widget; ancestor; ancestor = gtk_widget_get_parent(ancestor)) {

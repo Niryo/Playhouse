@@ -814,7 +814,7 @@ extension LinuxUIFixture {
         try attach("failed-delete-retried-after-repository-recovery")
     }
 
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button, New Task with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape: the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
     func test_whole_screen_appearance() throws {
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-screens")
         try launchApp(defaultParent: fixture.parent.path)
@@ -971,9 +971,20 @@ extension LinuxUIFixture {
         try captureElement("element-chat-row", "chat-sidebar-button")
         try captureElement("element-done-archive-icon", "done-archive-button")
 
-        // The task card's menu and the sheets it opens.
+        // The task card's menu and the sheets it opens. As on macOS, it opens with its top leading
+        // corner at the pointer, each row leads with its icon before a title read from the leading
+        // edge, and nothing around it is drawn black.
         let rename = try rightClickCard(profile, opening: "rename-task-menu-item")
-        try captureBounds("task-context-menu", popoverWindowBounds(containing: rename))
+        let contextMenu = try unwrap(try popoverWindowBounds(containing: rename), "The task card menu should be on screen.")
+        let pointer = try waitFor("task-card-\(profile)")
+        try assert(abs(contextMenu[0] - pointer.midX) <= 10 && abs(contextMenu[1] - pointer.midY) <= 10,
+                   "The card menu \(contextMenu) should open with its top leading corner at the pointer (\(pointer.midX), \(pointer.midY)).")
+        let renameRow = try popupPixels(contextMenu, bands: [(rename.top, rename.bottom)])
+        try assertNoBlackCorners(renameRow.corners, "The task card menu")
+        let renameInk = try unwrap(renameRow.runs.first, "the Rename row's ink")
+        try assert(renameInk.count >= 2 && (10...28).contains(renameInk[0]) && (32...48).contains(renameInk[1]),
+                   "The Rename row should show its icon 10–28 points in, then its title 32–48 points in, as on macOS: \(renameInk)")
+        try captureBounds("task-context-menu", contextMenu)
         try captureElement("element-menu-row", "rename-task-menu-item")
         try click(rename)
         _ = try waitFor("rename-task-title-field", timeout: .seconds(5))
@@ -1009,9 +1020,11 @@ extension LinuxUIFixture {
         try click(waitFor("close-done-archive-button"))
         try waitForAbsence("done-archive-panel")
         try openScheduledTasksPopover()
-        _ = try waitFor("scheduled-tasks-empty", timeout: .seconds(10))
+        let emptySchedules = try waitFor("scheduled-tasks-empty", timeout: .seconds(10))
         try settle()
         try capture("scheduled-popover-empty")
+        let schedulesPopover = try unwrap(try popoverWindowBounds(containing: emptySchedules), "The Scheduled Tasks popover should be on screen.")
+        try assertNoBlackCorners(try popupPixels(schedulesPopover).corners, "The Scheduled Tasks popover")
         try closeScheduledTasksPopover()
         try cli(["schedule", "set", longTitle, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily summary"])
         try cli(["schedule", "set", shortcuts, "--prompt", "Write the weekly report.", "--repeat", "weekly", "--weekday", "fri", "--time", "17:15", "--title", "Weekly report"])
@@ -1035,14 +1048,51 @@ extension LinuxUIFixture {
             try movePointerOutsideWindow()
             try click(waitFor(button))
             let item = try waitFor(row, timeout: .seconds(5))
-            try captureBounds("\(title)-menu", popoverWindowBounds(containing: item))
+            let menu = try unwrap(try popoverWindowBounds(containing: item), "The \(title) menu should be on screen.")
+            // It opens below its title with its whole width inside the window (macOS's menu bar
+            // menus stay on the screen), and nothing around it is drawn black.
+            let window = try windowBounds(), titleBottom = try waitFor(button).bottom
+            try assert(menu[0] >= window[0] && menu[0] + menu[2] <= window[0] + window[2] && menu[1] >= titleBottom - 2,
+                       "The \(title) menu \(menu) should open below its title inside the window \(window).")
+            if title == "plugins" {
+                // Add Plugin Mode and Plugin Catalog read from one inset, as on macOS.
+                // A built-in plugin's row leads with its icon, then its title.
+                let rows = try ["plugins-menu-add-mode", "open-plugin-catalog", "plugins-menu-plugin-scheduled-tasks"].map { try waitFor($0) }
+                let pixels = try popupPixels(menu, bands: rows.map { ($0.top, $0.bottom) })
+                try assertNoBlackCorners(pixels.corners, "The Plugins menu")
+                let insets = pixels.runs.prefix(2).map { $0.first ?? -1 }
+                try assert(insets.allSatisfy { (12...22).contains($0) } && abs(insets[0] - insets[1]) <= 2,
+                           "Add Plugin Mode and Plugin Catalog should start 12–22 points in, at one inset: \(insets)")
+                let plugin = pixels.runs[2]
+                try assert(plugin.count >= 2 && (12...22).contains(plugin[0]) && (32...44).contains(plugin[1]),
+                           "The Scheduled Tasks plugin row should show its icon 12–22 points in, then its title 32–44 points in: \(plugin)")
+            }
+            try captureBounds("\(title)-menu", menu)
             try keys("Escape")
             try waitForAbsence(row, timeout: .seconds(5))
         }
 
         // The Chat row's tooltip.
         try assertNativeHelpText(for: "chat-sidebar-button", equals: "Open the standalone chat (Shift+Ctrl+C)")
-        try captureBounds("chat-tooltip", visibleTooltipWindow(near: waitFor("chat-sidebar-button")))
+        let chatRow = try waitFor("chat-sidebar-button")
+        let tooltip = try unwrap(try visibleTooltipWindow(near: chatRow), "The Chat row's tooltip should be on screen.")
+        // As a macOS help tag: just below the pointer with its leading edge a little before it
+        // (GTK centers a tooltip under its widget), inside the window's leading edge.
+        let windowLeft = try windowBounds()[0]
+        var mouse: [String: Int] = [:]
+        for line in String(decoding: try command("/usr/bin/xdotool", ["getmouselocation", "--shell"]), as: UTF8.self).split(separator: "\n") {
+            let parts = line.split(separator: "=")
+            if parts.count == 2 { mouse[String(parts[0])] = Int(parts[1]) }
+        }
+        let pointerX: Int = try unwrap(mouse["X"], "the pointer's x")
+        let pointerY: Int = try unwrap(mouse["Y"], "the pointer's y")
+        try assert(tooltip[0] >= windowLeft && (pointerY...pointerY + 32).contains(tooltip[1]) && (pointerX - 32...pointerX + 4).contains(tooltip[0]),
+                   "The Chat row's tooltip \(tooltip) should open just below and before the pointer (\(pointerX), \(pointerY)), inside the window's leading edge.")
+        let tooltipPixels = try popupPixels(tooltip)
+        try assertNoBlackCorners(tooltipPixels.corners, "The Chat row's tooltip")
+        // Its text is near white on its dark gray, as a macOS help tag's.
+        try assert(tooltipPixels.peak >= 225, "The Chat row's tooltip text should be near white: brightest channel \(tooltipPixels.peak)")
+        try captureBounds("chat-tooltip", tooltip)
         try settle()
 
         // A transcript: a user message, the agent's markdown and tool calls, then its question.
@@ -1346,6 +1396,41 @@ extension LinuxUIFixture {
         }
         try assert(target.bottom <= visibleBottom - 4, "\(id) should scroll into the Settings form: \(target.bounds)")
         return target
+    }
+
+    /// A popup's pixels in the screen rectangle `bounds`, as the macOS `popupPixels`: the
+    /// brightest channel at its corners (a point in), and, for each band (a screen row range),
+    /// where its runs of ink start, in points from the popup's leading edge, and its brightest
+    /// channel anywhere. Ink is what differs from the popup's background 4 points in.
+    private func popupPixels(_ bounds: [Int], bands: [(Int, Int)] = []) throws -> (corners: [Int], runs: [[Int]], peak: Int) {
+        let script = """
+            import json, sys
+            from PIL import ImageGrab
+            x, y, w, h = (int(v) for v in sys.argv[1:5])
+            image = ImageGrab.grab(bbox=(x, y, x + w, y + h)).convert('RGB')
+            corners = [max(image.getpixel(p)) for p in ((1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2))]
+            runs = []
+            for top, bottom in json.loads(sys.argv[5]):
+                top, bottom = max(0, top - y), min(h, bottom - y)
+                background = image.getpixel((4, (top + bottom) // 2))
+                # The popup's outer 3 points are its border, not its content.
+                ink = [3 <= cx < w - 3 and any(max(abs(a - b) for a, b in zip(image.getpixel((cx, cy)), background)) > 48 for cy in range(top, bottom))
+                       for cx in range(w)]
+                runs.append([cx for cx in range(w) if ink[cx] and (cx == 0 or not ink[cx - 1])])
+            peak = max(max(image.getpixel((cx, cy))) for cx in range(w) for cy in range(h))
+            print(json.dumps({"corners": corners, "runs": runs, "peak": peak}))
+            """
+        let bandsJSON = "[" + bands.map { "[\($0.0),\($0.1)]" }.joined(separator: ",") + "]"
+        let output = try command("/usr/bin/python3", ["-c", script] + bounds.map(String.init) + [bandsJSON])
+        let result = try unwrap(try JSONSerialization.jsonObject(with: output) as? [String: Any], "popup pixels")
+        return (result["corners"] as? [Int] ?? [], result["runs"] as? [[Int]] ?? [], result["peak"] as? Int ?? 0)
+    }
+
+    /// No corner of a popup is black: GTK draws a popup's transparent margin and rounded corners
+    /// black where nothing composites them, while a macOS menu, popover or help tag shows what
+    /// lies behind them.
+    private func assertNoBlackCorners(_ corners: [Int], _ popup: String) throws {
+        try assert(corners.count == 4 && corners.allSatisfy { $0 >= 12 }, "\(popup) should draw nothing black around its shape: corners \(corners)")
     }
 
     /// Samples the element's on-screen pixel at the normalized point, as the macOS `assertPixel`.
