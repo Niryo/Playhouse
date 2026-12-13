@@ -24,6 +24,7 @@ struct PlayhouseLinuxApp: App {
         Self.ensureMainThreadStack()
         Self.scheduleWidgetDumps()
         Platform.services = LinuxDesktopServices()
+        PHBundledFonts.install()
         NativeViews.factory = LinuxNativeViews()
         updates = LinuxUpdateController(client: DaemonClient(configuration: .fromEnvironment()))
         // The built-in plugins' services run in the daemon; a change this window saves itself

@@ -1,0 +1,6 @@
+{
+  "systemFamily": "Inter Variable",
+  "monospacedFamily": "JetBrains Mono",
+  "regularTracking": [[10, 0.0094], [11, 0.0033], [12, -0.0028], [13, -0.0089], [14, -0.014], [15, -0.0191], [17, -0.0292], [20, -0.0382], [22, -0.0413], [26, -0.0366]],
+  "weightTracking": {"regular": 0, "medium": 0.0072, "semibold": 0.011, "bold": 0.0182}
+}

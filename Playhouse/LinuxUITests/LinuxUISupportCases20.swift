@@ -80,27 +80,10 @@ extension LinuxUIFixture {
 }
 
 extension LinuxUIFixture {
-    /// The height Pango gives `text` wrapped at `width` pixels in the app's sans font at `size`,
-    /// as the macOS cases' `boundingRect`. GTK4 lays text out with unrounded glyph positions.
+    /// The height Pango gives `text` wrapped at `width` pixels in the app's system font at
+    /// `size`, as the macOS cases' `boundingRect`.
     func textHeight20(_ text: String, size: Double, width: Int) throws -> Double {
-        let script = """
-            import sys, gi
-            gi.require_version('Pango', '1.0')
-            gi.require_version('PangoCairo', '1.0')
-            from gi.repository import Pango, PangoCairo
-            context = PangoCairo.FontMap.get_default().create_context()
-            context.set_round_glyph_positions(False)
-            layout = Pango.Layout.new(context)
-            font = Pango.FontDescription.from_string('Sans')
-            font.set_absolute_size(float(sys.argv[2]) * Pango.SCALE)
-            layout.set_font_description(font)
-            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            layout.set_width(int(sys.argv[3]) * Pango.SCALE)
-            layout.set_text(sys.argv[1], -1)
-            print(layout.get_pixel_extents()[1].height)
-            """
-        let output = String(decoding: try command("/usr/bin/python3", ["-c", script, text, String(size), String(width)]), as: UTF8.self)
-        return try unwrap(Double(output.trimmingCharacters(in: .whitespacesAndNewlines)), "the text height")
+        try appTextLayout(text, size: size, width: width).height
     }
 }
 

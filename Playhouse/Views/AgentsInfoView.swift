@@ -273,7 +273,7 @@ extension AgentsInfoModel {
         }
         let help: String
         if let resetsAt = window.resetsAt {
-            help = "\(window.label) resets \(Date(timeIntervalSince1970: resetsAt).formatted(date: .abbreviated, time: .shortened))"
+            help = "\(window.label) resets \(Date(timeIntervalSince1970: resetsAt).playhouseFormatted(date: .abbreviated, time: .shortened))"
         } else {
             help = window.isReset ? "\(window.label) window has reset" : window.label
         }

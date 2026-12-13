@@ -157,23 +157,56 @@ extension LinuxUIFixture {
         try command("/usr/bin/python3", ["-c", script, preferencesSuiteName, key])
     }
 
-    /// The width GTK's Pango gives `text` in the default sans-serif face at `size` pixels, as the
+    /// The width the app's text in its system font takes for `text` at `size` pixels, as the
     /// macOS cases measure a string with `NSString.size(withAttributes:)` at the system font.
     func renderedTextWidth(_ text: String, size: Double, weight: String = "normal") throws -> Double {
+        try appTextLayout(text, size: size, weight: weight).width
+    }
+
+    /// How Pango lays `text` out in the app's system font as GTK draws it: the bundled family at
+    /// `size` pixels and `weight` (a Pango weight name such as "Semi-Bold"), with the system
+    /// font's tracking from `metrics.json` plus `tracking`, wrapped at `width` pixels when given.
+    /// The tracking is `PHBundledFonts.Metrics.tracking`'s; change both together. GTK4 lays text
+    /// out with unrounded glyph positions; rounded ones would wrap a line that fits the app's width.
+    func appTextLayout(_ text: String, size: Double, weight: String = "normal", tracking: Double = 0,
+                       width: Int? = nil) throws -> (width: Double, height: Double, lines: Int) {
         let script = """
-            import sys, gi
+            import ctypes, json, os, sys, gi
             gi.require_version('Pango', '1.0')
             gi.require_version('PangoCairo', '1.0')
             from gi.repository import Pango, PangoCairo
-            layout = Pango.Layout.new(PangoCairo.FontMap.get_default().create_context())
-            font = Pango.FontDescription.from_string('Sans ' + sys.argv[3])
-            font.set_absolute_size(float(sys.argv[2]) * Pango.SCALE)
+            text, size, weight, tracking, width, fonts = sys.argv[1], float(sys.argv[2]), sys.argv[3], float(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
+            metrics = json.load(open(os.path.join(fonts, 'metrics.json')))
+            ctypes.CDLL('libfontconfig.so.1').FcConfigAppFontAddDir(None, fonts.encode())
+            context = PangoCairo.FontMap.new().create_context()
+            context.set_round_glyph_positions(False)
+            layout = Pango.Layout.new(context)
+            font = Pango.FontDescription.from_string(metrics['systemFamily'] + ' ' + weight)
+            font.set_absolute_size(size * Pango.SCALE)
             layout.set_font_description(font)
-            layout.set_text(sys.argv[1], -1)
-            print(layout.get_pixel_extents()[1].width)
+            numeric = int(font.get_weight())
+            key = 'bold' if numeric >= 700 else 'semibold' if numeric >= 600 else 'medium' if numeric >= 500 else 'regular'
+            table = metrics['regularTracking']
+            ems = table[0][1] if size <= table[0][0] else table[-1][1]
+            for (s0, e0), (s1, e1) in zip(table, table[1:]):
+                if s0 < size <= s1:
+                    ems = e0 + (e1 - e0) * (size - s0) / (s1 - s0)
+            spacing = (ems + metrics['weightTracking'].get(key, 0)) * size + tracking
+            attributes = Pango.AttrList()
+            attributes.insert(Pango.attr_letter_spacing_new(int(round(spacing * Pango.SCALE))))
+            layout.set_attributes(attributes)
+            if width > 0:
+                layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+                layout.set_width(width * Pango.SCALE)
+            layout.set_text(text, -1)
+            extents = layout.get_pixel_extents()[1]
+            print(extents.width, extents.height, layout.get_line_count())
             """
-        let output = String(decoding: try command("/usr/bin/python3", ["-c", script, text, String(size), weight]), as: UTF8.self)
-        return try unwrap(Double(output.trimmingCharacters(in: .whitespacesAndNewlines)), "the text width")
+        let output = String(decoding: try command("/usr/bin/python3", ["-c", script, text, String(size), weight, String(tracking),
+                                                                    String(width ?? 0), bundledFontsDirectory]), as: UTF8.self)
+        let parts = output.split(whereSeparator: \.isWhitespace).compactMap { Double($0) }
+        guard parts.count == 3 else { throw LinuxUITestFailure(message: "Pango gave no layout: \(output)") }
+        return (parts[0], parts[1], Int(parts[2]))
     }
 
     /// Whether `condition` stays false for the whole of `seconds`, as the macOS cases'

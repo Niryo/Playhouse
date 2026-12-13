@@ -80,6 +80,8 @@ enum LinuxAtomSnapshots {
         }
         // The app's GTK text views, so an Editor, Markdown prose or a StepSlider draws as in the app.
         NativeViews.factory = LinuxNativeViews()
+        // The app's bundled fonts, so text has the app's metrics.
+        PHBundledFonts.install()
         configuration = CaptureArguments(fixture: fixture, output: arguments[3], catalog: catalog)
         AtomCapture.main()
     }

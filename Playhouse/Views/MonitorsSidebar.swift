@@ -102,7 +102,7 @@ struct MonitorsSidebar: PHView {
     private func row(_ monitor: MonitorRecord) -> some PHView {
         let id = monitor.id.uuidString
         let state = monitor.running ? "Running" : monitor.completed ? "Done" : monitor.enabled ? "Enabled" : "Disabled"
-        let lastRun = monitor.lastRun?.formatted(date: .abbreviated, time: .shortened) ?? "Never run"
+        let lastRun = monitor.lastRun?.playhouseFormatted(date: .abbreviated, time: .shortened) ?? "Never run"
         return AtomPanel(props: PanelProps(fill: "panel", cornerRadius: 10), common: AtomCommon(padding: 10)) {
             AtomStack(props: StackProps(axis: "h", spacing: 10)) {
                 statusIndicator(monitor)
@@ -346,7 +346,7 @@ private struct MonitorNotificationHistory: PHView {
     }
 
     private func notificationDate(_ message: MonitorNotification) -> some PHView {
-        AtomLabel(props: LabelProps(text: message.createdAt.formatted(date: .abbreviated, time: .shortened),
+        AtomLabel(props: LabelProps(text: message.createdAt.playhouseFormatted(date: .abbreviated, time: .shortened),
                                     icon: PHIcon.clock.name, size: 11, color: "secondary"))
     }
 

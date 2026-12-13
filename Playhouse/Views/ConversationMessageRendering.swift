@@ -255,7 +255,7 @@ extension TaskConversationView {
     /// A message's send time, under a user bubble and before an assistant's provider label.
     private func messageTime(_ createdAt: Date, messageID: String) -> some PHView {
         AtomText(
-            props: TextProps(text: createdAt.formatted(.dateTime.hour().minute()), size: 10, color: "tertiary"),
+            props: TextProps(text: createdAt.playhouseFormatted(.dateTime.hour().minute()), size: 10, color: "tertiary"),
             common: AtomCommon(testID: "message-time-\(messageID)")
         )
     }

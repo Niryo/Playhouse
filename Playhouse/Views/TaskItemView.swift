@@ -166,7 +166,7 @@ extension TaskItemModel {
         isWorking = task.status == .inProgress
         workingSince = task.inProgressStartedAt?.timeIntervalSince1970
         workedSeconds = task.totalInProgressSeconds
-        createdText = task.createdAt.formatted(date: .abbreviated, time: .omitted)
+        createdText = task.createdAt.playhouseFormatted(date: .abbreviated, time: .omitted)
         // A zero counter says nothing yet, so it stays hidden until the task has sent tokens.
         if task.counterTokens > 0 {
             let description = task.hasCallUsage
