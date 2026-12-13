@@ -186,7 +186,13 @@ package struct TaskConversationPanel: PHView, Equatable {
     }
 }
 
-package struct KanbanBoardView: PHView {
+/// Equal to every other board: it takes nothing from its parent (its one constant aside), and
+/// its own states, environment and store reads update it. The GTK window's body runs again for
+/// its app bar's pages (Settings, the Plugin Catalog) and plugin reloads; behind `.equatable()`
+/// the board keeps its layouts through them (see "Layout reuse" in docs/linux-ui-porting.md).
+package struct KanbanBoardView: PHView, Equatable {
+    package static func == (lhs: Self, rhs: Self) -> Bool { true }
+
     package let boardSidebarWidth = ChatSidebarLayout.boardSidebarWidth
     @PHAppStorage(ChatSidebarLayout.widthKey, store: WorkspaceSettings.preferencesStore)
     package var storedChatSidebarWidth = Double(ChatSidebarLayout.defaultWidth)
@@ -958,9 +964,15 @@ package struct KanbanBoardView: PHView {
         .environment(\.chatPageAnchorsPush, chatPageAnchorsPush)
     }
 
+    /// The board's body runs again for each of its states (a sheet, the chat, New Task); on GTK
+    /// the column keeps its layouts unless the states and tasks it shows changed (see "Layout
+    /// reuse" in docs/linux-ui-porting.md). Everything else it shows it reads from states and
+    /// the store while it builds.
     package func kanbanColumn(_ status: TaskStatus, minHeight: CGFloat = 480) -> some PHView {
-        AtomStack(common: AtomCommon(width: 264, minHeight: Double(minHeight))) {
-            kanbanColumnView(status, minHeight: minHeight)
+        PHReusedWhileUnchanged(key: KanbanColumnInputs(status: status, minHeight: minHeight)) {
+            AtomStack(common: AtomCommon(width: 264, minHeight: Double(minHeight))) {
+                kanbanColumnView(status, minHeight: minHeight)
+            }
         }
     }
 
@@ -1191,6 +1203,12 @@ package struct KanbanBoardView: PHView {
 
 
     package init() {}
+}
+
+/// What a board column takes from the board's body besides its states: its reuse key.
+private struct KanbanColumnInputs: Equatable {
+    let status: TaskStatus
+    let minHeight: CGFloat
 }
 
 /// Where the session files the token map reads live, as this window's bridge

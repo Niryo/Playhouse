@@ -281,12 +281,24 @@ package struct KanbanColumnView: PHView {
     }
 
     /// A task card; one in an epic carries the epic's tag, except inside the epic itself.
-    @PHViewBuilder
+    ///
+    /// The column's body runs again for every change on the board (another card's move, a
+    /// store save); on GTK the card keeps its layouts unless its own inputs changed (see "Layout
+    /// reuse" in docs/linux-ui-porting.md). The task's properties are observed by the card itself.
     private func draggableTaskCard(_ task: BoardTask, insideEpic: Bool = false) -> some PHView {
+        let epicTag = insideEpic ? nil : task.epicID.flatMap { epicTags[$0] }
+        let labels = task.labelIDs.compactMap { labelTags[$0] }
+        return PHReusedWhileUnchanged(key: TaskCardInputs(task: ObjectIdentifier(task), epicTag: epicTag, labelTags: labels)) {
+            draggableTaskCard(task, epicTag: epicTag, labelTags: labels)
+        }
+    }
+
+    @PHViewBuilder
+    private func draggableTaskCard(_ task: BoardTask, epicTag: TaskItemModel.EpicTag?, labelTags: [TaskItemModel.LabelTag]) -> some PHView {
         let card = TaskCardView(
             task: task,
-            epicTag: insideEpic ? nil : task.epicID.flatMap { epicTags[$0] },
-            labelTags: task.labelIDs.compactMap { labelTags[$0] },
+            epicTag: epicTag,
+            labelTags: labelTags,
             onOpen: { onOpenTask(task) },
             onRename: { onRenameTask(task) },
             onDelete: { onDeleteTask(task) },
@@ -336,6 +348,15 @@ package struct KanbanColumnView: PHView {
         self.minHeight = minHeight
     }
 }
+
+/// What a card takes from its column besides the task's own observed properties and the
+/// board's states: its reuse key.
+private struct TaskCardInputs: Equatable {
+    let task: ObjectIdentifier
+    let epicTag: TaskItemModel.EpicTag?
+    let labelTags: [TaskItemModel.LabelTag]
+}
+
 private struct KanbanTaskDropDelegate: PHDropDelegate {
     let status: TaskStatus
     @PHBinding var draggedTaskID: UUID?

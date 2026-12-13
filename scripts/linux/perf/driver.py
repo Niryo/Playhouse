@@ -308,6 +308,9 @@ class Session:
             "settled": milliseconds(renders[-1][1]) if renders else None,
             "frames": len(renders),
             "layouts": sum(int(event[2][3]) for event in renders if len(event[2]) > 3),
+            # GTK's own share of the frames: measure and allocate, then snapshot and render.
+            "gtk_layout_ms": round(sum(int(event[2][6]) for event in renders if len(event[2]) > 7) / 1000, 1),
+            "paint_ms": round(sum(int(event[2][7]) for event in renders if len(event[2]) > 7) / 1000, 1),
             "stall_ms": round(sum((int(event[2][0]) / 1e6 - event[1]) * 1000 for event in stalls), 1),
         })
         if target_time:
