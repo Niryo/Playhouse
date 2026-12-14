@@ -21,7 +21,10 @@ package struct PullRequestModePlugin: PHView {
     private var taskID: String { task["id"]?.string ?? "" }
     private var status: String { task["status"]?.string ?? "" }
     private var repositories: [[String: PluginValue]] { props["repositories"]?.array?.compactMap(\.object) ?? [] }
-    private var linked: [[String: PluginValue]] { repositories.filter { $0["pullRequest"]?.object != nil } }
+    private var linked: [[String: PluginValue]] {
+        repositories.compactMap { $0["pullRequest"]?.object }
+            + (props["linkedPullRequests"]?.array?.compactMap(\.object) ?? [])
+    }
 
     private var savedMode: PullRequestMode {
         PullRequestMode.resolve(state: props["state"]?.object ?? [:], taskID: taskID, scheduleSourceTaskID: task["scheduleSourceTaskID"]?.string)
@@ -33,8 +36,10 @@ package struct PullRequestModePlugin: PHView {
     /// beside the create button of a task in Review or Done with no pull
     /// request, and beside its linked pull requests until they have all merged.
     private var isVisible: Bool {
-        guard status != TaskStatus.backlog.rawValue, !repositories.isEmpty else { return false }
-        return linked.isEmpty || !linked.allSatisfy { $0["pullRequest"]?.object?["merged"] == .bool(true) }
+        guard status != TaskStatus.backlog.rawValue else { return false }
+        let pullRequests = linked
+        if pullRequests.isEmpty { return !repositories.isEmpty }
+        return pullRequests.contains { $0["merged"] != .bool(true) }
     }
 
     package var body: some PHView {

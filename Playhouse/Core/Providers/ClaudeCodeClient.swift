@@ -1091,7 +1091,8 @@ package final class ClaudeCodeClient: ConversationProviderClient {
     }
 
     private func scheduleIdleShutdown(_ session: McpCallSession) {
-        guard session.inFlight == 0 else { return }
+        // A session already dropped (a call that timed out) has nothing left to shut down.
+        guard session.inFlight == 0, mcpCallSession === session else { return }
         session.idle?.cancel()
         let lifetime = McpCallSession.idleLifetime
         session.idle = Task { @MainActor [weak self] in
