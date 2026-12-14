@@ -15,9 +15,9 @@ struct PlayhouseApp: App {
     // update. The window's views and the menu items that show them observe them themselves.
     @State private var conversationRuntime: ConversationRuntimeModel
     @State private var cpuUsageModel: TaskCPUUsageModel
-    @State private var agentUsageModel = AgentUsageModel(client: DaemonClient())
+    @State private var agentUsageModel: AgentUsageModel
     @State private var updateController: UpdateController
-    @State private var pluginRegistry = PluginRegistry()
+    @State private var pluginRegistry: PluginRegistry
 
     private var windowTitle: String { PlayhouseAppIdentity.windowTitle() }
 
@@ -31,6 +31,14 @@ struct PlayhouseApp: App {
         _cpuUsageModel = State(initialValue: cpuUsage)
         let updates = UpdateController(client: DaemonClient())
         _updateController = State(initialValue: updates)
+        // Read as the app launches, side by side, so the board's first frame has the plugins'
+        // sidebar rows and the usage its Agents info section shows (`BoardSidebarLaunch`).
+        let registry = PluginRegistry()
+        registry.startFirstLoad()
+        let usage = AgentUsageModel(client: DaemonClient())
+        usage.startFirstRead()
+        _agentUsageModel = State(initialValue: usage)
+        _pluginRegistry = State(initialValue: registry)
         // The bridge daemon owns every provider turn, so quitting the window
         // doesn't stop one; it just stops watching.
         PlayhouseApplicationDelegate.terminationHandler = { [weak runtime, weak cpuUsage, weak updates] in
@@ -173,6 +181,7 @@ private struct MainWindowView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ConversationRuntimeModel.self) private var conversationRuntime
     @Environment(TaskCPUUsageModel.self) private var cpuUsageModel
+    @Environment(AgentUsageModel.self) private var agentUsageModel
     @Environment(UpdateController.self) private var updateController
     @State private var lifecycleError: String?
     @State private var isLifecycleReady = false
@@ -186,7 +195,7 @@ private struct MainWindowView: View {
             content
         }
         .animation(.easeInOut(duration: 0.2), value: isPluginAddModeOn)
-        .task(id: pluginsRevision) { await pluginRegistry.reload() }
+        .task(id: pluginsRevision) { await pluginRegistry.load() }
     }
 
     private var content: some View {
@@ -215,6 +224,7 @@ private struct MainWindowView: View {
                     container: modelContext.container,
                     dataDirectory: ProcessInfo.processInfo.environment["PLAYHOUSE_DATA_DIRECTORY"]
                 )
+                await BoardSidebarLaunch.prepare(registry: pluginRegistry, usage: agentUsageModel)
                 conversationRuntime.start()
                 cpuUsageModel.start()
                 updateController.start()

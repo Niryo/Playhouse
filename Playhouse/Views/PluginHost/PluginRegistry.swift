@@ -15,9 +15,36 @@ package final class PluginRegistry {
     package private(set) var plugins: [PluginRecord] = []
     package private(set) var authoringSessions: [BoardTaskRecord] = []
     @ObservationIgnored private let client: DaemonClient
+    /// The load the app starts as it launches (`startFirstLoad`), which the board waits for so
+    /// the plugins' sidebar rows come with its first frame rather than after it.
+    @ObservationIgnored private var firstLoad: Task<Void, Never>?
+    @ObservationIgnored private var firstLoadTaken = false
 
     package init(client: DaemonClient = DaemonClient()) {
         self.client = client
+    }
+
+    /// Starts reading the plugins as the app launches, before the window's first update.
+    package func startFirstLoad() {
+        guard firstLoad == nil else { return }
+        firstLoad = Task { await reload() }
+    }
+
+    /// Waits for the load `startFirstLoad` started, until `deadline` at the latest.
+    package func waitForFirstLoad(until deadline: ContinuousClock.Instant) async {
+        guard let firstLoad else { return }
+        await firstLoad.wait(until: deadline)
+    }
+
+    /// What the window runs for each plugins revision: the first time, the load that launch
+    /// started, rather than a second read.
+    package func load() async {
+        if let firstLoad, !firstLoadTaken {
+            firstLoadTaken = true
+            await firstLoad.value
+            return
+        }
+        await reload()
     }
 
     package func reload() async {
