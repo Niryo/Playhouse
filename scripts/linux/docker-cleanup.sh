@@ -27,6 +27,52 @@ playhouse_docker_build() {
   docker image prune -f --filter "label=$playhouse_docker_label" >/dev/null 2>&1 || true
 }
 
+# Creates the build-cache volume $1 for the worktree $2 unless it exists. Docker creates the
+# volume of a `-v name:/path` mount on its own, but without labels, and then nothing removes it;
+# these let playhouse_docker_collect_worktrees remove it once the worktree is gone.
+playhouse_docker_volume() {
+  docker volume inspect "$1" >/dev/null 2>&1 \
+    || docker volume create --label "$playhouse_docker_label" --label "com.playhouse.worktree=$2" "$1" >/dev/null
+}
+
+# Removes what the worktrees' collection can't reach and what one-off runs leave behind:
+# stopped Playhouse containers created over a day ago (a container of a Playhouse image carries
+# its label), except the worktrees' dev containers; Playhouse volumes no container uses, except
+# the worktrees' caches; unlabeled `playhouse-*` volumes no container uses that are over a day
+# old; and Playhouse images other than playhouse-linux-dev and the images named as arguments (the
+# one the caller is about to use) that no container uses and that were last built or tagged over
+# a day ago. The age keeps what a run in another worktree has just made.
+playhouse_docker_collect_leftovers() {
+  local day_ago day_ago_utc name labels created kept keep
+  day_ago="$(date -v-1d +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -d '1 day ago' +%Y-%m-%dT%H:%M:%S)"
+  day_ago_utc="$(date -u -v-1d '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -u -d '1 day ago' '+%Y-%m-%d %H:%M:%S')"
+  docker container prune -f --filter until=24h --filter "label=$playhouse_docker_label" \
+    --filter 'label!=com.playhouse.worktree' >/dev/null 2>&1 || true
+  docker volume prune -af --filter "label=$playhouse_docker_label" \
+    --filter 'label!=com.playhouse.worktree' >/dev/null 2>&1 || true
+  # Docker reports volume times in local time and image tag times in UTC, each compared as text
+  # to the matching cutoff.
+  while read -r name labels created; do
+    [[ "$name" == playhouse-* && "$labels" == 0 && "${created:0:19}" < "$day_ago" ]] || continue
+    docker volume rm "$name" >/dev/null 2>&1 && printf 'Removed the unused volume %s\n' "$name" >&2
+  done < <(docker volume ls -q --filter dangling=true | while read -r name; do
+    docker volume inspect -f '{{.Name}} {{len .Labels}} {{.CreatedAt}}' "$name" 2>/dev/null || true
+  done)
+  while read -r name created; do
+    [[ "$name" != playhouse-linux-dev:* && "${created:0:19}" < "$day_ago_utc" ]] || continue
+    kept=0
+    for keep in "$@"; do
+      [[ "$name" == "$keep" || "$name" == "$keep:latest" ]] && kept=1
+    done
+    (( kept == 0 )) || continue
+    docker image rm "$name" >/dev/null 2>&1 && printf 'Removed the unused image %s\n' "$name" >&2
+  done < <(docker images --filter "label=$playhouse_docker_label" --format '{{.Repository}}:{{.Tag}}' \
+    | grep -v '<none>' | while read -r name; do
+      printf '%s %s\n' "$name" "$(docker image inspect -f '{{.Metadata.LastTagTime}}' "$name" 2>/dev/null || true)"
+    done)
+  return 0
+}
+
 # Removes the dev containers and build-cache volumes of worktrees that no longer exist. Each
 # carries its worktree path in the `com.playhouse.worktree` label (see dev/common.sh).
 playhouse_docker_collect_worktrees() {

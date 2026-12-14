@@ -353,6 +353,9 @@ package struct TaskConversationView: PHView {
     /// delivered in the background, one at a time and in order.
     @PHState package var pendingLocalSteers: [PendingLocalSteer] = []
     @PHState package var steeringQueuedMessageIDs: Set<UUID> = []
+    /// The follow-up whose row is open for editing, and the text it is being changed to.
+    @PHState package var editingQueuedMessageID: UUID?
+    @PHState package var queuedMessageEditText = ""
     @PHState package var steerDeliveryTail: Task<Void, Never>?
     @PHState package var isSubmittingLiveMessage = false
     @PHState package var userInputRequest: ConversationUserInputRequest?

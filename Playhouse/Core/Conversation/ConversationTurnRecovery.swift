@@ -1169,6 +1169,12 @@ extension ConversationManager {
                         mode: mode,
                         modelID: modelID,
                         retainQueuedMessagesOnFailure: false,
+                        // Its row left the queue at the claim; its message enters the
+                        // conversation before the agent starts on it.
+                        recordedUpdate: ConversationUpdate(
+                            type: "queued_message_started", itemID: item.id.uuidString,
+                            message: item.text, imageDataURLs: item.imageDataURLs ?? []
+                        ),
                         onUpdate: onUpdate,
                         onUserInput: onUserInput
                     )

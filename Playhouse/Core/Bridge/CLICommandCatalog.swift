@@ -260,6 +260,7 @@ package enum CLICommandCatalog {
         command("conversation queue", "<task-id> --message <text> [--image <path>]...", "Queue a message to send when the task's current turn ends.", chat),
         command("conversation queue-list", "<task-id>", "List a task's queued messages.", chat),
         command("conversation queue-retry|queue-remove|queue-steer", "<task-id> <message-id>", "Retry, remove, or steer with a queued message.", internalUse),
+        command("conversation queue-edit", "<task-id> <message-id> --message <text>", "Replace a queued message's text, keeping its place and images.", internalUse),
         command("conversation steer", "<task-id> --message <text> [--image <path>]...", "Add a message to the task's running turn.", chat),
         command("conversation stop", "<task-id> [--confirm-background-work <confirmation-id>]", "Stop the turn, returning a confirmation ID when background work is running.", chat),
         command("conversation models", "<task-id> [--cached]", "List the models the task's provider offers; --cached reads the last saved list.", chat),

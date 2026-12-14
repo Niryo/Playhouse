@@ -1473,6 +1473,14 @@ extension PlayhouseCLI {
             case "queue-remove":
                 guard tail.count == 2 else { throw CLIError.usage("Use: playhouse conversation queue-remove <task-id> <message-id>") }
                 return BridgeRequest(command: "conversation.queue.remove", arguments: ["taskID": .string(id), "messageID": .string(tail[1])])
+            case "queue-edit":
+                let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--message"])
+                guard tail.count >= 2, let message = flags["--message"]?.first else {
+                    throw CLIError.usage("Use: playhouse conversation queue-edit <task-id> <message-id> --message <text>")
+                }
+                return BridgeRequest(command: "conversation.queue.edit", arguments: [
+                    "taskID": .string(id), "messageID": .string(tail[1]), "message": .string(message)
+                ])
             case "queue-steer":
                 guard tail.count == 2 else { throw CLIError.usage("Use: playhouse conversation queue-steer <task-id> <message-id>") }
                 return BridgeRequest(command: "conversation.queue.steer", arguments: ["taskID": .string(id), "messageID": .string(tail[1])])

@@ -66,6 +66,13 @@ package struct RemoteConversationManager {
             try store.removeQueuedMessage(taskID: taskID, messageID: messageID)
         }
     }
+    package func editQueuedMessage(taskID: UUID, messageID: UUID, text: String) throws -> QueuedConversationMessage {
+        try PlayhouseDiagnostics.operation("app.conversation_queue_edit", fields: [
+            "taskID": taskID.uuidString, "messageID": messageID.uuidString, "messageUTF8Bytes": String(text.utf8.count)
+        ]) {
+            try store.editQueuedMessage(taskID: taskID, messageID: messageID, text: text)
+        }
+    }
 
     // MARK: - Provider operations, owned by the daemon
 

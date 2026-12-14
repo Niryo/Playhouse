@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases16.swift.
 extension LinuxUIFixture {
-    // case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Command-Return steers the active turn with attached text and images, then clears the accepted draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. Plain Return queues a follow-up; while the composer has a draft during the active turn, Send replaces Stop and queues the follow-up with its attached image like Return, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The obsolete footer Queue and Steer buttons are absent and the active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, delete, and more actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
+    // case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Command-Return steers the active turn with attached text and images, then clears the accepted draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. Plain Return queues a follow-up; while the composer has a draft during the active turn, Send replaces Stop and queues the follow-up with its attached image like Return, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The obsolete footer Queue and Steer buttons are absent and the active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
     func test_conversation_steers_and_queues_active_turn() throws {
         let sharedFixture = fixture.root.appendingPathComponent("codex-fixture-steer-queue-serial-success-wait")
         let fixtureOwner = try String(contentsOf: fixture.root.appendingPathComponent(LinuxWorkspaceFixture.ownerMarker), encoding: .utf8)
@@ -154,7 +154,10 @@ extension LinuxUIFixture {
         try assert(accessibleLabelOrValue(of: queuedRowText).contains(missedRowSteerText) || queuedRowText.value == missedRowSteerText,
                    "The queue row should expose the actual follow-up text: \(queuedRowText)")
         try assert(try query("steer-queued-message-\(queuedID)") != nil, "A queued follow-up should offer a per-row steer action.")
-        try assert(try query("queued-message-more-\(queuedID)") != nil, "A queued follow-up should offer its more-actions menu.")
+        for action in ["edit", "copy", "remove"] {
+            try assert(try query("\(action)-queued-message-\(queuedID)") != nil, "A queued follow-up should offer its \(action) action on the row.")
+        }
+        try assert(try query("queued-message-more-\(queuedID)") == nil, "Row actions replace the more-actions menu.")
         try click(waitFor("back-to-board-button"))
         try openTask(named: "Active turn message controls")
         let reopenedQueuedRow = try waitFor("queued-message-text-\(queuedID)", timeout: .seconds(10))
@@ -257,6 +260,7 @@ extension LinuxUIFixture {
         try assert(queue().first { $0["id"] as? String == targetedID }?["state"] as? String == "dispatching", "A follow-up stays durably claimed while its own turn runs.")
         try waitForAbsence("queued-message-text-\(targetedID)", timeout: .seconds(5))
         try assert(try query("steer-queued-message-\(targetedID)") == nil, "A follow-up being delivered should not offer Steer.")
+        try waitUntil(timeout: .seconds(5), "A follow-up being delivered should enter the conversation before its held turn replies.") { !userBubbles(targetedText).isEmpty }
         let availableID = try unwrap(try cli(["conversation", "queue", taskID, "--message", "Another follow-up remains steerable."])["id"] as? String)
         let availableSteer = try waitFor("steer-queued-message-\(availableID)", timeout: .seconds(10)) { $0.enabled }
         try attach("Delivering follow-up leaves other steering available")
@@ -826,8 +830,114 @@ extension LinuxUIFixture {
 extension LinuxUIFixture {
     static let cases16: [String: LinuxUICase] = [
         "test_conversation_steers_and_queues_active_turn": { try $0.test_conversation_steers_and_queues_active_turn() },
+        "test_queued_follow_up_edits_and_enters_conversation_at_dispatch": { try $0.test_queued_follow_up_edits_and_enters_conversation_at_dispatch() },
         "test_conversation_sends_image_attachments": { try $0.test_conversation_sends_image_attachments() },
         "test_claude_agent_image_published_during_active_turn": { try $0.test_claude_agent_image_published_during_active_turn() },
         "test_claude_large_image_message_reaches_idle_agent": { try $0.test_claude_large_image_message_reaches_idle_agent() },
     ]
+}
+
+extension LinuxUIFixture {
+    // case-contract: test_queued_follow_up_edits_and_enters_conversation_at_dispatch | A queued follow-up's row shows its Steer, Edit, Copy and Remove actions directly, with no more-actions menu, and Copy puts its text on the clipboard. Edit opens the row's text in place: Escape keeps the original, Return on blank text without an image keeps the editor open with Save disabled and saves nothing, and Return saves the change. CLI/XPC queue-edit replaces the trimmed text across fresh reads while keeping the follow-up's ID, place in the queue, state and attached image; blank text without an image, a missing --message, an unknown ID and a follow-up already being delivered are rejected and leave the queue unchanged. When the turn it waited for ends, the edited follow-up is delivered as its own turn: the provider receives the edited text and never the original or a removed follow-up, and its message enters the conversation as soon as it is recorded, while the provider still holds its turn and before any reply to it: the send's stream announces it with a queued_message_started event carrying its ID, edited text and image, after the earlier turn's answer, and the window shows its bubble in place of its row.
+    func test_queued_follow_up_edits_and_enters_conversation_at_dispatch() throws {
+        let sharedFixture = fixture.root.appendingPathComponent("codex-fixture-steer-queue-serial-success-wait")
+        try assert(FileManager.default.isExecutableFile(atPath: sharedFixture.path), "The UI runner should prepare the held-turn Codex fixture.")
+        let marker = { (suffix: String) in sharedFixture.path + ".\(suffix)" }
+        func writeMarker(_ suffix: String) throws { try "\(suffix)\n".write(toFile: marker(suffix), atomically: true, encoding: .utf8) }
+        for suffix in ["resolve-ready", "resolve-continue", "serial-first-turn", "serial-second-turn-started", "history", "reject-next-steer",
+                       "hold-next-queued-turn", "queued-turn-ready", "queued-turn-release", "fail-next-turn-start", "steers-received"] {
+            try? FileManager.default.removeItem(atPath: marker(suffix))
+        }
+        codexFixtureExecutable = sharedFixture.path
+        try launchApp(defaultParent: fixture.parent.path)
+        try createTaskFixture(title: "Queued follow-up edits", roots: [fixture.primary.path])
+        try openTask(named: "Queued follow-up edits")
+        let taskID = try taskID(named: "Queued follow-up edits")
+        let originalText = "Check the queue before editing."
+        let editedText = "Check the edited queue instead."
+        let laterText = "Remove this later follow-up."
+        func queue() -> [[String: Any]] { ((try? runCLI(["conversation", "queue-list", taskID]))?["result"] as? [[String: Any]]) ?? [] }
+        func rowText(_ id: String) -> String? {
+            ((try? query("queued-message-text-\(id)")) ?? nil).map { $0.value ?? accessibleLabelOrValue(of: $0) }
+        }
+
+        try waitUntil(timeout: .seconds(15), "Conversation history should finish loading before the composer is used.") { try self.modelPrompt() != nil }
+        try click(waitFor("message-composer", timeout: .seconds(15)) { $0.enabled })
+        try type("Hold this turn while the queue is edited.")
+        try click(waitFor("send-message-button") { $0.enabled })
+        try waitUntil(timeout: .seconds(15), "The fixture should hold the first turn.") { self.fileExists(marker("resolve-ready")) }
+        try click(waitFor("message-composer"))
+        try type(originalText)
+        try keys("Return")
+        try waitUntil(timeout: .seconds(10), "Return should queue the follow-up.") { queue().contains { $0["text"] as? String == originalText } }
+        let queuedID = try unwrap(queue().first { $0["text"] as? String == originalText }?["id"] as? String)
+        let laterID = try unwrap(try cli(["conversation", "queue", taskID, "--message", laterText])["id"] as? String)
+
+        // The row shows its actions directly.
+        _ = try waitFor("queued-message-text-\(laterID)", timeout: .seconds(10))
+        for action in ["steer", "edit", "copy", "remove"] {
+            try assert(try query("\(action)-queued-message-\(queuedID)") != nil, "The row should show its \(action) action directly.")
+        }
+        try assert(try query("queued-message-more-\(queuedID)") == nil, "Row actions replace the more-actions menu.")
+        try attach("Queued follow-up row actions", elementID: "queued-follow-ups")
+
+        try setClipboard("")
+        try click(waitFor("copy-queued-message-\(queuedID)"))
+        try waitUntil(timeout: .seconds(5), "Copy should put the follow-up's text on the clipboard.") { try self.clipboard == originalText }
+
+        // Escape leaves the row's text as it was.
+        try click(waitFor("edit-queued-message-\(laterID)"))
+        try click(waitFor("queued-message-edit-field-\(laterID)", timeout: .seconds(5)))
+        try keys("End")
+        try type(" discarded")
+        try keys("Escape")
+        try waitForAbsence("queued-message-edit-field-\(laterID)", timeout: .seconds(5))
+        try waitUntil(timeout: .seconds(5), "Escape should keep the original text.") { rowText(laterID) == laterText }
+
+        // Return saves the edit in place.
+        try click(waitFor("edit-queued-message-\(queuedID)"))
+        let field = try waitFor("queued-message-edit-field-\(queuedID)", timeout: .seconds(5))
+        try assert((field.text ?? field.value) == originalText, "The editor should start from the follow-up's text: \(field)")
+        try assert(try query("save-queued-message-edit-\(queuedID)") != nil && query("cancel-queued-message-edit-\(queuedID)") != nil,
+                   "The editor offers Save and Cancel.")
+        try click(field)
+        try keys("ctrl+a", "BackSpace", "Return")
+        try waitUntil(timeout: .seconds(5), "Save should be disabled for blank text without an image.") {
+            try self.query("save-queued-message-edit-\(queuedID)")?.enabled == false
+        }
+        try assert(try query("queued-message-edit-field-\(queuedID)") != nil, "Return on blank text should keep the editor open.")
+        try assert(queue().first { $0["id"] as? String == queuedID }?["text"] as? String == originalText, "A blank edit saves nothing.")
+        try type(editedText)
+        try attach("Queued follow-up being edited", elementID: "queued-follow-ups")
+        try keys("Return")
+        try waitUntil(timeout: .seconds(5), "Return should save the edited text in the row.") { rowText(queuedID) == editedText }
+        try assert(queue().map { [$0["id"] as? String, $0["text"] as? String] } == [[queuedID, editedText], [laterID, laterText]],
+                   "The edit persists in the follow-up's place in the queue.")
+
+        try click(waitFor("remove-queued-message-\(laterID)"))
+        try waitForAbsence("queued-message-text-\(laterID)", timeout: .seconds(5))
+
+        // The edited follow-up enters the conversation while the provider still holds its turn.
+        try writeMarker("hold-next-queued-turn")
+        try writeMarker("resolve-continue")
+        try waitUntil(timeout: .seconds(20), "The edited follow-up should start its own turn.") { self.fileExists(marker("queued-turn-ready")) }
+        try waitUntil(timeout: .seconds(5), "The delivered follow-up should enter the conversation before its turn replies.") {
+            try self.userBubbles(labeled: editedText).count == 1
+        }
+        try assert(try query("queued-message-text-\(queuedID)") == nil, "Its bubble takes the place of its row.")
+        try attach("Delivered follow-up in the conversation while its turn is held")
+        try writeMarker("queued-turn-release")
+        try waitUntil(timeout: .seconds(20), "The delivered follow-up should leave the queue.") { queue().isEmpty }
+        try waitForAbsence("pause-response-button", timeout: .seconds(20))
+        // The finished turn's history replaces the streamed bubble with the stored one; AT-SPI can
+        // show both rows, or neither, while GTK swaps them, so the count is read once that settles.
+        var delivered: [AccessibleElement] = []
+        let settled = (try? waitUntil(timeout: .seconds(10)) {
+            delivered = try self.userBubbles(labeled: editedText)
+            return delivered.count == 1
+        }) != nil
+        try assert(settled, "The delivered follow-up appears once: \(delivered)")
+        try assert(try userBubbles(labeled: originalText).isEmpty, "The original text never enters the conversation.")
+        try assert(try userBubbles(labeled: laterText).isEmpty, "A removed follow-up never enters the conversation.")
+    }
 }

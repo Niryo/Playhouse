@@ -1032,6 +1032,14 @@ extension TaskConversationView {
             }
         case "queue_changed":
             refreshQueuedMessages()
+        case "queued_message_started":
+            // A follow-up the stream delivers next is its own turn: its message shows at once,
+            // and the replies streamed after it go below it. The settled history replaces it.
+            let messageID = "queued-\(update.itemID ?? UUID().uuidString)"
+            guard !messages.contains(where: { $0.id == messageID }) else { return }
+            moveStreamedReplies()
+            messages.append(ConversationMessage(id: messageID, role: .user, text: update.message ?? "", imageDataURLs: update.imageDataURLs ?? []))
+            refreshQueuedMessages()
         case "steered_message":
             let steered = update.message ?? ""
             // The provider echoes a steer with its mention block, which the local copy lacks.
@@ -1061,6 +1069,26 @@ extension TaskConversationView {
             refreshQueuedMessages()
             errorMessage = nil
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    package func beginEditingQueuedMessage(_ message: QueuedConversationMessage) {
+        queuedMessageEditText = message.text
+        editingQueuedMessageID = message.id
+    }
+
+    /// Saves the edited text in place; a follow-up claimed meanwhile keeps its row's editor
+    /// closed and reports why.
+    package func saveQueuedMessageEdit(_ message: QueuedConversationMessage) {
+        let edited = queuedMessageEditText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Like the disabled Save button, Return keeps the editor open on text that can't be saved.
+        guard !edited.isEmpty || !(message.imageDataURLs ?? []).isEmpty else { return }
+        defer { editingQueuedMessageID = nil }
+        guard edited != message.text else { return }
+        do {
+            _ = try conversationManager.editQueuedMessage(taskID: task.id, messageID: message.id, text: queuedMessageEditText)
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
+        refreshQueuedMessages()
     }
 
     package func removeQueuedMessage(_ message: QueuedConversationMessage) {

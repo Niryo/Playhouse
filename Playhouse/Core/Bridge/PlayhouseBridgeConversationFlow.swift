@@ -32,6 +32,11 @@ extension PlayhouseBridgeRuntime {
         case "conversation.queue.remove":
             try conversations.removeQueuedMessage(taskID: request.requiredUUID("taskID"), messageID: request.requiredUUID("messageID"))
             return .object(["removed": .boolean(true)])
+        case "conversation.queue.edit":
+            return try Self.value(conversations.editQueuedMessage(
+                taskID: request.requiredUUID("taskID"), messageID: request.requiredUUID("messageID"),
+                text: request.arguments["message"]?.string ?? ""
+            ))
         case "conversation.queue.steer":
             let steered = try await conversations.steerQueuedMessage(
                 taskID: request.requiredUUID("taskID"), messageID: request.requiredUUID("messageID"), sentAt: Self.steerSentAt(request)

@@ -446,6 +446,11 @@ extension ConversationManager {
         try tasks.removeQueuedMessage(taskID: taskID, messageID: messageID)
     }
 
+    package func editQueuedMessage(taskID: UUID, messageID: UUID, text: String) throws -> QueuedConversationMessage {
+        defer { Self.bumpVisibleRevision(taskID) }
+        return try tasks.editQueuedMessage(taskID: taskID, messageID: messageID, text: text)
+    }
+
     package func steerQueuedMessage(taskID: UUID, messageID: UUID, sentAt: Date? = nil) async throws -> (message: String, imageDataURLs: [String], accepted: Bool) {
         let item = try tasks.queuedConversationMessages(taskID: taskID).first { $0.id == messageID }
         guard let item, item.state == .queued else {
@@ -494,6 +499,8 @@ extension ConversationManager {
 
     /// Sends a turn with the task's current provider. A nil model uses that
     /// provider's default, so queued and resumed turns follow a provider switch.
+    /// `recordedUpdate` is announced through the turn's updates once its message is
+    /// recorded, before the provider receives it.
     package func send(
         taskID: UUID,
         text: String,
@@ -508,6 +515,7 @@ extension ConversationManager {
         startsNewChatPage: Bool = false,
         onTurnReserved: (() -> Void)? = nil,
         onTurnStarting: (() -> Void)? = nil,
+        recordedUpdate: ConversationUpdate? = nil,
         onUpdate: @escaping (ConversationUpdate) -> Void = { _ in },
         onUserInput: @escaping (ConversationUserInputRequest) async -> Void = { _ in },
         sensitiveUserInputAnswerValues: [String] = [],
@@ -652,6 +660,9 @@ extension ConversationManager {
                         contextPageIDs: contextPageIDs,
                         startsNewChatPage: startsNewChatPage,
                         onTurnStarting: onTurnStarting,
+                        // The message is recorded just before the provider gets it, so announcing
+                        // it there shows it before anything the agent does with it.
+                        onMessageRecorded: recordedUpdate.map { recorded in { onUpdate(recorded) } },
                         onUpdate: onUpdate,
                         onUserInput: onUserInput,
                         // A chat archives its finished turn from this result, so it

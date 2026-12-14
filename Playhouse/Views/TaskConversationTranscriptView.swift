@@ -518,53 +518,69 @@ extension TaskConversationView {
 
     package func queuedFollowUpRow(_ queued: QueuedConversationMessage) -> some PHView {
         let id = queued.id.uuidString
-        return AtomStack(props: StackProps(axis: "h", spacing: 12, group: true), common: AtomCommon(testID: "queued-message-\(id)", paddingX: 14, paddingY: 11)) {
-            AtomIcon(props: IconProps(name: PHIcon.textLineFirstAndArrowtriangleForward.name, size: 14, weight: "medium", color: "secondary"))
-            AtomText(props: TextProps(text: queued.text, size: 14, lineLimit: 1), common: AtomCommon(testID: "queued-message-text-\(id)", fillWidth: true))
-            if let imageCount = queued.imageDataURLs?.count, imageCount > 0 {
-                let description = imageCount == 1 ? "1 attached image" : "\(imageCount) attached images"
-                AtomLabel(props: LabelProps(text: "\(imageCount)", icon: PHIcon.photo.name, size: 12, color: "secondary"), common: AtomCommon(help: description))
-                    .accessibilitySummary(description, id: "queued-message-images-\(id)")
-            }
-            if queued.state == .needsAction {
-                AtomText(props: TextProps(text: "Needs action", size: 12, color: "secondary"), common: AtomCommon(testID: "queued-message-needs-action-\(id)", label: "Follow-up needs your action"))
-                AtomButton(
-                    props: ButtonProps(style: "automatic"),
-                    common: AtomCommon(testID: "retry-queued-message-\(id)", label: "Retry follow-up", help: "Retry this follow-up"),
-                    action: { retryQueuedMessage(queued) }
-                ) {
-                    AtomIcon(props: IconProps(name: PHIcon.arrowClockwise.name, size: 13, weight: "medium"))
+        let isEditing = editingQueuedMessageID == queued.id
+        return AtomStack(props: StackProps(axis: "h", spacing: 10, group: true), common: AtomCommon(testID: "queued-message-\(id)", paddingX: 14, paddingY: 8)) {
+            AtomIcon(props: IconProps(name: PHIcon.textLineFirstAndArrowtriangleForward.name, size: 13, weight: "medium", color: "secondary"))
+            if isEditing {
+                AtomTextField(
+                    props: TextFieldProps(text: queued.text, placeholder: "Follow-up", autoFocus: true, style: "plain", size: 14),
+                    common: AtomCommon(testID: "queued-message-edit-field-\(id)", label: "Edit follow-up", fillWidth: true),
+                    onChange: { queuedMessageEditText = $0 },
+                    onSubmit: { saveQueuedMessageEdit(queued) },
+                    onEscape: { editingQueuedMessageID = nil }
+                )
+                queuedRowIconButton(PHIcon.xmark, testID: "cancel-queued-message-edit-\(id)", label: "Cancel editing") {
+                    editingQueuedMessageID = nil
                 }
+                queuedRowIconButton(
+                    PHIcon.checkmark, testID: "save-queued-message-edit-\(id)", label: "Save follow-up",
+                    disabled: queuedMessageEditText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (queued.imageDataURLs ?? []).isEmpty
+                ) { saveQueuedMessageEdit(queued) }
             } else {
-                AtomButton(
-                    props: ButtonProps(style: "automatic", disabled: isSubmittingLiveMessage),
-                    common: AtomCommon(testID: "steer-queued-message-\(id)", help: "Send this follow-up to the active turn now"),
-                    action: { steerQueuedMessage(queued) }
-                ) {
-                    AtomText(props: TextProps(text: "Steer"))
+                AtomText(props: TextProps(text: queued.text, size: 14, lineLimit: 1), common: AtomCommon(testID: "queued-message-text-\(id)", fillWidth: true))
+                if let imageCount = queued.imageDataURLs?.count, imageCount > 0 {
+                    let description = imageCount == 1 ? "1 attached image" : "\(imageCount) attached images"
+                    AtomLabel(props: LabelProps(text: "\(imageCount)", icon: PHIcon.photo.name, size: 12, color: "secondary"), common: AtomCommon(help: description))
+                        .accessibilitySummary(description, id: "queued-message-images-\(id)")
                 }
-            }
-            AtomButton(
-                props: ButtonProps(style: "automatic"),
-                common: AtomCommon(testID: "remove-queued-message-\(id)", label: "Remove follow-up", help: "Remove this follow-up"),
-                action: { removeQueuedMessage(queued) }
-            ) {
-                AtomIcon(props: IconProps(name: PHIcon.trash.name, size: 13, weight: "medium"))
-            }
-            AtomMenu(
-                props: MenuProps(icon: PHIcon.ellipsis.name, size: 13, weight: "semibold", color: "primary", indicator: true, items: [[
-                    MenuProps.Item(id: "copy", title: "Copy text", help: "Copy this follow-up"),
-                    MenuProps.Item(id: "remove", title: "Remove follow-up", destructive: true, help: "Remove this follow-up"),
-                ]]),
-                common: AtomCommon(testID: "queued-message-more-\(id)", label: "More follow-up actions", help: "More follow-up actions", width: 24, height: 24),
-                onMenu: { choice in
-                    if choice == "copy" {
-                        Platform.services.copyToClipboard(queued.text)
-                    } else {
-                        removeQueuedMessage(queued)
+                if queued.state == .needsAction {
+                    AtomText(props: TextProps(text: "Needs action", size: 12, color: "secondary"), common: AtomCommon(testID: "queued-message-needs-action-\(id)", label: "Follow-up needs your action"))
+                    queuedRowIconButton(PHIcon.arrowClockwise, testID: "retry-queued-message-\(id)", label: "Retry follow-up") {
+                        retryQueuedMessage(queued)
+                    }
+                } else {
+                    AtomButton(
+                        props: ButtonProps(style: "bordered", disabled: isSubmittingLiveMessage, controlSize: "small"),
+                        common: AtomCommon(testID: "steer-queued-message-\(id)", label: "Steer", help: "Send this follow-up to the active turn now"),
+                        action: { steerQueuedMessage(queued) }
+                    ) {
+                        AtomLabel(props: LabelProps(text: "Steer", icon: PHIcon.arrowUp.name, size: 11, weight: "medium"))
                     }
                 }
-            )
+                queuedRowIconButton(PHIcon.pencil, testID: "edit-queued-message-\(id)", label: "Edit follow-up") {
+                    beginEditingQueuedMessage(queued)
+                }
+                queuedRowIconButton(PHIcon.docOnDoc, testID: "copy-queued-message-\(id)", label: "Copy follow-up") {
+                    Platform.services.copyToClipboard(queued.text)
+                }
+                queuedRowIconButton(PHIcon.trash, testID: "remove-queued-message-\(id)", label: "Remove follow-up", destructive: true) {
+                    removeQueuedMessage(queued)
+                }
+            }
+        }
+    }
+
+    /// One of a queued row's actions: a borderless icon with a hover capsule, whose label is
+    /// also its tooltip.
+    package func queuedRowIconButton(
+        _ icon: PHIcon, testID: String, label: String, disabled: Bool = false, destructive: Bool = false, action: @escaping () -> Void
+    ) -> some PHView {
+        AtomButton(
+            props: ButtonProps(style: "borderless", emphasis: 4, disabled: disabled, destructive: destructive),
+            common: AtomCommon(testID: testID, label: label, help: label, width: 26, height: 26),
+            action: action
+        ) {
+            AtomIcon(props: IconProps(name: icon.name, size: 13, weight: "medium", color: "secondary"))
         }
     }
 
