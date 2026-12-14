@@ -53,6 +53,10 @@ def source_fingerprint():
         # Keep app resources, project settings, and build scripts conservative.
         if relative_path.parts[0] in {"docs", ".agents", ".codex"}:
             continue
+        # The bridge cases and provider fixtures run from the checkout at test time;
+        # no build phase reads them, so editing them must not force a rebuild.
+        if relative_path.parts[:2] in {("scripts", "bridge_test_cases"), ("scripts", "fixtures")}:
+            continue
         if relative_path.as_posix() in {
             "README.md",
             "AGENTS.md",

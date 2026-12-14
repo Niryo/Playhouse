@@ -673,6 +673,10 @@ extension PlayhouseUITests {
             XCTAssertTrue(waitUntil({ last.frame.maxY < restingMaxY - 1 }, timeout: 5), "The wheel scroll over the list moves it.")
             XCTAssertTrue(waitUntil({ last.frame.maxY <= list.frame.maxY + 1 && last.isHittable }, timeout: 5), "Scrolling the list reaches its last row.")
             XCTAssertEqual(list.frame.height, 180, accuracy: 1, "Scrolling leaves the list 180 points tall.")
+            // The pointer rests on a row after the first scroll; once its help tooltip opens, a
+            // wheel scroll that lands as it appears moves nothing. Hovering off the rows closes
+            // it, and the scroll below moves the pointer back too soon for another to open.
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).hover()
             list.scroll(byDeltaX: 0, deltaY: 200)
             // The next list's wheel scroll starts only once this one has come to rest at the top.
             XCTAssertTrue(waitUntil({ last.frame.maxY > list.frame.maxY + 1 }, timeout: 5), "Scrolling back up hides the last row again.")
@@ -1665,14 +1669,21 @@ extension PlayhouseUITests {
     func prepareLaunchFixture(provider: String, name: String) throws -> String {
         let executable = WorkspaceFixture.root.appendingPathComponent(name).path
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable), "The UI runner should have prepared \(name).")
+        clearLaunchMarkers(executable)
+        try? FileManager.default.removeItem(atPath: executable + ".history")
+        if provider == "codex" { codexFixtureExecutable = executable } else { claudeFixtureExecutable = executable }
+        return executable
+    }
+
+    /// Removes the hold markers a launch case leaves beside a shared fixture when it fails midway,
+    /// so a later case on the same fixture isn't held at a point it never asked for.
+    func clearLaunchMarkers(_ executable: String) {
         for suffix in ["thread-start-pause", "thread-start-ready", "thread-start-release", "turn-start-pause", "turn-start-ready", "turn-start-release",
                        "launch-pause", "launch-ready", "launch-release", "interrupt-ready", "interrupt-received", "interrupt-release",
-                       "steer-ready", "steer-answer-pause", "steer-answer-ready", "steer-answer-release", "resolve-ready", "resolve-continue", "reject-next-steer", "steers-received", "held-turns", "history",
+                       "steer-ready", "steer-answer-pause", "steer-answer-ready", "steer-answer-release", "resolve-ready", "resolve-continue", "reject-next-steer", "steers-received", "held-turns",
                        "serial-first-turn", "serial-second-turn-started"] {
             try? FileManager.default.removeItem(atPath: executable + ".\(suffix)")
         }
-        if provider == "codex" { codexFixtureExecutable = executable } else { claudeFixtureExecutable = executable }
-        return executable
     }
 
     func createLaunchTask(title: String, provider: String) throws -> String {

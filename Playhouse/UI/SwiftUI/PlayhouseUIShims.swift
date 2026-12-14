@@ -99,6 +99,18 @@ package enum PHInputOrigin {
     }
 }
 
+/// When the input event being handled happened, in seconds since startup, or nil when the
+/// action didn't come from one (accessibility, programmatic).
+@MainActor
+package func phInputEventTime() -> TimeInterval? {
+    guard let event = PHInputOrigin.event, NSApp?.currentEvent === event else { return nil }
+    return event.timestamp
+}
+
+/// The longest gap between two clicks of one double-click, as the user has set it.
+@MainActor
+package func phDoubleClickInterval() -> TimeInterval { NSEvent.doubleClickInterval }
+
 @MainActor
 package func phInputSource() -> String {
     guard let event = PHInputOrigin.event, NSApp?.currentEvent === event else { return "accessibility_or_programmatic" }

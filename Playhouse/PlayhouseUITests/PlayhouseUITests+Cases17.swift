@@ -869,8 +869,11 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ isVisible(firstAssistant) }, timeout: 5))
         XCTAssertLessThan(oldest.frame.minY, firstAssistant.frame.minY, "Older messages should retain chronological order after they are inserted.")
         let lastOlderAssistant = element("assistant-message-item_long_history_assistant_59")
-        // Step by less than the overlap between adjacent rows so a large scroll cannot
+        // Every page is loaded, so cross the older history in steps shorter than the viewport:
+        // the last older answer, which comes before the latest question, cannot pass by unseen.
+        // Then step by less than the overlap between adjacent rows so a large scroll cannot
         // jump past the position where the last older answer and latest turn are both visible.
+        scrollTranscript(by: -max(200, scrollView.frame.height * 0.9), until: { isVisible(lastOlderAssistant) }, limit: 60)
         scrollTranscript(by: -200, until: { isVisible(lastOlderAssistant) && isVisible(latestQuestion) }, limit: 60, settle: 0.2)
         XCTAssertTrue(waitUntil({ isVisible(lastOlderAssistant) }, timeout: 5), "The last earlier answer should remain reachable after all pages load.")
         XCTAssertTrue(waitUntil({ isVisible(latestQuestion) }, timeout: 5), "The start of the initially rendered latest turn should be reachable.")
@@ -878,6 +881,10 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Older answer remains ordered above the latest question")
         scrollTranscript(by: -1500, until: { isVisible(latest) }, limit: 40)
         XCTAssertTrue(waitUntil({ isVisible(latest) }, timeout: 5), "Loading earlier messages should preserve and return to the newest content.")
+        // The newest message can show while the view is still short of the end; the switch
+        // below is checked with the reader at the end, so scroll the rest of the way there.
+        scrollView.scroll(byDeltaX: 0, deltaY: -40000)
+        XCTAssertTrue(waitUntil({ isVisible(latest) }, timeout: 5), "The end of the transcript shows the newest message.")
 
         // A provider switch only decides who runs the next turn, so the transcript stays as the
         // reader left it: every revealed message, with the reader still at the newest one. The

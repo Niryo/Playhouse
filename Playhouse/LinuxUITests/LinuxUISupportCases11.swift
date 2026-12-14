@@ -117,9 +117,10 @@ extension LinuxUIFixture {
         let received = executable + ".interrupt-received"
         let release = URL(fileURLWithPath: executable + ".interrupt-release")
         let ackOnly = executable + ".stop-ack-only"
+        // A launch case that failed midway on the same fixture can leave a hold marker behind.
+        clearLaunchMarkers(executable)
         touch(ackOnly)
         defer { try? FileManager.default.removeItem(atPath: ackOnly) }
-        for marker in [ready, received, release.path] { try? FileManager.default.removeItem(atPath: marker) }
         // Earlier cases share this fixture; its saved turns would renumber this turn's items.
         if provider == "codex" { try? FileManager.default.removeItem(atPath: executable + ".history") }
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-hold-interrupt").path

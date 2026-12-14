@@ -786,6 +786,9 @@ extension PlayhouseUITests {
                 try? "acknowledge interrupt\n".write(to: release, atomically: true, encoding: .utf8)
             }
         }
+        // The parallel conversation's steps can take longer than the fixture's default
+        // 30-second hold under load; the held turn must still be running when Stop is clicked.
+        try Data("120".utf8).write(to: URL(fileURLWithPath: executable.path + ".interrupt-hold-seconds"))
 
         let parallelPrompt = "Inspect the workspace while the other conversation is busy."
         openTask(named: "Stopped Claude conversation")
@@ -814,6 +817,8 @@ extension PlayhouseUITests {
         openTask(named: "Stopped Claude conversation")
         let stop = element("pause-response-button")
         XCTAssertTrue(waitUntil({ stop.isEnabled }, timeout: 10), "Stop should be enabled while this conversation's turn is active.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path),
+                      "The held turn must still be waiting for its interrupt when Stop is clicked.")
         stop.click()
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: stoppedID)?["status"] as? String) == "Waiting Response" }, timeout: 10))
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: received.path) }, timeout: 10),
