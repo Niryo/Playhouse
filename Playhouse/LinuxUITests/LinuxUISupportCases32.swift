@@ -7,14 +7,21 @@ extension LinuxUIFixture {
     func prepareLaunchFixture(provider: String, name: String) throws -> String {
         let executable = fixture.root.appendingPathComponent(name).path
         try assert(FileManager.default.isExecutableFile(atPath: executable), "The UI runner should have prepared \(name).")
+        clearLaunchMarkers(executable)
+        try? FileManager.default.removeItem(atPath: executable + ".history")
+        if provider == "codex" { codexFixtureExecutable = executable } else { claudeFixtureExecutable = executable }
+        return executable
+    }
+
+    /// Removes the hold markers a launch case leaves beside a shared fixture when it fails midway,
+    /// as the macOS `clearLaunchMarkers`.
+    func clearLaunchMarkers(_ executable: String) {
         for suffix in ["thread-start-pause", "thread-start-ready", "thread-start-release", "turn-start-pause", "turn-start-ready", "turn-start-release",
                        "launch-pause", "launch-ready", "launch-release", "interrupt-ready", "interrupt-received", "interrupt-release",
-                       "steer-ready", "steer-answer-pause", "steer-answer-ready", "steer-answer-release", "resolve-ready", "resolve-continue", "reject-next-steer", "steers-received", "held-turns", "history",
+                       "steer-ready", "steer-answer-pause", "steer-answer-ready", "steer-answer-release", "resolve-ready", "resolve-continue", "reject-next-steer", "steers-received", "held-turns",
                        "serial-first-turn", "serial-second-turn-started"] {
             try? FileManager.default.removeItem(atPath: executable + ".\(suffix)")
         }
-        if provider == "codex" { codexFixtureExecutable = executable } else { claudeFixtureExecutable = executable }
-        return executable
     }
 
     func createLaunchTask(title: String, provider: String) throws -> String {

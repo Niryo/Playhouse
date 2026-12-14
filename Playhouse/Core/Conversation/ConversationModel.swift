@@ -784,6 +784,7 @@ package struct TaskCPUUsageSnapshot: Codable, Equatable {
 /// The Send button can become Stop between two clicks of the same gesture.
 package struct ComposerStopProtection {
     private var protectedUntil: ContinuousClock.Instant?
+    private var sendInputTime: TimeInterval?
 
     package init() {}
 
@@ -791,8 +792,22 @@ package struct ComposerStopProtection {
         protectedUntil = now + .milliseconds(200)
     }
 
-    package func ignoresStop(at now: ContinuousClock.Instant = .now) -> Bool {
-        protectedUntil.map { now < $0 } ?? false
+    /// Records when the input event that pressed Send happened (seconds since startup, as the
+    /// platform reports it; nil when no input event pressed it). A busy main thread can handle
+    /// the gesture's second click well after `didSend`, so the clicks' own times decide.
+    package mutating func didPressSend(inputTime: TimeInterval?) {
+        sendInputTime = inputTime
+    }
+
+    package func ignoresStop(
+        at now: ContinuousClock.Instant = .now,
+        inputTime: TimeInterval? = nil,
+        sameGestureInterval: TimeInterval = 0.5
+    ) -> Bool {
+        if let sendInputTime, let inputTime, inputTime >= sendInputTime, inputTime - sendInputTime < sameGestureInterval {
+            return true
+        }
+        return protectedUntil.map { now < $0 } ?? false
     }
 }
 

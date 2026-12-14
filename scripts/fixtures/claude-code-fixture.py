@@ -11,6 +11,8 @@ instructions Playhouse appended and really run, so outcomes reach the task.
 Every turn is recorded in `<executable>.history` for test assertions.
 """
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import re
@@ -1007,6 +1009,17 @@ class _AtomicHistoryPath:
         temporary.write_text(text, encoding=encoding)
         os.replace(temporary, self.path)
 
+    @contextlib.contextmanager
+    def locked(self):
+        """Yields the history to change and writes it back, under a lock: Playhouse runs a
+        title turn beside the task's own turn, and two unlocked read-append-replace cycles
+        dropped one of the turns."""
+        with open(f"{self.path}.lock", "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            history = json.loads(self.read_text(encoding="utf-8")) if self.exists() else {"turns": []}
+            yield history
+            self.write_text(json.dumps(history), encoding="utf-8")
+
     def __fspath__(self):
         return str(self.path)
 
@@ -1222,10 +1235,9 @@ def main():
             ]}})
             text("msg_question_answer", f"Answer received: {answer}.")
             write({"type": "result", "subtype": "success", "is_error": False, "result": ""})
-            history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-            if history.get("turns"):
-                history["turns"][-1]["questionAnswers"] = answers
-            history_path.write_text(json.dumps(history), encoding="utf-8")
+            with history_path.locked() as history:
+                if history.get("turns"):
+                    history["turns"][-1]["questionAnswers"] = answers
         elif message.get("type") == "user":
             background_result_sent = False
             current_command_uuid = message.get("uuid")
@@ -1237,10 +1249,9 @@ def main():
             turn["userText"] = user_text
             session_id = argument("--session-id") or argument("--resume")
             if user_text.strip() == "/compact":
-                history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-                turn["compaction"] = {"trigger": "manual"}
-                history.setdefault("turns", []).append(turn)
-                history_path.write_text(json.dumps(history), encoding="utf-8")
+                with history_path.locked() as history:
+                    turn["compaction"] = {"trigger": "manual"}
+                    history.setdefault("turns", []).append(turn)
                 write({"type": "command_lifecycle", "command_uuid": current_command_uuid, "state": "started"})
                 if Path(str(sys.argv[0]) + ".compact-hold").exists():
                     write({"type": "system", "subtype": "status", "status": "compacting"})
@@ -1277,9 +1288,8 @@ def main():
 
                 def record_goal_turn(interrupted):
                     turn["interrupted"] = interrupted
-                    history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-                    history.setdefault("turns", []).append(dict(turn))
-                    history_path.write_text(json.dumps(history), encoding="utf-8")
+                    with history_path.locked() as history:
+                        history.setdefault("turns", []).append(dict(turn))
 
                 run_goal_command(session_id, turn["goalCommand"], before_result=record_goal_turn)
                 continue
@@ -1319,9 +1329,8 @@ def main():
             if "answer to the pending question from the prior playhouse session" in user_text.lower() and recovery_error.exists():
                 recovery_error.unlink(missing_ok=True)
                 turn["failure"] = "Fixture provider echoed Answer: Green and the private recovery prompt."
-                history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-                history["turns"].append(turn)
-                history_path.write_text(json.dumps(history), encoding="utf-8")
+                with history_path.locked() as history:
+                    history["turns"].append(turn)
                 write({"type": "result", "subtype": "error", "is_error": True,
                        "result": "Fixture provider echoed Answer: Green and the private recovery prompt."})
                 continue
@@ -1340,9 +1349,8 @@ def main():
                     write({"type": "rate_limit_event", "rate_limit_info": {
                         "status": "rejected", "rateLimitType": "five_hour", "resetsAt": limit["resetsAt"], "utilization": 1.0}})
                 turn["failure"] = limit["result"]
-                history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-                history["turns"].append(turn)
-                history_path.write_text(json.dumps(history), encoding="utf-8")
+                with history_path.locked() as history:
+                    history["turns"].append(turn)
                 write({"type": "result", "subtype": "error", "is_error": True, "result": limit["result"]})
                 continue
             # `.fail-new-page` makes the next New page prompt's turn fail before it answers.
@@ -1350,9 +1358,8 @@ def main():
             if user_text.rstrip().endswith(CHAT_NEW_PAGE_PROMPT) and fail_new_page.exists():
                 fail_new_page.unlink(missing_ok=True)
                 turn["failure"] = "The fixture failed the New page turn on purpose."
-                history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-                history["turns"].append(turn)
-                history_path.write_text(json.dumps(history), encoding="utf-8")
+                with history_path.locked() as history:
+                    history["turns"].append(turn)
                 write({"type": "result", "subtype": "error", "is_error": True,
                        "result": "The fixture failed the New page turn on purpose."})
                 continue
@@ -1387,9 +1394,8 @@ def main():
                         "command": outcome,
                         "output": run_tool("toolu_fixture_compaction_outcome", "Bash", {"command": outcome}, outcome),
                     })
-            history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else {"turns": []}
-            history["turns"].append(turn)
-            history_path.write_text(json.dumps(history), encoding="utf-8")
+            with history_path.locked() as history:
+                history["turns"].append(turn)
             if PENDING_QUESTION_SUCCESS_MARKER in user_text.lower():
                 # Exercise a completed provider turn whose question remains unanswered.
                 # Let Playhouse persist and emit the request before reporting success.

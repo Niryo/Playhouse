@@ -334,9 +334,12 @@ extension PlayhouseUITests {
         }, timeout: 15), failedAgentRow.exists ? failedAgentRow.label : "The failed agent row never appeared.")
         XCTAssertFalse(element(reportIdentifier).exists, "A failed agent summary must not appear as a successful assistant result.")
         XCTAssertTrue(waitUntil({ !self.element("pause-response-button").exists }, timeout: 20))
+        // The accessibility reads above can take longer than the turn under load, so the time
+        // the send took is read from the daemon's own record of when its turns ended.
+        let failedSendEnded = try sendSettledSeconds(taskID: failedTaskID)
         XCTAssertLessThan(
-            Date().timeIntervalSince(failedSentAt), 10,
-            "A notification the running turn already consumed must not hold the turn open for a wake that never comes."
+            failedSendEnded, 10,
+            "A notification the running turn already consumed must not hold the turn open for a wake that never comes (observed \(Date().timeIntervalSince(failedSentAt)) s)."
         )
         let failedHistory = try XCTUnwrap(try runCLI(
             ["conversation", "history", failedTaskID],

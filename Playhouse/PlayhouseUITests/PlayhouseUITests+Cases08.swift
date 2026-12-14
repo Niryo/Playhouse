@@ -890,6 +890,24 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("epic-progress-\(epic)").waitToExist(timeout: 10), "The open epic heads its tasks with its progress.")
         XCTAssertTrue(element("task-label-tag-\(spacing.uppercased())-0").waitToExist(timeout: 10), "The labels tag their cards.")
         XCTAssertTrue(waitForStableFrame(card))
+        let window = app.windows["main"]
+        let screen = NSScreen.main?.frame.size ?? .zero
+        if window.frame.maxX > screen.width {
+            // The chat the theme loop opened grew the window past the suite's smaller display, and
+            // closing it kept that width, which puts New Task off screen where it can't be
+            // captured. The resize corner is off screen too, so slide the window left until the
+            // corner shows, narrow it from there and slide it back. (The reference display's
+            // window is already sized to fit.)
+            let overflow = window.frame.maxX - (screen.width - 8)
+            let titleBar = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+            titleBar.press(forDuration: 0.2, thenDragTo: titleBar.withOffset(CGVector(dx: -overflow, dy: 0)))
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+            corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: -overflow, dy: 0)))
+            let movedBar = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+            movedBar.press(forDuration: 0.2, thenDragTo: movedBar.withOffset(CGVector(dx: max(0, -window.frame.minX), dy: 0)))
+            XCTAssertTrue(waitUntil({ window.frame.maxX <= screen.width }, timeout: 5), "The busy board fits the display: \(window.frame) on \(screen).")
+            XCTAssertTrue(waitForStableFrame(card))
+        }
         settle()
         capture("board-busy")
         captureElement("element-task-card", card.frame)

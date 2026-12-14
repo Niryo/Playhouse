@@ -267,6 +267,13 @@ extension SwiftCrossUI.Text {
 @MainActor
 package func phInputSource() -> String { "gtk_activation" }
 
+/// GTK activations don't expose their event here, so callers fall back to when they handle it.
+@MainActor
+package func phInputEventTime() -> TimeInterval? { nil }
+
+@MainActor
+package func phDoubleClickInterval() -> TimeInterval { 0.4 }
+
 @MainActor
 package func phDiagnosticWindow() -> String? { nil }
 public typealias PHTextAlignment = SwiftCrossUI.HorizontalAlignment

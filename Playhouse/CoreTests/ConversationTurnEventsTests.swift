@@ -13,6 +13,23 @@ final class ConversationTurnEventsTests: XCTestCase {
         XCTAssertFalse(protection.ignoresStop(at: sentAt + .milliseconds(201)))
     }
 
+    func testStopProtectionJudgesTheSecondClickByItsInputTime() {
+        var protection = ComposerStopProtection()
+        let sentAt = ContinuousClock.now
+        protection.didPressSend(inputTime: 100.0)
+        protection.didSend(at: sentAt)
+        // A busy main thread handles the double-click's second click a second after the send:
+        // its own time, 0.15 s after Send's, still marks it as part of the same gesture.
+        XCTAssertTrue(protection.ignoresStop(at: sentAt + .seconds(1), inputTime: 100.15, sameGestureInterval: 0.5))
+        // A Stop clicked after the double-click interval is the user's own Stop.
+        XCTAssertFalse(protection.ignoresStop(at: sentAt + .seconds(1), inputTime: 100.5, sameGestureInterval: 0.5))
+        // Without an input time on either side, the handling-time window still applies.
+        XCTAssertFalse(protection.ignoresStop(at: sentAt + .seconds(1)))
+        XCTAssertTrue(protection.ignoresStop(at: sentAt + .milliseconds(100)))
+        protection.didPressSend(inputTime: nil)
+        XCTAssertFalse(protection.ignoresStop(at: sentAt + .seconds(1), inputTime: 100.15, sameGestureInterval: 0.5))
+    }
+
     @MainActor
     func testNestedWorkSharesGenerationAndAdjacentTurnsUseDifferentGenerations() async throws {
         let taskID = UUID()

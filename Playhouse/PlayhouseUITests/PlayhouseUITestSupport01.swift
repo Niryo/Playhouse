@@ -20,11 +20,10 @@ extension PlayhouseUITests {
         let received = URL(fileURLWithPath: executable + ".interrupt-received")
         let release = URL(fileURLWithPath: executable + ".interrupt-release")
         let ackOnly = URL(fileURLWithPath: executable + ".stop-ack-only")
+        // A launch case that failed midway on the same fixture can leave a hold marker behind.
+        clearLaunchMarkers(executable)
         try Data().write(to: ackOnly)
         defer { try? FileManager.default.removeItem(at: ackOnly) }
-        try? FileManager.default.removeItem(at: ready)
-        try? FileManager.default.removeItem(at: received)
-        try? FileManager.default.removeItem(at: release)
         // Earlier cases share this fixture; its saved turns would renumber this turn's items.
         if provider == "codex" { try? FileManager.default.removeItem(atPath: executable + ".history") }
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-hold-interrupt").path

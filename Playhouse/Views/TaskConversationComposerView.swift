@@ -223,9 +223,10 @@ extension TaskConversationView {
             dismissSchedule: { isSchedulePopoverPresented = false },
             sendInParallel: sendDraftInParallel,
             primary: { kind in
+                let inputTime = phInputEventTime()
                 switch kind {
                 case "stop":
-                    guard !composerDraft.stopProtection.ignoresStop() else {
+                    guard !composerDraft.stopProtection.ignoresStop(inputTime: inputTime, sameGestureInterval: phDoubleClickInterval()) else {
                         PlayhouseDiagnostics.record("conversation.stop.ignored", fields: [
                             "taskID": task.id.uuidString,
                             "reason": "recent_send"
@@ -235,7 +236,9 @@ extension TaskConversationView {
                     pauseResponse()
                 case "continue": continueResponse()
                 case "schedule": confirmSchedule()
-                default: submitDraft()
+                default:
+                    composerDraft.stopProtection.didPressSend(inputTime: inputTime)
+                    submitDraft()
                 }
             }
         )

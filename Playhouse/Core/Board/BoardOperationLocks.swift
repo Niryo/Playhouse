@@ -310,7 +310,10 @@ extension BoardTaskManager {
                                     _ = POSIX.close(descriptor)
                                     throw FileLockTimeoutError(purpose: purpose)
                                 }
-                                usleep(50_000)
+                                // Suspend between attempts instead of blocking a cooperative
+                                // pool thread while another process holds the file lock. The
+                                // detached task is never cancelled, so the sleep cannot throw.
+                                try? await Task.sleep(for: .milliseconds(50))
                                 continue
                             }
                             let code = errno

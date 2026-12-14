@@ -419,6 +419,21 @@ extension PlayhouseUITests {
             try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
         }
     }
+    /// Seconds from the task's latest accepted send to the last provider turn that ended after
+    /// it, from the daemon's diagnostics (to the second): how long the send held its turns open,
+    /// independent of how long the test's own accessibility reads took to notice.
+    func sendSettledSeconds(taskID: String) throws -> TimeInterval {
+        let formatter = ISO8601DateFormatter()
+        let events = try diagnosticEvents()
+        let accepted = try XCTUnwrap(events.lastIndex {
+            $0["event"] as? String == "conversation.send.accepted" && ($0["taskID"] as? String)?.uppercased() == taskID.uppercased()
+        }, "the send's accepted event")
+        let start = try XCTUnwrap((events[accepted]["timestamp"] as? String).flatMap(formatter.date(from:)), "the send's time")
+        let ended = try XCTUnwrap(events[accepted...].last {
+            ($0["event"] as? String ?? "").hasSuffix(".turn.ended")
+        }.flatMap { ($0["timestamp"] as? String).flatMap(formatter.date(from:)) }, "a turn that ended after the send")
+        return ended.timeIntervalSince(start)
+    }
     func taskID(named title: String) throws -> String {
         let record = try XCTUnwrap(taskRecord(named: title), "No task named \(title) exists in the real store.")
         return try XCTUnwrap(record["id"] as? String)
