@@ -155,7 +155,7 @@ extension LinuxUIFixture {
         try assert(((done["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int } == [736], "The Done task keeps its link-only pull request listed.")
     }
 
-    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone.
+    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows its repository name alongside its number on the card and in the task header.
     func test_task_pr_autopilot_checks_out_link_only_pull_request() throws {
         let executable = try makeCodexFixture(emptyQuestions: false)
         codexFixtureExecutable = executable.path
@@ -190,23 +190,44 @@ extension LinuxUIFixture {
         }
         /// Runs one autopilot pass whose fix turn the fixture holds, checks the task while it
         /// runs, then completes the turn and returns the pass's result.
-        func heldAutopilotPass(whileHeld: () throws -> Void) throws -> [String: Any] {
+        func heldAutopilotPass(fromPill: Bool = false, whileHeld: () throws -> Void) throws {
             try Data().write(to: holdRelease, options: .atomic)
             defer { try? FileManager.default.removeItem(at: holdRelease) }
+            if fromPill {
+                try click(waitFor("back-to-board-button"))
+                _ = try revealOnBoard("task-pr-mode-\(taskID)")
+                try selectPullRequestMode("autopilot", taskID: taskID)
+            }
             let box = LinkedResultBox()
             let finished = DispatchGroup()
-            finished.enter()
-            DispatchQueue.global().async {
-                box.value = (try? self.runCLI(["task", "pr", "autopilot", taskID], extraEnvironment: ghEnvironment))?["result"] as? [String: Any]
-                finished.leave()
+            if !fromPill {
+                finished.enter()
+                DispatchQueue.global().async {
+                    box.value = (try? self.runCLI(["task", "pr", "autopilot", taskID], extraEnvironment: ghEnvironment))?["result"] as? [String: Any]
+                    finished.leave()
+                }
             }
             _ = try waitUntil(timeout: .seconds(60), "Autopilot should send a fix turn.") { FileManager.default.fileExists(atPath: turnActive.path) }
+            if fromPill {
+                try setPullRequestMode(nil, taskID: taskID)
+                try openTask(named: "Autopilot link-only UI")
+            }
             try whileHeld()
             _ = try runCLI(["task", "outcome", taskID, "completed"])
             try "Release the fixture turn.\n".write(to: turnRelease, atomically: true, encoding: .utf8)
             try assert(finished.wait(timeout: .now() + 60) == .success, "The autopilot pass finishes")
             _ = try waitUntil(timeout: .seconds(10), "The fix turn ends") { !FileManager.default.fileExists(atPath: turnActive.path) }
-            return try unwrap(box.value, "held autopilot result")
+            if fromPill {
+                try waitUntil(timeout: .seconds(30), "The Green mode pass finishes") {
+                    try self.diagnosticEvents().contains {
+                        $0["event"] as? String == "plugin.pull_request_mode.followed" && $0["taskID"] as? String == taskID
+                            && $0["trigger"] as? String == "mode" && $0["action"] as? String == "fixed"
+                    }
+                }
+            }
+            if !fromPill {
+                try assert(box.value?["action"] as? String == "fixed", "The direct pass fixes the pull request")
+            }
         }
 
         // A merged link-only pull request is shown merged and left alone.
@@ -245,8 +266,19 @@ extension LinuxUIFixture {
         try states.write(to: stateURL, atomically: true, encoding: .utf8)
         try completeCurrentTaskWithFixtureAnswers(taskTitle: "Autopilot link-only UI")
         _ = try runCLI(link + [clonedURL], extraEnvironment: ghEnvironment)
-        let unreachable = try autopilot()
-        try assert(unreachable["action"] as? String == "stalled" && (unreachable["reason"] as? String ?? "").contains("Could not resolve to a Repository"), "\(unreachable)")
+        _ = try waitFor("task-header-pr-link-741") { $0.label == "Pull request autopilot #741" }
+        try attach("URL-linked pull request names its repository in the header")
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("task-pr-link-\(taskID)-741") { $0.label == "autopilot #741" }
+        _ = try revealOnBoard("task-pr-mode-\(taskID)")
+        try attach("URL-linked pull request and its mode picker on the card")
+        try selectPullRequestMode("autopilot", taskID: taskID)
+        _ = try waitUntil(timeout: .seconds(20), "Choosing Green follows the URL-linked pull request") {
+            try self.taskRecord(id: taskID)?["status"] as? String == "Waiting Response"
+        }
+        try assert((try taskRecord(id: taskID)?["statusMessage"] as? String ?? "").contains("Could not resolve to a Repository"), "The task reports the clone error")
+        try setPullRequestMode(nil, taskID: taskID)
+        try openTask(named: "Autopilot link-only UI")
         try assert(try linkedNumbersLinked(taskID) == [741], "It stays linked by URL.")
         try assert(!FileManager.default.fileExists(atPath: suggestions.appendingPathComponent("autopilot").path), "Nothing was cloned")
 
@@ -257,7 +289,7 @@ extension LinuxUIFixture {
         try completeCurrentTaskWithFixtureAnswers(taskTitle: "Autopilot link-only UI")
         let clone = suggestions.appendingPathComponent("autopilot", isDirectory: true)
         var during: [String: Any] = [:]
-        let fixed = try heldAutopilotPass {
+        try heldAutopilotPass(fromPill: true) {
             during = try unwrap(try self.taskRecord(id: taskID), "task during the fix")
             try (states.replacingOccurrences(of: "741.checks=failure", with: "741.checks=pending") + cloneLine).write(to: stateURL, atomically: true, encoding: .utf8)
             let chip = try self.waitFor("conversation-repository-chip-autopilot", timeout: .seconds(15))
@@ -265,7 +297,6 @@ extension LinuxUIFixture {
             try self.attach("Autopilot checked out the link-only pull request and is fixing it")
             try self.attach("The cloned worktree's chip links the pull request", elementID: "conversation-repository-chip-autopilot")
         }
-        try assert(fixed["action"] as? String == "fixed", "\(fixed)")
         try assert(FileManager.default.fileExists(atPath: clone.appendingPathComponent(".git").path), "The missing repository is cloned into the suggestions folder.")
         // The unreachable attempt before it is logged too, at the same destination.
         try assert(clones().map { $0[1] } == ["playhouse-test/autopilot", "playhouse-test/autopilot"], "\(clones())")
@@ -287,21 +318,101 @@ extension LinuxUIFixture {
 
         // A repository already under the suggestions folder is found by its origin, not cloned,
         // and a green fork's pull request beside it stays linked by URL.
-        try (states.replacingOccurrences(of: "741.checks=failure", with: "741.checks=success") + cloneLine
+        try (states.replacingOccurrences(of: "741.checks=failure", with: "741=merged") + cloneLine
             + "head.pr-744=744\n744.checks=failure\n744.remote=\(localRemote.path)\nhead.fork-green=745\n745.fork=true\n745.checks=success\n").write(to: stateURL, atomically: true, encoding: .utf8)
         _ = try runCLI(link + ["https://github.com/playhouse-test/existing/pull/744"], extraEnvironment: ghEnvironment)
         _ = try runCLI(link + ["https://github.com/playhouse-test/autopilot/pull/745"], extraEnvironment: ghEnvironment)
-        let found = try heldAutopilotPass {}
-        try assert(found["action"] as? String == "fixed", "\(found)")
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+        try click(waitFor("back-to-board-button"))
+        _ = try waitFor("task-pr-link-\(taskID)-741") { $0.value == "merged" }
+        _ = try revealOnBoard("task-pr-mode-\(taskID)")
+        try attach("Mode picker stays visible beside a merged worktree PR and open URL-linked PR", elementID: "task-card-\(taskID)")
+        try openTask(named: "Autopilot link-only UI")
+        try heldAutopilotPass {}
         try assert(clones().count == 2, "The repository found locally isn't cloned.")
         let second = try unwrap(try worktreesLinked(taskID).first { $0["pullRequestNumber"] as? Int == 744 }, "existing clone's worktree")
         try assert(resolvedLinked(second["repositoryPath"] as? String) == resolvedLinked(existing.path) && second["branch"] as? String == "pr-744", "\(second)")
         try assert(try linkedNumbersLinked(taskID) == [745], "The green fork's pull request stays linked by URL.")
     }
 
+    // case-contract: test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails | A worktree whose pull request can't be opened (its branch has no remote to publish to) doesn't stop Green or Merge from acting on a pull request the task already links by URL. Without such a link, choosing Merge in Review records the failed creation and follows nothing. With an open link-only pull request whose repository isn't checked out anywhere, choosing Merge still records the failed creation, then its pass clones the repository into the repository suggestions folder, adds a worktree on the pull request's existing head branch tracking origin, moves the pull request onto it and merges it once green; the task's own worktree keeps no pull request and the task stays in Review.
+    func test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
+        let stateURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STATE_PATH"], "gh state"))
+        let detectLogURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_DETECT_LOG"], "gh detect log"))
+        let createLogURL = URL(fileURLWithPath: try unwrap(ghEnvironment["PLAYHOUSE_E2E_GH_CREATE_LOG"], "gh create log"))
+        let suggestions = dataDirectory.appendingPathComponent("suggestions", isDirectory: true)
+        try FileManager.default.createDirectory(at: suggestions, withIntermediateDirectories: true)
+        let remote = try makeGitHubRemoteLinked("mode-link-remote", branches: ["pr-751"])
+        try launchApp(defaultParent: suggestions.path, environmentOverrides: ghEnvironment)
+        let created = try unwrap(try runCLI([
+            "task", "create", "--title", "Merge URL-linked PR UI", "--prompt", "Fixture task description.", "--repo", fixture.primary.path,
+            "--merge-target", "\(fixture.primary.path)=main",
+        ])["result"] as? [String: Any], "created task")
+        let taskID = try unwrap(created["id"] as? String, "task ID")
+        func events(_ name: String, _ fields: [String: String] = [:]) -> [[String: Any]] {
+            ((try? self.diagnosticEvents()) ?? []).filter { event in
+                event["event"] as? String == name && event["taskID"] as? String == taskID
+                    && fields.allSatisfy { event[$0.key] as? String == $0.value }
+            }
+        }
+        try openTask(named: "Merge URL-linked PR UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Merge URL-linked PR UI")
+        let own = try unwrap(try worktreesLinked(taskID).first?["worktreePath"] as? String, "the task's own worktree")
+        try click(waitFor("back-to-board-button"))
+        try assert(try taskRecord(id: taskID)?["status"] as? String == "Review", "The task reaches Review")
+
+        // With nothing linked, a pull request that couldn't be opened isn't followed.
+        try selectPullRequestMode("merge", taskID: taskID)
+        try waitUntil(timeout: .seconds(15), "Choosing Merge tries to open the task's pull request.") { !events("task.review.auto_pr.failed", ["trigger": "mode"]).isEmpty }
+        try assert((events("task.review.auto_pr.failed", ["trigger": "mode"]).first?["error"] as? String ?? "").contains("no Git remote configured for publishing"), "The failure names the publish step")
+        try assert(staysFalse(for: 2) { !events("plugin.pull_request_mode.follow", ["trigger": "mode"]).isEmpty }, "Nothing is followed while no pull request is linked.")
+        try setPullRequestMode(nil, taskID: taskID)
+
+        // An open pull request linked by URL alone, in a repository nothing has checked out.
+        try "head.pr-751=751\n751=unmerged\n751.base=main\n751.remote=\(remote.path)\nclone.playhouse-test/mode-link=\(remote.path)\n"
+            .write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "link", taskID, "--url", "https://github.com/playhouse-test/mode-link/pull/751"], extraEnvironment: ghEnvironment)
+        _ = try waitFor("task-pr-link-\(taskID)-751", timeout: .seconds(10)) { $0.label == "mode-link #751" }
+        _ = try revealOnBoard("task-pr-mode-\(taskID)")
+        try attach("Review card with an unpublishable worktree and a URL-linked PR")
+        try attach("URL-linked PR and mode picker before Merge", elementID: "task-card-\(taskID)")
+        try selectPullRequestMode("merge", taskID: taskID)
+        try waitUntil(timeout: .seconds(15), "The task's own pull request still can't be opened.") { events("task.review.auto_pr.failed", ["trigger": "mode"]).count == 2 }
+        try waitUntil(timeout: .seconds(60), "Merge goes on to the URL-linked pull request.") { !events("plugin.pull_request_mode.followed", ["trigger": "mode"]).isEmpty }
+        try assert(events("plugin.pull_request_mode.followed", ["trigger": "mode"]).last?["action"] as? String == "merged", "The Merge pass merges it")
+        // Its only pull request merged, the card shows the merged checkmark in place of the link.
+        _ = try waitFor("task-complete-merged-pr-\(taskID)", timeout: .seconds(20))
+        try assert(try query("task-pr-link-\(taskID)-751") == nil, "The merged checkmark replaces the link")
+        _ = try revealOnBoard("task-card-\(taskID)")
+        try attach("Merge cloned, checked out and merged the URL-linked PR")
+        try attach("Merged URL-linked PR completes the card", elementID: "task-card-\(taskID)")
+        let createLog = (try? String(contentsOf: createLogURL, encoding: .utf8)) ?? ""
+        try assert(createLog.contains("merged\t751\t"), createLog)
+        try assert(!createLog.contains("created\t"), "The failed branch never reached gh pr create.")
+
+        let clone = suggestions.appendingPathComponent("mode-link", isDirectory: true)
+        try assert(FileManager.default.fileExists(atPath: clone.appendingPathComponent(".git").path), "The missing repository is cloned into the suggestions folder.")
+        let cloned = ((try? String(contentsOf: detectLogURL, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+            .filter { $0.hasPrefix("clone\t") }.map { $0.components(separatedBy: "\t") }
+        try assert(cloned.map { $0[1] } == ["playhouse-test/mode-link"] && cloned.map { resolvedLinked($0[2]) } == [resolvedLinked(clone.path)], "\(cloned)")
+        try assert(try taskRecord(id: taskID)?["status"] as? String == "Review", "The task stays in Review")
+        try assert(try linkedNumbersLinked(taskID) == [], "The pull request moved onto its new worktree.")
+        let records = try worktreesLinked(taskID)
+        try assert(records.first { $0["worktreePath"] as? String == own }?["pullRequestNumber"] as? Int == nil, "The task's own worktree keeps no pull request")
+        let record = try unwrap(records.first { $0["pullRequestNumber"] as? Int == 751 }, "cloned worktree")
+        try assert(resolvedLinked(record["repositoryPath"] as? String) == resolvedLinked(clone.path), "The worktree is of the clone")
+        try assert(record["branch"] as? String == "pr-751" && record["mergeTarget"] as? String == "main" && record["isPullRequestMerged"] as? Bool == true, "\(record)")
+        let worktreeURL = URL(fileURLWithPath: try unwrap(record["worktreePath"] as? String, "worktree path"))
+        try assert(try runGitOutput(worktreeURL, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/pr-751", "It tracks origin")
+        try assert(try runGitOutput(worktreeURL, "rev-parse", "HEAD") == (try runGitOutput(remote, "rev-parse", "refs/heads/pr-751")), "It is origin's head")
+    }
+
     static let casesLinkedPullRequests: [String: LinuxUICase] = [
         "test_task_pr_link_by_url_without_worktree": { try $0.test_task_pr_link_by_url_without_worktree() },
         "test_task_pr_autopilot_checks_out_link_only_pull_request": { try $0.test_task_pr_autopilot_checks_out_link_only_pull_request() },
+        "test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails": { try $0.test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails() },
     ]
 }
 

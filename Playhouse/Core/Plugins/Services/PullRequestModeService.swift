@@ -109,16 +109,26 @@ package final class PullRequestModeService: PluginService {
     }
 
     /// Opens the pull requests a Review task still waits for unless the mode
-    /// is manual, then (Green and Merge) follows them.
+    /// is manual, then (Green and Merge) follows them. A worktree whose pull
+    /// request couldn't be opened doesn't hold back one the task already links
+    /// by URL: the pass checks that one out, fixes or merges it, and reports its
+    /// own problems as usual.
     private func open(_ taskID: String, mode: PullRequestMode, trigger: String, context: PluginServiceContext, resetAttempts: Bool) async {
         guard mode != .manual else { return }
         do {
             _ = try await context.call("task.pr.create", ["taskID": .string(taskID), "ifNeeded": .bool(true)])
         } catch {
             PlayhouseDiagnostics.record("task.review.auto_pr.failed", fields: ["taskID": taskID, "trigger": trigger, "error": "\(error)"])
-            return
+            guard mode.followsPullRequests, await linksOpenPullRequestByURL(taskID, context: context) else { return }
         }
         if mode.followsPullRequests { follow(taskID, trigger: trigger, context: context, resetAttempts: resetAttempts) }
+    }
+
+    private func linksOpenPullRequestByURL(_ taskID: String, context: PluginServiceContext) async -> Bool {
+        guard let task = try? await context.call("task.get", ["taskID": .string(taskID)]).object else { return false }
+        return task["linkedPullRequests"]?.array?.contains { linked in
+            linked.object.map { $0["isPullRequestClosed"]?.bool != true && $0["isPullRequestMerged"]?.bool != true } ?? false
+        } ?? false
     }
 
     private func followReviewTasks(context: PluginServiceContext) async {

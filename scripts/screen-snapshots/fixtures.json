@@ -7,91 +7,107 @@
   "fixtures": [
     {
       "id": "screen-board-dark",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine column and card alignment in the paired capture.",
+      "reason": "Font rasterization, the macOS title bar and date labels differ; columns, cards and paddings line up.",
       "requiresForeground": true,
-      "screen": "Board"
+      "screen": "Board",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.03
     },
     {
       "id": "screen-board-light",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine column and card alignment in the paired capture.",
+      "reason": "Font rasterization, the macOS title bar and date labels differ; columns, cards and paddings line up.",
       "requiresForeground": true,
-      "screen": "Board"
+      "screen": "Board",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.025
     },
     {
       "id": "screen-task-conversation-dark",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the composer, header and sidebar in the paired capture.",
+      "reason": "Font rasterization, the macOS title bar and timestamps differ; the sidebar, transcript and composer line up.",
       "requiresForeground": true,
-      "screen": "Conversation"
+      "screen": "Conversation",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.025
     },
     {
       "id": "screen-task-conversation-light",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the composer, header and sidebar in the paired capture.",
+      "reason": "Font rasterization, the macOS title bar and timestamps differ; the sidebar, transcript and composer line up.",
       "requiresForeground": true,
-      "screen": "Conversation"
+      "screen": "Conversation",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.02
     },
     {
       "id": "screen-standalone-chat-dark",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the chat sidebar, composer and board alignment in the paired capture.",
+      "reason": "Font rasterization and the macOS title bar differ; the chat column, composer and board line up.",
       "requiresForeground": true,
-      "screen": "Chat"
+      "screen": "Chat",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.035
     },
     {
       "id": "screen-standalone-chat-light",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the chat sidebar, composer and board alignment in the paired capture.",
+      "reason": "Font rasterization and the macOS title bar differ; the chat column, composer and board line up.",
       "requiresForeground": true,
-      "screen": "Chat"
+      "screen": "Chat",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.03
     },
     {
       "id": "screen-settings-dark",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "macOS opens Settings in a secondary window; GTK shows Settings as a page. Compare the General controls, spacing and theme.",
+      "reason": "macOS opens Settings in a window of its own over the board; GTK shows the same tabs and grouped rows as a page of the main window.",
       "requiresForeground": true,
-      "screen": "Settings"
+      "screen": "Settings",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.135
     },
     {
       "id": "screen-settings-light",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "macOS opens Settings in a secondary window; GTK shows Settings as a page. Compare the General controls, spacing and theme.",
+      "reason": "macOS opens Settings in a window of its own over the board; GTK shows the same tabs and grouped rows as a page of the main window.",
       "requiresForeground": true,
-      "screen": "Settings"
+      "screen": "Settings",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.095
     },
     {
       "id": "screen-settings-folder-sheet-dark",
@@ -117,212 +133,250 @@
     },
     {
       "id": "screen-theme-menu-dark",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Native theme menu presentation and typography vary between AppKit and GTK. Both captures show the same appearance choices.",
+      "reason": "macOS opens Settings (and its Theme menu) in a window of its own over the board; GTK shows the page and its pull-down in the main window.",
       "requiresForeground": true,
-      "screen": "Settings"
+      "screen": "Settings",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.135
     },
     {
       "id": "screen-theme-menu-light",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Native theme menu presentation and typography vary between AppKit and GTK. Both captures show the same appearance choices.",
+      "reason": "macOS opens Settings (and its Theme menu) in a window of its own over the board; GTK shows the page and its pull-down in the main window.",
       "requiresForeground": true,
-      "screen": "Settings"
+      "screen": "Settings",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.1
     },
     {
       "id": "screen-repository-popover-dark",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit provide different native popover chrome and font rasterization. Examine the contents and anchor in the paired capture.",
+      "reason": "Font rasterization, popover chrome and the macOS title bar differ; the popover's anchor, rows and branches line up.",
       "requiresForeground": true,
-      "screen": "Conversation"
+      "screen": "Conversation",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.035
     },
     {
       "id": "screen-repository-popover-light",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit provide different native popover chrome and font rasterization. Examine the contents and anchor in the paired capture.",
+      "reason": "Font rasterization, popover chrome and the macOS title bar differ; the popover's anchor, rows and branches line up.",
       "requiresForeground": true,
-      "screen": "Conversation"
+      "screen": "Conversation",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.03
     },
     {
       "id": "screen-skills-dark",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the gallery header, tabs and rows in the paired capture.",
+      "reason": "Font rasterization and the macOS title bar differ; the page's layout lines up.",
       "requiresForeground": true,
-      "screen": "Pages"
+      "screen": "Pages",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.03
     },
     {
       "id": "screen-skills-light",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the gallery header, tabs and rows in the paired capture.",
+      "reason": "Font rasterization and the macOS title bar differ; the page's layout lines up.",
       "requiresForeground": true,
-      "screen": "Pages"
+      "screen": "Pages",
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.025
     },
     {
       "id": "screen-board-busy-dark",
       "screen": "Board",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the columns, the open epic, the label tags and how long titles wrap.",
-      "requiresForeground": true
+      "reason": "Font rasterization, the macOS title bar and date labels differ; columns, cards and paddings line up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.06
     },
     {
       "id": "screen-done-archive-dark",
       "screen": "Board",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the side panel's header, rows and width.",
-      "requiresForeground": true
+      "reason": "Font rasterization, the macOS title bar and date labels differ; the Done drawer and the board behind it line up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.065
     },
     {
       "id": "screen-scheduled-popover-empty-dark",
       "screen": "Board",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the empty state's text and button.",
-      "requiresForeground": true
+      "reason": "Font rasterization, popover chrome and the macOS title bar differ; the popover sits on its sidebar row on both and the board behind it lines up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.08
     },
     {
       "id": "screen-scheduled-popover-dark",
       "screen": "Board",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the schedule rows and their next-run text, which follows the capture date.",
-      "requiresForeground": true
+      "reason": "Font rasterization, popover chrome, the macOS title bar and the schedules' next-run times differ; the popover's rows line up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.07
     },
     {
       "id": "screen-monitors-popover-dark",
       "screen": "Board",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Popover chrome and shadow come from the platform windowing system. Examine the empty state and the New Monitor button.",
-      "requiresForeground": true
+      "reason": "Font rasterization, popover chrome and the macOS title bar differ; the popover sits on its sidebar row on both and the board behind it lines up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.06
     },
     {
       "id": "screen-rename-sheet-dark",
       "screen": "Task dialogs",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "macOS shows a sheet attached to the window; GTK shows the same modal in the window. Examine the field and buttons.",
-      "requiresForeground": true
+      "reason": "The sheet dims the window on both platforms; font rasterization, the macOS title bar and the sheet's window shadow differ.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.09
     },
     {
       "id": "screen-labels-sheet-dark",
       "screen": "Task dialogs",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Modal chrome comes from each platform. Examine the label choices, their colors and the new label field.",
-      "requiresForeground": true
+      "reason": "The sheet dims the window on both platforms; font rasterization, the macOS title bar and the sheet's window shadow differ.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.085
     },
     {
       "id": "screen-add-to-epic-dark",
       "screen": "Task dialogs",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Modal chrome comes from each platform. Examine the epic choices and the new epic field.",
-      "requiresForeground": true
+      "reason": "The sheet dims the window on both platforms; font rasterization, the macOS title bar and the sheet's window shadow differ.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.085
     },
     {
       "id": "screen-token-stats-dark",
       "screen": "Task dialogs",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Modal chrome comes from each platform. Examine the empty token statistics.",
-      "requiresForeground": true
+      "reason": "The sheet dims the window on both platforms; font rasterization, the macOS title bar, the sheet's shadow and the inactive window's controls differ.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.155
     },
     {
       "id": "screen-new-task-dark",
       "screen": "Task dialogs",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the empty conversation, the composer and its controls.",
-      "requiresForeground": true
+      "reason": "Font rasterization and the macOS title bar differ; the New Task conversation's header, empty state and composer line up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.03
     },
     {
       "id": "screen-transcript-dark",
       "screen": "Conversation",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the pending question card, its markdown and options.",
-      "requiresForeground": true
+      "reason": "Font rasterization, the macOS title bar and timestamps differ, and the user bubble is a few points shorter on GTK (macOS's text view adds a 5-point inset); the question card lines up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.06
     },
     {
       "id": "screen-transcript-history-dark",
       "screen": "Conversation",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the first user message, the markdown answer and the inline tool calls, scrolled to the top.",
-      "requiresForeground": true
+      "reason": "Font rasterization, the macOS title bar and timestamps differ, and inline code and paragraph spacing in the markdown answer differ slightly.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.06
     },
     {
       "id": "screen-running-turn-dark",
       "screen": "Conversation",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the in-progress activity and the composer's Stop button.",
-      "requiresForeground": true
+      "reason": "Font rasterization, the macOS title bar, timestamps and the Working for timer differ.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.035
     },
     {
       "id": "task-context-menu-dark",
@@ -350,7 +404,7 @@
         "macos",
         "linux"
       ],
-      "reason": "macOS shows Plugins in the menu bar; GTK opens the same rows from its app bar's menu button. The macOS menu bar draws it in the system's appearance over the desktop (light and translucent in Tart), so it stays advisory.",
+      "reason": "macOS draws the Plugins menu as a menu bar menu in the system's light appearance over the desktop; GTK draws it in the app's appearance from its app bar.",
       "requiresForeground": true
     },
     {
@@ -363,7 +417,7 @@
         "macos",
         "linux"
       ],
-      "reason": "macOS shows Debug in the menu bar; GTK opens the same rows from its app bar's menu button. The macOS menu bar draws it in the system's appearance over the desktop (light and translucent in Tart), so it stays advisory.",
+      "reason": "macOS draws the Debug menu as a menu bar menu in the system's light appearance over the desktop; GTK draws it in the app's appearance from its app bar.",
       "requiresForeground": true
     },
     {
@@ -424,82 +478,162 @@
         "macos",
         "linux"
       ],
-      "reason": "macOS opens the Plugin Catalog in a window of its own; GTK shows it as a page of the main window, so the crops differ in size.",
+      "reason": "The Plugin Catalog is a window of its own on macOS (its window crop) and a page of the main window on GTK (the whole window), so the crops differ in size and content by design.",
       "requiresForeground": true
     },
     {
       "id": "screen-skills-rules-dark",
       "screen": "Pages",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the Rules tab's header, tabs and rows.",
-      "requiresForeground": true
+      "reason": "Font rasterization and the macOS title bar differ; the page's layout lines up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.03
     },
     {
       "id": "screen-skills-mcp-dark",
       "screen": "Pages",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "GTK and AppKit use different font metrics and window chrome. Examine the MCP tab's header, tabs and rows.",
-      "requiresForeground": true
+      "reason": "Font rasterization and the macOS title bar differ; the page's layout lines up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.03
     },
     {
       "id": "element-task-card-dark",
       "screen": "Elements",
       "crop": "element",
       "element": "task-card-<id>",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Font rasterization differs. Examine the card's inset, title wrapping and label tags.",
-      "requiresForeground": true
+      "reason": "Font rasterization and the title's weight differ; the card's inset, tag and rows line up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.135,
+      "maxSizeDelta": 7
     },
     {
       "id": "element-new-task-button-dark",
       "screen": "Elements",
       "crop": "element",
       "element": "new-task-button",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Font rasterization differs. Examine the button's size, icon and label.",
-      "requiresForeground": true
+      "reason": "Font rasterization and the prominent button's blue differ; its size, icon and label line up.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.24,
+      "maxSizeDelta": 9
     },
     {
       "id": "element-chat-row-dark",
       "screen": "Elements",
       "crop": "element",
       "element": "chat-sidebar-button",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Font rasterization differs. Examine the row's icon, label and height.",
-      "requiresForeground": true
+      "reason": "Font rasterization differs, and GTK's chat glyph is not yet the SF Symbol's two bubbles.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.12,
+      "maxSizeDelta": 5
     },
     {
       "id": "element-done-archive-icon-dark",
       "screen": "Elements",
       "crop": "element",
       "element": "done-archive-button",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Symbol rendering differs between SF Symbols and the GTK icon theme. Examine the icon's size and weight.",
-      "requiresForeground": true
+      "reason": "macOS tints the bordered icon button's symbol and fill; GTK draws them neutral at the same size.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.115,
+      "maxSizeDelta": 4
+    },
+    {
+      "id": "element-backlog-card-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "task-card-<id>",
+      "comparison": "tolerance",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "A Backlog card with its hidden Send arrow: its time row keeps the card as tall as on macOS.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.185,
+      "maxSizeDelta": 7
+    },
+    {
+      "id": "element-waiting-card-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "task-card-<id>",
+      "comparison": "tolerance",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "The Waiting Response card is opaque over its column's purple tint, as on macOS.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.19,
+      "maxSizeDelta": 8
+    },
+    {
+      "id": "element-agents-account-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "agents-info-codex-account",
+      "comparison": "tolerance",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "The Codex account row fills its width and is shortened in the middle, keeping both ends.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.505,
+      "maxSizeDelta": 13
+    },
+    {
+      "id": "element-user-bubble-dark",
+      "screen": "Elements",
+      "crop": "element",
+      "element": "user-message-<id>",
+      "comparison": "tolerance",
+      "platforms": [
+        "macos",
+        "linux"
+      ],
+      "reason": "A short user message's bubble spans the 620-point message column.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.45,
+      "maxSizeDelta": 15
     },
     {
       "id": "element-menu-row-dark",
@@ -522,13 +656,16 @@
       "screen": "Elements",
       "crop": "element",
       "element": "pause-response-button",
-      "comparison": "advisory",
+      "comparison": "tolerance",
       "platforms": [
         "macos",
         "linux"
       ],
-      "reason": "Symbol rendering differs. Examine the Stop button's size, fill and icon.",
-      "requiresForeground": true
+      "reason": "Each platform rasterizes the Stop button's rounded square and glyph differently at the same size.",
+      "requiresForeground": true,
+      "maxChannelDelta": 16,
+      "maxChangedFraction": 0.11,
+      "maxSizeDelta": 4
     }
   ]
 }
