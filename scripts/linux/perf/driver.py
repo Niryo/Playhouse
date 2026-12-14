@@ -195,9 +195,24 @@ class Session:
                 values = {key.strip(): value.strip() for key, _, value in (line.partition(":") for line in output.splitlines())}
                 area = int(values.get("Width", 0)) * int(values.get("Height", 0))
                 if not best or area > best[0]:
-                    best = (area, int(values.get("Absolute upper-left X", 0)), int(values.get("Absolute upper-left Y", 0)))
+                    best = (area, int(values.get("Absolute upper-left X", 0)), int(values.get("Absolute upper-left Y", 0)),
+                            int(values.get("Width", 0)), int(values.get("Height", 0)))
             self.window = best and (best[1], best[2])
+            self.window_size = best and (best[3], best[4])
         return self.window or (0, 0)
+
+    def visible_center(self, element):
+        """The center of the part of `element` inside the main window. A column taller than the
+        board's viewport reaches far below the window, and its own center would put the pointer
+        off the window: the wheel then reached the desktop, where openbox switches desktops."""
+        x, y, width, height = element["bounds"]
+        left, top = self.window_origin()
+        if not getattr(self, "window_size", None):
+            return self.center(element)
+        right, bottom = left + self.window_size[0], top + self.window_size[1]
+        x0, x1 = max(x, left), min(x + width, right)
+        y0, y1 = max(y, top), min(y + height, bottom)
+        return (x0 + x1) / 2, (y0 + y1) / 2
 
     def locate(self, *identifiers, timeout=60):
         """The watched controls' positions on the screen. On SIGHUP the app writes the current
@@ -271,7 +286,7 @@ class Session:
         beats = [event[1] for event in self.log.since(now - 0.6, {"beat"})]
         return len(beats) >= 2 and beats[-1] >= now - 0.3
 
-    def measure(self, act, target=None, popup=False, timeout=60, quiet=None):
+    def measure(self, act, target=None, popup=False, timeout=60, quiet=None, may_paint_nothing=False):
         """Times `act` (which sends the input) to the frames that followed."""
         quiet = quiet or self.options.quiet
         self.log.poll()
@@ -291,9 +306,12 @@ class Session:
                 hit = next((event for event in events if event[0] == kind and event[2] and event[2][0].startswith(name)), None)
                 target_time = hit[1] if hit else None
             popup_renders = [event for event in renders if self.is_menu(event)]
-            ready = renders and (not target or target_time) and (not popup or popup_renders)
+            # An input that may change nothing (a wheel over a column that already shows all of it)
+            # has settled once nothing painted for `quiet` after it: an idle window paints no
+            # other frame to wait for.
+            ready = (renders or may_paint_nothing) and (not target or target_time) and (not popup or popup_renders)
             stalls = [event for event in events if event[0] == "stall"]
-            activity = max([started] + [event[1] for event in renders] + [int(event[2][0]) / 1e6 for event in stalls])
+            activity = max([sent if may_paint_nothing else started] + [event[1] for event in renders] + [int(event[2][0]) / 1e6 for event in stalls])
             if ready and now - activity >= quiet and self.beating(now):
                 break
             if now - started > timeout:
@@ -557,7 +575,8 @@ class Scenarios:
 
     def scroll(self, element, notches=10, span=0.2, down=True):
         s = self.s
-        s.hover(element)
+        s.x.move(*s.visible_center(element))
+        s.wait_quiet()
         button = 5 if down else 4
         times = []
 
@@ -568,7 +587,7 @@ class Scenarios:
                 if index < notches - 1:
                     time.sleep(span / (notches - 1))
 
-        result = s.measure(wheel)
+        result = s.measure(wheel, may_paint_nothing=True)
         # The first notch goes out as the measurement starts, so the last one is this far in.
         after = result["settled"] - (times[-1] - times[0]) * 1000 if result["settled"] is not None else None
         # Nothing painted after the last notch: the view was already at that end.
@@ -578,7 +597,7 @@ class Scenarios:
     def scroll_to_top(self, element):
         """Puts a column back at its top, so its cards are where they were read."""
         s = self.s
-        s.x.move(*s.center(element))
+        s.x.move(*s.visible_center(element))
         for _ in range(60):
             s.x.button(4)
         s.wait_quiet(quiet=2.0, timeout=120)

@@ -152,8 +152,6 @@ package struct TaskConversationView: PHView {
     /// The standalone chat's open parallel bubbles, whose placeholders the transcript shows
     /// after the turn each one returns after.
     @PHState package var parallelChatPlaceholders: [ParallelChatPlaceholder] = []
-    /// The message at the top of the transcript's viewport, as last reported.
-    @PHState package var topTranscriptRowID: String?
     @PHState package var conversationMode: ConversationMode = .code
     /// The task's saved context mode, read on appear and set by the composer's toggle.
     @PHState package var conversationContextMode: ConversationContextMode = .full

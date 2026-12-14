@@ -645,16 +645,43 @@ package final class StoreChangeSignal: @unchecked Sendable {
         }
         #elseif os(Linux)
         // Watch names in the parent directory so a checkpoint may replace the WAL.
-        watch = LinuxFileWatch(directory: storeURL.deletingLastPathComponent(),
-                              names: [storeURL.lastPathComponent, storeURL.lastPathComponent + "-wal", signalURL.lastPathComponent],
-                              queue: .main, handler: handler)
-        let timer = DispatchSource.makeTimerSource(queue: .main)
+        let names = [storeURL.lastPathComponent, storeURL.lastPathComponent + "-wal", signalURL.lastPathComponent]
+        // The reconciliation catches a change the watch missed (no watch at all, an event lost).
+        // It reports only a change of the watched files since its last look: reporting every
+        // tick woke every observer each 3 seconds on an idle machine (the monitors sidebar
+        // asked the daemon for its list, the preferences were read from disk), which kept the
+        // window and the daemon busy with nothing to show. A change the watch reported counts as
+        // seen, so it isn't reported a second time at the next tick.
+        let paths = names.map { storeURL.deletingLastPathComponent().appendingPathComponent($0).path }
+        let stamp: @Sendable () -> [[Int]?] = { paths.map { POSIX.changeStamp($0) } }
+        let seen = SeenStamps(stamp())
+        let queue = DispatchQueue(label: "playhouse.store-change-reconciliation", qos: .utility)
+        watch = LinuxFileWatch(directory: storeURL.deletingLastPathComponent(), names: Set(names), queue: .main) {
+            // Stamped before the handler reads, so a change after it still differs from `seen`.
+            let current = stamp()
+            queue.async { seen.value = current }
+            handler()
+        }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .seconds(3), repeating: .seconds(3), leeway: .milliseconds(300))
-        timer.setEventHandler(handler: handler)
+        timer.setEventHandler {
+            // Only this serial queue reads or writes `seen`.
+            let current = stamp()
+            guard current != seen.value else { return }
+            seen.value = current
+            DispatchQueue.main.async(execute: handler)
+        }
         reconciliation = timer
         timer.resume()
         #endif
     }
+
+    #if os(Linux)
+    private final class SeenStamps: @unchecked Sendable {
+        var value: [[Int]?]
+        init(_ value: [[Int]?]) { self.value = value }
+    }
+    #endif
 
     package func post() {
         #if canImport(notify)

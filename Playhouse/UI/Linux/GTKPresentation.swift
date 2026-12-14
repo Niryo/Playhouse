@@ -584,11 +584,20 @@ private struct PHPreferenceReader<Key: PHPreferenceKey, Content: SwiftCrossUI.Vi
 
 /// SwiftUI's timeline schedule: a fixed interval from a start date.
 public struct PHTimelineSchedule: Sendable {
-    let start: Date
-    let interval: TimeInterval
+    /// The first date after the one passed at which the timeline updates.
+    let next: @Sendable (Date) -> Date
 
     public static func periodic(from start: Date, by interval: TimeInterval) -> PHTimelineSchedule {
-        PHTimelineSchedule(start: start, interval: interval)
+        let interval = max(0.05, interval)
+        return PHTimelineSchedule { date in
+            start.addingTimeInterval(((date.timeIntervalSince(start) / interval).rounded(.down) + 1) * interval)
+        }
+    }
+
+    /// SwiftUI's `PHChangeTimelineSchedule`: updates only when the content changes, at the date
+    /// `next` gives after each update.
+    public static func changes(next: @escaping @Sendable (Date) -> Date) -> PHTimelineSchedule {
+        PHTimelineSchedule(next: next)
     }
 }
 
@@ -596,11 +605,15 @@ public struct PHTimelineContext {
     public let date: Date
 }
 
-/// SwiftUI's `TimelineView`: rebuilds its content on each tick of the schedule.
+/// SwiftUI's `TimelineView`: rebuilds its content on each tick of the schedule. Each tick lays
+/// out this view's subtree again (SwiftCrossUI doesn't compare the rebuilt content with what it
+/// shows, as SwiftUI does), so a timeline whose content changes less often than its period
+/// should say when it does with `.changes(next:)`.
 public struct PHTimelineView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     private let schedule: PHTimelineSchedule
     private let content: (PHTimelineContext) -> Content
     @State private var now = Date()
+    @State private var clock = PHTimelineClock()
 
     public init(_ schedule: PHTimelineSchedule, @SwiftCrossUI.ViewBuilder content: @escaping (PHTimelineContext) -> Content) {
         self.schedule = schedule
@@ -608,13 +621,45 @@ public struct PHTimelineView<Content: SwiftCrossUI.View>: SwiftCrossUI.View {
     }
 
     public var body: some SwiftCrossUI.View {
-        content(PHTimelineContext(date: now))
+        // The latest schedule, as SwiftUI reads the timeline's schedule on each update: one from
+        // new inputs (a card's start time) can change when the content next changes.
+        let clock = clock
+        clock.update(schedule, from: now)
+        return content(PHTimelineContext(date: now))
             .task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(max(0.05, schedule.interval)))
-                    now = Date()
+                while !Task.isCancelled, let schedule = clock.schedule {
+                    let next = schedule.next(now)
+                    await clock.sleep(until: next)
+                    guard !Task.isCancelled else { return }
+                    // Woken early by a schedule that changes sooner: wait for that one instead.
+                    guard Date() >= next else { continue }
+                    // The date of the entry, as SwiftUI's context reports it, unless the loop
+                    // fell behind it (the main loop held up), when it shows the present.
+                    now = max(next, Date())
                 }
             }
+    }
+}
+
+/// The wait of a `PHTimelineView` until its next update, which a newer schedule can cut short.
+@MainActor
+final class PHTimelineClock {
+    private(set) var schedule: PHTimelineSchedule?
+    private var due = Date.distantFuture
+    private var sleeper: Task<Void, Never>?
+
+    func update(_ schedule: PHTimelineSchedule, from date: Date) {
+        self.schedule = schedule
+        if schedule.next(date) < due { sleeper?.cancel() }
+    }
+
+    func sleep(until date: Date) async {
+        due = date
+        let sleeper = Task { _ = try? await Task.sleep(for: .seconds(max(0.02, date.timeIntervalSinceNow))) }
+        self.sleeper = sleeper
+        await withTaskCancellationHandler { await sleeper.value } onCancel: { sleeper.cancel() }
+        self.sleeper = nil
+        due = .distantFuture
     }
 }
 

@@ -132,6 +132,18 @@ package enum POSIX {
         return lstat(path, &metadata) == 0 && metadata.st_mode & S_IFMT == S_IFLNK
     }
 
+    #if os(Linux)
+    /// What changes whenever the file at `path` is written, replaced or removed: its device,
+    /// inode, size and modification and status-change times. Nil while it doesn't exist.
+    package static func changeStamp(_ path: String) -> [Int]? {
+        var metadata = stat()
+        guard stat(path, &metadata) == 0 else { return nil }
+        return [Int(metadata.st_dev), Int(metadata.st_ino), Int(metadata.st_size),
+                Int(metadata.st_mtim.tv_sec), Int(metadata.st_mtim.tv_nsec),
+                Int(metadata.st_ctim.tv_sec), Int(metadata.st_ctim.tv_nsec)]
+    }
+    #endif
+
     /// Runs `body` while holding an exclusive `fcntl` lock on the file at `path`, waiting for it.
     /// The kernel releases the lock if the process dies, so a leftover file never blocks anyone.
     package static func withExclusiveFileLock<T>(at path: String, _ body: () throws -> T) throws -> T {

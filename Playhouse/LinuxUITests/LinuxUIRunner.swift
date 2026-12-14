@@ -210,6 +210,17 @@ final class LinuxUIFixture {
         try app.run()
     }
 
+    /// GTK warns each time a widget is measured or allocated below its minimum size ("Trying to
+    /// measure … but it needs at least …"): SwiftCrossUI handed GTK a layout that doesn't fit.
+    /// The app's log must have none, whatever the case did (docs/linux-performance.md budgets
+    /// none); the case's log is in its artifacts.
+    func assertNoGTKSizeWarnings() throws {
+        let log = artifacts.appendingPathComponent("app.log")
+        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return }
+        let warnings = text.split(separator: "\n").filter { $0.contains("Gtk-WARNING") && $0.contains("Trying to measure") }
+        try assert(warnings.isEmpty, "The app logged \(warnings.count) GTK size warnings, first: \(warnings.first ?? "")")
+    }
+
     /// Quits the app and waits for it to exit, leaving the daemon running.
     func terminateApp() {
         guard app.isRunning else { return }
@@ -807,6 +818,7 @@ enum LinuxUIRunner {
                 artifacts: URL(fileURLWithPath: args[5], isDirectory: true)
             )
             try body(fixture)
+            try fixture.assertNoGTKSizeWarnings()
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
             exit(1)

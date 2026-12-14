@@ -41,6 +41,27 @@ public typealias PHScrollViewProxy = SwiftUI.ScrollViewProxy
 public typealias PHGeometryReader<Content: SwiftUI.View> = SwiftUI.GeometryReader<Content>
 public typealias PHGeometryProxy = SwiftUI.GeometryProxy
 public typealias PHTimelineView<Schedule: SwiftUI.TimelineSchedule, Content> = SwiftUI.TimelineView<Schedule, Content>
+
+/// A timeline that updates only when what it shows changes: `next` gives the first date after
+/// the one it is passed at which the content will differ (a clock label reading "12m" changes
+/// once a minute, not every second).
+public struct PHChangeTimelineSchedule: SwiftUI.TimelineSchedule, Sendable {
+    let next: @Sendable (Date) -> Date
+
+    public func entries(from startDate: Date, mode: SwiftUI.TimelineScheduleMode) -> UnfoldSequence<Date, Date?> {
+        sequence(state: Date?.none) { last in
+            let date = last.map(next) ?? startDate
+            last = date
+            return date
+        }
+    }
+}
+
+extension SwiftUI.TimelineSchedule where Self == PHChangeTimelineSchedule {
+    public static func changes(next: @escaping @Sendable (Date) -> Date) -> PHChangeTimelineSchedule {
+        PHChangeTimelineSchedule(next: next)
+    }
+}
 public typealias PHLayout = SwiftUI.Layout
 public typealias PHLayoutSubviews = SwiftUI.LayoutSubviews
 public typealias PHLayoutValueKey = SwiftUI.LayoutValueKey

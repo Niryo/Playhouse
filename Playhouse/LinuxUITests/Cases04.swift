@@ -33,6 +33,11 @@ extension LinuxUIFixture {
                 try self.waitUntil(timeout: .seconds(15), "The working time should grow as it ticks, from \(firstDuration).") {
                     self.pluginText(try self.query(durationID)).count > firstDuration.count
                 }
+            } else if firstDuration.hasSuffix("s") {
+                // Under a minute the time reads in seconds and changes every second, wherever it is.
+                try self.waitUntil(timeout: .seconds(4), "The working time should tick from \(firstDuration).") {
+                    self.pluginText(try self.query(durationID)) != firstDuration
+                }
             }
             try self.waitUntil(timeout: .seconds(3), "The working time, grown from \(firstDuration), should keep its full width") {
                 guard let current = try self.query(durationID) else { return false }

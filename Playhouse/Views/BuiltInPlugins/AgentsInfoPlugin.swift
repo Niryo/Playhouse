@@ -36,13 +36,20 @@ package struct AgentsInfoPlugin: PHView {
         let hasAgents = !AgentsInfoModel.visibleProviders(report).isEmpty
         AtomStack(props: StackProps(spacing: 6, align: "leading"), common: AtomCommon(fillWidth: true)) {
             if hasAgents {
-                AgentsInfoSection(
-                    model: AgentsInfoModel(report: report, runningProviders: runningProviders, errors: errors, now: now),
-                    actions: AgentsInfoActions(
-                        login: { provider in Task { await login(provider) } },
-                        switchAccount: { provider in Task { await switchAccount(provider) } }
+                // The slow tick re-derives the model; the section is laid out again only when
+                // what it shows changed (on GTK each rebuilt section lays out all its rows). The
+                // running tasks are in the key too: the switch action asks first while one runs.
+                let running = runningProviders
+                let model = AgentsInfoModel(report: report, runningProviders: running, errors: errors, now: now)
+                PHReusedWhileUnchanged(key: AgentsInfoInputs(model: model, runningProviders: running)) {
+                    AgentsInfoSection(
+                        model: model,
+                        actions: AgentsInfoActions(
+                            login: { provider in Task { await login(provider) } },
+                            switchAccount: { provider in Task { await switchAccount(provider) } }
+                        )
                     )
-                )
+                }
             }
         }
         .preference(key: PluginSectionContentKey.self, value: hasAgents)
@@ -107,4 +114,11 @@ package struct AgentsInfoPlugin: PHView {
         self.host = host
         self.props = props
     }
+}
+
+/// What the Agents info section takes from its plugin: what it shows, and the running tasks its
+/// actions check.
+private struct AgentsInfoInputs: Equatable {
+    let model: AgentsInfoModel
+    let runningProviders: [ConversationProvider: Int]
 }

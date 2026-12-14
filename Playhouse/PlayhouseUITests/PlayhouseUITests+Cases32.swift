@@ -2111,7 +2111,9 @@ extension PlayhouseUITests {
         XCTAssertTrue(signIn.waitToExist(timeout: 30))
         clickRow(signIn)
         XCTAssertTrue(element("mcp-page").waitToExist(timeout: 10), "Sign in opens the MCP page.")
-        XCTAssertEqual(element("mcp-search").value as? String, "slash-remote", "The page is narrowed to the server.")
+        // The page narrows the list once its server catalog has loaded, a moment after it shows.
+        XCTAssertTrue(waitUntil({ (self.element("mcp-search").value as? String) == "slash-remote" }, timeout: 10),
+                      "The page is narrowed to the server: \(String(describing: element("mcp-search").value))")
         let pageBadge = element("mcp-signin-slash-remote-claude")
         XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: pageBadge).contains("Waiting for sign-in") }, timeout: 20),
                       "Claude's sign-in to the server has started.")

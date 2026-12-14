@@ -175,6 +175,36 @@ Measured on 2026-12-14, same setup as the baseline, 5 runs per scenario (medians
 - **Popups.** Every menu and popover is an autohide GTK popover, whose X11 keyboard grab made the window inactive; the GTK backend turned each activity change into a new scene phase for the whole window, which no reuse boundary survives, so the window was laid out again before the popup's first frame (the "Window activity and popups" pitfall in `docs/linux-ui-porting.md`). The fork now keeps a window with its own popover open active. What remains is the popup's own work: the card menu builds its rows and its popover on each right-click, and the Scheduled Tasks popover builds its plugin content (about 4,000 layouts and 700 widgets) before it maps, so it never shows an empty surface.
 - **Cold start.** The plugin list and the saved agent usage are read as the app launches, and the board is built once both are in (at most 1.5 s), so the sidebar's Scheduled Tasks row and Agents info come with the board's first frame instead of a second pass over the board later. With the daemon not yet running, waiting for it moves the board's build back by about 0.15 s. The board's build itself is unchanged: on the large board it creates about 44,000 `GtkFixed` wrapper widgets (each atom's modifiers) and computes about 266,000 layouts (`perf` profile: node construction about 22%, SwiftCrossUI layout 43%, commit 21%, page faults 12%), which is the remaining cost of a fresh board here and when going Back.
 
+## Idle, memory, scrolling and long conversations after Linux parity 2.4
+
+Measured on 2026-12-14, same setup as the baseline, 3 runs per scenario (medians), a 4-minute soak, before on master (`6827a03`, Linux parity 2.3) and after with this change.
+
+| Scenario | Small before | Small after | Large before | Large after |
+| --- | --- | --- | --- | --- |
+| Idle CPU on the board (app) | 3.2 % | 0.8 % | 5.0 % | 1.1 % |
+| Idle CPU on the board (daemon) | 0.9 % | 0.3 % | 0.5 % | 0.8 % |
+| Idle CPU in a conversation (app) | 0.7 % | 0.3 % | 0.3 % | 0.6 % |
+| Layouts on an idle board, per 2 s | – | – | 700–970 | 0 |
+| Scroll the board (large): last frame after last input | 12534 ms (the harness's off-screen pointer) | – | – | 649 ms (GTK's wheel animation; the content settles within 200 ms) |
+| Scroll the long transcript: last frame after last input | 593 ms | 237 ms | 596 ms | 200 ms |
+| Scroll the long transcript: layouts per gesture | 35k–111k | 0–32k | – | – |
+| Open the long conversation | 2905 ms | 2793 ms | 8610 ms | 3894 ms |
+| Open a task's conversation | 2690 ms | 2451 ms | 4105 ms | 3201 ms |
+| Back to the board | 1268 ms | 1064 ms | 4786 ms | 3727 ms |
+| Keystroke to glyph, long conversation | 31.6 ms | 25.4 ms | 19.5 ms | 17.4 ms |
+| App RSS after start | 370 MB | 355 MB | 693 MB | 681 MB |
+| App RSS after the soak | 525 MB | 449 MB | 1539 MB | 800 MB |
+| App RSS growth during the soak | 5.3 MB/min | 1.7 MB/min | 27.1 MB/min | 14.8 MB/min |
+| malloc growth per open-and-Back (small) | 5.6 MB | 0.9 MB | – | – |
+| GTK warnings in the log | 1121 | 0 | 1039 | 0 |
+
+- **Idle.** The idle board laid out each running card's clock every second and repainted the window: GTK's `PHTimelineView` sets a state per tick, and SwiftCrossUI doesn't compare the rebuilt label with the shown one as SwiftUI does. The card's clock now says when its text next changes (`.changes(next:)`, `WorkingDuration`), once a minute past the first. The store's change signal on Linux backed its inotify watch with a 3-second timer that called every observer (the monitors sidebar read `monitor.list` and re-rendered each time); it now calls them only when a watched file changed. The Agents info section re-lays out on its 30-second tick only when what it shows changed.
+- **Board scrolling.** A real wheel scroll on the board does no SwiftCrossUI layout: the content moves within 50 ms of the last notch. The large board's last frame comes about 650 ms later because GTK animates the wheel and repaints unchanged pixels until it ends (with animations off, 59 ms). The baseline's 12.5 s (and 2.9 million layouts) was the harness: it hovered the column's center, off screen on a 4,371-pixel column, so the wheel reached the desktop and openbox switched desktops, laying the whole window out each time. The driver now hovers the visible part, and a scroll that paints nothing (a column that fits) counts as settled.
+- **Transcript scrolling.** The conversation kept the top visible row in a state, and each change of it laid out the whole conversation. It lives in the scroll controller now. Revealing an older batch still lays out the whole conversation: `TaskConversationView` has no reuse boundaries inside it yet (keeping its header and composer needs a key covering their popovers and untracked runtime reads).
+- **Memory.** Most of the growth was native Observation keeping every tracking whose properties never change (about 0.8 KB per body evaluation, for the observed object's life); the fork ends a node's trackings when it lays out again or goes away. Label text set through a GObject property leaked its string, and each widget's own CSS provider leaked; both are released now. About 0.9 MB per open-and-Back remains on the small board, after a one-time 18 MB the first time a conversation opens.
+- **Warnings.** SwiftCrossUI rounded child positions up as well as sizes, so a stack's last child ended a pixel past its parent; positions round down now. A sized container measured as its children's extents, so a child animating past it (a sidebar sliding out) made the window's minimum exceed it each frame; it measures as its size now, and the window's root asks its child's height at a width the child can take. The rich label measured its text for a 1-pixel probe below its minimum width.
+- **Budget.** Idle CPU is at the budget (0.3–1.1 %; what remains is the 30-second Agents info tick and the daemon's usage refresh). Memory: an open-and-Back on the small board grows malloc's bytes in use by under 1 MB (`PLAYHOUSE_GTK_DUMP`'s `malloc=`), and RSS after the soak stays within 10% of the soak's first loop; the large soak still misses that (15 MB/min). Screen switches and the long conversation still miss theirs: what remains is construction (Back rebuilds the board, opening tears it down), as the 2.3 section describes.
+
 ## Hotspots
 
 Profiled on 2026-12-13 with `profile.sh large <scenario> --runs 8 --seconds 75` for open_conversation, settings, chat, card_menu, scroll_board and idle (428 busy main-thread samples pooled, the board's 1 Hz timers included). The scenarios all spend their time the same way, the whole board or conversation being rebuilt, so the pooled numbers rank the work. Each percentage is the share of busy samples with that frame on the stack.
