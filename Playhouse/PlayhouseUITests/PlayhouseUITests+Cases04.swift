@@ -46,6 +46,10 @@ extension PlayhouseUITests {
             if firstDuration.count < 3 {
                 XCTAssertTrue(self.waitUntil({ self.pluginText(duration).count > firstDuration.count }, timeout: 15),
                               "The working time should grow as it ticks, from \(firstDuration) to \(self.pluginText(duration)).")
+            } else if firstDuration.hasSuffix("s") {
+                // Under a minute the time reads in seconds and changes every second, wherever it is.
+                XCTAssertTrue(self.waitUntil({ self.pluginText(duration) != firstDuration }, timeout: 4),
+                              "The working time should tick from \(firstDuration).")
             }
             XCTAssertTrue(self.waitUntil({
                 let text = self.pluginText(duration)

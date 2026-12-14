@@ -69,7 +69,7 @@ for c in "$@"; do
   (
     log="$dev_state/logs/$c.log"
     rm -f "$dev_state/logs/$c.status"
-    docker exec "${dev_source_env[@]}" -e PLAYHOUSE_LINUX_UI_PREBUILT="$snapshot" ${PLAYHOUSE_TRACE:+-e PLAYHOUSE_TRACE=1} ${PLAYHOUSE_LINUX_UI_PROFILE:+-e PLAYHOUSE_LINUX_UI_PROFILE=1} ${PLAYHOUSE_GTK_DUMP:+-e PLAYHOUSE_GTK_DUMP=$PLAYHOUSE_GTK_DUMP} -w /work/Playhouse "$dev_container" \
+    docker exec "${dev_source_env[@]}" -e PLAYHOUSE_LINUX_UI_PREBUILT="$snapshot" ${PLAYHOUSE_TRACE:+-e PLAYHOUSE_TRACE=1} ${PLAYHOUSE_LINUX_UI_PROFILE:+-e PLAYHOUSE_LINUX_UI_PROFILE=1} ${PLAYHOUSE_GTK_DUMP:+-e PLAYHOUSE_GTK_DUMP=$PLAYHOUSE_GTK_DUMP} ${PLAYHOUSE_GTK_WARNING_TRACE:+-e PLAYHOUSE_GTK_WARNING_TRACE=1} -w /work/Playhouse "$dev_container" \
       bash -c "touch $snapshot; rm -rf /ui-results/${c#test_}; mkdir -p /ui-results; bash /src/scripts/linux/test-visible.sh /build/dev --case $c 2>&1" \
       | sed "s/\x1b\[[0-9;]*m//g" > "$log"
     st=${PIPESTATUS[0]}

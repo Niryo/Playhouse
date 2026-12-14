@@ -1417,6 +1417,15 @@ extension LinuxUIFixture {
         // Recalling an old page sends it, and only it, with the next message.
         let topicID = try unwrap(pageIDs["Topic 03"], "the Topic 03 page")
         try jump(to: "Topic 03")
+        // The jump reads the page's history and lays the transcript out again after it lands;
+        // press Recall once it holds still, as XCUITest waits for a hittable, idle element.
+        var recallTopic = try waitFor("chat-page-recall-\(topicID)", timeout: .seconds(5))
+        try waitUntil(timeout: .seconds(10), "Topic 03's Recall button should hold still") {
+            let current = try self.waitFor("chat-page-recall-\(topicID)", timeout: .seconds(5))
+            defer { recallTopic = current }
+            return current.bounds == recallTopic.bounds
+        }
+        try hover(recallTopic)
         try click(waitFor("chat-page-recall-\(topicID)", timeout: .seconds(5)))
         try waitUntil(timeout: .seconds(10), "The recalled page is noted and the chat is at the bottom; \(try transcriptValue())") {
             try self.query("composer-recalled-page-\(topicID)") != nil && transcriptValue().hasPrefix("Showing latest ")

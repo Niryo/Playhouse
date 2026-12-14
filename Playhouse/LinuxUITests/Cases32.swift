@@ -1584,7 +1584,10 @@ extension LinuxUIFixture {
         try type("/mcp")
         try clickSlashRow("slash-signin-claude-mcp-slash-remote")
         _ = try waitFor("mcp-page", timeout: .seconds(10))
-        try assert((textOf("mcp-search") ?? "") == "slash-remote", "The page is narrowed to the server: \(textOf("mcp-search") ?? "nil")")
+        // The page narrows the list once its server catalog has loaded, a moment after it shows.
+        try waitUntil(timeout: .seconds(10), "The page is narrowed to the server: \(textOf("mcp-search") ?? "nil")") {
+            (textOf("mcp-search") ?? "") == "slash-remote"
+        }
         try waitUntil(timeout: .seconds(20), "Claude's sign-in to the server has started.") {
             accessibleLabelOrValue(of: try self.query("mcp-signin-slash-remote-claude")).contains("Waiting for sign-in")
         }

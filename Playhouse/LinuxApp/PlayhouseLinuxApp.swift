@@ -1,6 +1,7 @@
 import Foundation
 import CGtkPlayhouse
 import Glibc
+import Gtk
 import GtkBackend
 import PlayhouseCore
 import PlayhouseAtoms
@@ -140,13 +141,18 @@ struct PlayhouseLinuxApp: App {
     /// widget's identifier and bounds is written there every two seconds.
     private static func scheduleWidgetDumps() {
         guard let path = ProcessInfo.processInfo.environment["PLAYHOUSE_GTK_DUMP"], !path.isEmpty else { return }
+        if ProcessInfo.processInfo.environment["PLAYHOUSE_GTK_WARNING_TRACE"] != nil { playhouse_install_warning_trace() }
         LayoutStats.byTypeEnabled = true
         // GTK runs the main thread's loop, so Foundation timers never fire; a main-actor task does.
         Task { @MainActor in
             while true {
                 try? await Task.sleep(for: .seconds(2))
                 playhouse_dump_windows(path)
-                FileHandle.standardError.write(Data("\(Date()) layout: \(LayoutStats.summary)\n".utf8))
+                // malloc's bytes in use and its heap size, against RSS: a leak grows the first.
+                var inUse = 0, heap = 0
+                playhouse_malloc_stats(&inUse, &heap)
+                let memory = "malloc=\(inUse / 1_048_576)M heap=\(heap / 1_048_576)M"
+                FileHandle.standardError.write(Data("\(Date()) layout: \(memory) gobjects=\(GObjectStats.live) \(LayoutStats.summary)\n".utf8))
                 LayoutStats.reset()
             }
         }

@@ -60,7 +60,7 @@ extension LinuxUIFixture {
         _ = try cli(["schedule", "tick", "--now", now], extraEnvironment: environment)
     }
 
-    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history.
+    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
     func test_monitor_configuration_and_history() throws {
         try launchApp()
         try monitorsPopover()
@@ -100,6 +100,19 @@ extension LinuxUIFixture {
         _ = try waitFor("monitor-unread-\(otherID)", containing: "1")
         _ = try waitFor("monitors-sidebar") { $0.name.contains("3 unread") }
         try assert(cli(["monitor", "get", id])["unreadCount"] as? Int == 2, "Opening the popover leaves two unread")
+        // The window reads the list again only when a monitor changes, never on a timer (the store
+        // signal's 3-second reconciliation used to make it read the list every 3 seconds).
+        let windowMonitorLists = {
+            try self.diagnosticEvents().filter {
+                $0["event"] as? String == "bridge.request.started" && $0["command"] as? String == "monitor.list"
+                    && $0["argument.__guiRuntime"] as? String == "true"
+            }.count
+        }
+        // The last notification's own refresh may still be on its way.
+        Thread.sleep(forTimeInterval: 2)
+        let listsBefore = try windowMonitorLists()
+        Thread.sleep(forTimeInterval: 7)
+        try assert(try windowMonitorLists() == listsBefore, "With nothing changing, the window should not read the monitor list again")
         try attach("monitor-unread-popover")
         try click(waitFor("monitor-open-\(id)"))
         try click(waitFor("monitor-notification-*", containing: "First notification"))

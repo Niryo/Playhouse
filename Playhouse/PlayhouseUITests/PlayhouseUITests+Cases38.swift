@@ -63,7 +63,7 @@ extension PlayhouseUITests {
         _ = try runCLI(["schedule", "tick", "--now", date], extraEnvironment: environment)
     }
 
-    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history.
+    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
     func test_monitor_configuration_and_history() throws {
         launchApp(defaultParent: fixture.parent.path)
         openMonitors()
@@ -124,6 +124,18 @@ extension PlayhouseUITests {
         XCTAssertEqual(accessibleLabelOrValue(of: otherUnread), "1")
         XCTAssertTrue(element("monitors-sidebar").label.contains("3 unread"))
         XCTAssertEqual(try monitorResult(["get", id])["unreadCount"] as? Int, 2)
+        // The window reads the list again only when a monitor changes, never on a timer.
+        let windowMonitorLists = {
+            try self.diagnosticEvents().filter {
+                $0["event"] as? String == "bridge.request.started" && $0["command"] as? String == "monitor.list"
+                    && $0["argument.__guiRuntime"] as? String == "true"
+            }.count
+        }
+        // The last notification's own refresh may still be on its way.
+        Thread.sleep(forTimeInterval: 2)
+        let listsBefore = try windowMonitorLists()
+        Thread.sleep(forTimeInterval: 7)
+        XCTAssertEqual(try windowMonitorLists(), listsBefore, "With nothing changing, the window should not read the monitor list again.")
         XCTAssertFalse(monitorStatus("First notification").exists)
         XCTAssertFalse(monitorStatus("Second notification").exists)
         attachScreenshot(named: "Monitors popover with unread progress")

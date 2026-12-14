@@ -1389,7 +1389,7 @@
   },
   {
     "id": "test_monitor_configuration_and_history",
-    "expectation": "Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history."
+    "expectation": "Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge."
   },
   {
     "id": "test_monitor_poll_lifecycle",

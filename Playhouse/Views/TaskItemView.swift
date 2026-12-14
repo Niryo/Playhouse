@@ -109,13 +109,7 @@ package struct TaskItemModel: Codable, Equatable {
     }
 
     package static func shortDuration(_ seconds: TimeInterval) -> String {
-        if seconds < 60 { return "\(Int(seconds))s" }
-        let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(minutes)m" }
-        let hours = minutes / 60
-        if hours < 24 { return "\(hours)h\(minutes % 60 == 0 ? "" : " \(minutes % 60)m")" }
-        let days = hours / 24
-        return "\(days)d\(hours % 24 == 0 ? "" : " \(hours % 24)h")"
+        WorkingDuration.short(seconds)
     }
 
     package init(id: String, title: String, titleSpinner: Bool, progress: Progress? = nil, schedule: String? = nil, statusMessage: String? = nil, statusIsBlocked: Bool, isWorking: Bool, workingSince: Double? = nil, workedSeconds: Double, createdText: String, tokens: Tokens? = nil, cpu: CPU? = nil, hasPluginRow: Bool, canMoveToDone: Bool, canMoveToReview: Bool) {
@@ -307,8 +301,11 @@ package struct TaskItemView: PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 6)) {
             AtomIcon(props: IconProps(name: PHIcon.clock.name, size: 10, color: "tertiary"), common: AtomCommon(passThrough: true))
             if model.isWorking {
-                // The clock only drives the string; the view is the Text atom.
-                PHTimelineView(.periodic(from: .now, by: 1)) { context in
+                // The clock only drives the string; the view is the Text atom. It ticks only
+                // when the string changes (once a minute past the first), so an idle board
+                // with running cards does no work between changes.
+                let since = model.workingSince, worked = model.workedSeconds
+                PHTimelineView(.changes(next: { WorkingDuration.nextChange(after: $0, workingSince: since, workedSeconds: worked) })) { context in
                     AtomText(props: TextProps(text: model.workingDuration(at: context.date), size: 10, color: "tertiary"), common: AtomCommon(testID: "task-working-duration-\(id)", passThrough: true))
                 }
             } else {

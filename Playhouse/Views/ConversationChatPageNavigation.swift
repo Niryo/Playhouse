@@ -264,13 +264,15 @@ extension TaskConversationView {
 
     /// Marks the page the reader scrolled to as the current one among the page labels.
     package func noteTopTranscriptRow(_ messageID: String) {
-        topTranscriptRowID = messageID
         markCurrentChatPage()
     }
 
     /// Also run when the pages are read, which can follow the transcript's first layout.
     package func markCurrentChatPage() {
-        guard task.isStandaloneChat, let messageID = topTranscriptRowID,
+        // The scroll controller keeps the top row, not a state of this view: the row changes as
+        // the reader scrolls, and on GTK each change of a state lays out the whole conversation
+        // again, whether or not anything reads it.
+        guard task.isStandaloneChat, let messageID = transcriptScroll.topRowID,
               let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
         // A message outside any page sits in the page of the messages before it.
         guard let pageID = messages[...index].reversed().lazy.compactMap({ chatPageID(of: $0) }).first else { return }

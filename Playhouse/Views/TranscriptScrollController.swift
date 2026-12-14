@@ -100,7 +100,8 @@ package final class TranscriptScrollController {
     private var isNewerRevealPending = false
     /// The window opened on its newest messages and should fill the viewport once they lay out.
     private var isFillPending = false
-    private var topRowID: String?
+    /// The message whose row is at the top of the viewport, as last reported.
+    package private(set) var topRowID: String?
     private var animationStart: (time: TimeInterval, offsetY: CGFloat)?
 
     package init() {

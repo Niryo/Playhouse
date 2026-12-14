@@ -30,7 +30,7 @@ class BridgeTestCases39:
             return record if record.get("lastRun") and not record["running"] else None
         return self.wait_for(settled, "Monitor poll did not settle.")
 
-    # case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history.
+    # case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
     def test_monitor_configuration_and_history(self):
         invalid = self.call_cli("monitor", "create", "--config", self.monitor_config(intervalSeconds=59), expected_status=2)[0]
         self.assertEqual(invalid["error"]["code"], "invalid_argument")

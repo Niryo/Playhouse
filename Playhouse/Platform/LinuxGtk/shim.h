@@ -6,6 +6,7 @@
 #include <glib-unix.h>
 #include <dlfcn.h>
 #include <string.h>
+#include <malloc.h>
 
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
@@ -1296,6 +1297,11 @@ static inline void playhouse_text_buffer_apply_color_tag(GtkTextBuffer *buffer, 
 /// The height `widget` needs at `width`.
 static inline int playhouse_widget_height_for_width(GtkWidget *widget, int width) {
     int minimum = 0, natural = 0;
+    // GTK lays a widget out no narrower than its minimum width (it warns on each narrower
+    // measure), so a narrower proposal, as a layout probe's 0 or 1, is answered at that width.
+    int minimumWidth = 0;
+    gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &minimumWidth, NULL, NULL, NULL);
+    if (width < minimumWidth) width = minimumWidth;
     gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, width, &minimum, &natural, NULL, NULL);
     return natural;
 }
@@ -1347,6 +1353,83 @@ static void playhouse_dump_widget(GtkWidget *widget, int depth, FILE *out) {
             gtk_widget_get_overflow(widget) == GTK_OVERFLOW_HIDDEN ? " clips" : "");
     for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
         playhouse_dump_widget(child, depth + 1, out);
+}
+
+/// For finding where a GTK measure warning comes from (PLAYHOUSE_GTK_WARNING_TRACE): each "Trying to measure" warning also
+/// prints the widget's ancestry (type, SwiftCrossUI view name, size request, width) to stderr.
+static GLogWriterOutput playhouse_warning_trace_writer(GLogLevelFlags level, const GLogField *fields, gsize count, gpointer data) {
+    for (gsize index = 0; index < count; index++) {
+        if (strcmp(fields[index].key, "MESSAGE") != 0) continue;
+        const char *message = fields[index].value;
+        const char *at = message ? strstr(message, " 0x") : NULL;
+        void *pointer = NULL;
+        if (at && strstr(message, "Trying to measure") && sscanf(at + 1, "%p", &pointer) == 1 && pointer) {
+            fprintf(stderr, "TRACE %s\n", message);
+            // Down: the child reaching furthest right, as long as it decides the minimum width.
+            GtkWidget *node = pointer;
+            for (int level = 0; node && level < 1000; level++) {
+                int nodeMinimum = 0;
+                gtk_widget_measure(node, GTK_ORIENTATION_HORIZONTAL, -1, &nodeMinimum, NULL, NULL, NULL);
+                GtkWidget *widest = NULL;
+                int widestEdge = -1;
+                for (GtkWidget *child = gtk_widget_get_first_child(node); child; child = gtk_widget_get_next_sibling(child)) {
+                    if (!gtk_widget_should_layout(child)) continue;
+                    int childMinimum = 0;
+                    gtk_widget_measure(child, GTK_ORIENTATION_HORIZONTAL, -1, &childMinimum, NULL, NULL, NULL);
+                    double x = 0, y = 0;
+                    if (GTK_IS_FIXED(node)) gtk_fixed_get_child_position(GTK_FIXED(node), child, &x, &y);
+                    int edge = (int)x + childMinimum;
+                    if (edge > widestEdge) { widestEdge = edge; widest = child; }
+                }
+                int rw = 0, rh = 0;
+                gtk_widget_get_size_request(node, &rw, &rh);
+                // Only where the minimum outgrows the size request, so where the overflow starts.
+                if (nodeMinimum > rw || !widest || widestEdge < nodeMinimum)
+                    fprintf(stderr, "  v %s %s min=%d req=%dx%d widestChildEdge=%d\n", G_OBJECT_TYPE_NAME(node), gtk_widget_get_name(node),
+                            nodeMinimum, rw, rh, widestEdge);
+                if (!widest || widestEdge < nodeMinimum) {
+                    fprintf(stderr, "    margins=%d,%d css:", gtk_widget_get_margin_start(node), gtk_widget_get_margin_end(node));
+                    char **classes = gtk_widget_get_css_classes(node);
+                    for (char **c = classes; c && *c; c++) fprintf(stderr, " %s", *c);
+                    g_strfreev(classes);
+                    fprintf(stderr, "\n");
+                    for (GtkWidget *child = gtk_widget_get_first_child(node); child; child = gtk_widget_get_next_sibling(child)) {
+                        int childMinimum = 0, childNatural = 0;
+                        gtk_widget_measure(child, GTK_ORIENTATION_HORIZONTAL, -1, &childMinimum, &childNatural, NULL, NULL);
+                        double x = 0, y = 0;
+                        if (GTK_IS_FIXED(node)) gtk_fixed_get_child_position(GTK_FIXED(node), child, &x, &y);
+                        graphene_rect_t bounds;
+                        gboolean has = gtk_widget_compute_bounds(child, node, &bounds);
+                        fprintf(stderr, "    child %s %s layout=%d pos=%.2f,%.2f min=%d nat=%d bounds=%s%.2f+%.2f\n", G_OBJECT_TYPE_NAME(child),
+                                gtk_widget_get_name(child), gtk_widget_should_layout(child), x, y, childMinimum, childNatural,
+                                has ? "" : "?", bounds.origin.x, bounds.size.width);
+                    }
+                    break;
+                }
+                node = widest;
+            }
+            int depth = 0;
+            for (GtkWidget *w = pointer; w && depth < 40; w = gtk_widget_get_parent(w), depth++) {
+                int rw = 0, rh = 0;
+                gtk_widget_get_size_request(w, &rw, &rh);
+                fprintf(stderr, "  %s %s req=%dx%d width=%d\n", G_OBJECT_TYPE_NAME(w), gtk_widget_get_name(w), rw, rh,
+                        gtk_widget_get_width(w));
+            }
+        }
+    }
+    return g_log_writer_default(level, fields, count, data);
+}
+
+static inline void playhouse_install_warning_trace(void) {
+    g_log_set_writer_func(playhouse_warning_trace_writer, NULL, NULL);
+}
+
+/// malloc's bytes in use and the size of its heaps, for telling a leak (the first grows) from
+/// freed memory that stays mapped.
+static inline void playhouse_malloc_stats(size_t *in_use, size_t *heap) {
+    struct mallinfo2 info = mallinfo2();
+    *in_use = info.uordblks + info.hblkhd;
+    *heap = info.arena + info.hblkhd;
 }
 
 /// Writes every window's widget tree, with identifiers and window-relative bounds, to `path`.
