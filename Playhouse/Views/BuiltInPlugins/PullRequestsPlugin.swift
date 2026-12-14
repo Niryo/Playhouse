@@ -159,29 +159,20 @@ package struct PullRequestsPlugin: PHView {
         let current = (status != TaskStatus.backlog.rawValue && !repositories.isEmpty ? worktreeLinked : []) + linkOnly
         PHForEach(Array((pastLinks + current).enumerated()), id: \.offset) { index, link in
             let health = link.closed ? nil : index < pastLinks.count ? (link.merged ? PullRequestHealth.merged : nil) : health(of: link)
-            let title = link.worktreePath.isEmpty ? "\(displayName(link)) #\(link.number)" : "#\(link.number)"
             AtomLink(
                 props: LinkProps(url: link.url, emphasis: 5),
                 common: AtomCommon(
-                    testID: "task-pr-link-\(taskID)-\(link.number)", label: title,
+                    testID: "task-pr-link-\(taskID)-\(link.number)", label: "#\(link.number)",
                     value: link.closed ? "closed" : health?.rawValue ?? "unknown",
                     help: displayName(link) + (link.closed ? " · closed" : health.map { " · \(Self.healthDescription($0))" } ?? "")
                         + (problem(of: link).map { " · \($0)" } ?? ""),
                     minWidth: 30, minHeight: 30
                 )
             ) {
-                // The repository name above the number: a card's few points per link shorten the
-                // name to one line, never breaking it mid-word or cutting the number.
-                let color = link.closed ? "secondary" : Self.healthColor(health)
-                AtomStack(props: StackProps(axis: "v", spacing: 0)) {
-                    if link.worktreePath.isEmpty {
-                        AtomText(props: TextProps(text: displayName(link), size: 10, weight: "semibold", design: "monospaced", color: color, lineLimit: 1))
-                    }
-                    AtomText(
-                        props: TextProps(text: "#\(link.number)", size: 10, weight: "semibold", design: "monospaced", color: color, lineLimit: 1),
-                        common: AtomCommon(fixedSize: true)
-                    )
-                }
+                AtomText(props: TextProps(
+                    text: "#\(link.number)", size: 10, weight: "semibold", design: "monospaced",
+                    color: link.closed ? "secondary" : Self.healthColor(health)
+                ))
             }
         }
     }
