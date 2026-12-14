@@ -677,14 +677,21 @@ static void playhouse_popups_restyle(void) {
         "tooltip.background { background-color: #%06x; color: %s; border: 1px solid %s; border-radius: 4px;"
         " padding: 1px 5px; box-shadow: none; }\n"
         "tooltip.background label { font-size: 11px; }\n"
-        "tooltip.background > box { border-spacing: 0; }\n",
+        "tooltip.background > box { border-spacing: 0; }\n"
+        // A window a sheet covers is dimmed, as macOS dims a sheet's window: its content at 40%
+        // over a dark gray (measured from macOS's dark appearance: 0.4 × color + 13).
+        "window.sheet-parent { background-color: %s; }\n"
+        "window.sheet-parent > * { opacity: 0.4; }\n"
+        // The insertion point in the accent color, as macOS draws it.
+        "textview, textview > text, text { caret-color: %s; }\n",
         colors.background, dark ? "#f6f6f6" : "#1d1d1f", dark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)",
         dark ? "#f6f6f6" : "#1d1d1f",
         dark ? "#1d64d0" : "#2c91fb",
         dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.3)",
         dark ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.45)",
         dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)",
-        colors.tooltip_background, dark ? "#f2f2f2" : "#1d1d1f", dark ? "#424546" : "#c6c6c6");
+        colors.tooltip_background, dark ? "#f2f2f2" : "#1d1d1f", dark ? "#424546" : "#c6c6c6",
+        dark ? "#161616" : "#bfbfbf", dark ? "#0a84ff" : "#007aff");
     gchar *full = playhouse_display_composited(display) ? g_strdup(css) : g_strconcat(css,
         // Nothing to composite a shadow into: the popup is cut to its own outline instead.
         "popover > contents, tooltip.background { box-shadow: none; }\n", NULL);
@@ -1538,6 +1545,16 @@ static inline gulong playhouse_gtk_track_stack_shadow(GtkWidget *widget) {
     return g_signal_connect(widget, "map", G_CALLBACK(playhouse_gtk_stack_shadow_mapped), NULL);
 }
 
+/// Lets a negatively padded view (`phGtkOverhang`) draw and take the pointer past its own bounds
+/// and its ancestors', as `playhouse_gtk_allow_stack_shadow` does for a shadow. Idempotent.
+static inline void playhouse_gtk_overhang(GtkWidget *widget) {
+    if (gtk_widget_get_overflow(widget) != GTK_OVERFLOW_VISIBLE) gtk_widget_set_overflow(widget, GTK_OVERFLOW_VISIBLE);
+    if (g_object_get_data(G_OBJECT(widget), "playhouse-overhang")) return;
+    g_object_set_data(G_OBJECT(widget), "playhouse-overhang", GINT_TO_POINTER(1));
+    playhouse_gtk_track_stack_shadow(widget);
+    if (gtk_widget_get_mapped(widget)) playhouse_gtk_allow_stack_shadow(widget);
+}
+
 /// Marks a container clipped by a `clipShape` shape (see `playhouse_mark_clips`), remembering that
 /// the shape set it, so `playhouse_unmark_shape_clips` lifts only a clip it set itself.
 static inline void playhouse_mark_shape_clips(GtkWidget *widget) {
@@ -1592,10 +1609,42 @@ static inline void playhouse_suppress_tooltips(GtkWidget *widget, gboolean suppr
 /// meant for a control that moved under it (a Worked for row's toggle once the row expanded).
 /// macOS tooltips never take clicks, so every tooltip surface is made click-through as it is
 /// realized, and placed and drawn as a macOS help tag (`playhouse_popups_install`).
+static void playhouse_tooltip_pressed(GtkGestureClick *gesture, int presses, double x, double y, gpointer data) {
+    GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-pressed", GINT_TO_POINTER(1));
+    gtk_widget_set_has_tooltip(widget, FALSE);
+}
+
+static void playhouse_tooltip_pointer_left(GtkEventControllerMotion *motion, gpointer data) {
+    GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(motion));
+    if (!g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-pressed")) return;
+    g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-pressed", NULL);
+    const char *text = gtk_widget_get_tooltip_text(widget);
+    if (text && *text && !g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-suppressed")) gtk_widget_set_has_tooltip(widget, TRUE);
+}
+
+/// Sets `widget`'s help tag. As AppKit's: a press hides it, and it stays hidden until the
+/// pointer leaves the widget. GTK showed it again at once when the press changed its text under
+/// the pointer (an epic's "Show the epic's tasks" became "Hide…" over the counts it uncovered).
 static inline void playhouse_set_tooltip_text(GtkWidget *widget, const char *text) {
     playhouse_popups_install();
     gtk_widget_set_tooltip_text(widget, text);
     if (!gtk_widget_get_has_tooltip(widget)) return;
+    if (!g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-press")) {
+        g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-press", GINT_TO_POINTER(1));
+        GtkGesture *press = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(press), 0);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(press), GTK_PHASE_CAPTURE);
+        g_signal_connect(press, "pressed", G_CALLBACK(playhouse_tooltip_pressed), NULL);
+        gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(press));
+        GtkEventController *motion = gtk_event_controller_motion_new();
+        g_signal_connect(motion, "leave", G_CALLBACK(playhouse_tooltip_pointer_left), NULL);
+        gtk_widget_add_controller(widget, motion);
+    }
+    if (g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-pressed")) {
+        gtk_widget_set_has_tooltip(widget, FALSE);
+        return;
+    }
     for (GtkWidget *ancestor = widget; ancestor; ancestor = gtk_widget_get_parent(ancestor)) {
         if (g_object_get_data(G_OBJECT(ancestor), "playhouse-menu-open")) {
             g_object_set_data(G_OBJECT(widget), "playhouse-tooltip-suppressed", GINT_TO_POINTER(1));

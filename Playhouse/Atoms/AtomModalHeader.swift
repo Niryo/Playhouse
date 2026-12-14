@@ -21,7 +21,7 @@ package struct AtomModalHeader: PHView {
                 AtomIcon(props: IconProps(name: icon, size: titleSize - 1, weight: "semibold", color: "accent"), common: AtomCommon(minWidth: titleSize + 5, minHeight: titleSize + 5))
             }
             // The title fills the row up to the close button, 8 points short of it, so it wraps
-            // only when it must (GTK shared the room between the title and a spacer beside it).
+            // only when it must.
             AtomStack(props: StackProps(spacing: 3, align: "leading"), common: AtomCommon(fillWidth: true, frameAlign: "leading", paddingTrailing: 8)) {
                 AtomText(props: TextProps(text: title, size: titleSize, weight: "semibold", design: "rounded", lineLimit: 2), common: AtomCommon(testID: "\(idPrefix)-title"))
                 if let subtitle {

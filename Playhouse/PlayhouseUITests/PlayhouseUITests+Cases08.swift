@@ -898,6 +898,11 @@ extension PlayhouseUITests {
         XCTAssertEqual(accentMean(of: element("new-task-button"))?[2] ?? 0, 204, accuracy: 15, "The board's tint is the workspace's blue (#007ACC), not the system accent.")
         captureElement("element-chat-row", element("chat-sidebar-button").frame)
         captureElement("element-done-archive-icon", element("done-archive-button").frame)
+        // A Backlog card, whose Send arrow keeps its place without heightening its time row; the
+        // Waiting Response card, opaque over its column's tint; and the Codex account, shortened in the middle.
+        captureElement("element-backlog-card", element("task-card-\(try taskID(named: "Document the export options"))").frame)
+        captureElement("element-waiting-card", element("task-card-\(wording)").frame)
+        captureElement("element-agents-account", element("agents-info-codex-account").frame)
 
         // The task card's menu and the sheets it opens: it opens with its top leading corner at
         // the pointer, each row leads with its icon before a title read from the leading edge, and
@@ -1024,8 +1029,11 @@ extension PlayhouseUITests {
         // Just below the pointer with its leading edge a little before it, inside the window's leading edge.
         let mouse = NSEvent.mouseLocation, screenHeight = NSScreen.screens.first?.frame.height ?? 0
         let hoverPoint = CGPoint(x: mouse.x, y: screenHeight - mouse.y)
+        // AppKit opens the tag where the pointer was when its delay ran out, at any of the points
+        // `assertNativeHelpText` moves through (35–65% across the row), not only the last one.
+        let hoverSpan = (chatRow.frame.minX + chatRow.frame.width * 0.35)...(chatRow.frame.minX + chatRow.frame.width * 0.65)
         XCTAssertTrue(tooltip.frame.minX >= app.windows["main"].frame.minX && (hoverPoint.y...hoverPoint.y + 32).contains(tooltip.frame.minY)
-                      && (hoverPoint.x - 32...hoverPoint.x + 4).contains(tooltip.frame.minX),
+                      && (min(hoverPoint.x, hoverSpan.lowerBound) - 32...max(hoverPoint.x, hoverSpan.upperBound) + 4).contains(tooltip.frame.minX),
                       "The Chat row's help tag \(tooltip.frame) opens just below and before the pointer \(hoverPoint), inside the window's leading edge.")
         let tooltipPixels = popupPixels(tooltip.frame)
         assertNoBlackCorners(tooltipPixels.corners, "The Chat row's help tag")
@@ -1056,6 +1064,10 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitForStableFrame(element("conversation-user-input-request")))
         settle()
         capture("transcript")
+        // The short message's bubble spans the transcript's 620-point message column.
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-message-' AND label == %@", "Ask a structured question.")).firstMatch
+        XCTAssertTrue(bubble.waitToExist(timeout: 10), "The question's bubble shows.")
+        captureElement("element-user-bubble", bubble.frame)
         // Answering ends the turn; then the whole conversation reads from its first message.
         selectQuestionOption(identifier: "ai-question-option-question-1-Blue")
         element("submit-ai-answers-button").click()

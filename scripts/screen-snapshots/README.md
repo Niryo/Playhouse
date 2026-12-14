@@ -73,16 +73,26 @@ committing updated reference PNGs.
 
 ## Baselines
 
-Every fixture is advisory except the menu and popover element crops gated below. The table records each fixture's changed and visibly
-changed pixels, last measured on 2026-12-13 after the GTK app started drawing its icons
-with its bundled glyphs (Linux parity 1.3), and its menus, popovers and tooltips
-rows after they took macOS's layout (Linux parity 3.3), and its Settings rows after
-Settings took macOS's tabs and grouped form rows (Linux parity 3.4), from the Linux run in Docker
-against the Tart references in this directory. A task that brings a screen closer to macOS
-updates its rows, and a task that tightens a fixture to `tolerance` records its
-`maxChannelDelta` and `maxChangedFraction` in the Mode column. On a display
-without a compositor (the UI tests' Xvfb) a GTK menu, popover or tooltip is
-square and has no shadow margin, so its crop is its own frame, as the macOS
+Every fixture is gated by a measured `tolerance` except five advisory ones whose
+two captures show different things by design: the native folder chooser (in each
+appearance), the macOS menu bar's Plugins and Debug menus (drawn in the system's
+light appearance over the desktop, where GTK draws them from its app bar), and the
+Plugin Catalog, a window of its own on macOS and a page of the main window on GTK.
+A gated fixture fails when more than `maxChangedFraction` of its pixels differ by
+more than `maxChannelDelta` (16 levels, so a background one level off and
+anti-aliasing never count); each limit is the fixture's measured visibly changed
+share plus a quarter and half a point, rounded up to half a point, which leaves
+room for the date and time labels that change between runs and little else. The
+`reason` of each fixture names what still differs.
+
+The table records each fixture's changed and visibly changed pixels before and
+after Linux parity 1.5 (composite layout fixes), both measured on 2026-12-13 from
+the Linux run in Docker against the Tart references in this directory. The Backlog
+card, Waiting Response card, Codex account and user bubble crops were added by that
+task to gate its fixes directly, so they have no earlier measurement. A task that
+brings a screen closer to macOS updates its rows and tightens its limit. On a
+display without a compositor (the UI tests' Xvfb) a GTK menu, popover or tooltip
+is square and has no shadow margin, so its crop is its own frame, as the macOS
 crop is. An element crop in `tolerance` mode may also set `maxSizeDelta`, the
 most pixels by which the two crops' widths and heights may differ (each
 platform's font sets a menu's size); within it the crops are compared on one
@@ -90,52 +100,57 @@ canvas and the area only one covers counts against `maxChangedFraction`, and
 past it the comparison fails. Window captures are 1680 × 900 on both
 platforms, so only element crops list their sizes.
 
-| Screen | Fixture | Crop | Mode | Changed | Visibly changed | Size (macOS · Linux) |
-| --- | --- | --- | --- | --: | --: | --- |
-| Board | `screen-board-dark` | window | advisory | 22.49% | 2.54% |  |
-| Board | `screen-board-light` | window | advisory | 6.11% | 2.34% |  |
-| Board | `screen-board-busy-dark` | window | advisory | 39.22% | 9.83% |  |
-| Board | `screen-done-archive-dark` | window | advisory | 40.47% | 9.97% |  |
-| Board | `screen-scheduled-popover-empty-dark` | window | advisory | 46.76% | 9.26% |  |
-| Board | `screen-scheduled-popover-dark` | window | advisory | 42.40% | 8.43% |  |
-| Board | `screen-monitors-popover-dark` | window | advisory | 36.96% | 7.62% |  |
-| Task dialogs | `screen-rename-sheet-dark` | window | advisory | 100.00% | 14.97% |  |
-| Task dialogs | `screen-labels-sheet-dark` | window | advisory | 100.00% | 14.21% |  |
-| Task dialogs | `screen-add-to-epic-dark` | window | advisory | 100.00% | 14.34% |  |
-| Task dialogs | `screen-token-stats-dark` | window | advisory | 100.00% | 18.26% |  |
-| Task dialogs | `screen-new-task-dark` | window | advisory | 25.61% | 1.78% |  |
-| Conversation | `screen-task-conversation-dark` | window | advisory | 25.16% | 1.67% |  |
-| Conversation | `screen-task-conversation-light` | window | advisory | 3.67% | 1.57% |  |
-| Conversation | `screen-repository-popover-dark` | window | advisory | 31.93% | 2.32% |  |
-| Conversation | `screen-repository-popover-light` | window | advisory | 10.94% | 1.99% |  |
-| Conversation | `screen-transcript-dark` | window | advisory | 31.17% | 4.83% |  |
-| Conversation | `screen-transcript-history-dark` | window | advisory | 35.74% | 4.88% |  |
-| Conversation | `screen-running-turn-dark` | window | advisory | 27.45% | 3.45% |  |
-| Chat | `screen-standalone-chat-dark` | window | advisory | 23.39% | 3.13% |  |
-| Chat | `screen-standalone-chat-light` | window | advisory | 7.82% | 2.93% |  |
-| Settings | `screen-settings-dark` | window | advisory | 55.30% | 10.07% |  |
-| Settings | `screen-settings-light` | window | advisory | 26.86% | 7.06% |  |
-| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 64.47% | 33.81% |  |
-| Settings | `screen-settings-folder-sheet-light` | window | advisory | 36.63% | 12.43% |  |
-| Settings | `screen-theme-menu-dark` | window | advisory | 55.31% | 10.30% |  |
-| Settings | `screen-theme-menu-light` | window | advisory | 27.22% | 7.24% |  |
-| Pages | `screen-skills-dark` | window | advisory | 31.54% | 2.60% |  |
-| Pages | `screen-skills-light` | window | advisory | 16.29% | 3.87% |  |
-| Pages | `plugin-catalog-dark` | element | advisory | 100.00% | 99.91% | 1114×680 · 1680×900 |
-| Pages | `screen-skills-rules-dark` | window | advisory | 31.67% | 2.68% |  |
-| Pages | `screen-skills-mcp-dark` | window | advisory | 31.87% | 2.80% |  |
-| Menus and pickers | `task-context-menu-dark` | element | tolerance (Δ16, ≤32%, ±10 px) | 97.68% | 24.92% | 126×130 · 134×132 |
-| Menus and pickers | `plugins-menu-dark` | element | advisory | 99.95% | 98.20% | 416×272 · 433×269 |
-| Menus and pickers | `debug-menu-dark` | element | advisory | 100.00% | 98.75% | 171×58 · 181×58 |
-| Menus and pickers | `provider-picker-dark` | element | tolerance (Δ16, ≤33%, ±16 px) | 99.96% | 26.12% | 144×93 · 157×95 |
-| Menus and pickers | `model-picker-dark` | element | tolerance (Δ16, ≤24%, ±12 px) | 97.01% | 19.53% | 346×202 · 338×210 |
-| Menus and pickers | `chat-tooltip-dark` | element | tolerance (Δ16, ≤50%, ±40 px) | 99.95% | 40.74% | 189×18 · 222×18 |
-| Elements | `element-task-card-dark` | element | advisory | 99.71% | 10.49% | 236×96 · 236×99 |
-| Elements | `element-new-task-button-dark` | element | advisory | 99.20% | 99.09% | 120×30 · 124×24 |
-| Elements | `element-chat-row-dark` | element | advisory | 99.98% | 8.90% | 192×34 · 192×33 |
-| Elements | `element-done-archive-icon-dark` | element | advisory | 99.61% | 31.34% | 54×38 · 54×30 |
-| Elements | `element-menu-row-dark` | element | tolerance (Δ16, ≤30%, ±8 px) | 99.64% | 22.85% | 126×24 · 122×24 |
-| Elements | `element-stop-button-dark` | element | advisory | 98.75% | 22.16% | 31×31 · 31×31 |
+| Screen | Fixture | Crop | Mode | Changed before | Visibly changed before | Changed after | Visibly changed after | Size after (macOS · Linux) |
+| --- | --- | --- | --- | --: | --: | --: | --: | --- |
+| Board | `screen-board-dark` | window | tolerance (Δ16, ≤3%) | 20.71% | 1.93% | 18.82% | 1.82% |  |
+| Board | `screen-board-light` | window | tolerance (Δ16, ≤2.5%) | 5.20% | 1.55% | 5.16% | 1.50% |  |
+| Board | `screen-board-busy-dark` | window | tolerance (Δ16, ≤6%) | 37.01% | 8.05% | 27.17% | 4.32% |  |
+| Board | `screen-done-archive-dark` | window | tolerance (Δ16, ≤6.5%) | 37.99% | 8.12% | 28.54% | 4.44% |  |
+| Board | `screen-scheduled-popover-empty-dark` | window | tolerance (Δ16, ≤8%) | 46.63% | 9.08% | 37.19% | 5.84% |  |
+| Board | `screen-scheduled-popover-dark` | window | tolerance (Δ16, ≤7%) | 42.28% | 8.25% | 33.49% | 5.08% |  |
+| Board | `screen-monitors-popover-dark` | window | tolerance (Δ16, ≤6%) | 36.83% | 7.45% | 28.24% | 4.04% |  |
+| Task dialogs | `screen-rename-sheet-dark` | window | tolerance (Δ16, ≤9%) | 99.97% | 14.80% | 99.93% | 6.45% |  |
+| Task dialogs | `screen-labels-sheet-dark` | window | tolerance (Δ16, ≤8.5%) | 100.00% | 13.84% | 99.97% | 6.36% |  |
+| Task dialogs | `screen-add-to-epic-dark` | window | tolerance (Δ16, ≤8.5%) | 100.00% | 14.22% | 99.96% | 6.13% |  |
+| Task dialogs | `screen-token-stats-dark` | window | tolerance (Δ16, ≤15.5%) | 99.99% | 18.08% | 99.96% | 11.68% |  |
+| Task dialogs | `screen-new-task-dark` | window | tolerance (Δ16, ≤3%) | 25.61% | 1.63% | 25.65% | 1.62% |  |
+| Conversation | `screen-task-conversation-dark` | window | tolerance (Δ16, ≤2.5%) | 25.16% | 1.51% | 25.17% | 1.42% |  |
+| Conversation | `screen-task-conversation-light` | window | tolerance (Δ16, ≤2%) | 3.27% | 1.05% | 3.16% | 0.96% |  |
+| Conversation | `screen-repository-popover-dark` | window | tolerance (Δ16, ≤3.5%) | 31.91% | 2.27% | 31.92% | 2.18% |  |
+| Conversation | `screen-repository-popover-light` | window | tolerance (Δ16, ≤3%) | 10.89% | 1.95% | 10.78% | 1.86% |  |
+| Conversation | `screen-transcript-dark` | window | tolerance (Δ16, ≤6%) | 32.62% | 5.23% | 31.70% | 4.08% |  |
+| Conversation | `screen-transcript-history-dark` | window | tolerance (Δ16, ≤6%) | 35.61% | 4.64% | 34.08% | 4.06% |  |
+| Conversation | `screen-running-turn-dark` | window | tolerance (Δ16, ≤3.5%) | 28.71% | 3.54% | 27.63% | 2.24% |  |
+| Chat | `screen-standalone-chat-dark` | window | tolerance (Δ16, ≤3.5%) | 21.51% | 2.17% | 19.62% | 2.06% |  |
+| Chat | `screen-standalone-chat-light` | window | tolerance (Δ16, ≤3%) | 6.68% | 1.80% | 6.64% | 1.75% |  |
+| Settings | `screen-settings-dark` | window | tolerance (Δ16, ≤13.5%) | 55.30% | 10.08% | 55.30% | 10.08% |  |
+| Settings | `screen-settings-light` | window | tolerance (Δ16, ≤9.5%) | 26.86% | 7.06% | 26.86% | 7.06% |  |
+| Settings | `screen-settings-folder-sheet-dark` | window | advisory | 64.47% | 33.81% | 64.47% | 33.81% |  |
+| Settings | `screen-settings-folder-sheet-light` | window | advisory | 36.64% | 12.43% | 36.63% | 12.44% |  |
+| Settings | `screen-theme-menu-dark` | window | tolerance (Δ16, ≤13.5%) | 55.31% | 10.31% | 55.31% | 10.31% |  |
+| Settings | `screen-theme-menu-light` | window | tolerance (Δ16, ≤10%) | 27.22% | 7.24% | 27.22% | 7.24% |  |
+| Pages | `screen-skills-dark` | window | tolerance (Δ16, ≤3%) | 30.25% | 1.96% | 30.25% | 1.88% |  |
+| Pages | `screen-skills-light` | window | tolerance (Δ16, ≤2.5%) | 14.76% | 1.68% | 14.62% | 1.60% |  |
+| Pages | `plugin-catalog-dark` | element | advisory | 100.00% | 99.77% | 100.00% | 99.77% | 1114×680 · 1680×900 |
+| Pages | `screen-skills-rules-dark` | window | tolerance (Δ16, ≤3%) | 30.36% | 2.01% | 30.36% | 1.93% |  |
+| Pages | `screen-skills-mcp-dark` | window | tolerance (Δ16, ≤3%) | 30.49% | 2.02% | 30.49% | 1.93% |  |
+| Menus and pickers | `task-context-menu-dark` | element | tolerance (Δ16, ≤32%, ±10 px) | 97.68% | 24.92% | 97.68% | 24.92% | 126×130 · 134×132 |
+| Menus and pickers | `plugins-menu-dark` | element | advisory | 99.95% | 98.20% | 99.95% | 98.20% | 416×272 · 433×269 |
+| Menus and pickers | `debug-menu-dark` | element | advisory | 100.00% | 98.75% | 100.00% | 98.75% | 171×58 · 181×58 |
+| Menus and pickers | `provider-picker-dark` | element | tolerance (Δ16, ≤33%, ±16 px) | 99.96% | 26.12% | 99.96% | 26.12% | 144×93 · 157×95 |
+| Menus and pickers | `model-picker-dark` | element | tolerance (Δ16, ≤24%, ±12 px) | 97.01% | 19.53% | 97.01% | 19.53% | 346×202 · 338×210 |
+| Menus and pickers | `chat-tooltip-dark` | element | tolerance (Δ16, ≤50%, ±40 px) | 99.95% | 40.74% | 99.95% | 40.74% | 189×18 · 222×18 |
+| Elements | `element-task-card-dark` | element | tolerance (Δ16, ≤13.5%, ±7 px) | 99.71% | 10.49% | 26.91% | 10.36% | 236×96 · 236×99 |
+| Elements | `element-new-task-button-dark` | element | tolerance (Δ16, ≤24%, ±9 px) | 49.87% | 39.68% | 30.59% | 18.61% | 120×30 · 125×30 |
+| Elements | `element-chat-row-dark` | element | tolerance (Δ16, ≤12%, ±5 px) | 99.98% | 8.90% | 99.98% | 8.90% | 192×34 · 192×33 |
+| Elements | `element-done-archive-icon-dark` | element | tolerance (Δ16, ≤11.5%, ±4 px) | 99.61% | 31.34% | 99.22% | 8.77% | 54×38 · 54×38 |
+| Elements | `element-backlog-card-dark` | element | tolerance (Δ16, ≤18.5%, ±7 px) | — | — | 30.45% | 14.01% | 236×67 · 236×70 |
+| Elements | `element-waiting-card-dark` | element | tolerance (Δ16, ≤19%, ±8 px) | — | — | 28.80% | 14.75% | 236×85 · 236×89 |
+| Elements | `element-agents-account-dark` | element | tolerance (Δ16, ≤50.5%, ±13 px) | — | — | 100.00% | 39.83% | 122×11 · 131×11 |
+| Elements | `element-user-bubble-dark` | element | tolerance (Δ16, ≤45%, ±15 px) | — | — | 44.77% | 35.23% | 620×74 · 620×63 |
+| Elements | `element-menu-row-dark` | element | tolerance (Δ16, ≤30%, ±8 px) | 99.64% | 22.85% | 99.64% | 22.85% | 126×24 · 122×24 |
+| Elements | `element-stop-button-dark` | element | tolerance (Δ16, ≤11%, ±4 px) | 95.01% | 8.22% | 95.01% | 8.22% | 31×31 · 31×31 |
+
 
 ## Differences to expect
 
@@ -160,3 +175,7 @@ platforms, so only element crops list their sizes.
 - The macOS Plugins and Debug menus are menu bar menus, drawn in the system's
   appearance over the desktop (light and translucent in Tart), while GTK draws
   them in the app's appearance from its app bar.
+- A sheet (Rename, Labels, Add to Epic, Token Stats) dims the window it covers
+  on both platforms: macOS draws its own dimming, and the GTK app dims the
+  window behind a SwiftCrossUI sheet to match (`sheet-parent` in `shim.h`). The
+  macOS window turns inactive under it too, so its controls lose their tint.

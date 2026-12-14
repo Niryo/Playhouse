@@ -983,6 +983,11 @@ extension LinuxUIFixture {
         try assert(abs(newTaskBlue - 204) <= 15, "The board's tint is the workspace's blue (#007ACC), not the system accent (blue \(newTaskBlue)).")
         try captureElement("element-chat-row", "chat-sidebar-button")
         try captureElement("element-done-archive-icon", "done-archive-button")
+        // A Backlog card, whose Send arrow keeps its place without heightening its time row; the
+        // Waiting Response card, opaque over its column's tint; and the Codex account, shortened in the middle.
+        try captureElement("element-backlog-card", "task-card-\(try taskID(named: "Document the export options"))")
+        try captureElement("element-waiting-card", "task-card-\(wording)")
+        try captureElement("element-agents-account", "agents-info-codex-account")
 
         // The task card's menu and the sheets it opens. As on macOS, it opens with its top leading
         // corner at the pointer, each row leads with its icon before a title read from the leading
@@ -1111,7 +1116,11 @@ extension LinuxUIFixture {
         }
         let pointerX: Int = try unwrap(mouse["X"], "the pointer's x")
         let pointerY: Int = try unwrap(mouse["Y"], "the pointer's y")
-        try assert(tooltip[0] >= windowLeft && (pointerY...pointerY + 32).contains(tooltip[1]) && (pointerX - 32...pointerX + 4).contains(tooltip[0]),
+        // The tooltip opens where the pointer was when its delay ran out, at any of the points
+        // `assertNativeHelpText` moves through (35–65% across the row), not only the last one.
+        let hoverSpan = (chatRow.left + chatRow.width * 35 / 100)...(chatRow.left + chatRow.width * 65 / 100)
+        try assert(tooltip[0] >= windowLeft && (pointerY...pointerY + 32).contains(tooltip[1])
+                   && (min(pointerX, hoverSpan.lowerBound) - 32...max(pointerX, hoverSpan.upperBound) + 4).contains(tooltip[0]),
                    "The Chat row's tooltip \(tooltip) should open just below and before the pointer (\(pointerX), \(pointerY)), inside the window's leading edge.")
         let tooltipPixels = try popupPixels(tooltip)
         try assertNoBlackCorners(tooltipPixels.corners, "The Chat row's tooltip")
@@ -1134,6 +1143,9 @@ extension LinuxUIFixture {
         _ = try waitForStableFrame("conversation-user-input-request", timeout: .seconds(20))
         try settle()
         try capture("transcript")
+        // The short message's bubble spans the transcript's 620-point message column.
+        let bubble = try waitFor("user-message-*", containing: "Ask a structured question.", timeout: .seconds(10))
+        try captureElement("element-user-bubble", try unwrap(bubble.id, "the question's bubble"))
         // Answering ends the turn; then the whole conversation reads from its first message.
         try selectQuestionOption(identifier: "ai-question-option-question-1-Blue")
         try click(waitFor("submit-ai-answers-button") { $0.enabled })
