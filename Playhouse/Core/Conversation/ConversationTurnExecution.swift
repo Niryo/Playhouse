@@ -153,6 +153,7 @@ extension ConversationManager {
         contextPageIDs: [String],
         startsNewChatPage: Bool = false,
         onTurnStarting: (() -> Void)?,
+        onMessageRecorded: (() -> Void)? = nil,
         onUpdate: @escaping (ConversationUpdate) -> Void,
         onUserInput: @escaping (ConversationUserInputRequest) async -> Void,
         historyMessageLimit: Int? = nil
@@ -660,6 +661,7 @@ extension ConversationManager {
                         turnID: localTurnID, provider: provider, createdAt: .now, modelID: modelID
                     )]))
                 }
+                onMessageRecorded?()
             }
             let recording = TurnRecording()
             if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }

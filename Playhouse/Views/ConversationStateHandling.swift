@@ -572,6 +572,8 @@ extension TaskConversationView {
 
     package func refreshQueuedMessages() {
         queuedMessages = (try? conversationManager.queuedMessages(taskID: task.id)) ?? []
+        // A follow-up delivered or removed while its row was being edited takes the editor with it.
+        if let editing = editingQueuedMessageID, !waitingFollowUps.contains(where: { $0.id == editing }) { editingQueuedMessageID = nil }
         answeredAsyncQuestionIDs = Set((try? conversationManager.answeredAsyncQuestionIDs(taskID: task.id)) ?? [])
     }
 
@@ -831,12 +833,20 @@ extension TaskConversationView {
     /// A steer closes what the turn has written so far: what streams after it starts a new
     /// message below the steer instead of growing the one above it.
     package func moveStreamedRepliesBelowSteer() {
-        for (stream, target) in streamedReplyTargets {
-            messages.removeAll { $0.id == target && $0.role == .assistant && $0.text.isEmpty }
+        moveStreamedReplies { stream, target in
             // Only text the provider has not settled as an item or a final answer yet.
             if messages.contains(where: { $0.id == target && $0.phase == nil }) {
                 streamedRepliesAboveSteers[stream, default: []].append(target)
             }
+        }
+    }
+
+    /// Points every stream at a new message below what it has written, dropping a placeholder
+    /// nothing was written into; `leaving` sees each stream's previous target first.
+    package func moveStreamedReplies(leaving: (String, String) -> Void = { _, _ in }) {
+        for (stream, target) in streamedReplyTargets {
+            messages.removeAll { $0.id == target && $0.role == .assistant && $0.text.isEmpty }
+            leaving(stream, target)
             streamedReplyTargets[stream] = UUID().uuidString
         }
     }

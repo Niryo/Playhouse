@@ -20,6 +20,7 @@ dev_source_env=("${playhouse_source_worktree_env[@]}")
 # Both carry the worktree path, so the next start anywhere removes them once the worktree is gone.
 dev_ensure_container() {
   playhouse_docker_collect_worktrees
+  playhouse_docker_collect_leftovers "$dev_image"
   # The container runs with an init process that reaps orphans. Without it, `sleep infinity` is
   # PID 1, every orphaned process (each case's daemon, Xvfb, git) stays a zombie, and the CLI's
   # `daemon shutdown`, which waits for the daemon's PID to go away, waits out its whole 20-second
@@ -36,8 +37,7 @@ dev_ensure_container() {
     return
   fi
   docker image inspect "$dev_image" >/dev/null 2>&1 || playhouse_docker_build "$dev_image" "$dev_root/scripts/linux"
-  docker volume inspect "$dev_volume" >/dev/null 2>&1 \
-    || docker volume create --label "$playhouse_docker_label" --label "com.playhouse.worktree=$dev_root" "$dev_volume" >/dev/null
+  playhouse_docker_volume "$dev_volume" "$dev_root"
   docker run -d --init --name "$dev_container" --label "$playhouse_docker_label" --label "com.playhouse.worktree=$dev_root" \
     -v "$dev_volume:/build" -v "$dev_root:/src:ro" "$dev_image" sleep infinity >/dev/null
 }

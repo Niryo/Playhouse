@@ -684,7 +684,7 @@ package struct QueuedConversationMessage: Codable, Equatable, Identifiable {
     package let id: UUID
     package let taskID: UUID
     package var threadID: String
-    package let text: String
+    package var text: String
     package var imageDataURLs: [String]? = []
     package var state: State
     package var enqueuedProcessID: Int32? = nil

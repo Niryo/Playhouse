@@ -108,6 +108,23 @@ package final class BoardTaskManager {
         }
     }
 
+    /// Replaces a waiting follow-up's text, keeping its place in the queue and its images.
+    package func editQueuedMessage(taskID: UUID, messageID: UUID, text: String) throws -> QueuedConversationMessage {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var edited: QueuedConversationMessage?
+        try mutateQueuedMessages(taskID: taskID) { items in
+            guard let index = items.firstIndex(where: { $0.id == messageID }),
+                  items[index].state != .dispatching else {
+                throw BridgeCommandError(code: "invalid_transition", message: "That follow-up can no longer be edited.")
+            }
+            guard !normalized.isEmpty || !(items[index].imageDataURLs ?? []).isEmpty else { throw PlayhouseManagerError.invalidMessage }
+            items[index].text = normalized
+            edited = items[index]
+        }
+        guard let edited else { throw BridgeCommandError(code: "invalid_transition", message: "That follow-up can no longer be edited.") }
+        return edited
+    }
+
     package func reserveQueuedMessageForSteering(taskID: UUID, messageID: UUID) throws {
         try mutateQueuedMessages(taskID: taskID) { items in
             guard let index = items.firstIndex(where: { $0.id == messageID && $0.state == .queued }) else {

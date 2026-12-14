@@ -2,7 +2,7 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases11:
-    # case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Command-Return steers the active turn with attached text and images, then clears the accepted draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. Plain Return queues a follow-up; while the composer has a draft during the active turn, Send replaces Stop and queues the follow-up with its attached image like Return, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The obsolete footer Queue and Steer buttons are absent and the active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, delete, and more actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
+    # case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Command-Return steers the active turn with attached text and images, then clears the accepted draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. Plain Return queues a follow-up; while the composer has a draft during the active turn, Send replaces Stop and queues the follow-up with its attached image like Return, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The obsolete footer Queue and Steer buttons are absent and the active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
     def test_conversation_steers_and_queues_active_turn(self):
         task = self.create_repo_task("Active turn message controls", [self.primary])
         task_id = task["id"]
@@ -172,6 +172,9 @@ class BridgeTestCases11:
         delivering_queue, _ = self.call_cli("conversation", "queue-list", task_id)
         delivering_item = next(item for item in self.assert_success(delivering_queue) if item["id"] == targeted_record["id"])
         self.assertEqual(delivering_item["state"], "dispatching", "A follow-up stays durably claimed while its own turn runs.")
+        delivering_history, _ = self.call_cli("conversation", "history", task_id, extra_environment={"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)})
+        self.assertIn(targeted_text, [message["text"] for message in self.assert_success(delivering_history)["messages"] if message["role"] == "user"],
+                      "A follow-up being delivered is in the conversation before its held turn replies.")
         available_row, _ = self.call_cli("conversation", "queue", task_id, "--message", "Another follow-up remains steerable.")
         available_id = self.assert_success(available_row)["id"]
         available_result, _ = self.call_cli("conversation", "queue-steer", task_id, available_id)
@@ -771,3 +774,78 @@ class BridgeTestCases11:
         self.assertEqual(self.assert_success(task)["status"], "Backlog")
         history, _ = self.call_cli("conversation", "history", task_id)
         self.assertEqual(self.assert_success(history)["messages"], [])
+    # case-contract: test_queued_follow_up_edits_and_enters_conversation_at_dispatch | A queued follow-up's row shows its Steer, Edit, Copy and Remove actions directly, with no more-actions menu, and Copy puts its text on the clipboard. Edit opens the row's text in place: Escape keeps the original, Return on blank text without an image keeps the editor open with Save disabled and saves nothing, and Return saves the change. CLI/XPC queue-edit replaces the trimmed text across fresh reads while keeping the follow-up's ID, place in the queue, state and attached image; blank text without an image, a missing --message, an unknown ID and a follow-up already being delivered are rejected and leave the queue unchanged. When the turn it waited for ends, the edited follow-up is delivered as its own turn: the provider receives the edited text and never the original or a removed follow-up, and its message enters the conversation as soon as it is recorded, while the provider still holds its turn and before any reply to it: the send's stream announces it with a queued_message_started event carrying its ID, edited text and image, after the earlier turn's answer, and the window shows its bubble in place of its row.
+    def test_queued_follow_up_edits_and_enters_conversation_at_dispatch(self):
+        task_id = self.create_task(title="Queued follow-up edits", provider="codex")["id"]
+        executable = self.install_provider_fixture("codex", "codex-fixture-steer-queue-serial-success-wait")
+        environment = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
+        image = self.data_directory / "queued-edit.png"
+        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"))
+        original_text = "Check the queue before editing."
+        edited_text = "Check the edited queue instead."
+        later_text = "Remove this later follow-up."
+        send_command = ["conversation", "send", task_id, "--message", "Hold this turn while the queue is edited."]
+        sender = self.start_cli(*send_command, extra_environment=environment)
+        held_queued_turn = False
+        try:
+            self.wait_for(Path(str(executable) + ".resolve-ready").is_file, "The fixture should hold the first turn.", timeout=15)
+            queued = self.assert_success(self.call_cli("conversation", "queue", task_id, "--message", original_text, "--image", str(image))[0])
+            later = self.assert_success(self.call_cli("conversation", "queue", task_id, "--message", later_text)[0])
+            queued_image = queued["imageDataURLs"]
+            self.assertEqual(len(queued_image), 1)
+
+            edited = self.assert_success(self.call_cli("conversation", "queue-edit", task_id, queued["id"], "--message", f"  {edited_text}\n")[0])
+            self.assertEqual((edited["id"], edited["text"], edited["imageDataURLs"], edited["state"]), (queued["id"], edited_text, queued_image, "queued"),
+                             "An edit replaces only the trimmed text, keeping the follow-up's ID, image and state.")
+            listed = self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0])
+            self.assertEqual([(item["id"], item["text"]) for item in listed], [(queued["id"], edited_text), (later["id"], later_text)],
+                             "A fresh read returns the edited text in the follow-up's original place.")
+            self.assertEqual(listed[0]["imageDataURLs"], queued_image)
+
+            blank, _ = self.call_cli("conversation", "queue-edit", task_id, later["id"], "--message", "   ", expected_status=2)
+            self.assert_failure(blank, "invalid_argument")
+            unknown, _ = self.call_cli("conversation", "queue-edit", task_id, "00000000-0000-0000-0000-000000000000", "--message", "Nothing to edit.", expected_status=1)
+            self.assert_failure(unknown, "invalid_transition")
+            missing_text, _ = self.call_cli("conversation", "queue-edit", task_id, later["id"], expected_status=2)
+            self.assert_failure(missing_text, "invalid_argument")
+            self.assertEqual(self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0]), listed,
+                             "Rejected edits leave the queue unchanged.")
+            self.assert_success(self.call_cli("conversation", "queue-remove", task_id, later["id"])[0])
+
+            # The edited follow-up is delivered as its own turn, which the provider holds.
+            Path(str(executable) + ".hold-next-queued-turn").write_text("hold the edited follow-up\n", encoding="utf-8")
+            Path(str(executable) + ".resolve-continue").write_text("release the first turn\n", encoding="utf-8")
+            self.wait_for(Path(str(executable) + ".queued-turn-ready").is_file, "The edited follow-up should start its own turn.", timeout=20)
+            held_queued_turn = True
+            delivering = self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0])
+            self.assertEqual([(item["id"], item["state"]) for item in delivering], [(queued["id"], "dispatching")])
+            claimed, _ = self.call_cli("conversation", "queue-edit", task_id, queued["id"], "--message", "Too late to edit.", expected_status=1)
+            self.assert_failure(claimed, "invalid_transition")
+            self.assertEqual(self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0])[0]["text"], edited_text,
+                             "A follow-up already being delivered keeps the text it was sent with.")
+            held_texts, _ = self.history_texts(task_id, environment)
+            self.assertIn(edited_text, held_texts, "The delivered follow-up is in the conversation while the provider still holds its turn.")
+        finally:
+            Path(str(executable) + ".resolve-continue").write_text("release the first turn\n", encoding="utf-8")
+            Path(str(executable) + ".queued-turn-release").write_text("release the edited follow-up\n", encoding="utf-8")
+        _, events = self.finish_cli(sender, send_command)
+        self.assertTrue(held_queued_turn)
+
+        started = [index for index, event in enumerate(events) if event["type"] == "queued_message_started"]
+        self.assertEqual(len(started), 1, f"The send's stream announces the one delivered follow-up: {[event['type'] for event in events]}")
+        announcement = events[started[0]]["payload"]
+        self.assertEqual((announcement["itemID"], announcement["message"], announcement["imageDataURLs"]), (queued["id"], edited_text, queued_image),
+                         "The announcement carries the edited text and its image.")
+        first_answer = next(index for index, event in enumerate(events) if event["type"] == "assistant_final")
+        self.assertLess(first_answer, started[0], "The follow-up enters the conversation after the turn it waited for has answered.")
+        self.assertTrue(any(event["type"] in ("text_delta", "assistant_progress", "assistant_final") for event in events[started[0] + 1:]),
+                        "The follow-up's own reply streams after its message is announced.")
+        self.wait_for(lambda: self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0]) == [],
+                      "The delivered follow-up should leave the queue.")
+        delivered = [turn["userMessage"] for turn in json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))["messages"]]
+        self.assertIn(edited_text, delivered, "The provider receives the edited text.")
+        self.assertNotIn(original_text, delivered, "The original text is never sent.")
+        self.assertNotIn(later_text, delivered, "A removed follow-up is never sent.")
+        texts, _ = self.history_texts(task_id, environment)
+        self.assertEqual(texts.count(edited_text), 1)
+        self.assertNotIn(original_text, texts)

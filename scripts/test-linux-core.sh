@@ -3,7 +3,9 @@
 #
 # Usage: scripts/test-linux-core.sh
 #   PLAYHOUSE_LINUX_IMAGE   prebuilt image to use (default builds scripts/linux/Dockerfile)
-#   PLAYHOUSE_LINUX_CACHE   Docker volume for SwiftPM's build directory (default: none, a fresh build)
+#   PLAYHOUSE_LINUX_CACHE   Docker volume for SwiftPM's build directory (default: none, a fresh build);
+#                           it carries this worktree's label, so it goes when the worktree does
+#                           (name it `playhouse-...`: an older unlabeled cache is collected by that prefix)
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -35,9 +37,11 @@ elif (( $# )); then
   exit 2
 fi
 
+source "${repository_root}/scripts/linux/docker-cleanup.sh"
+playhouse_docker_collect_worktrees
+playhouse_docker_collect_leftovers "${image}"
 if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
   printf 'Building %s from scripts/linux/Dockerfile\n' "${image}" >&2
-  source "${repository_root}/scripts/linux/docker-cleanup.sh"
   playhouse_docker_build "${image}" "${repository_root}/scripts/linux"
 fi
 
@@ -48,6 +52,7 @@ playhouse_source_worktree_docker_env "${repository_root}"
 scratch=/tmp/playhouse-build
 volume=()
 if [[ -n "${PLAYHOUSE_LINUX_CACHE:-}" ]]; then
+  playhouse_docker_volume "${PLAYHOUSE_LINUX_CACHE}" "${repository_root}"
   volume=(-v "${PLAYHOUSE_LINUX_CACHE}:/build")
   scratch=/build
 fi

@@ -1342,7 +1342,7 @@ package final class PlayhouseBridgeRuntime {
                 )
                 if let goal { result = try Self.value(goal) } else { result = .null }
             case "conversation.queue", "conversation.queue.list", "conversation.queue.retry", "conversation.queue.remove",
-                 "conversation.queue.steer", "conversation.steer", "conversation.answer_async", "conversation.repair_user_input",
+                 "conversation.queue.edit", "conversation.queue.steer", "conversation.steer", "conversation.answer_async", "conversation.repair_user_input",
                  "conversation.answer_user_input", "conversation.subagent_history", "conversation.answered_async",
                  "conversation.queue.missed_steer":
                 result = try await conversationFlowOperation(

@@ -198,7 +198,7 @@ package final class ConversationManager {
     /// left out: they arrive many times a second, each bump makes a following
     /// window reload history, and the completed message bumps anyway.
     package static let historyVisibleUpdateTypes: Set<String> = [
-        "queue_changed", "steered_message", "assistant_progress", "assistant_final", "activity", "diff",
+        "queue_changed", "queued_message_started", "steered_message", "assistant_progress", "assistant_final", "activity", "diff",
         // A background page decision lands after its turn ended and moves the turn to a page.
         "chat_page_updated",
     ]
