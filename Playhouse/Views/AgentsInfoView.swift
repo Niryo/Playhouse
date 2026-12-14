@@ -18,21 +18,34 @@ package final class AgentUsageModel {
     @ObservationIgnored private var report: AgentUsageReport?
     @ObservationIgnored package let client: DaemonClient
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// The saved report's read the app starts as it launches (`startFirstRead`), which the board
+    /// waits for so the Agents info section comes with its first frame; `start` begins with it.
+    @ObservationIgnored private var firstRead: Task<Void, Never>?
 
     package init(client: DaemonClient) {
         self.client = client
+    }
+
+    /// Reads the daemon's saved report as the app launches, without following its changes yet.
+    package func startFirstRead() {
+        guard firstRead == nil, loop == nil else { return }
+        firstRead = Task { [weak self] () -> Void in await self?.load() }
     }
 
     /// Reads once, then follows the daemon's changes; reconnects if the daemon
     /// goes away. The daemon refreshes while the subscription is open.
     package func start() {
         guard loop == nil else { return }
+        let launchRead = firstRead
         loop = Task { [weak self] in
+            var read = launchRead != nil
+            await launchRead?.value
             while !Task.isCancelled {
                 guard let self else { return }
                 // A daemon that restarted knows nothing until a read loads its
                 // saved state, so read before following it.
-                await self.load()
+                if !read { await self.load() }
+                read = false
                 do {
                     try await self.client.call("usage.subscribe") { event in
                         guard event.type == "usage_state",
@@ -51,6 +64,13 @@ package final class AgentUsageModel {
     package func stop() {
         loop?.cancel()
         loop = nil
+        firstRead = nil
+    }
+
+    /// Waits for the read `startFirstRead` began, until `deadline` at the latest.
+    package func waitForFirstRead(until deadline: ContinuousClock.Instant) async {
+        guard let firstRead else { return }
+        await firstRead.wait(until: deadline)
     }
 
     /// Only a changed report re-renders the sections.
@@ -97,6 +117,15 @@ package struct BoardSidebarBottomSlot: PHView {
         // The feed runs only while a plugin here can read it.
         .task(id: hasSections) {
             if hasSections { usage.start() } else { usage.stop() }
+        }
+        // What the board's sidebar had when it appeared: read before the board was built, its plugin
+        // rows and the agents' usage come with its first frame (`BoardSidebarLaunch`).
+        .onAppear {
+            PlayhouseDiagnostics.record("board.sidebar.shown", fields: [
+                "mainSidebarPlugins": registry.plugins(for: .mainSidebar).map(\.id).joined(separator: ","),
+                "mainSidebarBottomSections": registry.sectionPlugins(for: .mainSidebarBottom).map(\.id).joined(separator: ","),
+                "usageShown": usage.usage == nil ? "false" : "true",
+            ])
         }
     }
 

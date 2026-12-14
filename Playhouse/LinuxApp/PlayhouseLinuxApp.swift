@@ -17,8 +17,8 @@ struct PlayhouseLinuxApp: App {
     private let updates: LinuxUpdateController
     @State private var conversationRuntime = ConversationRuntimeModel(client: DaemonClient(configuration: .fromEnvironment()))
     @State private var cpuUsageModel = TaskCPUUsageModel(client: DaemonClient(configuration: .fromEnvironment()))
-    @State private var agentUsageModel = AgentUsageModel(client: DaemonClient(configuration: .fromEnvironment()))
-    @State private var pluginRegistry = PluginRegistry()
+    @State private var agentUsageModel: AgentUsageModel
+    @State private var pluginRegistry: PluginRegistry
 
     init() {
         Self.ensureMainThreadStack()
@@ -27,6 +27,14 @@ struct PlayhouseLinuxApp: App {
         PHBundledFonts.install()
         NativeViews.factory = LinuxNativeViews()
         updates = LinuxUpdateController(client: DaemonClient(configuration: .fromEnvironment()))
+        // Read as the app launches, side by side, so the board's first frame has the plugins'
+        // sidebar rows and the usage its Agents info section shows (`BoardSidebarLaunch`).
+        let registry = PluginRegistry()
+        registry.startFirstLoad()
+        let usage = AgentUsageModel(client: DaemonClient(configuration: .fromEnvironment()))
+        usage.startFirstRead()
+        _agentUsageModel = State(wrappedValue: usage)
+        _pluginRegistry = State(wrappedValue: registry)
         // The built-in plugins' services run in the daemon; a change this window saves itself
         // (a card dragged to Review) reaches them there.
         let eventClient = DaemonClient(configuration: .fromEnvironment())
@@ -157,6 +165,8 @@ private struct LinuxMainWindow: PHView {
     @PHEnvironment(\.modelContext) private var modelContext
     @PHEnvironment(ConversationRuntimeModel.self) private var conversationRuntime
     @PHEnvironment(TaskCPUUsageModel.self) private var cpuUsageModel
+    @PHEnvironment(AgentUsageModel.self) private var agentUsageModel
+    @PHEnvironment(\.scenePhase) private var scenePhase
     @PHState private var lifecycleError: String?
     @PHState private var isLifecycleReady = false
     @PHState private var page: LinuxAppPage?
@@ -195,10 +205,15 @@ private struct LinuxMainWindow: PHView {
         // their adaptive colors from, and on GTK's own widgets.
         .environment(\.colorScheme, appearance == "light" ? .light : .dark)
         .task(id: appearance) { playhouse_gtk_prefer_dark_theme(appearance == "light" ? 0 : 1) }
+        // The window's activity as its views see it, for the performance log: a menu or popover
+        // the window opens leaves it active, as on macOS.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            LinuxPerfLog.mark(phase == .active ? "window-active" : "window-inactive")
+        }
         .task { playhouse_gtk_disable_label_select_on_focus() }
         .task { PHDialogFocusReturn.install() }
         .task(id: pluginsRevision) {
-            await pluginRegistry.reload()
+            await pluginRegistry.load()
             LinuxPerfLog.mark("plugins-loaded")
         }
         .task {
@@ -208,6 +223,7 @@ private struct LinuxMainWindow: PHView {
                     container: modelContext.container,
                     dataDirectory: ProcessInfo.processInfo.environment["PLAYHOUSE_DATA_DIRECTORY"]
                 )
+                await BoardSidebarLaunch.prepare(registry: pluginRegistry, usage: agentUsageModel)
                 conversationRuntime.start()
                 cpuUsageModel.start()
                 updates.start()

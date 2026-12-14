@@ -840,11 +840,41 @@ extension LinuxUIFixture {
         }
     }
 
-    // case-contract: test_scheduled_task_edit_and_page_management | The Scheduled Tasks sidebar button opens the Scheduled Tasks popover beside it, over the board, whose New Task (header, or the button in the empty popover) closes the popover and opens a task conversation with the schedule hint already open on Recurring; opening a scheduled task from it closes it too, so going back returns to the bare board. Opening a scheduled task shows its confirmed prompt with the schedule button on and Send in schedule mode, and its hint shows the saved repeat, day and time; changing its title and repeat in the hint and confirming with Send persists across fresh CLI reads, keeps the time, and starts no turn. Deleting a schedule removes it from schedule list and from the popover. Done in the hint of a task that is already scheduled once saves the moved time at once, without Send, keeping its prompt, Backlog state and Send's schedule mode, starting no turn, and the hint reopens on that time; schedule set without --prompt likewise moves a scheduled task while keeping its prompt and mode, and still rejects a task with no schedule with invalid_argument. Remove in the hint clears a saved schedule as well, turning the clock off and keeping the prompt in the composer, and schedule set rejects --mode, --model or --image without --prompt with invalid_argument. An existing conversation's scheduled message is moved the same way, keeping its prompt, the composer draft and the task's Review state; after it is scheduled, and after the conversation is reopened, the message stays in the composer as its draft and Send sends again while the clock stays on and the hint shows the saved time. Clearing an existing conversation's scheduled message sends nothing; in the hint, Remove leaves the message in the composer, and a composer draft already there is kept. Sending a one-time scheduled task by hand ends its schedule, so a later tick sends nothing more; a recurring template rejects a send with invalid_transition; and clearing a schedule keeps its prompt as the task's draft.
+    // case-contract: test_scheduled_task_edit_and_page_management | At launch the board's first frame already shows the Scheduled Tasks sidebar button: the window reads the plugins, and the usage the sidebar's bottom sections show, before it builds the board, and the sidebar records what it showed when it first appeared (board.sidebar.shown lists the main sidebar's plugins, Scheduled Tasks among them); plugin list from a freshly started daemon reports the Scheduled Tasks plugin, enabled, at the main sidebar as a popover. The Scheduled Tasks sidebar button opens the Scheduled Tasks popover beside it, over the board, with its content in the popover's first frame and the window staying active while it shows, whose New Task (header, or the button in the empty popover) closes the popover and opens a task conversation with the schedule hint already open on Recurring; opening a scheduled task from it closes it too, so going back returns to the bare board. Opening a scheduled task shows its confirmed prompt with the schedule button on and Send in schedule mode, and its hint shows the saved repeat, day and time; changing its title and repeat in the hint and confirming with Send persists across fresh CLI reads, keeps the time, and starts no turn. Deleting a schedule removes it from schedule list and from the popover. Done in the hint of a task that is already scheduled once saves the moved time at once, without Send, keeping its prompt, Backlog state and Send's schedule mode, starting no turn, and the hint reopens on that time; schedule set without --prompt likewise moves a scheduled task while keeping its prompt and mode, and still rejects a task with no schedule with invalid_argument. Remove in the hint clears a saved schedule as well, turning the clock off and keeping the prompt in the composer, and schedule set rejects --mode, --model or --image without --prompt with invalid_argument. An existing conversation's scheduled message is moved the same way, keeping its prompt, the composer draft and the task's Review state; after it is scheduled, and after the conversation is reopened, the message stays in the composer as its draft and Send sends again while the clock stays on and the hint shows the saved time. Clearing an existing conversation's scheduled message sends nothing; in the hint, Remove leaves the message in the composer, and a composer draft already there is kept. Sending a one-time scheduled task by hand ends its schedule, so a later tick sends nothing more; a recurring template rejects a send with invalid_transition; and clearing a schedule keeps its prompt as the task's draft.
     func test_scheduled_task_edit_and_page_management() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-schedule-edit")
-        try launchApp(defaultParent: fixture.parent.path)
+        // The app's frame log says which controls each painted frame showed.
+        let frameLog = artifacts.appendingPathComponent("painted-frames.log")
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: [
+            "PLAYHOUSE_LINUX_PERF": frameLog.path,
+            "PLAYHOUSE_LINUX_PERF_WATCH": "board-title,plugin-entry-scheduled-tasks,plugin-surface-scheduled-tasks",
+        ])
+        // The window read the plugins before it built the board, so the sidebar had the button when it appeared.
+        var shown: [String: Any]?
+        try waitUntil(timeout: .seconds(10), "The board's sidebar records what it showed when it appeared.") {
+            shown = try self.diagnosticEvents().first { $0["event"] as? String == "board.sidebar.shown" }
+            return shown != nil
+        }
+        try assert(((shown?["mainSidebarPlugins"] as? String) ?? "").split(separator: ",").contains("scheduled-tasks"),
+                   "The board's sidebar has the Scheduled Tasks button when it first appears: \(shown ?? [:])")
+        let launch = paintedFrames(frameLog)
+        let board = try unwrap(launch.firstIndex { $0.shown.contains("board-title") }, "a frame showing the board: \(launch)")
+        try assert(launch.firstIndex { $0.shown.contains("plugin-entry-scheduled-tasks") } == board,
+                   "The Scheduled Tasks button comes with the board's first frame, not after it: \(launch)")
+        try waitUntil(timeout: .seconds(10), "The window is active before the popover opens") {
+            self.perfMarks(frameLog).last { $0.hasPrefix("window-") } == "window-active"
+        }
+        let beforeOpening = (frames: paintedFrames(frameLog).count, marks: perfMarks(frameLog).count)
         try openScheduledTasksPopover()
+        // The popover's first frame already shows its content, and the window stays active while it
+        // shows: on X11 its keyboard grab reached the window as a focus loss, and the window was laid
+        // out again before the popover could draw.
+        let opened = Array(paintedFrames(frameLog).dropFirst(beforeOpening.frames))
+        let firstPopupFrame = try unwrap(opened.firstIndex { $0.popup }, "a frame drawing the popover: \(opened)")
+        try assert(opened.firstIndex { $0.shown.contains("plugin-surface-scheduled-tasks") } == firstPopupFrame,
+                   "The popover's first frame shows its content: \(opened)")
+        let marksWhileOpen = Array(perfMarks(frameLog).dropFirst(beforeOpening.marks))
+        try assert(!marksWhileOpen.contains("window-inactive"), "Opening the popover leaves the window active: \(marksWhileOpen)")
         _ = try waitFor("scheduled-tasks-empty", timeout: .seconds(5))
         _ = try waitFor("scheduled-tasks-empty-new-task-button")
         try attach("Scheduled Tasks popover with no schedules")

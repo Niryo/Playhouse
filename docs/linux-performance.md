@@ -33,7 +33,7 @@ With `PLAYHOUSE_LINUX_PERF=<path>`, the GTK app appends an event log there ("Per
 - `map`/`unmap`: a widget whose identifier starts with one of `PLAYHOUSE_LINUX_PERF_WATCH`'s prefixes was mapped or unmapped, so a scenario knows its target screen is up.
 - `surface-mapped`: a popup's X window was mapped (before its first frame, it shows black).
 - `stall`: the main loop ran nothing else for more than 100 ms; `beat`: it is free (every 250 ms).
-- `mark`: points the app reports itself (`lifecycle-ready`, `plugins-loaded`).
+- `mark`: points the app reports itself (`lifecycle-ready`, `plugins-loaded`), and each change of the window's activity as its views see it (`window-active`, `window-inactive`).
 - `where`, then `located`: on `SIGHUP`, the current bounds of every mapped watched widget.
 
 `driver.py` sends input straight to the X server with XTest and takes its time just before, on the same clock. It finds the controls it presses from the app's `where` lines, not from the accessibility tree: once a client reads the tree, GTK sends a D-Bus message for every later change to what it read. The first version of the harness read the tree, and those messages took about 45% of the app's busy main-thread time in every scenario (an idle board with no client reading spent none), made a keystroke five times slower and the idle board's CPU three times higher, added up to about 15% to the large board's screen switches, and made GTK lose presses after a popover closed. A person without a screen reader pays none of that, so the harness doesn't either. A screen reader user does; measuring that is a separate question. The driver still knows which screen is up from the `map` and `unmap` lines. For each scenario it reports:
@@ -156,6 +156,24 @@ Measured on 2026-12-13, same setup as the baseline, 3 runs per scenario (medians
 What changed: a reuse boundary around each board column and card, the GTK window keeping the whole board behind `.equatable()`, and the fork reusing a clean node's final layout at any proposal it was laid out at since its last commit (see "Layout reuse" in `docs/linux-ui-porting.md`). On the small board, Settings back to the board settles in 124–175 ms.
 
 What still costs, for the next tasks: Back builds the whole board again (about four layouts per node on a fresh build, about ten `GtkFixed` per atom from wrapping modifiers, and GTK stacks ignore `lazy`), and opening a task tears it down (about 1 s on the large board); `TaskConversationView` has no reuse boundaries inside it, so each state its open sets lays out the whole conversation again. (These numbers predate Linux parity 3.4, whose `AtomTabs` builds only the chosen Settings tab on GTK instead of stacking both.)
+
+## Popups and cold start after Linux parity 2.3
+
+Measured on 2026-12-14, same setup as the baseline, 5 runs per scenario (medians / p90). Two other worktrees' Swift builds shared the Docker VM during both runs, so compare the times only with each other; the layout counts don't depend on load.
+
+| Scenario | Small before | Small after | Large before | Large after |
+| --- | --- | --- | --- | --- |
+| Card context menu: first painted frame | 1669 / 2294 ms | 124 / 126 ms | 11438 / 13367 ms | 218 / 436 ms |
+| Plugins menu: first painted frame | 2148 / 2612 ms | 32 / 44 ms | 10261 / 11066 ms | 121 / 161 ms |
+| Scheduled Tasks popover: first painted frame | 2382 / 4192 ms | 149 / 184 ms | 13262 / 13879 ms | 666 / 761 ms |
+| Layouts until the card menu's first frame | 99,233 | 405 | 546,673 | 336 |
+| Layouts until the Scheduled Tasks popover's first frame | 110,700 | 4,330 | 561,090 | 4,858 |
+| Cold start: first painted board | 1431 / 2259 ms | 1520 / 1932 ms | 5564 / 9652 ms | 4258 / 4858 ms |
+| Cold start: Scheduled Tasks row | 1716 / 2909 ms | with the board | 6425 / 11036 ms | with the board |
+| Cold start: Agents info row | 1869 / 3159 ms | with the board | 7212 / 12038 ms | with the board |
+
+- **Popups.** Every menu and popover is an autohide GTK popover, whose X11 keyboard grab made the window inactive; the GTK backend turned each activity change into a new scene phase for the whole window, which no reuse boundary survives, so the window was laid out again before the popup's first frame (the "Window activity and popups" pitfall in `docs/linux-ui-porting.md`). The fork now keeps a window with its own popover open active. What remains is the popup's own work: the card menu builds its rows and its popover on each right-click, and the Scheduled Tasks popover builds its plugin content (about 4,000 layouts and 700 widgets) before it maps, so it never shows an empty surface.
+- **Cold start.** The plugin list and the saved agent usage are read as the app launches, and the board is built once both are in (at most 1.5 s), so the sidebar's Scheduled Tasks row and Agents info come with the board's first frame instead of a second pass over the board later. With the daemon not yet running, waiting for it moves the board's build back by about 0.15 s. The board's build itself is unchanged: on the large board it creates about 44,000 `GtkFixed` wrapper widgets (each atom's modifiers) and computes about 266,000 layouts (`perf` profile: node construction about 22%, SwiftCrossUI layout 43%, commit 21%, page faults 12%), which is the remaining cost of a fresh board here and when going Back.
 
 ## Hotspots
 

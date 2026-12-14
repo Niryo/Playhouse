@@ -543,6 +543,52 @@ extension LinuxUIFixture {
                    "The popover opens beside the sidebar button, not over the board: \(surface.bounds) vs \(entry.bounds).")
     }
 
+    /// The frames the app's performance log recorded (`LinuxPerfLog`, with PLAYHOUSE_LINUX_PERF set
+    /// to `url` and PLAYHOUSE_LINUX_PERF_WATCH naming the controls to follow): for each painted
+    /// frame, the watched controls it showed first, whether it drew a popup, and the marks the app
+    /// made since the frame before.
+    func paintedFrames(_ url: URL) -> [PaintedFrame] {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        var frames: [PaintedFrame] = []
+        var pending = PaintedFrame()
+        var lastRender: Substring?
+        for line in text.split(separator: "\n") {
+            let fields = line.split(separator: " ")
+            guard fields.count > 2 else { continue }
+            switch fields[0] {
+            case "map": pending.shown.append(String(fields[2]))
+            case "mark": pending.marks.append(String(fields[2]))
+            case "render":
+                // A frame writes its window's line, then its popup's, with one timestamp.
+                if fields[1] == lastRender, !frames.isEmpty {
+                    frames[frames.count - 1].popup = frames[frames.count - 1].popup || fields[2] == "popup"
+                } else {
+                    pending.popup = fields[2] == "popup"
+                    frames.append(pending)
+                    pending = PaintedFrame()
+                    lastRender = fields[1]
+                }
+            default: break
+            }
+        }
+        return frames
+    }
+
+    /// The marks the app made in its performance log (`LinuxPerfLog.mark`), in order.
+    func perfMarks(_ url: URL) -> [String] {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: " ")
+            return fields.count > 2 && fields[0] == "mark" ? String(fields[2]) : nil
+        }
+    }
+
+    struct PaintedFrame {
+        var shown: [String] = []
+        var marks: [String] = []
+        var popup = false
+    }
+
     func scheduleISO(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
