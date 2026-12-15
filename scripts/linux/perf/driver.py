@@ -193,10 +193,16 @@ class Session:
                 # The client window's own corner; xdotool's geometry includes the title bar.
                 output = subprocess.run(["xwininfo", "-id", window], capture_output=True, text=True).stdout
                 values = {key.strip(): value.strip() for key, _, value in (line.partition(":") for line in output.splitlines())}
-                area = int(values.get("Width", 0)) * int(values.get("Height", 0))
+                # Under a compositor, GTK draws its window's shadow inside the X window and names that
+                # margin in _GTK_FRAME_EXTENTS (left, right, top, bottom); the widgets start inside it.
+                extents = subprocess.run(["xprop", "-id", window, "_GTK_FRAME_EXTENTS"], capture_output=True, text=True).stdout
+                margins = [int(value) for value in re.findall(r"\d+", extents.partition("=")[2])] if "=" in extents else []
+                left, right, top, bottom = margins if len(margins) == 4 else (0, 0, 0, 0)
+                width, height = int(values.get("Width", 0)) - left - right, int(values.get("Height", 0)) - top - bottom
+                area = width * height
                 if not best or area > best[0]:
-                    best = (area, int(values.get("Absolute upper-left X", 0)), int(values.get("Absolute upper-left Y", 0)),
-                            int(values.get("Width", 0)), int(values.get("Height", 0)))
+                    best = (area, int(values.get("Absolute upper-left X", 0)) + left, int(values.get("Absolute upper-left Y", 0)) + top,
+                            width, height)
             self.window = best and (best[1], best[2])
             self.window_size = best and (best[3], best[4])
         return self.window or (0, 0)
