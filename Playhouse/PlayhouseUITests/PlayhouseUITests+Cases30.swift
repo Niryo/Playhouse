@@ -1581,7 +1581,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(((try runCLI(["board", "list"])["result"] as? [String: Any])?["tasks"] as? [Any])?.count, tasksBefore, "A rejected create adds no task.")
     }
 
-    // case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. Once that one merges too, the repository's single chip opens the renewed worktree, the one whose pull request isn't merged, and its branch menu lists the other with its merged pull request, whose settings show read-only. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests.
+    // case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. Once that one merges too, the repository's single chip opens the renewed worktree, the one whose pull request isn't merged, and its branch menu lists the other with its merged pull request, whose settings show read-only. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests. The task card has room for two pull request numbers: up to two show on it as they are; with more, a single open one stays on the card beside an "N past" button whose popover lists the merged, closed and earlier ones, and with several open ones every pull request moves into the popover of an "N PRs" button, open ones first and each group oldest first.
     func test_task_pr_status_detects_branch_pull_requests_and_switched_branches() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -1620,6 +1620,7 @@ extension PlayhouseUITests {
         let status = try XCTUnwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]])
         XCTAssertEqual(Set(status.compactMap { item in (item["number"] as? Int).map { "\($0) \(item["worktreePath"] as? String ?? "")" } }),
                        ["611 \(firstPath)", "612 \(secondPath)"])
+        XCTAssertFalse(element("task-pr-list-button-\(taskID)").exists, "Two PRs fit on the card, so no list button shows.")
         revealOnBoard(link612)
         attachScreenshot(named: "Card lists both detected pull requests")
         attachElementScreenshot(element("task-card-\(taskID)"), named: "The card's pull request links, one per worktree")
@@ -1640,19 +1641,44 @@ extension PlayhouseUITests {
         XCTAssertEqual(switched["isPullRequestClosed"] as? Bool, true)
         XCTAssertEqual(try pastPullRequestNumbers(taskID), [612], "The earlier branch's PR stays listed.")
         XCTAssertEqual(try worktreeRecords(taskID).first?["pullRequestNumber"] as? Int, 611, "The other worktree keeps its PR.")
+        // Three PRs don't fit on the card: the open one stays and the earlier and closed ones
+        // move behind a button listing them.
+        let listButton = element("task-pr-list-button-\(taskID)")
+        XCTAssertTrue(waitUntil({ listButton.exists && listButton.value as? String == "past" }, timeout: 15), app.debugDescription)
+        XCTAssertEqual(listButton.label, "2 past. Show past pull requests")
+        XCTAssertTrue(link611.exists, "The open PR stays on the card.")
+        XCTAssertFalse(link612.exists || app.links["task-pr-link-\(taskID)-613"].exists, "The past PRs leave the card for the list.")
+        revealOnBoard(listButton)
+        attachElementScreenshot(element("task-card-\(taskID)"), named: "The open PR stays on the card beside the past PRs button")
+        listButton.click()
         let link613 = app.links["task-pr-link-\(taskID)-613"]
-        XCTAssertTrue(link613.waitToExist(timeout: 15), app.debugDescription)
+        XCTAssertTrue(link613.waitToExist(timeout: 5), app.debugDescription)
         XCTAssertTrue(waitUntil({ link613.value as? String == "closed" }, timeout: 10), "A closed PR reads as closed: \(String(describing: link613.value))")
-        XCTAssertTrue(link612.exists && link611.exists, "The earlier PRs stay on the card.")
-        revealOnBoard(link613)
-        attachScreenshot(named: "Switched branch: earlier PR kept, closed PR shown")
+        XCTAssertTrue(link612.exists, "The earlier PR is listed.")
+        XCTAssertLessThan(link612.frame.minY, link613.frame.minY, "The list is oldest first.")
+        attachScreenshot(named: "Switched branch: earlier and closed PRs listed")
+        attachElementScreenshot(element("task-pr-list-\(taskID)"), named: "The past PRs list: the earlier PR above the closed one")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !link613.exists }, timeout: 5), "Escape closes the list.")
 
         // The closed PR is replaced by a fresh one for the same branch.
         try "head.\(firstBranch)=611\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
         _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
         XCTAssertEqual(try worktreeRecords(taskID).last?["pullRequestNumber"] as? Int, 614)
         XCTAssertEqual(try pastPullRequestNumbers(taskID), [612, 613])
-        XCTAssertTrue(app.links["task-pr-link-\(taskID)-614"].waitToExist(timeout: 15), app.debugDescription)
+        // With two open PRs, every PR moves into the list: the open ones first, then the past ones.
+        XCTAssertTrue(waitUntil({ listButton.value as? String == "all" }, timeout: 15), app.debugDescription)
+        XCTAssertEqual(listButton.label, "4 PRs. Show pull requests")
+        XCTAssertFalse(link611.exists, "Several open PRs leave the card for the list.")
+        revealOnBoard(listButton)
+        listButton.click()
+        XCTAssertTrue(app.links["task-pr-link-\(taskID)-614"].waitToExist(timeout: 5), app.debugDescription)
+        let listedOrder = [611, 614, 612, 613].map { app.links["task-pr-link-\(taskID)-\($0)"].frame.minY }
+        XCTAssertEqual(listedOrder, listedOrder.sorted(), "Open PRs come first, then the past ones, each oldest first: \(listedOrder)")
+        attachScreenshot(named: "Two open PRs: every PR listed, open ones first")
+        attachElementScreenshot(element("task-pr-list-\(taskID)"), named: "The pull request list, open ones above the past ones")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !self.app.links["task-pr-link-\(taskID)-614"].exists }, timeout: 5), "Escape closes the list.")
 
         // The first worktree's PR merges; renewing just that worktree gives it a fresh branch.
         try "611=merged\nhead.\(firstBranch)=611\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
@@ -1666,10 +1692,17 @@ extension PlayhouseUITests {
         XCTAssertEqual(renewed[1]["branch"] as? String, "detect-switched")
         XCTAssertEqual(renewed[1]["pullRequestNumber"] as? Int, 614, "The other worktree and its PR are unchanged.")
         XCTAssertEqual(try pastPullRequestNumbers(taskID).sorted(), [611, 612, 613], "The merged PR is listed once with the past ones.")
+        // One open PR is left: it shows on the card again, and the merged one joins the past ones.
+        XCTAssertTrue(waitUntil({ listButton.value as? String == "past" && self.app.links["task-pr-link-\(taskID)-614"].exists }, timeout: 15),
+                      "The sibling's open PR stays on the card: \(app.debugDescription)")
+        XCTAssertEqual(listButton.label, "3 past. Show past pull requests")
+        revealOnBoard(listButton)
+        listButton.click()
         XCTAssertTrue(waitUntil({ self.app.links["task-pr-link-\(taskID)-611"].value as? String == "merged" }, timeout: 15),
-                      "The card keeps the merged PR, read as merged.")
-        XCTAssertTrue(app.links["task-pr-link-\(taskID)-614"].exists, "The sibling's PR stays on the card.")
-        attachScreenshot(named: "Renewed worktree: merged PR kept, sibling unchanged")
+                      "The list keeps the merged PR, read as merged.")
+        attachScreenshot(named: "Renewed worktree: merged PR listed, sibling on the card")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !self.app.links["task-pr-link-\(taskID)-611"].exists }, timeout: 5), "Escape closes the list.")
 
         try "611=merged\n614=merged\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
         // Once the sibling's PR merges too, the repository's one chip opens the renewed worktree,

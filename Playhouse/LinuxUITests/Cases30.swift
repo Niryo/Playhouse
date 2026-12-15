@@ -409,7 +409,7 @@ extension LinuxUIFixture {
         try assert(try tasksFromBoardList().count == tasksBefore, "A rejected create adds no task.")
     }
 
-    // case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. Once that one merges too, the repository's single chip opens the renewed worktree, the one whose pull request isn't merged, and its branch menu lists the other with its merged pull request, whose settings show read-only. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests.
+    // case-contract: test_task_pr_status_detects_branch_pull_requests_and_switched_branches | A pull request status read looks up the pull request GitHub has for each started worktree's checked-out branch, so one opened outside Playhouse (for example with gh pr create) is recorded with its number and URL and listed by `task get` and `task pr status` with the worktree it belongs to. Two worktrees of one repository each get their own. When a worktree's branch was switched by hand, the read records the branch actually checked out, keeps the earlier pull request listed with the task's past pull requests, and finds the new branch's pull request; a closed pull request is recorded as closed, and `task pr status` lists it with closed health beside the open one and the earlier one marked past; a later one for that branch replaces it. After one worktree's pull request merges, `task repository renew --worktree <path>` gives just that worktree a fresh branch, lists the merged pull request once with the past ones, and leaves the other worktree and its pull request as they were. Once that one merges too, the repository's single chip opens the renewed worktree, the one whose pull request isn't merged, and its branch menu lists the other with its merged pull request, whose settings show read-only. A read that finds nothing leaves the task unchanged, and a Done task is never probed: its status read lists only its recorded pull requests. The task card has room for two pull request numbers: up to two show on it as they are; with more, a single open one stays on the card beside an "N past" button whose popover lists the merged, closed and earlier ones, and with several open ones every pull request moves into the popover of an "N PRs" button, open ones first and each group oldest first.
     func test_task_pr_status_detects_branch_pull_requests_and_switched_branches() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -447,6 +447,7 @@ extension LinuxUIFixture {
         let status = try unwrap(try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]], "status")
         try assert(Set(status.compactMap { item in (item["number"] as? Int).map { "\($0) \(item["worktreePath"] as? String ?? "")" } })
                    == ["611 \(firstPath)", "612 \(secondPath)"], "Each PR is listed with its worktree: \(status)")
+        try assert(try query("task-pr-list-button-\(taskID)") == nil, "Two PRs fit on the card, so no list button shows.")
         _ = try revealOnBoard(link612)
         try attach("Card lists both detected pull requests")
         try attach("The card's pull request links, one per worktree", elementID: "task-card-\(taskID)")
@@ -465,19 +466,42 @@ extension LinuxUIFixture {
         try assert(switched["isPullRequestClosed"] as? Bool == true, "The switched branch's PR is closed")
         try assert(try pastPullRequestNumbers30(taskID) == [612], "The earlier branch's PR stays listed.")
         try assert(try worktreeRecords30(taskID).first?["pullRequestNumber"] as? Int == 611, "The other worktree keeps its PR.")
-        let link613 = "task-pr-link-\(taskID)-613"
-        _ = try waitFor(link613, timeout: .seconds(15))
-        _ = try waitFor(link613, timeout: .seconds(10)) { $0.value == "closed" }
-        try assert(try query(link612) != nil && query(link611) != nil, "The earlier PRs stay on the card.")
-        _ = try revealOnBoard(link613)
-        try attach("Switched branch: earlier PR kept, closed PR shown")
+        // Three PRs don't fit on the card: the open one stays and the earlier and closed ones
+        // move behind a button listing them.
+        let listButton = "task-pr-list-button-\(taskID)", link613 = "task-pr-link-\(taskID)-613"
+        let pastButton = try waitFor(listButton, timeout: .seconds(15)) { $0.value == "past" }
+        try assert(pastButton.name == "2 past. Show past pull requests", "The button counts the past PRs: \(pastButton.name)")
+        try assert(try query(link611) != nil, "The open PR stays on the card.")
+        try assert(try query(link612) == nil && query(link613) == nil, "The past PRs leave the card for the list.")
+        _ = try revealOnBoard(listButton)
+        try attach("The open PR stays on the card beside the past PRs button", elementID: "task-card-\(taskID)")
+        try click(waitFor(listButton))
+        let closed613 = try waitFor(link613, timeout: .seconds(10)) { $0.value == "closed" }
+        let earlier612 = try waitFor(link612, timeout: .seconds(5))
+        try assert(earlier612.top < closed613.top, "The list is oldest first.")
+        try attach("Switched branch: earlier and closed PRs listed")
+        try attach("The past PRs list: the earlier PR above the closed one", elementID: "task-pr-list-\(taskID)")
+        try keys("Escape")
+        try waitForAbsence(link613, timeout: .seconds(5))
 
         // The closed PR is replaced by a fresh one for the same branch.
         try "head.\(firstBranch)=611\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
         _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
         try assert(try worktreeRecords30(taskID).last?["pullRequestNumber"] as? Int == 614, "A later PR replaces the closed one")
         try assert(try pastPullRequestNumbers30(taskID) == [612, 613], "The closed PR joins the past ones")
-        _ = try waitFor("task-pr-link-\(taskID)-614", timeout: .seconds(15))
+        // With two open PRs, every PR moves into the list: the open ones first, then the past ones.
+        let allButton = try waitFor(listButton, timeout: .seconds(15)) { $0.value == "all" }
+        try assert(allButton.name == "4 PRs. Show pull requests", "The button counts every PR: \(allButton.name)")
+        try assert(try query(link611) == nil, "Several open PRs leave the card for the list.")
+        _ = try revealOnBoard(listButton)
+        try click(waitFor(listButton))
+        _ = try waitFor("task-pr-link-\(taskID)-614", timeout: .seconds(5))
+        let listedOrder = try [611, 614, 612, 613].map { try waitFor("task-pr-link-\(taskID)-\($0)").top }
+        try assert(listedOrder == listedOrder.sorted(), "Open PRs come first, then the past ones, each oldest first: \(listedOrder)")
+        try attach("Two open PRs: every PR listed, open ones first")
+        try attach("The pull request list, open ones above the past ones", elementID: "task-pr-list-\(taskID)")
+        try keys("Escape")
+        try waitForAbsence("task-pr-link-\(taskID)-614", timeout: .seconds(5))
 
         // The first worktree's PR merges; renewing just that worktree gives it a fresh branch.
         try "611=merged\nhead.\(firstBranch)=611\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
@@ -491,9 +515,16 @@ extension LinuxUIFixture {
         try assert(renewed[1]["branch"] as? String == "detect-switched", "The other worktree keeps its branch")
         try assert(renewed[1]["pullRequestNumber"] as? Int == 614, "The other worktree and its PR are unchanged.")
         try assert(try pastPullRequestNumbers30(taskID).sorted() == [611, 612, 613], "The merged PR is listed once with the past ones.")
+        // One open PR is left: it shows on the card again, and the merged one joins the past ones.
+        _ = try waitFor("task-pr-link-\(taskID)-614", timeout: .seconds(15))
+        let mergedButton = try waitFor(listButton, timeout: .seconds(15)) { $0.value == "past" }
+        try assert(mergedButton.name == "3 past. Show past pull requests", "The button counts the past PRs: \(mergedButton.name)")
+        _ = try revealOnBoard(listButton)
+        try click(waitFor(listButton))
         _ = try waitFor("task-pr-link-\(taskID)-611", timeout: .seconds(15)) { $0.value == "merged" }
-        try assert(try query("task-pr-link-\(taskID)-614") != nil, "The sibling's PR stays on the card.")
-        try attach("Renewed worktree: merged PR kept, sibling unchanged")
+        try attach("Renewed worktree: merged PR listed, sibling on the card")
+        try keys("Escape")
+        try waitForAbsence("task-pr-link-\(taskID)-611", timeout: .seconds(5))
 
         try "611=merged\n614=merged\nhead.detect-switched=614\n".write(to: stateURL, atomically: true, encoding: .utf8)
         // Once the sibling's PR merges too, the repository's one chip opens the renewed worktree,
