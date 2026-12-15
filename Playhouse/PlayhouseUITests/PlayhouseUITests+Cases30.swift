@@ -343,9 +343,9 @@ extension PlayhouseUITests {
         }
         let galleryIcons = images(try gallery.snapshot()).map { (label: $0.label, frame: $0.frame) }
         let galleryLabels = galleryIcons.map(\.label)
-        XCTAssertEqual(galleryIcons.count, 99, "The gallery shows each of PHIcon's 99 icons.")
-        XCTAssertEqual(Set(galleryLabels).count, 99, "The gallery shows each icon once.")
-        for name in ["archivebox", "tray", "bubble.left.and.bubble.right", "arrow.up", "arrow.triangle.branch", "sparkle", "lightbulb.max", "person.2"] {
+        XCTAssertEqual(galleryIcons.count, 100, "The gallery shows each of PHIcon's 100 icons.")
+        XCTAssertEqual(Set(galleryLabels).count, 100, "The gallery shows each icon once.")
+        for name in ["archivebox", "tray", "bubble.left.and.bubble.right", "arrow.up", "arrow.triangle.branch", "sparkle", "lightbulb.max", "person.2", "pause"] {
             XCTAssertTrue(galleryLabels.contains(name), "The gallery labels the \(name) icon with its name.")
         }
         attachScreenshot(named: "Icon gallery with every Playhouse icon", around: [gallery])

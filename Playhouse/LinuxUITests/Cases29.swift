@@ -653,10 +653,11 @@ extension LinuxUIFixture {
         let claudeHold = URL(fileURLWithPath: claude.path + ".mcp-status-hold")
         try "Hold the sign-in status.\n".write(to: claudeHold, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: claudeHold) }
-        // plugin:kit:helper is still connecting in Claude Code, and Codex answers codex-tool at
-        // once while codex-remote, slow to start, holds its answer until the page was reopened.
+        // Codex answers codex-tool at once while codex-remote, slow to start, holds its answer until
+        // the page was reopened. Playhouse waits 90 seconds for a server and each GTK read takes
+        // seconds, so only what needs codex-remote held runs before it is released; a server Claude
+        // Code is still connecting is checked on the later reopen, when nothing is held.
         let claudePending = URL(fileURLWithPath: claude.path + ".mcp-status-pending-plugin:kit:helper")
-        try "Still connecting.\n".write(to: claudePending, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: claudePending) }
         try "Hold codex-remote.\n".write(to: codexRemoteHold, atomically: true, encoding: .utf8)
         func logged(_ log: URL) -> [[String: Any]] {
@@ -689,15 +690,6 @@ extension LinuxUIFixture {
         try assert(exists("mcp-probing-codex-remote") && !exists("mcp-signin-codex-remote-codex"), "Codex hasn't answered for codex-remote yet.")
         try attach("Each server shows its status as it answers")
         try attach("A loader on the server Codex is still probing", elementID: "skills-page")
-        // A server Claude Code is still connecting shows a loader until it has settled.
-        try selectSkillsTab("Managed", picker: "mcp-tab-picker")
-        _ = try waitFor("mcp-connector-probing-plugin:kit:helper", timeout: .seconds(10))
-        try assert(exists("mcp-connector-signin-claude.ai Notes"), "The connectors that have settled already show.")
-        try attach("A server Claude Code is still connecting")
-        try attach("A loader on the server Claude Code is still connecting", elementID: "skills-page")
-        try FileManager.default.removeItem(at: claudePending)
-        try waitForAbsence("mcp-connector-probing-plugin:kit:helper", timeout: .seconds(20))
-        try assert(exists("mcp-connector-plugin:kit:helper"), "The settled server is still listed.")
         // Leaving the page and coming back while Codex is still answering shows what has
         // arrived at once and joins the check that is running instead of asking Codex again.
         try selectSkillsTab("Skills", picker: "skills-kind-picker")
@@ -750,8 +742,10 @@ extension LinuxUIFixture {
         try replaceText(in: waitFor("mcp-search"), with: "")
         _ = try waitFor("mcp-connector-plugin:kit:helper", timeout: .seconds(5))
 
-        // Opening the page again asks again, now with Codex unable to check codex-remote.
+        // Opening the page again asks again, now with Codex unable to check codex-remote and
+        // plugin:kit:helper still connecting in Claude Code.
         try "Fail the status request.\n".write(to: codexStatusFail, atomically: true, encoding: .utf8)
+        try "Still connecting.\n".write(to: claudePending, atomically: true, encoding: .utf8)
         try "Hold the sign-in status.\n".write(to: claudeHold, atomically: true, encoding: .utf8)
         try "Hold the sign-in status.\n".write(to: codexHold, atomically: true, encoding: .utf8)
         try selectSkillsTab("Skills", picker: "skills-kind-picker")
@@ -773,6 +767,15 @@ extension LinuxUIFixture {
         try assert(!exists("mcp-probing-codex-tool") && !exists("mcp-probing-codex-remote"), "Nothing is still being probed.")
         try attach("Opening the page when Codex can't be asked")
         try FileManager.default.removeItem(at: codexStatusFail)
+        // A server Claude Code is still connecting shows a loader until it has settled.
+        try selectSkillsTab("Managed", picker: "mcp-tab-picker")
+        _ = try waitFor("mcp-connector-probing-plugin:kit:helper", timeout: .seconds(10))
+        try assert(exists("mcp-connector-signin-claude.ai Notes"), "The connectors that have settled already show.")
+        try attach("A server Claude Code is still connecting")
+        try attach("A loader on the server Claude Code is still connecting", elementID: "skills-page")
+        try FileManager.default.removeItem(at: claudePending)
+        try waitForAbsence("mcp-connector-probing-plugin:kit:helper", timeout: .seconds(20))
+        try assert(exists("mcp-connector-plugin:kit:helper"), "The settled server is still listed.")
 
         let report = try unwrap(try runCLI(["mcp", "status", "--task", taskID])["result"] as? [String: Any], "status report")
         try assert((report["errors"] as? [String: Any])?.count == 0, "Both agents answer: \(report["errors"] ?? "nil")")

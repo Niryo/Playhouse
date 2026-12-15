@@ -618,7 +618,7 @@ extension TaskConversationView {
                     common: AtomCommon(testID: "goal-pause-resume-button", label: isPaused ? "Resume goal" : "Pause goal", help: isPaused ? "Resume goal" : "Pause goal"),
                     action: { Task { if isPaused { await resumeGoal(activeGoal) } else { _ = await mutateGoal("pause") } } }
                 ) {
-                    AtomIcon(props: IconProps(name: isPaused ? PHIcon.playFill.name : "pause"))
+                    AtomIcon(props: IconProps(name: isPaused ? PHIcon.playFill.name : PHIcon.pause.name))
                 }
                 AtomButton(
                     common: AtomCommon(

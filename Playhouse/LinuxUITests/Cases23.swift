@@ -84,6 +84,9 @@ extension LinuxUIFixture {
     func test_codex_async_questions_render_and_reply_as_followup() throws {
         _ = try cli(["task", "create", "--title", "Async Codex question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-async-question").path
+        // The steps below run while the fixture holds the first turn for the steered answer, and
+        // under load they take longer than its 120-second default.
+        try Data(Self.linuxFixtureHoldSeconds.utf8).write(to: fixture.root.appendingPathComponent("codex-fixture-async-question.question-hold-seconds"))
         try launchApp(defaultParent: fixture.parent.path)
         try openTask(named: "Async Codex question")
         try click(waitFor("message-composer"))
@@ -647,12 +650,13 @@ extension LinuxUIFixture {
         try click(waitFor("refresh-workspace-changes-button"))
         _ = try waitFor("workspace-change-unviewed-ephemeral.txt", timeout: .seconds(10))
 
-        try click(waitFor("workspace-change-unviewed-untracked.txt"))
+        // The reborn file and its reviewed entry lengthen the list past its visible area.
+        try click(revealInChangesList23("workspace-change-unviewed-untracked.txt"))
         try assertText23("workspace-diff-title", equals: "untracked.txt")
         try assertText23("workspace-diff-editor-status", equals: "Side-by-side")
         try assert(try diffEditorStatus23(showing: "untracked.txt") == "Editor 1 reused, showing untracked.txt",
                    "Reopening a diff must reuse the editor's first load instead of loading the editor again.")
-        try click(waitFor("workspace-change-unviewed-syntax.json"))
+        try click(revealInChangesList23("workspace-change-unviewed-syntax.json"))
         // Opening a diff selects it and clears the presentation together, so once the title names
         // the new file the status no longer presents the previous one.
         try assertText23("workspace-diff-title", equals: "syntax.json")
@@ -841,6 +845,23 @@ extension LinuxUIFixture {
             last = "label=\(element.label) value=\(element.value ?? "nil") name=\(element.name)"
             return element.label == expected || element.value == expected || element.name == expected
         }
+    }
+
+    /// Scrolls the sidebar's Changes list until row `id` lies inside its visible area, as
+    /// XCUITest scrolls an element into view before clicking it. The list shares the sidebar's
+    /// spare height with the spacer below it, so a long list scrolls with room left under it.
+    func revealInChangesList23(_ id: String) throws -> AccessibleElement {
+        let list = try waitFor("workspace-changes-list", timeout: .seconds(10))
+        var target = try waitFor(id, timeout: .seconds(10))
+        _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(list.midX), String(list.midY)])
+        for _ in 0..<40 {
+            guard target.top < list.top || target.bottom > list.bottom else { break }
+            _ = try command("/usr/bin/xdotool", ["click", target.top < list.top ? "4" : "5"])
+            Thread.sleep(forTimeInterval: 0.15)
+            target = try waitFor(id)
+        }
+        try assert(target.top >= list.top && target.bottom <= list.bottom, "\(id) should scroll into the Changes list: \(target.bounds) in \(list.bounds)")
+        return target
     }
 
     /// The side-by-side editor's presentation, as the macOS `monacoEditorStatus`.

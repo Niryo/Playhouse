@@ -849,8 +849,9 @@ extension LinuxUIFixture {
         // The success fixture answers a turn without asking questions, so a CLI send returns.
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-success").path
         // Leave room for the GTK accessibility snapshots to find and capture the held state,
-        // including when the board is busy laying out a second task.
-        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: ["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS": "25"])
+        // including when the board is busy laying out a second task. Under load the steps from the
+        // loading state to its screenshots have taken over 25 seconds.
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: ["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS": "45"])
         // A brand-new task has nothing to load: it shows its empty state at once.
         try click(waitFor("new-task-button", timeout: .seconds(15)))
         _ = try waitFor("empty-conversation", timeout: .seconds(4))

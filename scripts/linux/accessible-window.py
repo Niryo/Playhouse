@@ -371,7 +371,7 @@ def bounds(tree, node, pid):
     popups = [(wx - x, wy - y, ww, wh) for window_id, (wx, wy, ww, wh) in windows.items() if window_id != active]
     nested = nested_popover_origin(tree, node, popups)
     if nested is not None:
-        return [x + nested[0] + rect[0] + POPOVER_CONTENT_INSET, y + nested[1] + rect[1] + POPOVER_CONTENT_INSET, rect[2], rect[3]]
+        return [x + nested[0] + rect[0], y + nested[1] + rect[1], rect[2], rect[3]]
     inset = popover_content_inset(tree, node, popups)
     return [x + rect[0] + inset, y + rect[1] + inset, rect[2], rect[3]]
 
@@ -381,8 +381,11 @@ def nested_popover_origin(tree, node, popups):
     popover), GTK reports the inner popover and its content relative to the outer popover's
     surface, not the window. Its nearest ancestor the size of one of the app's popup windows,
     but not at that window's place, is the inner popover: the content's offset within it is
-    kept, and the popup window gives the origin. Returns the window-relative offset to add to
-    the node's rectangle, or None outside a nested popover."""
+    kept, and the popup window gives the origin. The outer popover is an ancestor at its own popup
+    window's place: without one, a widget in the window that happens to be the size of an open
+    popup (a 57 by 17 Recall button below a label's tooltip) is no popover. Returns the
+    window-relative offset to add to the node's rectangle, content inset included, or None
+    outside a nested popover."""
     if not popups:
         return None
     chain = []
@@ -390,14 +393,24 @@ def nested_popover_origin(tree, node, popups):
         if ancestor.role in WINDOW_ROLES or ancestor is tree.root:
             break
         chain.append(ancestor)
-    for rect in extents(tree, chain):
+    rects = extents(tree, chain)
+
+    def at_its_place(rect):
+        return any(abs(rect[2] - pw) <= 1 and abs(rect[3] - ph) <= 1 and abs(rect[1] - py) <= 1 and abs(rect[0] - px) <= 8
+                   for px, py, pw, ph in popups)
+
+    for index, rect in enumerate(rects):
         if rect is None:
             continue
+        if at_its_place(rect):
+            return None  # a popover of the window itself
         for px, py, pw, ph in popups:
             if abs(rect[2] - pw) <= 1 and abs(rect[3] - ph) <= 1:
-                if abs(rect[1] - py) <= 1 and abs(rect[0] - px) <= 8:
-                    return None  # a popover of the window itself
-                return (px - rect[0], py - rect[1])
+                if any(outer is not None and at_its_place(outer) for outer in rects[index + 1:]):
+                    inner_content = rects[index - 1] if index > 0 else None
+                    margin_reported = inner_content is not None and inner_content[0] - rect[0] > 1
+                    inset = NESTED_POPOVER_CONTENT_INSET if margin_reported else POPOVER_CONTENT_INSET
+                    return (px - rect[0] + inset, py - rect[1] + inset)
     return None
 
 
@@ -406,6 +419,14 @@ def nested_popover_origin(tree, node, popups):
 # where they're drawn (and hit) by this many pixels (measured on the repository picker and
 # repository settings popovers).
 POPOVER_CONTENT_INSET = int(os.environ.get("PLAYHOUSE_A11Y_POPOVER_INSET", "9"))
+# A popover opened from another popover is placed from its popup window's origin. GTK reports
+# some of them with their surface margin between the popover and its content (a Plugins menu
+# row's submenu: its content 12 pixels inside it), and the content's offset then already holds it
+# where it is drawn: the window inset put a one-row submenu's row 15 pixels below where it was drawn,
+# and a press there missed it. Others report their content at the popover's own origin (the
+# repository settings' branch menu, a menu button inside a popover) and need the window inset,
+# without which a press near a row's edge missed it.
+NESTED_POPOVER_CONTENT_INSET = int(os.environ.get("PLAYHOUSE_A11Y_NESTED_POPOVER_INSET", "0"))
 WINDOW_ROLES = {int(Atspi.Role.APPLICATION), int(Atspi.Role.FRAME)}
 
 

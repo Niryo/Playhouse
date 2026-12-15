@@ -177,7 +177,11 @@ extension LinuxUIFixture {
     /// Clicks the segment labeled `label` of a segmented picker.
     func selectSkillsTab(_ label: String, picker identifier: String = "skills-tab-picker") throws {
         _ = try waitFor(identifier, timeout: .seconds(5))
-        let segments = try queryInside(identifier)
+        // Describing an element takes several accessibility calls, so describing every node in the
+        // picker has taken a minute on a loaded machine. The segment named `label` is described
+        // alone; every node is read only when no segment carries the label as its name.
+        let named = try queryInside(identifier, id: "name:\(label)")
+        let segments = named.isEmpty ? try queryInside(identifier) : named
         guard let segment = segments.first(where: { $0.label == label || $0.name == label }) else {
             throw LinuxUITestFailure(message: "\(identifier) has no \(label) tab: \(segments.map(\.label))")
         }

@@ -71,6 +71,7 @@ var ICONS = [
   "network",
   "number",
   "paperclip",
+  "pause",
   "pause.circle.fill",
   "pencil",
   "pencil.line",

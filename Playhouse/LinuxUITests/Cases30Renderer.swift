@@ -105,9 +105,9 @@ extension LinuxUIFixture {
         let galleryElement = try waitFor("icon-gallery")
         let galleryIcons = try queryInside("icon-gallery").filter { $0.name != "Icon gallery" && !$0.name.isEmpty && $0.width > 0 }
         let galleryNames = Set(galleryIcons.map(\.name))
-        try assert(galleryIcons.count == 99 && galleryNames.count == 99,
-                   "The gallery shows each of PHIcon's 99 icons once: \(galleryIcons.count) icons, \(galleryNames.count) names")
-        for name in ["archivebox", "tray", "bubble.left.and.bubble.right", "arrow.up", "arrow.triangle.branch", "sparkle", "lightbulb.max", "person.2"] {
+        try assert(galleryIcons.count == 100 && galleryNames.count == 100,
+                   "The gallery shows each of PHIcon's 100 icons once: \(galleryIcons.count) icons, \(galleryNames.count) names")
+        for name in ["archivebox", "tray", "bubble.left.and.bubble.right", "arrow.up", "arrow.triangle.branch", "sparkle", "lightbulb.max", "person.2", "pause"] {
             try assert(galleryNames.contains(name), "The gallery labels the \(name) icon with its name.")
         }
         let archivebox = try unwrap(galleryIcons.first { $0.name == "archivebox" }, "the archivebox icon")

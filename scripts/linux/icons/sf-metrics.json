@@ -669,6 +669,16 @@
     ],
     "width" : 116
   },
+  "pause" : {
+    "height" : 95,
+    "ink" : [
+      12,
+      7,
+      52.5,
+      87.5
+    ],
+    "width" : 65
+  },
   "pause.circle.fill" : {
     "height" : 114,
     "ink" : [
