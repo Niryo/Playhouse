@@ -556,7 +556,11 @@ extension PlayhouseUITests {
         let release = URL(fileURLWithPath: executablePath + ".outcome-release")
         try? FileManager.default.removeItem(at: active)
         try? FileManager.default.removeItem(at: release)
-        try Data().write(to: hold, options: .atomic)
+        // The case releases the held turn itself (below, and in the defer). The hold names how
+        // long the fixture waits for that release before it exits: its default, 30 seconds, ran
+        // out under load while `whileTurnHeld` was still checking the card, and the app-server's
+        // exit blocked the task mid-step.
+        try "120".write(to: hold, atomically: true, encoding: .utf8)
         defer {
             try? "Release the answered fixture turn.\n".write(to: release, atomically: true, encoding: .utf8)
             _ = waitUntil({ !FileManager.default.fileExists(atPath: active.path) }, timeout: 10)
@@ -573,6 +577,7 @@ extension PlayhouseUITests {
         element("submit-ai-answers-button").click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: active.path) }, timeout: 10), "The fixture should hold after receiving answers so the task outcome can be reported.")
         try whileTurnHeld?()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: active.path), "The fixture turn must still be held when the case releases it.")
         if reportCompletedOutcome {
             XCTAssertTrue(waitUntil({
                 (try? self.taskRecord(id: taskID)?["status"] as? String) == "In Progress"

@@ -664,19 +664,30 @@ extension PlayhouseUITests {
         }
         attachScreenshot(named: "Repository chips: JavaScript beside native, the picker on Recent")
         // Five rows don't fit in 180 points: the last is below the fold until the list scrolls.
+        // Every row and its buttons carry a help tooltip. One that opens while a wheel scroll is
+        // under way swallows the rest of it (seen in the screen recording: the list stopped with
+        // its last row half shown), and the scrolls move the pointer onto the rows, where a slow
+        // run leaves it long enough for one to open. So each scroll starts with the pointer
+        // hovered off the rows, which closes any tooltip.
+        let hoverOffRows = { self.app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).hover() }
+        func reached(_ last: XCUIElement, in list: XCUIElement) -> Bool { last.frame.maxY <= list.frame.maxY + 1 && last.isHittable }
         for (list, last) in [(js("conversation-repository-list"), js("conversation-repository-recent-dotfiles")),
                              (native("native-conversation-repository-list"), native("native-conversation-repository-recent-dotfiles"))] {
             XCTAssertTrue(last.waitToExist(timeout: 5))
             XCTAssertGreaterThan(last.frame.maxY, list.frame.maxY + 1, "The last row starts below the list's bottom edge.")
             let restingMaxY = last.frame.maxY
+            hoverOffRows()
             list.scroll(byDeltaX: 0, deltaY: -200)
             XCTAssertTrue(waitUntil({ last.frame.maxY < restingMaxY - 1 }, timeout: 5), "The wheel scroll over the list moves it.")
-            XCTAssertTrue(waitUntil({ last.frame.maxY <= list.frame.maxY + 1 && last.isHittable }, timeout: 5), "Scrolling the list reaches its last row.")
+            // A tooltip that opened anyway cut that scroll short: scroll on from where it stopped.
+            for _ in 0..<2 {
+                guard !waitUntil({ reached(last, in: list) }, timeout: 2) else { break }
+                hoverOffRows()
+                list.scroll(byDeltaX: 0, deltaY: -200)
+            }
+            XCTAssertTrue(waitUntil({ reached(last, in: list) }, timeout: 5), "Scrolling the list reaches its last row.")
             XCTAssertEqual(list.frame.height, 180, accuracy: 1, "Scrolling leaves the list 180 points tall.")
-            // The pointer rests on a row after the first scroll; once its help tooltip opens, a
-            // wheel scroll that lands as it appears moves nothing. Hovering off the rows closes
-            // it, and the scroll below moves the pointer back too soon for another to open.
-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).hover()
+            hoverOffRows()
             list.scroll(byDeltaX: 0, deltaY: 200)
             // The next list's wheel scroll starts only once this one has come to rest at the top.
             XCTAssertTrue(waitUntil({ last.frame.maxY > list.frame.maxY + 1 }, timeout: 5), "Scrolling back up hides the last row again.")

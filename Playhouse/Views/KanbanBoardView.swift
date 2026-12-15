@@ -186,13 +186,7 @@ package struct TaskConversationPanel: PHView, Equatable {
     }
 }
 
-/// Equal to every other board: it takes nothing from its parent (its one constant aside), and
-/// its own states, environment and store reads update it. The GTK window's body runs again for
-/// its app bar's pages (Settings, the Plugin Catalog) and plugin reloads; behind `.equatable()`
-/// the board keeps its layouts through them (see "Layout reuse" in docs/linux-ui-porting.md).
-package struct KanbanBoardView: PHView, Equatable {
-    package static func == (lhs: Self, rhs: Self) -> Bool { true }
-
+package struct KanbanBoardView: PHView {
     package let boardSidebarWidth = ChatSidebarLayout.boardSidebarWidth
     @PHAppStorage(ChatSidebarLayout.widthKey, store: WorkspaceSettings.preferencesStore)
     package var storedChatSidebarWidth = Double(ChatSidebarLayout.defaultWidth)
@@ -1277,3 +1271,15 @@ package struct PluginAlertModifier: PHViewModifier {
         _alert = alert
     }
 }
+
+#if os(Linux)
+/// Equal to every other board: it takes nothing from its parent (its one constant aside), and
+/// its own states, environment and store reads update it. The GTK window's body runs again for
+/// its app bar's pages (Settings, the Plugin Catalog) and plugin reloads; behind `.equatable()`
+/// the board keeps its layouts through them (see "Layout reuse" in docs/linux-ui-porting.md).
+/// GTK only: SwiftUI compares an equatable view by its `==` even without `.equatable()`, and on
+/// macOS an always-equal board kept the parallel chat bubbles shown after one had closed.
+extension KanbanBoardView: Equatable {
+    package static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+#endif
