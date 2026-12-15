@@ -175,7 +175,8 @@ extension LinuxUIFixture {
         let menuID = "conversation-repository-worktree-menu"
         func branchValue() -> String { self.accessibleLabelOrValue(of: (try? self.query("conversation-repository-branch-value")) ?? nil) }
         func openWorktreeMenu(listing item: String) throws -> AccessibleElement {
-            try click(waitFor(menuID))
+            // A renamed branch widens the menu button, which re-lays out after its label changes.
+            try click(waitForStableFrame(menuID))
             return try waitFor(item, timeout: .seconds(5))
         }
         try click(waitFor(badgeID, timeout: .seconds(10)))

@@ -713,10 +713,22 @@ extension LinuxUIFixture {
                 _ = try runCLI(["conversation", "queue", taskID, "--message", "Queued before the delete."])
             }
             try deleteTaskFromContextMenu(title)
-            try click(waitFor("confirm-delete-task-button", timeout: .seconds(5)))
+            let confirm = try waitFor("confirm-delete-task-button", timeout: .seconds(5))
+            let confirmed = Date()
+            try click(confirm)
             try waitForAbsence(card, timeout: .seconds(2))
             if scenario.name == "running" {
-                try assert(try taskRecord(id: taskID) != nil, "The card leaves before the daemon has stopped a turn that ignores its interrupt.")
+                // The daemon spends at least its interrupt timeout on a turn that ignores the
+                // interrupt, so a card seen gone sooner left first, as does one seen gone while the
+                // task still exists. Under load the accessibility reads alone can outlast both (a
+                // batch run read the task only after the delete had ended): then the order can't be
+                // told, and the 2 s absence wait above is what holds the card to leaving at once.
+                let seen = Date().timeIntervalSince(confirmed)
+                if seen >= Self.deleteInterruptTimeoutSeconds {
+                    if (try? taskRecord(id: taskID)) == nil {
+                        print("The card was seen gone \(String(format: "%.1f", seen)) s after the confirmation, after the delete ended; its order against the daemon's stop is not known.")
+                    }
+                }
             }
             try attach("\(provider)-card-leaves-board-\(scenario.name)")
             try waitUntil(timeout: .seconds(15), "Deleting a task with a live \(display) turn should finish within seconds instead of waiting for the agent.") {

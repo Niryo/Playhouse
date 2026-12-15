@@ -1120,6 +1120,13 @@ def main():
                 # Lets a test observe the cached list before discovery replaces it.
                 if Path(str(sys.argv[0]) + ".models-delay").exists():
                     time.sleep(8)
+                # `<executable>.models-hold` holds the list until the test removes it (at most
+                # 60 s), as the Codex fixture's does, for a window that under load opens its
+                # picker later than the 8-second delay.
+                models_hold = Path(str(sys.argv[0]) + ".models-hold")
+                hold_deadline = time.monotonic() + 60
+                while models_hold.exists() and time.monotonic() < hold_deadline:
+                    time.sleep(0.1)
                 response = {"claude_code_version": "2.1.308 (Claude Code fixture)",
                             "models": models,
                             "commands": fixture_commands(), "agents": [],

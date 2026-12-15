@@ -501,15 +501,18 @@ extension LinuxUIFixture {
             try FileManager.default.removeItem(at: modelsOverride)
         }
         try seedClaudeModelCache([["value": "cached-model", "displayName": "Cached Claude Model"]])
-        let modelsDelay = URL(fileURLWithPath: claudeExecutable.path + ".models-delay")
-        try Data().write(to: modelsDelay)
+        // Discovery holds until the picker has shown the cached option: under load, opening the
+        // task and its picker outlasted the fixture's 8 s `.models-delay`.
+        let modelsHold = URL(fileURLWithPath: claudeExecutable.path + ".models-hold")
+        try Data().write(to: modelsHold)
+        defer { try? FileManager.default.removeItem(at: modelsHold) }
         let persistedClaudeModels = try models(claudeTaskID, cached: true)
         try assert(persistedClaudeModels.first?["name"] as? String == "Cached Claude Model", "A fresh bridge request should read the seeded real preferences cache: \(persistedClaudeModels)")
         try openTask(named: "Claude cached models")
         let claudePicker = try waitFor("model-picker-menu", timeout: .seconds(5))
         try click(claudePicker)
         _ = try waitFor("model-option-cached-model", timeout: .seconds(5))
-        try? FileManager.default.removeItem(at: modelsDelay)
+        try? FileManager.default.removeItem(at: modelsHold)
         _ = try waitFor("model-option-claude-opus-5-5", timeout: .seconds(15))
         try waitForAbsence("model-option-cached-model", timeout: .seconds(5))
         try assert(try query("model-option-default") == nil, "No Default option.")
