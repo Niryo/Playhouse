@@ -346,7 +346,16 @@ def x11_windows(pid):
         matches = re.findall(r"^\s*(?:Absolute upper-left [XY]|Width|Height):\s*(-?\d+)\s*$",
                              status.stdout, flags=re.MULTILINE)
         if status.returncode == 0 and len(matches) == 4:
-            windows[window_id] = [int(value) for value in matches]
+            x, y, width, height = (int(value) for value in matches)
+            # Under a compositor GTK draws a window's shadow inside its X window and names that
+            # margin (left, right, top, bottom) in _GTK_FRAME_EXTENTS; its widgets start inside it.
+            frame = subprocess.run(
+                ["xprop", "-id", window_id, "_GTK_FRAME_EXTENTS"],
+                check=False, capture_output=True, text=True, env=environment,
+            ).stdout.partition("=")[2]
+            margins = [int(value) for value in re.findall(r"\d+", frame)]
+            left, right, top, bottom = margins if len(margins) == 4 else (0, 0, 0, 0)
+            windows[window_id] = [x + left, y + top, width - left - right, height - top - bottom]
     return windows
 
 

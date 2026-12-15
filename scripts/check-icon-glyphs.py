@@ -4,7 +4,7 @@
 Every `PHIcon` case names an SF Symbol (`sfSymbolName`). The GTK app draws the SVG it bundles
 for that symbol (`Playhouse/Resources/LinuxIcons/<name>.svg`), so this checks that each case
 has exactly one glyph, that each glyph carries its SF frame (`width`, `height`) and colors
-itself only through GTK's symbolic classes, and that the generator's inputs and the Icon
+itself only in GTK's symbolic foreground, as its shapes' symbolic classes say, and that the generator's inputs and the Icon
 catalog page's gallery list the same icons. It runs as the app's first build phase, in scripts/test-e2e.sh,
 in the Linux CI workflow and whenever a Linux build stages its assets.
 
@@ -18,7 +18,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SHAPES = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon"}
-SYMBOLIC = re.compile(r"\b(foreground|success|warning|error)-(fill|stroke)\b")
+SYMBOLIC = re.compile(r"\bforeground-(fill|stroke)\b")
+# GtkSvg's symbolic foreground (black elsewhere). GTK 4.24 colors a shape from its symbolic classes
+# only with GTK_SVG_TRADITIONAL_SYMBOLIC and fills an unpainted shape black, so each shape names it.
+FOREGROUND = "url(#gpa:foreground) rgb(0,0,0)"
 
 
 def symbol_names(source):
@@ -46,10 +49,17 @@ def check_glyph(path):
     shapes = 0
     for element in root.iter():
         name = element.tag.rsplit("}", 1)[-1]
-        for attribute in ("fill", "stroke", "color"):
+        classes = element.get("class", "").split() if name in SHAPES else []
+        # A shape paints what its classes say in GtkSvg's symbolic foreground, and nothing else.
+        expected = {
+            "fill": FOREGROUND if "foreground-fill" in classes else "none" if "transparent-fill" in classes else None,
+            "stroke": FOREGROUND if "foreground-stroke" in classes else None,
+            "color": None,
+        }
+        for attribute, paint in expected.items():
             value = element.get(attribute)
-            if value is not None and value != "none":
-                problems.append(f"{path.name}: <{name}> sets {attribute}={value!r}; use a symbolic class")
+            if value != paint:
+                problems.append(f"{path.name}: <{name}> sets {attribute}={value!r}, not {paint!r} as its classes say")
         if element.get("style"):
             problems.append(f"{path.name}: <{name}> has a style attribute")
         if name in SHAPES:

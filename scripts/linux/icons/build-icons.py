@@ -37,6 +37,15 @@ CLASSES = {
     "fill": "foreground-fill",
     "both": "foreground-stroke foreground-fill",
 }
+# GtkSvg's symbolic foreground, with black for other renderers. GTK 4.22 also colors a shape from
+# its classes alone, but GTK 4.24 only does that with GTK_SVG_TRADITIONAL_SYMBOLIC (which ignores
+# stroke-width), and fills a shape with no paint in black.
+FOREGROUND = "url(#gpa:foreground) rgb(0,0,0)"
+PAINTS = {
+    "stroke": {"fill": "none", "stroke": FOREGROUND},
+    "fill": {"fill": FOREGROUND},
+    "both": {"fill": FOREGROUND, "stroke": FOREGROUND},
+}
 SOURCES = {
     # directory under the sources root, default mode, design grid size
     "lucide": ("lucide/icons", "stroke", 24),
@@ -105,6 +114,7 @@ def body(spec, sources, stroke):
         for name, attributes in items:
             attributes = dict(attributes)
             attributes["class"] = CLASSES[mode]
+            attributes.update(PAINTS[mode])
             # GtkSvg doesn't inherit stroke styling from a group or the root, so each shape carries it.
             if mode != "fill":
                 attributes.setdefault("stroke-width", f"{stroke / scale:.4g}")

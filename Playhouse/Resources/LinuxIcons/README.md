@@ -9,8 +9,12 @@ whose silhouette matches the symbol, or by hand where none does.
 executables, the `.deb` included.
 
 Each SVG is symbolic: its shapes carry GTK's `foreground-stroke`, `foreground-fill` and
-`transparent-fill` classes and no colors, so GTK's SVG renderer (`GtkSvg`, GTK 4.22) draws
-them in the widget's color and thickens their strokes with the icon's weight. Its `width`
+`transparent-fill` classes and paint only in GtkSvg's symbolic foreground
+(`url(#gpa:foreground) rgb(0,0,0)`, black in other renderers), so GTK's SVG renderer
+(`GtkSvg`) draws them in the widget's color and thickens their strokes with the icon's
+weight. GTK 4.22 colors a shape from its classes alone, but GTK 4.24 does that only in its
+traditional symbolic mode (which ignores `stroke-width`) and otherwise fills a shape with no
+paint in black, so the paint is spelled out; GTK 4.22 draws both forms the same. Its `width`
 and `height` are the SF Symbol's SwiftUI frame at 100 points, regular weight, and its
 `viewBox` places the drawing on the symbol's measured ink box with SF's regular stroke
 (8.25 points at 100 points), so an icon takes the symbol's frame, optical size and baseline
@@ -19,7 +23,7 @@ at any point size. The GTK weights that give SF Symbols' heavier strokes are in
 
 `scripts/check-icon-glyphs.py` fails the build (the app's first build phase, the Linux
 asset staging, `scripts/test-e2e.sh` and CI) when a `PHIcon` case has no glyph, a glyph has
-no frame or sets a color, or the Icon catalog page's gallery doesn't list every icon. The
+no frame or paints a shape in anything but the symbolic foreground its classes name, or the Icon catalog page's gallery doesn't list every icon. The
 gallery's atom snapshots (`icon-gallery.*` in `scripts/atom-snapshots/catalog-fixtures.json`)
 show every icon on macOS beside Linux.
 
