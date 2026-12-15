@@ -423,6 +423,19 @@ if ! rsync -a --delete --exclude='.git' --exclude='.build/' --exclude='DerivedDa
 	printf 'Could not synchronize the current checkout into the Tart artifact share.\n' >&2
 	exit 74
 fi
+# The host's load decides how fast every guest step runs: other VMs and builds on
+# the host have slowed whole cases past their allowance. Sample it every 20 seconds
+# with its busiest processes, so a slow or timed-out case can be matched to it.
+host_load_log="${run_artifacts}/host-load.log"
+host_runner_pid=$$
+(
+	while kill -0 "$host_runner_pid" 2>/dev/null; do
+		printf '%s load=%s top=%s\n' "$(date -u +%H:%M:%S)" "$(sysctl -n vm.loadavg | awk '{ print $2 }')" \
+			"$(ps -Ao pcpu=,pid=,comm= -r | head -3 | awk '{ cpu = $1; pid = $2; sub(/^ *[0-9.]+ +[0-9]+ +/, ""); n = split($0, path, "/"); printf "%s%s[%s]:%s", (NR > 1 ? "," : ""), path[n], pid, cpu }')"
+		sleep 20
+	done
+) > "$host_load_log" 2>/dev/null &
+host_load_sampler_pid=$!
 set +e
 tart exec -i "$vm_name" /bin/bash -s -- "$run_id" "${live_provider:-none}" "$reset_vm_state" "${PLAYHOUSE_UI_BATCH_SIZE:-}" "${PLAYHOUSE_UI_BUILD_TIMEOUT_SECONDS:-}" "${PLAYHOUSE_UI_TEST_TIMEOUT_SECONDS:-}" "${ui_cases[@]}" <<'GUEST_SCRIPT'
 set -uo pipefail
@@ -664,6 +677,12 @@ exit "$test_status"
 GUEST_SCRIPT
 test_status=$?
 set -e
+kill "$host_load_sampler_pid" >/dev/null 2>&1 || true
+wait "$host_load_sampler_pid" 2>/dev/null || true
+printf 'Host load (1-minute average): median %s, peak %s (%s)\n' \
+	"$(awk -F'load=' '{ split($2, value, " "); print value[1] + 0 }' "$host_load_log" | sort -n | awk '{ v[NR] = $1 } END { print (NR ? v[int((NR + 1) / 2)] : 0) }')" \
+	"$(awk -F'load=' '{ split($2, value, " "); if (value[1] + 0 > peak) peak = value[1] + 0 } END { print peak + 0 }' "$host_load_log")" \
+	"$host_load_log"
 # `tart exec` can report success for a guest script that failed (a reference render that
 # crashed left the old references in place), so the status the guest recorded decides.
 if (( test_status == 0 )) && [[ -s "${run_artifacts}/exit-status.txt" ]]; then

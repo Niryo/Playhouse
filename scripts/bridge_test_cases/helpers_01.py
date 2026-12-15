@@ -364,6 +364,21 @@ class BridgeTestHelpers01:
         log = socket_path.with_name(socket_path.name + ".log")
         text = log.read_text(encoding="utf-8") if log.is_file() else ""
         return {int(pid) for pid in re.findall(r"playhouse-daemon\[(\d+)\]", text)}
+    @staticmethod
+    def lingering_daemon_report(pid, service):
+        """What can still hold a daemon up that should have idled out: its log, its open
+        Unix sockets (each a caller's connection) and its child processes."""
+        socket_path = BridgeTestHelpers01.bridge_socket(service)
+        log = socket_path.with_name(socket_path.name + ".log")
+        sections = [f"daemon log:\n{log.read_text(encoding='utf-8')[-4000:] if log.is_file() else '(none)'}"]
+        for title, command in [("open Unix sockets", ["lsof", "-a", "-U", "-p", str(pid)]),
+                               ("child processes", ["pgrep", "-l", "-P", str(pid)])]:
+            try:
+                output = subprocess.run(command, capture_output=True, text=True, timeout=10).stdout
+            except (OSError, subprocess.TimeoutExpired) as error:
+                output = f"({error})"
+            sections.append(f"{title}:\n{output or '(none)'}")
+        return "\n".join(sections)
     def wait_until_process_exits(self, pid, timeout):
         deadline = time.monotonic() + timeout
         while self.process_is_running(pid) and time.monotonic() < deadline:

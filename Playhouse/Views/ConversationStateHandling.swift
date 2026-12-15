@@ -401,11 +401,14 @@ extension TaskConversationView {
     /// alone after an ordinary turn of a task that has no goal (every Claude turn calls this).
     package func refreshGoalAfterTurn(completedTurnID: String?, skipsWithoutGoal: Bool = false) async {
         let hadGoal = activeGoal != nil
-        activeGoal = try? await conversationManager.goal(taskID: task.id)
+        goalAfterTurnReadCount += 1
+        let goal = try? await conversationManager.goal(taskID: task.id)
+        activeGoal = goal
         goalStatusUpdatedAt = .now
-        if skipsWithoutGoal, !hadGoal, activeGoal == nil { return }
+        if skipsWithoutGoal, !hadGoal, goal == nil { return }
         await refreshGoalConversation()
-        guard let activeGoal, activeGoal.status == "complete" else { return }
+        // This turn's own read decides: the shown goal can change while history is reread.
+        guard let activeGoal = goal, activeGoal.status == "complete" else { return }
         reconcileGoalGeneration(with: activeGoal)
         guard let generationID = currentGoalGenerationID,
               !goalAchievementTimelineEntries.contains(where: { $0.id == generationID }) else { return }

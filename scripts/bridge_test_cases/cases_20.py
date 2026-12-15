@@ -454,7 +454,9 @@ class BridgeTestCases20:
             deadline = time.monotonic() + 20
             while self.process_is_running(daemon_pid) and time.monotonic() < deadline:
                 time.sleep(0.25)
-            self.assertFalse(self.process_is_running(daemon_pid), "Once the sign-in is over, the idle bridge exits again.")
+            if self.process_is_running(daemon_pid):
+                self.fail("Once the sign-in is over, the idle bridge exits again.\n"
+                          + self.lingering_daemon_report(daemon_pid, lifecycle["PLAYHOUSE_BRIDGE_SERVICE_NAME"]))
 
         never = self.assert_success(call("authenticate-wait", "--provider", "claude", "--name", "never-started"))
         self.assertFalse(never["signedIn"], "Waiting for a sign-in that was never started reports it.")

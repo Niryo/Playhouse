@@ -163,6 +163,9 @@ package struct TaskConversationView: PHView {
     @PHState package var currentGoalTimeBaselineSeconds: Double?
     @PHState package var isGoalExpanded = false
     @PHState package var goalStatusUpdatedAt = Date.now
+    /// Counts the goal reads a Claude turn's end starts, so a read its start began earlier, and
+    /// that returns later, can't show the goal as still pursued after the end read found it met.
+    @PHState package var goalAfterTurnReadCount = 0
     @PHState package var modelOptions: [ConversationModelOption] = []
     @PHState package var selectedModelID = ""
     @PHState package var selectedEffort: ConversationEffort = .medium
@@ -1022,11 +1025,15 @@ package struct TaskConversationView: PHView {
             // recording an achievement twice is a no-op.
             guard provider == .claude, !isReadOnly else { return }
             if states.contains(true) {
+                let readsAfterTurnBefore = goalAfterTurnReadCount
                 Task { @MainActor in
                     // A goal turn another caller sent shows as soon as the session records its command.
                     // Until then the session still reads as before (none, or the last goal met), so
-                    // only an active goal replaces what the window shows.
-                    if let goal = try? await conversationManager.goal(taskID: task.id), goal.status == "active" { activeGoal = goal }
+                    // only an active goal replaces what the window shows. A turn that ends right after
+                    // it starts has its end read the goal too; this read, begun first, may return last.
+                    let goal = try? await conversationManager.goal(taskID: task.id)
+                    guard goalAfterTurnReadCount == readsAfterTurnBefore else { return }
+                    if let goal, goal.status == "active" { activeGoal = goal }
                     goalStatusUpdatedAt = .now
                 }
                 return
