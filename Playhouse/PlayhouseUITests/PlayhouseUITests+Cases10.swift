@@ -244,8 +244,11 @@ extension PlayhouseUITests {
                       "The answer written before the close-turn signal must be the visible response, not collapsed commentary.")
         XCTAssertTrue(visibleTexts(containing: closing).firstMatch.waitToExist(timeout: 5),
                       "The closing line Claude adds after the signal belongs to the same answer.")
+        XCTAssertEqual(visibleTexts(containing: intent).count, 0,
+                       "Text written before an ordinary tool stays collapsed commentary.")
         attachScreenshot(named: "standalone-chat-answer-is-the-response")
 
+        XCTAssertTrue(expandActivityDetails(), "Worked for should expand.")
         let activityDetails = element("codex-activity-details")
         XCTAssertTrue(activityDetails.waitToExist(timeout: 5), "Worked for should expand.")
         // A progress bubble is a Markdown atom whose prose text view carries its text as the
@@ -513,7 +516,7 @@ extension PlayhouseUITests {
         }
         let disclosure = element("codex-activity-disclosure")
         XCTAssertTrue(disclosure.waitToExist(timeout: 20), "The settled turn shows its Worked for summary.")
-        XCTAssertTrue((disclosure.value as? String ?? "").hasPrefix("Expanded"), "Worked for stays expanded while the lines are visible.")
+        XCTAssertTrue((disclosure.value as? String ?? "").hasPrefix("Collapsed"), "Worked for stays collapsed while the lines are visible.")
         attachScreenshot(named: "standalone-chat-recalling-lines")
 
         send("recall-earlier-pages")

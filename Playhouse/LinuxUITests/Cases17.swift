@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases17.swift.
 extension LinuxUIFixture {
-    // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, an expanded Worked for shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
+    // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, Worked for folds closed; opening it shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
     func test_claude_running_turn_shows_tool_calls_after_their_messages() throws {
         let executable = try installClaudeFixtureExecutable(named: "claude-fixture-timeline-tools")
         // The fixture holds its turn after the call that followed its second message.
@@ -106,7 +106,11 @@ extension LinuxUIFixture {
         try waitForAbsence(groupID)
         try waitForAbsence("codex-activity-thinking")
         let workedFor = try waitFor("codex-activity-disclosure", timeout: .seconds(15)) { $0.label.hasPrefix("Worked for") || $0.name.hasPrefix("Worked for") }
-        try assert((workedFor.value ?? "").hasPrefix("Expanded"), "Worked for starts expanded.")
+        try assert((workedFor.value ?? "").hasPrefix("Collapsed"), "The final answer folds Working for into a collapsed Worked for: \(workedFor.value ?? "")")
+        try assert(try query("codex-activity-details") == nil, "The folded Worked for hides its calls.")
+        // Playhouse's outcome nudge can follow the answer, leaving the header above the viewport.
+        try assert(try revealInConversation("codex-activity-disclosure"), "The finished turn's Worked for should scroll into view.")
+        try toggleDisclosure("codex-activity-disclosure", to: "Expanded")
         _ = try waitFor("codex-activity-details", timeout: .seconds(5))
         let workedGroupID = "codex-activity-tool-group-\(callIDs[1])"
         let workedGroup = try waitFor(workedGroupID)
@@ -604,7 +608,7 @@ extension LinuxUIFixture {
         try assert((history["messages"] as? [Any])?.count == 0, "Rejecting the image must not create history.")
     }
 
-    // case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer shows an expanded Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
+    // case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer folds the section into a collapsed Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
     func test_conversation_shows_mcp_and_dynamic_tool_activity() throws {
         let executable = codexFixture(named: "codex-fixture-tool-activity")
         try assert(FileManager.default.isExecutableFile(atPath: executable.path), "The tool activity fixture should be installed.")
@@ -759,10 +763,15 @@ extension LinuxUIFixture {
         let workedFor = try waitFor("codex-activity-disclosure", timeout: .seconds(30)) {
             $0.label.hasPrefix("Worked for") || $0.name.hasPrefix("Worked for")
         }
-        try assert((workedFor.value ?? "").hasPrefix("Expanded"), "Worked for should start expanded: \(workedFor.value ?? "")")
+        try assert((workedFor.value ?? "").hasPrefix("Collapsed"), "The final answer should fold the open section back into a clean Worked for: \(workedFor.value ?? "")")
         try waitForAbsence(thinking)
-        try attach("worked-for-after-the-final-answer")
+        try attach("worked-for-closes-when-the-final-answer-arrives")
+        var reopenAttempts = 0
         try waitUntil(timeout: .seconds(30), "Lifecycle completions should update the existing rows.") {
+            if try query(details) == nil {
+                try expandCollapsedWorkedFor(attempts: &reopenAttempts)
+                return false
+            }
             let shown = try activityRowShows("item_fixture_mcp_call", "Completed")
                 && activityRowShows("item_fixture_dynamic_call", "Failed")
                 && activityRowShows("item_fixture_dynamic_legacy", "Completed")

@@ -199,8 +199,10 @@ extension LinuxUIFixture {
         // Settling re-renders the transcript (commentary folds into Worked for), so the answer can briefly be mid-layout.
         _ = try waitForBubble(containing: answer)
         _ = try waitForBubble(containing: closing, timeout: .seconds(5))
+        try assert(try transcriptBubbles(containing: intent).isEmpty, "Text written before an ordinary tool stays collapsed commentary.")
         try attach("standalone-chat-answer-is-the-response")
 
+        try click(waitFor("codex-activity-disclosure"))
         let activityDetails = try waitFor("codex-activity-details", timeout: .seconds(5))
         // A progress bubble is a Markdown atom identified by the provider message it was built from.
         func progressBubbles(forMessageID messageID: String) throws -> [AccessibleElement] {
@@ -611,7 +613,7 @@ extension LinuxUIFixture {
             try assert(waitForRecallLabel(index, title), "The line for \(title) stays once the turn settles.")
         }
         let disclosure = try waitFor("codex-activity-disclosure", timeout: .seconds(20))
-        try assert((disclosure.value ?? "").hasPrefix("Expanded"), "Worked for stays expanded while the lines are visible: \(String(describing: disclosure.value))")
+        try assert((disclosure.value ?? "").hasPrefix("Collapsed"), "Worked for stays collapsed while the lines are visible: \(String(describing: disclosure.value))")
         try attach("standalone-chat-recalling-lines")
 
         try send("recall-earlier-pages")

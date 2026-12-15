@@ -249,7 +249,7 @@ extension PlayhouseUITests {
             summaries: ["in /tmp/playhouse-fixture", "in /tmp/playhouse-fixture"]
         )
     }
-    // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, an expanded Worked for shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
+    // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, Worked for folds closed; opening it shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
     func test_claude_running_turn_shows_tool_calls_after_their_messages() throws {
         let executable = dataDirectory.appendingPathComponent("claude-fixture-timeline-tools")
         try copyFixtureFile(at: WorkspaceFixture.root.appendingPathComponent("claude-fixture-ui"), to: executable)
@@ -359,7 +359,9 @@ extension PlayhouseUITests {
                       "Once the turn finishes, its calls leave the transcript.")
         XCTAssertFalse(group.exists, "The inline group leaves with its calls when the turn settles.")
         XCTAssertTrue(waitUntil({ !self.element("codex-activity-thinking").exists }, timeout: 5))
-        XCTAssertEqual(disclosure.value as? String, "Expanded, down chevron", "Worked for starts expanded.")
+        XCTAssertTrue(waitUntil({ disclosure.value as? String == "Collapsed, right chevron" }, timeout: 5),
+                      "The final answer folds Worked for closed.")
+        XCTAssertTrue(expandLatestWorkedFor(), "The finished turn should offer its Worked for list.")
         let details = element("codex-activity-details")
         let workedGroup = element("codex-activity-tool-group-\(callIDs[1])")
         XCTAssertTrue(workedGroup.waitToExist(timeout: 5))
@@ -400,7 +402,7 @@ extension PlayhouseUITests {
         let history = try runCLI(["conversation", "history", taskID])["result"] as? [String: Any]
         XCTAssertEqual((history?["messages"] as? [Any])?.count, 0)
     }
-    // case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer shows an expanded Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
+    // case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer folds the section into a collapsed Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
     func test_conversation_shows_mcp_and_dynamic_tool_activity() throws {
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-tool-activity").path
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: try XCTUnwrap(codexFixtureExecutable)))
@@ -556,12 +558,14 @@ extension PlayhouseUITests {
                 format: "identifier == %@ AND label CONTAINS %@", "codex-activity-row-\(id)", status
             )).firstMatch.exists
         }
-        // The final answer keeps the outer disclosure open.
+        // The final answer folds the turn's activity into a collapsed Worked for; open it once settled.
         XCTAssertTrue(waitUntil({ self.element("codex-activity-disclosure").exists && self.element("codex-activity-disclosure").label.hasPrefix("Worked for") }, timeout: 30), "The turn should settle into Worked for.")
-        XCTAssertEqual(element("codex-activity-disclosure").value as? String, "Expanded, down chevron",
-                       "Worked for should start expanded.")
+        XCTAssertTrue(waitUntil({ self.element("codex-activity-disclosure").value as? String == "Collapsed, right chevron" }, timeout: 5),
+                      "The final answer should fold the section into a collapsed Worked for.")
         XCTAssertTrue(waitUntil({ !thinking.exists }, timeout: 5), "Thinking should stop when the tools finish.")
-        attachAppWindowScreenshot(named: "Worked for after the final answer")
+        XCTAssertFalse(activityDetails.exists, "A collapsed Worked for hides the turn's activity rows.")
+        attachScreenshot(named: "Worked for closes when the final answer arrives")
+        XCTAssertTrue(expandActivityDetails(), "The settled Worked for opens.")
         XCTAssertTrue(waitUntil({
             let shown = activityRowShows("item_fixture_mcp_call", "Completed")
                 && activityRowShows("item_fixture_dynamic_call", "Failed")
@@ -613,7 +617,9 @@ extension PlayhouseUITests {
         XCTAssertEqual(savedActivities.filter { $0["id"] as? String == "item_fixture_dynamic_call" }.count, 1)
         element("back-to-board-button").click()
         openTask(named: "Tool activity")
-        XCTAssertEqual(activityDisclosure.value as? String, "Expanded, down chevron")
+        XCTAssertTrue(waitUntil({ activityDisclosure.value as? String == "Collapsed, right chevron" }, timeout: 15),
+                      "The reopened settled turn shows a collapsed Worked for.")
+        XCTAssertTrue(expandActivityDetails(activityDisclosure), "The reopened Worked for opens.")
         let reloadedActivityDetails = element("codex-activity-details")
         XCTAssertTrue(reloadedActivityDetails.waitToExist(timeout: 5))
         openToolCallGroup("codex-activity-tool-group-item_playhouse_subagent")
