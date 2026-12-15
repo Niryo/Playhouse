@@ -9,7 +9,8 @@ import PlayhouseUI
 /// of atoms, and it does only what a JavaScript plugin can:
 /// - the create button runs `task.pr.create`;
 /// - each linked pull request (and those of worktrees the task removed) is a
-///   link coloured by what `task.pr.status` last reported;
+///   link coloured by what `task.pr.status` last reported; past two, the
+///   ones the card has no room for open from a button in a `Popover`;
 /// - in Review, a task whose pull requests have all merged gets a check that
 ///   moves it to Done (`Playhouse.ui.moveTask`, trusting the merge it just
 ///   saw), and one whose local branch and pull request have diverged is
@@ -37,6 +38,8 @@ package struct PullRequestsPlugin: PHView {
     /// can't act on isn't retried in a loop.
     @PHState private var attemptedSyncSignature: String?
     @PHState private var isPollScheduled = false
+    /// Whether the list of the pull requests the card has no room for is open.
+    @PHState private var isListPresented = false
 
     private var task: [String: PluginValue] { props["task"]?.object ?? [:] }
     private var taskID: String { task["id"]?.string ?? "" }
@@ -151,30 +154,107 @@ package struct PullRequestsPlugin: PHView {
         }
     }
 
-    /// Pull requests from before the task renewed its worktree stay on the
-    /// card (merged ones in purple), ahead of the current ones.
-    @PHViewBuilder
-    private var links: some PHView {
+    /// A pull request as the card shows it, with the colour its state gives it.
+    private struct ShownLink {
+        var link: PullRequestLink
+        var health: PullRequestHealth?
+        /// From before the task renewed or switched its worktree's branch.
+        var past: Bool
+        /// Still open on a current worktree or URL link: not merged, closed or past.
+        var isActive: Bool { !past && !link.closed && health != .merged }
+    }
+
+    /// Every pull request the card shows, oldest first: those from before the
+    /// task renewed its worktree (merged ones in purple) ahead of the current ones.
+    private var shownLinks: [ShownLink] {
         // A pull request linked by URL alone shows whatever the task's repositories.
         let current = (status != TaskStatus.backlog.rawValue && !repositories.isEmpty ? worktreeLinked : []) + linkOnly
-        PHForEach(Array((pastLinks + current).enumerated()), id: \.offset) { index, link in
-            let health = link.closed ? nil : index < pastLinks.count ? (link.merged ? PullRequestHealth.merged : nil) : health(of: link)
-            AtomLink(
-                props: LinkProps(url: link.url, emphasis: 5),
-                common: AtomCommon(
-                    testID: "task-pr-link-\(taskID)-\(link.number)", label: "#\(link.number)",
-                    value: link.closed ? "closed" : health?.rawValue ?? "unknown",
-                    help: displayName(link) + (link.closed ? " · closed" : health.map { " · \(Self.healthDescription($0))" } ?? "")
-                        + (problem(of: link).map { " · \($0)" } ?? ""),
-                    minWidth: 30, minHeight: 30
-                )
-            ) {
-                AtomText(props: TextProps(
-                    text: "#\(link.number)", size: 10, weight: "semibold", design: "monospaced",
-                    color: link.closed ? "secondary" : Self.healthColor(health)
-                ))
+        return pastLinks.map { ShownLink(link: $0, health: $0.closed ? nil : $0.merged ? .merged : nil, past: true) }
+            + current.map { ShownLink(link: $0, health: $0.closed ? nil : health(of: $0), past: false) }
+    }
+
+    /// The card has room for two pull request numbers. Up to two show as they
+    /// are; past that, a single active one stays on the card beside a button
+    /// listing the rest (merged, closed or past), and several active ones all
+    /// move into the list, active ones first and each group oldest first.
+    private var linkLayout: (inline: [ShownLink], listed: [ShownLink]) {
+        let all = shownLinks
+        guard all.count > Self.inlineLimit else { return (all, []) }
+        let active = all.filter(\.isActive)
+        let inactive = all.filter { !$0.isActive }
+        return active.count > 1 ? ([], active + inactive) : (active, inactive)
+    }
+
+    private static let inlineLimit = 2
+
+    @PHViewBuilder
+    private var links: some PHView {
+        let layout = linkLayout
+        PHForEach(layout.inline, id: \.link.url) { linkView($0, inList: false) }
+        if !layout.listed.isEmpty {
+            listButton(layout.listed)
+        }
+    }
+
+    /// A pull request's number linking to it, coloured by its state; in the
+    /// list it is followed by its repository and state.
+    private func linkView(_ shown: ShownLink, inList: Bool) -> some PHView {
+        let link = shown.link
+        let state = link.closed ? "closed" : shown.health.map(Self.healthDescription) ?? (shown.past ? "past" : "")
+        let color = link.closed ? "secondary" : Self.healthColor(shown.health)
+        return AtomLink(
+            props: LinkProps(url: link.url, emphasis: 5),
+            common: AtomCommon(
+                testID: "task-pr-link-\(taskID)-\(link.number)", label: "#\(link.number)",
+                value: link.closed ? "closed" : shown.health?.rawValue ?? "unknown",
+                help: displayName(link) + (state.isEmpty ? "" : " · \(state)") + (problem(of: link).map { " · \($0)" } ?? ""),
+                minWidth: 30, minHeight: inList ? 22 : 30
+            )
+        ) {
+            AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                AtomText(props: TextProps(text: "#\(link.number)", size: inList ? 12 : 10, weight: "semibold", design: "monospaced", color: color))
+                if inList {
+                    AtomText(props: TextProps(text: displayName(link), size: 12, color: "primary", lineLimit: 1))
+                    AtomSpacer()
+                    AtomText(props: TextProps(text: state, size: 11, color: "secondary", lineLimit: 1))
+                }
             }
         }
+    }
+
+    /// The button opening the list of the pull requests the card has no room
+    /// for: "N past" when none of them is active, "N PRs" when it lists them all.
+    private func listButton(_ listed: [ShownLink]) -> some PHView {
+        let pastOnly = !listed.contains(where: \.isActive)
+        let title = pastOnly ? "\(listed.count) past" : "\(listed.count) PRs"
+        return AtomPopover(
+            props: PopoverProps(isPresented: isListPresented, arrowEdge: "bottom", width: 280, inset: 12),
+            common: AtomCommon(testID: "task-pr-list-popover-\(taskID)"),
+            onDismiss: { isListPresented = false },
+            anchor: {
+                AtomButton(
+                    props: ButtonProps(style: "borderless", emphasis: 10),
+                    common: AtomCommon(
+                        testID: "task-pr-list-button-\(taskID)",
+                        label: pastOnly ? "\(title). Show past pull requests" : "\(title). Show pull requests",
+                        value: pastOnly ? "past" : "all",
+                        help: pastOnly ? "Show the task's merged, closed and earlier pull requests" : "Show the task's pull requests",
+                        height: 30, minWidth: 30
+                    ),
+                    action: { isListPresented.toggle() }
+                ) {
+                    AtomText(props: TextProps(text: title, size: 10, weight: "semibold", color: pastOnly ? "purple" : "accent", lineLimit: 1))
+                }
+            },
+            content: {
+                AtomStack(props: StackProps(axis: "v", spacing: 8, align: "leading")) {
+                    AtomText(props: TextProps(text: pastOnly ? "Past pull requests" : "Pull requests", size: 11, weight: "semibold", color: "secondary"))
+                    AtomStack(props: StackProps(axis: "v", spacing: 4, align: "leading", group: true), common: AtomCommon(testID: "task-pr-list-\(taskID)")) {
+                        PHForEach(listed, id: \.link.url) { linkView($0, inList: true) }
+                    }
+                }
+            }
+        )
     }
 
     private struct CreateButton {

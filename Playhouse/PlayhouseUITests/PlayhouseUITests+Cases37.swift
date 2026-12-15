@@ -1185,7 +1185,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(((done["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }, [736], "The Done task keeps its link-only pull request listed.")
     }
 
-    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows as #N on the card and in the task header, the same as a pull request on a worktree.
+    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows as #N on the card and in the task header, the same as a pull request on a worktree. Beside the merged worktree pull request, the two open URL-linked ones don't fit on the card, so all three move into the popover of its "3 PRs" button, the open ones first and the merged one last, while the mode picker stays on the card.
     func test_task_pr_autopilot_checks_out_link_only_pull_request() throws {
         let executable = try makeCodexFixture(emptyQuestions: false)
         codexFixtureExecutable = executable.path
@@ -1365,12 +1365,23 @@ extension PlayhouseUITests {
         _ = try runCLI(link + ["https://github.com/playhouse-test/autopilot/pull/745"], extraEnvironment: ghEnvironment)
         _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
         element("back-to-board-button").click()
-        let mergedCardLink = app.links["task-pr-link-\(taskID)-741"]
-        XCTAssertTrue(waitUntil({ mergedCardLink.exists && mergedCardLink.value as? String == "merged" }, timeout: 20))
+        // Two open URL-linked PRs and the merged one don't fit on the card: all three move into its list.
+        let listButton = element("task-pr-list-button-\(taskID)")
+        XCTAssertTrue(waitUntil({ listButton.exists && listButton.value as? String == "all" }, timeout: 20), app.debugDescription)
+        XCTAssertEqual(listButton.label, "3 PRs. Show pull requests")
+        XCTAssertFalse(app.links["task-pr-link-\(taskID)-741"].exists, "The merged PR leaves the card for the list.")
         revealOnBoard(element("task-pr-mode-\(taskID)"))
         XCTAssertTrue(element("task-pr-mode-\(taskID)").exists)
-        attachScreenshot(named: "Mode picker stays visible beside a merged worktree PR and open URL-linked PR")
+        attachScreenshot(named: "Mode picker stays visible beside the list of a merged worktree PR and open URL-linked PRs")
         attachElementScreenshot(element("task-card-\(taskID)"), named: "Mode picker on a mixed PR card")
+        listButton.click()
+        let mergedListedLink = app.links["task-pr-link-\(taskID)-741"]
+        XCTAssertTrue(waitUntil({ mergedListedLink.exists && mergedListedLink.value as? String == "merged" }, timeout: 10), app.debugDescription)
+        let listedOrder = [744, 745, 741].map { app.links["task-pr-link-\(taskID)-\($0)"].frame.minY }
+        XCTAssertEqual(listedOrder, listedOrder.sorted(), "The open URL-linked PRs come first, the merged one last: \(listedOrder)")
+        attachElementScreenshot(element("task-pr-list-\(taskID)"), named: "The card's list: open URL-linked PRs above the merged one")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !mergedListedLink.exists }, timeout: 5), "Escape closes the list.")
         openTask(named: "Autopilot link-only UI")
         try heldAutopilotPass {}
         XCTAssertEqual(clones().count, 2, "The repository found locally isn't cloned.")

@@ -155,7 +155,7 @@ extension LinuxUIFixture {
         try assert(((done["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int } == [736], "The Done task keeps its link-only pull request listed.")
     }
 
-    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows as #N on the card and in the task header, the same as a pull request on a worktree.
+    // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows as #N on the card and in the task header, the same as a pull request on a worktree. Beside the merged worktree pull request, the two open URL-linked ones don't fit on the card, so all three move into the popover of its "3 PRs" button, the open ones first and the merged one last, while the mode picker stays on the card.
     func test_task_pr_autopilot_checks_out_link_only_pull_request() throws {
         let executable = try makeCodexFixture(emptyQuestions: false)
         codexFixtureExecutable = executable.path
@@ -324,9 +324,20 @@ extension LinuxUIFixture {
         _ = try runCLI(link + ["https://github.com/playhouse-test/autopilot/pull/745"], extraEnvironment: ghEnvironment)
         _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
         try click(waitFor("back-to-board-button"))
-        _ = try waitFor("task-pr-link-\(taskID)-741") { $0.value == "merged" }
+        // Two open URL-linked PRs and the merged one don't fit on the card: all three move into its list.
+        let listButton = "task-pr-list-button-\(taskID)"
+        let allButton = try waitFor(listButton, timeout: .seconds(20)) { $0.value == "all" }
+        try assert(allButton.name == "3 PRs. Show pull requests", "The button counts every PR: \(allButton.name)")
+        try assert(try query("task-pr-link-\(taskID)-741") == nil, "The merged PR leaves the card for the list.")
         _ = try revealOnBoard("task-pr-mode-\(taskID)")
-        try attach("Mode picker stays visible beside a merged worktree PR and open URL-linked PR", elementID: "task-card-\(taskID)")
+        try attach("Mode picker stays visible beside the list of a merged worktree PR and open URL-linked PRs", elementID: "task-card-\(taskID)")
+        try click(waitFor(listButton))
+        _ = try waitFor("task-pr-link-\(taskID)-741", timeout: .seconds(10)) { $0.value == "merged" }
+        let listedOrder = try [744, 745, 741].map { try waitFor("task-pr-link-\(taskID)-\($0)").top }
+        try assert(listedOrder == listedOrder.sorted(), "The open URL-linked PRs come first, the merged one last: \(listedOrder)")
+        try attach("The card's list: open URL-linked PRs above the merged one", elementID: "task-pr-list-\(taskID)")
+        try keys("Escape")
+        try waitForAbsence("task-pr-link-\(taskID)-741", timeout: .seconds(5))
         try openTask(named: "Autopilot link-only UI")
         try heldAutopilotPass {}
         try assert(clones().count == 2, "The repository found locally isn't cloned.")
