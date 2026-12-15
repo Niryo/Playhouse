@@ -691,7 +691,7 @@ extension LinuxUIFixture {
         try assert(try orderEvents().count == eventsBefore + 1, "Reads after the background pass number nothing.")
     }
 
-    // case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows appear inside the expanded Worked for section alongside other Codex activity and remain clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
+    // case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, Worked for folds closed; opening it shows the finished agents folded into one collapsed row naming how many agents ran, alongside other Codex activity, and expanding that row reveals every agent row, each still clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
     func test_conversation_shows_subagent_delegation() throws {
         let marker = fixture.root.appendingPathComponent(".playhouse-bridge-fixture")
         try assert((try? String(contentsOf: marker, encoding: .utf8)) == "Playhouse bridge tests own this deterministic fixture (v1).\n",
@@ -722,6 +722,17 @@ extension LinuxUIFixture {
         let childIDs = ["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000004"]
         let disclosure = "codex-activity-disclosure"
         let firstChild = "codex-subagent-row-\(childIDs[0])", secondChild = "codex-subagent-row-\(childIDs[1])"
+        // The turn's finished agents fold into one row, collapsed until opened.
+        func waitForCollapsedAgentGroup(_ context: String) throws -> String {
+            let group = try waitFor("codex-activity-agent-group-*", timeout: .seconds(10))
+            try assert(try queryAll("codex-activity-agent-group-*").count == 1, "\(context): the finished agents share one row.")
+            try assert(group.label == "3 agents" || group.name == "3 agents", "\(context): the row counts the three finished agents: \(group.label)")
+            try assert(group.value == "collapsed", "\(context): the agent row starts collapsed: \(group.value ?? "nil")")
+            for child in childIDs {
+                try assert(try query("codex-subagent-row-\(child)") == nil, "\(context): a collapsed agent row hides each agent: \(child)")
+            }
+            return try unwrap(group.id, "the agent group's identifier")
+        }
         try waitUntil(timeout: .seconds(20), "The fixture should expose the active child interval before completion.") { fileExists(subagentReady.path) }
         _ = try waitFor(disclosure, timeout: .seconds(10))
         // Every activity in flight here renders outside the section, so the open section has
@@ -773,22 +784,32 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(20), "The fixture should pause after the final answer appears but before the turn completes.") {
             fileExists(finalAnswerReady.path)
         }
-        try waitUntil(timeout: .seconds(10), "The final answer should immediately produce an expanded Worked for section.") {
+        try waitUntil(timeout: .seconds(10), "The final answer should immediately produce a clean collapsed Worked for section.") {
             guard let section = try query(disclosure) else { return false }
-            return "\(section.label) \(section.name)".contains("Worked for") && (section.value ?? "").hasPrefix("Expanded")
+            return "\(section.label) \(section.name)".contains("Worked for") && (section.value ?? "").hasPrefix("Collapsed")
                 && transcriptContains("The subagent inspected the project structure")
         }
         let stop = try waitFor("pause-response-button")
         try assert(stop.label == "Stop response" || stop.name == "Stop response", "The final-answer transition should be checked while the turn is still responding: \(stop.label)")
-        try assert(try revealInConversation(disclosure), "Worked for should scroll into view.")
-        try toggleDisclosure(disclosure, to: "Collapsed")
         for child in childIDs {
-            try waitForAbsence("codex-subagent-row-\(child)")
+            try assert(try query("codex-subagent-row-\(child)") == nil, "Agent rows should move inside Worked for as soon as the final answer arrives.")
         }
+        try attach("worked-for-folds-when-the-final-answer-arrives")
+        try assert(try revealInConversation(disclosure), "Worked for should scroll into view.")
         try toggleDisclosure(disclosure, to: "Expanded")
+        let agentGroup = try waitForCollapsedAgentGroup("Final answer")
+        try assert(try revealInConversation(agentGroup), "The agent row should scroll into view.")
+        try attach("finished-agents-folded-into-one-row", elementID: agentGroup)
+        try toggleDisclosure(agentGroup, to: "expanded")
         for child in childIDs {
             _ = try waitFor("codex-subagent-row-\(child)")
         }
+        try attach("finished-agents-row-expanded")
+        // Fold both again, so the completed turn shows how the final answer left them.
+        try assert(try revealInConversation(agentGroup), "The agent row should scroll into view before folding it.")
+        try toggleDisclosure(agentGroup, to: "collapsed")
+        try assert(try revealInConversation(disclosure), "Worked for should scroll into view before folding it.")
+        try toggleDisclosure(disclosure, to: "Collapsed")
         try Data("Allow the parent turn to complete.\n".utf8).write(to: finalAnswerRelease)
         try waitForStatus(taskID, "Waiting Response", timeout: .seconds(20))
         try waitUntil(timeout: .seconds(5), "Codex diagnostics should be flushed before checking turn and notification details.") {
@@ -832,8 +853,11 @@ extension LinuxUIFixture {
 
         let workedFor = try waitFor(disclosure, timeout: .seconds(20))
         try assert("\(workedFor.label) \(workedFor.name)".contains("Worked for"), "The completed turn should use the Worked for disclosure.")
-        try assert((workedFor.value ?? "").hasPrefix("Expanded"), "The final answer should arrive with Worked for expanded.")
-        try assert(transcriptContains("The subagent inspected the project structure"), "The final answer should remain visible alongside agent activity.")
+        try assert((workedFor.value ?? "").hasPrefix("Collapsed"), "The completed turn keeps all Codex activity collapsed.")
+        try assert(transcriptContains("The subagent inspected the project structure"), "The final answer should remain visible while agent details are collapsed.")
+        for child in childIDs {
+            try assert(try query("codex-subagent-row-\(child)") == nil, "Agent rows should be hidden inside the collapsed Worked for disclosure.")
+        }
         func assertFinishedRows(_ context: String) throws {
             try assert(try waitFor(firstChild, timeout: .seconds(10)).label.contains("finished working"), "\(context): the completed child reads finished working.")
             try assert(try waitFor(secondChild).label.contains("was interrupted"), "\(context): the interrupted child reads was interrupted.")
@@ -850,6 +874,9 @@ extension LinuxUIFixture {
         let activityRow = try waitFor(activityRowID, timeout: .seconds(10))
         try assert(activityRow.label.contains("Task delegated to subagent") && activityRow.label.contains("Completed"), "The delegation row: \(activityRow.label)")
         _ = try waitFor("name:Agents used")
+        let expandedAgentGroup = try waitForCollapsedAgentGroup("Completed")
+        try assert(try revealInConversation(expandedAgentGroup), "The agent row should scroll into view.")
+        try toggleDisclosure(expandedAgentGroup, to: "expanded")
         try assertFinishedRows("Expanded Worked for")
         try assert(try query("codex-activity-detail-item_playhouse_subagent") == nil, "The collapsed row hides its detail.")
         let delegationToggle = "codex-activity-toggle-item_playhouse_subagent"
@@ -881,9 +908,15 @@ extension LinuxUIFixture {
         try openTask(named: "Subagent delegation")
         let reopened = try waitFor(disclosure, timeout: .seconds(10))
         try assert("\(reopened.label) \(reopened.name)".contains("Worked for"), "The reopened final answer should retain the Worked for disclosure.")
-        try assert((reopened.value ?? "").hasPrefix("Expanded"), "The reopened Worked for is expanded.")
+        try assert((reopened.value ?? "").hasPrefix("Collapsed"), "The reopened Worked for is collapsed.")
+        for child in childIDs {
+            try assert(try query("codex-subagent-row-\(child)") == nil, "Agent rows should remain collapsed inside Worked for after reopening.")
+        }
         _ = try revealInConversation(disclosure)
         try toggleDisclosure(disclosure, to: "Expanded")
+        let reopenedAgentGroup = try waitForCollapsedAgentGroup("Reopened")
+        try assert(try revealInConversation(reopenedAgentGroup), "The reopened agent row should scroll into view.")
+        try toggleDisclosure(reopenedAgentGroup, to: "expanded")
         try assertFinishedRows("Reopened")
         let activities = try cli(["conversation", "history", taskID])["activities"] as? [[String: Any]] ?? []
         let sandbox = try unwrap(activities.first { $0["childThreadID"] as? String == childThreadID }, "the sandbox child's activity")

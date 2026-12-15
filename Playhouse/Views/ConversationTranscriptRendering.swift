@@ -48,31 +48,51 @@ struct ToolCallGroups<Row: PHView>: PHView {
             if run.activities.count == 1, let activity = run.activities.first {
                 row(activity)
             } else {
-                let id = "\(identifierPrefix)-\(run.id)"
-                let isExpanded = expansion.expandedGroupIDs.contains(id)
-                let label = "\(run.activities.count) tool calls"
-                AtomButton(props: ButtonProps(style: "plain"), action: {
-                    if isExpanded {
-                        expansion.expandedGroupIDs.remove(id)
-                    } else {
-                        expansion.expandedGroupIDs.insert(id)
-                    }
-                }) {
-                    AtomStack(props: StackProps(axis: "h", spacing: 7), common: AtomCommon(paddingY: 4)) {
-                        AtomIcon(props: IconProps(name: (isExpanded ? PHIcon.chevronDown : PHIcon.chevronRight).name, size: 9, color: "secondary"))
-                        AtomText(props: TextProps(text: label, size: 11, weight: "medium", color: "secondary"))
-                    }
-                }
-                .accessibilityLabel(label)
-                .accessibilityValue(isExpanded ? "expanded" : "collapsed")
-                .accessibilityHint(isExpanded ? "Hides the individual tool calls" : "Shows the individual tool calls")
-                .accessibilityIdentifier(id)
+                CallGroupDisclosure(
+                    id: "\(identifierPrefix)-\(run.id)",
+                    activities: run.activities,
+                    noun: "tool calls",
+                    expansion: expansion,
+                    row: row
+                )
+            }
+        }
+    }
+}
 
-                if isExpanded {
-                    PHForEach(run.activities) { activity in
-                        row(activity)
-                    }
-                }
+/// Several calls folded under one line naming how many there are, collapsed until the reader
+/// expands it. Tool call runs and a turn's finished agents share it.
+struct CallGroupDisclosure<Row: PHView>: PHView {
+    let id: String
+    let activities: [ConversationActivity]
+    /// The plural the line counts in, such as "tool calls" or "agents".
+    let noun: String
+    let expansion: ToolCallExpansionState
+    @PHViewBuilder let row: (ConversationActivity) -> Row
+
+    var body: some PHView {
+        let isExpanded = expansion.expandedGroupIDs.contains(id)
+        let label = "\(activities.count) \(noun)"
+        AtomButton(props: ButtonProps(style: "plain"), action: {
+            if isExpanded {
+                expansion.expandedGroupIDs.remove(id)
+            } else {
+                expansion.expandedGroupIDs.insert(id)
+            }
+        }) {
+            AtomStack(props: StackProps(axis: "h", spacing: 7), common: AtomCommon(paddingY: 4)) {
+                AtomIcon(props: IconProps(name: (isExpanded ? PHIcon.chevronDown : PHIcon.chevronRight).name, size: 9, color: "secondary"))
+                AtomText(props: TextProps(text: label, size: 11, weight: "medium", color: "secondary"))
+            }
+        }
+        .accessibilityLabel(label)
+        .accessibilityValue(isExpanded ? "expanded" : "collapsed")
+        .accessibilityHint(isExpanded ? "Hides the individual \(noun)" : "Shows the individual \(noun)")
+        .accessibilityIdentifier(id)
+
+        if isExpanded {
+            PHForEach(activities) { activity in
+                row(activity)
             }
         }
     }

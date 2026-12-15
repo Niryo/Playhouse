@@ -412,8 +412,8 @@ extension TaskConversationView {
     }
 
     private func activityDisclosure(inlineToolIDs: Set<String>) -> some PHView {
-        let isExpanded = activityExpansionOverride
-            ?? (isDisplayingActiveResponse || hasCompletedAssistantResponse)
+        // Working for stays open while the turn runs; the final answer folds it into Worked for.
+        let isExpanded = activityExpansionOverride ?? isDisplayingActiveResponse
         return AtomStack(props: StackProps(axis: "v", spacing: 8, align: "leading")) {
             AtomButton(props: ButtonProps(style: "plain"), common: AtomCommon(help: "Show or hide activity details"), action: {
                 phWithAnimation(.easeInOut(duration: 0.16)) {
@@ -465,8 +465,19 @@ extension TaskConversationView {
                     }
                     if !completedAgentActivities.isEmpty {
                         AtomText(props: TextProps(text: "Agents used", size: 10, weight: "semibold", color: "secondary"), common: AtomCommon(paddingTop: 4))
-                        PHForEach(completedAgentActivities) { activity in
+                        // Like a run of tool calls, several agents fold into one line naming how many.
+                        if completedAgentActivities.count == 1, let activity = completedAgentActivities.first {
                             subagentTimelineRow(activity)
+                        } else {
+                            CallGroupDisclosure(
+                                // Keyed by the turn, so the reader's choice holds as more agents finish.
+                                id: "codex-activity-agent-group-\(latestConversationTurnID ?? "latest")",
+                                activities: completedAgentActivities,
+                                noun: "agents",
+                                expansion: toolCallExpansion
+                            ) { activity in
+                                subagentTimelineRow(activity)
+                            }
                         }
                     }
                 }
