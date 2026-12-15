@@ -283,7 +283,11 @@ def async_question(runtime, _session_state, message):
     if _session_state.first_turn and not _session_state.mode.endswith(("-async-question-queued", "-async-question-pair")):
         _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + ".question-ready")
         _session_state.ready.write_text("The async question is waiting during an active turn.\n", encoding="utf-8")
-        _session_state.deadline = runtime.time.monotonic() + 120
+        # A case whose steps while the question waits take longer (the Linux GTK suite) writes
+        # the seconds to wait into `<fixture>.question-hold-seconds`.
+        _session_state.hold_seconds = runtime.Path(str(runtime.sys.argv[0]) + ".question-hold-seconds")
+        _session_state.deadline = runtime.time.monotonic() + (
+            float(_session_state.hold_seconds.read_text().strip()) if _session_state.hold_seconds.exists() else 120)
         _session_state.steered_answer = None
         while _session_state.steered_answer is None and runtime.time.monotonic() < _session_state.deadline:
             _session_state.readable, _session_state._, _session_state._ = runtime.stdin_select(0.02)

@@ -395,6 +395,18 @@ done
 # watchdog only guards the whole session. PLAYHOUSE_UI_BATCH_SIZE splits the session
 # when a smaller blast radius is wanted.
 ui_test_timeout_seconds="${PLAYHOUSE_UI_TEST_TIMEOUT_SECONDS:-180}"
+# XCTest clips a case's own executionTimeAllowance to the maximum, so the maximum is the longest
+# allowance a case declares, read from the test sources, for that case to get the time it asks
+# for; cases that declare none still get the default. The session watchdog adds each declared
+# allowance's excess over twice the default.
+ui_test_max_timeout_seconds=$(( ui_test_timeout_seconds * 2 ))
+ui_test_extra_timeout_seconds=0
+for declared_allowance in $(grep -rhoE 'executionTimeAllowance = [0-9]+' "${repository_root}/Playhouse/PlayhouseUITests" | grep -oE '[0-9]+$' || true); do
+  if (( declared_allowance > ui_test_timeout_seconds * 2 )); then
+    ui_test_extra_timeout_seconds=$(( ui_test_extra_timeout_seconds + declared_allowance - ui_test_timeout_seconds * 2 ))
+  fi
+  if (( declared_allowance > ui_test_max_timeout_seconds )); then ui_test_max_timeout_seconds="${declared_allowance}"; fi
+done
 batch_size="${PLAYHOUSE_UI_BATCH_SIZE:-${#selected_cases[@]}}"
 if (( batch_size < 1 )); then batch_size=1; fi
 batch_count=$(( (${#selected_cases[@]} + batch_size - 1) / batch_size ))
@@ -476,7 +488,7 @@ for (( batch_index=0; batch_index<batch_count; batch_index++ )); do
     test-without-building "${base_test_arguments[@]}" -resultBundlePath "${result_bundle}"
     -test-timeouts-enabled YES
     -default-test-execution-time-allowance "${ui_test_timeout_seconds}"
-    -maximum-test-execution-time-allowance $(( ui_test_timeout_seconds * 2 ))
+    -maximum-test-execution-time-allowance "${ui_test_max_timeout_seconds}"
   )
   for ui_case in "${batch_cases[@]}"; do
     test_arguments+=("-only-testing:PlayhouseUITests/PlayhouseUITests/${ui_case}")
@@ -490,8 +502,9 @@ for (( batch_index=0; batch_index<batch_count; batch_index++ )); do
   if (( dashboard_inline == 1 )); then
     tracker_arguments+=(--announce)
   fi
-  # Whole-session backstop: every case's maximum allowance plus runner relaunches.
-  case_timeout_seconds=$(( ui_test_timeout_seconds * 2 * ${#batch_cases[@]} + 300 ))
+  # Whole-session backstop: twice every case's default allowance, the longer allowances some
+  # cases declare, and runner relaunches.
+  case_timeout_seconds=$(( ui_test_timeout_seconds * 2 * ${#batch_cases[@]} + ui_test_extra_timeout_seconds + 300 ))
   caffeinate -d "${watchdog_command[@]}" "${case_timeout_seconds}" \
     "${test_output_dir}/timeout-${batch_tag}.png" \
     xcodebuild "${test_arguments[@]}" 2>&1 \

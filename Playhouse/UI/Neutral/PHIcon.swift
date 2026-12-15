@@ -70,6 +70,7 @@ public enum PHIcon: Hashable, Sendable {
     case network
     case number
     case paperclip
+    case pause
     case pauseCircleFill
     case pencil
     case pencilLine
@@ -179,6 +180,7 @@ public enum PHIcon: Hashable, Sendable {
         "network": .network,
         "number": .number,
         "paperclip": .paperclip,
+        "pause": .pause,
         "pause.circle.fill": .pauseCircleFill,
         "pencil": .pencil,
         "pencil.line": .pencilLine,
@@ -287,6 +289,7 @@ public enum PHIcon: Hashable, Sendable {
         case .network: "network"
         case .number: "number"
         case .paperclip: "paperclip"
+        case .pause: "pause"
         case .pauseCircleFill: "pause.circle.fill"
         case .pencil: "pencil"
         case .pencilLine: "pencil.line"

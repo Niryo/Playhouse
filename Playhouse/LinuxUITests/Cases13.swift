@@ -929,11 +929,12 @@ extension LinuxUIFixture {
         }
         let search = try waitFor("chat-page-anchors-search")
         let column = try waitFor("chat-page-anchors")
-        try assert(search.bottom <= column.top + 1, "The search sits above the labels.")
-        try assert(search.bottom > column.top - 12, "The search sits just above the labels.")
+        try assert(search.bottom <= column.top + 1, "The search sits above the labels: search=\(search.bounds), labels=\(column.bounds)")
+        try assert(search.bottom > column.top - 12, "The search sits just above the labels: search=\(search.bounds), labels=\(column.bounds)")
         // The field's text starts after the magnifying glass at the labels' leading edge.
-        try assert(search.left >= column.left - 1, "The search starts within the labels' column.")
-        try assert(search.left <= column.left + 20, "The search starts at the labels' leading edge.")
+        try assert(search.left >= column.left - 1, "The search starts within the labels' column: search=\(search.bounds), labels=\(column.bounds)")
+        // 6 points of padding, the glass at its SF Symbol's frame (11 points at 9) and 4 of spacing.
+        try assert(search.left <= column.left + 22, "The search starts at the labels' leading edge: search=\(search.bounds), labels=\(column.bounds)")
         try assert(search.right <= column.right + 1, "The search is no wider than the labels.")
         try assert(try label("Kyoto temples") == nil, "The oldest page is not among the labels read first.")
         try assert(try label("Harbor") != nil, "The newest page's label shows.")
