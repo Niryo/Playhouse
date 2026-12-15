@@ -18,6 +18,11 @@ extension LinuxUIFixture {
     /// accessibility tree, slower than the fixture's 30-second default allows.
     static let linuxFixtureHoldSeconds = "180"
 
+    /// How long the daemon waits for a turn to honor its interrupt before force-stopping it when
+    /// its task is deleted: `ConversationTurnControl.deleteInterruptTimeout`, which the runner,
+    /// built without PlayhouseCore, can't read.
+    static let deleteInterruptTimeoutSeconds: TimeInterval = 3
+
     /// A fresh directory the case owns for its own scratch repositories, as the macOS `runDirectory`.
     var runDirectory: URL { dataDirectory.deletingLastPathComponent() }
 
@@ -336,8 +341,6 @@ extension LinuxUIFixture {
         let element = try waitFor(id)
         try attach("hover-before-\(id)", elementID: id)
         _ = try command("/usr/bin/xdotool", ["mousemove", "--sync", String(element.left + max(1, element.width * 5 / 100)), String(element.midY)])
-        Thread.sleep(forTimeInterval: 0.3)
-        try attach("hover-after-\(id)", elementID: id)
         let script = """
             import sys
             from PIL import Image, ImageChops
@@ -345,9 +348,17 @@ extension LinuxUIFixture {
                 before = before.convert('RGB'); after = after.convert('RGB').resize(before.size)
                 print(sum(1 for pixel in ImageChops.difference(before, after).getdata() if max(pixel) > 0.08 * 255))
             """
-        let output = String(decoding: try command("/usr/bin/python3", ["-c", script,
-            artifacts.appendingPathComponent("hover-before-\(id).png").path, artifacts.appendingPathComponent("hover-after-\(id).png").path]), as: UTF8.self)
-        let changed = Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        // Under load the hover's repaint can land well after the pointer moves (two batch runs
+        // captured the unchanged control 0.3 s after it), so the capture is retried until it differs.
+        var changed = 0
+        let deadline = Date().addingTimeInterval(4)
+        repeat {
+            Thread.sleep(forTimeInterval: 0.3)
+            try attach("hover-after-\(id)", elementID: id)
+            let output = String(decoding: try command("/usr/bin/python3", ["-c", script,
+                artifacts.appendingPathComponent("hover-before-\(id).png").path, artifacts.appendingPathComponent("hover-after-\(id).png").path]), as: UTF8.self)
+            changed = Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        } while changed <= 5 && Date() < deadline
         try assert(changed > 5, "Hovering \(id) should visibly change its appearance: \(changed) pixels changed.")
     }
 

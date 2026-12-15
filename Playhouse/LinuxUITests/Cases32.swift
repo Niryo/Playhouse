@@ -835,7 +835,15 @@ extension LinuxUIFixture {
         try press(reveal("native-skill-text-release-notes"), duration: 1.0)
         _ = try waitFor("native-skills-selection-count", timeout: .seconds(5))
         try assert(readsFix("native-skills-fix-selected"), "The native selection's fix button reads Fix too.")
-        try same(["skills-selection-count", "skills-fix-selected", "skills-delete-selected", "skills-selection-done"])
+        try same(["skills-fix-selected", "skills-delete-selected", "skills-selection-done"])
+        // The JavaScript page reads "2 selected" and the native one "1 selected". Inter's digits are
+        // proportional, so its 2 is up to 2 points wider than its 1 at this size (a batch run measured
+        // 60 against 58); the height and the rest of the row match exactly.
+        let counts = try snapshot(["skills-selection-count", "native-skills-selection-count"])
+        let jsCount = try unwrap(counts["skills-selection-count"], "skills-selection-count")
+        let nativeCount = try unwrap(counts["native-skills-selection-count"], "native-skills-selection-count")
+        try assert((0...3).contains(jsCount.width - nativeCount.width), "skills-selection-count differs only by its digit: \(jsCount.width) vs \(nativeCount.width)")
+        try assert(abs(jsCount.height - nativeCount.height) <= 1, "skills-selection-count has the same height in both: \(jsCount.height) vs \(nativeCount.height)")
         try click(reveal("skills-anchor-repo"))
         _ = try waitFor("skill-select-release-notes", timeout: .seconds(5))
         try same(["skill-row-release-notes", "skill-select-release-notes"])

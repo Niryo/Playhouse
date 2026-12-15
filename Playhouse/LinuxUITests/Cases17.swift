@@ -46,7 +46,17 @@ extension LinuxUIFixture {
         let disclosure = try waitFor("codex-activity-disclosure")
         try assert((disclosure.value ?? "").hasPrefix("Expanded"), "Working for starts expanded for tool calls.")
         for call in callIDs.prefix(2) {
-            try assert(try query("codex-activity-row-\(call)") == nil, "A call shown after its message should not also be listed in Working for: \(call)")
+            // This failed once in a -j 3 batch and never alone, so a failure keeps its evidence: the
+            // window, the listed row and whether it is still there a second later.
+            if let listed = try query("codex-activity-row-\(call)") {
+                try attach("call-also-listed-in-working-for")
+                Thread.sleep(forTimeInterval: 1)
+                let later = try query("codex-activity-row-\(call)")
+                let inline = try query("conversation-tool-call-\(call)")
+                try assert(false, "A call shown after its message should not also be listed in Working for: \(call) "
+                    + "(listed \(listed.bounds) '\(listed.label)'; a second later listed \(later.map { "\($0.bounds)" } ?? "nil"), "
+                    + "inline \(inline.map { "\($0.bounds) '\($0.label)'" } ?? "nil"); message row \(listRow.bounds), disclosure \(disclosure.bounds))")
+            }
         }
         try attach("running-turn-calls-after-their-messages")
         try attach("running-turn-listed-call", elementID: listRow.id)
