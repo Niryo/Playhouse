@@ -477,7 +477,7 @@ package final class ConversationManager {
             imageDataURLs: [image], phase: "agent_image",
             provider: provider
         )
-        try transcripts.mutate(taskID, turns: .latest) { transcript in
+        try transcripts.mutate(taskID, turns: .latest.with(activities: .none)) { transcript in
             var segment = transcript.segments.last.flatMap { $0.provider == provider ? $0 : nil }
             if segment == nil {
                 let created = ConversationTranscript.Segment(id: UUID().uuidString, provider: provider, startedAt: .now, handoffDelivered: true)

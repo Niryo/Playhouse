@@ -318,7 +318,7 @@ extension ConversationManager {
         let segment = transcript.segments.last.map { (segmentID: $0.id, handoff: String?.none) }
         // The reattached run carries on in the turn it started, the transcript's newest,
         // since a task runs one turn at a time.
-        guard let localTurn = try transcripts.read(taskID, turns: .all, includeImages: false).turns.last else { return false }
+        guard let localTurn = try transcripts.read(taskID, turns: .latest.with(activities: .none), includeImages: false).turns.last else { return false }
         let recording = TurnRecording()
         recording.selfStartedTurnBaseline = client.selfStartedTurnCount(threadID: threadID)
         if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }
@@ -922,7 +922,7 @@ extension ConversationManager {
     /// The chat's turns with their messages, from Playhouse's own transcript store for either
     /// provider, so recovery never waits on one.
     package func standaloneChatTranscriptMessages(taskID: UUID) -> [ConversationMessage] {
-        let turns = (try? transcripts.read(taskID, turns: .all, includeImages: false).turns) ?? []
+        let turns = (try? transcripts.read(taskID, turns: .all.with(activities: .none), includeImages: false).turns) ?? []
         return turns.flatMap { turn in
             turn.messages.map { message in
                 var message = message

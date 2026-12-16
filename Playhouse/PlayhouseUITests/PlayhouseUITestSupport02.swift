@@ -1120,6 +1120,14 @@ extension PlayhouseUITests {
                     "output": (1...6).map { "history-file-\($0).txt\n" }.joined(),
                 ])
             }
+            if index == 20 && midHistoryCommand {
+                // The turn before it ran three commands so long that one history read has room for two.
+                activities += (1...3).map { number in [
+                    "id": "item_long_history_script_\(number)", "tool": "Bash",
+                    "title": "Running script \(number) " + String(repeating: "x", count: 900_000),
+                    "detail": "", "status": "completed", "isContextCompaction": false, "afterMessageID": "item_long_history_user_20",
+                ] }
+            }
             var messages: [(id: String, role: String, text: String)] = [("item_long_history_user_\(index)", "user", "Long history user \(number).")]
             if index == 60 && latestCommentary {
                 messages.append(("item_long_history_commentary_60", "commentary", "Long history commentary 60."))

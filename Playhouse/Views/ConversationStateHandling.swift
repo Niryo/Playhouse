@@ -95,9 +95,10 @@ extension TaskConversationView {
             restoreAnnotations(from: history.messages, keepingPending: sendsInFlight > 0)
             loadSideChats()
             answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
-            activities = history.activities
+            applyHistoryActivities(history)
             timelineActivities = []
-            mergeTimelineActivities(history.timelineActivities)
+            toolCallCounts = [:]
+            mergeTimelineActivities(history.timelineActivities, toolCallCounts: history.toolCallCounts)
             providerBoundaries = history.providerBoundaries
             let defaults = WorkspaceSettings.preferencesStore
             if let data = defaults.data(forKey: goalAchievementTimelineDefaultsKey),
@@ -490,7 +491,7 @@ extension TaskConversationView {
             let historyCount = history.messages.count + (history.earlierMessageCount ?? 0)
             if keepingShownTurn, historyCount < messages.count + earlierStoredMessageCount + (historyGap?.storedMessageCount ?? 0) { return }
             applyHistoryMessages(history)
-            activities = history.activities
+            applyHistoryActivities(history)
             providerBoundaries = history.providerBoundaries
             if let recoveryError = pluginBridgeRecoveryError {
                 if errorMessage == recoveryError { errorMessage = nil }

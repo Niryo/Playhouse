@@ -210,21 +210,6 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
     /// The longest command text the timeline's IN block keeps.
     package static let timelineInputLimit = 4_000
 
-    /// Timeline calls visible next to `visibleMessageIDs`: calls from excluded (private or
-    /// sensitive) turns and calls whose message isn't shown are left out, so every history
-    /// path hides the same ones.
-    package static func visibleTimelineActivities(
-        _ activities: [ConversationActivity],
-        visibleMessageIDs: Set<String>,
-        excludedTurnIDs: Set<String>
-    ) -> [ConversationActivity] {
-        activities.filter { activity in
-            activity.isTimelineToolCall
-                && activity.turnID.map(excludedTurnIDs.contains) != true
-                && activity.afterMessageID.map(visibleMessageIDs.contains) == true
-        }
-    }
-
     /// Carries what an update to this call doesn't restate (its timeline
     /// position, input, output, and measured duration) over from the version already recorded.
     package func preservingTimelineFields(of existing: ConversationActivity) -> ConversationActivity {
@@ -589,6 +574,11 @@ package struct ConversationHistory: Codable, Equatable {
     /// Tool calls from every returned turn, each placed after the message it
     /// followed (`afterMessageID`), so earlier turns show their work too.
     package var timelineActivities: [ConversationActivity] = []
+    /// How many tool calls followed each message whose calls are not all in `timelineActivities`,
+    /// by message ID: a read returns only the newest of a very long turn's calls.
+    package var toolCallCounts: [String: Int]?
+    /// How many of the latest turn's earlier tool calls `activities` leaves out, for the same reason.
+    package var omittedActivityCount: Int?
     package let diff: ConversationTurnDiff?
     package var answeredAsyncQuestionIDs: [String] = []
     package var pendingUserInputRequest: ConversationUserInputRequest?
@@ -613,7 +603,7 @@ package struct ConversationHistory: Codable, Equatable {
         return later.contains { $0.role == .user && MentionText.sameUserText($0.text, text) }
     }
 
-    package init(messages: [ConversationMessage], activities: [ConversationActivity], timelineActivities: [ConversationActivity] = [], diff: ConversationTurnDiff?, answeredAsyncQuestionIDs: [String] = [], pendingUserInputRequest: ConversationUserInputRequest? = nil, providerBoundaries: [ConversationProviderBoundary] = [], earlierMessageCount: Int? = nil, laterMessageCount: Int? = nil) {
+    package init(messages: [ConversationMessage], activities: [ConversationActivity], timelineActivities: [ConversationActivity] = [], diff: ConversationTurnDiff?, answeredAsyncQuestionIDs: [String] = [], pendingUserInputRequest: ConversationUserInputRequest? = nil, providerBoundaries: [ConversationProviderBoundary] = [], earlierMessageCount: Int? = nil, laterMessageCount: Int? = nil, omittedActivityCount: Int? = nil) {
         self.messages = messages
         self.activities = activities
         self.timelineActivities = timelineActivities
@@ -623,5 +613,6 @@ package struct ConversationHistory: Codable, Equatable {
         self.providerBoundaries = providerBoundaries
         self.earlierMessageCount = earlierMessageCount
         self.laterMessageCount = laterMessageCount
+        self.omittedActivityCount = omittedActivityCount
     }
 }

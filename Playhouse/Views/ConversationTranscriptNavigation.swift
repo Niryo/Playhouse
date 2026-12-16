@@ -68,7 +68,7 @@ extension TaskConversationView {
             let earlier = page.messages.filter { !loadedIDs.contains($0.id) }
             messages = earlier + messages
             earlierStoredMessageCount = page.earlierMessageCount ?? 0
-            mergeTimelineActivities(page.timelineActivities)
+            mergeTimelineActivities(page.timelineActivities, toolCallCounts: page.toolCallCounts)
             collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: earlier))
             restoreAnnotations(from: messages, keepingPending: true)
             return !earlier.isEmpty
@@ -112,7 +112,7 @@ extension TaskConversationView {
         let windowStart = conversationMessages.first { $0.id == oldestRenderedMessageID }
         defer {
             keepPendingLocalSteers()
-            mergeTimelineActivities(history.timelineActivities)
+            mergeTimelineActivities(history.timelineActivities, toolCallCounts: history.toolCallCounts)
             keepTranscriptPosition(renderedCount: renderedCount, windowStart: windowStart, presentedQuestion: presentedQuestion)
         }
         let incoming = incoming ?? history.messages
@@ -170,11 +170,18 @@ extension TaskConversationView {
         }
     }
 
+    /// Shows a history read's activities, with how many of the latest turn's it left out.
+    package func applyHistoryActivities(_ history: ConversationHistory) {
+        activities = history.activities
+        omittedActivityCount = history.omittedActivityCount ?? 0
+    }
+
     /// Adds a history read's placed tool calls, replacing earlier copies of the
     /// same calls, and drops calls whose message is no longer loaded.
-    package func mergeTimelineActivities(_ incoming: [ConversationActivity]) {
+    package func mergeTimelineActivities(_ incoming: [ConversationActivity], toolCallCounts counts: [String: Int]? = nil) {
         let incomingIDs = Set(incoming.map(\.id))
         let loadedMessageIDs = Set(messages.map(\.id))
+        toolCallCounts = toolCallCounts.merging(counts ?? [:]) { $1 }.filter { loadedMessageIDs.contains($0.key) }
         timelineActivities = (timelineActivities.filter { !incomingIDs.contains($0.id) } + incoming).filter {
             $0.afterMessageID.map(loadedMessageIDs.contains) == true
         }
@@ -272,6 +279,8 @@ extension TaskConversationView {
         /// The page separator above each rendered message that starts a page, and whether it
         /// offers to recall the page.
         package var pageSeparators: [String: TranscriptPageSeparator] = [:]
+        /// How many calls history left out, by where the others show; see `omittedToolCalls`.
+        package var omittedToolCalls: (byMessageID: [String: Int], inDisclosure: Int) = ([:], 0)
 
         package init(inlineTools: [String: [ConversationActivity]], inlineToolIDs: Set<String>, activityDisclosureAnchorID: String?, latestTurnStartID: String?, conversationMessages: [ConversationMessage], boundariesByAnchorID: [String: [ConversationProviderBoundary]], goalEntriesByAnchorID: [String: [GoalAchievementTimelineEntry]], orderedContextCompactions: [ConversationActivity], parallelPlaceholdersByMessageID: [String: [ParallelChatPlaceholder]] = [:], parallelPlaceholdersAfterMessageID: [String: [ParallelChatPlaceholder]] = [:]) {
             self.inlineTools = inlineTools
@@ -316,6 +325,7 @@ extension TaskConversationView {
             parallelPlaceholdersByMessageID: placeholders.before,
             parallelPlaceholdersAfterMessageID: placeholders.after
         )
+        context.omittedToolCalls = omittedToolCalls(inlineTools: inlineTools)
         context.pageSeparators = transcriptPageSeparators(rendered: renderedIDs)
         return context
     }
@@ -456,7 +466,7 @@ extension TaskConversationView {
                 .id("chat-page-separator-\(separator.page.id)-\(message.id)")
         }
         if message.id == context.activityDisclosureAnchorID {
-            activityList(inlineToolIDs: context.inlineToolIDs)
+            activityList(context: context)
         }
     }
 
@@ -486,6 +496,9 @@ extension TaskConversationView {
         PHForEach(context.goalEntriesByAnchorID[message.id] ?? []) { entry in
             goalAchievementTimelineRow(entry)
                 .id(entry.id)
+        }
+        if let count = context.omittedToolCalls.byMessageID[message.id] {
+            omittedToolCallsNote(count: count, testID: "conversation-omitted-tool-calls-\(message.id)")
         }
         ToolCallGroups(
             activities: context.inlineTools[message.id] ?? [],

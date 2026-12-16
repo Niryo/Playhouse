@@ -29,24 +29,26 @@ extension ConversationManager {
         var history: ConversationHistory
         // The turn of the first message after a page, which runs on past it when the page's last message shares it.
         var turnIDAfterPage: String?
+        // The turns whose calls can show: a page read loads its own turns, a composed one them all.
+        let shownTurnIDs: Set<String>
         if readsForward {
             history = try composedHistory(taskID: taskID)
+            shownTurnIDs = Set(history.messages.compactMap(\.turnID))
             let start = try forwardWindowStart(taskID: taskID, in: history.messages, after: afterMessageID, chatPageID: chatPageID)
             let end = messageLimit.map { min(history.messages.count, start + $0) } ?? history.messages.count
             turnIDAfterPage = end < history.messages.count ? history.messages[end].turnID : nil
             history.earlierMessageCount = start
             history.laterMessageCount = history.messages.count - end
             history.messages = Array(history.messages[start..<end])
-            history.timelineActivities = ConversationActivity.visibleTimelineActivities(
-                history.timelineActivities, visibleMessageIDs: Set(history.messages.map(\.id)), excludedTurnIDs: []
-            )
             source = "composed-forward"
         } else if let messageLimit,
            let page = try storedTranscriptPage(taskID: taskID, messageLimit: messageLimit, beforeMessageID: beforeMessageID) {
             (history, turnIDAfterPage) = page
+            shownTurnIDs = Set(history.messages.compactMap(\.turnID))
             source = "stored-page"
         } else {
             history = try composedHistory(taskID: taskID)
+            shownTurnIDs = Set(history.messages.compactMap(\.turnID))
             if messageLimit != nil || beforeMessageID != nil {
                 let end = try Self.pageEnd(of: history.messages, before: beforeMessageID)
                 let start = messageLimit.map { max(0, end - $0) } ?? 0
@@ -54,11 +56,14 @@ extension ConversationManager {
                 history.earlierMessageCount = start
                 history.laterMessageCount = history.messages.count - end
                 history.messages = Array(history.messages[start..<end])
-                history.timelineActivities = ConversationActivity.visibleTimelineActivities(
-                    history.timelineActivities, visibleMessageIDs: Set(history.messages.map(\.id)), excludedTurnIDs: []
-                )
             }
         }
+        // The tool calls of the messages this read returns, each placed after the one it followed.
+        let placed = try transcripts.placedCalls(
+            taskID, after: history.messages.map(\.id), in: shownTurnIDs, byteLimit: Self.returnedActivityByteLimit
+        )
+        history.timelineActivities = placed.calls
+        history.toolCallCounts = placed.totals.isEmpty ? nil : placed.totals
         history.messages = Self.attachingTurnTokenUsage(
             history.messages, rows: (try? transcripts.readState(taskID))?.tokenUsage ?? [], turnIDAfterPage: turnIDAfterPage
         )
@@ -129,6 +134,9 @@ extension ConversationManager {
             "earlierMessageCount": history.earlierMessageCount.map(String.init) ?? "none",
             "hydratedImageMessageCount": String(hydratedImageMessages),
             "deferredImageMessageCount": String(deferredImageMessages),
+            "returnedToolCallCount": String(history.timelineActivities.count),
+            "partialToolCallMessageCount": String(history.toolCallCounts?.count ?? 0),
+            "omittedActivityCount": String(history.omittedActivityCount ?? 0),
         ])
         return history
     }
@@ -304,20 +312,20 @@ extension ConversationManager {
         // The latest turn is the latest one the user started; status nudges after it only add their work.
         let latestIndex = visibleTurns.lastIndex { !$0.userTexts.contains(where: PrivateOutcomeNudgeMarker.matches) } ?? (visibleTurns.endIndex - 1)
         let activityTurns = latestIndex >= 0 ? Array(visibleTurns[latestIndex...]) : []
-        var selection = ConversationTranscriptStore.TurnSelection(turnIDs: covered)
-        selection.turnIDs.formUnion(activityTurns.map(\.id))
-        var partial = try store.read(taskID, turns: selection, includeImages: false)
-        let latestTurn = partial.turns.last { $0.id == activityTurns.first?.id }
-        let nudgeWork = partial.turns.filter { turn in activityTurns.dropFirst().contains { $0.id == turn.id } }
+        let partial = try store.read(
+            taskID, turns: ConversationTranscriptStore.TurnSelection(turnIDs: covered).with(activities: .none), includeImages: false
+        )
+        let latestWork = try store.read(taskID, turns: ConversationTranscriptStore.TurnSelection(turnIDs: Set(activityTurns.map(\.id)))
+            .with(activities: .newest(byteLimit: Self.returnedActivityByteLimit)), includeImages: false).turns
+        let latestTurn = latestWork.first { $0.id == activityTurns.first?.id }
+        let nudgeWork = latestWork.filter { $0.id != latestTurn?.id }
             .flatMap { $0.activities.filter { $0.isSubagent || $0.isTimelineToolCall } }
-        partial.turns = partial.turns.filter { covered.contains($0.id) }
         let composed = Self.compose(transcript: partial)
         // A row written between the outline and this read can be missing a place; compose it whole then.
         guard Self.hasStoredOrder(partial) else { return nil }
         let pageOrders = Set(page.compactMap(\.order))
         let pageMessages = composed.messages.filter { $0.timelineOrder.map(pageOrders.contains) == true }
         let earlierTurnIDs = visibleTurns.prefix(max(latestIndex, 0)).map(\.id)
-        let pageMessageIDs = Set(pageMessages.map(\.id))
         let compactions = try store.contextCompactions(taskID).filter { visibleTurnIDs.contains($0.turnID) }.map { row in
             var activity = row.activity
             activity.timelineOrder = row.order
@@ -328,20 +336,24 @@ extension ConversationManager {
         return (ConversationHistory(
             messages: pageMessages,
             activities: try store.subagentActivities(taskID, turnIDs: earlierTurnIDs) + latestActivities + nudgeWork + compactions,
-            timelineActivities: ConversationActivity.visibleTimelineActivities(
-                composed.timelineActivities, visibleMessageIDs: pageMessageIDs, excludedTurnIDs: []
-            ),
             diff: state.latestDiff,
             answeredAsyncQuestionIDs: try tasks.answeredAsyncQuestionIDs(taskID: taskID),
             pendingUserInputRequest: visiblePendingUserInputRequest(taskID: taskID, transcript: state),
             providerBoundaries: Self.providerBoundaries(segments: state.segments, turns: visibleTurns),
             earlierMessageCount: start,
-            laterMessageCount: messages.count - end
+            laterMessageCount: messages.count - end,
+            omittedActivityCount: latestTurn.flatMap { $0.omittedActivityCount > 0 ? $0.omittedActivityCount : nil }
         ), end < messages.count ? messages[end].turnID : nil)
     }
 
+    /// The stored text of the tool calls one history read returns, newest first. A turn can make
+    /// more calls than a reader could use, each carrying its whole command, and reading them all
+    /// takes the daemon's main actor for as long; `toolCallCounts` and `omittedActivityCount` say
+    /// what was left out.
+    package nonisolated static let returnedActivityByteLimit = 2_000_000
+
     package func composedHistory(taskID: UUID) throws -> ConversationHistory {
-        let transcript = try transcripts.read(taskID, turns: .all, includeImages: false)
+        let transcript = try transcripts.read(taskID, turns: .all.with(activities: .newest(byteLimit: Self.returnedActivityByteLimit)), includeImages: false)
         var history = Self.compose(transcript: transcript)
         history.answeredAsyncQuestionIDs = try tasks.answeredAsyncQuestionIDs(taskID: taskID)
         history.pendingUserInputRequest = visiblePendingUserInputRequest(taskID: taskID, transcript: transcript)
@@ -698,21 +710,14 @@ extension ConversationManager {
         // turn's own copies would draw each one a second time.
         let activities = subagents + (latestTurn?.activities ?? []).filter { !$0.isContextCompaction }
             + nudgeWork + compactions
-        // Every turn's tool calls, each placed after the message it followed.
-        let timelineActivities = ConversationActivity.visibleTimelineActivities(
-            visibleTurns.flatMap(\.activities),
-            visibleMessageIDs: Set(messages.map(\.id)),
-            excludedTurnIDs: privateTranscriptReminderTurnIDs
-        )
-        var history = ConversationHistory(
+        return ConversationHistory(
             messages: messages,
             activities: activities,
             diff: transcript.latestDiff,
             pendingUserInputRequest: transcript.pendingUserInputRequest,
-            providerBoundaries: boundaries
+            providerBoundaries: boundaries,
+            omittedActivityCount: latestTurn.flatMap { $0.omittedActivityCount > 0 ? $0.omittedActivityCount : nil }
         )
-        history.timelineActivities = timelineActivities
-        return history
     }
 
     /// Marks each turn's last reply with what the turn cost, so the reply can show its
@@ -802,7 +807,7 @@ extension ConversationManager {
             throw BridgeCommandError(code: "invalid_argument", message: "That activity is not a subagent.")
         }
         // Both providers' subagents are stored; the turn's segment tells which ran it.
-        let transcript = try transcripts.read(taskID, turns: .all, includeImages: false)
+        let transcript = try transcripts.read(taskID, turns: .all.with(activities: .newest(byteLimit: Self.returnedActivityByteLimit)), includeImages: false)
         let claudeSegmentIDs = Set(transcript.segments.filter { $0.provider == .claude }.map(\.id))
         let isClaudeSubagent = transcript.turns.contains { turn in
             claudeSegmentIDs.contains(turn.segmentID) && turn.activities.contains { $0.childThreadID == childID }
@@ -861,7 +866,7 @@ extension ConversationManager {
         var conversationIDs = Set<UUID>()
         for task in completed where !titleIDs.contains(task.id) {
             try Task.checkCancellation()
-            let matches = try store.read(task.id, turns: .all, includeImages: false).turns.contains { turn in
+            let matches = try store.read(task.id, turns: .all.with(activities: .none), includeImages: false).turns.contains { turn in
                 turn.messages.contains { $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).contains(needle) }
             }
             if matches { conversationIDs.insert(task.id) }

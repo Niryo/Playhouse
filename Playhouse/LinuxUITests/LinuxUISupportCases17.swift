@@ -314,6 +314,12 @@ extension LinuxUIFixture {
                         "afterMessageID": "item_long_history_user_21",
                         "output": "".join(f"history-file-{n}.txt\\n" for n in range(1, 7)),
                     })
+                if index == 20 and mid_command:
+                    # The turn before it ran three commands so long that one history read has room for two.
+                    activities += [{
+                        "id": f"item_long_history_script_{n}", "tool": "Bash", "title": f"Running script {n} " + "x" * 900_000,
+                        "detail": "", "status": "completed", "isContextCompaction": False, "afterMessageID": "item_long_history_user_20",
+                    } for n in range(1, 4)]
                 turns.append((f"turn_long_history_{index}", [(f"item_long_history_user_{index}", "user", f"Long history user {number}."),
                                                             (f"item_long_history_assistant_{index}", "assistant", answer)], activities))
             for seq, (turn, messages, activities) in enumerate(turns, start=1):
