@@ -352,7 +352,7 @@ extension LinuxUIFixture {
         try attach("reopened-conversation-scrolled-to-the-bottom")
     }
 
-    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. After the initial layout, older messages render in small batches up to a buffer of two viewport heights above the pinned question. Scrolling upward replenishes that buffer while preserving the reader's position and chronological order. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, fills the viewport and buffers older replies in small batches, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
+    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. After the opening view is displayed, older messages render in small background batches up to a buffer of ten viewport heights above the pinned question. A short upward scroll uses the existing buffer, and scrolling farther replenishes it while preserving the reader's position and chronological order. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, fills the viewport and buffers older replies in small batches, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
     func test_conversation_loads_newest_messages_before_older_history() throws {
         let fixtureCopy = codexFixture(named: "codex-fixture-long-history-success")
         try assert(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the long-history fixture before launch.")
@@ -373,17 +373,21 @@ extension LinuxUIFixture {
         let latestQuestion = "user-message-item_long_history_user_60"
         let oldest = "user-message-item_long_history_user_1"
         func value() -> String { (((try? query(scrollView)) ?? nil)?.value) ?? "" }
-        func isVisible(_ id: String) throws -> Bool {
-            guard let viewport = try query(scrollView), let element = try query(id) else { return false }
-            return element.bottom > viewport.top && element.top < viewport.bottom
+        func isVisible(_ ids: String...) throws -> Bool {
+            let elements = try queryEach(ids + [scrollView])
+            guard let viewport = elements[scrollView] else { return false }
+            return ids.allSatisfy { id in
+                elements[id].map { $0.bottom > viewport.top && $0.top < viewport.bottom } ?? false
+            }
         }
-        func scrollTranscript(clicks: Int, until condition: () throws -> Bool, limit: Int = 40, settle: Duration = .zero) throws {
+        func scrollTranscript(clicks: Int, until condition: () throws -> Bool, limit: Int = 40, settle: TimeInterval = 0) throws {
+            let viewport = try waitFor(scrollView)
             for _ in 0..<limit {
-                guard try !condition() else { break }
-                try scroll(over: try waitFor(scrollView), clicks: clicks)
+                guard try !condition() else { return }
+                try scroll(over: viewport, clicks: clicks)
                 // Revealing messages and restoring their anchor is asynchronous; scrolling again
-                // before it lands would move past the anchor.
-                if settle > .zero { _ = try? waitUntil(timeout: settle) { try condition() } }
+                // before it lands would move past the anchor. An intermediate miss is expected.
+                if settle > 0, try !staysFalse(for: settle, condition) { return }
             }
         }
         // A conversation that was empty when it opened establishes no window, so the sent turn's
@@ -454,6 +458,13 @@ extension LinuxUIFixture {
         try assert(buffered.bottom <= waitFor(scrollView).top + 20,
                    "The buffered reply should already be above the pinned question.")
         try assertPinnedToLatestQuestion("After buffering")
+        try waitUntil(timeout: .seconds(5), "The latest turn must lay out alone before the first background batch.") {
+            ((try? diagnosticEvents()) ?? []).contains {
+                $0["event"] as? String == "conversation.history.prefetch_started"
+                    && $0["firstMessageID"] as? String == "item_long_history_user_60"
+                    && $0["laidOutMessages"] as? String == "2"
+            }
+        }
         try assert(try query(oldest) == nil, "The bounded opening buffer should leave the oldest message out of the window.")
         let allMessages = try unwrap(try cli(["conversation", "history", taskID])["messages"] as? [[String: Any]])
         try assert(allMessages.count == 120, "The CLI should retain complete history while the UI renders a recent window.")
@@ -470,7 +481,7 @@ extension LinuxUIFixture {
         let firstLoadedUser = "user-message-item_long_history_user_40"
         var bufferedCount = 0
         var bufferStableSince = Date()
-        try waitUntil(timeout: .seconds(10), "The opening buffer should extend about two viewport heights above the latest question.") {
+        try waitUntil(timeout: .seconds(10), "The opening buffer should extend about ten viewport heights above the latest question.") {
             let count = renderedMessageCount()
             if count != bufferedCount {
                 bufferedCount = count
@@ -480,7 +491,7 @@ extension LinuxUIFixture {
             return try allMessages.suffix(count).prefix(4).contains { message in
                 guard let row = try query(transcriptRowID(for: message)) else { return false }
                 let distance = Double(viewport.top - row.top) / Double(viewport.bottom - viewport.top)
-                return (1.5...2.25).contains(distance)
+                return (9.5...11.0).contains(distance)
             }
         }
         try assert(try query(intermediate) == nil, "The first message in the excluded prior page should not be rendered before scrolling.")
@@ -492,15 +503,16 @@ extension LinuxUIFixture {
         // rendered one, so a short scroll reveals a short stretch of them.
         try assert(abs(try waitFor(latestQuestion).top - waitFor(scrollView).top) <= 350,
                    "The message that was at the top should stay where the scroll left it when older messages are inserted above it.")
-        try assert(renderedMessageCount() < 80, "A short scroll should not reveal the history far above the reader; rendered=\(renderedMessageCount()).")
+        try assert(staysFalse(for: 0.75) { renderedMessageCount() != bufferedCount },
+                   "A short scroll should use the established buffer; rendered=\(renderedMessageCount()).")
         try assert(try !isVisible(oldest), "The first older messages should not yet reach the oldest message.")
         try attach("older-messages-revealed-above-the-latest-question")
 
-        try scrollTranscript(clicks: -8, until: { try isVisible(firstLoadedUser) }, limit: 80, settle: .milliseconds(300))
+        try scrollTranscript(clicks: -10, until: { try isVisible(firstLoadedUser) }, limit: 80, settle: 0.3)
         try waitUntil(timeout: .seconds(5), "Scrolling toward the top should keep revealing older messages to scroll into.") { try isVisible(firstLoadedUser) }
         // Messages keep being revealed above the reader while one they can see stays where it is.
         try waitUntil(timeout: .seconds(5), "The messages above the one the reader reached should be rendered ahead of them; rendered=\(renderedMessageCount()).") {
-            renderedMessageCount() > 42
+            renderedMessageCount() > bufferedCount
         }
         let restingTop = try waitFor(firstLoadedUser).top
         let restingCount = renderedMessageCount()
@@ -510,7 +522,8 @@ extension LinuxUIFixture {
         try assert(renderedMessageCount() < 120, "Automatic pagination should stop while the reader rests away from the top; rendered=\(renderedMessageCount()).")
         try assert(try !isVisible(oldest), "The oldest page should still be out of view.")
         try attach("older-messages-keep-revealing-above-the-reader")
-        try scrollTranscript(clicks: -30, until: { value() == "Showing latest 120 of 120 messages" }, limit: 80, settle: .milliseconds(500))
+        try assert(try revealWholeTranscript(clicks: 100, timeout: .seconds(150)),
+                   "Scrolling up reveals every message.")
         try assert(value() == "Showing latest 120 of 120 messages", "Scrolling up reveals every message; value=\(value()).")
         try scrollTranscript(clicks: -30, until: { try isVisible(oldest) })
         try waitUntil(timeout: .seconds(5), "Scrolling to the top should bring the oldest message into view.") { try isVisible(oldest) }
@@ -518,9 +531,10 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "The first answer is in view.") { try isVisible(firstAssistant) }
         try assert(try waitFor(oldest).top < waitFor(firstAssistant).top, "Older messages should retain chronological order after they are inserted.")
         let lastOlderAssistant = "assistant-message-item_long_history_assistant_59"
-        // Step by less than the overlap between adjacent rows so a large scroll cannot jump past
-        // the position where the last older answer and latest turn are both visible.
-        try scrollTranscript(clicks: 4, until: { try isVisible(lastOlderAssistant) && isVisible(latestQuestion) }, limit: 60, settle: .milliseconds(200))
+        // Cross the long answers in steps shorter than the viewport, then use smaller steps
+        // where the previous answer and latest question share the screen.
+        try scrollTranscript(clicks: 10, until: { try isVisible(lastOlderAssistant) }, limit: 60)
+        try scrollTranscript(clicks: 4, until: { try isVisible(lastOlderAssistant, latestQuestion) }, settle: 0.2)
         try waitUntil(timeout: .seconds(5), "The last earlier answer should remain reachable after all pages load.") { try isVisible(lastOlderAssistant) }
         try waitUntil(timeout: .seconds(5), "The start of the initially rendered latest turn should be reachable.") { try isVisible(latestQuestion) }
         try assert(try waitFor(lastOlderAssistant).top < waitFor(latestQuestion).top,
@@ -571,9 +585,9 @@ extension LinuxUIFixture {
         _ = try waitFor(bufferedReply, timeout: .seconds(10))
         // Long upward scrolls each land on the oldest rendered message and reveal the messages
         // above it, including the page still in the store, until the first messages are reached.
-        try assert(try revealWholeTranscript(clicks: 40, timeout: .seconds(150)), "Scrolling on to the top of the history should reveal every message above the window.")
+        try assert(try revealWholeTranscript(clicks: 100, timeout: .seconds(150)), "Scrolling on to the top of the history should reveal every message above the window.")
         try assert(value() == "Showing latest 120 of 120 messages", "Every message is revealed; value=\(value()).")
-        try scrollTranscript(clicks: -150, until: { try isVisible(oldest) }, limit: 5, settle: .seconds(1))
+        try scrollTranscript(clicks: -150, until: { try isVisible(oldest) }, limit: 5, settle: 1)
         try waitUntil(timeout: .seconds(5), "Scrolling on to the top of the history should land on its first messages.") { try isVisible(oldest) }
         try attach("scrolling-to-the-top-of-the-history-lands-on-the-first-messages")
     }

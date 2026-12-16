@@ -295,7 +295,7 @@ package final class TranscriptVirtualizer {
         }
     }
 
-    /// Measured rows within two viewport heights above and one below, and rendered ones
+    /// Measured rows inside the older buffer and one viewport height below, and rendered ones
     /// within another half beyond that. A row is rendered as it comes within reach and dropped
     /// only once it is well out of it, so scrolling renders one row at a time, which holds a
     /// frame up far less than rendering a screenful, and a reader moving back and forth over

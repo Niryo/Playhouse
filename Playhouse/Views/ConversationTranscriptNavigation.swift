@@ -208,7 +208,7 @@ extension TaskConversationView {
         let hasQuestionForm = userInputRequest.map { $0.threadID == task.activeConversationID } ?? false
         let opensOnQuestion = windowStartID == turnStartID
         transcriptScroll.pin(isResponding || hasQuestionForm || !opensOnQuestion ? .bottom : .latestTurn)
-        transcriptScroll.bufferOlderRowsAfterOpening()
+        transcriptScroll.bufferOlderRowsAfterOpening(startingAt: windowStartID)
     }
 
     /// A question that was just sent lands at the top of the viewport while its answer streams in

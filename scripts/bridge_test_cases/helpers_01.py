@@ -87,6 +87,9 @@ class BridgeTestHelpers01:
                     # A newest answer taller than the transcript viewport, so a conversation opened
                     # on its question differs visibly from one opened at its end.
                     answer = "\n\n".join([answer, *(f"Long history closing paragraph {number:02d}." for number in range(1, 31))])
+                elif tall_latest_answer and 21 <= index <= 58:
+                    # Keep ten viewport heights shorter than the newest stored page.
+                    answer = "\n\n".join([answer, *(f"Earlier answer paragraph {n}." for n in range(1, 6))])
                 activities = []
                 if index == 21 and mid_history_command:
                     # A mid-history call whose output runs past the clipped lines, so the UI can

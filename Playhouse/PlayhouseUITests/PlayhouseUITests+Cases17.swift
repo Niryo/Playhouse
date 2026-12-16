@@ -702,7 +702,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "COMPACTION_OPAQUE_SENTINEL")).count, 0)
         XCTAssertLessThan(reloaded.frame.minY, app.staticTexts["Context compaction completed."].frame.minY)
     }
-    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. After the initial layout, older messages render in small batches up to a buffer of two viewport heights above the pinned question. Scrolling upward replenishes that buffer while preserving the reader's position and chronological order. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, fills the viewport and buffers older replies in small batches, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
+    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. After the opening view is displayed, older messages render in small background batches up to a buffer of ten viewport heights above the pinned question. A short upward scroll uses the existing buffer, and scrolling farther replenishes it while preserving the reader's position and chronological order. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, fills the viewport and buffers older replies in small batches, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
     func test_conversation_loads_newest_messages_before_older_history() throws {
         let fixtureCopy = WorkspaceFixture.root.appendingPathComponent("codex-fixture-long-history-success")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the long-history fixture before launch.")
@@ -791,22 +791,30 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ latestQuestion.isHittable }, timeout: 10),
                       "The latest user question should be visible when the opening layout settles.")
         XCTAssertTrue(latest.exists, "Reopening a populated conversation should immediately present the newest message.")
-        XCTAssertTrue(scrollView.frame.intersects(latest.frame), "The newest message should be visible as soon as the latest page loads.")
         // The newest answer is taller than the viewport, so a conversation opened at its end
         // rather than on its question would have carried the question out of view.
         func assertPinnedToLatestQuestion(_ context: String) {
-            let topGap = latestQuestion.frame.minY - scrollView.frame.minY
-            XCTAssertGreaterThanOrEqual(topGap, -30, "\(context): the latest question should not start above the viewport; gap=\(topGap).")
-            XCTAssertLessThanOrEqual(topGap, 120, "\(context): the latest question should be pinned to the top of the viewport; gap=\(topGap).")
-            XCTAssertGreaterThan(latest.frame.minY, latestQuestion.frame.minY, "\(context): the latest answer should be rendered below the latest question.")
-            XCTAssertGreaterThan(latest.frame.maxY, scrollView.frame.maxY, "\(context): the latest answer should run on past the bottom of the viewport, not be scrolled to its end; answer=\(latest.frame), viewport=\(scrollView.frame).")
+            var topGap: CGFloat = .infinity
+            var answerBottomGap: CGFloat = .infinity
+            XCTAssertTrue(waitUntil({
+                let viewport = scrollView.frame
+                guard let question = renderedFrame(latestQuestion), let answer = renderedFrame(latest) else { return false }
+                topGap = question.minY - viewport.minY
+                answerBottomGap = answer.maxY - viewport.maxY
+                return (-30...120).contains(topGap) && viewport.intersects(answer)
+                    && answer.minY > question.minY && answerBottomGap > 0
+            }, timeout: 5), "\(context): the latest question should be pinned with its answer below it and extending past the viewport. Question gap=\(topGap), answer bottom gap=\(answerBottomGap).")
         }
         assertPinnedToLatestQuestion("Reopening")
         let bufferedReply = element("assistant-message-item_long_history_assistant_59")
         XCTAssertTrue(bufferedReply.waitToExist(timeout: 10), "Older replies should render before the reader scrolls.")
-        XCTAssertLessThanOrEqual(bufferedReply.frame.maxY, scrollView.frame.minY + 20,
-                                 "The buffered reply should already be above the pinned question.")
-        assertPinnedToLatestQuestion("After buffering")
+        XCTAssertTrue(waitUntil({
+            ((try? diagnosticEvents()) ?? []).contains {
+                $0["event"] as? String == "conversation.history.prefetch_started"
+                    && $0["firstMessageID"] as? String == "item_long_history_user_60"
+                    && $0["laidOutMessages"] as? String == "2"
+            }
+        }, timeout: 5), "The latest turn must lay out alone before the first background batch.")
         XCTAssertFalse(oldest.exists, "The bounded opening buffer should leave the oldest message out of the window.")
         let longTaskID = try taskID(named: "Long conversation history")
         let history = try XCTUnwrap(try runCLI(["conversation", "history", longTaskID])["result"] as? [String: Any])
@@ -854,9 +862,14 @@ extension PlayhouseUITests {
             let viewport = scrollView.frame
             return allMessages.suffix(count).prefix(4).contains { message in
                 guard let row = try? transcriptRow(for: message), let frame = renderedFrame(row) else { return false }
-                return (1.5...2.25).contains((viewport.minY - frame.minY) / viewport.height)
+                return (9.5...11.0).contains((viewport.minY - frame.minY) / viewport.height)
             }
-        }, timeout: 10), "The opening buffer should extend about two viewport heights above the latest question.")
+        }, timeout: 10), "The opening buffer should extend about ten viewport heights above the latest question.")
+        XCTAssertTrue(waitUntil({
+            guard let frame = renderedFrame(bufferedReply) else { return false }
+            return frame.maxY <= scrollView.frame.minY + 20
+        }, timeout: 5), "The buffered reply should be above the pinned question once its frame settles.")
+        assertPinnedToLatestQuestion("After buffering")
         XCTAssertFalse(intermediate.exists, "The first message in the excluded prior page should not be rendered before scrolling.")
         attachScreenshot(named: "Reopened on the latest question")
         scrollView.scroll(byDeltaX: 0, deltaY: 200)
@@ -867,7 +880,8 @@ extension PlayhouseUITests {
         // oldest rendered one, so a short scroll reveals a short stretch of them. The question
         // moves down by no more than the scroll itself.
         XCTAssertLessThanOrEqual(abs(latestQuestion.frame.minY - scrollView.frame.minY), 350, "The message that was at the top should stay where the scroll left it when older messages are inserted above it.")
-        XCTAssertLessThan(renderedCount(), 80, "A short scroll should not reveal the history far above the reader; rendered=\(renderedCount()).")
+        XCTAssertFalse(waitUntil({ renderedCount() != bufferedCount }, timeout: 0.75),
+                       "A short scroll should use the established buffer; rendered=\(renderedCount()).")
         XCTAssertFalse(isVisible(oldest), "The first older messages should not yet reach the oldest message.")
         attachScreenshot(named: "Older messages revealed above the latest question")
 
@@ -876,10 +890,19 @@ extension PlayhouseUITests {
         // Messages keep being revealed above the reader while one they can see stays where it
         // is. Had the viewport not held its place, each insertion would have carried the reader
         // into older messages, revealing more, until the whole history had rendered.
-        XCTAssertTrue(waitUntil({ renderedCount() > 42 }, timeout: 5), "The messages above the one the reader reached should be rendered ahead of them; rendered=\(renderedCount()).")
-        let restingTop = firstLoadedUser.frame.minY
+        XCTAssertTrue(waitUntil({ renderedCount() > bufferedCount }, timeout: 5), "The messages above the one the reader reached should be rendered ahead of them; rendered=\(renderedCount()).")
+        XCTAssertTrue(waitForStableFrame(firstLoadedUser), "The last wheel step should finish before measuring the reading position.")
+        XCTAssertTrue(isVisible(firstLoadedUser), "The reader's question stays in view as the buffer grows.")
+        let restingTop = firstLoadedUser.frame.minY - scrollView.frame.minY
         let restingCount = renderedCount()
-        XCTAssertFalse(waitUntil({ abs((renderedFrame(firstLoadedUser)?.minY ?? .infinity) - restingTop) > 20 }, timeout: 2), "Revealing older messages should not move the message the reader is on.")
+        // During a layout pass an AX snapshot can briefly report the old scroll offset.
+        // Consecutive displaced samples establish that the reading position really moved.
+        var displacedSamples = 0
+        XCTAssertFalse(waitUntil({
+            let top = renderedFrame(firstLoadedUser).map { $0.minY - scrollView.frame.minY } ?? .infinity
+            displacedSamples = abs(top - restingTop) > 20 ? displacedSamples + 1 : 0
+            return displacedSamples >= 2
+        }, timeout: 2), "Revealing older messages should not move the reader's question from \(restingTop) points below the viewport top.")
         XCTAssertGreaterThanOrEqual(renderedCount(), restingCount, "Revealed messages stay rendered.")
         XCTAssertLessThan(renderedCount(), 120, "Automatic pagination should stop while the reader rests away from the top; rendered=\(renderedCount()).")
         XCTAssertFalse(isVisible(oldest), "The oldest page should still be out of view.")
