@@ -139,7 +139,7 @@ extension TaskConversationView {
         guard !incoming.isEmpty else { return }
         messages = incoming + messages
         earlierStoredMessageCount = windowStart
-        mergeTimelineActivities(window.timelineActivities, toolCallCounts: window.toolCallCounts)
+        mergeTimelineActivities(window)
         collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: incoming))
         restoreAnnotations(from: messages, keepingPending: true)
     }
@@ -151,7 +151,7 @@ extension TaskConversationView {
         guard let index = messages.firstIndex(where: { $0.id == gap.afterMessageID }), index < messages.count - 1 else { return }
         earlierStoredMessageCount += index + 1 + gap.storedMessageCount
         messages.removeFirst(index + 1)
-        mergeTimelineActivities([])
+        mergeTimelineActivities(nil)
     }
 
     /// Renders a window that starts at a page's first message and puts it at the top of the
@@ -234,7 +234,7 @@ extension TaskConversationView {
             } else {
                 historyGap = nil
             }
-            mergeTimelineActivities(page.timelineActivities, toolCallCounts: page.toolCallCounts)
+            mergeTimelineActivities(page)
             collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: filling))
             restoreAnnotations(from: messages, keepingPending: true)
             return true

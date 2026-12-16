@@ -56,7 +56,7 @@ package struct ContextCompactionSettings: Equatable {
 }
 
 /// Why a session's context was compacted.
-package enum ContextCompactionTrigger: String, Codable, CaseIterable, Equatable {
+package enum ContextCompactionTrigger: String, Codable, CaseIterable, Equatable, Sendable {
     /// The provider's own auto-compaction, at its native default. The raw
     /// value predates Playhouse leaving the window to the provider, and stays
     /// so recorded events keep decoding.
@@ -92,7 +92,7 @@ package enum ContextCompactionTrigger: String, Codable, CaseIterable, Equatable 
 }
 
 /// One compaction, as the conversation timeline and Token Stats record it.
-package struct ContextCompactionDetails: Codable, Equatable {
+package struct ContextCompactionDetails: Codable, Equatable, Sendable {
     package var trigger: ContextCompactionTrigger
     package var preTokens: Int?
     package var postTokens: Int?

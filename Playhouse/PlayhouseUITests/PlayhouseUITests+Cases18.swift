@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. When a turn's commands hold more text than one history read returns, the newest show under a note with how many earlier ones aren't shown, and fresh CLI/XPC history returns the newest with the number it left out, for an earlier turn and for the latest one. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
+    // case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A history read that defers tool calls returns a count without the individual calls for both earlier and latest settled turns; expanding the count shows the first calls in order and loading more reveals the rest. The CLI can still request bounded eager history. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
     func test_conversation_settled_history_renders_lazily() throws {
         let fixtureCopy = WorkspaceFixture.root.appendingPathComponent("codex-fixture-long-history-lazy-success")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the lazy long-history fixture before launch.")
@@ -100,11 +100,34 @@ extension PlayhouseUITests {
         XCTAssertLessThan(oldest.frame.minY, firstAssistant.frame.minY, "Rebuilt rows should keep chronological order.")
         XCTAssertEqual(scrollView.value as? String, "Showing latest 120 of 120 messages", "Returning to discarded rows must not reload or shrink the window.")
 
-        // The turn before it ran more than history returns: a note above its newest commands says how many are left out.
-        let callsNote = element("conversation-omitted-tool-calls-item_long_history_user_20")
-        scrollTranscript(by: -900, until: { callsNote.exists }, limit: 40, settle: 0.2)
-        XCTAssertTrue(callsNote.waitToExist(timeout: 5), "Commands history left out should be named.")
-        XCTAssertTrue([callsNote.label, callsNote.value as? String ?? ""].contains("1 earlier tool call isn't shown"))
+        let group = element("conversation-tool-group-item_long_history_script_1")
+        let firstScript = element("conversation-tool-call-item_long_history_script_1")
+        let secondScript = element("conversation-tool-call-item_long_history_script_2")
+        let thirdScript = element("conversation-tool-call-item_long_history_script_3")
+        scrollTranscript(by: -900, until: { group.exists }, limit: 40, settle: 0.2)
+        XCTAssertTrue(group.waitToExist(timeout: 5))
+        XCTAssertTrue([group.label, group.value as? String ?? ""].contains("3 tool calls"))
+        XCTAssertFalse(firstScript.exists)
+        XCTAssertTrue(scrollFullyIntoView(group, in: scrollView))
+        attachScreenshot(named: "Collapsed group shows the total tool call count")
+        attachElementScreenshot(group, named: "Collapsed tool call count")
+        group.click()
+        XCTAssertTrue(firstScript.waitToExist(timeout: 5))
+        XCTAssertTrue(secondScript.waitToExist(timeout: 5))
+        XCTAssertLessThan(firstScript.frame.minY, secondScript.frame.minY)
+        XCTAssertFalse(thirdScript.exists)
+        let more = element("conversation-tool-calls-more-item_long_history_script_1")
+        XCTAssertTrue(more.waitToExist(timeout: 5))
+        XCTAssertTrue(scrollFullyIntoView(more, in: scrollView))
+        more.click()
+        XCTAssertTrue(thirdScript.waitToExist(timeout: 5))
+        XCTAssertTrue(scrollFullyIntoView(thirdScript, in: scrollView))
+        attachScreenshot(named: "Expanded tool call group loads its remaining call")
+        attachElementScreenshot(thirdScript, named: "Third tool call loaded")
+        scrollTranscript(by: -5000, until: { !group.exists }, limit: 40)
+        XCTAssertFalse(group.exists)
+        scrollTranscript(by: 900, until: { thirdScript.exists }, limit: 40, settle: 0.2)
+        XCTAssertTrue(thirdScript.exists, "A rebuilt expanded group keeps its loaded pages.")
 
         // The earlier turn's command renders inline after its question; expanding it shows every line.
         bringNearTop(intermediate, coarse: -900)

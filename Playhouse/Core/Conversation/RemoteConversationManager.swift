@@ -89,7 +89,7 @@ package struct RemoteConversationManager {
         onActionRequest: @escaping () -> Void = {}
     ) async throws -> ConversationHistory {
         // The window loads earlier messages' images as it shows them (`messageImages`).
-        var arguments: [String: BridgeValue] = ["taskID": id(taskID), "deferImages": .boolean(true)]
+        var arguments: [String: BridgeValue] = ["taskID": id(taskID), "deferImages": .boolean(true), "deferToolCalls": .boolean(true)]
         if let messageLimit { arguments["limit"] = .string(String(messageLimit)) }
         if let beforeMessageID { arguments["before"] = .string(beforeMessageID) }
         if let afterMessageID { arguments["after"] = .string(afterMessageID) }
@@ -110,12 +110,25 @@ package struct RemoteConversationManager {
         onActionRequest: @escaping () -> Void = {}
     ) async throws -> (history: ConversationHistory, reconciled: BoardTaskRecord?) {
         let result = try await daemon.call("conversation.history", [
-            "taskID": id(taskID), "deferImages": .boolean(true), "includeTask": .boolean(true),
+            "taskID": id(taskID), "deferImages": .boolean(true), "deferToolCalls": .boolean(true), "includeTask": .boolean(true),
             "limit": .string(String(messageLimit)),
         ]) { event in
             if event.type == "action_request" { onActionRequest() }
         }
         return (try result.decoded(ConversationHistory.self), try? result.object?["task"]?.decoded(BoardTaskRecord.self))
+    }
+
+    package func toolCalls(
+        taskID: UUID, activity: ConversationActivity, offset: Int
+    ) async throws -> ConversationToolCallPage {
+        guard let group = activity.deferredToolCalls, let turnID = activity.turnID else {
+            throw BridgeCommandError(code: "invalid_argument", message: "This activity is not a deferred tool call group.")
+        }
+        let result = try await daemon.call("conversation.tool-calls", [
+            "taskID": id(taskID), "turn": .string(turnID), "first": .string(activity.id), "last": .string(group.lastID),
+            "timelineOrder": .boolean(group.usesTimelineOrder), "offset": .string(String(offset)),
+        ])
+        return try result.decoded(ConversationToolCallPage.self)
     }
 
     /// The images of messages a history read marked `imagesDeferred`.
@@ -155,7 +168,7 @@ package struct RemoteConversationManager {
             // The window keeps its own paged transcript, so the finished turn
             // only needs to bring back the newest page rather than everything.
             "historyLimit": .string(String(ConversationHistory.windowPageSize)),
-            "deferImages": .boolean(true),
+            "deferImages": .boolean(true), "deferToolCalls": .boolean(true),
         ]
         if let modelID { arguments["model"] = .string(modelID) }
         if let composerSubmission { arguments["composerSubmission"] = try BridgeValue.encoding(composerSubmission) }
@@ -298,7 +311,7 @@ package struct RemoteConversationManager {
             "itemID": .string(question.id),
             "answers": .array(answers.map(BridgeValue.string)),
             "historyLimit": .string(String(ConversationHistory.windowPageSize)),
-            "deferImages": .boolean(true),
+            "deferImages": .boolean(true), "deferToolCalls": .boolean(true),
         ])
         let history = try result.object?["history"].map { try $0.decoded(ConversationHistory.self) }
         return (result.object?["text"]?.string ?? "", result.object?["queued"]?.bool ?? false, history)
@@ -621,7 +634,7 @@ package struct RemoteConversationManager {
         _ = try await daemon.call("chat.bubble.send", [
             "message": .string(text),
             "images": .array(imageDataURLs.map(BridgeValue.string)),
-            "deferImages": .boolean(true),
+            "deferImages": .boolean(true), "deferToolCalls": .boolean(true),
         ]) { event in
             if event.type == "bubble_created" { onBubbleCreated() }
         }

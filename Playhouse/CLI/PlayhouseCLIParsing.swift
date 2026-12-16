@@ -1329,15 +1329,27 @@ extension PlayhouseCLI {
                 return BridgeRequest(command: "conversation.events.subscribe", arguments: arguments)
             case "history":
                 let options = Array(tail.dropFirst())
-                let flags = try parseFlags(options.filter { $0 != "--defer-images" && $0 != "--include-task" }, valueFlags: ["--limit", "--before", "--after", "--page"])
+                let flags = try parseFlags(options.filter { $0 != "--defer-images" && $0 != "--defer-tool-calls" && $0 != "--include-task" }, valueFlags: ["--limit", "--before", "--after", "--page"])
                 var arguments: [String: BridgeValue] = ["taskID": .string(id)]
                 if let limit = flags["--limit"]?.first { arguments["limit"] = .string(limit) }
                 if let before = flags["--before"]?.first { arguments["before"] = .string(before) }
                 if let after = flags["--after"]?.first { arguments["after"] = .string(after) }
                 if let page = flags["--page"]?.first { arguments["page"] = .string(page) }
                 if options.contains("--defer-images") { arguments["deferImages"] = .boolean(true) }
+                if options.contains("--defer-tool-calls") { arguments["deferToolCalls"] = .boolean(true) }
                 if options.contains("--include-task") { arguments["includeTask"] = .boolean(true) }
                 return BridgeRequest(command: "conversation.history", arguments: arguments)
+            case "tool-calls":
+                let options = Array(tail.dropFirst())
+                let flags = try parseFlags(options.filter { $0 != "--timeline-order" }, valueFlags: ["--turn", "--first", "--last", "--offset"])
+                guard let turn = flags["--turn"]?.first, let first = flags["--first"]?.first, let last = flags["--last"]?.first else {
+                    throw CLIError.usage("Specify --turn, --first and --last to load a tool call group.")
+                }
+                return BridgeRequest(command: "conversation.tool-calls", arguments: [
+                    "taskID": .string(id), "turn": .string(turn), "first": .string(first), "last": .string(last),
+                    "timelineOrder": .boolean(options.contains("--timeline-order")),
+                    "offset": .string(flags["--offset"]?.first ?? "0"),
+                ])
             case "images":
                 let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--message"])
                 guard let messages = flags["--message"], !messages.isEmpty else {

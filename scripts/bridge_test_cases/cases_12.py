@@ -2,7 +2,7 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases12:
-    # case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer folds the section into a collapsed Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
+    # case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer folds the section into a collapsed Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed. Reopening the settled turn shows the settled call count before expansion, and the deferred history read carries only the group summary for those calls.
     def test_conversation_shows_mcp_and_dynamic_tool_activity(self):
         task_id = self.create_task(title="Tool activity")['id']
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -138,6 +138,17 @@ class BridgeTestCases12:
         reloaded_rows = self.assert_success(reloaded_response)["activities"]
         self.assertFalse(any(row["id"] in expected_tool_ids and row["status"] == "inProgress" for row in reloaded_rows),
                          "Completed calls should no longer count as running tools after history reload.")
+        deferred = self.assert_success(self.call_cli(
+            "conversation", "history", task_id, "--defer-tool-calls", extra_environment=env
+        )[0])
+        group = next(row for row in deferred["activities"] if row["id"] == "item_playhouse_subagent")
+        eager_group = [row for row in reloaded_rows if row.get("afterMessageID") == group.get("afterMessageID")
+                       and row.get("turnID") == group.get("turnID")
+                       and not row.get("childThreadID") and not row.get("isContextCompaction")]
+        self.assertEqual(group["deferredToolCalls"]["count"], len(eager_group))
+        self.assertIn("item_fixture_mcp_call", {row["id"] for row in eager_group})
+        self.assertEqual(group["detail"], "")
+        self.assertNotIn("item_fixture_mcp_call", {row["id"] for row in deferred["activities"]})
         reloaded_mcp = [row for row in reloaded_rows if row["id"] == "item_fixture_mcp_call"]
         reloaded_dynamic = [row for row in reloaded_rows if row["id"] == "item_fixture_dynamic_call"]
         reloaded_legacy = [row for row in reloaded_rows if row["id"] == "item_fixture_dynamic_legacy"]
@@ -288,7 +299,7 @@ class BridgeTestCases12:
                        and event.get("messageLimit") == "80"]
         self.assertEqual([read["source"] for read in paged_reads], ["stored-page", "stored-page"],
                          "A Codex conversation pages straight from Playhouse's store, never from the app-server.")
-    # case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. When a turn's commands hold more text than one history read returns, the newest show under a note with how many earlier ones aren't shown, and fresh CLI/XPC history returns the newest with the number it left out, for an earlier turn and for the latest one. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
+    # case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A history read that defers tool calls returns a count without the individual calls for both earlier and latest settled turns; expanding the count shows the first calls in order and loading more reveals the rest. The CLI can still request bounded eager history. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
     def test_conversation_settled_history_renders_lazily(self):
         task_id = self.create_task(title="Lazy long history")["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -341,6 +352,36 @@ class BridgeTestCases12:
                          [activity["id"] for activity in history.get("timelineActivities", [])],
                          "A fresh read returns the same timeline.")
         self.assertNotIn("omittedActivityCount", fresh, "The latest turn's calls are all returned.")
+        def check_deferred(window, field, turn, timeline_order):
+            deferred = self.assert_success(self.call_cli(
+                "conversation", "history", task_id, "--defer-tool-calls", *window, extra_environment=env
+            )[0])
+            groups = [a for a in deferred[field] if a["id"].startswith("item_long_history_script_")]
+            self.assertEqual([a["id"] for a in groups], ["item_long_history_script_1"])
+            summary = groups[0]
+            self.assertEqual(summary["title"], "")
+            self.assertNotIn("input", summary)
+            self.assertEqual(summary["deferredToolCalls"]["count"], 3)
+            self.assertEqual(summary["deferredToolCalls"]["usesTimelineOrder"], timeline_order)
+            self.assertNotIn("omittedActivityCount", deferred)
+            args = ["conversation", "tool-calls", task_id, "--turn", turn,
+                    "--first", summary["id"], "--last", summary["deferredToolCalls"]["lastID"]]
+            if timeline_order:
+                args.append("--timeline-order")
+            first_page = self.assert_success(self.call_cli(*args, extra_environment=env)[0])
+            self.assertEqual([a["id"] for a in first_page["calls"]],
+                             ["item_long_history_script_1", "item_long_history_script_2"])
+            self.assertEqual(first_page["calls"][0]["output"], "x" * 900_000)
+            last_page = self.assert_success(self.call_cli(
+                *args, "--offset", str(first_page["nextOffset"]), extra_environment=env
+            )[0])
+            self.assertEqual([a["id"] for a in last_page["calls"]], ["item_long_history_script_3"])
+            self.assertNotIn("nextOffset", last_page)
+            invalid, _ = self.call_cli(*args, "--offset", "-1", expected_status=2, extra_environment=env)
+            self.assertEqual(invalid["error"]["code"], "invalid_argument")
+
+        check_deferred(("--limit", "80", "--before", messages[40]["id"]),
+                       "timelineActivities", "turn_long_history_20", True)
         # The same three commands, made by the latest turn instead: its newest two come as its
         # live activities too, with the number left out, from a stored page and from a forward read.
         with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
@@ -357,6 +398,7 @@ class BridgeTestCases12:
                                  ["item_long_history_script_2", "item_long_history_script_3"], f"{window} {field}")
             self.assertEqual(read["omittedActivityCount"], 1)
             self.assertEqual(read["toolCallCounts"], {"item_long_history_user_60": 3})
+            check_deferred(window, "activities", "turn_long_history_60", False)
     # case-contract: test_sent_prompt_stays_out_of_composer_past_history_page | A sent prompt followed by 120 stored messages, so that it lies outside the newest history page, never returns to the composer when the task is reopened: the composer is empty, the task keeps hasUnsentDraft false and its last sent prompt as the saved prompt, and the CLI newest page of 80 messages leaves out the earlier messages. Only the saved draft flag decides draft restoration, so the same task restores a real unsent draft after it is typed.
     def test_sent_prompt_stays_out_of_composer_past_history_page(self):
         task_id = self.create_task(title="Sent prompt past history page")["id"]

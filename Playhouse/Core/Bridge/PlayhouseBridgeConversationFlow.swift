@@ -9,7 +9,8 @@ extension PlayhouseBridgeRuntime {
         eventHandler: @escaping (BridgeEvent) -> Void
     ) async throws -> BridgeValue {
         let conversations = ConversationManager(
-            tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages
+            tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages,
+            defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
         )
         switch request.command {
         case "conversation.queue":

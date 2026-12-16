@@ -100,7 +100,8 @@ class BridgeTestHelpers01:
                 if index == 20 and mid_history_command:
                     # The turn before it ran three commands so long that one history read has room for two.
                     activities += [{
-                        "id": f"item_long_history_script_{number}", "tool": "Bash", "title": f"Running script {number} " + "x" * 900_000,
+                        "id": f"item_long_history_script_{number}", "tool": "Bash", "title": f"Running script {number}",
+                        "input": f"script {number}", "output": "x" * 900_000,
                         "detail": "", "status": "completed", "isContextCompaction": False, "afterMessageID": "item_long_history_user_20",
                     } for number in range(1, 4)]
                 messages = [(f"item_long_history_user_{index}", "user", f"Long history user {index:02d}.")]
