@@ -775,7 +775,13 @@ extension TaskConversationView {
     /// schedules it; any other update, and the end of the stream, applies it sooner.
     package func bufferStreamedTextDelta(_ delta: String, messageID: String) {
         let pending = pendingTextDeltas
-        if pending.messageID != messageID || pending.taskID != task.id { flushStreamedTextDeltas() }
+        // Text for another message, buffered or already streaming, is written into `messages`
+        // first; more text for the same reply keeps growing it in `liveReply`.
+        if let pendingID = pending.messageID, pendingID != messageID || pending.taskID != task.id {
+            flushStreamedTextDeltas()
+        } else if let liveID = liveReply.messageID, liveID != messageID {
+            flushStreamedTextDeltas()
+        }
         pending.messageID = messageID
         pending.taskID = task.id
         pending.text += delta
@@ -784,12 +790,13 @@ extension TaskConversationView {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: Self.streamedTextApplyInterval)
             pending.isApplyScheduled = false
-            flushStreamedTextDeltas()
+            applyStreamedTextDeltas()
         }
     }
 
-    /// Appends the buffered text to its message, creating the message on the first text.
-    package func flushStreamedTextDeltas() {
+    /// Shows the buffered text. A reply already in `messages` grows in `liveReply`, which only
+    /// its row reads; the first text of a new reply adds its message.
+    package func applyStreamedTextDeltas() {
         let pending = pendingTextDeltas
         guard let messageID = pending.messageID, let taskID = pending.taskID else { return }
         let text = pending.text
@@ -798,14 +805,27 @@ extension TaskConversationView {
         pending.text = ""
         // Text streamed for another task's conversation is never shown in this one.
         guard taskID == task.id, !text.isEmpty else { return }
-        let messageIndex: Int
-        if let existingIndex = messages.firstIndex(where: { $0.id == messageID }) {
-            messageIndex = existingIndex
+        if let index = messages.lastIndex(where: { $0.id == messageID }) {
+            liveReply.append(text, messageID: messageID, current: messages[index].text)
         } else {
-            messages.append(ConversationMessage(id: messageID, role: .assistant, text: ""))
-            messageIndex = messages.index(before: messages.endIndex)
+            commitLiveReply()
+            messages.append(ConversationMessage(id: messageID, role: .assistant, text: text))
         }
-        messages[messageIndex].text += text
+    }
+
+    /// Writes the buffered and streamed text into `messages`, before anything else changes them.
+    package func flushStreamedTextDeltas() {
+        applyStreamedTextDeltas()
+        commitLiveReply()
+    }
+
+    /// Writes the streamed reply's text into its message in `messages`, unless the message
+    /// was written since (as a history read does), which then stands.
+    package func commitLiveReply() {
+        guard let reply = liveReply.commit(),
+              let index = messages.lastIndex(where: { $0.id == reply.messageID }),
+              messages[index].text == reply.base else { return }
+        messages[index].text = reply.text
     }
 
     /// Shows a question; the same question can arrive again, so keep its answers.

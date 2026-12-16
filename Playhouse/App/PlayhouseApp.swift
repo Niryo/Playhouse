@@ -80,6 +80,9 @@ struct PlayhouseApp: App {
         } catch {
             fatalError("Couldn't open the Playhouse task store: \(error.localizedDescription)")
         }
+        #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+        TranscriptBenchmark.appEnvironment = (modelContainer, runtime, registry)
+        #endif
     }
 
     var body: some Scene {

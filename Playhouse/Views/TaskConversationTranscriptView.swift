@@ -6,6 +6,9 @@ import PlayhouseUI
 extension TaskConversationView {
     package var conversation: some PHView {
         PHGeometryReader { viewport in
+            #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+            let _ = TranscriptBenchmarkHooks.install(self)
+            #endif
             let scroll = transcriptScroll
             let showsPageAnchors = showsChatPageAnchors(transcriptWidth: viewport.size.width)
             let isBrowsingEarlier = isBrowsingEarlierMessages
@@ -166,6 +169,9 @@ extension TaskConversationView {
                 // including reloads that leave the messages unchanged.
                 guard !isLoading else { return }
                 presentLatestConversationTurn()
+                #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+                TranscriptBenchmarkHooks.historyApplied?(storedConversationMessageCount)
+                #endif
             }
             .onChange(of: messages.count) { _, _ in
                 presentNewlySentQuestion()
@@ -827,3 +833,20 @@ private struct ConversationHistoryLoadingIndicator: PHView {
         }
     }
 }
+
+#if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+/// Lets `scripts/benchmark-transcript.sh`'s build drive the real transcript: it reports when the
+/// history is shown and streams text through the same path a provider's deltas take. Compiled
+/// only into that benchmark build.
+@MainActor
+package enum TranscriptBenchmarkHooks {
+    package static var historyApplied: ((Int) -> Void)?
+    package static var streamText: ((_ delta: String, _ messageID: String) -> Void)?
+
+    static func install(_ view: TaskConversationView) {
+        streamText = { delta, messageID in
+            view.applyStreamedUpdate(ConversationUpdate(type: "text_delta", text: delta), assistantMessageID: messageID)
+        }
+    }
+}
+#endif

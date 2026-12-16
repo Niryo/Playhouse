@@ -211,7 +211,9 @@ extension TaskConversationView {
 
     package func assistantBubble(_ message: ConversationMessage) -> some PHView {
         let displayText = Self.displayableAssistantText(message.text)
-        let accessibilityText = displayText.count <= 1_000 && !displayText.isEmpty
+        // A long reply's characters aren't counted on every update: its UTF-8 length bounds them.
+        let isShortText = displayText.utf8.count <= 1_000 || (displayText.utf8.count <= 4_000 && displayText.count <= 1_000)
+        let accessibilityText = isShortText && !displayText.isEmpty
             ? displayText
             : "Response from \((message.provider ?? provider).displayName)"
         let responseAnnotations = responseAnnotationReferences(for: message)

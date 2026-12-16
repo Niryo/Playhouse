@@ -543,10 +543,20 @@ extension TaskConversationView {
         }
     }
 
+    /// `message` with the text it has streamed since it was last written to `messages`.
+    package func liveReplyMessage(_ message: ConversationMessage) -> ConversationMessage {
+        guard message.role == .assistant, let text = liveReply.text(for: message.id, current: message.text) else { return message }
+        var live = message
+        live.text = text
+        return live
+    }
+
     /// A message as the transcript shows it. A background agent's report is the agent's work, not
     /// the parent's reply, so it gets the agent's row, which opens the report, instead of a bubble.
     @PHViewBuilder
     package func transcriptEntry(_ message: ConversationMessage) -> some PHView {
+        // A streaming reply shows the text it has grown to, which only this row reads.
+        let message = liveReplyMessage(message)
         let reportPrefix = ConversationTranscriptStore.backgroundAgentReportMessagePrefix
         if message.role == .assistant, message.phase == "subagent_report", message.id.hasPrefix(reportPrefix) {
             let agentID = String(message.id.dropFirst(reportPrefix.count))
