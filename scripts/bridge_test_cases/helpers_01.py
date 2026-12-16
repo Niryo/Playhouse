@@ -1,3 +1,5 @@
+import fcntl
+
 from test_bridge_support import *
 from test_bridge_support import __file__
 from bridge_test_cases.probes import compile_cached
@@ -170,9 +172,14 @@ class BridgeTestHelpers01:
         self.assertEqual(response.get("error", {}).get("code"), code)
     def diagnostic_events(self):
         path = self.data_directory / "Diagnostics.jsonl"
-        if not path.is_file():
-            return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        # The diagnostics writer holds this lock while appending and rotating.
+        with path.with_suffix(".jsonl.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            try:
+                snapshot = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return []
+        return [json.loads(line) for line in snapshot.splitlines() if line.strip()]
     def create_task(self, title="Bridge task", roots=None, provider=None):
         if roots is None:
             roots = [self.primary]
