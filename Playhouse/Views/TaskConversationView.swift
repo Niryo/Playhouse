@@ -366,6 +366,8 @@ package struct TaskConversationView: PHView {
     @PHState package var streamedRecoveryReplies: [String: String] = [:]
     // Text deltas waiting to be applied to `messages`; see `bufferStreamedTextDelta`.
     @PHState package var pendingTextDeltas = PendingStreamedTextDeltas()
+    /// The streaming reply's text since it was last written to `messages`; see `LiveStreamedReply`.
+    @PHState package var liveReply = LiveStreamedReply()
     @PHState package var userInputAnswers: [String: [String]] = [:]
     @PHState package var userInputOther: [String: String] = [:]
     @PHState package var userInputOtherSelected: Set<String> = []

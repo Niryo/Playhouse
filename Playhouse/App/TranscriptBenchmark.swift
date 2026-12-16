@@ -20,6 +20,9 @@ import PlayhouseUI
 /// whose work exceeds the 16.7 ms budget. Main-thread time is the time the main run loop spends awake.
 @MainActor
 enum TranscriptBenchmark {
+    /// The app's store and models, which the real conversation view reads (`realTranscript`).
+    static var appEnvironment: (container: PlayhouseModelContainer, runtime: ConversationRuntimeModel, plugins: PluginRegistry)?
+
     static func runIfRequested() {
         guard let output = ProcessInfo.processInfo.environment["PLAYHOUSE_TRANSCRIPT_BENCHMARK"], !output.isEmpty else { return }
         let runner = Runner(outputPath: output)
@@ -264,6 +267,16 @@ enum TranscriptBenchmark {
 
         init(outputPath: String) { self.outputPath = outputPath }
 
+        /// Notes progress beside the results, so a run that stalls shows where.
+        func log(_ line: String) {
+            let path = outputPath + ".log"
+            if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+            guard let handle = FileHandle(forWritingAtPath: path) else { return }
+            handle.seekToEndOfFile()
+            handle.write(Data(String(format: "%.1f %@\n", CACurrentMediaTime(), line).utf8))
+            try? handle.close()
+        }
+
         func makeWindow(_ model: Model, lazy: Bool) -> (NSWindow, NSHostingView<TranscriptView>) {
             let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 760, height: 900),
                                   styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -320,6 +333,13 @@ enum TranscriptBenchmark {
         }
 
         func start() {
+            log("start")
+            // PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY=real-streaming runs only the real transcript's
+            // streaming, longer, for profiling it.
+            if ProcessInfo.processInfo.environment["PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY"] == "real-streaming" {
+                Task { await realTranscript(streamingOnly: true) }
+                return
+            }
             let baseline = footprintMB()
             results["baselineFootprintMB"] = baseline.current
             let model = Model(messages: fixture(turns: 200))
@@ -389,6 +409,7 @@ enum TranscriptBenchmark {
 
         /// Lays out every message at once, as a transcript that realized all its rows would.
         func fullLayout() {
+            log("full layout")
             let model = Model(messages: fixture(turns: 200, idPrefix: "full"))
             let (window, _, ms) = open(model, lazy: false)
             results["fullLayoutMs"] = ms
@@ -403,9 +424,10 @@ enum TranscriptBenchmark {
         func stream(lengths: [Int], results streaming: [String: Any]) {
             guard let turns = lengths.first else {
                 results["streaming"] = streaming
-                finish()
+                Task { await realTranscript() }
                 return
             }
+            log("streaming at \(turns) turns")
             var messages = fixture(turns: turns, idPrefix: "s\(turns)")
             messages.append(Message(id: "s\(turns)-u-stream", isUser: true, text: "Stream a long answer."))
             messages.append(Message(id: "s\(turns)-a-stream", isUser: false, text: ""))
@@ -454,6 +476,216 @@ enum TranscriptBenchmark {
                     sent += 1
                 }
             }
+        }
+
+        // MARK: The real transcript
+
+        /// A Claude Code session file holding `fixture(turns:)`, as the debug importer reads it.
+        func writeSession(turns: Int) throws -> URL {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("playhouse-transcript-benchmark-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let sessionID = "benchmark-\(UUID().uuidString.lowercased())"
+            var lines: [String] = []
+            for message in fixture(turns: turns, idPrefix: "real") {
+                let line: [String: Any] = message.isUser
+                    ? ["type": "user", "sessionId": sessionID, "cwd": NSTemporaryDirectory(),
+                       "message": ["role": "user", "content": message.text]]
+                    : ["type": "assistant", "sessionId": sessionID, "cwd": NSTemporaryDirectory(),
+                       "message": ["id": "msg-\(message.id)", "role": "assistant", "model": "claude-benchmark",
+                                   "content": [["type": "text", "text": message.text]]]]
+                lines.append(String(decoding: try JSONSerialization.data(withJSONObject: line), as: UTF8.self))
+            }
+            let url = directory.appendingPathComponent("\(sessionID).jsonl")
+            try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+
+        /// The app's own conversation view, on a 200-turn conversation imported into the store:
+        /// opening it, scrolling up through all of its history as the reader reveals it,
+        /// scrolling back down, and streaming a reply into it through the provider's path.
+        func realTranscript(streamingOnly: Bool = false) async {
+            guard let environment = TranscriptBenchmark.appEnvironment else {
+                results["real"] = ["error": "no app environment"]
+                finish()
+                return
+            }
+            log("real: importing")
+            var real: [String: Any] = [:]
+            let task: BoardTask
+            do {
+                let url = try writeSession(turns: 200)
+                _ = try await DebugConversationImporter.importConversation(at: url, container: environment.container)
+                let context = environment.container.mainContext
+                let tasks = try context.fetch(ModelFetch<BoardTask>(), refreshing: true)
+                guard let imported = tasks.first(where: { $0.title.contains(url.deletingPathExtension().lastPathComponent) }) else {
+                    throw DebugConversationImporter.ImportError("The imported task is missing.")
+                }
+                task = imported
+            } catch {
+                results["real"] = ["error": "\(error)"]
+                finish()
+                return
+            }
+            let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 760, height: 900),
+                                  styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "Real transcript benchmark"
+            var historyCount: Int?
+            TranscriptBenchmarkHooks.historyApplied = { historyCount = $0 }
+            let started = CACurrentMediaTime()
+            let startedCPU = TranscriptBenchmark.threadCPUms()
+            let host = NSHostingView(rootView: AnyView(
+                TaskConversationPanel(task: task, isNewTask: false, skillFixPrompt: nil, presentScheduleOnAppear: nil,
+                                      onOpenTask: { _, _ in }, onBack: {})
+                    .modelContainer(environment.container)
+                    .environment(environment.runtime)
+                    .environment(environment.plugins)
+            ))
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            self.window = window
+            _ = renderNow(host)
+            // Until the history is shown and drawn.
+            while historyCount == nil, CACurrentMediaTime() - started < 60 {
+                try? await Task.sleep(nanoseconds: 2_000_000)
+                _ = renderNow(host)
+            }
+            _ = renderNow(host)
+            log("real: history shown (\(historyCount ?? -1) messages)")
+            real["openToHistoryMs"] = (CACurrentMediaTime() - started) * 1000
+            real["openToHistoryCPUms"] = TranscriptBenchmark.threadCPUms() - startedCPU
+            real["storedMessages"] = historyCount ?? 0
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let scroll = transcriptScrollView(in: host) else {
+                results["real"] = real.merging(["error": "no transcript scroll view"]) { $1 }
+                finish()
+                return
+            }
+            if streamingOnly {
+                log("real: streaming")
+                real["streaming"] = await streamReal(host: host, scroll: scroll, updates: 3000)
+                results["real"] = real
+                finish()
+                return
+            }
+            log("real: scrolling up")
+            real["scrollUp"] = await scrollReal(host: host, scroll: scroll, up: true)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            log("real: scrolling down")
+            real["scrollDown"] = await scrollReal(host: host, scroll: scroll, up: false)
+            real["afterScrollFootprintMB"] = TranscriptBenchmark.footprintMB().current
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            log("real: streaming")
+            real["streaming"] = await streamReal(host: host, scroll: scroll)
+            log("real: done")
+            results["real"] = real
+            window.close()
+            self.window = nil
+            finish()
+        }
+
+        static let realScrollLimit: Double = 150
+
+        /// The tallest scroll view: the transcript, rather than the composer's.
+        func transcriptScrollView(in view: NSView) -> NSScrollView? {
+            var found: [NSScrollView] = []
+            func collect(_ view: NSView) {
+                if let scroll = view as? NSScrollView { found.append(scroll) }
+                view.subviews.forEach(collect)
+            }
+            collect(view)
+            return found.max { $0.frame.height < $1.frame.height }
+        }
+
+        /// Scrolls 90 points a frame to the top (revealing and loading older messages as a reader
+        /// does) or to the bottom, until the transcript settles there for a second, or for at
+        /// most `realScrollLimit` seconds; `reachedEnd` says whether it got there.
+        func scrollReal(host: NSView, scroll: NSScrollView, up: Bool) async -> [String: Any] {
+            let step: CGFloat = 90
+            var distance: CGFloat = 0
+            var frameWork: [Double] = []
+            var settledFrames = 0
+            var lastHeight: CGFloat = -1
+            _ = meter.take()
+            let started = CACurrentMediaTime()
+            let startedCPU = TranscriptBenchmark.threadCPUms()
+            let clip = scroll.contentView
+            while CACurrentMediaTime() - started < Self.realScrollLimit {
+                let frameStart = CACurrentMediaTime()
+                let height = scroll.documentView?.frame.height ?? 0
+                let maxY = max(0, height - clip.bounds.height)
+                // A flipped document starts at the top; AppKit's default starts at the bottom.
+                let flipped = scroll.documentView?.isFlipped ?? true
+                let towardTop: CGFloat = flipped ? -step : step
+                let current = clip.bounds.origin.y
+                let target = up ? current + towardTop : current - towardTop
+                let atEnd = up ? (flipped ? current <= 0.5 : current >= maxY - 0.5) : (flipped ? current >= maxY - 0.5 : current <= 0.5)
+                if atEnd, abs(height - lastHeight) < 0.5 { settledFrames += 1 } else { settledFrames = 0 }
+                if settledFrames >= 60 { break }
+                lastHeight = height
+                let next = min(maxY, max(0, target))
+                distance += abs(next - current)
+                clip.scroll(to: NSPoint(x: 0, y: next))
+                scroll.reflectScrolledClipView(clip)
+                _ = renderNow(host)
+                frameWork.append((CACurrentMediaTime() - frameStart) * 1000)
+                // The next frame, a 60 Hz beat after this one started.
+                let wait = max(0, 1.0 / 60 - (CACurrentMediaTime() - frameStart))
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            }
+            let budget = 1000.0 / 60
+            let measured = Array(frameWork.dropLast(min(settledFrames, frameWork.count)))
+            let hitches = measured.filter { $0 > budget }
+            return [
+                "reachedEnd": settledFrames >= 60 ? 1 : 0,
+                "distance": distance,
+                "frames": measured.count,
+                "durationS": CACurrentMediaTime() - started - Double(settledFrames) / 60,
+                "documentHeight": scroll.documentView?.frame.height ?? 0,
+                "frameWork": TranscriptBenchmark.summary(measured),
+                "hitchCount": hitches.count,
+                "severeHitchCount": measured.filter { $0 > budget * 2 }.count,
+                "hitchTimeMs": hitches.reduce(0) { $0 + ($1 - budget) },
+                "longestFrameMs": measured.max() ?? 0,
+                "mainThreadBusyMs": meter.take() * 1000,
+                "mainThreadCPUms": TranscriptBenchmark.threadCPUms() - startedCPU,
+            ]
+        }
+
+        /// Streams `streamedReply` into a new reply at the end of the real transcript, five
+        /// characters a frame, through the path a provider's text deltas take.
+        func streamReal(host: NSView, scroll: NSScrollView, updates: Int = 400) async -> [String: Any] {
+            guard let stream = TranscriptBenchmarkHooks.streamText else { return ["error": "no stream hook"] }
+            let full = Array(String(repeating: TranscriptBenchmark.streamedReply + "\n\n", count: updates / 400 + 1))
+            let chunk = 5
+            let messageID = "real-stream-\(UUID().uuidString)"
+            var frameCosts: [Double] = []
+            var visibleChanges = 0
+            var lastHeight = scroll.documentView?.frame.height ?? 0
+            _ = meter.take()
+            let startedCPU = TranscriptBenchmark.threadCPUms()
+            for update in 0..<updates {
+                let frameStart = CACurrentMediaTime()
+                let start = update * chunk
+                if start < full.count {
+                    stream(String(full[start..<min(full.count, start + chunk)]), messageID)
+                }
+                _ = renderNow(host)
+                let height = scroll.documentView?.frame.height ?? 0
+                if abs(height - lastHeight) > 0.5 { visibleChanges += 1 }
+                lastHeight = height
+                let wait = max(0, 1.0 / 60 - (CACurrentMediaTime() - frameStart))
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                // The frame's whole main-thread cost, including work deferred past it.
+                frameCosts.append(meter.take() * 1000)
+            }
+            let budget = 1000.0 / 60
+            return [
+                "frame": TranscriptBenchmark.summary(frameCosts),
+                "hitchCount": frameCosts.filter { $0 > budget }.count,
+                "cpuPerUpdateMs": (TranscriptBenchmark.threadCPUms() - startedCPU) / Double(updates),
+                "heightChanges": visibleChanges,
+            ]
         }
 
         func finish() {

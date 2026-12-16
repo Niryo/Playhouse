@@ -889,10 +889,11 @@ extension TaskConversationView {
         }
     }
 
-    /// How long streamed text may wait before it is shown. A provider streams a
-    /// delta every few tokens, and every change to `messages` re-renders the whole
-    /// transcript, so deltas are applied together at most this often.
-    package static let streamedTextApplyInterval: UInt64 = 50_000_000
+    /// How long streamed text may wait before it is shown: about a display frame. A provider
+    /// streams a delta every few tokens; deltas that arrive within one frame are shown together.
+    /// Showing them re-renders only the streaming reply's row (`LiveStreamedReply`), so text
+    /// flows in every frame rather than in jumps.
+    package static let streamedTextApplyInterval: UInt64 = 16_000_000
 
     /// Applies one update of a turn this window streams: its own send, or a running turn it
     /// watches (a CLI send, a schedule, or a turn the daemon reattached after a restart).
