@@ -1310,6 +1310,28 @@ extension PlayhouseCLI {
         case "conversation":
             guard let operation = rest.first else { throw CLIError.usage("Missing conversation operation.") }
             let tail = Array(rest.dropFirst())
+            if operation == "artifact" {
+                guard tail.count >= 2 else { throw CLIError.usage("An artifact operation and task ID are required.") }
+                let arguments: [String: BridgeValue] = ["taskID": .string(tail[1])]
+                switch tail[0] {
+                case "begin":
+                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--title", "--format"])
+                    guard let title = flags["--title"]?.first, let format = flags["--format"]?.first else {
+                        throw CLIError.usage("Artifact declarations require --title and --format.")
+                    }
+                    return BridgeRequest(command: "conversation.artifact.begin", arguments: [
+                        "taskID": .string(tail[1]), "title": .string(title), "format": .string(format)
+                    ])
+                case "publish" where tail.count == 3:
+                    return BridgeRequest(command: "conversation.artifact.publish", arguments: [
+                        "taskID": .string(tail[1]), "artifactID": .string(tail[2])
+                    ])
+                case "list" where tail.count == 2:
+                    return BridgeRequest(command: "conversation.artifact.list", arguments: arguments)
+                default:
+                    throw CLIError.usage("Use: playhouse help conversation")
+                }
+            }
             if operation == "runtime" {
                 guard tail.isEmpty || tail == ["--watch"] else { throw CLIError.usage("Use: playhouse conversation runtime [--watch]") }
                 return BridgeRequest(command: tail.isEmpty ? "conversation.runtime" : "conversation.runtime.subscribe")

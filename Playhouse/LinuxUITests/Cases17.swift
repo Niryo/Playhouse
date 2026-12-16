@@ -2,6 +2,113 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases17.swift.
 extension LinuxUIFixture {
+    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The pane can be closed and reopened, and published artifacts remain available after reopening or restarting.
+    func test_conversation_artifact_previews() throws {
+        let executable = try installCodexFixtureExecutable(named: "codex-fixture-artifacts-serial-success-wait")
+        let release = URL(fileURLWithPath: executable.path + ".resolve-continue")
+        defer { try? Data().write(to: release) }
+        try launchApp(defaultParent: fixture.parent.path)
+        let title = "Artifact previews"
+        try createTaskFixture(title: title, roots: [fixture.primary.path])
+        try openTask(named: title)
+        try sendTranscriptPrompt("Create my artifact previews.")
+        try waitUntil(timeout: .seconds(20), "The representative agent is still generating its deliverables.") {
+            FileManager.default.fileExists(atPath: executable.path + ".resolve-ready")
+        }
+
+        let task = try taskID(named: title)
+        func declare(_ format: String, _ name: String) throws -> (id: String, path: URL) {
+            let value = try cli(["conversation", "artifact", "begin", task, "--title", name, "--format", format])
+            return (
+                try unwrap(value["id"] as? String),
+                URL(fileURLWithPath: try unwrap(value["stagingPath"] as? String))
+            )
+        }
+        func publish(_ id: String) throws {
+            _ = try cli(["conversation", "artifact", "publish", task, id])
+        }
+        let header = try waitFor("conversation-header")
+        let html = try declare("html", "Overview")
+        _ = try waitFor("artifact-status-message", containing: "Generating")
+        let tabStrip = try waitFor("artifact-tab-strip")
+        try assert(tabStrip.height <= 36, "Tabs leave the vertical space for the preview.")
+        let initialPane = try waitFor("artifact-pane")
+        let composer = try waitFor("message-composer")
+        try assert(initialPane.left + 2 >= composer.left + composer.width, "The artifact pane belongs to the right of the composer.")
+        let openHeader = try waitFor("conversation-header")
+        try assert(initialPane.top + 2 >= openHeader.top + openHeader.height, "The pane begins below the header.")
+        try assert(abs(initialPane.left + initialPane.width - openHeader.left - openHeader.width) <= 2,
+                   "The full-width header extends over the pane.")
+        try assert(abs(openHeader.width - header.width) <= 2, "Opening the pane preserves header width.")
+        try assert(abs(tabStrip.top - initialPane.top) <= 4, "The tabs are the first row in the pane.")
+        func assertPreviewColor(_ r: Double, _ g: Double, _ b: Double) throws {
+            try waitUntil(timeout: .seconds(15), "The pane should draw the fixture’s content.") {
+                let pane = try waitFor("artifact-pane")
+                return try pixelCount(of: pane, where:
+                    "abs(r - \(r)) < 0.08 and abs(g - \(g)) < 0.08 and abs(b - \(b)) < 0.08").matched > 1500
+            }
+        }
+        try attach("Artifact generating")
+        try Data("<body style=\"background:#9b350e\"><h1>Artifact overview</h1>".utf8).write(to: html.path)
+        try publish(html.id)
+        try assertPreviewColor(0.61, 0.21, 0.05)
+        let pdf = try declare("pdf", "Report")
+        let video = try declare("mp4", "Demo")
+        for (artifact, format) in [(pdf, "pdf"), (video, "mp4")] {
+            let asset = fixture.root.appendingPathComponent("artifact-preview.\(format)")
+            try Data(contentsOf: asset).write(to: artifact.path)
+            try publish(artifact.id)
+        }
+        let tabs = try [html.id, pdf.id, video.id].map { try waitFor("artifact-tab-\($0.uppercased())") }
+        try assert(tabs[0].left < tabs[1].left && tabs[1].left < tabs[2].left, "Tabs follow declaration order.")
+        try assertPreviewColor(0.61, 0.21, 0.05)
+        try Data("<body style=\"background:#701c86\"><h1>Updated artifact overview</h1>".utf8).write(to: html.path, options: .atomic)
+        try publish(html.id)
+        try assertPreviewColor(0.44, 0.11, 0.53)
+        let items = try cliList(["conversation", "artifact", "list", task])
+        let latestPath = try unwrap(items.first?["previewPath"] as? String)
+        try Data("invalid preview".utf8).write(to: html.path, options: .atomic)
+        let rejected = try cliEnvelope(["conversation", "artifact", "publish", task, html.id], status: nil)
+        try assert(rejected["ok"] as? Bool == false, "Invalid HTML should preserve the previous preview.")
+        let persisted = try cliList(["conversation", "artifact", "list", task])
+        try assert(persisted.first?["previewPath"] as? String == latestPath, "The updated preview stays published.")
+        try assertPreviewColor(0.44, 0.11, 0.53)
+        try attach("Artifact HTML preview and tabs")
+
+        let handle = try waitFor("artifact-resize")
+        let pane = try waitFor("artifact-pane")
+        try drag(from: (handle.left + handle.width / 2, handle.top + handle.height / 2),
+                 to: (handle.left + 70, handle.top + handle.height / 2))
+        try waitUntil(timeout: .seconds(5), "Dragging right narrows the artifact pane.") {
+            try waitFor("artifact-pane").width < pane.width - 20
+        }
+        try assert(abs(try waitFor("conversation-header").width - header.width) <= 2,
+                   "Resizing the artifact pane preserves header width.")
+        try click(waitFor("artifact-tab-\(pdf.id.uppercased())"))
+        try assertPreviewColor(0.19, 0.35, 0.46)
+        try attach("Artifact PDF preview")
+        try click(waitFor("artifact-tab-\(video.id.uppercased())"))
+        try assertPreviewColor(0.56, 0.85, 0.77)
+        try attach("Artifact video preview")
+        try click(waitFor("hide-artifacts"))
+        try waitForAbsence("artifact-pane")
+        let unfinished = try declare("pdf", "Unfinished")
+        try assertStaysFalse(for: .seconds(1), "New declarations preserve manual dismissal.") {
+            try query("artifact-pane") != nil
+        }
+        try click(waitFor("show-artifacts"))
+        try assertPreviewColor(0.56, 0.85, 0.77)
+        try click(waitFor("artifact-tab-\(unfinished.id.uppercased())"))
+        _ = try waitFor("artifact-status-message", containing: "Generating")
+
+        try Data().write(to: release)
+        _ = try waitFor("artifact-status-message", containing: "Preview unavailable")
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: title)
+        try click(waitFor("artifact-tab-\(html.id.uppercased())"))
+        try assertPreviewColor(0.44, 0.11, 0.53)
+    }
+
     // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, Worked for folds closed; opening it shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
     func test_claude_running_turn_shows_tool_calls_after_their_messages() throws {
         let executable = try installClaudeFixtureExecutable(named: "claude-fixture-timeline-tools")
@@ -899,6 +1006,7 @@ extension LinuxUIFixture {
 
 extension LinuxUIFixture {
     static let cases17: [String: LinuxUICase] = [
+        "test_conversation_artifact_previews": { try $0.test_conversation_artifact_previews() },
         "test_codex_agent_image_published_during_active_turn": { try $0.test_codex_agent_image_published_during_active_turn() },
         "test_conversation_rejects_invalid_image_attachments": { try $0.test_conversation_rejects_invalid_image_attachments() },
         "test_conversation_shows_context_compaction": { try $0.test_conversation_shows_context_compaction() },

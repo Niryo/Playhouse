@@ -62,70 +62,15 @@ extension TaskConversationView {
     }
 
     /// A full-width one-point line in the primary color at `opacity`.
-    private func panelRule(opacity: Double) -> some PHView {
+    func panelRule(opacity: Double) -> some PHView {
         AtomStack(props: StackProps(fill: "primary", fillOpacity: opacity), common: AtomCommon(height: 1, fillWidth: true)) {}
     }
 
     package var conversationPanel: some PHView {
         AtomStack(props: StackProps(axis: "z", align: "leading", clip: true)) {
             AtomStack(props: StackProps(spacing: 0)) {
-                if task.authoringPluginID != nil {
-                    AtomStack(props: StackProps(axis: "h"), common: AtomCommon(paddingX: 26, paddingY: 15)) {
-                        AtomButton(
-                            props: ButtonProps(shortcut: AppShortcut.back),
-                            common: AtomCommon(testID: "back-to-board-button", label: "Back to Kanban board", help: "Back to Kanban", width: 28, height: 28),
-                            action: saveAndBack
-                        ) {
-                            AtomIcon(props: IconProps(name: PHIcon.chevronBackward.name))
-                        }
-                        AtomText(props: TextProps(text: "Plugin editor", size: 13, weight: "bold"), common: AtomCommon(fillWidth: true))
-                        AtomSpacer()
-                    }
-                } else if !task.isStandaloneChat || task.isParallelChatBubble {
-                    conversationHeader
-                }
-
-                // The standalone chat beside the board has no header: the sidebar's Chat entry names and hides it.
-                if !task.isStandaloneChat || task.isParallelChatBubble {
-                    panelRule(opacity: 0.07)
-                }
-
-                safetyNotice
-
-                // An agent's conversation covers this one; laying out the hidden
-                // transcript underneath it would only cost time.
-                if selectedSubagent == nil {
-                    conversation
-                } else {
-                    AtomSpacer(props: SpacerProps(minLength: 0))
-                }
-
-                // With the plus on it, the overlay draws this line itself, broken around the plus.
-                AtomOverlay {
-                    panelRule(opacity: showsNewChatPageButton ? 0 : Self.conversationDividerOpacity)
-                } overlay: {
-                    newChatPageRuleButton
-                }
-                // Above the composer, so the plus's lower half still takes clicks.
-                .zIndex(1)
-
-                if isReadOnly {
-                    AtomLabel(
-                        props: LabelProps(text: "Archived conversation · read only", icon: PHIcon.lockFill.name, size: 11, weight: "medium", color: "secondary"),
-                        common: AtomCommon(testID: "archived-conversation-read-only", fillWidth: true, frameAlign: "center", paddingY: 18)
-                    )
-                } else {
-                    if task.status == .done {
-                        // A Done task keeps its conversation; a follow-up reopens it in fresh worktrees.
-                        AtomStack(
-                            props: StackProps(summary: true),
-                            common: AtomCommon(testID: "archived-conversation-follow-up-hint", label: archivedFollowUpHint, fillWidth: true, frameAlign: "center", paddingTop: 8)
-                        ) {
-                            AtomLabel(props: LabelProps(text: archivedFollowUpHint, icon: PHIcon.archivebox.name, size: 11, weight: "medium", color: "secondary"))
-                        }
-                    }
-                    ComposerDraftScope { composer }
-                }
+                conversationPanelHeader
+                conversationAndArtifacts
             }
             .accessibilityHidden(selectedSubagent != nil)
             // Each turn starts with its default disclosure, including after it settles.
@@ -150,6 +95,82 @@ extension TaskConversationView {
             if isDiffPresented {
                 PHControlDiagnostic(control: "file-diff", taskID: task.id, state: ["kind": "dismiss"])
                     .activate(source: "escape", perform: closeDiff)
+            }
+        }
+    }
+
+    @PHViewBuilder
+    private var conversationPanelHeader: some PHView {
+        if task.authoringPluginID != nil {
+            AtomStack(props: StackProps(axis: "h"), common: AtomCommon(paddingX: 26, paddingY: 15)) {
+                AtomButton(
+                    props: ButtonProps(shortcut: AppShortcut.back),
+                    common: AtomCommon(testID: "back-to-board-button", label: "Back to Kanban board", help: "Back to Kanban", width: 28, height: 28),
+                    action: saveAndBack
+                ) {
+                    AtomIcon(props: IconProps(name: PHIcon.chevronBackward.name))
+                }
+                AtomText(props: TextProps(text: "Plugin editor", size: 13, weight: "bold"), common: AtomCommon(fillWidth: true))
+                AtomSpacer()
+            }
+        } else if !task.isStandaloneChat || task.isParallelChatBubble {
+            conversationHeader
+        }
+
+        // The standalone chat beside the board has no header: the sidebar's Chat entry names and hides it.
+        if !task.isStandaloneChat || task.isParallelChatBubble {
+            panelRule(opacity: 0.07)
+        }
+    }
+
+    var conversationPanelBody: some PHView {
+        AtomStack(props: StackProps(spacing: 0)) {
+            if !artifacts.isEmpty && !artifactsPresented {
+                AtomStack(
+                    props: StackProps(axis: "h"),
+                    common: AtomCommon(fillWidth: true, frameAlign: "trailing", paddingX: 16, paddingY: 5)
+                ) {
+                    AtomButton(common: AtomCommon(testID: "show-artifacts"), action: { artifactsPresented = true }) {
+                        AtomText(props: TextProps(text: "Artifacts", weight: "medium"))
+                    }
+                }
+            }
+
+            safetyNotice
+
+            // An agent's conversation covers this one; laying out the hidden
+            // transcript underneath it would only cost time.
+            if selectedSubagent == nil {
+                conversation
+            } else {
+                AtomSpacer(props: SpacerProps(minLength: 0))
+            }
+
+            // With the plus on it, the overlay draws this line itself, broken around the plus.
+            AtomOverlay {
+                panelRule(opacity: showsNewChatPageButton ? 0 : Self.conversationDividerOpacity)
+            } overlay: {
+                newChatPageRuleButton
+            }
+            // Above the composer, so the plus's lower half still takes clicks.
+            .zIndex(1)
+
+            if isReadOnly {
+                AtomLabel(
+                    props: LabelProps(text: "Archived conversation · read only", icon: PHIcon.lockFill.name, size: 11, weight: "medium", color: "secondary"),
+                    common: AtomCommon(testID: "archived-conversation-read-only", fillWidth: true, frameAlign: "center", paddingY: 18)
+                )
+            } else {
+                if task.status == .done {
+                    // A Done task keeps its conversation; a follow-up reopens it in fresh worktrees.
+                    AtomStack(
+                        props: StackProps(summary: true),
+                        common: AtomCommon(testID: "archived-conversation-follow-up-hint", label: archivedFollowUpHint, fillWidth: true, frameAlign: "center", paddingTop: 8)
+                    ) {
+                        AtomLabel(props: LabelProps(text: archivedFollowUpHint, icon: PHIcon.archivebox.name, size: 11, weight: "medium", color: "secondary"))
+                    }
+                }
+                ComposerDraftScope { composer }
             }
         }
     }
@@ -302,8 +323,8 @@ extension TaskConversationView {
         let pullRequestLinks = RepositoryChipsModel.unplacedPullRequests(records: task.repositoryWorktrees, past: pastRepositoryWorktrees)
             + PullRequestLinkModel.links(linkOnly: (task as? BoardTask)?.linkedPullRequests ?? [])
         return AtomStack(
-            props: StackProps(axis: "h", spacing: 12, fill: "window", fillOpacity: 0.96),
-            common: AtomCommon(fillWidth: true, paddingX: 26, paddingY: 15)
+            props: StackProps(axis: "h", spacing: 12, group: true, fill: "window", fillOpacity: 0.96),
+            common: AtomCommon(testID: "conversation-header", fillWidth: true, paddingX: 26, paddingY: 15)
         ) {
             AtomButton(
                 props: ButtonProps(shortcut: AppShortcut.back),

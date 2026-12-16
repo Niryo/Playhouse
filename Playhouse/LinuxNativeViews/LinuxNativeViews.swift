@@ -55,6 +55,10 @@ package struct LinuxNativeViews: NativeViewFactory {
         ))
     }
 
+    package func artifactPreview(_ preview: PHNativeArtifactPreview) -> PHAnyView {
+        PHAnyView(LinuxArtifactPreview(preview: preview))
+    }
+
     package func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(LinuxDiffText(editor: editor)) }
 
     package func resetDiffEditor() {}

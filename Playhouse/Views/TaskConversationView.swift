@@ -321,6 +321,12 @@ package struct TaskConversationView: PHView {
     /// question and restored draft are in place). Before that the transcript's
     /// accessibility value says it is loading rather than reporting zero messages.
     @PHState package var hasLoadedConversation = false
+    @PHState var artifacts: [ConversationArtifact] = []
+    @PHState var selectedArtifactID: UUID?
+    @PHState var artifactsPresented = false
+    @PHState var artifactPaneDismissed = false
+    @PHState var artifactPaneWidth = 420.0
+    @PHState var artifactDragStart: Double?
     @PHState package var isApplyingSavedRepositories = false
     @PHState package var isResponding = false
     @PHState package var isPreparingSubmittedMessage = false
@@ -1048,6 +1054,10 @@ package struct TaskConversationView: PHView {
             // The turn's messages carry their turn only once history is reread, so the achievement
             // follows the newest message then.
             Task { @MainActor in await refreshGoalAfterTurn(completedTurnID: nil, skipsWithoutGoal: true) }
+        }
+        .task(id: hasLoadedConversation ? modelContext.changeRevision : nil) {
+            guard hasLoadedConversation else { return }
+            refreshArtifacts()
         }
         .task(id: WorkspaceWatchKey(roots: task.workspaceRootPaths, isWatched: !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty)) {
             // Only a sidebar plugin reads the folders, so with none (Changes disabled) nothing watches them.

@@ -9,6 +9,131 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
+    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The pane can be closed and reopened, and published artifacts remain available after reopening or restarting.
+    func test_conversation_artifact_previews() throws {
+        let source = WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui")
+        let executable = dataDirectory.appendingPathComponent("codex-fixture-artifacts-serial-success-wait")
+        try copyFixtureFile(at: source, to: executable)
+        codexFixtureExecutable = executable.path
+        try Data("Playhouse test owns this Codex protocol fixture (v1).\n".utf8)
+            .write(to: dataDirectory.appendingPathComponent(".playhouse-codex-fixture-owner"))
+        let release = URL(fileURLWithPath: executable.path + ".resolve-continue")
+        defer { try? Data().write(to: release) }
+
+        launchApp(defaultParent: fixture.parent.path)
+        let title = "Artifact previews"
+        try createTaskFixture(title: title, roots: [fixture.primary.path])
+        openTask(named: title)
+        let composer = element("message-composer")
+        XCTAssertTrue(composer.waitToExist(timeout: 10))
+        composer.click()
+        composer.typeText("Create my artifact previews.")
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({
+            FileManager.default.fileExists(atPath: executable.path + ".resolve-ready")
+        }, timeout: 20))
+
+        let task = try taskID(named: title)
+        func declare(_ format: String, _ name: String) throws -> (id: String, path: URL) {
+            let result = try XCTUnwrap(try runCLI([
+                "conversation", "artifact", "begin", task, "--title", name, "--format", format,
+            ])["result"] as? [String: Any])
+            return (try XCTUnwrap(result["id"] as? String), URL(fileURLWithPath: try XCTUnwrap(result["stagingPath"] as? String)))
+        }
+        func publish(_ id: String) throws {
+            _ = try runCLI(["conversation", "artifact", "publish", task, id])
+        }
+        let header = element("conversation-header")
+        XCTAssertTrue(header.waitToExist(timeout: 5))
+        let headerWidth = header.frame.width
+        let html = try declare("html", "Overview")
+        let pane = element("artifact-pane")
+        XCTAssertTrue(pane.waitToExist(timeout: 10))
+        XCTAssertGreaterThanOrEqual(pane.frame.minX + 2, composer.frame.maxX)
+        XCTAssertGreaterThanOrEqual(pane.frame.minY + 2, header.frame.maxY)
+        XCTAssertEqual(pane.frame.maxX, header.frame.maxX, accuracy: 2)
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        func waitForArtifactStatus(_ text: String, timeout: TimeInterval = 10) -> Bool {
+            let status = element("artifact-status-message")
+            return waitUntil({
+                status.exists && (status.label == text || status.value as? String == text)
+            }, timeout: timeout)
+        }
+        XCTAssertTrue(waitForArtifactStatus("Generating…"))
+        let tabStrip = element("artifact-tab-strip")
+        XCTAssertTrue(tabStrip.waitToExist(timeout: 5))
+        XCTAssertLessThanOrEqual(tabStrip.frame.height, 36)
+        XCTAssertEqual(tabStrip.frame.minY, pane.frame.minY, accuracy: 4)
+        attachAppWindowScreenshot(named: "Artifact generating")
+        try Data("<body style=\"background:#9b350e;color:white\"><h1>Artifact overview</h1>".utf8).write(to: html.path)
+        try publish(html.id)
+        XCTAssertTrue(app.webViews.staticTexts["Artifact overview"].waitToExist(timeout: 10))
+        let pdf = try declare("pdf", "Report")
+        let video = try declare("mp4", "Demo")
+        for (artifact, format) in [(pdf, "pdf"), (video, "mp4")] {
+            let fixture = WorkspaceFixture.root.appendingPathComponent("artifact-preview.\(format)")
+            try Data(contentsOf: fixture).write(to: artifact.path)
+            try publish(artifact.id)
+        }
+        let tabs = [html.id, pdf.id, video.id].map { element("artifact-tab-\($0.uppercased())") }
+        for tab in tabs { XCTAssertTrue(tab.waitToExist(timeout: 10)) }
+        XCTAssertLessThan(tabs[0].frame.minX, tabs[1].frame.minX)
+        XCTAssertLessThan(tabs[1].frame.minX, tabs[2].frame.minX)
+        XCTAssertTrue(app.webViews.staticTexts["Artifact overview"].exists, "New tabs preserve the current selection.")
+        try Data("<body style=\"background:#701c86;color:white\"><h1>Updated artifact overview</h1>".utf8).write(to: html.path, options: .atomic)
+        try publish(html.id)
+        XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].waitToExist(timeout: 10))
+        try Data("invalid preview".utf8).write(to: html.path, options: .atomic)
+        let rejected = try runCLI(["conversation", "artifact", "publish", task, html.id], expectedStatus: nil)
+        XCTAssertEqual(rejected["ok"] as? Bool, false)
+        XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].exists)
+        attachAppWindowScreenshot(named: "Artifact HTML preview and tabs")
+
+        let handle = element("artifact-resize")
+        let width = pane.frame.width
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 70, dy: 0)))
+        XCTAssertTrue(waitUntil({ pane.frame.width < width - 20 }, timeout: 5))
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        func assertPreviewColor(_ rgb: (CGFloat, CGFloat, CGFloat)) {
+            XCTAssertTrue(waitUntil({
+                // AVKit composites video separately from the accessibility element capture.
+                guard let visiblePane = regionImage(of: XCUIScreen.main.screenshot(), frames: [pane.frame], padding: 0) else {
+                    return false
+                }
+                return pixelCount(in: visiblePane, step: 4) { color in
+                    abs(color.redComponent - rgb.0) < 0.08 && abs(color.greenComponent - rgb.1) < 0.08
+                        && abs(color.blueComponent - rgb.2) < 0.08
+                } > 120
+            }, timeout: 12), "The pane should draw the fixture’s content.")
+        }
+        tabs[1].click()
+        assertPreviewColor((0.19, 0.35, 0.46))
+        attachAppWindowScreenshot(named: "Artifact PDF preview")
+        element("artifact-tab-\(video.id.uppercased())").click()
+        assertPreviewColor((0.65, 0.88, 0.82))
+        attachScreenshot(named: "Artifact video preview", within: app.windows.firstMatch)
+        element("hide-artifacts").click()
+        XCTAssertTrue(element("show-artifacts").waitToExist(timeout: 5))
+        XCTAssertFalse(pane.exists)
+        let unfinished = try declare("pdf", "Unfinished")
+        XCTAssertFalse(waitUntil({ pane.exists }, timeout: 0.8))
+        element("show-artifacts").click()
+        assertPreviewColor((0.65, 0.88, 0.82))
+        let unfinishedTab = element("artifact-tab-\(unfinished.id.uppercased())")
+        XCTAssertTrue(unfinishedTab.waitToExist(timeout: 5))
+        unfinishedTab.click()
+        XCTAssertTrue(waitForArtifactStatus("Generating…", timeout: 5))
+
+        try Data().write(to: release)
+        XCTAssertTrue(waitForArtifactStatus("Preview unavailable"))
+        element("back-to-board-button").click()
+        openTask(named: title)
+        XCTAssertTrue(element("artifact-pane").waitToExist(timeout: 10))
+        element("artifact-tab-\(html.id.uppercased())").click()
+        XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].waitToExist(timeout: 10))
+    }
+
     // case-contract: test_codex_agent_image_published_during_active_turn | While a Codex turn is active, CLI/XPC image publication avoids requesting provider history; the assistant image is tied to that turn, is recorded in Playhouse's store when published, so it follows the turn's prompt and precedes the answer that arrives later and the next turn in ordered history, as for Claude, and remains visible after reopening the conversation.
     func test_codex_agent_image_published_during_active_turn() throws {
         let source = WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui")
