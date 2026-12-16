@@ -295,15 +295,16 @@ package final class TranscriptVirtualizer {
         }
     }
 
-    /// The measured rows within a viewport of the viewport either way, and the rendered ones
+    /// Measured rows within two viewport heights above and one below, and rendered ones
     /// within another half beyond that. A row is rendered as it comes within reach and dropped
     /// only once it is well out of it, so scrolling renders one row at a time, which holds a
     /// frame up far less than rendering a screenful, and a reader moving back and forth over
     /// one spot renders nothing.
     private func rowsToRealize() -> Set<String> {
         guard let offsetY, viewportHeight > 0 else { return realizedIDs }
-        let reach = (offsetY - viewportHeight)...(offsetY + viewportHeight * 2)
-        let kept = (offsetY - viewportHeight * 1.5)...(offsetY + viewportHeight * 2.5)
+        let olderReach = viewportHeight * TranscriptScrollController.olderViewportPages
+        let reach = (offsetY - olderReach)...(offsetY + viewportHeight * 2)
+        let kept = (reach.lowerBound - viewportHeight * 0.5)...(reach.upperBound + viewportHeight * 0.5)
         var realized = Set<String>()
         for row in geometry.rows(in: kept) where geometry.isMeasured(row.id) {
             let isInReach = row.top + row.height >= reach.lowerBound && row.top <= reach.upperBound

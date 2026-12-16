@@ -702,7 +702,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "COMPACTION_OPAQUE_SENTINEL")).count, 0)
         XCTAssertLessThan(reloaded.frame.minY, app.staticTexts["Context compaction completed."].frame.minY)
     }
-    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents only the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. Scrolling upward reveals earlier messages automatically, a few at a time, starting from a reader already at the top of the rendered messages; they are revealed while the reader is near the oldest rendered message and stop once the reader rests away from it, while the message the reader is on stays in place and chronological order is preserved. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, renders only the messages above it that fill the viewport (more than the six it opens with, fewer than 40) and not the turn's question, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
+    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. After the initial layout, older messages render in small batches up to a buffer of two viewport heights above the pinned question. Scrolling upward replenishes that buffer while preserving the reader's position and chronological order. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, fills the viewport and buffers older replies in small batches, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
     func test_conversation_loads_newest_messages_before_older_history() throws {
         let fixtureCopy = WorkspaceFixture.root.appendingPathComponent("codex-fixture-long-history-success")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the long-history fixture before launch.")
@@ -739,7 +739,7 @@ extension PlayhouseUITests {
         }, timeout: 20), "The sent turn should settle before earlier history is seeded.")
         // The settled turn's sixty replies are its own, so the newest turn is far longer than
         // what a conversation renders when it opens. Reopened, it opens at its end on its newest
-        // messages, and only the messages above them that fill the viewport render with them.
+        // messages, and older replies render to fill the viewport and the buffer above it.
         let seededTaskID = try taskID(named: "Long conversation history")
         let liveHistory = try XCTUnwrap(try runCLI(["conversation", "history", seededTaskID])["result"] as? [String: Any])
         let liveQuestionID = try XCTUnwrap(((liveHistory["messages"] as? [[String: Any]])?.first)?["id"] as? String)
@@ -753,26 +753,22 @@ extension PlayhouseUITests {
             (reopenedLive.value as? String ?? "").hasSuffix(" of 61 messages") && newestLiveReply.exists
                 && reopenedLive.frame.intersects(newestLiveReply.frame)
         }, timeout: 20), "Reopening a long newest turn should show its newest reply; value=\(reopenedLive.value as? String ?? "nil").")
-        // The window fills the viewport a few messages at a time, then rests.
+        // The window fills the viewport and buffers older replies a few at a time, then rests.
         var settledCount = reopenedLiveCount()
         var settledSince = Date()
         XCTAssertTrue(waitUntil({
             let count = reopenedLiveCount()
             if count != settledCount { settledCount = count; settledSince = Date() }
             return Date().timeIntervalSince(settledSince) >= 1.5
-        }, timeout: 15), "The opening window should stop growing once the viewport is full.")
+        }, timeout: 15), "The opening window should stop growing once the buffer is ready.")
         // Six messages open the window; one-line replies that short leave the viewport to fill.
-        XCTAssertGreaterThan(settledCount, 6, "The messages above the newest few should render until they fill the viewport; rendered=\(settledCount).")
-        XCTAssertLessThan(settledCount, 40, "Opening should not render the whole long turn; rendered=\(settledCount).")
-        XCTAssertFalse(element("user-message-\(liveQuestionID)").exists, "The long turn's question stays unrendered until the reader scrolls up to it.")
+        XCTAssertGreaterThan(settledCount, 6, "The messages above the newest few should render to fill the viewport and its buffer; rendered=\(settledCount).")
         XCTAssertGreaterThanOrEqual(newestLiveReply.frame.maxY, reopenedLive.frame.maxY - 140,
                                     "The long turn opens at its end; reply=\(newestLiveReply.frame), viewport=\(reopenedLive.frame).")
         XCTAssertLessThanOrEqual(newestLiveReply.frame.maxY, reopenedLive.frame.maxY + 4,
                                  "The newest reply is fully in view, not cut off below it; reply=\(newestLiveReply.frame), viewport=\(reopenedLive.frame).")
         attachScreenshot(named: "long-history-1-long-turn-opens-at-end")
         reopenedLive.scroll(byDeltaX: 0, deltaY: 1500)
-        XCTAssertTrue(waitUntil({ reopenedLiveCount() > settledCount }, timeout: 10),
-                      "Scrolling up should reveal the long turn's earlier replies.")
         reopenedLive.scroll(byDeltaX: 0, deltaY: 40_000)
         for _ in 0..<40 {
             guard !element("user-message-\(liveQuestionID)").exists else { break }
@@ -789,10 +785,11 @@ extension PlayhouseUITests {
         openTask(named: "Long conversation history")
         let scrollView = element("conversation-scroll-view")
         XCTAssertTrue(waitUntil({
-            scrollView.value as? String == "Showing latest 2 of 120 messages"
-        }, timeout: 20), "Reopening should render only the latest user turn.")
+            (scrollView.value as? String ?? "").hasSuffix(" of 120 messages") && latestQuestion.exists
+        }, timeout: 20), "Reopening should load the newest history.")
         XCTAssertTrue(latestQuestion.exists, "The latest user question should be rendered with its answer.")
-        XCTAssertTrue(latestQuestion.isHittable, "The latest user question should be visible immediately.")
+        XCTAssertTrue(waitUntil({ latestQuestion.isHittable }, timeout: 10),
+                      "The latest user question should be visible when the opening layout settles.")
         XCTAssertTrue(latest.exists, "Reopening a populated conversation should immediately present the newest message.")
         XCTAssertTrue(scrollView.frame.intersects(latest.frame), "The newest message should be visible as soon as the latest page loads.")
         // The newest answer is taller than the viewport, so a conversation opened at its end
@@ -805,7 +802,12 @@ extension PlayhouseUITests {
             XCTAssertGreaterThan(latest.frame.maxY, scrollView.frame.maxY, "\(context): the latest answer should run on past the bottom of the viewport, not be scrolled to its end; answer=\(latest.frame), viewport=\(scrollView.frame).")
         }
         assertPinnedToLatestQuestion("Reopening")
-        XCTAssertFalse(oldest.exists, "Older messages should not be rendered in the initial message window.")
+        let bufferedReply = element("assistant-message-item_long_history_assistant_59")
+        XCTAssertTrue(bufferedReply.waitToExist(timeout: 10), "Older replies should render before the reader scrolls.")
+        XCTAssertLessThanOrEqual(bufferedReply.frame.maxY, scrollView.frame.minY + 20,
+                                 "The buffered reply should already be above the pinned question.")
+        assertPinnedToLatestQuestion("After buffering")
+        XCTAssertFalse(oldest.exists, "The bounded opening buffer should leave the oldest message out of the window.")
         let longTaskID = try taskID(named: "Long conversation history")
         let history = try XCTUnwrap(try runCLI(["conversation", "history", longTaskID])["result"] as? [String: Any])
         let allMessages = try XCTUnwrap(history["messages"] as? [[String: Any]])
@@ -840,11 +842,26 @@ extension PlayhouseUITests {
                 if settle > 0 { _ = waitUntil(condition, timeout: settle) }
             }
         }
-        XCTAssertEqual(scrollView.value as? String, "Showing latest 2 of 120 messages", "Opening the conversation must not render earlier turns.")
+        var bufferedCount = 0
+        var bufferStableSince = Date()
+        XCTAssertTrue(waitUntil({
+            let count = renderedCount()
+            if count != bufferedCount {
+                bufferedCount = count
+                bufferStableSince = Date()
+            }
+            guard Date().timeIntervalSince(bufferStableSince) >= 0.75, (6..<80).contains(count) else { return false }
+            let viewport = scrollView.frame
+            return allMessages.suffix(count).prefix(4).contains { message in
+                guard let row = try? transcriptRow(for: message), let frame = renderedFrame(row) else { return false }
+                return (1.5...2.25).contains((viewport.minY - frame.minY) / viewport.height)
+            }
+        }, timeout: 10), "The opening buffer should extend about two viewport heights above the latest question.")
         XCTAssertFalse(intermediate.exists, "The first message in the excluded prior page should not be rendered before scrolling.")
         attachScreenshot(named: "Reopened on the latest question")
         scrollView.scroll(byDeltaX: 0, deltaY: 200)
-        XCTAssertTrue(waitUntil({ renderedCount() > 2 }, timeout: 10), "An upward scroll should reveal older messages when the reader is already at the top of the rendered messages.")
+        XCTAssertTrue(waitUntil({ isVisible(bufferedReply) }, timeout: 5),
+                      "A short upward scroll should enter the buffered history.")
         XCTAssertTrue(waitUntil({ isVisible(latestQuestion) }, timeout: 5), "Revealing older messages should keep the message the reader was on in view instead of jumping.")
         // Older messages are revealed a few at a time and only while the reader is near the
         // oldest rendered one, so a short scroll reveals a short stretch of them. The question
@@ -923,15 +940,14 @@ extension PlayhouseUITests {
         element("back-to-board-button").click()
         openTask(named: "Long conversation history")
         XCTAssertTrue(waitUntil({
-            scrollView.value as? String == "Showing latest 2 of 120 messages"
-        }, timeout: 20), "Reopening after the switch should open on the latest turn instead of keeping the revealed history.")
+            (scrollView.value as? String ?? "").hasSuffix(" of 120 messages") && latestQuestion.exists
+        }, timeout: 20), "Reopening after the switch should load the newest history.")
         XCTAssertEqual(element("conversation-provider-menu").value as? String, "claude", "The reopened conversation keeps the saved switch.")
         XCTAssertTrue(waitUntil({ isVisible(latestQuestion) }, timeout: 5), "The latest question should be visible again after reopening.")
         assertPinnedToLatestQuestion("Reopening after the switch")
         attachScreenshot(named: "Reopening after the switch opens on the latest question")
         XCTAssertFalse(oldest.exists, "Reopening should not keep older messages rendered.")
-        scrollView.scroll(byDeltaX: 0, deltaY: 200)
-        XCTAssertTrue(waitUntil({ renderedCount() > 2 }, timeout: 10), "Upward scrolling must still reveal earlier messages after reopening.")
+        XCTAssertTrue(bufferedReply.waitToExist(timeout: 10), "Reopening after the switch should buffer older replies again.")
         // Long upward scrolls, as dragging the scroller's knob to the top does, each land on the
         // oldest rendered message and reveal the messages above it, including the page still in
         // the store, until the first messages are reached.

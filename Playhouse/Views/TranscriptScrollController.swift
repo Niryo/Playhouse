@@ -88,6 +88,7 @@ package final class TranscriptScrollController {
     /// How close to the bottom, in points, still counts as at the bottom.
     package static let followThreshold: CGFloat = 16
     package static let pinAnimationDuration: TimeInterval = 0.2
+    static let olderViewportPages: CGFloat = 2
 
     private var surface: PHScrollSurface?
     private var intent = Intent.reading(nil)
@@ -98,7 +99,7 @@ package final class TranscriptScrollController {
     private var isRevealPending = false
     /// Newer messages were revealed below a window that ends early and have not laid out yet.
     private var isNewerRevealPending = false
-    /// The window opened on its newest messages and should fill the viewport once they lay out.
+    /// The window opened on its newest messages and should buffer older rows after layout.
     private var isFillPending = false
     /// The message whose row is at the top of the viewport, as last reported.
     package private(set) var topRowID: String?
@@ -117,10 +118,10 @@ package final class TranscriptScrollController {
         return false
     }
 
-    private var isReadingOrFollowing: Bool {
+    private var canBufferOlderRows: Bool {
         switch intent {
-        case .following, .reading: true
-        case .latestTurn, .row: false
+        case .following, .latestTurn, .reading: true
+        case .row: false
         }
     }
 
@@ -156,21 +157,21 @@ package final class TranscriptScrollController {
         isRevealPending = true
     }
 
-    /// The rendered window opened on only the newest few messages. Once they lay out, older
-    /// messages are revealed, a batch per layout, for as long as the viewport still reaches
-    /// within a viewport of the oldest rendered one, so the reader opens on a full screen
-    /// without the rows far above it rendering.
-    ///
-    /// Unlike a reveal it holds no further batch back: the window may not change at all, as on a
-    /// reload of the same messages, and then no layout would come to clear it. It is checked
-    /// once the call has returned as well, for the same reason.
-    package func fillViewportWithOlderRows() {
+    /// Keep the initial layout small, then reveal older rows a batch per layout until
+    /// there are two viewport heights above the reader.
+    package func bufferOlderRowsAfterOpening() {
         isFillPending = true
+        // A reload may leave the window unchanged, so no layout may follow.
         DispatchQueue.main.async { [weak self] in
-            guard let self, isFillPending, isReadingOrFollowing, let metrics = metrics(), isNearTop(metrics) else { return }
+            guard let self, isFillPending else { return }
             isFillPending = false
-            approachTop()
+            bufferOlderRowsIfNeeded()
         }
+    }
+
+    package func bufferOlderRowsIfNeeded() {
+        guard canBufferOlderRows, let metrics = metrics(), isNearTop(metrics) else { return }
+        approachTop()
     }
 
     /// Newer messages were just revealed below a window that ends before the transcript does.
@@ -225,7 +226,7 @@ package final class TranscriptScrollController {
     }
 
     private func isNearTop(_ metrics: Metrics) -> Bool {
-        metrics.offsetY - metrics.minOffsetY <= metrics.visibleHeight
+        metrics.visibleHeight > 0 && metrics.visibleTop < metrics.visibleHeight * Self.olderViewportPages
     }
 
     private func isNearBottom(_ metrics: Metrics) -> Bool {
@@ -269,7 +270,12 @@ package final class TranscriptScrollController {
     private func scrollWheelDidMove(deltaY: CGFloat) {
         guard !isKeptAliveHidden, let metrics = metrics() else { return }
         if deltaY > 0 {
-            if metrics.offsetY <= metrics.minOffsetY + 0.5 { approachTop() }
+            if metrics.offsetY <= metrics.minOffsetY + 0.5 {
+                // A wheel gesture at the boundary may not move the surface. It still
+                // takes over a programmatic row pin so async history can continue.
+                if case .row = intent { setIntent(.reading(anchor(at: metrics))) }
+                approachTop()
+            }
         } else if metrics.offsetY >= metrics.maxOffsetY - 0.5 {
             // Likewise a window at its bottom cannot scroll further down.
             approachBottom()
@@ -277,7 +283,7 @@ package final class TranscriptScrollController {
     }
 
     private func approachTop() {
-        guard !isRevealPending else { return }
+        guard !isKeptAliveHidden, !isRevealPending else { return }
         handlerBox?.handlers?.onApproachTop()
     }
 
@@ -299,11 +305,9 @@ package final class TranscriptScrollController {
             return
         }
         applyIntent()
-        // A transcript following its end keeps filling too, as one opened on its newest
-        // messages does until they reach above the viewport.
-        if didReveal, isReadingOrFollowing, let last, isNearTop(last) {
-            // Revealing changes state, which a layout pass must not.
-            DispatchQueue.main.async { [weak self] in self?.approachTop() }
+        if didReveal, let last, isNearTop(last) {
+            // Recheck after layout in case the reader scrolled or jumped elsewhere.
+            DispatchQueue.main.async { [weak self] in self?.bufferOlderRowsIfNeeded() }
         }
         if didRevealNewer, !isFollowing, let last, isNearBottom(last) {
             DispatchQueue.main.async { [weak self] in self?.approachBottom() }

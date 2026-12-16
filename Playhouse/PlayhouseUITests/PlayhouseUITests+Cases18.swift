@@ -77,11 +77,8 @@ extension PlayhouseUITests {
                 _ = waitUntil(nearTop, timeout: 0.2)
             }
         }
-        XCTAssertTrue(waitUntil({ scrollView.value as? String == "Showing latest 2 of 120 messages" }, timeout: 20), "Reopening should render only the latest turn.")
-        // A short scroll reveals the first older messages; long upward scrolls then each land on
-        // the oldest rendered message and reveal the messages above it.
-        scrollView.scroll(byDeltaX: 0, deltaY: 200)
-        XCTAssertTrue(waitUntil({ scrollView.value as? String != "Showing latest 2 of 120 messages" }, timeout: 10), "An upward scroll should reveal the first older messages.")
+        XCTAssertTrue(waitUntil({ isVisible(latest) }, timeout: 20), "Reopening should show the latest turn.")
+        // Long upward scrolls land on the oldest rendered message and reveal more history.
         XCTAssertTrue(revealWholeTranscript(step: 40_000, timeout: 90), "Scrolling up should reveal every earlier message.")
         XCTAssertEqual(scrollView.value as? String, "Showing latest 120 of 120 messages")
         scrollTranscript(by: 1500, until: { isVisible(oldest) }, limit: 40)
@@ -242,8 +239,8 @@ extension PlayhouseUITests {
         openTask(named: "Sent prompt past history page")
         let scrollView = element("conversation-scroll-view")
         XCTAssertTrue(waitUntil({
-            scrollView.value as? String == "Showing latest 2 of 121 messages"
-        }, timeout: 20), "Reopening should render only the newest page, which leaves the sent prompt's turn out.")
+            (scrollView.value as? String ?? "").hasSuffix(" of 121 messages")
+        }, timeout: 20), "Reopening should report the total stored message count.")
         // The composer restores drafts asynchronously after the history loads, so keep
         // checking that it stays empty for a moment rather than trusting the first frame.
         XCTAssertFalse(waitUntil({
@@ -270,7 +267,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Real unsent draft restored after reopening past the history page")
         element("back-to-board-button").click()
     }
-    // case-contract: test_conversation_history_pages_claude_transcript_from_store | Claude turns are stored row by row in the SQLite conversation store: a user image is kept out of the message text payload, and recording a later turn writes only that turn's own rows without rewriting earlier turns. CLI/XPC history stays complete by default; with --limit it reads only the stored turns covering the newest messages and returns those messages plus the count of earlier ones, and --before pages backward to the first message, with pages that join into the complete ordered history, carry its activities, and fill in the image only on the page that holds its message; this still holds after another turn completes. A non-positive or non-numeric limit fails with invalid_argument, an unknown --before message fails with not_found, and an empty conversation returns an empty page. Reopening the conversation in the visible UI reads only the newest page and pins the latest turn, scrolling straight down from that pin keeps the latest question near the top and the latest answer below it with no blank overscroll, and scrolling up then reads the older page from the store ahead of the reader, while loaded messages still remain above the rendered ones, until the first turn and its image are shown, and a turn sent afterwards from the composer keeps the earlier pages loaded without reading them again. A Claude conversation that never chose a model resolves it from its stored turns, in CLI/XPC reads and in the reopened composer’s picker: the newest assistant message that names a model, not an older turn’s model or the provider-wide remembered selection.
+    // case-contract: test_conversation_history_pages_claude_transcript_from_store | Claude turns are stored row by row in the SQLite conversation store: a user image is kept out of the message text payload, and recording a later turn writes only that turn's own rows without rewriting earlier turns. CLI/XPC history stays complete by default; with --limit it reads only the stored turns covering the newest messages and returns those messages plus the count of earlier ones, and --before pages backward to the first message, with pages that join into the complete ordered history, carry its activities, and fill in the image only on the page that holds its message; this still holds after another turn completes. A non-positive or non-numeric limit fails with invalid_argument, an unknown --before message fails with not_found, and an empty conversation returns an empty page. Reopening the conversation in the visible UI reads only the newest page and pins the latest turn, scrolling straight down keeps the latest question pinned when the turn fits, or reaches the last row without blank overscroll when the turn is taller, and scrolling up then reads the older page from the store ahead of the reader, while loaded messages still remain above the rendered ones, until the first turn and its image are shown, and a turn sent afterwards from the composer keeps the earlier pages loaded without reading them again. A Claude conversation that never chose a model resolves it from its stored turns, in CLI/XPC reads and in the reopened composer’s picker: the newest assistant message that names a model, not an older turn’s model or the provider-wide remembered selection.
     func test_conversation_history_pages_claude_transcript_from_store() throws {
         try installClaudeFixtureExecutable(named: "claude-fixture-long-history")
         launchApp(defaultParent: fixture.parent.path)
@@ -373,7 +370,7 @@ extension PlayhouseUITests {
         let scrollView = element("conversation-scroll-view")
         let latestQuestion = element("user-message-\(latestUserID)")
         let oldest = element("user-message-\(firstUserID)")
-        XCTAssertTrue(waitUntil({ scrollView.value as? String == "Showing latest \(latestWindow) of \(total) messages" }, timeout: 20),
+        XCTAssertTrue(waitUntil({ (scrollView.value as? String ?? "").hasSuffix(" of \(total) messages") }, timeout: 20),
                       "Reopening loads only the newest page and pins the latest turn.")
         XCTAssertTrue(waitUntil({ latestQuestion.exists && latestQuestion.isHittable }, timeout: 5), "The latest question is visible on open.")
         XCTAssertFalse(oldest.exists, "The first turn is not loaded with the newest page.")
@@ -384,7 +381,7 @@ extension PlayhouseUITests {
         }, "Opening reads only the newest 80 messages from the stored turns.")
         XCTAssertFalse(openReads.contains { $0["returnedMessageCount"] as? String == "\(total)" }, "Opening never reads the whole conversation.")
         attachScreenshot(named: "Paged Claude history opens on the latest turn")
-        // Scrolling straight down from the pinned turn must find its end, not blank space below it.
+        // The outcome nudge and its trailing activity extend past this viewport.
         assertTranscriptEndsWithoutOverscroll(question: latestQuestion, lastRow: try transcriptRow(for: XCTUnwrap(allMessages.last)), in: scrollView, turnFitsViewport: false)
         attachScreenshot(named: "Paged Claude history scrolled to the bottom")
         func isVisible(_ candidate: XCUIElement) -> Bool {
@@ -411,10 +408,9 @@ extension PlayhouseUITests {
                     && $0["earlierMessageCount"] as? String == "0" && $0["deferredImageMessageCount"] as? String == "1"
             }
         }
-        let readsBeforeOlderPage = try historyReads().count
-        scrollView.scroll(byDeltaX: 0, deltaY: 200)
-        XCTAssertTrue(waitUntil({ renderedCount() > latestWindow }, timeout: 10), "Scrolling up reveals older messages already loaded.")
-        XCTAssertFalse(olderPageWasRead(after: readsBeforeOlderPage), "The older page is not read while most of the loaded page is still unrevealed above the reader.")
+        let readsBeforeOlderPage = readsBeforeOpen
+        XCTAssertTrue(waitUntil({ renderedCount() > latestWindow }, timeout: 10), "The opening buffer reveals older messages already loaded.")
+        XCTAssertFalse(olderPageWasRead(after: readsBeforeOlderPage), "Opening buffers the loaded messages and leaves the next page in storage.")
         // The older page is read while loaded messages remain above the rendered window, so
         // the reader does not arrive at the oldest loaded message and wait there for it.
         scrollUp(until: { olderPageWasRead(after: readsBeforeOlderPage) })
