@@ -256,6 +256,10 @@ package struct TaskConversationView: PHView {
     /// Tool calls from every loaded turn, each shown in the timeline after the
     /// message it followed.
     @PHState package var timelineActivities: [ConversationActivity] = []
+    /// How many earlier tool calls of the latest turn history left out of `activities`.
+    @PHState package var omittedActivityCount = 0
+    /// How many tool calls followed each loaded message whose earlier ones history left out.
+    @PHState package var toolCallCounts: [String: Int] = [:]
     /// A reader's explicit choice takes precedence over the current turn's default.
     @PHState package var activityExpansionOverride: Bool?
     /// The live operation that has run long enough for its own row; see `activeProcess`.
@@ -358,7 +362,8 @@ package struct TaskConversationView: PHView {
     @PHState package var editingQueuedMessageID: UUID?
     @PHState package var queuedMessageEditText = ""
     @PHState package var steerDeliveryTail: Task<Void, Never>?
-    @PHState package var isSubmittingLiveMessage = false
+    /// The question card whose answers are on their way to the provider.
+    @PHState package var sendingAsyncQuestionID: String?
     @PHState package var userInputRequest: ConversationUserInputRequest?
     // The live snapshot can still carry a request this window just answered.
     @PHState package var answeredUserInputRequestIDs: Set<String> = []

@@ -288,7 +288,7 @@ class BridgeTestCases12:
                        and event.get("messageLimit") == "80"]
         self.assertEqual([read["source"] for read in paged_reads], ["stored-page", "stored-page"],
                          "A Codex conversation pages straight from Playhouse's store, never from the app-server.")
-    # case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
+    # case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. When a turn's commands hold more text than one history read returns, the newest show under a note with how many earlier ones aren't shown, and fresh CLI/XPC history returns the newest with the number it left out, for an earlier turn and for the latest one. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
     def test_conversation_settled_history_renders_lazily(self):
         task_id = self.create_task(title="Lazy long history")["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -313,6 +313,19 @@ class BridgeTestCases12:
         self.assertEqual(calls[0]["afterMessageID"], "item_long_history_user_21", "The command follows the question of its own turn.")
         self.assertEqual(calls[0]["output"].strip().splitlines(), [f"history-file-{line}.txt" for line in range(1, 7)],
                          "Every output line is kept, not only the ones a collapsed row shows.")
+        # Turn 20's three commands hold more text than one read returns: the newest two come, with
+        # the number the turn ran, whether the read is the whole history or the page holding them.
+        page = self.assert_success(self.call_cli(
+            "conversation", "history", task_id, "--limit", "80", "--before", messages[40]["id"], extra_environment=env
+        )[0])
+        for read in (history, page):
+            self.assertEqual(
+                [activity["id"] for activity in read["timelineActivities"] if activity["afterMessageID"] == "item_long_history_user_20"],
+                ["item_long_history_script_2", "item_long_history_script_3"],
+            )
+            self.assertEqual(read["toolCallCounts"], {"item_long_history_user_20": 3})
+        newest = self.assert_success(self.call_cli("conversation", "history", task_id, "--limit", "40", extra_environment=env)[0])
+        self.assertNotIn("toolCallCounts", newest, "A page whose calls are all returned names none.")
         self.assertNotIn("item_long_history_command_21", {activity["id"] for activity in history["activities"]},
                          "An earlier turn's call is not part of the latest turn's activities.")
         # The transcript shows a call inline only once its turn is settled, so the call's turn
@@ -327,6 +340,23 @@ class BridgeTestCases12:
         self.assertEqual([activity["id"] for activity in fresh.get("timelineActivities", [])],
                          [activity["id"] for activity in history.get("timelineActivities", [])],
                          "A fresh read returns the same timeline.")
+        self.assertNotIn("omittedActivityCount", fresh, "The latest turn's calls are all returned.")
+        # The same three commands, made by the latest turn instead: its newest two come as its
+        # live activities too, with the number left out, from a stored page and from a forward read.
+        with sqlite3.connect(self.conversation_database(), timeout=30) as connection:
+            connection.execute(
+                "UPDATE conversation_activities SET turn_id = 'turn_long_history_60', payload = json_set(payload,"
+                " '$.turnID', 'turn_long_history_60', '$.afterMessageID', 'item_long_history_user_60')"
+                " WHERE task_id = ? AND id LIKE 'item_long_history_script_%'", (task_id.upper(),)
+            )
+        for window in (("--limit", "40"), ("--after", messages[79]["id"])):
+            read = self.assert_success(self.call_cli("conversation", "history", task_id, *window, extra_environment=env)[0])
+            self.assertEqual(len(read["messages"]), 40)
+            for field in ("activities", "timelineActivities"):
+                self.assertEqual([activity["id"] for activity in read[field]],
+                                 ["item_long_history_script_2", "item_long_history_script_3"], f"{window} {field}")
+            self.assertEqual(read["omittedActivityCount"], 1)
+            self.assertEqual(read["toolCallCounts"], {"item_long_history_user_60": 3})
     # case-contract: test_sent_prompt_stays_out_of_composer_past_history_page | A sent prompt followed by 120 stored messages, so that it lies outside the newest history page, never returns to the composer when the task is reopened: the composer is empty, the task keeps hasUnsentDraft false and its last sent prompt as the saved prompt, and the CLI newest page of 80 messages leaves out the earlier messages. Only the saved draft flag decides draft restoration, so the same task restores a real unsent draft after it is typed.
     def test_sent_prompt_stays_out_of_composer_past_history_page(self):
         task_id = self.create_task(title="Sent prompt past history page")["id"]

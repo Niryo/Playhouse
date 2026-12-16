@@ -139,7 +139,7 @@ extension TaskConversationView {
         guard !incoming.isEmpty else { return }
         messages = incoming + messages
         earlierStoredMessageCount = windowStart
-        mergeTimelineActivities(window.timelineActivities)
+        mergeTimelineActivities(window.timelineActivities, toolCallCounts: window.toolCallCounts)
         collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: incoming))
         restoreAnnotations(from: messages, keepingPending: true)
     }
@@ -234,7 +234,7 @@ extension TaskConversationView {
             } else {
                 historyGap = nil
             }
-            mergeTimelineActivities(page.timelineActivities)
+            mergeTimelineActivities(page.timelineActivities, toolCallCounts: page.toolCallCounts)
             collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: filling))
             restoreAnnotations(from: messages, keepingPending: true)
             return true

@@ -704,6 +704,7 @@ extension TaskConversationView {
         errorMessage = nil
         actionNotice = nil
         activities = []
+        omittedActivityCount = 0
         // Any send, typed or a clicked suggestion, answers the suggested next prompt.
         promptSuggestion = nil
         isPreparingSubmittedMessage = true
@@ -1015,7 +1016,7 @@ extension TaskConversationView {
             }
             applyHistoryMessages(history, mergedMessages)
             answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
-            activities = history.activities
+            applyHistoryActivities(history)
             if update.type == "completed" {
                 let sentIDs = Set(pendingAnnotations.map(\.id))
                 for index in annotations.indices where sentIDs.contains(annotations[index].id) {
@@ -1120,7 +1121,7 @@ extension TaskConversationView {
                 // The turn ended first, so the follow-up runs as a turn of its own.
                 if let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) {
                     applyHistoryMessages(history)
-                    activities = history.activities
+                    applyHistoryActivities(history)
                     answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
                 }
             } catch {
@@ -1154,7 +1155,7 @@ extension TaskConversationView {
                 refreshQueuedMessages()
                 if let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) {
                     applyHistoryMessages(history)
-                    activities = history.activities
+                    applyHistoryActivities(history)
                 }
             } catch {
                 // Nothing took the message, so it returns to the composer.
@@ -1180,7 +1181,7 @@ extension TaskConversationView {
                 }
                 let history = try await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize)
                 applyHistoryMessages(history)
-                activities = history.activities
+                applyHistoryActivities(history)
                 answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
                 refreshQueuedMessages()
                 errorMessage = nil

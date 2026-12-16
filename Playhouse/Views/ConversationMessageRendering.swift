@@ -151,11 +151,11 @@ extension TaskConversationView {
                 )
             } else if !isReadOnly {
                 AtomButton(
-                    props: ButtonProps(style: "prominent", disabled: isSubmittingLiveMessage || isLoadingHistory || hasEmptyAnswer),
+                    props: ButtonProps(style: "prominent", disabled: sendingAsyncQuestionID != nil || isLoadingHistory || hasEmptyAnswer),
                     common: AtomCommon(testID: "submit-async-questions-\(message.id)", help: "Send your answers to \(provider.displayName)"),
                     action: { submitAsyncQuestions(message) }
                 ) {
-                    AtomText(props: TextProps(text: "Send answers"))
+                    AtomText(props: TextProps(text: sendingAsyncQuestionID == message.id ? "Sending…" : "Send answers"))
                 }
             }
         }
@@ -169,15 +169,16 @@ extension TaskConversationView {
                 .filter { $0.role == .assistant }
                 .map { ($0.id, $0.text) }
         )
-        isSubmittingLiveMessage = true
+        sendingAsyncQuestionID = message.id
         Task { @MainActor in
-            defer { isSubmittingLiveMessage = false }
             do {
                 let result = try await conversationManager.answerAsyncQuestion(taskID: task.id, question: message, answers: answers)
+                // The answers are in: waiting for the agent's reply to them is no part of sending.
+                sendingAsyncQuestionID = nil
                 if !result.queued { answeredAsyncQuestionIDs.insert(message.id) }
                 if let history = result.history {
                     applyHistoryMessages(history)
-                    activities = history.activities
+                    applyHistoryActivities(history)
                     answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
                 } else if result.queued {
                     refreshQueuedMessages()
@@ -198,14 +199,17 @@ extension TaskConversationView {
                     }
                     if let settledHistory {
                         applyHistoryMessages(settledHistory)
-                        activities = settledHistory.activities
+                        applyHistoryActivities(settledHistory)
                         answeredAsyncQuestionIDs = Set(settledHistory.answeredAsyncQuestionIDs)
                     } else {
                         messages.append(ConversationMessage(id: UUID().uuidString, role: .user, text: result.text))
                     }
                 }
                 errorMessage = nil
-            } catch { errorMessage = error.localizedDescription }
+            } catch {
+                sendingAsyncQuestionID = nil
+                errorMessage = error.localizedDescription
+            }
         }
     }
 

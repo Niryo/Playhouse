@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases18.swift.
 extension LinuxUIFixture {
-    // case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
+    // case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. When a turn's commands hold more text than one history read returns, the newest show under a note with how many earlier ones aren't shown, and fresh CLI/XPC history returns the newest with the number it left out, for an earlier turn and for the latest one. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
     func test_conversation_settled_history_renders_lazily() throws {
         let fixtureCopy = codexFixture(named: "codex-fixture-long-history-lazy-success")
         try assert(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the lazy long-history fixture before launch.")
@@ -109,6 +109,11 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Scrolling back up should render the oldest messages again.") { try isVisible(oldest, firstAssistant) }
         try assert(try waitFor(oldest).top < waitFor(firstAssistant).top, "Rebuilt rows should keep chronological order.")
         try assert(try waitFor(scrollView).value == "Showing latest 120 of 120 messages", "Returning to discarded rows must not reload or shrink the window.")
+
+        // The turn before it ran more than history returns: a note above its newest commands says how many are left out.
+        let callsNote = "conversation-omitted-tool-calls-item_long_history_user_20"
+        try scrollTranscript(clicks: 18, until: { try query(callsNote) != nil }, settle: .milliseconds(200))
+        try assert(try shownText(callsNote).contains("1 earlier tool call isn't shown"), "Commands history left out should be named.")
 
         // The earlier turn's command renders inline after its question; expanding it shows every line.
         try bringNearTop(intermediate, coarseClicks: 18)
