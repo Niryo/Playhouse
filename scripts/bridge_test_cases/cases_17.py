@@ -709,7 +709,7 @@ class BridgeTestCases17:
         finally:
             hold.unlink(missing_ok=True)
             ready.unlink(missing_ok=True)
-    # case-contract: test_claude_compaction_shows_one_row | A Claude compaction is one conversation row. A provider auto-compaction whose start Claude Code reports twice under different ids before its boundary leaves exactly one completed compaction row in the latest turn's history, with no row still in progress. A compaction that starts before the daemon is killed and ends after it, so its boundary reaches a daemon that never saw the row reported for its start, shows one in-progress row while the turn runs, before and after the restart, then one completed row with its context sizes as soon as the boundary arrives while the turn is still running, and records one compaction event. A long turn that compacts twice shows each compaction where it happened: the first after the text and tool call written before it and before the summary message Claude Code continues from, the second between the messages written after the first and its own summary, never stacked after the turn's last message. Compaction rows stored without the message they follow are placed the same way, by when each compaction finished.
+    # case-contract: test_claude_compaction_shows_one_row | A Claude compaction is one conversation row. A provider auto-compaction whose start Claude Code reports twice under different ids before its boundary leaves exactly one completed compaction row in the latest turn's history, with no row still in progress. A compaction that starts before the daemon is killed and ends after it, so its boundary reaches a daemon that never saw the row reported for its start, shows one in-progress row while the turn runs, before and after the restart, then one completed row with its context sizes as soon as the boundary arrives while the turn is still running, and records one compaction event. A long turn that compacts twice shows each compaction where it happened: the first after the text and tool call written before it and before the summary message Claude Code continues from, the second between the messages written after the first and its own summary, never stacked after the turn's last message. Compaction rows stored without the message they follow are placed the same way, by when each compaction finished. The row keeps the compaction's first reported start, across a daemon restart too, so its running time never restarts. A turn that is stopped during its compaction, or whose agent dies with the daemon, leaves one interrupted row titled Context compaction stopped, never a row still in progress.
     def test_claude_compaction_shows_one_row(self):
         def compaction_rows(task_id, environment):
             history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=environment)[0])
@@ -792,14 +792,16 @@ class BridgeTestCases17:
         self.wait_for(ready.is_file, "The turn should be compacting before the daemon dies.")
         self.wait_for(lambda: [row["status"] for row in compaction_rows(task["id"], restart_environment)] == ["inProgress"],
                       "The compaction start is recorded once before the restart.")
+        started_at = compaction_rows(task["id"], restart_environment)[0]["startedAt"]
         self.kill_daemon(restart_environment)
         sender.join(timeout=20)
         # The watch starts the next daemon, which follows the still compacting turn.
         watcher = self.start_cli("conversation", "watch", task["id"], extra_environment=restart_environment)
         self.wait_for(lambda: self.task_for(task["id"], restart_environment)["status"] == "In Progress",
                       "The next daemon follows the compacting turn.")
-        self.assertEqual([row["status"] for row in compaction_rows(task["id"], restart_environment)], ["inProgress"],
-                         "While the turn runs, its compaction is one in-progress row.")
+        rows = compaction_rows(task["id"], restart_environment)
+        self.assertEqual([row["status"] for row in rows], ["inProgress"], "While the turn runs, its compaction is one in-progress row.")
+        self.assertEqual(rows[0]["startedAt"], started_at, "The row counts from the compaction's first reported start, across the restart.")
         # Only the next daemon reads the boundary; the turn keeps running after it.
         Path(str(executable) + ".reattach-compact-end").touch()
         self.wait_for(lambda: [row["status"] for row in compaction_rows(task["id"], restart_environment)] == ["completed"],
@@ -813,6 +815,36 @@ class BridgeTestCases17:
         self.assertEqual((rows[0]["compaction"]["preTokens"], rows[0]["compaction"]["postTokens"]), (190000, 6000))
         events = self.assert_success(self.call_cli("task", "token-usage", task["id"], extra_environment=restart_environment)[0])["contextCompactions"]
         self.assertEqual(len(events), 1, "The compaction is recorded once.")
+
+        # A turn that ends during its compaction never reports that compaction's end, so the row ends with the turn.
+        def start_compacting(title):
+            ready.unlink(missing_ok=True)
+            Path(str(executable) + ".reattach-compact").touch()
+            compacting = self.create_task(title, provider="claude")
+            sender = self.start_cli("conversation", "send", compacting["id"], "--message", "Compact until the turn ends.",
+                                    extra_environment=restart_environment)
+            self.wait_for(lambda: [row["status"] for row in compaction_rows(compacting["id"], restart_environment)] == ["inProgress"],
+                          "The turn should be compacting.")
+            return compacting["id"], sender
+
+        def assert_compaction_stopped(task_id):
+            self.wait_for(lambda: [(row["status"], row["title"]) for row in compaction_rows(task_id, restart_environment)]
+                          == [("interrupted", "Context compaction stopped")], "No row keeps compacting once its turn ended.")
+
+        stopped_id, sender = start_compacting("Stopped during a compaction")
+        self.assert_success(self.call_cli("conversation", "stop", stopped_id, extra_environment=restart_environment)[0])
+        sender.communicate(timeout=20)
+        assert_compaction_stopped(stopped_id)
+
+        lost_id, sender = start_compacting("Lost during a compaction")
+        agents = [manifest["process"]["pid"] for kind, _, manifest in self.agent_manifests() if kind == "claude"]
+        self.kill_daemon(restart_environment)
+        for pid in agents:
+            os.kill(pid, signal.SIGKILL)
+        sender.communicate(timeout=20)
+        self.wait_for(lambda: self.task_for(lost_id, restart_environment)["status"] == "Waiting Response",
+                      "The next daemon settles the turn whose agent is gone.")
+        assert_compaction_stopped(lost_id)
     # case-contract: test_settings_token_usage_color_max_round_trip | The token usage color maximum defaults to twenty million, round-trips through the CLI/XPC settings commands, and rejects a non-positive value as invalid_argument without changing the stored setting. The settings window shows the stored maximum and saves an edited one, and a task card's token counter re-colors when the maximum changes so the same usage reads hotter against a smaller ceiling.
     def test_settings_token_usage_color_max_round_trip(self):
         settings = self.assert_success(self.call_cli("settings", "get")[0])

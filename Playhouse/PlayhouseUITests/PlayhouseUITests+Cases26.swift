@@ -268,7 +268,7 @@ extension PlayhouseUITests {
         XCTAssertTrue((terminalHistory["messages"] as? [[String: Any]] ?? []).contains { $0["text"] as? String == "Continue after asynchronous failure." })
 
     }
-    // case-contract: test_claude_compaction_shows_one_row | A Claude compaction is one conversation row. A provider auto-compaction whose start Claude Code reports twice under different ids before its boundary leaves exactly one completed compaction row in the latest turn's history, with no row still in progress. A compaction that starts before the daemon is killed and ends after it, so its boundary reaches a daemon that never saw the row reported for its start, shows one in-progress row while the turn runs, before and after the restart, then one completed row with its context sizes as soon as the boundary arrives while the turn is still running, and records one compaction event. A long turn that compacts twice shows each compaction where it happened: the first after the text and tool call written before it and before the summary message Claude Code continues from, the second between the messages written after the first and its own summary, never stacked after the turn's last message. Compaction rows stored without the message they follow are placed the same way, by when each compaction finished.
+    // case-contract: test_claude_compaction_shows_one_row | A Claude compaction is one conversation row. A provider auto-compaction whose start Claude Code reports twice under different ids before its boundary leaves exactly one completed compaction row in the latest turn's history, with no row still in progress. A compaction that starts before the daemon is killed and ends after it, so its boundary reaches a daemon that never saw the row reported for its start, shows one in-progress row while the turn runs, before and after the restart, then one completed row with its context sizes as soon as the boundary arrives while the turn is still running, and records one compaction event. A long turn that compacts twice shows each compaction where it happened: the first after the text and tool call written before it and before the summary message Claude Code continues from, the second between the messages written after the first and its own summary, never stacked after the turn's last message. Compaction rows stored without the message they follow are placed the same way, by when each compaction finished. The row keeps the compaction's first reported start, across a daemon restart too, so its running time never restarts. A turn that is stopped during its compaction, or whose agent dies with the daemon, leaves one interrupted row titled Context compaction stopped, never a row still in progress.
     func test_claude_compaction_shows_one_row() throws {
         func compactionRows(_ taskID: String, environment: [String: String] = [:]) throws -> [[String: Any]] {
             let history = try XCTUnwrap(try runCLI(["conversation", "history", taskID], extraEnvironment: environment)["result"] as? [String: Any])
@@ -426,6 +426,19 @@ extension PlayhouseUITests {
         XCTAssertEqual(details?["postTokens"] as? Int, 6000)
         let usage = try XCTUnwrap(try runCLI(["task", "token-usage", taskID], extraEnvironment: environment)["result"] as? [String: Any])
         XCTAssertEqual((usage["contextCompactions"] as? [[String: Any]])?.count, 1, "The compaction is recorded once.")
+
+        // A turn stopped during its compaction never reports that compaction's end, so the row ends with the turn.
+        touch(executable + ".reattach-compact")
+        sendFromComposer("Compact until stopped.")
+        XCTAssertTrue(spinningRows.firstMatch.waitToExist(timeout: 20), "The second turn is compacting.")
+        element("pause-response-button").click()
+        XCTAssertTrue(waitUntil({ spinningRows.count == 0 }, timeout: 20), "No row keeps compacting once its turn stopped.")
+        let stoppedRow = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "context-compaction-row-", "Context compaction stopped"
+        )).firstMatch
+        XCTAssertTrue(stoppedRow.waitToExist(timeout: 10), "The row says that the compaction stopped.")
+        XCTAssertEqual(try compactionRows(taskID, environment: environment).map { $0["status"] as? String }.last, "interrupted")
+        attachScreenshot(named: "compaction-rows-5-stopped-during-compaction")
     }
     // case-contract: test_claude_long_automatic_notice_is_compact | A Claude Code synthetic notice longer than the automatic message preview stays whole: the streamed steered message and fresh CLI/XPC history carry every line of it under the Claude Code notice marker, between the turn's answer and Claude's reply, and a short notice is recorded unchanged too. In the transcript the long notice renders as an automatic message from Claude Code collapsed to an eight-line preview ending in an ellipsis, with a Show more control whose accessibility label names expanding the automatic message; expanding the streamed notice while its turn still runs reveals all of its text and survives the reload that gives it its history id and the reload after a later turn, and collapsing restores the preview. A short notice shows in full with no control or preview, the user's own prompts never get one, the bubble's accessibility label keeps the full text, and reopening the task shows the long notice collapsed again. The preview is Playhouse-owned presentation shared by every automatic message whatever the provider, and only Claude Code injects a synthetic message inside a turn, so Claude is the representative provider.
     func test_claude_long_automatic_notice_is_compact() throws {

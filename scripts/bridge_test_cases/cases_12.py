@@ -154,7 +154,7 @@ class BridgeTestCases12:
         self.assertNotIn("RAW_RESULT_SECRET", reloaded_serialized)
         reloaded_result = self.assert_success(reloaded_response)
         self.assertIn("Show tool activity.", [message["text"] for message in reloaded_result["messages"]])
-    # case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering.
+    # case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering. While the compaction runs, its row shows a running time that moves every second and a note that new messages wait until it finishes; both go away when it ends.
     def test_conversation_shows_context_compaction(self):
         task_id = self.create_task(title="Context compaction")["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"

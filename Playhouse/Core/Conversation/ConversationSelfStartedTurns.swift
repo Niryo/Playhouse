@@ -139,6 +139,7 @@ extension ConversationManager {
     private func settleFailedSelfStartedTurn(taskID: UUID, threadID: String, turnID: String, startCount: Int, error: Error) async {
         _ = try? await tasks.finishConversationTurnOutcome(taskID)
         guard clients.codex.selfStartedTurnCount(threadID: threadID) <= startCount else { return }
+        endOpenCompactions(taskID: taskID)
         let pendingQuestion = try? transcripts.readState(taskID).pendingUserInputRequest
         if clients.codex.takeContextlessTurnInterruption(threadID: threadID, turnID: turnID) {
             _ = try? await tasks.setLifecycleStatus(taskID, to: .waitingResponse)

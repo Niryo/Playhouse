@@ -179,6 +179,26 @@ extension ConversationManager {
         return recordedAnchor
     }
 
+    /// Ends the compaction rows still in progress, of one turn or of the whole conversation when no
+    /// turn of it runs. A turn that was stopped, or whose agent died, never reports the end of a
+    /// compaction it started.
+    package func endOpenCompactions(taskID: UUID, turnID: String? = nil, onUpdate: (ConversationUpdate) -> Void = { _ in }) {
+        do {
+            for row in try transcripts.contextCompactions(taskID) where row.activity.isActive && (turnID == nil || row.turnID == turnID) {
+                let ended = ConversationActivity(
+                    id: row.activity.id, title: "Context compaction stopped", detail: "", status: "interrupted",
+                    isContextCompaction: true, turnID: row.turnID
+                )
+                recordTurnActivity(taskID: taskID, turnID: row.turnID, ended)
+                onUpdate(ConversationUpdate(type: "activity", activity: ended))
+            }
+        } catch {
+            var fields = PlayhouseDiagnostics.errorFields(error)
+            fields["taskID"] = taskID.uuidString
+            PlayhouseDiagnostics.record("conversation.compaction.end_failed", fields: fields)
+        }
+    }
+
     package func debugImportRecordClaudeMessage(taskID: UUID, turnID: String, modelID: String?, _ message: ConversationMessage) { recordTurnMessage(taskID: taskID, turnID: turnID, modelID: modelID, message) } // DEBUG-IMPORT:
     package func debugImportRecordClaudeActivity(taskID: UUID, turnID: String, _ activity: ConversationActivity) { recordTurnActivity(taskID: taskID, turnID: turnID, activity) } // DEBUG-IMPORT:
     package func debugImportPrepareSegmentID(taskID: UUID) async throws -> String? { try await prepareSegment(task: tasks.conversationSubject(taskID))?.segmentID } // DEBUG-IMPORT:

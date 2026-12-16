@@ -766,7 +766,26 @@ extension TaskConversationView {
         ) {
             AtomIcon(props: IconProps(name: PHIcon.arrowTriangleTwoCirclepath.name, color: "secondary"))
             AtomStack(props: StackProps(spacing: 3, align: "leading")) {
-                AtomText(props: TextProps(text: activity.status == "inProgress" ? "Compacting context…" : activity.title, size: 12, weight: "medium"))
+                AtomStack(props: StackProps(axis: "h", spacing: 7)) {
+                    AtomText(props: TextProps(text: activity.isActive ? "Compacting context…" : activity.title, size: 12, weight: "medium"))
+                    if activity.isActive, activity.startedAt != nil {
+                        PHTimelineView(.periodic(from: .now, by: 1)) { timeline in
+                            let elapsed = activity.elapsedLabel(at: timeline.date) ?? ""
+                            AtomText(
+                                props: TextProps(text: elapsed, size: 12, color: "secondary"),
+                                common: AtomCommon(testID: "context-compaction-elapsed-\(activity.id)", value: elapsed)
+                            )
+                        }
+                    }
+                }
+                if activity.isActive {
+                    AtomText(
+                        props: TextProps(
+                            text: "This can take a minute or more. New messages wait until it finishes.", size: 11, color: "secondary"
+                        ),
+                        common: AtomCommon(testID: "context-compaction-note-\(activity.id)")
+                    )
+                }
                 if !activity.detail.isEmpty {
                     AtomText(
                         props: TextProps(text: activity.detail, size: 11, color: "secondary", lineLimit: 4),

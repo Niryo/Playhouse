@@ -848,7 +848,7 @@ extension LinuxUIFixture {
         try attach("tool-activity-after-history-reload")
     }
 
-    // case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering.
+    // case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering. While the compaction runs, its row shows a running time that moves every second and a note that new messages wait until it finishes; both go away when it ends.
     func test_conversation_shows_context_compaction() throws {
         let executable = codexFixture(named: "codex-fixture-context-compaction")
         try assert(FileManager.default.isExecutableFile(atPath: executable.path), "The context compaction fixture should be installed.")
@@ -870,6 +870,14 @@ extension LinuxUIFixture {
         try assert(try queryAll(rowID).count == 1, "The compaction is one row.")
         try assert(!"\(row.label) \(row.value ?? "")".contains(sentinel), "The compaction row must not render its opaque payload.")
         try assert(!transcriptContains(sentinel), "The transcript must not render the opaque payload.")
+        let elapsedID = "context-compaction-elapsed-item_playhouse_compaction"
+        let noteID = "context-compaction-note-item_playhouse_compaction"
+        let firstElapsed = try waitFor(elapsedID, timeout: .seconds(5)).value ?? ""
+        try assert(firstElapsed.hasSuffix("s"), "The running time reads in seconds: \(firstElapsed)")
+        try waitUntil(timeout: .seconds(5), "The running time moves while the compaction runs.") {
+            try (query(elapsedID)?.value ?? firstElapsed) != firstElapsed
+        }
+        try assert(try query(noteID) != nil, "A running compaction says that new messages wait for it.")
         try attach("compaction-in-progress")
         try Data("Release context compaction.\n".utf8).write(to: release)
         _ = try waitFor(rowID, timeout: .seconds(20)) { $0.label.contains("Completed") }
@@ -878,6 +886,8 @@ extension LinuxUIFixture {
             try queryAll(rowID).count == 1
         }
         let completed = try waitFor(rowID)
+        try assert(try query(elapsedID) == nil, "A finished compaction shows no running time.")
+        try assert(try query(noteID) == nil, "A finished compaction holds no message back.")
         try assert(!"\(completed.label) \(completed.value ?? "")".contains(sentinel), "The completed row must not render its opaque payload.")
         try assert(!transcriptContains(sentinel), "The transcript must not render the opaque payload once completed.")
         let finalMessage = try waitFor("assistant-message-*", containing: "Context compaction completed.", timeout: .seconds(10))
