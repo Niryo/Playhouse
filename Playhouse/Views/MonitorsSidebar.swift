@@ -55,7 +55,7 @@ struct MonitorsSidebar: PHView {
         let unread = monitors.reduce(0) { $0 + $1.unreadCount }
         return AtomButton(
             common: AtomCommon(testID: "monitors-sidebar", label: unread > 0 ? "Monitors, \(unread) unread" : "Monitors",
-                               help: "Open Monitors", fillWidth: true),
+                               help: "Set up recurring checks and jobs", fillWidth: true),
             action: { isShowing.toggle() }
         ) {
             AtomStack(props: StackProps(axis: "h", spacing: 8, align: "leading", fill: "accent",
