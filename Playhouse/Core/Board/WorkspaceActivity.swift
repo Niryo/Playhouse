@@ -1,6 +1,19 @@
 import Foundation
 
-package struct ConversationActivity: Codable, Identifiable, Equatable {
+/// The stored range behind a collapsed run. IDs keep the range valid if the
+/// transcript is renumbered while the conversation is open.
+package struct ConversationToolCallGroup: Codable, Equatable, Hashable, Sendable {
+    package let count: Int
+    package let lastID: String
+    package let usesTimelineOrder: Bool
+}
+
+package struct ConversationToolCallPage: Codable, Sendable {
+    package let calls: [ConversationActivity]
+    package let nextOffset: Int?
+}
+
+package struct ConversationActivity: Codable, Identifiable, Equatable, Sendable {
     package let id: String
     package let title: String
     package var detail: String
@@ -48,7 +61,11 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
     /// item each call produced (see `ConversationManager.attachingCallTokenUsage`); never stored.
     package var callTokenUsage: ConversationItemTokenUsage? = nil
 
+    /// Present only on history summaries, never on recorded activities.
+    package var deferredToolCalls: ConversationToolCallGroup?
+
     private enum CodingKeys: String, CodingKey {
+        case deferredToolCalls
         case id, title, detail, status, childThreadID, agentPath, model, reasoningEffort
         case toolKind, server, tool, durationMs, startedAt, isContextCompaction, turnID, timelineOrder
         case backgroundTaskID, backgroundTaskSummary, summary, input, output, afterMessageID, compaction, callTokenUsage
@@ -106,6 +123,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
 
     package init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        deferredToolCalls = try values.decodeIfPresent(ConversationToolCallGroup.self, forKey: .deferredToolCalls)
         id = try values.decode(String.self, forKey: .id)
         title = try values.decode(String.self, forKey: .title)
         detail = try values.decode(String.self, forKey: .detail)
@@ -137,6 +155,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable {
     /// as having run for a second (see `activeProcessSettleDelay`).
     package func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(deferredToolCalls, forKey: .deferredToolCalls)
         try values.encode(id, forKey: .id)
         try values.encode(title, forKey: .title)
         try values.encode(detail, forKey: .detail)
@@ -568,7 +587,7 @@ package struct ConversationMessageImages: Codable, Equatable {
     }
 }
 
-package struct ConversationHistory: Codable, Equatable {
+package struct ConversationHistory: Codable, Equatable, Sendable {
     package var messages: [ConversationMessage]
     package var activities: [ConversationActivity]
     /// Tool calls from every returned turn, each placed after the message it

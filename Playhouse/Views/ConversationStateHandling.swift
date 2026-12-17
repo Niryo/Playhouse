@@ -99,7 +99,7 @@ extension TaskConversationView {
             applyHistoryActivities(history)
             timelineActivities = []
             toolCallCounts = [:]
-            mergeTimelineActivities(history.timelineActivities, toolCallCounts: history.toolCallCounts)
+            mergeTimelineActivities(history)
             providerBoundaries = history.providerBoundaries
             let defaults = WorkspaceSettings.preferencesStore
             if let data = defaults.data(forKey: goalAchievementTimelineDefaultsKey),

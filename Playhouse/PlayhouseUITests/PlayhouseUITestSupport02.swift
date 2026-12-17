@@ -1124,7 +1124,8 @@ extension PlayhouseUITests {
                 // The turn before it ran three commands so long that one history read has room for two.
                 activities += (1...3).map { number in [
                     "id": "item_long_history_script_\(number)", "tool": "Bash",
-                    "title": "Running script \(number) " + String(repeating: "x", count: 900_000),
+                    "title": "Running script \(number)",
+                    "input": "script \(number)", "output": String(repeating: "x", count: 900_000),
                     "detail": "", "status": "completed", "isContextCompaction": false, "afterMessageID": "item_long_history_user_20",
                 ] }
             }

@@ -8,7 +8,7 @@ import GRDB
 /// reopen from this store alone. Neither Codex's app-server thread nor Claude
 /// Code's session files are read back to show a conversation; the provider's
 /// thread or session ID only resumes the agent's own context.
-package struct ConversationTranscript: Codable, Equatable {
+package struct ConversationTranscript: Codable, Equatable, Sendable {
     package struct Segment: Codable, Equatable, Identifiable {
         package let id: String
         package let provider: ConversationProvider
@@ -234,6 +234,7 @@ package final class ConversationTranscriptStore {
             /// The newest activities, up to `byteLimit` of stored text, and whatever their number
             /// the ones drawn apart from the tool calls: agents, background tasks, compactions.
             case newest(byteLimit: Int)
+            case summarized(byteLimit: Int)
         }
 
         package var includesAllTurns = false
@@ -339,6 +340,7 @@ package final class ConversationTranscriptStore {
     /// reading any payload to test them.
     private static let isAgent = "json_extract(payload, '$.childThreadID') IS NOT NULL"
     private static let anchor = "json_extract(payload, '$.afterMessageID')"
+    private static let isToolCall = "is_compaction = 0 AND NOT (\(isAgent))"
     private static let isPlacedCall = "is_compaction = 0 AND json_extract(payload, '$.childThreadID') IS NULL AND \(anchor) IS NOT NULL"
 
     private static let schema = """
@@ -417,7 +419,8 @@ package final class ConversationTranscriptStore {
     }
 
     package func read(_ taskID: UUID, turns selection: TurnSelection, includeImages: Bool) throws -> ConversationTranscript {
-        try pool.read { db in
+        if case .summarized = selection.activities { try ensureToolCallSummaryIndexes() }
+        return try pool.read { db in
             try Self.load(db, taskID: taskID, selection: selection, includeImages: includeImages)
         }
     }
@@ -510,10 +513,27 @@ package final class ConversationTranscriptStore {
     /// shown: a call's turn need not be its message's, since an agent's report can move to a later
     /// turn. Also returns how many calls followed each message that has more than were returned.
     package func placedCalls(
-        _ taskID: UUID, after messageIDs: [String], in turnIDs: Set<String>, byteLimit: Int
+        _ taskID: UUID, after messageIDs: [String], in turnIDs: Set<String>, byteLimit: Int, summarizes: Bool = false
     ) throws -> (calls: [ConversationActivity], totals: [String: Int]) {
-        let source = "conversation_activities INDEXED BY conversation_activities_calls WHERE task_id = ? AND \(Self.isPlacedCall) AND \(Self.anchor) = ?"
+        if summarizes { try ensureToolCallSummaryIndexes() }
+        let index = summarizes ? "conversation_placed_tool_summaries" : "conversation_activities_calls"
+        let source = "conversation_activities INDEXED BY \(index) WHERE task_id = ? AND \(Self.isPlacedCall) AND \(Self.anchor) = ?"
         return try pool.read { db in
+            if summarizes {
+                let headers = try db.cachedStatement(sql: """
+                    SELECT \(Self.toolCallHeaderColumns) FROM \(source) ORDER BY seq
+                    """)
+                var seen = Set<String>()
+                var calls: [ConversationActivity] = []
+                var budget = ByteBudget(byteLimit)
+                for messageID in messageIDs where seen.insert(messageID).inserted {
+                    calls += try Self.summarizedCalls(
+                        db, headers: headers, arguments: [taskID.uuidString, messageID], visibleTurns: turnIDs,
+                        taskKey: taskID.uuidString, usesTimelineOrder: true, budget: &budget
+                    )
+                }
+                return (calls, [:])
+            }
             let newest = try db.cachedStatement(sql: "SELECT \(Self.activityColumns) FROM \(source) ORDER BY seq DESC")
             let counts = try db.cachedStatement(sql: "SELECT turn_id, COUNT(*) AS calls FROM \(source) GROUP BY turn_id")
             var newestFirst: [ConversationActivity] = []
@@ -532,6 +552,138 @@ package final class ConversationTranscriptStore {
                 if total > rows.count { totals[messageID] = total }
             }
             return (newestFirst.reversed(), totals)
+        }
+    }
+
+    // This covering index projection keeps JSON payload pages out of collapsed reads.
+    // Candidate page recalls are checked against the same parser the UI uses.
+    private static let commandText = "COALESCE(json_extract(payload, '$.input'), json_extract(payload, '$.title'))"
+    private static let recallCandidate = """
+        instr(\(commandText), '\(TaskProgressReportInstructions.executableName)') > 0
+        AND instr(\(commandText), 'chat page read') > 0
+        """
+    private static let toolCallHeaderColumns =
+        "turn_id, id, seq, \(anchor) AS anchor, (\(recallCandidate)) AS possible_recall"
+
+    private func ensureToolCallSummaryIndexes() throws {
+        // This is entered only by background history reads. Older databases build
+        // the projection once; SQLite maintains it as activities are recorded.
+        let exists = try pool.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
+                AND name IN ('conversation_placed_tool_summaries', 'conversation_turn_tool_summaries')
+                """) == 2
+        }
+        guard !exists else { return }
+        try pool.write { db in
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS conversation_placed_tool_summaries
+                ON conversation_activities(task_id, \(Self.anchor), seq, turn_id, id, (\(Self.recallCandidate)))
+                WHERE \(Self.isPlacedCall);
+                CREATE INDEX IF NOT EXISTS conversation_turn_tool_summaries
+                ON conversation_activities(task_id, turn_id, position, seq, id, \(Self.anchor), (\(Self.recallCandidate)))
+                WHERE \(Self.isToolCall);
+                """)
+        }
+    }
+
+    private static func summarizedCalls(
+        _ db: Database, headers: Statement, arguments: StatementArguments, visibleTurns: Set<String>,
+        taskKey: String, usesTimelineOrder: Bool, budget: inout ByteBudget
+    ) throws -> [ConversationActivity] {
+        let payload = try db.cachedStatement(sql: """
+            SELECT payload FROM conversation_activities WHERE task_id = ? AND turn_id = ? AND id = ?
+            """)
+        func storedPayload(_ row: Row) throws -> String {
+            guard let stored = try String.fetchOne(payload, arguments: [taskKey, row["turn_id"], row["id"]]) else {
+                throw BridgeCommandError(code: "not_found", message: "This tool call is no longer in the conversation.")
+            }
+            return stored
+        }
+        var calls: [ConversationActivity] = []
+        var first: Row?
+        var lastID = ""
+        var count = 0
+        func flush() throws {
+            guard let first else { return }
+            if count == 1, !budget.isSpent {
+                let stored = try storedPayload(first)
+                if budget.take(stored.utf8.count) {
+                    calls.append(try decode(ConversationActivity.self, stored))
+                    return
+                }
+            }
+            var summary = ConversationActivity(
+                id: first["id"], title: "", detail: "", status: "completed", turnID: first["turn_id"],
+                timelineOrder: first["seq"], afterMessageID: first["anchor"]
+            )
+            summary.deferredToolCalls = ConversationToolCallGroup(
+                count: count, lastID: lastID, usesTimelineOrder: usesTimelineOrder
+            )
+            calls.append(summary)
+        }
+        let cursor = try Row.fetchCursor(headers, arguments: arguments)
+        while let row = try cursor.next() {
+            guard visibleTurns.contains(row["turn_id"]) else { continue }
+            if row["possible_recall"] == true {
+                let activity = try decode(ConversationActivity.self, storedPayload(row))
+                if activity.recalledChatPageID != nil {
+                    try flush()
+                    first = nil
+                    count = 0
+                    calls.append(activity)
+                    continue
+                }
+            }
+            if let start = first, (start["turn_id"] as String) == (row["turn_id"] as String),
+               (start["anchor"] as String?) == (row["anchor"] as String?) {
+                count += 1
+            } else {
+                try flush()
+                first = row.copy()
+                count = 1
+            }
+            lastID = row["id"]
+        }
+        try flush()
+        return calls
+    }
+
+    package func toolCallPage(
+        _ taskID: UUID, turnID: String, firstID: String, lastID: String, usesTimelineOrder: Bool,
+        offset: Int, byteLimit: Int
+    ) throws -> ConversationToolCallPage {
+        try ensureToolCallSummaryIndexes()
+        return try pool.read { db in
+            let order = usesTimelineOrder ? "seq" : "position"
+            let index = usesTimelineOrder ? "conversation_placed_tool_summaries" : "conversation_turn_tool_summaries"
+            let predicate = usesTimelineOrder ? Self.isPlacedCall : Self.isToolCall
+            let range = try Row.fetchAll(db, sql: """
+                SELECT id, \(order) AS item_order, \(Self.anchor) AS anchor
+                FROM conversation_activities WHERE task_id = ? AND turn_id = ?
+                    AND id IN (?, ?) AND \(Self.isToolCall)
+                """, arguments: [taskID.uuidString, turnID, firstID, lastID])
+            guard let first = range.first(where: { ($0["id"] as String) == firstID }),
+                  let last = range.first(where: { ($0["id"] as String) == lastID }),
+                  let lower: Int = first["item_order"], let upper: Int = last["item_order"],
+                  lower <= upper, (first["anchor"] as String?) == (last["anchor"] as String?) else {
+                throw BridgeCommandError(code: "not_found", message: "This tool call group is no longer in the conversation.")
+            }
+            let anchor: String? = first["anchor"]
+            let cursor = try String.fetchCursor(db, sql: """
+                SELECT payload FROM conversation_activities INDEXED BY \(index) WHERE task_id = ? AND turn_id = ?
+                    AND \(predicate) AND \(Self.anchor) IS ? AND \(order) BETWEEN ? AND ?
+                ORDER BY \(order) LIMIT 51 OFFSET ?
+                """, arguments: [taskID.uuidString, turnID, anchor, lower, upper, offset])
+            var calls: [ConversationActivity] = []
+            var budget = ByteBudget(byteLimit)
+            while let stored = try cursor.next() {
+                guard calls.count < 50, budget.take(stored.utf8.count) else {
+                    return ConversationToolCallPage(calls: calls, nextOffset: offset + calls.count)
+                }
+                calls.append(try Self.decode(ConversationActivity.self, stored))
+            }
+            return ConversationToolCallPage(calls: calls, nextOffset: nil)
         }
     }
 
@@ -1116,6 +1268,38 @@ package final class ConversationTranscriptStore {
             activityPositions[turnID, default: [:]][activity.id] = row["position"]
             activitiesByTurn[turnID, default: []].append(activity)
         }
+        if case let .summarized(byteLimit) = selection.activities {
+            let headers = try db.cachedStatement(sql: """
+                SELECT \(toolCallHeaderColumns) FROM conversation_activities INDEXED BY conversation_turn_tool_summaries
+                WHERE task_id = ? AND turn_id = ? AND \(isToolCall) ORDER BY position
+                """)
+            var activityTurnIDs = turnRows.map { $0["id"] as String }
+            if selection.includesAllTurns {
+                // Composition only uses ordinary tool calls from the latest visible user turn
+                // and subsequent nudges. Older turns provide their placed groups separately.
+                activityTurnIDs = activityTurnIDs.filter { id in
+                    !(messagesByTurn[id] ?? []).contains {
+                        $0.role == .user && ConversationManager.isPrivateOutcomeReminderPrompt($0.text)
+                    }
+                }
+                if let latest = activityTurnIDs.lastIndex(where: { id in
+                    !(messagesByTurn[id] ?? []).contains {
+                        $0.role == .user && PrivateOutcomeNudgeMarker.matches($0.text)
+                    }
+                }) {
+                    activityTurnIDs = Array(activityTurnIDs[latest...])
+                } else {
+                    activityTurnIDs = Array(activityTurnIDs.suffix(1))
+                }
+            }
+            var budget = ByteBudget(byteLimit)
+            for turnID in activityTurnIDs {
+                activitiesByTurn[turnID, default: []] += try summarizedCalls(
+                    db, headers: headers, arguments: [key, turnID], visibleTurns: [turnID],
+                    taskKey: key, usesTimelineOrder: false, budget: &budget
+                )
+            }
+        }
         let holdsEveryActivity = if case .all = selection.activities { true } else { false }
         var storedCounts: [String: Int] = [:]
         if case .newest = selection.activities {
@@ -1165,6 +1349,8 @@ package final class ConversationTranscriptStore {
             return try rows("ORDER BY position")
         case .none:
             return []
+        case .summarized:
+            found = try compactions() + rows("AND \(isAgent)", index: "conversation_activities_agents")
         case let .touched(id, backgroundTaskID, touchesCompactions):
             found = try rows("AND id = ?", [id])
             if let backgroundTaskID {

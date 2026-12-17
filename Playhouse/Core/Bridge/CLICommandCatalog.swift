@@ -247,8 +247,8 @@ package enum CLICommandCatalog {
         command("plugin author", "--placement <mainSidebar|conversationSidebar|conversationToolbar|composerActions|taskItem> [--provider <codex|claude|opencode>] [--name <name> --presentation <popover|modal|sidebar|page|inline>]",
                 "Start authoring a new plugin at a placement.", internalUse),
 
-        command("conversation history", "<task-id> [--limit <messages>] [--before <message-id> | --after <message-id> | --page <chat-page-id>] [--defer-images] [--include-task] [--check-submission <text> [--submitted-after <message-id>]]",
-                "Read conversation history and optionally check whether the latest user-started turn recorded a submission.", board),
+        command("conversation history", "<task-id> [--limit <messages>] [--before <message-id> | --after <message-id> | --page <chat-page-id>] [--defer-images] [--defer-tool-calls] [--include-task] [--check-submission <text> [--submitted-after <message-id>]]",
+                "Read conversation history, optionally including the reconciled task or checking a submission.", board),
         command("conversation outline", "<task-id>",
                 "Map a task's conversation by position: each turn's user message, its agent messages and tool calls, and its final answer.", readBoard),
         command("conversation read", "<task-id> [--at <position>[,<position>...]] [--from <position>] [--to <position>] [--kinds <user,steer,agent,final,plan,subagent,playhouse,tool>] [--include-tools]",
@@ -271,6 +271,7 @@ package enum CLICommandCatalog {
         command("conversation provider", "<task-id> [set <codex|claude|opencode> [--keep-default]|capabilities]", "Show or set the task's provider (which also becomes the default unless --keep-default), or show what it supports.", chat),
         command("conversation goal", "<task-id> <get|set|pause|resume|clear> [--text <objective>]", "Manage a Codex or Claude task's goal; on Claude, set and resume run the goal's turn and return when it ends.", chat),
         command("conversation present-image", "<task-id> --image <path> [--caption <text>]", "Show an image in the task's conversation.", task),
+        command("conversation tool-calls", "<task-id> --turn <id> --first <id> --last <id> [--timeline-order] [--offset <count>]", "Load a page of calls from a deferred history group.", internalUse),
         command("conversation images", "<task-id> --message <message-id> [--message <message-id>]...", "Load images deferred from history.", internalUse),
         command("conversation runtime|cpu-usage", "[--watch]", "Show which turns are running, or their CPU use.", internalUse),
         command("conversation watch", "<task-id> [--await-held-turn]", "Stream a task's conversation events.", internalUse),

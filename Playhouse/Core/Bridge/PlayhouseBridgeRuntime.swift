@@ -623,7 +623,8 @@ package final class PlayhouseBridgeRuntime {
                 #endif
                 let reconciled = try await taskManager.reconcileLifecycleStatusOnOpen(taskID, clients: clients)
                 let conversations = ConversationManager(
-                    tasks: taskManager, clients: clients, settingsManager: settings, defersHistoryImages: request.defersHistoryImages
+                    tasks: taskManager, clients: clients, settingsManager: settings, defersHistoryImages: request.defersHistoryImages,
+                    defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
                 )
                 let messageLimit = try request.optionalHistoryLimit("limit")
                 let history = try Self.value(await conversations.history(
@@ -636,6 +637,7 @@ package final class PlayhouseBridgeRuntime {
                     afterMessageID: request.arguments["after"]?.string,
                     chatPageID: request.arguments["page"]?.string,
                     includesImageData: true,
+                    keepsLiveToolCalls: (try? taskManager.hasConversationTurnReservation(taskID)) == true,
                     checkingSubmission: request.arguments["checkSubmission"]?.string,
                     submittedAfter: request.arguments["submittedAfter"]?.string
                 ))
@@ -647,6 +649,17 @@ package final class PlayhouseBridgeRuntime {
                 } else {
                     result = history
                 }
+            case "conversation.tool-calls":
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                let offset = request.arguments["offset"]?.string ?? "0"
+                guard let offset = Int(offset) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "The tool call offset must be an integer.")
+                }
+                result = try Self.value(await conversations.toolCalls(
+                    taskID: request.requiredUUID("taskID"), turnID: request.requiredString("turn"),
+                    firstID: request.requiredString("first"), lastID: request.requiredString("last"),
+                    usesTimelineOrder: request.arguments["timelineOrder"]?.bool == true, offset: offset
+                ))
             case "conversation.images":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 result = try Self.value(await conversations.messageImages(
