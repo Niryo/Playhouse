@@ -5,6 +5,7 @@ import PlayhouseCore
 import PlayhouseUI
 @Observable
 package final class ComposerDraftModel {
+    package let diagnosticID = UUID()
     package var text = ""
     /// Bumped to put the keyboard back in the composer, such as after the Skills page closes.
     package var focusRequest = 0

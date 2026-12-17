@@ -824,6 +824,7 @@ extension TaskConversationView {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer")
+        .environment(\.diagnosticComposerID, composerDraft.diagnosticID)
     }
 }
 

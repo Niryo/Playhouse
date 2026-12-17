@@ -84,7 +84,33 @@ package struct TaskConversationView: PHView {
     @PHState package var transcriptScroll = TranscriptScrollController()
     package var draft: String {
         get { composerDraft.text }
-        nonmutating set { composerDraft.text = newValue }
+        nonmutating set { replaceDraft(newValue, origin: "model") }
+    }
+
+    package func replaceDraft(_ value: String, origin: String) {
+        let previous = composerDraft.text
+        if value != previous, origin != "editor" || value.utf8.count <= previous.utf8.count {
+            recordDraftEvent("changed", origin: origin, fields: [
+                "previousBytes": String(previous.utf8.count),
+                "nextBytes": String(value.utf8.count)
+            ])
+        }
+        composerDraft.text = value
+    }
+
+    package func recordDraftEvent(_ action: String, origin: String, fields: [String: String] = [:]) {
+        var metadata = fields
+        metadata["action"] = action
+        metadata["origin"] = origin
+        metadata["taskID"] = task.id.uuidString
+        metadata["composerID"] = composerDraft.diagnosticID.uuidString
+        metadata["threadID"] = task.activeConversationID
+        metadata["turnID"] = isResponding ? messages.last?.turnID : nil
+        metadata["turnGeneration"] = conversationRuntime.snapshot.activeTurnGenerations?[task.id.uuidString]?.uuidString
+        metadata["responding"] = String(isResponding)
+        metadata["loadingHistory"] = String(isLoadingHistory)
+        metadata["draftRevision"] = composerDraft.lastSavedDraftEdit.map { String($0.timeIntervalSinceReferenceDate) }
+        PlayhouseDiagnostics.record("composer.draft", fields: metadata)
     }
     /// Steers this window has shown but the turn's stream hasn't echoed yet, and
     /// the reverse. The turn streams every steer, including this window's own,
@@ -881,7 +907,7 @@ package struct TaskConversationView: PHView {
             }
             if let initialDraft, !initialDraft.isEmpty, draft.isEmpty, !isReadOnly,
                       !isResponding, messages.isEmpty, task.pendingSubmittedPrompt == nil {
-                draft = initialDraft
+                replaceDraft(initialDraft, origin: "prefill")
             } else if let skillFixPrompt, !isReadOnly, !isResponding, messages.isEmpty, task.pendingSubmittedPrompt == nil {
                 // Sent as the composer's own draft, so the composer clears as for any send.
                 draft = skillFixPrompt
@@ -984,7 +1010,7 @@ package struct TaskConversationView: PHView {
             guard !shown.isEmpty || !pendingImages.isEmpty,
                   shown == (task.savedPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             draftAutosaveTask?.cancel()
-            draft = ""
+            replaceDraft("", origin: "stored_draft_consumed")
             composerDraft.settledText = ""
             pendingImages = []
         }
@@ -1085,12 +1111,13 @@ package struct TaskConversationView: PHView {
             await refreshWorkspaceChanges()
         }
         .onDisappear {
+            recordDraftEvent("disappeared", origin: "view", fields: ["draftBytes": String(draft.utf8.count)])
             changeWatcher?.stop()
             changeWatcher = nil
             subagentRefresh?.cancel()
             terminalSession.terminate()
             // Switching tasks replaces this view without going back first.
-            if !isReadOnly, isDraftUnsaved { persistDraft(reportingErrors: false) }
+            if !isReadOnly, isDraftUnsaved { persistDraft(reportingErrors: false, origin: "view_disappeared") }
         }
     }
 
@@ -1154,11 +1181,11 @@ package struct TaskConversationView: PHView {
 
     /// Text and images handed to the active turn or the queue leave the saved draft
     /// at once, so reopening the task doesn't restore them to the composer.
-    package func clearHandedOffDraft() {
+    package func clearHandedOffDraft(origin: String) {
         composerDraft.settledText = ""
-        draft = ""
+        replaceDraft("", origin: origin)
         pendingImages.removeAll()
-        persistDraft()
+        persistDraft(origin: origin)
     }
 
 
