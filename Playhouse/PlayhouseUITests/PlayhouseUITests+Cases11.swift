@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_composer_draft_autosaves_during_active_turn | Composer text typed while the agent responds is autosaved as an unsent draft together with its attached image, without ending the turn's submitted prompt or changing its status, and malformed draft images fail validation without changing the draft. A follow-up queued from elsewhere and dispatched after the turn does not replace the draft, which stays saved after the turn ends and is restored to the composer with its image after navigating away and after an app restart. Text steered or queued from the composer leaves the saved draft and does not reappear after the turn, and sending the draft clears it, its images leaving once the turn starts. A submitted prompt whose turn never started returns to the composer with its images, together with the draft typed after it.
+    // case-contract: test_composer_draft_autosaves_during_active_turn | Composer text typed while the agent responds is autosaved as an unsent draft together with its attached image, without ending the turn's submitted prompt or changing its status, and malformed draft images fail validation without changing the draft. A follow-up queued from elsewhere and dispatched after the turn does not replace the draft, which stays saved after the turn ends and is restored to the composer with its image after navigating away and after an app restart. Text steered or queued from the composer leaves the saved draft and does not reappear after the turn, and sending the draft clears it, its images leaving once the turn starts. A submitted prompt whose turn never started returns to the composer with its images, together with the draft typed after it. Draft clears record previous and stored byte counts without draft content, and revision-guarded composer clears correlate the queue handoff with the store write.
     func test_composer_draft_autosaves_during_active_turn() throws {
         let sharedFixture = WorkspaceFixture.root.appendingPathComponent("codex-fixture-draft-serial-success-wait")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: sharedFixture.path), "The draft active-turn fixture should be prepared as an executable by the UI runner.")
@@ -48,9 +48,28 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ (composer.value as? String) == "" }, timeout: 10))
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) == nil }, timeout: 10), "A steered draft should leave the saved draft.")
         composer.typeText(queuedText)
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) == queuedText }, timeout: 10))
         composer.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitUntil({ (composer.value as? String) == "" }, timeout: 10), "Return should queue the follow-up and clear the composer.")
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) == nil }, timeout: 10), "A queued draft should leave the saved draft.")
+
+        let diagnostics = dataDirectory.appendingPathComponent("Diagnostics.jsonl")
+        func recordsQueuedClear() -> Bool {
+            guard let log = try? String(contentsOf: diagnostics, encoding: .utf8) else { return false }
+            let entries = log.split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: String]
+            }.filter { $0["taskID"] == taskID }
+            guard let write = entries.last(where: {
+                $0["event"] == "composer.draft" && $0["action"] == "write_requested" && $0["origin"] == "queue_accepted"
+            }), let revision = write["writeRevision"], let expected = write["expectedRevision"] else { return false }
+            return entries.contains {
+                $0["event"] == "task.draft.write.succeeded" && $0["writeRevision"] == revision
+                    && $0["previousRevision"] == expected && $0["storedDraftBytes"] == "0"
+                    && $0["previousDraftBytes"] == String(queuedText.utf8.count)
+                    && !$0.values.contains(where: { $0.contains(queuedText) })
+            } && !write.values.contains(where: { $0.contains(queuedText) })
+        }
+        XCTAssertTrue(waitUntil({ recordsQueuedClear() }, timeout: 10), "The metadata-only write trace links the queue handoff to the stored clear.")
 
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         NSPasteboard.general.clearContents()

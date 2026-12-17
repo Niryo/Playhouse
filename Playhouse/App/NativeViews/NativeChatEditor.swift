@@ -97,7 +97,15 @@ struct NativeChatEditor: NSViewRepresentable {
                 if coordinator?.parent.height != height { coordinator?.parent.height = height }
             }
         }
+        context.coordinator.diagnosticTaskID = context.environment.diagnosticTaskID
+        context.coordinator.diagnosticComposerID = context.environment.diagnosticComposerID
+        context.coordinator.record("created", editor: editor)
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: ChatEditorScrollView, coordinator: Coordinator) {
+        guard let editor = scroll.documentView as? ChatEditorTextView else { return }
+        coordinator.record("dismantled", editor: editor)
     }
 
     func updateNSView(_ scroll: ChatEditorScrollView, context: Context) {
@@ -124,13 +132,23 @@ struct NativeChatEditor: NSViewRepresentable {
         editor.setAccessibilityHelp(accessibilityHelp)
         scroll.shouldFocusEditor = isFocused && isEnabled
         scroll.shouldAutofocusEditor = autofocusOnAppear && isEnabled
+        let coordinator = context.coordinator
         let editorOwnsEditing = isFocused && editor.window?.firstResponder === editor
-        if editor.string != text, !editorOwnsEditing {
+        let hasMarkedText = editor.hasMarkedText()
+        let backingChanged = text != coordinator.synchronizedText
+        let differs = editor.string != text
+        // AppKit can own composition even when the SwiftUI focus binding is false.
+        // A new backing value can still replace the editor, for example after a queue handoff.
+        let replacesText = differs && !editorOwnsEditing && (!hasMarkedText || backingChanged)
+        coordinator.observeUpdate(editor, hidden: isHidden, replacesText: replacesText, differs: differs)
+        if replacesText {
+            coordinator.synchronizedText = text
             editor.string = text
             editor.undoManager?.removeAllActions()
             scroll.requestTextLayout()
             editor.colorMentions(mentions.handles)
         }
+        if !differs { coordinator.synchronizedText = text }
         if context.coordinator.coloredHandles != mentions.handles {
             context.coordinator.coloredHandles = mentions.handles
             editor.colorMentions(mentions.handles)
@@ -164,11 +182,46 @@ struct NativeChatEditor: NSViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: NativeChatEditor
         var handledFocusRequest: Int
         var handledEditID: Int?
         var coloredHandles: Set<String> = []
+        var synchronizedText = ""
+        let diagnosticEditorID = UUID()
+        var diagnosticTaskID: UUID?
+        var diagnosticComposerID: UUID?
+        private var lastUpdateState: [Bool]?
+        private var hidden = false
+
+        func observeUpdate(_ editor: ChatEditorTextView, hidden: Bool, replacesText: Bool, differs: Bool) {
+            guard diagnosticComposerID != nil else { return }
+            self.hidden = hidden
+            let state = [hidden, parent.isFocused, editor.window?.firstResponder === editor,
+                         editor.hasMarkedText(), differs, editor.string.isEmpty, parent.text.isEmpty]
+            if state != lastUpdateState || replacesText {
+                lastUpdateState = state
+                record(replacesText ? "apply_backing" : "update", editor: editor)
+            }
+        }
+
+        func record(_ action: String, editor: ChatEditorTextView) {
+            guard let diagnosticComposerID else { return }
+            PlayhouseDiagnostics.record("composer.editor", fields: [
+                "action": action,
+                "taskID": diagnosticTaskID?.uuidString ?? "",
+                "composerID": diagnosticComposerID.uuidString,
+                "editorID": diagnosticEditorID.uuidString,
+                "focusBinding": String(parent.isFocused),
+                "firstResponder": String(editor.window?.firstResponder === editor),
+                "marked": String(editor.hasMarkedText()),
+                "hidden": String(hidden),
+                "editorBytes": String(editor.string.utf8.count),
+                "backingBytes": String(parent.text.utf8.count),
+                "matchesBacking": String(editor.string == parent.text)
+            ])
+        }
         init(_ parent: NativeChatEditor) {
             self.parent = parent
             handledFocusRequest = parent.focusRequest
@@ -178,7 +231,11 @@ struct NativeChatEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? ChatEditorTextView else { return }
+            if editor.hasMarkedText() || editor.string.utf8.count <= synchronizedText.utf8.count {
+                record("edit", editor: editor)
+            }
             editor.colorMentions(parent.mentions.handles)
+            synchronizedText = editor.string
             parent.text = editor.string
             (editor.enclosingScrollView as? ChatEditorScrollView)?.requestTextLayout()
         }
@@ -189,11 +246,13 @@ struct NativeChatEditor: NSViewRepresentable {
         }
 
         func textDidBeginEditing(_ notification: Notification) {
+            if let editor = notification.object as? ChatEditorTextView { record("begin_editing", editor: editor) }
             parent.isFocused = true
             parent.mentions.onEditingChange(true)
         }
 
         func textDidEndEditing(_ notification: Notification) {
+            if let editor = notification.object as? ChatEditorTextView { record("end_editing", editor: editor) }
             parent.isFocused = false
             parent.mentions.onEditingChange(false)
         }

@@ -636,7 +636,7 @@ extension TaskConversationView {
         if usesComposerDraft && isEnteringGoal && pendingAnnotations.isEmpty {
             isPreparingSubmittedMessage = true
             composerDraft.stopProtection.didSend()
-            draft = ""
+            replaceDraft("", origin: "goal_submit")
             isEnteringGoal = false
             isResponding = true
             errorMessage = nil
@@ -685,7 +685,7 @@ extension TaskConversationView {
         WorkspaceSettings.preferencesStore.removeObject(forKey: completedResponseDurationDefaultsKey)
         if usesComposerDraft {
             composerDraft.settledText = ""
-            draft = ""
+            replaceDraft("", origin: "send_started")
             recalledChatPages = []
         }
         if startsNewPage {
@@ -1057,7 +1057,9 @@ extension TaskConversationView {
                 moveStreamedRepliesBelowSteer()
                 messages.append(ConversationMessage(id: steerID, role: .user, text: steered, imageDataURLs: update.imageDataURLs ?? []))
             }
-            if let message = update.message, MentionText.sameUserText(draft, message) { draft = "" }
+            if let message = update.message, MentionText.sameUserText(draft, message) {
+                replaceDraft("", origin: "streamed_steer_echo")
+            }
         case "action_notice":
             actionNotice = update.message
         default:
@@ -1070,7 +1072,7 @@ extension TaskConversationView {
         guard !text.isEmpty || !imageDataURLs.isEmpty else { return }
         do {
             _ = try conversationManager.queueMessage(taskID: task.id, text: text, imageDataURLs: imageDataURLs)
-            clearHandedOffDraft()
+            clearHandedOffDraft(origin: "queue_accepted")
             refreshQueuedMessages()
             errorMessage = nil
         } catch { errorMessage = error.localizedDescription }
@@ -1145,7 +1147,7 @@ extension TaskConversationView {
         guard !text.isEmpty || !imageDataURLs.isEmpty else { return }
         let steer = PendingLocalSteer(text: text, imageDataURLs: imageDataURLs)
         showLocalSteer(steer)
-        clearHandedOffDraft()
+        clearHandedOffDraft(origin: "steer_started")
         errorMessage = nil
         let sentAt = Date()
         deliverSteerInOrder {

@@ -917,14 +917,21 @@ extension PlayhouseUITests {
             "task", "create", "--title", "Claude active image", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
         ])["result"] as? [String: Any]
         let taskID = try XCTUnwrap(created?["id"] as? String)
+        let send = try startCLIProcess(["conversation", "send", taskID, "--message", "Please publish-image-during-active-turn."])
+        defer { try? Data().write(to: release) }
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready.path) }, timeout: 15), "The Claude fixture should hold the turn before the task opens.")
+
         openTask(named: "Claude active image")
-        let composer = element("message-composer")
+        let composer = app.textViews.matching(identifier: "message-composer").firstMatch
         XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 10))
         composer.click()
-        composer.typeText("Please publish-image-during-active-turn.")
-        element("send-message-button").click()
-        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready.path) }, timeout: 15), "The Claude fixture should hold the app-owned turn before answering.")
-
+        let draftPrefix = "Initial draft while following Claude"
+        composer.typeText(draftPrefix)
+        XCTAssertTrue(waitUntil({
+            (try? taskRecord(id: taskID)?["savedPrompt"] as? String) == draftPrefix
+        }, timeout: 10))
+        // A US keyboard dead key enters AppKit marked text before the next key commits it.
+        composer.typeKey("e", modifierFlags: .option)
         let image = dataDirectory.appendingPathComponent("active-agent-image.png")
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         try bitmap.representation(using: .png, properties: [:])!.write(to: image)
@@ -932,7 +939,31 @@ extension PlayhouseUITests {
             "conversation", "present-image", taskID, "--image", image.path, "--caption", "During Claude turn",
         ])["result"] as? [String: Any]
         let imageID = try XCTUnwrap(published?["id"] as? String)
+        // Verify the image's rendered row on reopen below. Here, verify AppKit updated
+        // while holding the uncommitted accent and the SwiftUI focus binding was false.
+        let diagnostics = dataDirectory.appendingPathComponent("Diagnostics.jsonl")
+        XCTAssertTrue(waitUntil({
+            guard let log = try? String(contentsOf: diagnostics, encoding: .utf8) else { return false }
+            return log.split(separator: "\n").contains { line in
+                guard let entry = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { return false }
+                return entry["event"] as? String == "composer.editor"
+                    && entry["taskID"] as? String == taskID
+                    && entry["marked"] as? String == "true"
+                    && entry["firstResponder"] as? String == "true"
+                    && entry["focusBinding"] as? String == "false"
+                    && entry["matchesBacking"] as? String == "false"
+                    && entry["action"] as? String == "update"
+            }
+        }, timeout: 5), "The dead key should exercise AppKit marked text.")
+        composer.typeKey("e", modifierFlags: [])
+        let expectedDraft = draftPrefix + "é"
+        XCTAssertTrue(waitUntil({
+            composer.value as? String == expectedDraft
+                && (try? taskRecord(id: taskID)?["savedPrompt"] as? String) == expectedDraft
+        }, timeout: 10), "The composed character should reach both the editor and persisted draft.")
+
         try Data("Release Claude's turn.\n".utf8).write(to: release)
+        _ = try finishCLIProcess(send)
         XCTAssertTrue(app.staticTexts["Claude answer after the image."].waitToExist(timeout: 20))
 
         let history = try runCLI(["conversation", "history", taskID])["result"] as? [String: Any]
@@ -943,6 +974,9 @@ extension PlayhouseUITests {
         element("back-to-board-button").click()
         openTask(named: "Claude active image")
         XCTAssertTrue(element("chat-image-\(imageID)-0").waitToExist(timeout: 10), "Reopening the Claude conversation should render the exact published image.")
+        XCTAssertTrue(waitUntil({ composer.value as? String == expectedDraft }, timeout: 10))
+        attachAppWindowScreenshot(named: "Composed accent restored after an active Claude turn")
+        attachElementScreenshot(composer, named: "Restored composed accent")
     }
     // case-contract: test_claude_large_image_message_reaches_idle_agent | A Claude Code agent that has answered initialize and gone idle receives a user message carrying a screenshot larger than its input FIFO's buffer: the send completes with Claude's answer, the agent receives the whole image, the user message keeps that image when history is read over a fresh CLI/XPC connection and when the conversation is reopened, and a later text turn in the same conversation still completes. Claude Code's runtime, like the kqueue-reading fixture, is never woken by one oversized blocking write, so such a message must reach it without freezing the daemon. Codex agents talk over a socket and are not affected.
     func test_claude_large_image_message_reaches_idle_agent() throws {

@@ -641,7 +641,7 @@ class BridgeTestCases08:
         self.assertEqual(returned["savedPrompt"], failed_prompt)
         self.assertIsNone(returned.get("pendingSubmittedPrompt"))
         self.assertNotEqual(returned["status"], "In Progress")
-    # case-contract: test_composer_draft_autosaves_during_active_turn | Composer text typed while the agent responds is autosaved as an unsent draft together with its attached image, without ending the turn's submitted prompt or changing its status, and malformed draft images fail validation without changing the draft. A follow-up queued from elsewhere and dispatched after the turn does not replace the draft, which stays saved after the turn ends and is restored to the composer with its image after navigating away and after an app restart. Text steered or queued from the composer leaves the saved draft and does not reappear after the turn, and sending the draft clears it, its images leaving once the turn starts. A submitted prompt whose turn never started returns to the composer with its images, together with the draft typed after it.
+    # case-contract: test_composer_draft_autosaves_during_active_turn | Composer text typed while the agent responds is autosaved as an unsent draft together with its attached image, without ending the turn's submitted prompt or changing its status, and malformed draft images fail validation without changing the draft. A follow-up queued from elsewhere and dispatched after the turn does not replace the draft, which stays saved after the turn ends and is restored to the composer with its image after navigating away and after an app restart. Text steered or queued from the composer leaves the saved draft and does not reappear after the turn, and sending the draft clears it, its images leaving once the turn starts. A submitted prompt whose turn never started returns to the composer with its images, together with the draft typed after it. Draft clears record previous and stored byte counts without draft content, and revision-guarded composer clears correlate the queue handoff with the store write.
     def test_composer_draft_autosaves_during_active_turn(self):
         task_id = self.create_task(title="Draft beside an active turn")["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -712,11 +712,36 @@ class BridgeTestCases08:
         self.assertTrue(settled["hasUnsentDraft"])
         self.assertEqual(settled["draftImageDataURLs"], saved["draftImageDataURLs"])
 
+        stale_clear = self.assert_success(self.call_cli(
+            "task", "draft", task_id, "--text", "", "--if-draft-revision", "1",
+        )[0])
+        self.assertEqual(stale_clear["savedPrompt"], typed_draft)
         # The composer hands a steered or queued draft off by saving the emptied composer.
-        cleared = self.assert_success(self.call_cli("task", "draft", task_id, "--text", "")[0])
+        cleared = self.assert_success(self.call_cli(
+            "task", "draft", task_id, "--text", "", "--if-draft-revision", str(settled["draftRevision"]),
+        )[0])
         self.assertIsNone(cleared.get("savedPrompt"))
         self.assertEqual(cleared["draftImageDataURLs"], [])
         self.assertFalse(cleared["hasUnsentDraft"])
+        draft_log = self.data_directory / "Diagnostics.jsonl"
+        deadline = time.monotonic() + 5
+        while True:
+            writes = [json.loads(line) for line in draft_log.read_text(encoding="utf-8").splitlines()]
+            clears = [entry for entry in writes if entry.get("event") == "task.draft.write.succeeded"
+                      and entry.get("taskID") == task_id and entry.get("storedDraftBytes") == "0"
+                      and entry.get("previousDraftBytes") == str(len(typed_draft.encode("utf-8")))]
+            if clears or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        self.assertTrue(clears, "The successful clear reports previous and stored byte counts.")
+        self.assertTrue(clears[-1].get("previousRevision"))
+        self.assertEqual(clears[-1]["expectedRevision"], clears[-1]["previousRevision"])
+        self.assertNotIn(typed_draft, json.dumps(clears[-1]))
+        skipped = [entry for entry in writes if entry.get("event") == "task.draft.write.skipped"
+                   and entry.get("taskID") == task_id and entry.get("expectedRevision") == "1.0"]
+        self.assertTrue(skipped, "The stale revision should be diagnosed without clearing the draft.")
+        self.assertEqual(skipped[-1]["previousRevision"], clears[-1]["previousRevision"])
+        self.assertNotIn(typed_draft, json.dumps(skipped[-1]))
         # A CLI prompt write does not consume draft images, so the image stays the unsent draft.
         self.assert_success(self.call_cli("task", "draft", task_id, "--text", "", "--image", image)[0])
         unmarked = self.assert_success(self.call_cli("task", "prompt", task_id, "--text", "")[0])

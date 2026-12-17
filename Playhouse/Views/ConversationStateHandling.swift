@@ -126,10 +126,14 @@ extension TaskConversationView {
                 composerDraft.lastSavedDraftEdit = reconciled?.draftEditedAt
                     ?? (hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt) : nil)
                 composerDraft.settledText = savedDraft
-                draft = savedDraft
+                recordDraftEvent("restored", origin: "history", fields: [
+                    "storedDraftBytes": String(savedDraft.utf8.count),
+                    "hasStoredDraft": String(hasUnsentDraft)
+                ])
+                replaceDraft(savedDraft, origin: "restore")
             } else if isDraftUnsaved {
                 // Autosave skips a reload, so save text that was still waiting for it.
-                persistDraft()
+                persistDraft(origin: "history_reload")
             }
             if !isPreparingSubmittedMessage, restoresDraftImages, pendingImages.isEmpty {
                 pendingImages = (reconciled?.draftImageDataURLs ?? task.draftImageDataURLs).compactMap { dataURL in
@@ -669,7 +673,9 @@ extension TaskConversationView {
     /// Saves the composer's text and images together as the task's draft, during a turn
     /// as well as between turns. Values are captured now, so a save still completes after
     /// the view goes away.
-    package func persistDraft(reportingErrors: Bool = true, ifCurrentDraftEditedAt: Date? = nil) {
+    package func persistDraft(
+        reportingErrors: Bool = true, ifCurrentDraftEditedAt: Date? = nil, origin: String = "composer"
+    ) {
         draftAutosaveTask?.cancel()
         draftAutosaveTask = nil
         let text = draft
@@ -680,8 +686,18 @@ extension TaskConversationView {
         let previousWrite = composerDraft.draftWriteTask
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
         let expectedEdit = ifCurrentDraftEditedAt ?? (isEmpty ? composerDraft.lastSavedDraftEdit : nil)
-        if isEmpty && expectedEdit == nil { return }
         let editedAt = Date()
+        var fields = [
+            "draftBytes": String(text.utf8.count),
+            "imageCount": String(images.count),
+            "writeRevision": String(editedAt.timeIntervalSinceReferenceDate)
+        ]
+        fields["expectedRevision"] = expectedEdit.map { String($0.timeIntervalSinceReferenceDate) }
+        if isEmpty && expectedEdit == nil {
+            recordDraftEvent("write_skipped_no_revision", origin: origin, fields: fields)
+            return
+        }
+        recordDraftEvent("write_requested", origin: origin, fields: fields)
         composerDraft.lastSavedDraftEdit = isEmpty ? nil : editedAt
         composerDraft.draftWriteTask = Task { @MainActor in
             await previousWrite?.value
@@ -690,6 +706,7 @@ extension TaskConversationView {
                     taskID, prompt: text, imageDataURLs: images, editedAt: editedAt, ifCurrentDraftEditedAt: expectedEdit
                 )
             } catch {
+                recordDraftEvent("write_failed", origin: origin, fields: fields)
                 if reportingErrors { errorMessage = error.localizedDescription }
             }
         }
@@ -918,15 +935,28 @@ extension TaskConversationView {
     /// match the settled text and are skipped.
     package func scheduleDraftAutosave(_ value: String) {
         draftAutosaveTask?.cancel()
-        guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else { return }
+        guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else {
+            if value.isEmpty || isLoadingHistory {
+                recordDraftEvent("debounce_skipped", origin: "autosave", fields: [
+                    "draftBytes": String(value.utf8.count),
+                    "matchesSettled": String(value == composerDraft.settledText)
+                ])
+            }
+            return
+        }
         draftAutosaveTask = Task { @MainActor in
             // Let AppKit finish a burst of synthesized keystrokes before the
             // main-actor task-store write starts. This keeps long XCTest
             // `typeText` operations responsive while retaining prompt
             // autosave once typing settles.
             try? await Task.sleep(nanoseconds: 750_000_000)
-            guard !Task.isCancelled, !isLoadingHistory, draft == value else { return }
-            persistDraft()
+            guard !Task.isCancelled, !isLoadingHistory, draft == value else {
+                if value.isEmpty {
+                    recordDraftEvent("debounce_cancelled", origin: "autosave")
+                }
+                return
+            }
+            persistDraft(origin: "autosave")
         }
     }
 
