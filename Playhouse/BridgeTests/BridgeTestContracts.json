@@ -1325,7 +1325,7 @@
   },
   {
     "id": "test_epic_delete_keeps_or_deletes_its_tasks",
-    "expectation": "Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its tasks deletes every member, started and done ones too, through the task delete path, so fresh CLI reads no longer find them, while tasks outside the epic stay. Deleting an unknown epic is rejected."
+    "expectation": "Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected."
   },
   {
     "id": "test_task_labels_tag_cards_beside_their_epic",

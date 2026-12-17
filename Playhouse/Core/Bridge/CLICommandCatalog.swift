@@ -136,7 +136,7 @@ package enum CLICommandCatalog {
         command("epic expand|collapse", "<epic-id>", "Open or close an epic on the Backlog.", board),
         command("epic done", "<epic-id>", "Mark an epic done once all its tasks are done, which takes it off the Backlog.", board),
         command("epic reopen", "<epic-id>", "Return an epic marked done to the Backlog.", board),
-        command("epic delete", "<epic-id> [--delete-tasks]", "Delete an epic, keeping its tasks as ordinary tasks; --delete-tasks deletes them too.", chat),
+        command("epic delete", "<epic-id> [--delete-tasks]", "Delete an epic and ungroup its tasks. With --delete-tasks, delete its Backlog tasks too.", chat),
 
         command("label list", "", "List the board's labels by name, each with its color and the tasks it tags.", board),
         command("label get|show", "<label-id>", "Show one label: its name, its color and the tasks it tags.", board),

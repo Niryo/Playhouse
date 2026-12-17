@@ -245,21 +245,22 @@ extension LinuxUIFixture {
         try assert(try cli(["epic", "create", "--title", "Crowded"])["colorIndex"] as? Int == 2, "With every color taken, a new epic repeats the next one")
     }
 
-    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its tasks deletes every member, started and done ones too, through the task delete path, so fresh CLI reads no longer find them, while tasks outside the epic stay. Deleting an unknown epic is rejected.
+    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected.
     func test_epic_delete_keeps_or_deletes_its_tasks() throws {
         try launchApp()
         let kept = try ["Kept task one", "Kept task two"].map { try createTask($0) }
-        let doomed = try ["Doomed task one", "Doomed task two", "Doomed task three"].map { try createTask($0) }
+        let members = try ["Backlog member", "Review member", "Done member", "In Progress member"].map { try createTask($0) }
         let bystander = try createTask("Bystander task")
         let keeping = try unwrap(try cli(["epic", "create", "--title", "Keep my tasks", "--task", kept[0], "--task", kept[1]])["id"] as? String, "epic id")
-        let deleting = try unwrap(try cli(["epic", "create", "--title", "Delete my tasks", "--task", doomed[0], "--task", doomed[1], "--task", doomed[2]])["id"] as? String, "epic id")
-        try seedTaskStatus("Review", taskIDs: [doomed[1]])
-        try seedTaskStatus("Done", taskIDs: [doomed[2]])
+        let deleting = try unwrap(try cli(["epic", "create", "--title", "Delete my tasks", "--task", members[0], "--task", members[1], "--task", members[2], "--task", members[3]])["id"] as? String, "epic id")
+        try seedTaskStatus("Review", taskIDs: [members[1]])
+        try seedTaskStatus("Done", taskIDs: [members[2]])
+        try seedTaskStatus("In Progress", taskIDs: [members[3]])
         try click(waitFor("epic-toggle-\(deleting)", timeout: .seconds(10)))
         _ = try waitFor("epic-done-\(deleting)", timeout: .seconds(10)) { $0.name == "1 done" }
         try click(waitFor("epic-toggle-\(deleting)"))
         try waitForAbsence("epic-tasks-\(deleting)")
-        _ = try revealOnBoard("task-card-\(doomed[1])")
+        _ = try revealOnBoard("task-card-\(members[1])")
         let unknown = try cliEnvelope(["epic", "delete", UUID().uuidString], status: 3)
         try assert((unknown["error"] as? [String: Any])?["code"] as? String == "not_found", "Deleting an unknown epic should be rejected")
 
@@ -268,7 +269,6 @@ extension LinuxUIFixture {
         try click(waitFor("delete-epic-menu-item-\(keeping)"))
         _ = try waitFor("confirm-delete-epic-keep-tasks-button", timeout: .seconds(5))
         _ = try waitFor("confirm-delete-epic-and-tasks-button")
-        try attach("delete-epic-dialog")
         try clickDialogButton("cancel-delete-epic-button", title: "Cancel")
         _ = try waitFor("epic-\(keeping)")
         try assert(try cli(["epic", "get", keeping])["id"] as? String == keeping, "Cancel keeps the epic")
@@ -285,18 +285,28 @@ extension LinuxUIFixture {
         let gone = try cliEnvelope(["epic", "get", keeping], status: 3)
         try assert((gone["error"] as? [String: Any])?["code"] as? String == "not_found", "The deleted epic is gone")
 
-        // Delete Epic and Its Tasks: the epic and every member go, the started and done ones too.
         try click(waitFor("epic-card-\(deleting)"), button: 3)
         try click(waitFor("delete-epic-menu-item-\(deleting)"))
-        try clickDialogButton("confirm-delete-epic-and-tasks-button", title: "Delete Epic and Its Tasks")
+        let deleteBacklog = try waitFor("confirm-delete-epic-and-tasks-button")
+        try assert(deleteBacklog.name == "Delete Epic and Backlog Tasks", "The action names the tasks it deletes")
+        try attach("delete-epic-dialog")
+        try clickDialogButton("confirm-delete-epic-and-tasks-button", title: "Delete Epic and Backlog Tasks")
         try waitForAbsence("epic-\(deleting)")
-        try waitForAbsence("task-card-\(doomed[1])", timeout: .seconds(15))
-        for id in doomed {
-            let missing = try cliEnvelope(["task", "get", id], status: 3)
-            try assert((missing["error"] as? [String: Any])?["code"] as? String == "not_found", "A deleted epic's task is gone")
+        let goneEpic = try cliEnvelope(["epic", "get", deleting], status: 3)
+        try assert((goneEpic["error"] as? [String: Any])?["code"] as? String == "not_found", "The deleted epic is gone")
+        let missing = try cliEnvelope(["task", "get", members[0]], status: 3)
+        try assert((missing["error"] as? [String: Any])?["code"] as? String == "not_found", "The Backlog member is gone")
+        try waitForAbsence("task-card-\(members[0])")
+        try assertTaskVisible("In Progress member", inColumn: "In Progress")
+        try assertTaskVisible("Review member", inColumn: "Review")
+        for (id, status) in zip(members.dropFirst(), ["Review", "Done", "In Progress"]) {
+            let task = try cli(["task", "get", id])
+            try assert(task["status"] as? String == status, "A surviving member keeps its status")
+            try assert(task["epicID"] as? String == nil, "A surviving member has no epic")
         }
         _ = try waitFor("task-card-\(bystander)")
-        try attach("backlog-after-epic-deletes")
+        _ = try revealOnBoard("task-card-\(members[1])")
+        try attach("board-after-epic-deletes")
     }
     /// The board's labels by name, from `label list`.
     func labelsByName() throws -> [String: [String: Any]] {
