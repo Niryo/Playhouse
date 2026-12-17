@@ -85,11 +85,8 @@ extension LinuxUIFixture {
                 _ = try? waitUntil(timeout: .milliseconds(200)) { nearTop(try offset()) }
             }
         }
-        _ = try waitFor(scrollView, timeout: .seconds(20)) { $0.value == "Showing latest 2 of 120 messages" }
-        // A short scroll reveals the first older messages; long upward scrolls then each land on
-        // the oldest rendered message and reveal the messages above it.
-        try scroll(over: try scrollTarget(), clicks: -4)
-        _ = try waitFor(scrollView, timeout: .seconds(10)) { $0.value != "Showing latest 2 of 120 messages" }
+        try waitUntil(timeout: .seconds(20), "Reopening should show the latest turn.") { try isVisible(latest) }
+        // Long upward scrolls land on the oldest rendered message and reveal more history.
         try assert(try revealWholeTranscript(clicks: 40, timeout: .seconds(150)), "Scrolling up should reveal every earlier message; value=\((try? query(scrollView))??.value ?? "nil").")
         try assert(try waitFor(scrollView).value == "Showing latest 120 of 120 messages", "Every message is revealed.")
         try scrollTranscript(clicks: -30, until: { try isVisible(oldest) })
@@ -150,11 +147,14 @@ extension LinuxUIFixture {
         // the same distance and no scroller calibration is needed.
         func settledTop() throws -> Int { try waitForStableFrame(intermediate, timeout: .seconds(1)).top - waitFor(scrollView).top }
         let intermediateTop = try settledTop()
-        for _ in 0..<2 { try scroll(over: try scrollTarget(), clicks: 30) }
+        // Scroll toward older messages so the test row leaves the smaller buffer below.
+        let viewport = try scrollTarget()
+        let evictionClicks = (viewport.height * 3 + 49) / 50
+        try scroll(over: viewport, clicks: -evictionClicks)
         try waitUntil(timeout: .seconds(5), "Rows scrolled far away should no longer be rendered.") {
             try query(intermediate) == nil && query(callRow) == nil
         }
-        for _ in 0..<2 { try scroll(over: try scrollTarget(), clicks: -30) }
+        try scroll(over: viewport, clicks: evictionClicks)
         try waitUntil(timeout: .seconds(5), "Scrolling back should render the message again.") { try isVisible(intermediate) }
         let returnedTop = try settledTop()
         try assert(abs(returnedTop - intermediateTop) <= 20,
@@ -173,19 +173,20 @@ extension LinuxUIFixture {
         try waitForSideChatBubble(at: userText, isUserText: true)
         try click(waitFor("side-chat-input", timeout: .seconds(5)))
         try type("Keep this side chat draft.")
-        // Scroll from below the bubble, so the wheel reaches the transcript rather than the bubble.
-        func wheelBelowBubble(_ clicks: Int) throws {
+        // Scroll over the transcript's right gutter so the moving bubble does not intercept the wheel.
+        func wheelOverTranscriptGutter(_ clicks: Int) throws {
             let viewport = try waitFor(scrollView)
-            try command("/usr/bin/xdotool", ["mousemove", "--sync", String(viewport.midX), String(viewport.top + viewport.height * 92 / 100)])
+            let gutterX = viewport.left + viewport.width * 97 / 100
+            try command("/usr/bin/xdotool", ["mousemove", "--sync", String(gutterX), String(viewport.midY)])
             try command("/usr/bin/xdotool", ["click", "--repeat", String(abs(clicks)), "--delay", "30", clicks > 0 ? "5" : "4"])
         }
-        for _ in 0..<2 { try wheelBelowBubble(30) }
+        try wheelOverTranscriptGutter(-evictionClicks)
         try waitUntil(timeout: .seconds(5), "The rows around the selected message should still turn into boxes once far away.") {
             try query("user-message-item_long_history_user_22") == nil
         }
         try assert(try query(intermediate) != nil, "The message holding the side chat should keep rendering while far away.")
         try assert(try query("side-chat-bubble") != nil, "The side chat bubble should stay open while its message is scrolled away.")
-        for _ in 0..<2 { try wheelBelowBubble(-30) }
+        try wheelOverTranscriptGutter(evictionClicks)
         try waitUntil(timeout: .seconds(5), "Back at the message, its side chat should still be open.") {
             try isVisible(intermediate) && query("side-chat-bubble") != nil
         }
@@ -259,7 +260,7 @@ extension LinuxUIFixture {
         try launchApp(defaultParent: fixture.primary.path)
 
         try openTask(named: title)
-        _ = try waitFor("conversation-scroll-view", timeout: .seconds(20)) { $0.value == "Showing latest 2 of 121 messages" }
+        _ = try waitFor("conversation-scroll-view", timeout: .seconds(20)) { $0.value?.hasSuffix(" of 121 messages") == true }
         // The composer restores drafts asynchronously after the history loads, so keep checking
         // that it stays empty for a moment rather than trusting the first frame.
         func composerDraft() -> String {
@@ -292,7 +293,7 @@ extension LinuxUIFixture {
         try click(waitFor("back-to-board-button"))
     }
 
-    // case-contract: test_conversation_history_pages_claude_transcript_from_store | Claude turns are stored row by row in the SQLite conversation store: a user image is kept out of the message text payload, and recording a later turn writes only that turn's own rows without rewriting earlier turns. CLI/XPC history stays complete by default; with --limit it reads only the stored turns covering the newest messages and returns those messages plus the count of earlier ones, and --before pages backward to the first message, with pages that join into the complete ordered history, carry its activities, and fill in the image only on the page that holds its message; this still holds after another turn completes. A non-positive or non-numeric limit fails with invalid_argument, an unknown --before message fails with not_found, and an empty conversation returns an empty page. Reopening the conversation in the visible UI reads only the newest page and pins the latest turn, scrolling straight down from that pin keeps the latest question near the top and the latest answer below it with no blank overscroll, and scrolling up then reads the older page from the store ahead of the reader, while loaded messages still remain above the rendered ones, until the first turn and its image are shown, and a turn sent afterwards from the composer keeps the earlier pages loaded without reading them again. A Claude conversation that never chose a model resolves it from its stored turns, in CLI/XPC reads and in the reopened composer’s picker: the newest assistant message that names a model, not an older turn’s model or the provider-wide remembered selection.
+    // case-contract: test_conversation_history_pages_claude_transcript_from_store | Claude turns are stored row by row in the SQLite conversation store: a user image is kept out of the message text payload, and recording a later turn writes only that turn's own rows without rewriting earlier turns. CLI/XPC history stays complete by default; with --limit it reads only the stored turns covering the newest messages and returns those messages plus the count of earlier ones, and --before pages backward to the first message, with pages that join into the complete ordered history, carry its activities, and fill in the image only on the page that holds its message; this still holds after another turn completes. A non-positive or non-numeric limit fails with invalid_argument, an unknown --before message fails with not_found, and an empty conversation returns an empty page. Reopening the conversation in the visible UI reads only the newest page and pins the latest turn, scrolling straight down keeps the latest question pinned when the turn fits, or reaches the last row without blank overscroll when the turn is taller, and the buffer reads the older page from the store after the initial opening, while filling in the background or during upward scrolling. Continuing upward reaches the first turn and its image, and a turn sent afterwards from the composer keeps the earlier pages loaded without reading them again. A Claude conversation that never chose a model resolves it from its stored turns, in CLI/XPC reads and in the reopened composer’s picker: the newest assistant message that names a model, not an older turn’s model or the provider-wide remembered selection.
     func test_conversation_history_pages_claude_transcript_from_store() throws {
         try installClaudeFixtureExecutable(named: "claude-fixture-long-history")
         try launchApp(defaultParent: fixture.parent.path)
@@ -405,7 +406,7 @@ extension LinuxUIFixture {
         let scrollView = "conversation-scroll-view"
         let latestQuestion = "user-message-\(latestUserID)"
         let oldest = "user-message-\(firstUserID)"
-        _ = try waitFor(scrollView, timeout: .seconds(20)) { $0.value == "Showing latest \(latestWindow) of \(total) messages" }
+        _ = try waitFor(scrollView, timeout: .seconds(20)) { $0.value?.hasSuffix(" of \(total) messages") == true }
         func isVisible(_ id: String) throws -> Bool {
             guard let viewport = try query(scrollView), let element = try query(id) else { return false }
             return element.bottom > viewport.top && element.top < viewport.bottom
@@ -413,14 +414,14 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "The latest question is visible on open.") { try isVisible(latestQuestion) }
         try assert(try query(oldest) == nil, "The first turn is not loaded with the newest page.")
         let openReads = try historyReads().dropFirst(readsBeforeOpen)
-        try assert(openReads.contains {
+        try assert(openReads.first.map {
             $0["messageLimit"] as? String == "80" && $0["returnedMessageCount"] as? String == "80"
                 && $0["earlierMessageCount"] as? String == "\(total - 80)" && $0["source"] as? String == "stored-page"
-        }, "Opening reads only the newest 80 messages from the stored turns.")
+        } ?? false, "The first read on opening returns only the newest 80 stored messages.")
         try assert(!openReads.contains { $0["returnedMessageCount"] as? String == "\(total)" }, "Opening never reads the whole conversation.")
         try attach("paged-claude-history-opens-on-the-latest-turn")
-        // Scrolling straight down from the pinned turn must find its end, not blank space below it.
-        try assertTranscriptEndsWithoutOverscroll(questionID: latestQuestion, lastRowID: try transcriptRowID(for: try unwrap(allMessages.last)), turnFitsViewport: false)
+        // The latest short turn stays pinned even after scrolling to the bottom.
+        try assertTranscriptEndsWithoutOverscroll(questionID: latestQuestion, lastRowID: try transcriptRowID(for: try unwrap(allMessages.last)), turnFitsViewport: true)
         try attach("paged-claude-history-scrolled-to-the-bottom")
         func scrollUp(until condition: () throws -> Bool) throws {
             for _ in 0..<40 {
@@ -439,15 +440,11 @@ extension LinuxUIFixture {
                     && $0["earlierMessageCount"] as? String == "0" && $0["deferredImageMessageCount"] as? String == "1"
             }
         }
-        let readsBeforeOlderPage = try historyReads().count
-        try scroll(over: try waitFor(scrollView), clicks: -4)
-        try waitUntil(timeout: .seconds(10), "Scrolling up reveals older messages already loaded.") { renderedMessageCount() > latestWindow }
-        try assert(!olderPageWasRead(after: readsBeforeOlderPage), "The older page is not read while most of the loaded page is still unrevealed above the reader.")
-        // The older page is read while loaded messages remain above the rendered window, so the
-        // reader does not arrive at the oldest loaded message and wait there for it.
+        let readsBeforeOlderPage = readsBeforeOpen
+        try waitUntil(timeout: .seconds(10), "The opening buffer reveals older messages already loaded.") { renderedMessageCount() > latestWindow }
+        // The buffer can cross the page boundary before scrolling, especially with short rows.
         try scrollUp { olderPageWasRead(after: readsBeforeOlderPage) }
-        try assert(olderPageWasRead(after: readsBeforeOlderPage), "Scrolling toward the oldest loaded message reads the older page from the store, leaving its image to load when shown.")
-        try assert(renderedMessageCount() < 80, "The older page is read before the reader runs out of loaded messages; rendered=\(renderedMessageCount()).")
+        try assert(olderPageWasRead(after: readsBeforeOlderPage), "The older page is read after the opening read, leaving its image to load when shown.")
         try attach("older-claude-page-read-from-the-store")
         try scrollUp { renderedMessageCount() > 80 }
         try assert(renderedMessageCount() > 80, "Scrolling on reveals the messages of the older page.")

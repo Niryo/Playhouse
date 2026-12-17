@@ -304,6 +304,9 @@ extension LinuxUIFixture {
                 if index == 60 and tall:
                     # A newest answer taller than the transcript viewport.
                     answer = "\\n\\n".join([answer] + [f"Long history closing paragraph {n:02d}." for n in range(1, 31)])
+                elif tall and 21 <= index <= 58:
+                    # Keep ten viewport heights shorter than the newest stored page.
+                    answer = "\\n\\n".join([answer] + [f"Earlier answer paragraph {n}." for n in range(1, 6)])
                 activities = []
                 if index == 21 and mid_command:
                     # A mid-history call whose output runs past the clipped lines.

@@ -42,13 +42,13 @@ extension TaskConversationView {
                 isLoadingEarlierConversationMessages = false
                 // A reader who reached the oldest loaded message meanwhile is waiting there.
                 if loaded, renderedConversationMessages.first?.id == oldestLoadedID {
-                    revealOlderConversationMessages()
+                    transcriptScroll.bufferOlderRowsIfNeeded()
                 }
             }
         }
         guard currentStartIndex > 0 else { return }
         oldestRenderedMessageID = allMessages[max(0, currentStartIndex - Self.olderConversationMessageBatchSize)].id
-        // Messages shorter than the viewport leave the reader still near the top.
+        // Short batches can leave the buffer below its target.
         transcriptScroll.didRevealOlderRows()
     }
 
@@ -198,7 +198,7 @@ extension TaskConversationView {
     /// the top of the viewport. A turn that is running, or a question form waiting below it,
     /// opens at the end of the transcript instead and follows what arrives. A turn too long to
     /// render at once opens at its end on its newest messages, and the messages above them
-    /// render until they fill the viewport (see `openingWindowStartID`).
+    /// render after the first layout to fill the viewport and buffer older history.
     package func presentLatestConversationTurn() {
         // A reload leaves any earlier chat page the reader had jumped to.
         renderedWindowEndID = nil
@@ -217,7 +217,7 @@ extension TaskConversationView {
         let hasQuestionForm = userInputRequest.map { $0.threadID == task.activeConversationID } ?? false
         let opensOnQuestion = windowStartID == turnStartID
         transcriptScroll.pin(isResponding || hasQuestionForm || !opensOnQuestion ? .bottom : .latestTurn)
-        if !opensOnQuestion { transcriptScroll.fillViewportWithOlderRows() }
+        transcriptScroll.bufferOlderRowsAfterOpening(startingAt: windowStartID)
     }
 
     /// A question that was just sent lands at the top of the viewport while its answer streams in
