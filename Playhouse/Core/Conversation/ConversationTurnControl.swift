@@ -354,12 +354,19 @@ extension ConversationManager {
         taskID: UUID,
         itemID: String,
         answers: [String],
+        mode: ConversationMode? = nil,
         historyMessageLimit: Int? = nil
     ) async throws -> (text: String, queued: Bool, history: ConversationHistory?) {
         let providerName = try tasks.conversationSubject(taskID).conversationProvider.displayName
         let messages = try await history(taskID: taskID).messages
         guard let question = messages.first(where: { $0.id == itemID && $0.asyncQuestions != nil }) else {
             throw BridgeCommandError(code: "not_found", message: "That question is not in this conversation.")
+        }
+        let answerMode: ConversationMode
+        if let mode {
+            answerMode = mode
+        } else {
+            answerMode = await asyncQuestionFollowUpMode(taskID: taskID, itemID: question.id)
         }
         guard let questions = question.asyncQuestions, !questions.isEmpty, questions.count == answers.count else {
             throw BridgeCommandError(code: "invalid_argument", message: "Supply one answer for every question in the \(providerName) item.")
@@ -385,7 +392,9 @@ extension ConversationManager {
             try await tasks.recordAnsweredAsyncQuestion(taskID: taskID, itemID: question.id)
             return (reply, false, nil)
         }
-        let item = try await queueMissedSteer(taskID: taskID, text: reply, asyncQuestionItemID: question.id)
+        let item = try await queueMissedSteer(
+            taskID: taskID, text: reply, asyncQuestionItemID: question.id, asyncAnswerMode: answerMode
+        )
         let stillQueued = try queuedMessages(taskID: taskID).contains { $0.id == item.id }
         if !stillQueued { try await tasks.recordAnsweredAsyncQuestion(taskID: taskID, itemID: question.id) }
         return (reply, stillQueued, stillQueued ? nil : try await history(taskID: taskID, messageLimit: historyMessageLimit, includesImageData: true))
@@ -404,14 +413,14 @@ extension ConversationManager {
         try tasks.answeredAsyncQuestionIDs(taskID: taskID)
     }
 
-    package func queueMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil) throws -> QueuedConversationMessage {
+    package func queueMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil, asyncAnswerMode: ConversationMode? = nil) throws -> QueuedConversationMessage {
         guard imageDataURLs.count <= 8, imageDataURLs.allSatisfy(Self.isValidImageDataURL) else {
             throw BridgeCommandError(code: "invalid_argument", message: "Attach up to 8 valid PNG or JPEG images, each smaller than 10 MB.")
         }
         defer { Self.bumpVisibleRevision(taskID) }
         return try tasks.enqueueConversationMessage(
             taskID: taskID,
-            text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID
+            text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID, asyncAnswerMode: asyncAnswerMode
         )
     }
 
@@ -420,10 +429,11 @@ extension ConversationManager {
         text: String,
         imageDataURLs: [String] = [],
         asyncQuestionItemID: String? = nil,
+        asyncAnswerMode: ConversationMode? = nil,
         onUpdate: @escaping (ConversationUpdate) -> Void = { _ in },
         onUserInput: @escaping (ConversationUserInputRequest) async -> Void = { _ in }
     ) async throws -> QueuedConversationMessage {
-        let item = try queueMessage(taskID: taskID, text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID)
+        let item = try queueMessage(taskID: taskID, text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID, asyncAnswerMode: asyncAnswerMode)
         if shouldDrainMissedSteerImmediately(taskID: taskID) {
             Task { @MainActor in
                 await dispatchQueuedMessages(

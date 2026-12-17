@@ -690,8 +690,9 @@ package struct QueuedConversationMessage: Codable, Equatable, Identifiable {
     package var enqueuedProcessID: Int32? = nil
     package var dispatchingProcessID: Int32? = nil
     package var asyncQuestionItemID: String? = nil
+    package var asyncAnswerMode: ConversationMode? = nil
 
-    package init(id: UUID, taskID: UUID, threadID: String, text: String, imageDataURLs: [String]? = [], state: State, enqueuedProcessID: Int32? = nil, dispatchingProcessID: Int32? = nil, asyncQuestionItemID: String? = nil) {
+    package init(id: UUID, taskID: UUID, threadID: String, text: String, imageDataURLs: [String]? = [], state: State, enqueuedProcessID: Int32? = nil, dispatchingProcessID: Int32? = nil, asyncQuestionItemID: String? = nil, asyncAnswerMode: ConversationMode? = nil) {
         self.id = id
         self.taskID = taskID
         self.threadID = threadID
@@ -701,6 +702,7 @@ package struct QueuedConversationMessage: Codable, Equatable, Identifiable {
         self.enqueuedProcessID = enqueuedProcessID
         self.dispatchingProcessID = dispatchingProcessID
         self.asyncQuestionItemID = asyncQuestionItemID
+        self.asyncAnswerMode = asyncAnswerMode
     }
 }
 

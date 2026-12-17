@@ -18,6 +18,8 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
     package var provider: ConversationProvider?
     /// Model selected when this message's turn was dispatched, when known.
     package var modelID: String?
+    /// Mode of the user message that started a Playhouse-dispatched turn.
+    package var submittedMode: ConversationMode?
     /// What this message's turn cost, set by a history read on the turn's last reply only
     /// (see `ConversationManager.attachingTurnTokenUsage`); never stored in the transcript.
     package var turnTokenUsage: ConversationTokenUsage?
@@ -25,7 +27,7 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
     /// last item each call produced; never stored in the transcript.
     package var callTokenUsage: ConversationItemTokenUsage?
 
-    package init(id: String, role: ConversationRole, text: String, imageDataURLs: [String] = [], phase: String? = nil, turnID: String? = nil, timelineOrder: Int? = nil, asyncQuestions: [ConversationAsyncQuestion]? = nil, provider: ConversationProvider? = nil, createdAt: Date? = .now, modelID: String? = nil) {
+    package init(id: String, role: ConversationRole, text: String, imageDataURLs: [String] = [], phase: String? = nil, turnID: String? = nil, timelineOrder: Int? = nil, asyncQuestions: [ConversationAsyncQuestion]? = nil, provider: ConversationProvider? = nil, createdAt: Date? = .now, modelID: String? = nil, submittedMode: ConversationMode? = nil) {
         self.id = id
         self.role = role
         self.createdAt = createdAt
@@ -37,6 +39,7 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
         self.asyncQuestions = asyncQuestions
         self.provider = provider
         self.modelID = modelID
+        self.submittedMode = submittedMode
     }
 
     /// A user-role message Playhouse sent on its own, shown apart from the user's own.
@@ -91,7 +94,7 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
         return false
     }
 
-    private enum CodingKeys: String, CodingKey { case id, role, createdAt, text, imageDataURLs, imagesDeferred, phase, turnID, timelineOrder, asyncQuestions, provider, modelID, turnTokenUsage, callTokenUsage }
+    private enum CodingKeys: String, CodingKey { case id, role, createdAt, text, imageDataURLs, imagesDeferred, phase, turnID, timelineOrder, asyncQuestions, provider, modelID, submittedMode, turnTokenUsage, callTokenUsage }
     package init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -106,6 +109,7 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
         asyncQuestions = try container.decodeIfPresent([ConversationAsyncQuestion].self, forKey: .asyncQuestions)
         provider = try container.decodeIfPresent(ConversationProvider.self, forKey: .provider)
         modelID = try container.decodeIfPresent(String.self, forKey: .modelID)
+        submittedMode = try container.decodeIfPresent(ConversationMode.self, forKey: .submittedMode)
         turnTokenUsage = try container.decodeIfPresent(ConversationTokenUsage.self, forKey: .turnTokenUsage)
         callTokenUsage = try container.decodeIfPresent(ConversationItemTokenUsage.self, forKey: .callTokenUsage)
     }

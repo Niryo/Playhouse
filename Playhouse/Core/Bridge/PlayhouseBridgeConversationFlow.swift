@@ -61,9 +61,18 @@ extension PlayhouseBridgeRuntime {
             )
             return .object(["accepted": .boolean(true), "queued": .boolean(true)])
         case "conversation.answer_async":
+            let mode: ConversationMode?
+            if let value = request.arguments["mode"] {
+                guard let rawMode = value.string, let requestedMode = ConversationMode(rawValue: rawMode) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Valid conversation modes are default and plan.")
+                }
+                mode = requestedMode
+            } else {
+                mode = nil
+            }
             let answer = try await conversations.answerAsyncQuestion(
                 taskID: request.requiredUUID("taskID"), itemID: request.requiredString("itemID"),
-                answers: request.arguments["answers"]?.strings ?? [],
+                answers: request.arguments["answers"]?.strings ?? [], mode: mode,
                 historyMessageLimit: try request.optionalHistoryLimit()
             )
             var answered: [String: BridgeValue] = ["text": .string(answer.text), "queued": .boolean(answer.queued)]

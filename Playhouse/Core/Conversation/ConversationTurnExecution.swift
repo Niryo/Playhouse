@@ -660,7 +660,7 @@ extension ConversationManager {
                     }
                     transcript.turns.append(.init(id: localTurnID, segmentID: segment.segmentID, messages: [ConversationMessage(
                         id: "\(localTurnID)-user", role: .user, text: normalizedText, imageDataURLs: imageDataURLs,
-                        turnID: localTurnID, provider: provider, createdAt: .now, modelID: modelID
+                        turnID: localTurnID, provider: provider, createdAt: .now, modelID: modelID, submittedMode: mode
                     )]))
                 }
                 if touchesComposer { ConversationTurnLaunch.endPromptSubmission(taskID) }
