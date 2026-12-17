@@ -120,7 +120,9 @@ struct PlayhouseApp: App {
         .defaultSize(width: 1000, height: 760)
 
         Settings {
+            // The Settings window's height; each tab's form fills it and sets the width.
             WorkspaceSettingsView()
+                .frame(height: 420)
                 .environment(updateController)
                 .defaultAppStorage(appPreferences)
         }

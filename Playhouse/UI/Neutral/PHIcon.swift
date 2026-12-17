@@ -14,6 +14,7 @@ public enum PHIcon: Hashable, Sendable {
     case arrowTriangleTwoCirclepath
     case arrowTriangleBranch
     case arrowTriangleMerge
+    case arrowTrianglePull
     case arrowTriangleSwap
     case arrowUp
     case arrowUpLeftAndArrowDownRight
@@ -53,6 +54,7 @@ public enum PHIcon: Hashable, Sendable {
     case folderBadgeGearshape
     case folderFill
     case gaugeOpenWithLinesNeedle33percentAndArrowtriangleFrom0percentTo50percent
+    case gaugeWithDotsNeedle33percent
     case gearshape
     case gearshapeTwo
     case gearshapeTwoFill
@@ -79,6 +81,7 @@ public enum PHIcon: Hashable, Sendable {
     case photo
     case playFill
     case plus
+    case plusminus
     case plusSquareDashed
     case puzzlepieceExtension
     case questionmark
@@ -104,7 +107,8 @@ public enum PHIcon: Hashable, Sendable {
     case xmark
     case xmarkCircleFill
     /// An icon a plugin names. The plugin API names icons as SF Symbols; a known one reads as
-    /// its case (`PHIcon(named:)`), any other is drawn by that name where the platform can.
+    /// its case (`PHIcon(named:)`). macOS draws any other by that name; Linux, which bundles only
+    /// the cases' glyphs, draws `PHBundledIcons.substitute` in its place.
     case named(String)
 
     /// The icon a plugin's SF Symbol name stands for.
@@ -124,6 +128,7 @@ public enum PHIcon: Hashable, Sendable {
         "arrow.triangle.2.circlepath": .arrowTriangleTwoCirclepath,
         "arrow.triangle.branch": .arrowTriangleBranch,
         "arrow.triangle.merge": .arrowTriangleMerge,
+        "arrow.triangle.pull": .arrowTrianglePull,
         "arrow.triangle.swap": .arrowTriangleSwap,
         "arrow.up": .arrowUp,
         "arrow.up.left.and.arrow.down.right": .arrowUpLeftAndArrowDownRight,
@@ -163,6 +168,7 @@ public enum PHIcon: Hashable, Sendable {
         "folder.badge.gearshape": .folderBadgeGearshape,
         "folder.fill": .folderFill,
         "gauge.open.with.lines.needle.33percent.and.arrowtriangle.from.0percent.to.50percent": .gaugeOpenWithLinesNeedle33percentAndArrowtriangleFrom0percentTo50percent,
+        "gauge.with.dots.needle.33percent": .gaugeWithDotsNeedle33percent,
         "gearshape": .gearshape,
         "gearshape.2": .gearshapeTwo,
         "gearshape.2.fill": .gearshapeTwoFill,
@@ -189,6 +195,7 @@ public enum PHIcon: Hashable, Sendable {
         "photo": .photo,
         "play.fill": .playFill,
         "plus": .plus,
+        "plusminus": .plusminus,
         "plus.square.dashed": .plusSquareDashed,
         "puzzlepiece.extension": .puzzlepieceExtension,
         "questionmark": .questionmark,
@@ -233,6 +240,7 @@ public enum PHIcon: Hashable, Sendable {
         case .arrowTriangleTwoCirclepath: "arrow.triangle.2.circlepath"
         case .arrowTriangleBranch: "arrow.triangle.branch"
         case .arrowTriangleMerge: "arrow.triangle.merge"
+        case .arrowTrianglePull: "arrow.triangle.pull"
         case .arrowTriangleSwap: "arrow.triangle.swap"
         case .arrowUp: "arrow.up"
         case .arrowUpLeftAndArrowDownRight: "arrow.up.left.and.arrow.down.right"
@@ -272,6 +280,7 @@ public enum PHIcon: Hashable, Sendable {
         case .folderBadgeGearshape: "folder.badge.gearshape"
         case .folderFill: "folder.fill"
         case .gaugeOpenWithLinesNeedle33percentAndArrowtriangleFrom0percentTo50percent: "gauge.open.with.lines.needle.33percent.and.arrowtriangle.from.0percent.to.50percent"
+        case .gaugeWithDotsNeedle33percent: "gauge.with.dots.needle.33percent"
         case .gearshape: "gearshape"
         case .gearshapeTwo: "gearshape.2"
         case .gearshapeTwoFill: "gearshape.2.fill"
@@ -298,6 +307,7 @@ public enum PHIcon: Hashable, Sendable {
         case .photo: "photo"
         case .playFill: "play.fill"
         case .plus: "plus"
+        case .plusminus: "plusminus"
         case .plusSquareDashed: "plus.square.dashed"
         case .puzzlepieceExtension: "puzzlepiece.extension"
         case .questionmark: "questionmark"

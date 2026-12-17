@@ -109,6 +109,16 @@
     ],
     "width" : 83
   },
+  "arrow.triangle.pull" : {
+    "height" : 111,
+    "ink" : [
+      13,
+      8,
+      63,
+      103.5
+    ],
+    "width" : 76
+  },
   "arrow.triangle.swap" : {
     "height" : 111,
     "ink" : [
@@ -499,6 +509,16 @@
     ],
     "width" : 139
   },
+  "gauge.with.dots.needle.33percent" : {
+    "height" : 114,
+    "ink" : [
+      9,
+      7,
+      108.5,
+      106.5
+    ],
+    "width" : 118
+  },
   "gearshape" : {
     "height" : 119,
     "ink" : [
@@ -768,6 +788,16 @@
       97
     ],
     "width" : 114
+  },
+  "plusminus" : {
+    "height" : 96,
+    "ink" : [
+      12.5,
+      7,
+      71.5,
+      88.5
+    ],
+    "width" : 84
   },
   "puzzlepiece.extension" : {
     "height" : 109,

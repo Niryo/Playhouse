@@ -21,6 +21,12 @@ and `height` are the SF Symbol's SwiftUI frame at 100 points, regular weight, an
 at any point size. The GTK weights that give SF Symbols' heavier strokes are in
 `PHBundledIcons.gtkWeight`.
 
+A plugin names its icons as SF Symbols. A name with a `PHIcon` case draws that case's glyph;
+any other (macOS draws every SF Symbol, and Apple's glyphs can't be bundled) draws the
+`puzzlepiece.extension` glyph in its place (`PHBundledIcons.substitute`), recorded once per
+name as `icons.bundled.substituted` in the diagnostics, so a plugin's icon-only button stays
+visible. The built-in plugins' icons are cases, so they draw their own glyphs.
+
 `scripts/check-icon-glyphs.py` fails the build (the app's first build phase, the Linux
 asset staging, `scripts/test-e2e.sh` and CI) when a `PHIcon` case has no glyph, a glyph has
 no frame or paints a shape in anything but the symbolic foreground its classes name, or the Icon catalog page's gallery doesn't list every icon. The
