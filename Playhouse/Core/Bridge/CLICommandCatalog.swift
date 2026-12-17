@@ -275,7 +275,7 @@ package enum CLICommandCatalog {
         command("conversation runtime|cpu-usage", "[--watch]", "Show which turns are running, or their CPU use.", internalUse),
         command("conversation watch", "<task-id> [--await-held-turn]", "Stream a task's conversation events.", internalUse),
         command("conversation answered-async", "<task-id>", "List asynchronous questions already answered.", internalUse),
-        command("conversation answer-async", "<task-id> <item-id> --answer <text> [--answer <text>]...", "Answer an asynchronous question.", internalUse),
+        command("conversation answer-async", "<task-id> <item-id> --answer <text> [--answer <text>]... [--mode default|plan]", "Answer an asynchronous question.", internalUse),
         command("conversation answer-user-input", "<task-id> <request-id> --answer <question-id>=<answer> [--answer <question-id>=<answer>]...", "Answer an agent's question.", internalUse),
         command("conversation repair-user-input", "<task-id> --from-task <source-task-id>", "Repair a question's answers from another task.", internalUse),
         command("conversation subagent-history", "<task-id> --activity <activity-json>", "Read a subagent's history.", internalUse),

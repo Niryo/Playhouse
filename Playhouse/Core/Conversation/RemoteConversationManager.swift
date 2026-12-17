@@ -291,11 +291,13 @@ package struct RemoteConversationManager {
     package func answerAsyncQuestion(
         taskID: UUID,
         question: ConversationMessage,
-        answers: [String]
+        answers: [String],
+        mode: ConversationMode
     ) async throws -> (text: String, queued: Bool, history: ConversationHistory?) {
         let result = try await daemon.call("conversation.answer_async", [
             "taskID": id(taskID),
             "itemID": .string(question.id),
+            "mode": .string(mode.rawValue),
             "answers": .array(answers.map(BridgeValue.string)),
             "historyLimit": .string(String(ConversationHistory.windowPageSize)),
             "deferImages": .boolean(true),

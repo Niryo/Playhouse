@@ -22,7 +22,7 @@ package final class BoardTaskManager {
         return try readQueuedMessages()[taskID.uuidString] ?? []
     }
 
-    package func enqueueConversationMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil) throws -> QueuedConversationMessage {
+    package func enqueueConversationMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil, asyncAnswerMode: ConversationMode? = nil) throws -> QueuedConversationMessage {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty || !imageDataURLs.isEmpty else { throw PlayhouseManagerError.invalidMessage }
         let task = try conversationSubject(taskID)
@@ -35,7 +35,7 @@ package final class BoardTaskManager {
         }
         let item = QueuedConversationMessage(
             id: UUID(), taskID: taskID, threadID: threadID, text: normalized, imageDataURLs: imageDataURLs, state: .queued,
-            enqueuedProcessID: nil, asyncQuestionItemID: asyncQuestionItemID
+            enqueuedProcessID: nil, asyncQuestionItemID: asyncQuestionItemID, asyncAnswerMode: asyncAnswerMode
         )
         try mutateQueuedMessages(taskID: taskID) { $0.append(item) }
         return item

@@ -53,6 +53,9 @@ def start_turn(runtime, _session_state, message):
         return
     _session_state.fail_marker = runtime.Path(str(runtime.sys.argv[0]) + ".fail-next-turn-start")
     if _session_state.serial_mode and _session_state.fail_marker.exists():
+        if _session_state.async_mode:
+            rejected_mode = message.get("params", {}).get("collaborationMode", {}).get("mode", "")
+            runtime.Path(str(runtime.sys.argv[0]) + ".rejected-turn-mode").write_text(rejected_mode, encoding="utf-8")
         _session_state.fail_marker.unlink(missing_ok=True)
         runtime.write({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32099, "message": "Fixture rejected the targeted queued turn."}})
         return

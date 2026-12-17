@@ -1497,12 +1497,14 @@ extension PlayhouseCLI {
                 }
                 return BridgeRequest(command: "conversation.repair_user_input", arguments: ["taskID": .string(id), "sourceTaskID": .string(sourceTaskID)])
             case "answer-async":
-                guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse conversation answer-async <task-id> <item-id> --answer <text> [--answer <text>]...") }
-                let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--answer"])
-                return BridgeRequest(command: "conversation.answer_async", arguments: [
+                guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse conversation answer-async <task-id> <item-id> --answer <text> [--answer <text>]... [--mode default|plan]") }
+                let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--answer", "--mode"])
+                var arguments: [String: BridgeValue] = [
                     "taskID": .string(id), "itemID": .string(tail[1]),
-                    "answers": .array((flags["--answer"] ?? []).map(BridgeValue.string))
-                ])
+                    "answers": .array((flags["--answer"] ?? []).map(BridgeValue.string)),
+                ]
+                arguments["mode"] = flags["--mode"]?.first.map(BridgeValue.string)
+                return BridgeRequest(command: "conversation.answer_async", arguments: arguments)
             case "answer-user-input":
                 guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse conversation answer-user-input <task-id> <request-id> --answer <question-id>=<answer> [--answer <question-id>=<answer>]...") }
                 let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--answer"])
