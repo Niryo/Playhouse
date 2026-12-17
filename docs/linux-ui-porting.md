@@ -6,7 +6,7 @@ The Linux app runs the shared atoms and composites on PlayhouseUI's SwiftCrossUI
 
 - Port `Playhouse/PlayhouseUITests/PlayhouseUITests+CasesNN.swift` into `Playhouse/LinuxUITests/CasesNN.swift` (same NN). Some cases were ported earlier into `CasesCatalog`, `CasesNewTask`, `CasesSchedules`, `CasesStatusSounds`, `CasesTaskTitle`, `CasesTranscript` and `CasesWatchedTurn`. Before porting a case, search `Playhouse/LinuxUITests` for its ID.
 - `Playhouse/BridgeTests/LinuxPortCases.json` registers the Linux cases. The `cli` and `ui` groups contain the bridge and GTK cases. The `installed` group covers both surfaces through the installed package.
-- `scripts/check-test-parity.py` requires every shared contract on macOS and Linux, with matching case IDs and expectations. CI runs all Linux bridge and installed-package cases. The standalone GTK runner is local.
+- `scripts/check-test-parity.py` requires every shared contract on macOS and Linux, with matching case IDs and expectations. CI checks contract registration. Run the Linux bridge, installed-package, and standalone GTK suites locally.
 
 ## Finishing a case
 
