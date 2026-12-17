@@ -661,6 +661,25 @@ package final class PlayhouseBridgeRuntime {
                 result = try Self.value(await conversations.messageImages(
                     taskID: request.requiredUUID("taskID"), messageIDs: request.arguments["messages"]?.strings ?? []
                 ))
+            case "conversation.artifact.begin", "conversation.artifact.publish", "conversation.artifact.list":
+                let taskID = try request.requiredUUID("taskID")
+                let artifacts = ConversationArtifactManager(context: context)
+                if request.command == "conversation.artifact.list" {
+                    _ = try taskManager.conversationSubject(taskID)
+                    result = try Self.value(artifacts.list(taskID: taskID))
+                } else {
+                    result = try await taskManager.withTaskOperationLock(taskID) {
+                        _ = try taskManager.conversationSubject(taskID)
+                        if request.command == "conversation.artifact.begin" {
+                            return try Self.value(artifacts.begin(
+                                taskID: taskID, title: request.requiredString("title"), format: request.requiredString("format")
+                            ))
+                        }
+                        return try Self.value(await artifacts.publish(
+                            taskID: taskID, artifactID: request.requiredUUID("artifactID")
+                        ))
+                    }
+                }
             case "conversation.present-image":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 result = try Self.value(await conversations.publishImage(

@@ -174,6 +174,11 @@ for case in "${selected[@]}"; do
       fi
       sleep 0.05
     done
+    if [[ "$1" == test_conversation_artifact_previews ]]; then
+      # This Docker harness blocks nested user namespaces. The case renders its own
+      # local fixtures inside the Docker boundary, using the browser subprocess.
+      export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+    fi
     case "$1" in
       # Repeatedly reads a long transcript, then checks recall and persistence across relaunches.
       test_standalone_chat_page_anchors_jump_and_recall) limit=2700s ;;

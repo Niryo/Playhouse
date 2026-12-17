@@ -18,6 +18,7 @@ package protocol NativeViewFactory {
     /// A task's shells; one session outlives the panel showing it.
     func makeTerminalSession() -> any NativeTerminalSession
     func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView
+    func artifactPreview(_ preview: PHNativeArtifactPreview) -> PHAnyView
     func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView
     /// Throws away the shared diff editor so the next one loads it afresh, as after it failed.
     func resetDiffEditor()
@@ -52,6 +53,7 @@ package struct UnavailableNativeViews: NativeViewFactory {
     package func textEditor(_ editor: PHNativeTextEditor) -> PHAnyView { PHAnyView(PHText(editor.text)) }
     package func makeTerminalSession() -> any NativeTerminalSession { NoTerminalSession() }
     package func terminalPanel(_ panel: PHNativeTerminalPanel) -> PHAnyView { PHAnyView(PHEmptyView()) }
+    package func artifactPreview(_ preview: PHNativeArtifactPreview) -> PHAnyView { PHAnyView(PHEmptyView()) }
     package func diffEditor(_ editor: PHNativeDiffEditor) -> PHAnyView { PHAnyView(PHEmptyView()) }
     package func resetDiffEditor() {}
     package func settingsSection() -> PHAnyView { PHAnyView(PHEmptyView()) }
@@ -271,4 +273,17 @@ package struct PHNativeDiffEditor: PHView {
         _diffChangeCount = diffChangeCount
         _presentation = presentation
     }
+}
+
+/// A single published file, rendered by the platform's document and video controls.
+package struct PHNativeArtifactPreview: PHView {
+    package let format: ConversationArtifactFormat
+    package let url: URL
+
+    package init(format: ConversationArtifactFormat, path: String) {
+        self.format = format
+        url = URL(fileURLWithPath: path)
+    }
+
+    package var body: some PHView { NativeViews.factory.artifactPreview(self) }
 }

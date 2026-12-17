@@ -100,7 +100,7 @@ Priority: optional
 Maintainer: Playhouse <Niryo@users.noreply.github.com>
 Homepage: https://github.com/Niryo/Playhouse
 Installed-Size: $install_size
-Depends: git, pkexec, libcanberra-pulse, sound-theme-freedesktop, $depends
+Depends: git, pkexec, libgtk-4-media-gstreamer, gstreamer1.0-libav, libcanberra-pulse, sound-theme-freedesktop, $depends
 Description: Desktop workspace for coding agents
  Playhouse manages tasks, repositories, and coding-agent conversations.
 CONTROL

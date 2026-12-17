@@ -489,8 +489,10 @@ package final class BoardTaskManager {
             let storeDirectory = modelContext.storeURL.deletingLastPathComponent()
             try deleteLabelsLeftEmpty(byDeleting: task)
             try removeFromDependents(byDeleting: task)
+            let artifactFiles = try ConversationArtifactManager(context: modelContext).retire(taskID: taskID)
             modelContext.delete(task)
             try await saveTaskContext(taskID: taskID)
+            await ConversationArtifactManager.removeFiles(artifactFiles)
             try? conversationTranscriptStore().remove(taskID)
             // The messages OpenCode's turns saved for the token map go with the task.
             if let openCodeSessionID {
