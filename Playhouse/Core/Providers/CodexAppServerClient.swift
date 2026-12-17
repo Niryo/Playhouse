@@ -103,7 +103,11 @@ package final class CodexAppServerClient: ConversationProviderClient {
     package var inputPipe: Pipe?
     package var outputPipe: Pipe?
     package var stderrPipe: Pipe?
-    package var pendingRequests: [Int: CheckedContinuation<[String: Any], Error>] = [:]
+    package struct PendingRequest {
+        let continuation: CheckedContinuation<[String: Any], Error>
+        let onSuccess: (([String: Any]) -> Void)?
+    }
+    package var pendingRequests: [Int: PendingRequest] = [:]
     package var pendingRequestDiagnostics: [Int: (method: String, startedAt: UInt64)] = [:]
     package struct DeltaLogSummary {
         package var notificationCount = 0

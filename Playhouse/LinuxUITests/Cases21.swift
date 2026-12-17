@@ -455,7 +455,7 @@ extension LinuxUIFixture {
         try attach("Claude nudged turn work after a later turn")
     }
 
-    // case-contract: test_codex_nudged_turn_work_stays_in_conversation | A Codex turn that reports no outcome receives Playhouse's private status nudge, and the nudged turn keeps working, with a message the user steers into it kept too: its commentary, its shell command, and its final answer are streamed and appear in fresh history after the earlier answer, with the shell command as a timeline tool row, and the completed outcome it reports moves the task to Review. Fresh history shows the nudge prompt Playhouse sent exactly once as its own message, with no placeholder replacing it; after a later ordinary turn the earlier nudge stays shown, the later turn's own nudge appears after its message, and no placeholder replaces either. The steered message is recorded inside the nudge turn it joined rather than as a turn of its own, and the transcript shows the turn's work above it and the final answer below it. The work the turn streams after the steer follows it, and while the turn still runs it renders below the steered message.
+    // case-contract: test_codex_nudged_turn_work_stays_in_conversation | A Codex turn that reports no outcome receives Playhouse's private status nudge, and the nudged turn keeps working, with a message the user steers into it kept too: its commentary, its shell command, and its final answer are streamed and appear in fresh history after the earlier answer, with the shell command as a timeline tool row, and the completed outcome it reports moves the task to Review. Fresh history shows the nudge prompt Playhouse sent exactly once as its own message, with no placeholder replacing it; after a later ordinary turn the earlier nudge stays shown, the later turn's own nudge appears after its message, and no placeholder replaces either. The steered message is recorded inside the nudge turn it joined rather than as a turn of its own, and the transcript shows the turn's work above it and the final answer below it. Commentary sent in the same stdout write as the steer acknowledgement streams after the steered message, renders below it while the turn still runs, and stays after it in fresh history.
     func test_codex_nudged_turn_work_stays_in_conversation() throws {
         let executable = dataDirectory.appendingPathComponent("codex-fixture-nudged-work-success")
         try copyFixtureFile(at: fixture.root.appendingPathComponent("codex-fixture-ui"), to: executable)
@@ -487,7 +487,7 @@ extension LinuxUIFixture {
             return liveCommentary != nil
         }
         let liveSteer = try unwrap(try transcriptMessage(steerText), "steer bubble")
-        try assert(liveSteer.bottom <= (try unwrap(liveCommentary)).top, "The work streamed after the steer renders below it while the turn runs: steer \(liveSteer.bounds), work \(String(describing: liveCommentary?.bounds))")
+        try assert(liveSteer.bottom <= (try unwrap(liveCommentary)).top, "Commentary sent with the acknowledgement renders below the steer while the turn runs: steer \(liveSteer.bounds), work \(String(describing: liveCommentary?.bounds))")
         // The earlier turn's answer already settled as a final answer; the work item streamed
         // after the steer must not take its place above the steer, nor repeat it.
         let heldHistory = try conversationHistory(nudgedTaskID, provider: codexEnvironment)
@@ -511,6 +511,9 @@ extension LinuxUIFixture {
         let steer = messages.first { $0["role"] as? String == "user" && $0["text"] as? String == steerText }
         try assert(steer != nil, "The steered message that joined the nudge turn should stay in the conversation.")
         let nudge = messages.first { $0["role"] as? String == "user" && (($0["text"] as? String) ?? "").contains("Playhouse internal outcome nudge:") }
+        let steerIndex = try unwrap(messages.firstIndex { $0["role"] as? String == "user" && $0["text"] as? String == steerText }, "recorded steer")
+        let commentaryIndex = try unwrap(messages.firstIndex { $0["role"] as? String == "assistant" && $0["text"] as? String == commentary }, "recorded commentary")
+        try assert(steerIndex < commentaryIndex, "The recorded commentary stays after the steer.")
         try assert(steer?["turnID"] as? String != nil, "The steer is recorded in a turn.")
         try assert(steer?["turnID"] as? String == nudge?["turnID"] as? String,
                    "The steered message is recorded inside the nudge turn it joined, not as a turn of its own.")
