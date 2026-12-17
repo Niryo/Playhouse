@@ -45,6 +45,16 @@ package struct PluginSurfaceView: PHView {
             }
         }
         .task(id: plugin.entryPath) { load() }
+        .task(id: props["task"]?.object?["id"]?.string) {
+            let taskID = props["task"]?.object?["id"]?.string
+            // Status and state still come from the props installed on this runtime.
+            for await event in PlayhouseEvents.stream(matching: { event, _ in
+                event.name == PlayhouseEventName.pullRequestMerged &&
+                    (taskID == nil || event.payload["taskID"]?.string == taskID)
+            }) {
+                runtime?.emit(PluginEvent(event))
+            }
+        }
         .onDisappear {
             if let keepAliveKey { PluginRuntimeKeepAlive.release(keepAliveKey) }
         }

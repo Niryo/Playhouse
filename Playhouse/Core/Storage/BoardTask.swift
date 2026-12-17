@@ -199,6 +199,7 @@ package final class BoardTask: PersistentModel {
     /// Pull requests linked by URL alone (`LinkedPullRequestRecord`), which no worktree of
     /// the task has checked out. One moves onto a worktree once the task has one on its branch.
     package var linkedPullRequestsData: Data?
+    package var confirmedPullRequestMergesData: Data?
     package var contextFolderPathsData: Data?
     package var draftImageDataURLsData: Data?
     /// Review comments the user has written but not sent, encoded as JSON. Optional so tasks
@@ -381,6 +382,7 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("repositoryWorktreesData", \.repositoryWorktreesData),
         PersistedProperty("pastRepositoryWorktreesData", \.pastRepositoryWorktreesData),
         PersistedProperty("linkedPullRequestsData", \.linkedPullRequestsData),
+        PersistedProperty("confirmedPullRequestMergesData", \.confirmedPullRequestMergesData),
         PersistedProperty("contextFolderPathsData", \.contextFolderPathsData),
         PersistedProperty("draftImageDataURLsData", \.draftImageDataURLsData),
         PersistedProperty("pendingAnnotationsData", \.pendingAnnotationsData),

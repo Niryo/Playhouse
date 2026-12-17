@@ -63,8 +63,11 @@ package struct PluginServiceContext {
 /// events its manifest lists.
 @MainActor
 package enum PluginServiceHost {
-    /// The request being performed, whose isolation a service's commands reuse.
-    @TaskLocal package static var origin: BridgeRequest?
+    package static func subscribeToDomainEvents() {
+        PlayhouseEvents.subscribe { event, _ in
+            publish(PluginEvent(event))
+        }
+    }
 
     package nonisolated(unsafe) static var services: [any PluginService] = []
     /// Set in the daemon: the script plugins' services for the store `context`'s
@@ -95,7 +98,7 @@ package enum PluginServiceHost {
             return
         }
         guard !services.isEmpty || scriptServices != nil else { return }
-        guard let origin else {
+        guard let origin = PlayhouseEvents.origin else {
             PlayhouseDiagnostics.record("plugin.event.dropped", fields: ["name": event.name, "reason": "no-origin-request"])
             return
         }
@@ -175,5 +178,11 @@ package enum PluginServiceHost {
         while let next = running.values.first(where: { $0.taskID == id }) {
             await next.task.value
         }
+    }
+}
+
+extension PluginEvent {
+    package init(_ event: PlayhouseEvent) {
+        self.init(name: event.name, payload: event.payload.mapValues(PluginValue.init(bridge:)))
     }
 }

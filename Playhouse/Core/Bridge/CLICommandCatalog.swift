@@ -190,7 +190,7 @@ package enum CLICommandCatalog {
 
         command("monitor list", "", "List monitors with their next run and unread notifications.", board),
         command("monitor get", "<monitor-id>", "Show a monitor and its configuration.", board),
-        command("monitor create", "--config <json-file|->", "Create an enabled monitor from a JSON file or stdin.", board),
+        command("monitor create", "--config <json-file|->", "Create an interval or event-triggered monitor from JSON.", board),
         command("monitor edit", "<monitor-id> --config <json-file|->", "Replace the configuration of a monitor.", board),
         command("monitor enable|disable", "<monitor-id>", "Enable a monitor or disable it and cancel its current poll.", board),
         command("monitor remove", "<monitor-id>", "Permanently remove a monitor and its notification history.", board),
@@ -229,7 +229,7 @@ package enum CLICommandCatalog {
         command("plugin list", "", "List installed plugins.", [.chat, .task, .pluginEditor]),
         command("plugin enable|disable|delete", "--id <plugin-id>", "Enable, disable, or delete an installed plugin.", chat),
         command("plugin state", "--id <plugin-id> [--key <key> --value <json>]", "Read a plugin's saved state, or set one key (null removes it).", plugin),
-        command("plugin event", "<task.statusChanged|app.focus|plugin.stateChanged|app.launched|agent.finished> [--payload <json>]", "Send an app event to plugins.", plugin),
+        command("plugin event", "<task.statusChanged|task.pullRequestMerged|app.focus|plugin.stateChanged|app.launched|agent.finished> [--payload <json>]", "Send an app event to plugins.", plugin),
         command("plugin render", "(--file <plugin.js> | --page <catalog-page> | --plugin <plugin-id> [--task <task-id>]) [--props <json>] [--event <testID>:<event>[:<value>] | @<app-event>[:<json>] | +<seconds>...] [--advance <seconds>] [--mock <command>[:<tool>]=<json>...]",
                 "Render a plugin without the app and report its node tree and errors.", plugin),
         command("plugin service", "(--file <index.js> | --plugin <plugin-id>) --event <name>[:<json payload>]... [--props <json>] [--mock <command>[:<tool>]=<json>...]",

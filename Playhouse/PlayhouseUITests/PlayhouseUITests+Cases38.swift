@@ -2,21 +2,22 @@ import Foundation
 import XCTest
 
 extension PlayhouseUITests {
-    private func monitorResult(_ args: [String], environment: [String: String] = [:]) throws -> [String: Any] {
+    func monitorResult(_ args: [String], environment: [String: String] = [:]) throws -> [String: Any] {
         try XCTUnwrap(runCLI(["monitor"] + args, extraEnvironment: environment)["result"] as? [String: Any])
     }
 
-    private func monitorConfig(
+    func monitorConfig(
         name: String = "Issue monitor", stop: String = "exit 1",
         action: String = #""$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" --message "Poll action ran""#,
         kind: String = "script", provider: String? = nil, timeout: Int = 60, ttl: Int? = nil,
-        deleteWhenDone: Bool = false
+        deleteWhenDone: Bool = false, eventTrigger: [String: Any]? = nil
     ) throws -> String {
         var config: [String: Any] = [
             "name": name, "workingDirectory": fixture.parent.path, "intervalSeconds": 60,
             "stopCondition": ["kind": kind, "text": stop], "action": ["kind": kind, "text": action],
             "timeoutSeconds": timeout, "deleteWhenDone": deleteWhenDone
         ]
+        config["eventTrigger"] = eventTrigger
         config["provider"] = provider
         config["ttlSeconds"] = ttl
         let file = runDirectory.appendingPathComponent("monitor.json")
@@ -24,11 +25,11 @@ extension PlayhouseUITests {
         return file.path
     }
 
-    private func monitorID(config: String, environment: [String: String] = [:]) throws -> String {
+    func monitorID(config: String, environment: [String: String] = [:]) throws -> String {
         try XCTUnwrap(monitorResult(["create", "--config", config], environment: environment)["id"] as? String)
     }
 
-    private func openMonitors() {
+    func openMonitors() {
         if element("monitor-new").exists { return }
         let sidebar = element("monitors-sidebar")
         XCTAssertTrue(sidebar.waitToExist(timeout: 10))
@@ -243,6 +244,52 @@ extension PlayhouseUITests {
         try tickMonitors(after: 31)
         XCTAssertTrue(waitForDisappearance(element("monitor-name-\(expiring)")))
         XCTAssertTrue(element("monitor-name-\(id)").exists)
+    }
+
+    // case-contract: test_monitor_resumes_task_on_done_event | An event monitor ignores Done transitions of other tasks and interval ticks, then sends a follow-up to a Waiting Response task once its specified prerequisite moves to Done. Repeating the transition leaves one follow-up, and monitor delivery works with the pull request mode service disabled.
+    func test_monitor_resumes_task_on_done_event() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        func task(_ name: String) throws -> String {
+            let response = try runCLI(["task", "create", "--title", name, "--prompt", Self.fixtureTaskPrompt, "--provider", "codex"])
+            return try XCTUnwrap((response["result"] as? [String: Any])?["id"] as? String)
+        }
+        let source = try task("Prerequisite")
+        let other = try task("Other task")
+        let waiting = try task("Waiting task")
+        try seedTaskStatus("Review", taskIDs: [source, other])
+        _ = try runCLI(["plugin", "disable", "--id", "pull-request-mode"])
+        let message = "Resume after the prerequisite"
+        let action = #""$PLAYHOUSE_CLI" conversation send \#(waiting) --message "\#(message)" --answer color=Blue --answer token=fixture-secret"#
+        let config = try monitorConfig(name: "Resume Waiting task", action: action, eventTrigger: [
+            "name": "task.statusChanged", "fields": ["taskID": source, "to": "Done"], "once": true
+        ])
+        let id = try monitorID(config: config)
+        launchApp(defaultParent: fixture.parent.path)
+        openTask(named: "Waiting task")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Waiting task", reportCompletedOutcome: false)
+        element("back-to-board-button").click()
+        _ = try runCLI(["task", "move", other, "Done"])
+        try tickMonitors(after: 61)
+        openMonitors()
+        let status = element("monitor-status-\(id)")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: status).contains("Never run") }, timeout: 5))
+        element("monitors-sidebar").click()
+        moveTaskToDone(taskID: source)
+        openMonitors()
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: status).hasPrefix("Done ·") }, timeout: 30))
+        try seedTaskStatus("Review", taskIDs: [source])
+        _ = try runCLI(["task", "move", source, "Done"])
+        element("monitors-sidebar").click()
+        openTask(named: "Waiting task")
+        let followUp = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "user-message-", message)
+        ).firstMatch
+        XCTAssertTrue(followUp.waitToExist(timeout: 10))
+        let history = try runCLI(["conversation", "history", waiting])["result"] as? [String: Any]
+        let messages = history?["messages"] as? [[String: Any]] ?? []
+        let count = messages.filter { $0["role"] as? String == "user" && $0["text"] as? String == message }.count
+        XCTAssertEqual(count, 1)
+        attachScreenshot(named: "The event monitor resumed the Waiting Response task")
     }
 
     // case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.

@@ -3,6 +3,7 @@ import Foundation
 extension LinuxUIFixture {
     static let casesMonitors: [String: LinuxUICase] = [
         "test_monitor_configuration_and_history": { try $0.test_monitor_configuration_and_history() },
+        "test_monitor_resumes_task_on_done_event": { try $0.test_monitor_resumes_task_on_done_event() },
         "test_monitor_poll_lifecycle": { try $0.test_monitor_poll_lifecycle() },
         "test_monitor_timeout_cancel_and_recover": { try $0.test_monitor_timeout_cancel_and_recover() },
         "test_monitor_claude_unattended_prompt": { try $0.test_monitor_claude_unattended_prompt() },
@@ -10,16 +11,17 @@ extension LinuxUIFixture {
         "test_monitor_opencode_unattended_prompt": { try $0.test_monitor_opencode_unattended_prompt() },
     ]
 
-    private func monitorConfig(
+    func monitorConfig(
         name: String = "Issue monitor", stop: String = "exit 1",
         action: String = #""$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" --message "Poll action ran""#,
-        kind: String = "script", provider: String? = nil, timeout: Int = 60, ttl: Int? = nil, deleteWhenDone: Bool = false
+        kind: String = "script", provider: String? = nil, timeout: Int = 60, ttl: Int? = nil, deleteWhenDone: Bool = false, eventTrigger: [String: Any]? = nil
     ) throws -> String {
         var value: [String: Any] = [
             "name": name, "workingDirectory": workspace, "intervalSeconds": 60,
             "stopCondition": ["kind": kind, "text": stop], "action": ["kind": kind, "text": action],
             "timeoutSeconds": timeout, "deleteWhenDone": deleteWhenDone
         ]
+        value["eventTrigger"] = eventTrigger
         value["provider"] = provider
         value["ttlSeconds"] = ttl
         let path = dataDirectory.appendingPathComponent("monitor-config.json")
@@ -27,16 +29,16 @@ extension LinuxUIFixture {
         return path.path
     }
 
-    private func createMonitor(_ config: String, environment: [String: String] = [:]) throws -> String {
+    func createMonitor(_ config: String, environment: [String: String] = [:]) throws -> String {
         try unwrap(cli(["monitor", "create", "--config", config], extraEnvironment: environment)["id"] as? String, "Monitor ID")
     }
 
-    private func monitorHistory(_ id: String, environment: [String: String] = [:]) throws -> [String] {
+    func monitorHistory(_ id: String, environment: [String: String] = [:]) throws -> [String] {
         let response = try runCLI(["monitor", "history", id], extraEnvironment: environment)
         return (response["result"] as? [[String: Any]] ?? []).compactMap { $0["message"] as? String }
     }
 
-    private func monitorsPopover() throws {
+    func monitorsPopover() throws {
         if try query("monitor-new") == nil { try click(waitFor("monitors-sidebar")) }
         _ = try waitFor("monitor-new")
     }
@@ -189,6 +191,47 @@ extension LinuxUIFixture {
         try monitorTick(31)
         try waitUntil { try self.query("monitor-name-\(expiring)") == nil }
         _ = try waitFor("monitor-name-\(id)")
+    }
+
+    // case-contract: test_monitor_resumes_task_on_done_event | An event monitor ignores Done transitions of other tasks and interval ticks, then sends a follow-up to a Waiting Response task once its specified prerequisite moves to Done. Repeating the transition leaves one follow-up, and monitor delivery works with the pull request mode service disabled.
+    func test_monitor_resumes_task_on_done_event() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        func task(_ name: String) throws -> String {
+            try unwrap(try cli(["task", "create", "--title", name, "--prompt", Self.fixtureTaskPrompt, "--provider", "codex"])["id"] as? String, "Task ID")
+        }
+        let source = try task("Prerequisite")
+        let other = try task("Other task")
+        let waiting = try task("Waiting task")
+        try seedTaskStatus("Review", taskIDs: [source, other])
+        _ = try runCLI(["plugin", "disable", "--id", "pull-request-mode"])
+        let message = "Resume after the prerequisite"
+        let action = #""$PLAYHOUSE_CLI" conversation send \#(waiting) --message "\#(message)" --answer color=Blue --answer token=fixture-secret"#
+        let config = try monitorConfig(name: "Resume Waiting task", action: action, eventTrigger: [
+            "name": "task.statusChanged", "fields": ["taskID": source, "to": "Done"], "once": true
+        ])
+        let id = try createMonitor(config)
+        try launchApp(defaultParent: fixture.parent.path)
+        try openTask(named: "Waiting task")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Waiting task", reportCompletedOutcome: false)
+        try click(waitFor("back-to-board-button"))
+        _ = try runCLI(["task", "move", other, "Done"])
+        try monitorTick(61)
+        try monitorsPopover()
+        _ = try waitFor("monitor-status-\(id)", containing: "Never run")
+        try click(waitFor("monitors-sidebar"))
+        try moveTaskToDone(taskID: source)
+        try monitorsPopover()
+        _ = try waitFor("monitor-status-\(id)", containing: "Done", timeout: .seconds(30))
+        try seedTaskStatus("Review", taskIDs: [source])
+        _ = try runCLI(["task", "move", source, "Done"])
+        try click(waitFor("monitors-sidebar"))
+        try openTask(named: "Waiting task")
+        _ = try waitFor("user-message-*", containing: message)
+        let history = try runCLI(["conversation", "history", waiting])["result"] as? [String: Any]
+        let messages = history?["messages"] as? [[String: Any]] ?? []
+        let count = messages.filter { $0["role"] as? String == "user" && $0["text"] as? String == message }.count
+        try assert(count == 1, "The monitor submitted one follow-up")
+        try attach("The event monitor resumed the Waiting Response task")
     }
 
     // case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.

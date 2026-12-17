@@ -883,7 +883,7 @@ package final class BoardTaskManager {
                     guard let from = task.statusBeforeSave else { continue }
                     task.statusBeforeSave = nil
                     if from != task.statusRawValue {
-                        PluginServiceHost.publish(.statusChanged(taskID: task.id.uuidString, from: from, to: task.statusRawValue))
+                        PlayhouseEvents.publish(.statusChanged(taskID: task.id.uuidString, from: from, to: task.statusRawValue))
                     }
                 }
             }

@@ -159,6 +159,7 @@ compile_unit "${markdown_document_tests}" -O \
 # and its background-work hooks with no SwiftUI or AppKit.
 plugin_node_props_tests="${test_output_dir}/plugin-node-props-tests"
 compile_unit "${plugin_node_props_tests}" -O -D PLAYHOUSE_ATOM_BENCHMARK \
+  "${repository_root}/Playhouse/Core/Events/PlayhouseEventName.swift" \
   "${repository_root}/Playhouse/Core/Bridge/BridgeBackgroundWork.swift" \
   "${repository_root}"/Playhouse/Core/Plugins/Runtime/*.swift \
   "${repository_root}/scripts/unit/plugin-node-props-tests.swift"

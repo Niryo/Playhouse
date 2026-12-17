@@ -15,6 +15,8 @@ package enum GitHubPullRequestManager {
     }
 
     private struct PullRequestState: Decodable {
+        let url: String?
+        let baseRefName: String?
         let mergedAt: String?
     }
 
@@ -25,15 +27,17 @@ package enum GitHubPullRequestManager {
         /// OPEN, MERGED or CLOSED.
         package let state: String
         package let headRefName: String?
+        package let baseRefName: String?
 
         package var isMerged: Bool { state.uppercased() == "MERGED" }
         package var isClosed: Bool { state.uppercased() == "CLOSED" }
 
-        package init(number: Int, url: String, state: String, headRefName: String?) {
+        package init(number: Int, url: String, state: String, headRefName: String?, baseRefName: String? = nil) {
             self.number = number
             self.url = url
             self.state = state
             self.headRefName = headRefName
+            self.baseRefName = baseRefName
         }
     }
 
@@ -55,6 +59,8 @@ package enum GitHubPullRequestManager {
         let mergedAt: String?
         let mergeable: String?
         let headRefOid: String?
+        let url: String?
+        let baseRefName: String?
         let statusCheckRollup: [CheckRollupItem]?
         let state: String?
     }
@@ -115,7 +121,7 @@ package enum GitHubPullRequestManager {
             throw BridgeCommandError(code: "invalid_transition", message: "This repository has no linked pull request.")
         }
         let directory = ghDirectory(for: record)
-        let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state"], directory: directory)
+        let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state,url,baseRefName"], directory: directory)
         let response = try JSONDecoder().decode(PullRequestReviewResponse.self, from: Data(result.utf8))
         let localHead: String?
         var localHeadCommittedAt: Date?
@@ -138,16 +144,16 @@ package enum GitHubPullRequestManager {
             headRecentlyCommitted: localHeadCommittedAt.map { Date().timeIntervalSince($0) < checksRegistrationGrace } ?? false
         )
         let unresolvedThreads = includeReviewThreads && response.mergedAt == nil
-            ? try unresolvedReviewThreadCount(url: record.pullRequestURL, number: number, directory: directory, executable: executable)
+            ? try unresolvedReviewThreadCount(url: response.url ?? record.pullRequestURL, number: number, directory: directory, executable: executable)
             : nil
         return PullRequestReviewState(
             repositoryPath: record.repositoryPath, worktreePath: record.worktreePath, branch: record.branch,
-            url: record.pullRequestURL, number: number,
+            url: response.url ?? record.pullRequestURL, number: number,
             merged: response.mergedAt != nil, mergeable: response.mergeable ?? "UNKNOWN",
             headRefOid: response.headRefOid, localHeadOid: localHead,
             checks: checks.state, failingChecks: checks.failing,
             unresolvedReviewThreads: unresolvedThreads,
-            closed: response.state == "CLOSED"
+            closed: response.state == "CLOSED", targetBranch: response.baseRefName ?? record.mergeTarget
         )
     }
 
@@ -159,7 +165,7 @@ package enum GitHubPullRequestManager {
     /// With no local checkout, the local head is GitHub's, so nothing reads as unpushed.
     package static func reviewState(linked record: LinkedPullRequestRecord, executable: String, includeReviewThreads: Bool = false) throws -> PullRequestReviewState {
         let directory = checkoutFreeDirectory
-        let result = try run(executable, ["pr", "view", record.url, "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state"], directory: directory)
+        let result = try run(executable, ["pr", "view", record.url, "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state,url,baseRefName"], directory: directory)
         let response = try JSONDecoder().decode(PullRequestReviewResponse.self, from: Data(result.utf8))
         let checks = summarizeChecks(response.statusCheckRollup ?? [], headRecentlyCommitted: false)
         let unresolvedThreads = includeReviewThreads && response.mergedAt == nil && response.state != "CLOSED"
@@ -172,7 +178,7 @@ package enum GitHubPullRequestManager {
             headRefOid: response.headRefOid, localHeadOid: response.headRefOid,
             checks: checks.state, failingChecks: checks.failing,
             unresolvedReviewThreads: unresolvedThreads,
-            closed: response.state == "CLOSED"
+            closed: response.state == "CLOSED", targetBranch: response.baseRefName ?? record.baseRefName
         )
         state.linkOnly = true
         state.problem = record.autopilotProblem
@@ -185,9 +191,12 @@ package enum GitHubPullRequestManager {
         return try JSONDecoder().decode(LinkedPullRequestDetails.self, from: Data(result.utf8))
     }
 
-    package static func isMerged(linked record: LinkedPullRequestRecord, executable: String) throws -> Bool {
-        let result = try run(executable, ["pr", "view", record.url, "--json", "mergedAt"], directory: checkoutFreeDirectory)
-        return try JSONDecoder().decode(PullRequestState.self, from: Data(result.utf8)).mergedAt != nil
+    static func confirmedMerge(linked record: LinkedPullRequestRecord, executable: String) throws -> ConfirmedPullRequestMerge? {
+        let result = try run(executable, ["pr", "view", record.url, "--json", "mergedAt,url,baseRefName"], directory: checkoutFreeDirectory)
+        let state = try JSONDecoder().decode(PullRequestState.self, from: Data(result.utf8))
+        guard state.mergedAt != nil else { return nil }
+        return ConfirmedPullRequestMerge(url: state.url ?? record.url, number: record.number,
+                                         repository: record.repository, targetBranch: state.baseRefName ?? record.baseRefName)
     }
 
     /// Clones the GitHub repository ("owner/name") into `destination` with `gh repo clone`,
@@ -290,7 +299,7 @@ package enum GitHubPullRequestManager {
     /// The pull request GitHub has for `branch` in any state: an open one first, then a
     /// merged one, then the most recent closed one. Nil when the branch has none.
     package static func find(branch: String, record: RepositoryWorktreeRecord, executable: String) throws -> PullRequestDetails? {
-        let result = try run(executable, ["pr", "list", "--head", branch, "--state", "all", "--json", "number,url,state,headRefName", "--limit", "20"], directory: ghDirectory(for: record))
+        let result = try run(executable, ["pr", "list", "--head", branch, "--state", "all", "--json", "number,url,state,headRefName,baseRefName", "--limit", "20"], directory: ghDirectory(for: record))
         let pullRequests = try JSONDecoder().decode([PullRequestDetails].self, from: Data(result.utf8))
         return pullRequests.first { $0.state.uppercased() == "OPEN" }
             ?? pullRequests.first(where: \.isMerged)
@@ -299,7 +308,7 @@ package enum GitHubPullRequestManager {
 
     /// The pull request at `url`, read in the worktree's repository.
     package static func view(url: String, record: RepositoryWorktreeRecord, executable: String) throws -> PullRequestDetails {
-        let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName"], directory: ghDirectory(for: record))
+        let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName,baseRefName"], directory: ghDirectory(for: record))
         return try JSONDecoder().decode(PullRequestDetails.self, from: Data(result.utf8))
     }
 
@@ -357,11 +366,14 @@ package enum GitHubPullRequestManager {
         return method
     }
 
-    package static func isMerged(_ record: RepositoryWorktreeRecord, executable: String) throws -> Bool {
-        guard let number = record.pullRequestNumber else { return true }
+    static func confirmedMerge(_ record: RepositoryWorktreeRecord, executable: String) throws -> ConfirmedPullRequestMerge? {
+        guard let number = record.pullRequestNumber else { return nil }
         let directory = ghDirectory(for: record)
-        let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt"], directory: directory)
-        return try JSONDecoder().decode(PullRequestState.self, from: Data(result.utf8)).mergedAt != nil
+        let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt,url,baseRefName"], directory: directory)
+        let state = try JSONDecoder().decode(PullRequestState.self, from: Data(result.utf8))
+        guard state.mergedAt != nil else { return nil }
+        return ConfirmedPullRequestMerge(url: state.url ?? record.pullRequestURL, number: number,
+                                         repository: record.repositoryPath, targetBranch: state.baseRefName ?? record.mergeTarget)
     }
 
     /// Where `gh` runs for a worktree's pull request: the worktree while git can read it, else
@@ -430,6 +442,7 @@ package struct PullRequestReviewState: Codable, Sendable {
     package let url: String?
     package let number: Int
     package let merged: Bool
+    package let targetBranch: String?
     /// Closed without merging on GitHub; nothing is left to review or merge.
     package let closed: Bool
     package let mergeable: String
@@ -454,7 +467,7 @@ package struct PullRequestReviewState: Codable, Sendable {
 
     package init(
         repositoryPath: String, worktreePath: String, branch: String, url: String?, number: Int, merged: Bool, mergeable: String, headRefOid: String?, localHeadOid: String?,
-        checks: PullRequestChecksState = .none, failingChecks: [String] = [], unresolvedReviewThreads: Int? = nil, closed: Bool = false
+        checks: PullRequestChecksState = .none, failingChecks: [String] = [], unresolvedReviewThreads: Int? = nil, closed: Bool = false, targetBranch: String? = nil
     ) {
         self.repositoryPath = repositoryPath
         self.worktreePath = worktreePath
@@ -462,6 +475,7 @@ package struct PullRequestReviewState: Codable, Sendable {
         self.url = url
         self.number = number
         self.merged = merged
+        self.targetBranch = targetBranch
         self.closed = closed && !merged
         self.mergeable = mergeable
         self.headRefOid = headRefOid
@@ -594,10 +608,10 @@ package struct PlayhousePullRequestService {
         }
     }
 
-    package func isMerged(linked record: LinkedPullRequestRecord, executable: String) async throws -> Bool {
+    func confirmedMerge(linked record: LinkedPullRequestRecord, executable: String) async throws -> ConfirmedPullRequestMerge? {
         await recordStarted("isMergedLinked", executable: executable)
         return try await PlayhouseBackgroundOperation.run {
-            try GitHubPullRequestManager.isMerged(linked: record, executable: executable)
+            try GitHubPullRequestManager.confirmedMerge(linked: record, executable: executable)
         }
     }
 
@@ -615,10 +629,10 @@ package struct PlayhousePullRequestService {
         }
     }
 
-    package func isMerged(_ record: RepositoryWorktreeRecord, executable: String) async throws -> Bool {
+    func confirmedMerge(_ record: RepositoryWorktreeRecord, executable: String) async throws -> ConfirmedPullRequestMerge? {
         await recordStarted("isMerged", executable: executable)
         return try await PlayhouseBackgroundOperation.run {
-            try GitHubPullRequestManager.isMerged(record, executable: executable)
+            try GitHubPullRequestManager.confirmedMerge(record, executable: executable)
         }
     }
 

@@ -1081,7 +1081,7 @@ extension PlayhouseUITests {
         ((try taskRecord(id: taskID)?["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }
     }
 
-    // case-contract: test_task_pr_link_by_url_without_worktree | `task pr link <task-id> --url <pr-url>` with no `--worktree` or `--repo` links any GitHub pull request to the task by its URL alone, reading it from GitHub without a checkout, and `task get` lists it under linkedPullRequests with its repository (owner/name), number and head branch while no worktree holds it; a URL that isn't a GitHub pull request is rejected as invalid_argument and one GitHub can't find fails, each leaving the task unchanged, and linking the same URL again keeps one record. `task pr status` lists it as linkOnly with its checks and health read from GitHub by URL (red for failing checks), and one GitHub reports closed is listed closed; `task pr conflicts` names a conflicting one as owner/name#N. The task card shows it as a #N link valued by that health, and the task header links it beside the repository chips. `task repository add-worktree --existing-branch <branch>` checks out the branch origin already has, tracking it, with no new branch, and the link-only pull request of that repository and branch moves onto the new worktree so one record remains, after which the header links it inside that worktree's chip; linking a pull request whose repository and branch match a worktree the task already has attaches it to that worktree at once. `task pr unlink` removes a link-only pull request and refuses one a worktree holds. Moving the task to Done is refused while a link-only pull request is unmerged, naming it, and `--allow-unmerged` moves it to Done.
+    // case-contract: test_task_pr_link_by_url_without_worktree | `task pr link <task-id> --url <pr-url>` with no `--worktree` or `--repo` links any GitHub pull request to the task by its URL alone, reading it from GitHub without a checkout, and `task get` lists it under linkedPullRequests with its repository (owner/name), number and head branch while no worktree holds it; a URL that isn't a GitHub pull request is rejected as invalid_argument and one GitHub can't find fails, each leaving the task unchanged, and linking the same URL again keeps one record. `task pr status` lists it as linkOnly with its checks and health read from GitHub by URL (red for failing checks), and one GitHub reports closed is listed closed; `task pr conflicts` names a conflicting one as owner/name#N. The task card shows it as a #N link valued by that health, and the task header links it beside the repository chips. `task repository add-worktree --existing-branch <branch>` checks out the branch origin already has, tracking it, with no new branch, and the link-only pull request of that repository and branch moves onto the new worktree so one record remains, after which the header links it inside that worktree's chip; linking a pull request whose repository and branch match a worktree the task already has attaches it to that worktree at once. `task pr unlink` removes a link-only pull request and refuses one a worktree holds. Moving the task to Done is refused while a link-only pull request is unmerged, naming it, and `--allow-unmerged` moves it to Done. A confirmed merge stays a single event when its linked record moves onto a worktree, and a closed unmerged link emits no merge event.
     func test_task_pr_link_by_url_without_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -1099,6 +1099,14 @@ extension PlayhouseUITests {
         let base = "https://github.com/playhouse-test/linked/pull/"
         let states = "head.feature-731=731\n731.checks=failure\nhead.gone-branch=732\n732.closed=true\nhead.feature-735=735\nhead.elsewhere=736\n"
         try states.write(to: stateURL, atomically: true, encoding: .utf8)
+        func watch(_ number: Int) throws -> String {
+            let config = try monitorConfig(name: "Confirmed merge #\(number)", eventTrigger: [
+                "name": "task.pullRequestMerged", "fields": ["taskID": taskID, "number": number]
+            ])
+            return try monitorID(config: config)
+        }
+        let mergedEvent = try watch(731)
+        let closedEvent = try watch(732)
         let link = ["task", "pr", "link", taskID, "--url"]
 
         assertCLIError(try runCLI(link + ["https://github.com/playhouse-test/linked/issues/731"], expectedStatus: 2, extraEnvironment: ghEnvironment), code: "invalid_argument")
@@ -1149,6 +1157,13 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Task header links the link-only pull request")
         attachElementScreenshot(headerLink, named: "The header's link-only pull request link")
 
+        try (states + "731=merged\n").write(to: stateURL, atomically: true, encoding: .utf8)
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
+
+        XCTAssertTrue(waitUntil({
+            (try? self.monitorResult(["get", mergedEvent])["unreadCount"] as? Int) == 1
+        }, timeout: 10))
+
         // A worktree added by hand on the pull request's existing branch takes it over.
         let added = try XCTUnwrap(try runCLI([
             "task", "repository", "add-worktree", taskID, "--repo", local.path, "--existing-branch", "feature-731",
@@ -1170,6 +1185,7 @@ extension PlayhouseUITests {
         attachElementScreenshot(chip, named: "The worktree's chip links the attached pull request")
         element("back-to-board-button").click()
 
+        _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
         // A pull request whose branch a worktree already has attaches to it at once.
         let withWorktree = try XCTUnwrap(try runCLI([
             "task", "repository", "add-worktree", taskID, "--repo", local.path, "--existing-branch", "feature-735",
@@ -1194,6 +1210,12 @@ extension PlayhouseUITests {
         let done = try XCTUnwrap(try runCLI(["task", "move", taskID, "Done", "--allow-unmerged"], extraEnvironment: ghEnvironment)["result"] as? [String: Any])
         XCTAssertEqual(done["status"] as? String, "Done")
         XCTAssertEqual(((done["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }, [736], "The Done task keeps its link-only pull request listed.")
+        openMonitors()
+        XCTAssertTrue(element("monitor-unread-\(mergedEvent)").waitToExist(timeout: 10))
+        let history = try runCLI(["monitor", "history", mergedEvent])["result"] as? [[String: Any]]
+        XCTAssertEqual(history?.compactMap { $0["message"] as? String }, ["Poll action ran"])
+        XCTAssertTrue(accessibleLabelOrValue(of: element("monitor-status-\(closedEvent)")).contains("Never run"))
+        attachScreenshot(named: "Only the confirmed linked pull request merge woke its monitor")
     }
 
     // case-contract: test_task_pr_autopilot_checks_out_link_only_pull_request | When autopilot must change a red pull request linked by URL alone, it finds the pull request's repository among those under the repository suggestions folder by its origin, or clones it there with `gh repo clone`, adds a task worktree that checks out the pull request's existing head branch as origin has it (no new branch, so pushes update the pull request), moves the pull request onto that worktree, and sends its fix turn naming the pull request, with the worktree among the task's workspace roots. A link-only pull request whose head lives in a fork is not checked out: the pass reports stalled, the task moves to Waiting Response with a reason naming the fork, and the pull request stays linked by URL with that problem, which `task pr status` reports and the task header's status message shows; a repository the clone can't reach does the same with GitHub's error. A green link-only pull request beside a red one, even a fork's, stays linked by URL and doesn't stop the fix. A merged link-only pull request shows merged and autopilot leaves it alone. The task card shows the mode picker for an open URL-linked pull request both without a worktree and alongside a merged PR on a worktree. Choosing Green in Review clones the missing repository and runs the fix turn when checkout succeeds, and reports the clone error when it fails. A URL-linked pull request shows as #N on the card and in the task header, the same as a pull request on a worktree. Beside the merged worktree pull request, the two open URL-linked ones don't fit on the card, so all three move into the popover of its "3 PRs" button, the open ones first and the merged one last, while the mode picker stays on the card.
