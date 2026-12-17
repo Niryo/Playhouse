@@ -130,8 +130,18 @@ extension TaskConversationView {
                     props: StackProps(axis: "h"),
                     common: AtomCommon(fillWidth: true, frameAlign: "trailing", paddingX: 16, paddingY: 5)
                 ) {
-                    AtomButton(common: AtomCommon(testID: "show-artifacts"), action: { artifactsPresented = true }) {
-                        AtomText(props: TextProps(text: "Artifacts", weight: "medium"))
+                    AtomButton(
+                        props: ButtonProps(emphasis: 3, overhang: true),
+                        common: AtomCommon(testID: "show-artifacts", label: "Show artifacts sidebar", help: "Show artifacts sidebar"),
+                        action: { artifactsPresented = true }
+                    ) {
+                        AtomStack(
+                            props: StackProps(axis: "h", spacing: 6, fill: "primary", fillOpacity: 0.06, cornerRadius: 6, stroke: "primary", strokeOpacity: 0.13),
+                            common: AtomCommon(height: 26, paddingX: 9)
+                        ) {
+                            AtomIcon(props: IconProps(name: PHIcon.chevronLeft.name, size: 10, weight: "semibold"))
+                            AtomText(props: TextProps(text: "Artifacts", size: 12, weight: "medium"))
+                        }
                     }
                 }
             }
