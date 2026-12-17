@@ -567,11 +567,7 @@ package final class PlayhouseBridgeRuntime {
                 }
             case "epic.list", "epic.get", "epic.create", "epic.rename", "epic.add", "epic.remove",
                  "epic.expand", "epic.collapse", "epic.done", "epic.reopen", "epic.delete":
-                result = try await epicOperation(request, taskManager: taskManager) { taskID in
-                    let clients = conversationClients()
-                    let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
-                    try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
-                }
+                result = try await epicOperation(request, taskManager: taskManager)
             case "task.start":
                 let scheduler = TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
                 result = try Self.value(try await scheduler.startFromBacklog(request.requiredUUID("taskID")))

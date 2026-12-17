@@ -1108,6 +1108,9 @@ extension PlayhouseUITests {
                 // A newest answer taller than the transcript viewport, so a conversation opened
                 // on its question differs visibly from one opened at its end.
                 answer = ([answer] + (1...30).map { String(format: "Long history closing paragraph %02d.", $0) }).joined(separator: "\n\n")
+            } else if tallLatestAnswer && (21...58).contains(index) {
+                // Keep ten viewport heights shorter than the newest stored page.
+                answer = ([answer] + (1...5).map { "Earlier answer paragraph \($0)." }).joined(separator: "\n\n")
             }
             var activities: [[String: Any]] = []
             if index == 21 && midHistoryCommand {

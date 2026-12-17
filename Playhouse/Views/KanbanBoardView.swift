@@ -497,12 +497,12 @@ package struct KanbanBoardView: PHView {
             .buttonHoverPointer()
             .nativeHelp("Delete the epic and keep its tasks on the board")
             .accessibilityIdentifier("confirm-delete-epic-keep-tasks-button")
-            PHButton("Delete Epic and Its Tasks", role: .destructive) {
+            PHButton("Delete Epic and Backlog Tasks", role: .destructive) {
                 guard let epicBeingDeleted else { return }
                 deleteEpic(epicBeingDeleted, deleteTasks: true)
             }
             .buttonHoverPointer()
-            .nativeHelp("Delete the epic and all its tasks")
+            .nativeHelp("Delete the epic and its Backlog tasks. Keep tasks in other columns.")
             .accessibilityIdentifier("confirm-delete-epic-and-tasks-button")
             PHButton("Cancel", role: .cancel) {
                 epicBeingDeleted = nil
@@ -511,7 +511,7 @@ package struct KanbanBoardView: PHView {
             .nativeHelp("Cancel epic deletion")
             .accessibilityIdentifier("cancel-delete-epic-button")
         } message: {
-            PHText("Keep its tasks as ordinary tasks, or delete them too: deleting a task also deletes its conversation and working folders, and stops its agent if it is running.")
+            PHText("Deleting Backlog tasks also removes their conversations and working folders. Tasks outside Backlog are kept.")
         }
         .atomModal(ModalProps(isPresented: taskShowingTokenStats != nil, inset: 0), onDismiss: { taskShowingTokenStats = nil }) {
             if let taskShowingTokenStats {
