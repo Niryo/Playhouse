@@ -778,6 +778,7 @@ package enum TaskDeletion {
 @MainActor
 package enum ConversationTurnLaunch {
     private static var launching: Set<UUID> = []
+    private static var unrecordedSubmissions: Set<UUID> = []
     private static var stopRequests: Set<UUID> = []
     /// Sends accepted for a task that don't own its turn reservation yet, and how many of
     /// them a stop arrived for.
@@ -795,6 +796,14 @@ package enum ConversationTurnLaunch {
     package static func isLaunching(_ taskID: UUID) -> Bool { launching.contains(taskID) }
 
     package static func begin(_ taskID: UUID) { launching.insert(taskID) }
+
+    package static func beginPromptSubmission(_ taskID: UUID) { unrecordedSubmissions.insert(taskID) }
+
+    package static func endPromptSubmission(_ taskID: UUID) { unrecordedSubmissions.remove(taskID) }
+
+    package static func isPromptSubmissionUnrecorded(_ taskID: UUID) -> Bool {
+        unrecordedSubmissions.contains(taskID)
+    }
 
     /// The provider turn exists: held stops and steers go to it now.
     package static func turnStarted(_ taskID: UUID) { settle(taskID, turnStarted: true) }

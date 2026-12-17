@@ -251,6 +251,8 @@ extension ConversationManager {
         var resolvedWorktreeTitle: String? = ["Untitled task", "Generating title…"].contains(task.title)
             ? nil
             : task.title
+        if touchesComposer { ConversationTurnLaunch.beginPromptSubmission(taskID) }
+        defer { if touchesComposer { ConversationTurnLaunch.endPromptSubmission(taskID) } }
         do {
             if reopensDoneTask || submitsComposerDraft {
                 // Submit under the daemon's reservation so history cannot see In Progress
@@ -661,6 +663,7 @@ extension ConversationManager {
                         turnID: localTurnID, provider: provider, createdAt: .now, modelID: modelID
                     )]))
                 }
+                if touchesComposer { ConversationTurnLaunch.endPromptSubmission(taskID) }
                 onMessageRecorded?()
             }
             let recording = TurnRecording()

@@ -76,6 +76,7 @@ extension TaskConversationView {
             // messages before the rows the transcript shows of them are settled.
             // Buffered text arrived before this history, so it applies first, as it would have unbuffered.
             flushStreamedTextDeltas()
+            let pendingBubble = messages.last { $0.id == submittedPromptBubbleID }
             messages = history.messages
             appliedHistory = true
             earlierStoredMessageCount = history.earlierMessageCount ?? 0
@@ -108,20 +109,12 @@ extension TaskConversationView {
             currentGoalGenerationID = defaults.string(forKey: goalGenerationDefaultsKey)
             currentGoalObjective = defaults.string(forKey: goalGenerationObjectiveDefaultsKey)
             currentGoalTimeBaselineSeconds = defaults.object(forKey: goalGenerationTimeBaselineDefaultsKey) as? Double
-            // A pending submitted prompt is shown as a bubble unless its text is already in the
-            // loaded transcript. Only the flag decides draft restoration: `savedPrompt` otherwise
-            // holds the last sent prompt, which can sit beyond the loaded page.
             let pendingSubmittedPrompt = reconciled.map(\.pendingSubmittedPrompt) ?? task.pendingSubmittedPrompt
             let hasUnsentDraft = reconciled?.hasUnsentDraft ?? task.hasUnsentDraft
             let status = reconciled.flatMap { TaskStatus(rawValue: $0.status) } ?? task.status
             let hasPendingSubmittedPrompt = pendingSubmittedPrompt != nil
-            if let submittedPrompt = pendingSubmittedPrompt,
-               !submittedPrompt.isEmpty,
-               !history.messages.contains(where: { $0.role == .user && MentionText.sameUserText($0.text, submittedPrompt) }),
-               // The saved prompt stands in for a recovery prompt the transcript keeps as sent.
-               !(submittedPrompt == PrivatePromptPlaceholder.recoveryAnswer
-                   && history.messages.contains(where: { $0.role == .user && PrivatePromptPlaceholder.isRecoveryAnswer($0.text) })) {
-                messages.append(ConversationMessage(id: UUID().uuidString, role: .user, text: submittedPrompt))
+            if let bubble = submittedPromptBubble(in: history, retaining: pendingBubble) {
+                messages.append(bubble)
             }
             // A marked draft is unsent by definition: steering, queueing, and sending clear it.
             let savedDraft = hasUnsentDraft ? (reconciled.map(\.savedPrompt) ?? task.savedPrompt) ?? "" : ""
@@ -472,6 +465,14 @@ extension TaskConversationView {
         return historyMessages.last?.id ?? GoalAchievementTimelineEntry.beforeFirstMessageID
     }
 
+    package var submittedPromptBubbleID: String { "pending-submission-\(task.id.uuidString)" }
+
+    private func submittedPromptBubble(in history: ConversationHistory, retaining previous: ConversationMessage?) -> ConversationMessage? {
+        guard let text = history.unrecordedSubmittedPrompt else { return nil }
+        if let previous, previous.text == text { return previous }
+        return ConversationMessage(id: submittedPromptBubbleID, role: .user, text: text)
+    }
+
     package func refreshGoalConversation(keepingShownTurn: Bool = false) async {
         do {
             let history = try await conversationManager.history(
@@ -489,8 +490,13 @@ extension TaskConversationView {
             // A provider may not list a running turn's items yet, so mid-turn history can
             // hold less than this window already shows; applying it would blank the turn.
             let historyCount = history.messages.count + (history.earlierMessageCount ?? 0)
-            if keepingShownTurn, historyCount < messages.count + earlierStoredMessageCount + (historyGap?.storedMessageCount ?? 0) { return }
+            let pendingBubble = messages.last { $0.id == submittedPromptBubbleID }
+            let shownCount = messages.count - (pendingBubble == nil ? 0 : 1)
+            if keepingShownTurn, historyCount < shownCount + earlierStoredMessageCount + (historyGap?.storedMessageCount ?? 0) { return }
             applyHistoryMessages(history)
+            if let bubble = submittedPromptBubble(in: history, retaining: pendingBubble) {
+                messages.append(bubble)
+            }
             applyHistoryActivities(history)
             providerBoundaries = history.providerBoundaries
             if let recoveryError = pluginBridgeRecoveryError {

@@ -635,7 +635,9 @@ package final class PlayhouseBridgeRuntime {
                     beforeMessageID: request.arguments["before"]?.string,
                     afterMessageID: request.arguments["after"]?.string,
                     chatPageID: request.arguments["page"]?.string,
-                    includesImageData: true
+                    includesImageData: true,
+                    checkingSubmission: request.arguments["checkSubmission"]?.string,
+                    submittedAfter: request.arguments["submittedAfter"]?.string
                 ))
                 // A window opening the task reads the record this read reconciled, rather than
                 // reconciling it again in a request of its own.

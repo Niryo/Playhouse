@@ -44,15 +44,24 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
 
     /// Where the newest turn the user started begins: what a window opening the conversation shows first.
     /// `continuingIDs` names live messages that joined a running turn before history gave them its turn ID.
-    package static func latestTurnStartIndex(in messages: [ConversationMessage], continuingIDs: Set<String> = []) -> Int? {
-        // Prompts Playhouse sends on its own are not a turn the user started: anchoring the
-        // window there would hide the conversation the recovery is continuing.
-        // When redaction has replaced every user message, the placeholders are all there is to anchor on.
-        messages.indices.last(where: { index in
-            !PrivatePromptPlaceholder.matches(messages[index].text)
-                && !PrivatePromptPlaceholder.isRecoveryAnswer(messages[index].text)
+    package static func latestTurnStartIndex(
+        in messages: [ConversationMessage], continuingIDs: Set<String> = [], mayContinueFirstTurn: Bool = false
+    ) -> Int? {
+        // On a partial page, the leading turn's first user message may have been a steer.
+        // Its opening prompt can be off-page even if there are no user messages in this page.
+        let leadingTurnID = mayContinueFirstTurn ? messages.first?.turnID : nil
+        let latestStart = messages.indices.last { index in
+            let message = messages[index]
+            if let leadingTurnID, message.turnID == leadingTurnID, index != messages.startIndex {
+                return false
+            }
+            // Playhouse's own prompts do not start a user turn.
+            return !PrivatePromptPlaceholder.matches(message.text)
+                && !PrivatePromptPlaceholder.isRecoveryAnswer(message.text)
                 && startsUserTurn(at: index, in: messages, continuingIDs: continuingIDs)
-        })
+        }
+        return latestStart
+            ?? (leadingTurnID == nil ? nil : messages.indices.first)
             ?? messages.lastIndex(where: { $0.role == .user })
             ?? messages.indices.last
     }

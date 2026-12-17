@@ -388,6 +388,7 @@ package final class ConversationTranscriptStore {
         PRIMARY KEY (task_id, turn_id, id)
     );
     CREATE INDEX IF NOT EXISTS conversation_messages_by_id ON conversation_messages(task_id, id);
+    CREATE INDEX IF NOT EXISTS conversation_messages_opening ON conversation_messages(task_id, turn_id) WHERE position = 0;
     CREATE TABLE IF NOT EXISTS conversation_activities (
         task_id TEXT NOT NULL,
         turn_id TEXT NOT NULL,
@@ -697,6 +698,37 @@ package final class ConversationTranscriptStore {
         package init(turns: [Turn], orderedMessages: [Message]? = nil) {
             self.turns = turns
             self.orderedMessages = orderedMessages
+        }
+    }
+
+    /// Reads opening user messages newest first without decoding turns, images or tool calls.
+    package func latestTurnPrompt(
+        _ taskID: UUID, after anchorID: String? = nil, where includes: (String) -> Bool
+    ) throws -> String? {
+        try pool.read { db in
+            let key = taskID.uuidString
+            let anchorOrder: Int64
+            if let anchorID {
+                guard let order = try Int64.fetchOne(db, sql: """
+                    SELECT MIN(seq) FROM conversation_messages WHERE task_id = ? AND id = ?
+                    """, arguments: [key, anchorID]) else { return nil }
+                anchorOrder = order
+            } else {
+                anchorOrder = -1
+            }
+            let prompts = try String.fetchCursor(db, sql: """
+                SELECT json_extract(message.payload, '$.text')
+                FROM conversation_turns turn CROSS JOIN conversation_messages message
+                  ON message.task_id = turn.task_id AND message.turn_id = turn.id
+                WHERE turn.task_id = ? AND message.position = 0
+                  AND json_extract(message.payload, '$.role') = 'user'
+                  AND (? < 0 OR message.seq > ?)
+                ORDER BY turn.seq DESC
+                """, arguments: [key, anchorOrder, anchorOrder])
+            while let prompt = try prompts.next() {
+                if includes(prompt) { return prompt }
+            }
+            return nil
         }
     }
 

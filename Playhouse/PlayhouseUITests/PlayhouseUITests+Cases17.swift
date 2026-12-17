@@ -702,7 +702,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "COMPACTION_OPAQUE_SENTINEL")).count, 0)
         XCTAssertLessThan(reloaded.frame.minY, app.staticTexts["Context compaction completed."].frame.minY)
     }
-    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents only the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. Scrolling upward reveals earlier messages automatically, a few at a time, starting from a reader already at the top of the rendered messages; they are revealed while the reader is near the oldest rendered message and stop once the reader rests away from it, while the message the reader is on stays in place and chronological order is preserved. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, renders only the messages above it that fill the viewport (more than the six it opens with, fewer than 40) and not the turn's question, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
+    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents only the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. Scrolling upward reveals earlier messages automatically, a few at a time, starting from a reader already at the top of the rendered messages; they are revealed while the reader is near the oldest rendered message and stop once the reader rests away from it, while the message the reader is on stays in place and chronological order is preserved. A conversation that was empty when it opened establishes no window: when its sent turn streams 100 replies, each stored as its own message in order, it keeps the newest 40 of those 101 messages rendered once the turn settles. Reopened once that turn settles, its 100 replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, renders only the messages above it that fill the viewport (more than the six it opens with, fewer than 40) and not the turn's question, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order. While a single turn is held open past the newest history page, reopening during that turn fills the viewport from the newest replies and shows two later user messages in order without repeating the original prompt. The CLI page omits that stored prompt and returns no unrecorded stand-in while the task still marks the submission pending; the previous page preserves its original message ID and timestamp. An explicit submission check after the previous turn proves delivery even when the prompt is outside the page. An anchor at the prompt itself fails that check. The sending view also settles a turn longer than one page without appending its prompt as a new message. If the provider reports failure after writing a long turn, the latest replies remain visible and the delivered prompt stays out of the composer and saved draft.
     func test_conversation_loads_newest_messages_before_older_history() throws {
         let fixtureCopy = WorkspaceFixture.root.appendingPathComponent("codex-fixture-long-history-success")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the long-history fixture before launch.")
@@ -726,21 +726,23 @@ extension PlayhouseUITests {
         let latestQuestion = element("user-message-item_long_history_user_60")
         let oldest = element("user-message-item_long_history_user_1")
         // A conversation that was empty when it opened establishes no window, so the sent
-        // turn's sixty replies keep the newest batch rendered rather than collapsing to the
+        // turn's one hundred replies keep the newest batch rendered rather than collapsing to the
         // turn being answered.
         let liveScrollView = element("conversation-scroll-view")
         XCTAssertTrue(waitUntil({
-            liveScrollView.value as? String == "Showing latest 40 of 61 messages"
-        }, timeout: 20), "A live session should keep the newest batch rendered, not collapse to the latest turn.")
-        XCTAssertTrue(transcriptMessage("Live long history reply 60.").waitToExist(timeout: 10), "The newest live reply is rendered.")
+            liveScrollView.value as? String == "Showing latest 40 of 101 messages" && self.noTurnIsRunning()
+        }, timeout: 60), "The sending window applies the completed page.")
+        XCTAssertTrue(transcriptMessage("Live long history reply 100.").waitToExist(timeout: 10), "The newest live reply is rendered.")
         attachScreenshot(named: "long-history-0-live-newest-batch")
         XCTAssertTrue(waitUntil({
             !self.element("codex-working-duration").exists && self.noTurnIsRunning()
         }, timeout: 20), "The sent turn should settle before earlier history is seeded.")
-        // The settled turn's sixty replies are its own, so the newest turn is far longer than
+        // The settled turn's one hundred replies are its own, so the newest turn is far longer than
         // what a conversation renders when it opens. Reopened, it opens at its end on its newest
         // messages, and only the messages above them that fill the viewport render with them.
         let seededTaskID = try taskID(named: "Long conversation history")
+        XCTAssertTrue((liveScrollView.value as? String ?? "").hasSuffix(" of 101 messages"))
+        XCTAssertFalse(transcriptContains("Create a long history."), "The completed page must not append the off-page prompt.")
         let liveHistory = try XCTUnwrap(try runCLI(["conversation", "history", seededTaskID])["result"] as? [String: Any])
         let liveQuestionID = try XCTUnwrap(((liveHistory["messages"] as? [[String: Any]])?.first)?["id"] as? String)
         openTask(named: "Long conversation history")
@@ -748,9 +750,9 @@ extension PlayhouseUITests {
         func reopenedLiveCount() -> Int {
             (reopenedLive.value as? String ?? "").split(separator: " ").compactMap { Int($0) }.first ?? 0
         }
-        let newestLiveReply = transcriptMessage("Live long history reply 60.")
+        let newestLiveReply = transcriptMessage("Live long history reply 100.")
         XCTAssertTrue(waitUntil({
-            (reopenedLive.value as? String ?? "").hasSuffix(" of 61 messages") && newestLiveReply.exists
+            (reopenedLive.value as? String ?? "").hasSuffix(" of 101 messages") && newestLiveReply.exists
                 && reopenedLive.frame.intersects(newestLiveReply.frame)
         }, timeout: 20), "Reopening a long newest turn should show its newest reply; value=\(reopenedLive.value as? String ?? "nil").")
         // The window fills the viewport a few messages at a time, then rests.
@@ -780,7 +782,47 @@ extension PlayhouseUITests {
             _ = waitUntil({ self.element("user-message-\(liveQuestionID)").exists }, timeout: 0.5)
         }
         XCTAssertTrue(element("user-message-\(liveQuestionID)").waitToExist(timeout: 5), "Scrolling up reaches the long turn's question.")
-        attachScreenshot(named: "long-history-2-long-turn-question-revealed")
+        attachAppWindowScreenshot(named: "long-history-2-long-turn-question-revealed")
+        let heldPrompt = "Keep this long turn running."
+        let release = URL(fileURLWithPath: fixtureCopy.path + ".resolve-continue")
+        element("back-to-board-button").click()
+        let heldSend = try startCLIProcess(["conversation", "send", seededTaskID, "--message", heldPrompt])
+        defer { try? Data().write(to: release) }
+        XCTAssertTrue(waitUntil({
+            guard FileManager.default.fileExists(atPath: fixtureCopy.path + ".resolve-ready"),
+                  let history = try? self.runCLI(["conversation", "history", seededTaskID, "--limit", "1"])["result"] as? [String: Any],
+                  let latest = (history["messages"] as? [[String: Any]])?.last?["text"] as? String else { return false }
+            return ["Live long history reply 99.", "Live long history reply 100."].contains(latest)
+        }, timeout: 20), "The held turn must store its replies before the later user messages are sent.")
+        for text in ["Status check one.", "Status check two."] {
+            let result = try runCLI(["conversation", "steer", seededTaskID, "--message", text])["result"] as? [String: Any]
+            XCTAssertEqual(result?["accepted"] as? Bool, true)
+        }
+        openTask(named: "Long conversation history")
+        let firstCheck = transcriptMessage("Status check one.")
+        let secondCheck = transcriptMessage("Status check two.")
+        // Opening scrolls to the newest messages after layout. Before that scroll settles,
+        // separate accessibility reads can see frames from two different scroll positions.
+        XCTAssertTrue(waitUntil({
+            firstCheck.exists && secondCheck.exists && firstCheck.frame.minY < secondCheck.frame.minY
+        }, timeout: 10), "Both stored status checks are in order after reopening.")
+        XCTAssertFalse(transcriptContains(heldPrompt), "The stored prompt is above the newest page.")
+        attachAppWindowScreenshot(named: "long-history-running-latest-messages")
+        try Data().write(to: release)
+        // Drain the long history response before waiting for the CLI to exit.
+        let heldResult = heldSend.stdout.fileHandleForReading.readDataToEndOfFile()
+        heldSend.process.waitUntilExit()
+        XCTAssertEqual(heldSend.process.terminationStatus, 0, String(decoding: heldResult.suffix(512), as: UTF8.self))
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 60))
+
+        composer.click()
+        composer.typeText("Fail after a long turn.")
+        element("send-message-button").click()
+        XCTAssertTrue(element("codex-chat-error").waitToExist(timeout: 60))
+        XCTAssertEqual(composer.value as? String, "", "The prompt reached the transcript before the failure.")
+        XCTAssertTrue(transcriptMessage("Live long history reply 100.").exists)
+        attachAppWindowScreenshot(named: "long-history-delivered-before-failure")
+
         // Earlier sessions' turns are already in Playhouse's own store; the provider holds none of them.
         XCTAssertTrue(terminateAppAndWait(app), "Playhouse must stop before its stored history is seeded.")
         try seedLongHistory(seededTaskID, tallLatestAnswer: true)

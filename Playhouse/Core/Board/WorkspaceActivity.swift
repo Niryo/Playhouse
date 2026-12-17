@@ -590,18 +590,10 @@ package struct ConversationHistory: Codable, Equatable {
     /// For a page of history, how many messages follow `messages`; nil when
     /// `messages` is the whole conversation.
     package var laterMessageCount: Int?
-
-    /// If the anchor aged out of the page, delivery cannot be determined from this page.
-    package func containsSubmittedPrompt(_ text: String, after anchorID: String?) -> Bool {
-        let later: ArraySlice<ConversationMessage>
-        if let anchorID {
-            guard let anchor = messages.firstIndex(where: { $0.id == anchorID }) else { return false }
-            later = messages[messages.index(after: anchor)...]
-        } else {
-            later = messages[...]
-        }
-        return later.contains { $0.role == .user && MentionText.sameUserText($0.text, text) }
-    }
+    /// A submitted prompt still waiting for its user message to be written to the transcript.
+    package var unrecordedSubmittedPrompt: String?
+    /// Result of an explicit submitted-prompt check after a send reports failure.
+    package var submissionIsRecorded: Bool?
 
     package init(messages: [ConversationMessage], activities: [ConversationActivity], timelineActivities: [ConversationActivity] = [], diff: ConversationTurnDiff?, answeredAsyncQuestionIDs: [String] = [], pendingUserInputRequest: ConversationUserInputRequest? = nil, providerBoundaries: [ConversationProviderBoundary] = [], earlierMessageCount: Int? = nil, laterMessageCount: Int? = nil, omittedActivityCount: Int? = nil) {
         self.messages = messages

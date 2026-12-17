@@ -606,7 +606,7 @@ package struct TaskConversationView: PHView {
     /// top of the viewport with its answer below.
     package var latestConversationTurnStartID: String? {
         let allMessages = conversationMessages
-        return ConversationMessage.latestTurnStartIndex(in: allMessages, continuingIDs: liveSteerMessageIDs).map { allMessages[$0].id }
+        return latestLoadedTurnStartIndex(in: allMessages).map { allMessages[$0].id }
     }
 
     /// Where the rendered window starts when the conversation opens: the newest turn's first
@@ -614,8 +614,14 @@ package struct TaskConversationView: PHView {
     /// the first of the newest that many.
     package var openingWindowStartID: String? {
         let allMessages = conversationMessages
-        guard let turnStart = ConversationMessage.latestTurnStartIndex(in: allMessages, continuingIDs: liveSteerMessageIDs) else { return nil }
+        guard let turnStart = latestLoadedTurnStartIndex(in: allMessages) else { return nil }
         return allMessages[max(turnStart, allMessages.count - Self.openedConversationMessageCount)].id
+    }
+
+    private func latestLoadedTurnStartIndex(in messages: [ConversationMessage]) -> Int? {
+        ConversationMessage.latestTurnStartIndex(
+            in: messages, continuingIDs: liveSteerMessageIDs, mayContinueFirstTurn: earlierStoredMessageCount > 0
+        )
     }
 
     /// The window runs from `oldestRenderedMessageID` to the newest message, or to
@@ -1095,13 +1101,12 @@ package struct TaskConversationView: PHView {
             && settled.pendingSubmittedPrompt == nil && !(settled.hasUnsentDraft && settled.savedPrompt == text)
     }
 
-    /// The conversation's history when a send that reported failure still added its prompt after
-    /// `anchorID`, the newest message shown before the send; nil when it didn't. When the anchor
-    /// isn't in the fetched page the answer is nil, so the prompt returns to the composer rather
-    /// than risk dropping text that never reached the conversation.
+    /// Returns the newest page if the failed send nevertheless recorded its prompt.
     package func historyIfSendReachedConversation(_ text: String, after anchorID: String?) async -> ConversationHistory? {
-        guard let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) else { return nil }
-        return history.containsSubmittedPrompt(text, after: anchorID) ? history : nil
+        guard let history = try? await conversationManager.history(
+            taskID: task.id, messageLimit: Self.historyPageSize, checkingSubmission: text, submittedAfter: anchorID
+        ), history.submissionIsRecorded == true else { return nil }
+        return history
     }
 
     /// Pages that the pending annotations quote from, excluding the page this turn already runs
