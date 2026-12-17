@@ -80,13 +80,14 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
         assertTaskVisible("Non-blocking question", inColumn: "Waiting Response")
     }
-    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses.
+    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
     func test_codex_async_questions_render_and_reply_as_followup() throws {
         let created = try runCLI(["task", "create", "--title", "Async Codex question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         let taskID = try XCTUnwrap((created["result"] as? [String: Any])?["id"] as? String)
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-async-question").path
         launchApp(defaultParent: fixture.parent.path)
         openTask(named: "Async Codex question")
+        setPlanMode(true)
         element("message-composer").click()
         element("message-composer").typeText("Ask an async question.")
         element("send-message-button").click()
@@ -147,6 +148,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(revealInConversation(laterAnswer), "The later question's answer field should scroll into view.")
         laterAnswer.click()
         laterAnswer.typeText("Finish after the turn.")
+        setPlanMode(false)
         element("submit-async-questions-item_playhouse_async_later_question").click()
         // Stored replies carry Playhouse's own turn IDs, so match the reply by its answer.
         let completedResponse = app.groups.matching(NSPredicate(
@@ -155,6 +157,15 @@ extension PlayhouseUITests {
         XCTAssertTrue(completedResponse.waitToExist(timeout: 10),
                       "A question answered after its original turn must refresh the visible conversation.")
         XCTAssertTrue(completedResponse.label.contains("Answers received: One more check: Finish after the turn."))
+        let fixtureHistory = WorkspaceFixture.root.appendingPathComponent("codex-fixture-async-question.history")
+        let providerLog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixtureHistory)) as? [String: Any])
+        let turns = try XCTUnwrap(providerLog["messages"] as? [[String: Any]])
+        XCTAssertEqual(turns.first { $0["userMessage"] as? String == "Ask an async question." }?["conversationMode"] as? String, "plan")
+        XCTAssertEqual(turns.first { $0["userMessage"] as? String == "One more check: Finish after the turn." }?["conversationMode"] as? String, "default")
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 10))
+        XCTAssertTrue(transcriptScan { completedResponse.exists && revealInConversation(completedResponse) },
+                      "The Code-mode reply should be fully visible in the capture.")
+        attachAppWindowScreenshot(named: "Async question answered after switching to Code")
         XCTAssertEqual(composer.value as? String, "An unsent draft stays here.")
         element("back-to-board-button").click()
         openTask(named: "Async Codex question")
@@ -164,7 +175,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(transcriptScan { laterCard.exists && laterCard.staticTexts["Answered"].exists }, "The later question must stay answered after reopening.")
         XCTAssertEqual(element("message-composer").value as? String, "An unsent draft stays here.")
     }
-    // case-contract: test_codex_async_question_queued_answer_retries | An async question answered after its turn ends stays Pending when the first follow-up fails, rejects duplicate answers across fresh CLI/XPC connections, and becomes Answered only after an explicit queued retry succeeds. The paired UI keeps the card and queue action visible across reopening and then displays the delivered response. A fresh `conversation answered-async` read lists no answered questions while the answer is pending and lists the question once it is delivered. The failed answer is not kept in the conversation as a sent message, and the retry sends it exactly once.
+    // case-contract: test_codex_async_question_queued_answer_retries | An async question answered after its turn ends stays Pending when the first follow-up fails, rejects duplicate answers across fresh CLI/XPC connections, and becomes Answered only after an explicit queued retry succeeds. The paired UI keeps the card and queue action visible across reopening and then displays the delivered response. A fresh `conversation answered-async` read lists no answered questions while the answer is pending and lists the question once it is delivered. The failed answer is not kept in the conversation as a sent message, and the retry sends it exactly once. The first attempt and retry both start in Plan, and the queued answer retains Plan across reopening and a subsequent composer mode change. When a legacy queue entry lacks the mode, retry recovers Plan from the originating question's turn.
     func test_codex_async_question_queued_answer_retries() throws {
         let created = try runCLI(["task", "create", "--title", "Queued async question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         let taskID = try XCTUnwrap((created["result"] as? [String: Any])?["id"] as? String)
@@ -172,6 +183,7 @@ extension PlayhouseUITests {
         codexFixtureExecutable = executable.path
         launchApp(defaultParent: fixture.parent.path)
         openTask(named: "Queued async question")
+        setPlanMode(true)
         element("message-composer").click()
         element("message-composer").typeText("Ask a queued async question.")
         element("send-message-button").click()
@@ -193,6 +205,8 @@ extension PlayhouseUITests {
         XCTAssertEqual(queued["asyncQuestionItemID"] as? String, "item_playhouse_async_question")
         let queuedID = try XCTUnwrap(queued["id"] as? String)
         XCTAssertEqual(queued["state"] as? String, "needsAction")
+        XCTAssertEqual(queued["asyncAnswerMode"] as? String, "plan")
+        XCTAssertEqual(try String(contentsOfFile: executable.path + ".rejected-turn-mode", encoding: .utf8), "plan")
         let pendingAnswered = try XCTUnwrap(try runCLI(["conversation", "answered-async", taskID])["result"] as? [String: Any])
         XCTAssertEqual(pendingAnswered["itemIDs"] as? [String], [], "A pending async answer is not answered yet.")
         let queuedReply = "Test and verify: Yes, update paired tests and run required verification\nAdditional detail: Retry this answer."
@@ -211,7 +225,26 @@ extension PlayhouseUITests {
         XCTAssertTrue(retry.waitToExist(timeout: 5))
         // The scans end at the bottom; bring the Pending card back into view for the screenshot.
         XCTAssertTrue(transcriptScan { card.exists && card.isHittable }, "The Pending card can be shown beside its retry action.")
-        attachScreenshot(named: "Queued async answer pending with its retry action")
+        attachAppWindowScreenshot(named: "Queued async answer pending with its retry action")
+        setPlanMode(false)
+        let rejectedMode = URL(fileURLWithPath: executable.path + ".rejected-turn-mode")
+        try FileManager.default.removeItem(at: rejectedMode)
+        _ = FileManager.default.createFile(atPath: executable.path + ".fail-next-turn-start", contents: Data())
+        retry.click()
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: rejectedMode.path) }, timeout: 10))
+        XCTAssertEqual(try String(contentsOf: rejectedMode, encoding: .utf8), "plan")
+        XCTAssertTrue(waitUntil({
+            let result = try? self.runCLI(["conversation", "queue-list", taskID])
+            return (result?["result"] as? [[String: Any]])?.first?["state"] as? String == "needsAction"
+        }, timeout: 10))
+
+        let queueFile = dataDirectory.appendingPathComponent("queued-conversation-messages.json")
+        var storedQueue = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: queueFile)) as? [String: [[String: Any]]])
+        let key = taskID.uppercased()
+        XCTAssertEqual(storedQueue[key]?.first?["id"] as? String, queuedID)
+        XCTAssertEqual(storedQueue[key]?[0].removeValue(forKey: "asyncAnswerMode") as? String, "plan")
+        try JSONSerialization.data(withJSONObject: storedQueue).write(to: queueFile, options: .atomic)
+        XCTAssertTrue(retry.waitToExist(timeout: 5))
         retry.click()
         // Playhouse names stored messages after its own turns, so find the answer by content.
         let response = app.descendants(matching: .any)
@@ -227,7 +260,14 @@ extension PlayhouseUITests {
         XCTAssertEqual(deliveredAnswered["itemIDs"] as? [String], ["item_playhouse_async_question"], "The delivered async answer should be recorded as answered.")
         XCTAssertTrue(transcriptScan { sentAnswerBubbles.count > 0 }, "The retried answer shows as sent.")
         assertTranscriptLacks("The retried answer shows as sent once, not twice.") { sentAnswerBubbles.count > 1 }
-        attachScreenshot(named: "Queued async answer delivered once and answered")
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 10))
+        XCTAssertTrue(transcriptScan { card.exists && revealInConversation(card) },
+                      "The Answered card should be fully visible in the capture.")
+        attachAppWindowScreenshot(named: "Queued async answer delivered once and answered")
+        let fixtureHistory = URL(fileURLWithPath: executable.path + ".history")
+        let providerLog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixtureHistory)) as? [String: Any])
+        let turns = try XCTUnwrap(providerLog["messages"] as? [[String: Any]])
+        XCTAssertEqual(turns.first { $0["userMessage"] as? String == queuedReply }?["conversationMode"] as? String, "plan")
         let deliveredMessages = (try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])?["messages"] as? [[String: Any]] ?? []
         XCTAssertEqual(deliveredMessages.filter { $0["role"] as? String == "user" && $0["text"] as? String == queuedReply }.count, 1,
                        "The retried answer is sent once.")
