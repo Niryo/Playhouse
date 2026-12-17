@@ -149,21 +149,28 @@ extension BoardTaskManager {
         return try record(for: epic)
     }
 
-    /// Deletes the epic and leaves its tasks on the board as ordinary tasks. Deleting the tasks
-    /// too is the caller's job, through the task delete path that stops their agents and
-    /// removes their worktrees, before it calls this.
-    package func deleteEpic(_ id: UUID) async throws {
+    /// Ungroups surviving members. A task deletion failure leaves the epic available for retry.
+    package func deleteEpic(
+        _ id: UUID,
+        deleteBacklogTasks: Bool
+    ) async throws -> (deletedTaskIDs: [UUID], ungroupedTaskIDs: [UUID]) {
         let epic = try requireEpic(id)
-        for task in try epicMembers()[id] ?? [] { task.epicID = nil }
+        let members = ModelFetch<BoardTask>(.equals("epicID", id), sortBy: [("createdAt", false)])
+        var deletedTaskIDs: [UUID] = []
+        if deleteBacklogTasks {
+            let candidates = try modelContext.fetch(members).filter { $0.status == .backlog }.map(\.id)
+            for taskID in candidates {
+                if try await deleteBacklogMember(taskID, ofEpic: id) {
+                    deletedTaskIDs.append(taskID)
+                }
+            }
+        }
+        let survivors = try modelContext.fetch(members)
+        for task in survivors { task.epicID = nil }
         modelContext.delete(epic)
         try await saveTaskContext()
         PlayhouseDiagnostics.record("epic.delete.succeeded", fields: ["epicID": id.uuidString])
-    }
-
-    /// The IDs of the epic's tasks, newest first.
-    package func epicTaskIDs(_ id: UUID) throws -> [UUID] {
-        _ = try requireEpic(id)
-        return (try epicMembers()[id] ?? []).map(\.id)
+        return (deletedTaskIDs, survivors.map(\.id))
     }
 
     /// A task that leaves Done (its conversation continued) returns its epic, if marked done, to

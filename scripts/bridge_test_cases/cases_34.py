@@ -141,15 +141,16 @@ class BridgeTestCases34:
         crowded = self.assert_success(self.call_cli("epic", "create", "--title", "Crowded")[0])
         self.assertEqual(crowded["colorIndex"], 2)
 
-    # case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its tasks deletes every member, started and done ones too, through the task delete path, so fresh CLI reads no longer find them, while tasks outside the epic stay. Deleting an unknown epic is rejected.
+    # case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected.
     def test_epic_delete_keeps_or_deletes_its_tasks(self):
         kept = [self.create_task(f"Kept task {index}")["id"] for index in range(1, 3)]
-        doomed = [self.create_task(f"Doomed task {index}")["id"] for index in range(1, 4)]
+        members = [self.create_task(f"{status} member")["id"] for status in ("Backlog", "Review", "Done", "In Progress")]
         bystander = self.create_task("Bystander task")["id"]
         keeping = self.assert_success(self.call_cli("epic", "create", "--title", "Keep my tasks", *sum((["--task", task] for task in kept), []))[0])
-        deleting = self.assert_success(self.call_cli("epic", "create", "--title", "Delete my tasks", *sum((["--task", task] for task in doomed), []))[0])
-        self.seed_task_status("Review", doomed[1])
-        self.seed_task_status("Done", doomed[2])
+        deleting = self.assert_success(self.call_cli("epic", "create", "--title", "Delete my tasks", *sum((["--task", task] for task in members), []))[0])
+        self.seed_task_status("Review", members[1])
+        self.seed_task_status("Done", members[2])
+        self.seed_task_status("In Progress", members[3])
 
         self.assert_failure(self.call_cli("epic", "delete", str(uuid.uuid4()), expected_status=3)[0], "not_found")
         result = self.assert_success(self.call_cli("epic", "delete", keeping["id"])[0])
@@ -162,10 +163,14 @@ class BridgeTestCases34:
             self.assertEqual(task["status"], "Backlog")
 
         result = self.assert_success(self.call_cli("epic", "delete", deleting["id"], "--delete-tasks")[0])
-        self.assertEqual(set(result["deletedTaskIDs"]), set(doomed))
+        self.assertEqual(result["deletedTaskIDs"], [members[0]])
+        self.assertEqual(set(result["ungroupedTaskIDs"]), set(members[1:]))
         self.assert_failure(self.call_cli("epic", "get", deleting["id"], expected_status=3)[0], "not_found")
-        for task_id in doomed:
-            self.assert_failure(self.call_cli("task", "get", task_id, expected_status=3)[0], "not_found")
+        self.assert_failure(self.call_cli("task", "get", members[0], expected_status=3)[0], "not_found")
+        for task_id, status in zip(members[1:], ["Review", "Done", "In Progress"]):
+            task = self.assert_success(self.call_cli("task", "get", task_id)[0])
+            self.assertEqual(task["status"], status)
+            self.assertIsNone(task.get("epicID"))
         listed = {task["id"] for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
         self.assertTrue({bystander, *kept} <= listed, "Tasks outside the deleted epic stay on the board.")
         self.assertEqual(self.assert_success(self.call_cli("epic", "list", "--all")[0]), [])
