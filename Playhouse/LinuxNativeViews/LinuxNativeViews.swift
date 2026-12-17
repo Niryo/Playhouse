@@ -249,7 +249,7 @@ private struct LinuxRichLabel: GtkWidgetRepresentable {
         gtk_label_set_wrap_mode(label, PANGO_WRAP_WORD_CHAR)
         gtk_label_set_xalign(label, 0)
         gtk_label_set_yalign(label, 0)
-        gtk_widget_set_halign(widget.widgetPointer, GTK_ALIGN_FILL)
+        playhouse_gtk_widget_fill_horizontally(widget.widgetPointer)
         context.coordinator.attach(widget)
         // Text whose blocks are accessibility elements of their own (a transcript message's
         // Markdown) lays them over the label, each on its lines; other text stays one label.

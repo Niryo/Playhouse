@@ -8,6 +8,16 @@
 #include <string.h>
 #include <malloc.h>
 
+// Keep these GTK enum constants in C: GTK headers enter the Swift build through
+// multiple Clang modules, which can hide the constants in whole-module builds.
+static inline void playhouse_gtk_widget_fill_horizontally(GtkWidget *widget) {
+    gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
+}
+
+static inline GtkWidget *playhouse_gtk_vertical_box_new(void) {
+    return gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+}
+
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
 static inline void playhouse_gtk_accessibility(void *widget, const char *identifier,
