@@ -498,7 +498,10 @@ extension TaskConversationView {
                     ToolCallGroups(
                         activities: expandedActivities,
                         identifierPrefix: "codex-activity-tool-group",
-                        expansion: toolCallExpansion
+                        expansion: toolCallExpansion,
+                        loadCalls: { activity, offset in
+                            try await conversationManager.toolCalls(taskID: task.id, activity: activity, offset: offset)
+                        }
                     ) { activity in
                         activityRow(activity)
                     }

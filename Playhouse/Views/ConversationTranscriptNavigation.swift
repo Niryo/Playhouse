@@ -68,7 +68,7 @@ extension TaskConversationView {
             let earlier = page.messages.filter { !loadedIDs.contains($0.id) }
             messages = earlier + messages
             earlierStoredMessageCount = page.earlierMessageCount ?? 0
-            mergeTimelineActivities(page.timelineActivities, toolCallCounts: page.toolCallCounts)
+            mergeTimelineActivities(page)
             collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: earlier))
             restoreAnnotations(from: messages, keepingPending: true)
             return !earlier.isEmpty
@@ -112,7 +112,7 @@ extension TaskConversationView {
         let windowStart = conversationMessages.first { $0.id == oldestRenderedMessageID }
         defer {
             keepPendingLocalSteers()
-            mergeTimelineActivities(history.timelineActivities, toolCallCounts: history.toolCallCounts)
+            mergeTimelineActivities(history)
             keepTranscriptPosition(renderedCount: renderedCount, windowStart: windowStart, presentedQuestion: presentedQuestion)
         }
         let incoming = incoming ?? history.messages
@@ -176,15 +176,17 @@ extension TaskConversationView {
         omittedActivityCount = history.omittedActivityCount ?? 0
     }
 
-    /// Adds a history read's placed tool calls, replacing earlier copies of the
-    /// same calls, and drops calls whose message is no longer loaded.
-    package func mergeTimelineActivities(_ incoming: [ConversationActivity], toolCallCounts counts: [String: Int]? = nil) {
-        let incomingIDs = Set(incoming.map(\.id))
-        let loadedMessageIDs = Set(messages.map(\.id))
-        toolCallCounts = toolCallCounts.merging(counts ?? [:]) { $1 }.filter { loadedMessageIDs.contains($0.key) }
-        timelineActivities = (timelineActivities.filter { !incomingIDs.contains($0.id) } + incoming).filter {
-            $0.afterMessageID.map(loadedMessageIDs.contains) == true
-        }
+    /// A history page replaces the calls on its own messages. The same group can
+    /// arrive as individual live calls and then as one settled summary.
+    package func mergeTimelineActivities(_ history: ConversationHistory?) {
+        let covered = Set(history?.messages.map(\.id) ?? [])
+        let loaded = Set(messages.map(\.id))
+        toolCallCounts = toolCallCounts.filter { loaded.contains($0.key) && !covered.contains($0.key) }
+        toolCallCounts.merge(history?.toolCallCounts ?? [:]) { _, new in new }
+        timelineActivities = timelineActivities.filter {
+            guard let anchor = $0.afterMessageID else { return false }
+            return loaded.contains(anchor) && !covered.contains(anchor)
+        } + (history?.timelineActivities ?? []).filter { $0.afterMessageID.map(loaded.contains) == true }
     }
 
     /// The newest question the user sent themselves.
@@ -393,6 +395,7 @@ extension TaskConversationView {
             // A live call of the latest turn still changes after it joins its message's rows.
             for tool in context.inlineTools[message.id] ?? [] {
                 hasher.combine(tool.id)
+                hasher.combine(tool.deferredToolCalls)
                 hasher.combine(tool.status)
                 hasher.combine(tool.output?.utf16.count ?? 0)
                 hasher.combine(tool.callTokenUsage?.summary)
@@ -503,7 +506,10 @@ extension TaskConversationView {
         ToolCallGroups(
             activities: context.inlineTools[message.id] ?? [],
             identifierPrefix: "conversation-tool-group",
-            expansion: toolCallExpansion
+            expansion: toolCallExpansion,
+            loadCalls: { activity, offset in
+                try await conversationManager.toolCalls(taskID: task.id, activity: activity, offset: offset)
+            }
         ) { activity in
             if let pageID = activity.recalledChatPageID {
                 ChatPageRecallRow(activityID: activity.id, pageID: pageID)
