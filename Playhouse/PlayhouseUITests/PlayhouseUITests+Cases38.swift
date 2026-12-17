@@ -63,9 +63,17 @@ extension PlayhouseUITests {
         _ = try runCLI(["schedule", "tick", "--now", date], extraEnvironment: environment)
     }
 
-    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
+    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
     func test_monitor_configuration_and_history() throws {
         launchApp(defaultParent: fixture.parent.path)
+        let sidebar = element("monitors-sidebar")
+        XCTAssertTrue(sidebar.waitToExist(timeout: 5))
+        assertNativeHelpText(for: sidebar, equals: "Set up recurring checks and jobs")
+        attachScreenshot(named: "Monitors hover help")
+        let tooltip = app.descendants(matching: .helpTag).firstMatch
+        if tooltip.exists {
+            attachScreenshot(named: "Monitors hover help detail", around: [sidebar, tooltip])
+        }
         openMonitors()
         XCTAssertTrue(element("monitors-empty").exists)
         element("monitor-new").click()

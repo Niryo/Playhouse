@@ -60,9 +60,11 @@ extension LinuxUIFixture {
         _ = try cli(["schedule", "tick", "--now", now], extraEnvironment: environment)
     }
 
-    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
+    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
     func test_monitor_configuration_and_history() throws {
         try launchApp()
+        try assertNativeHelpText(for: "monitors-sidebar", equals: "Set up recurring checks and jobs")
+        try attach("monitor-hover-help")
         try monitorsPopover()
         _ = try waitFor("monitors-empty")
         try click(waitFor("monitor-new"))
