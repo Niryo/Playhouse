@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// All monitor operations are serialized here, off the bridge's main actor.
-actor MonitorManager {
+package actor MonitorManager {
     static let shared = MonitorManager()
 
     private struct RunKey: Hashable {
@@ -58,22 +58,23 @@ actor MonitorManager {
             let config = try decoded.validated()
             let data = try JSONEncoder().encode(config)
             let now = Date().timeIntervalSince1970
+            let due = config.eventTrigger == nil ? now + Double(config.intervalSeconds) : nil
             try await container.pool.write { db in
                 if isCreation {
                     try db.execute(sql: """
-                        INSERT INTO monitors(id, configuration, created, interval, due, expires, deleteWhenDone)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO monitors(id, configuration, created, interval, due, expires, deleteWhenDone, eventName)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """, arguments: [
-                            id.uuidString, data, now, config.intervalSeconds, now + Double(config.intervalSeconds),
-                            config.ttlSeconds.map { now + Double($0) }, config.deleteWhenDone
+                            id.uuidString, data, now, config.intervalSeconds, due,
+                            config.ttlSeconds.map { now + Double($0) }, config.deleteWhenDone, config.eventTrigger?.name
                         ])
                 } else {
                     try Self.require(id, in: db)
                     try db.execute(sql: """
-                        UPDATE monitors SET configuration = ?, interval = ?, expires = created + ?, deleteWhenDone = ?,
+                        UPDATE monitors SET configuration = ?, interval = ?, expires = created + ?, deleteWhenDone = ?, eventName = ?,
                             due = CASE WHEN enabled AND NOT completed THEN ? ELSE NULL END WHERE id = ?
                         """, arguments: [data, config.intervalSeconds, config.ttlSeconds, config.deleteWhenDone,
-                                         now + Double(config.intervalSeconds), id.uuidString])
+                                         config.eventTrigger?.name, due, id.uuidString])
                 }
             }
         case "monitor.enable", "monitor.disable":
@@ -82,7 +83,7 @@ actor MonitorManager {
                 try Self.require(id, in: db)
                 return try Row.fetchOne(db, sql: """
                     UPDATE monitors SET enabled = ?, completed = CASE WHEN ? THEN 0 ELSE completed END,
-                        due = CASE WHEN ? THEN ? + interval ELSE NULL END,
+                        due = CASE WHEN eventName IS NULL AND ? THEN ? + interval ELSE NULL END,
                         cancelled = cancelled OR (NOT ? AND claim IS NOT NULL)
                     WHERE id = ? AND enabled != ? RETURNING claim, process
                     """, arguments: [enabled, enabled, enabled, Date().timeIntervalSince1970,
@@ -141,6 +142,44 @@ actor MonitorManager {
         }
         MonitorChanges.signal(for: container.storeURL).post()
         return try BridgeValue.encoding(record(id, in: container))
+    }
+
+    @MainActor
+    package static func subscribeToDomainEvents() {
+        PlayhouseEvents.subscribe { event, request in
+            guard let request else { return }
+            let runner = MonitorStepRunner(request: request)
+            BridgeBackgroundWork.onBegin?()
+            Task {
+                defer { BridgeBackgroundWork.onEnd?() }
+                do {
+                    #if DEBUG
+                    let directory = request.dataDirectory
+                    #else
+                    let directory: String? = nil
+                    #endif
+                    let container = try PlayhouseStore.makeContainer(dataDirectory: directory)
+                    try await shared.receive(event, in: container, runner: runner)
+                } catch {
+                    await MainActor.run {
+                        PlayhouseDiagnostics.record("monitor.event.failed", fields: PlayhouseDiagnostics.errorFields(error))
+                    }
+                }
+            }
+        }
+    }
+
+    private func receive(_ event: PlayhouseEvent, in container: PlayhouseModelContainer, runner: MonitorStepRunner) throws {
+        let candidates = try container.pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT id FROM monitors WHERE eventName = ? AND enabled = 1 AND completed = 0 AND removing = 0
+                """, arguments: [event.name])
+        }
+        guard !candidates.isEmpty else { return }
+        try recover(in: container)
+        for id in candidates.compactMap(UUID.init(uuidString:)) {
+            _ = try claim(id, at: .now, manually: false, event: event, in: container, runner: runner)
+        }
     }
 
     func tick(at now: Date, in container: PlayhouseModelContainer, runner: MonitorStepRunner) async throws {
@@ -206,7 +245,7 @@ actor MonitorManager {
         }
     }
 
-    private func claim(_ id: UUID, at now: Date, manually: Bool, in container: PlayhouseModelContainer,
+    private func claim(_ id: UUID, at now: Date, manually: Bool, event: PlayhouseEvent? = nil, in container: PlayhouseModelContainer,
                        runner: MonitorStepRunner) throws -> Bool {
         let token = UUID().uuidString
         let time = now.timeIntervalSince1970
@@ -215,11 +254,16 @@ actor MonitorManager {
         }
         let ownerData = try JSONEncoder().encode(owner)
         let config = try container.pool.write { db -> MonitorConfiguration? in
+            if let event {
+                guard let configuration = try Data.fetchOne(db, sql: "SELECT configuration FROM monitors WHERE id = ?", arguments: [id.uuidString]),
+                      try JSONDecoder().decode(MonitorConfiguration.self, from: configuration).eventTrigger?.matches(event) == true
+                else { return nil }
+            }
             let data = try Data.fetchOne(db, sql: """
                 UPDATE monitors SET claim = ?, owner = ?, cancelled = 0, lastRun = ?, due = NULL, error = NULL
                 WHERE id = ? AND enabled = 1 AND completed = 0 AND claim IS NULL
                     AND (expires IS NULL OR expires > ?) AND (? OR due <= ?) RETURNING configuration
-                """, arguments: [token, ownerData, time, id.uuidString, time, manually, time])
+                """, arguments: [token, ownerData, time, id.uuidString, time, manually || event != nil, time])
             return try data.map { try JSONDecoder().decode(MonitorConfiguration.self, from: $0) }
         }
         guard let config else { return false }
@@ -283,7 +327,7 @@ actor MonitorManager {
                     UPDATE monitors SET claim = NULL, owner = NULL, process = NULL, cancelled = 0,
                         completed = ? AND enabled AND NOT cancelled,
                         enabled = enabled AND NOT (? AND NOT cancelled),
-                        due = CASE WHEN enabled AND (NOT ? OR cancelled) THEN ? + interval ELSE NULL END,
+                        due = CASE WHEN eventName IS NULL AND enabled AND (NOT ? OR cancelled) THEN ? + interval ELSE NULL END,
                         error = CASE WHEN cancelled THEN NULL ELSE ? END WHERE id = ? AND claim = ?
                     """, arguments: [stopped, stopped, stopped, finishedAt.timeIntervalSince1970, message,
                                      key.id.uuidString, token])
@@ -355,7 +399,7 @@ actor MonitorManager {
                 try db.execute(sql: """
                     UPDATE monitors SET claim = NULL, owner = NULL, process = NULL, cancelled = 0,
                         error = CASE WHEN cancelled THEN NULL ELSE 'Poll interrupted' END,
-                        due = CASE WHEN enabled THEN ? + interval ELSE NULL END WHERE claim = ?
+                        due = CASE WHEN eventName IS NULL AND enabled THEN ? + interval ELSE NULL END WHERE claim = ?
                     """, arguments: [now, token])
             }
         }

@@ -49,6 +49,7 @@ struct PlayhouseApp: App {
         // The built-in plugins' services run in the daemon; a change this
         // window saves itself (a card dragged to Review) reaches them there.
         let eventClient = DaemonClient()
+        PlayhouseEvents.relayToDaemon(using: eventClient)
         PluginServiceHost.forward = { event in
             Task { @MainActor in
                 do {

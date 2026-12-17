@@ -11,7 +11,7 @@ package final class PlayhouseBridgeRuntime {
     ) async -> BridgeResponse {
         // A change this request saves raises plugin events whose services run
         // their bridge commands as this request: same store, settings and fixtures.
-        await PluginServiceHost.$origin.withValue(request) {
+        await PlayhouseEvents.$origin.withValue(request) {
             await PlayhouseDiagnostics.$actionID.withValue(request.actionID?.uuidString) {
                 await PlayhouseDiagnostics.$bridgeRequestID.withValue(request.id) {
                     let started = DispatchTime.now().uptimeNanoseconds
@@ -56,6 +56,20 @@ package final class PlayhouseBridgeRuntime {
         // CPU samples also live only in this process's memory (the real PIDs).
         if request.command == "conversation.cpuUsage" || request.command == "conversation.cpuUsage.subscribe" {
             return await conversationCPUUsageResponse(request, eventHandler: eventHandler)
+        }
+
+        if request.command == "events.subscribe" {
+            let events = PlayhouseEvents.stream { _, origin in
+                origin?.command != "events.receive" && origin?.dataDirectory == request.dataDirectory
+            }
+            await PlayhouseDiagnostics.endBatch()
+            for await event in events {
+                if Task.isCancelled { break }
+                if let payload = try? BridgeValue.encoding(event) {
+                    eventHandler(BridgeEvent(requestID: request.id, type: "domain_event", payload: payload))
+                }
+            }
+            return .success(request, result: .null)
         }
 
         do {
@@ -847,6 +861,13 @@ package final class PlayhouseBridgeRuntime {
                 result = .object(["pluginID": .string(id), "enabled": .boolean(enabled), "revision": .integer(settings.bumpPluginsRevision())])
             // An app event (`app.focus`, or a change a window saved itself) for
             // the built-in plugins' services, which run here in the daemon.
+            case "events.receive":
+                guard let event: PlayhouseEvent = try request.arguments["event"]?.decoded(),
+                      PlayhouseEventName.names.contains(event.name) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Unknown domain event.")
+                }
+                PlayhouseEvents.receive(event)
+                result = .null
             case "plugin.event":
                 let name = try request.requiredString("name")
                 guard PluginEvent.names.contains(name) else {

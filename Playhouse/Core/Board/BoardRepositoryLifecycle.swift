@@ -425,6 +425,7 @@ extension BoardTaskManager {
         let initialTask = try requireTask(id)
         let initialRecord = try repositoryRecord(selector, in: initialTask)
         let wasDone = initialTask.status == .done
+        var confirmed: ConfirmedPullRequestMerge?
         if !wasDone {
             guard let number = initialRecord.pullRequestNumber else {
                 throw BridgeCommandError(
@@ -432,12 +433,11 @@ extension BoardTaskManager {
                     message: "This repository has no merged pull request, so keep working in its worktree: \(initialRecord.worktreePath)"
                 )
             }
-            var merged = initialRecord.isPullRequestMerged
-            if !merged {
+            if !initialRecord.isPullRequestMerged {
                 let executable = try pullRequestService.resolveExecutable()
-                merged = try await pullRequestService.isMerged(initialRecord, executable: executable)
+                confirmed = try await pullRequestService.confirmedMerge(initialRecord, executable: executable)
             }
-            guard merged else {
+            guard initialRecord.isPullRequestMerged || confirmed != nil else {
                 throw BridgeCommandError(
                     code: "invalid_transition",
                     message: "Pull request #\(number) isn't merged yet, so keep working in its worktree: \(initialRecord.worktreePath)"
@@ -496,7 +496,7 @@ extension BoardTaskManager {
                     task.lifecycleRevision += 1
                     task.statusMessage = nil
                 }
-                try await saveTaskContext(taskID: id)
+                try await saveConfirmedMerges(confirmed.map { [$0] } ?? [], on: task)
             }
         }
         let prepared = try await prepareRepositoryWorktrees(id)
@@ -751,15 +751,24 @@ extension BoardTaskManager {
             // Pull requests linked by URL alone hold the task back the same way.
             let originalLinkOnly = initialTask.linkedPullRequests
             let linkOnlyRecords = originalLinkOnly.filter { !$0.isPullRequestClosed }
+            var confirmations: [ConfirmedPullRequestMerge] = []
             if !(linkedRecords.isEmpty && linkOnlyRecords.isEmpty) && !allowUnmergedPullRequests && !skipMergeVerification {
                 let executable = try pullRequestService.resolveExecutable()
                 var unmerged: [Int] = []
                 for record in linkedRecords {
-                    let isMerged = try await pullRequestService.isMerged(record, executable: executable)
-                    if !isMerged, let number = record.pullRequestNumber { unmerged.append(number) }
+                    guard let number = record.pullRequestNumber else { continue }
+                    if let confirmed = try await pullRequestService.confirmedMerge(record, executable: executable) {
+                        confirmations.append(confirmed)
+                    } else {
+                        unmerged.append(number)
+                    }
                 }
                 for record in linkOnlyRecords where !record.isPullRequestMerged {
-                    if try await !pullRequestService.isMerged(linked: record, executable: executable) { unmerged.append(record.number) }
+                    if let confirmed = try await pullRequestService.confirmedMerge(linked: record, executable: executable) {
+                        confirmations.append(confirmed)
+                    } else {
+                        unmerged.append(record.number)
+                    }
                 }
                 if !unmerged.isEmpty {
                     throw PlayhouseManagerError.unmergedPullRequests(unmerged)
@@ -805,7 +814,7 @@ extension BoardTaskManager {
                 }
             }
             clearProgressReport(task)
-            try await saveTaskContext(taskID: id)
+            try await saveConfirmedMerges(confirmations, on: task)
             return BoardTaskRecord(task: task)
         } }
         if requestedSource == .review || !TaskStatus.manualDoneSources.contains(requestedSource) {
