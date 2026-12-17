@@ -262,6 +262,18 @@ class BridgeTestCases12:
             self.wait_for(self.launch_marker(executable, "resolve-ready").is_file, "The long turn should be held open.")
             before_steers = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=env)[0])
             original = next(message for message in before_steers["messages"] if message["text"] == prompt)
+
+            def reply_backlog_is_stored():
+                page = self.assert_success(self.call_cli(
+                    "conversation", "history", task_id, "--limit", "1", extra_environment=env
+                )[0])
+                messages = page["messages"]
+                return bool(messages and messages[-1]["turnID"] == original["turnID"]
+                            and messages[-1]["text"] in {"Live long history reply 99.", "Live long history reply 100."})
+
+            # The fixture's ready marker means it emitted the replies. Wait for the
+            # daemon to save them so both steers land on the newest page.
+            self.wait_for(reply_backlog_is_stored, "The held turn must store its replies before the later user messages are sent.")
             for text in later_prompts:
                 steered = self.assert_success(self.call_cli("conversation", "steer", task_id, "--message", text, extra_environment=env)[0])
                 self.assertTrue(steered["accepted"])
