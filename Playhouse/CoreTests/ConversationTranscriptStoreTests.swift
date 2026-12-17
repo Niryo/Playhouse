@@ -90,6 +90,24 @@ final class ConversationTranscriptStoreTests: XCTestCase {
             try touched.read(taskID, turns: .all, includeImages: false).turns.map { $0.activities.map(\.id) },
             [["a", "b", "compaction-3", "background", "c", "compaction-4", "d", "e"]]
         )
+
+        // A late activity from an older turn must use that turn's tail, even
+        // when the conversation already has a newer activity.
+        for store in [whole, touched] {
+            try addTurn(store, "newer", messageIDs: ["newer-message"])
+            try store.mutate(taskID, turns: .turn("newer").with(activities: .none)) { transcript in
+                transcript.turns[0].activities.append(call("newer-call", after: "newer-message"))
+            }
+        }
+        let late = call("late", after: "second")
+        try record(late, in: whole, loading: .all)
+        try record(late, in: touched, loading: .touched(id: late.id, backgroundTaskID: nil, compactions: false))
+        let expected = try whole.read(taskID, turns: .all, includeImages: false).turns
+        let actual = try touched.read(taskID, turns: .all, includeImages: false).turns
+        XCTAssertEqual(actual.map(\.activities), expected.map(\.activities))
+        XCTAssertEqual(actual.map(\.activityOrders), expected.map(\.activityOrders))
+        XCTAssertEqual(actual.map(\.messageOrders), expected.map(\.messageOrders))
+        XCTAssertLessThan(try XCTUnwrap(actual[0].activityOrders["late"]), try XCTUnwrap(actual[1].messageOrders["newer-message"]))
     }
 
     /// A turn loaded without its activities keeps them when its messages are written.
