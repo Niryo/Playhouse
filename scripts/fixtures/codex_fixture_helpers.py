@@ -327,7 +327,7 @@ def with_inline_suggestion(runtime, value):
     return {**value, "params": {**params, "item": tagged}}
 
 
-def write(runtime, value):
+def write(runtime, value, *, response=None):
     if isinstance(value, dict) and value.get("method") == "item/agentMessage/delta":
         runtime.DELTA_ITEMS = getattr(runtime, "DELTA_ITEMS", set()) | {(value.get("params") or {}).get("itemId")}
     original = value
@@ -362,7 +362,8 @@ def write(runtime, value):
             runtime.sys.stdout.write(runtime.json.dumps(notification, separators=(",", ":")) + "\n")
         runtime.sys.stdout.flush()
         value = {**value, "params": {**value["params"], "usage": dict(runtime.TURN_USAGE)}}
-    runtime.sys.stdout.write(runtime.json.dumps(value, separators=(",", ":")) + "\n")
+    frames = (value,) if response is None else (response, value)
+    runtime.sys.stdout.write("".join(runtime.json.dumps(frame, separators=(",", ":")) + "\n" for frame in frames))
     runtime.sys.stdout.flush()
 
 

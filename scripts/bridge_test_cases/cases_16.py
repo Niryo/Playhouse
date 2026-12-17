@@ -158,7 +158,7 @@ class BridgeTestCases16:
         self.assertTrue(any("Playhouse internal outcome nudge:" in m["text"] for m in later_turn[1:] if m["role"] == "user"),
                         "The later turn reported no outcome, so it got its own shown nudge.")
         assert_nudged_work(later["messages"][:later_start], "after a later turn")
-    # case-contract: test_codex_nudged_turn_work_stays_in_conversation | A Codex turn that reports no outcome receives Playhouse's private status nudge, and the nudged turn keeps working, with a message the user steers into it kept too: its commentary, its shell command, and its final answer are streamed and appear in fresh history after the earlier answer, with the shell command as a timeline tool row, and the completed outcome it reports moves the task to Review. Fresh history shows the nudge prompt Playhouse sent exactly once as its own message, with no placeholder replacing it; after a later ordinary turn the earlier nudge stays shown, the later turn's own nudge appears after its message, and no placeholder replaces either. The steered message is recorded inside the nudge turn it joined rather than as a turn of its own, and the transcript shows the turn's work above it and the final answer below it. The work the turn streams after the steer follows it, and while the turn still runs it renders below the steered message.
+    # case-contract: test_codex_nudged_turn_work_stays_in_conversation | A Codex turn that reports no outcome receives Playhouse's private status nudge, and the nudged turn keeps working, with a message the user steers into it kept too: its commentary, its shell command, and its final answer are streamed and appear in fresh history after the earlier answer, with the shell command as a timeline tool row, and the completed outcome it reports moves the task to Review. Fresh history shows the nudge prompt Playhouse sent exactly once as its own message, with no placeholder replacing it; after a later ordinary turn the earlier nudge stays shown, the later turn's own nudge appears after its message, and no placeholder replaces either. The steered message is recorded inside the nudge turn it joined rather than as a turn of its own, and the transcript shows the turn's work above it and the final answer below it. Commentary sent in the same stdout write as the steer acknowledgement streams after the steered message, renders below it while the turn still runs, and stays after it in fresh history.
     def test_codex_nudged_turn_work_stays_in_conversation(self):
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
         executable = self.data_directory / "codex-fixture-nudged-work-success"
@@ -195,16 +195,16 @@ class BridgeTestCases16:
             if process.poll() is None:
                 process.communicate(timeout=30)
         self.assert_success(response)
-        self.assertIn("Also double check the docs.", [e["payload"].get("message") for e in events if e["type"] == "steered_message"],
-                      "The steered message should stream even though it joined a private nudge turn.")
         commentary = "Codex is finishing the remaining check after the nudge."
         final_report = "Codex finished the remaining check after the nudge. Everything is done."
         finals = [event["payload"]["text"] for event in events if event["type"] == "assistant_final"]
         self.assertEqual(finals[-1:], [final_report], "The nudged turn's final answer should stream.")
         streamed = [(event["type"], event["payload"].get("message") or event["payload"].get("text")) for event in events]
-        steer_at = streamed.index(("steered_message", "Also double check the docs."))
+        steer_event = ("steered_message", "Also double check the docs.")
+        self.assertEqual(streamed.count(steer_event), 1, "The accepted steer should stream exactly once.")
+        steer_at = streamed.index(steer_event)
         self.assertLess(steer_at, streamed.index(("assistant_progress", commentary)),
-                        "The work the turn streams after the steer follows the steered message.")
+                        "Commentary sent with the acknowledgement follows the steer in the live stream.")
         self.assertLess(steer_at, len(streamed) - 1 - streamed[::-1].index(("assistant_final", final_report)),
                         "The final answer streamed after the steer follows the steered message.")
         self.assertIn("item_nudged_check_1", [event["payload"]["activity"]["id"] for event in events if event["type"] == "activity"],
@@ -221,6 +221,10 @@ class BridgeTestCases16:
                           f"{label}: the steered message that joined the nudge turn should stay in the conversation.")
             steer = next(m for m in history["messages"] if m["role"] == "user" and m["text"] == "Also double check the docs.")
             nudge = next(m for m in history["messages"] if m["role"] == "user" and "Playhouse internal outcome nudge:" in m["text"])
+            commentary_index = next(i for i, message in enumerate(history["messages"])
+                                    if message["role"] == "assistant" and message["text"] == commentary)
+            self.assertLess(history["messages"].index(steer), commentary_index,
+                            f"{label}: the recorded commentary stays after the steer.")
             self.assertIsNotNone(steer.get("turnID"))
             self.assertEqual(steer.get("turnID"), nudge.get("turnID"),
                              f"{label}: the steered message is recorded inside the nudge turn it joined, not as a turn of its own.")

@@ -292,8 +292,8 @@ extension CodexAppServerClient {
         runningTurnThreadIDs.removeAll()
         threadStatuses.removeAll()
 
-        for continuation in pendingRequests.values {
-            continuation.resume(throwing: error)
+        for pending in pendingRequests.values {
+            pending.continuation.resume(throwing: error)
         }
         pendingRequests.removeAll()
         for continuation in turnWaiters.values {

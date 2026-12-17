@@ -455,7 +455,7 @@ def serve_unix_socket(runtime, path):
     next_server_request_id = [500000]
     pending_server_requests = {}  # server request id -> message, until a client answers it
 
-    def send_frame(connection, payload, opcode=1):
+    def encode_frame(payload, opcode=1):
         header = bytes([0x80 | opcode])
         if len(payload) < 126:
             header += bytes([len(payload)])
@@ -463,13 +463,13 @@ def serve_unix_socket(runtime, path):
             header += bytes([126]) + struct.pack(">H", len(payload))
         else:
             header += bytes([127]) + struct.pack(">Q", len(payload))
+        return header + payload
+
+    def send_frames(connection, frames):
         try:
-            connection.sock.sendall(header + payload)
+            connection.sock.sendall(frames)
         except OSError:
             close(connection)
-
-    def send_json(connection, value):
-        send_frame(connection, runtime.json.dumps(value, separators=(",", ":")).encode())
 
     def close(connection):
         if connection in connections:
@@ -496,18 +496,22 @@ def serve_unix_socket(runtime, path):
         child.stdin.write((runtime.json.dumps(message, separators=(",", ":")) + "\n").encode())
         child.stdin.flush()
 
-    def from_child(message):
+    def from_child(message, outgoing):
+        def queue_json(connection, value):
+            payload = runtime.json.dumps(value, separators=(",", ":")).encode()
+            outgoing.setdefault(connection, bytearray()).extend(encode_frame(payload))
+
         if "method" not in message and "id" in message and message["id"] in client_requests:
             connection, client_id, method, params = client_requests.pop(message["id"])
             if connection in connections:
-                send_json(connection, {**message, "id": client_id})
+                queue_json(connection, {**message, "id": client_id})
             if method == "thread/resume" and connection in connections:
                 # Codex sends a resumed thread's pending requests to the new subscriber.
                 thread_id = params.get("threadId")
                 for request in pending_server_requests.values():
                     if (request.get("params") or {}).get("threadId") in (thread_id, None):
                         log({"event": "resent_request", "connection": connection.id, "id": request["id"]})
-                        send_json(connection, request)
+                        queue_json(connection, request)
             return
         if "method" in message and "id" in message:
             relay_id = next_server_request_id[0]
@@ -516,7 +520,7 @@ def serve_unix_socket(runtime, path):
             message = {**message, "id": relay_id}
             pending_server_requests[relay_id] = message
         for connection in list(connections):
-            send_json(connection, message)
+            queue_json(connection, message)
 
     def handshake(connection):
         if b"\r\n\r\n" not in connection.buffer:
@@ -557,7 +561,7 @@ def serve_unix_socket(runtime, path):
                 close(connection)
                 return
             if opcode == 9:
-                send_frame(connection, payload, opcode=10)
+                send_frames(connection, encode_frame(payload, opcode=10))
                 continue
             if opcode in (0, 1, 2):
                 connection.message += payload
@@ -584,12 +588,16 @@ def serve_unix_socket(runtime, path):
                     child.wait()
                     return child.returncode or 0
                 child_buffer += chunk
+                # Preserve back-to-back child output on the socket as separate frames in one write.
+                outgoing = {}
                 while b"\n" in child_buffer:
                     line, child_buffer = child_buffer.split(b"\n", 1)
                     try:
-                        from_child(runtime.json.loads(line))
+                        from_child(runtime.json.loads(line), outgoing)
                     except runtime.json.JSONDecodeError:
                         pass
+                for connection, framed_messages in outgoing.items():
+                    send_frames(connection, framed_messages)
             else:
                 connection = next(c for c in connections if c.sock is source)
                 try:
