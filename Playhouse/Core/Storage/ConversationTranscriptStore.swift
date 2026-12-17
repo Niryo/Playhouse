@@ -1468,12 +1468,29 @@ package final class ConversationTranscriptStore {
         }
         var messageOrders = try places("conversation_messages")
         // A turn loaded without all of its activities knows the places of those it loaded, and
-        // of the rest needs only the last one. `+seq` keeps SQLite on the turn's own index
-        // rather than walking the whole conversation's from its end.
+        // of the rest needs only the last one. In the active turn it is typically also
+        // the conversation's last activity, which the order index finds without a scan.
         var activityOrders: [String: Int?] = turn.partialActivityPositions == nil
             ? try places("conversation_activities") : (previous?.activityOrders ?? [:]).mapValues { $0 }
-        var lastStored = turn.partialActivityPositions == nil ? nil
-            : try Int.fetchOne(db, sql: "SELECT MAX(+seq) FROM conversation_activities WHERE task_id = ? AND turn_id = ?", arguments: [key, turn.id])
+        var lastStored: Int?
+        if turn.partialActivityPositions != nil {
+            let tail = try Row.fetchOne(db, sql: """
+                SELECT turn_id, seq FROM conversation_activities INDEXED BY conversation_activities_order
+                WHERE task_id = ? AND seq IS NOT NULL ORDER BY seq DESC LIMIT 1
+                """, arguments: [key])
+            if let tail {
+                if tail["turn_id"] as String == turn.id {
+                    lastStored = tail["seq"]
+                } else {
+                    // A late append to an older turn still belongs before the later
+                    // turns. Read only this turn's order numbers from its covering index.
+                    lastStored = try Int.fetchOne(db, sql: """
+                        SELECT MAX(+seq) FROM conversation_activities INDEXED BY conversation_activities_turn
+                        WHERE task_id = ? AND turn_id = ?
+                        """, arguments: [key, turn.id])
+                }
+            }
+        }
         func set(_ table: String, _ id: String, _ order: Int) throws {
             try db.execute(sql: "UPDATE \(table) SET seq = ? WHERE task_id = ? AND turn_id = ? AND id = ?", arguments: [order, key, turn.id, id])
         }
@@ -1615,7 +1632,12 @@ package final class ConversationTranscriptStore {
         guard var positions = turn.partialActivityPositions else { return nil }
         guard turn.activities.contains(where: { positions[$0.id] == nil }) else { return positions }
         var next = try Int.fetchOne(
-            db, sql: "SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_activities WHERE task_id = ? AND turn_id = ?", arguments: [key, turn.id]
+            db,
+            sql: """
+            SELECT position + 1 FROM conversation_activities INDEXED BY conversation_activities_turn
+            WHERE task_id = ? AND turn_id = ? ORDER BY position DESC LIMIT 1
+            """,
+            arguments: [key, turn.id]
         ) ?? 0
         for (index, activity) in turn.activities.enumerated() where positions[activity.id] == nil {
             if index < original.count, !ids.contains(original[index].id), let slot = positions.removeValue(forKey: original[index].id) {
