@@ -13,7 +13,9 @@ extension ConversationManager {
         afterMessageID: String? = nil,
         chatPageID: String? = nil,
         includesImageData: Bool = false,
-        keepsLiveToolCalls: Bool = false
+        keepsLiveToolCalls: Bool = false,
+        checkingSubmission submittedText: String? = nil,
+        submittedAfter anchorID: String? = nil
     ) async throws -> ConversationHistory {
         if let messageLimit, messageLimit < 1 {
             throw BridgeCommandError(code: "invalid_argument", message: "The history limit must be a positive number of messages.")
@@ -134,6 +136,18 @@ extension ConversationManager {
                 return message
             }
         }
+        if let submittedText {
+            let stored = try latestUserTurnPrompt(taskID, after: anchorID)
+            history.submissionIsRecorded = stored.map { Self.matchesSubmittedPrompt($0, submitted: submittedText) } ?? false
+        }
+        if let pending = try tasks.conversationSubject(taskID).pendingSubmittedPrompt, !pending.isEmpty {
+            // During launch the preceding turn may have started with exactly the same text.
+            let recorded = ConversationTurnLaunch.isPromptSubmissionUnrecorded(taskID)
+                ? nil : try latestUserTurnPrompt(taskID)
+            if recorded.map({ Self.matchesSubmittedPrompt($0, submitted: pending) }) != true {
+                history.unrecordedSubmittedPrompt = pending
+            }
+        }
         PlayhouseDiagnostics.record("conversation.history.read", fields: [
             "taskID": taskID.uuidString,
             "source": source,
@@ -150,6 +164,18 @@ extension ConversationManager {
             "omittedActivityCount": String(history.omittedActivityCount ?? 0),
         ])
         return history
+    }
+
+    private func latestUserTurnPrompt(_ taskID: UUID, after anchorID: String? = nil) throws -> String? {
+        try transcripts.latestTurnPrompt(taskID, after: anchorID) {
+            !Self.isPrivateOutcomeReminderPrompt($0) && !PrivateOutcomeNudgeMarker.matches($0)
+                && !ProviderAutomaticNotice.matches($0)
+        }
+    }
+
+    private static func matchesSubmittedPrompt(_ stored: String, submitted: String) -> Bool {
+        MentionText.sameUserText(stored, submitted)
+            || (submitted == PrivatePromptPlaceholder.recoveryAnswer && PrivatePromptPlaceholder.isRecoveryAnswer(stored))
     }
 
     package func toolCalls(

@@ -1329,7 +1329,11 @@ extension PlayhouseCLI {
                 return BridgeRequest(command: "conversation.events.subscribe", arguments: arguments)
             case "history":
                 let options = Array(tail.dropFirst())
-                let flags = try parseFlags(options.filter { $0 != "--defer-images" && $0 != "--defer-tool-calls" && $0 != "--include-task" }, valueFlags: ["--limit", "--before", "--after", "--page"])
+                let switches: Set = ["--defer-images", "--defer-tool-calls", "--include-task"]
+                let flags = try parseFlags(
+                    options.filter { !switches.contains($0) },
+                    valueFlags: ["--limit", "--before", "--after", "--page", "--check-submission", "--submitted-after"]
+                )
                 var arguments: [String: BridgeValue] = ["taskID": .string(id)]
                 if let limit = flags["--limit"]?.first { arguments["limit"] = .string(limit) }
                 if let before = flags["--before"]?.first { arguments["before"] = .string(before) }
@@ -1337,6 +1341,13 @@ extension PlayhouseCLI {
                 if let page = flags["--page"]?.first { arguments["page"] = .string(page) }
                 if options.contains("--defer-images") { arguments["deferImages"] = .boolean(true) }
                 if options.contains("--defer-tool-calls") { arguments["deferToolCalls"] = .boolean(true) }
+                if let prompt = flags["--check-submission"]?.first { arguments["checkSubmission"] = .string(prompt) }
+                if let anchor = flags["--submitted-after"]?.first {
+                    guard flags["--check-submission"] != nil else {
+                        throw CLIError.usage("--submitted-after requires --check-submission.")
+                    }
+                    arguments["submittedAfter"] = .string(anchor)
+                }
                 if options.contains("--include-task") { arguments["includeTask"] = .boolean(true) }
                 return BridgeRequest(command: "conversation.history", arguments: arguments)
             case "tool-calls":

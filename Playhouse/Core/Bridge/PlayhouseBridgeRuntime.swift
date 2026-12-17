@@ -633,7 +633,9 @@ package final class PlayhouseBridgeRuntime {
                     afterMessageID: request.arguments["after"]?.string,
                     chatPageID: request.arguments["page"]?.string,
                     includesImageData: true,
-                    keepsLiveToolCalls: (try? taskManager.hasConversationTurnReservation(taskID)) == true
+                    keepsLiveToolCalls: (try? taskManager.hasConversationTurnReservation(taskID)) == true,
+                    checkingSubmission: request.arguments["checkSubmission"]?.string,
+                    submittedAfter: request.arguments["submittedAfter"]?.string
                 ))
                 // A window opening the task reads the record this read reconciled, rather than
                 // reconciling it again in a request of its own.

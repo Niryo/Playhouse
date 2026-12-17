@@ -86,6 +86,8 @@ package struct RemoteConversationManager {
         beforeMessageID: String? = nil,
         afterMessageID: String? = nil,
         chatPageID: String? = nil,
+        checkingSubmission submittedText: String? = nil,
+        submittedAfter anchorID: String? = nil,
         onActionRequest: @escaping () -> Void = {}
     ) async throws -> ConversationHistory {
         // The window loads earlier messages' images as it shows them (`messageImages`).
@@ -94,6 +96,8 @@ package struct RemoteConversationManager {
         if let beforeMessageID { arguments["before"] = .string(beforeMessageID) }
         if let afterMessageID { arguments["after"] = .string(afterMessageID) }
         if let chatPageID { arguments["page"] = .string(chatPageID) }
+        if let submittedText { arguments["checkSubmission"] = .string(submittedText) }
+        if let anchorID { arguments["submittedAfter"] = .string(anchorID) }
         // A read changes no running turn, so it doesn't re-read the runtime state either: the
         // subscription keeps that current, and a fresh copy re-rendered every view watching it.
         let result = try await daemon.call("conversation.history", arguments) { event in

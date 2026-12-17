@@ -998,19 +998,22 @@ extension TaskConversationView {
                         messages.firstIndex { $0.id == first.id }
                     }
                 }
-                for liveMessage in messages[(pageStart ?? messages.startIndex)...] where !liveMessage.text.isEmpty {
-                    if let persistedIndex = mergedMessages.firstIndex(where: { $0.id == liveMessage.id }) {
-                        if mergedMessages[persistedIndex].text.isEmpty {
-                            mergedMessages[persistedIndex] = liveMessage
+                if pageStart != nil || (history.earlierMessageCount ?? 0) == 0 {
+                    for liveMessage in messages[(pageStart ?? messages.startIndex)...]
+                        where !liveMessage.text.isEmpty && liveMessage.id != submittedPromptBubbleID {
+                        if let persistedIndex = mergedMessages.firstIndex(where: { $0.id == liveMessage.id }) {
+                            if mergedMessages[persistedIndex].text.isEmpty {
+                                mergedMessages[persistedIndex] = liveMessage
+                            }
+                            continue
                         }
-                        continue
-                    }
-                    // A sent message is persisted with its mention block, which the live copy lacks.
-                    let alreadyPersisted = mergedMessages.contains {
-                        $0.role == liveMessage.role && MentionText.sameUserText($0.text, liveMessage.text)
-                    }
-                    if !alreadyPersisted {
-                        mergedMessages.append(liveMessage)
+                        // A sent message is persisted with its mention block, which the live copy lacks.
+                        let alreadyPersisted = mergedMessages.contains {
+                            $0.role == liveMessage.role && MentionText.sameUserText($0.text, liveMessage.text)
+                        }
+                        if !alreadyPersisted {
+                            mergedMessages.append(liveMessage)
+                        }
                     }
                 }
             }
