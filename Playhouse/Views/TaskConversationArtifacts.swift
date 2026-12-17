@@ -17,15 +17,22 @@ extension TaskConversationView {
                     AtomStack(common: AtomCommon(fillWidth: true, fillHeight: true)) { conversationPanelBody }
                         .accessibilityHidden(isShowing && isCompact)
                     if isShowing && !isCompact {
-                        artifactSplitHandle(width: width, minWidth: minWidth, maxWidth: maxWidth)
-                        artifactPane(width: width)
+                        AtomStack(props: StackProps(axis: "h", spacing: 0)) {
+                            artifactSplitHandle(width: width, minWidth: minWidth, maxWidth: maxWidth)
+                            artifactPane(width: width)
+                        }
+                        .transition(.move(edge: .trailing))
                     }
                 }
             } overlay: {
                 if isShowing && isCompact {
                     artifactPane(width: min(420, Double(geometry.size.width)))
+                        .transition(.move(edge: .trailing))
                 }
             }
+            #if os(macOS)
+            .animation(reduceArtifactSidebarMotion ? nil : .easeInOut(duration: 0.24), value: isShowing)
+            #endif
         }
     }
 
@@ -54,13 +61,14 @@ extension TaskConversationView {
             ) {
                 artifactTabs(selectedID: selected?.id)
                 AtomButton(
-                    common: AtomCommon(testID: "hide-artifacts", label: "Close artifacts", width: 26, height: 26),
+                    props: ButtonProps(emphasis: 3),
+                    common: AtomCommon(testID: "hide-artifacts", label: "Hide artifacts sidebar", help: "Hide artifacts sidebar", width: 26, height: 26),
                     action: {
                         artifactsPresented = false
                         artifactPaneDismissed = true
                     }
                 ) {
-                    AtomIcon(props: IconProps(name: PHIcon.xmark.name, size: 11))
+                    AtomIcon(props: IconProps(name: PHIcon.chevronRight.name, size: 10, weight: "semibold"))
                 }
             }
             panelRule(opacity: 0.1)

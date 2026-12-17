@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The pane can be closed and reopened, and published artifacts remain available after reopening or restarting.
+    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
     func test_conversation_artifact_previews() throws {
         let source = WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui")
         let executable = dataDirectory.appendingPathComponent("codex-fixture-artifacts-serial-success-wait")
@@ -48,7 +48,9 @@ extension PlayhouseUITests {
         let headerWidth = header.frame.width
         let html = try declare("html", "Overview")
         let pane = element("artifact-pane")
-        XCTAssertTrue(pane.waitToExist(timeout: 10))
+        XCTAssertTrue(waitUntil({
+            pane.exists && abs(pane.frame.maxX - header.frame.maxX) <= 2
+        }, timeout: 10))
         XCTAssertGreaterThanOrEqual(pane.frame.minX + 2, composer.frame.maxX)
         XCTAssertGreaterThanOrEqual(pane.frame.minY + 2, header.frame.maxY)
         XCTAssertEqual(pane.frame.maxX, header.frame.maxX, accuracy: 2)
@@ -113,13 +115,80 @@ extension PlayhouseUITests {
         element("artifact-tab-\(video.id.uppercased())").click()
         assertPreviewColor((0.65, 0.88, 0.82))
         attachScreenshot(named: "Artifact video preview", within: app.windows.firstMatch)
-        element("hide-artifacts").click()
-        XCTAssertTrue(element("show-artifacts").waitToExist(timeout: 5))
-        XCTAssertFalse(pane.exists)
+
+        tabs[0].click()
+        let overview = app.webViews.staticTexts["Updated artifact overview"]
+        XCTAssertTrue(overview.waitToExist(timeout: 10))
+        // Track the native tab title so the result does not depend on when the web view paints.
+        let tabRow = pane.frame.intersection(CGRect(
+            x: pane.frame.minX, y: tabStrip.frame.minY, width: pane.frame.width, height: tabStrip.frame.height
+        ))
+        func overviewTabPosition(in shot: XCUIScreenshot) -> CGFloat? {
+            guard let region = regionImage(of: shot, frames: [tabRow], padding: 0),
+                  let image = region.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            let request = VNRecognizeTextRequest()
+            request.usesLanguageCorrection = false
+            try? VNImageRequestHandler(cgImage: image).perform([request])
+            for observation in request.results ?? [] {
+                guard let text = observation.topCandidates(1).first,
+                      let range = text.string.range(of: "Overview"),
+                      let word = try? text.boundingBox(for: range) else { continue }
+                return word.boundingBox.minX * tabRow.width
+            }
+            return nil
+        }
+        let settledTabPosition = try XCTUnwrap(overviewTabPosition(in: XCUIScreen.main.screenshot()))
+        func clickAndCheckSidebarSlide(_ button: XCUIElement, named name: String) throws {
+            let windowFrame = app.windows.firstMatch.frame
+            var frames: [XCUIScreenshot] = []
+            // XCTest spins the main run loop during the click. Capture there to sample
+            // rendered frames before the click returns with the layout settled.
+            let sampler = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+                frames.append(XCUIScreen.main.screenshot())
+                if frames.count > 24 { frames.removeFirst() }
+            }
+            RunLoop.main.add(sampler, forMode: .common)
+            button.click()
+            sampler.invalidate()
+            let sampledTabs = frames.compactMap { shot in
+                overviewTabPosition(in: shot).map { (shot: shot, position: $0) }
+            }
+            let capturedSlide = sampledTabs.first { sample in
+                let position = sample.position
+                return position > settledTabPosition + 14
+            }?.shot
+            let frame = try XCTUnwrap(
+                capturedSlide,
+                "\(name) should show an intermediate frame at the right edge. Resting x: \(settledTabPosition). "
+                    + "Tab positions from \(frames.count) frames: \(sampledTabs.map(\.position))."
+            )
+            let image = try XCTUnwrap(regionImage(of: frame, frames: [windowFrame], padding: 0))
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let hideSidebar = element("hide-artifacts")
+        XCTAssertEqual(hideSidebar.label, "Hide artifacts sidebar")
+        attachElementScreenshot(hideSidebar, named: "Hide artifacts chevron")
+        try clickAndCheckSidebarSlide(hideSidebar, named: "Artifacts sidebar sliding closed")
+        let showSidebar = element("show-artifacts")
+        XCTAssertTrue(waitUntil({
+            showSidebar.exists && !pane.exists
+        }, timeout: 5))
+        XCTAssertEqual(showSidebar.label, "Show artifacts sidebar")
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        attachAppWindowScreenshot(named: "Artifacts sidebar closed")
+        attachElementScreenshot(showSidebar, named: "Show artifacts handle")
         let unfinished = try declare("pdf", "Unfinished")
         XCTAssertFalse(waitUntil({ pane.exists }, timeout: 0.8))
-        element("show-artifacts").click()
-        assertPreviewColor((0.65, 0.88, 0.82))
+        try clickAndCheckSidebarSlide(showSidebar, named: "Artifacts sidebar sliding open")
+        XCTAssertTrue(waitUntil({
+            pane.exists && !showSidebar.exists && abs(pane.frame.maxX - header.frame.maxX) <= 2
+        }, timeout: 5))
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        XCTAssertTrue(overview.waitToExist(timeout: 10))
+        attachAppWindowScreenshot(named: "Artifacts sidebar reopened")
         let unfinishedTab = element("artifact-tab-\(unfinished.id.uppercased())")
         XCTAssertTrue(unfinishedTab.waitToExist(timeout: 5))
         unfinishedTab.click()

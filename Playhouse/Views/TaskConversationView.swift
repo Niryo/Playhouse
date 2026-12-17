@@ -57,6 +57,9 @@ package struct TaskConversationView: PHView {
     @PHEnvironment(ConversationRuntimeModel.self) package var runtimeModel
     @PHState package var runtimeSlice = ConversationRuntimeSliceObserver()
     @PHEnvironment(\.colorScheme) package var colorScheme
+    #if os(macOS)
+    @PHEnvironment(\.accessibilityReduceMotion) var reduceArtifactSidebarMotion
+    #endif
     @PHAppStorage(WorkspaceSettings.defaultParentFolderKey, store: WorkspaceSettings.preferencesStore) package var defaultParentFolderPath = ""
 
     package let task: any ConversationSubject

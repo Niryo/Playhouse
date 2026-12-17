@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases17.swift.
 extension LinuxUIFixture {
-    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The pane can be closed and reopened, and published artifacts remain available after reopening or restarting.
+    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
     func test_conversation_artifact_previews() throws {
         let executable = try installCodexFixtureExecutable(named: "codex-fixture-artifacts-serial-success-wait")
         let release = URL(fileURLWithPath: executable.path + ".resolve-continue")
@@ -90,14 +90,30 @@ extension LinuxUIFixture {
         try click(waitFor("artifact-tab-\(video.id.uppercased())"))
         try assertPreviewColor(0.56, 0.85, 0.77)
         try attach("Artifact video preview")
-        try click(waitFor("hide-artifacts"))
+        try click(waitFor("artifact-tab-\(html.id.uppercased())"))
+        try assertPreviewColor(0.44, 0.11, 0.53)
+        let hideSidebar = try waitFor("hide-artifacts")
+        try assert(hideSidebar.label == "Hide artifacts sidebar", "The hide control describes its action.")
+        try click(hideSidebar)
         try waitForAbsence("artifact-pane")
+        let showSidebar = try waitFor("show-artifacts")
+        try assert(showSidebar.label == "Show artifacts sidebar", "The show control describes its action.")
+        try assert(abs(try waitFor("conversation-header").width - header.width) <= 2,
+                   "Closing the artifact pane preserves header width.")
+        try attach("Artifacts sidebar closed")
         let unfinished = try declare("pdf", "Unfinished")
         try assertStaysFalse(for: .seconds(1), "New declarations preserve manual dismissal.") {
             try query("artifact-pane") != nil
         }
         try click(waitFor("show-artifacts"))
-        try assertPreviewColor(0.56, 0.85, 0.77)
+        try waitForAbsence("show-artifacts")
+        let reopenedPane = try waitFor("artifact-pane")
+        let reopenedHeader = try waitFor("conversation-header")
+        try assert(abs(reopenedPane.left + reopenedPane.width - reopenedHeader.left - reopenedHeader.width) <= 2,
+                   "The reopened pane sits against the right edge.")
+        try assert(abs(reopenedHeader.width - header.width) <= 2, "Reopening preserves header width.")
+        try assertPreviewColor(0.44, 0.11, 0.53)
+        try attach("Artifacts sidebar reopened")
         try click(waitFor("artifact-tab-\(unfinished.id.uppercased())"))
         _ = try waitFor("artifact-status-message", containing: "Generating")
 
