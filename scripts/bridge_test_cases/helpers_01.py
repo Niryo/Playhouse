@@ -442,7 +442,11 @@ class BridgeTestHelpers01:
         set) and returns that command's logged result; the turn itself keeps running."""
         output = Path(str(executable) + ".reattach-close-turn-output")
         before = len(self.jsonl(output))
-        Path(str(executable) + ".reattach-close-turn").write_text(new_title or "", encoding="utf-8")
+        marker = Path(str(executable) + ".reattach-close-turn")
+        staging = marker.with_suffix(".reattach-close-turn.tmp")
+        # The running provider may consume the marker as soon as it exists.
+        staging.write_text(new_title or "", encoding="utf-8")
+        staging.replace(marker)
         self.wait_for(lambda: len(self.jsonl(output)) > before, "The held chat turn runs close-turn.")
         result = self.jsonl(output)[-1]
         self.assertEqual(result["returncode"], 0, result)

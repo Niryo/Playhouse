@@ -160,8 +160,7 @@ extension TaskConversationView {
                 // Labels slid out before the chat grew too narrow for them stay folded when it widens,
                 // and the parts that vanished under the pointer no longer count as hovered.
                 if !offers {
-                    revealsChatPageAnchors = false
-                    hoveredChatPageAnchorsParts = []
+                    resetChatPageAnchorsHover()
                 }
             }
             .onChange(of: isLoadingHistory) { _, isLoading in

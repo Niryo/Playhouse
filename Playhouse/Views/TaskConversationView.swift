@@ -227,9 +227,8 @@ package struct TaskConversationView: PHView {
     package var pinsChatPageAnchors = false
     /// Whether hovering the handle slid the unlocked page labels out.
     @PHState package var revealsChatPageAnchors = false
-    /// Folds the hovered-out labels back in after a short grace, so the pointer can cross from
-    /// the handle to the labels without them closing.
-    @PHState package var chatPageAnchorsCollapse: Task<Void, Never>?
+    /// The pending hover reveal or collapse.
+    @PHState package var chatPageAnchorsHoverTransition: Task<Void, Never>?
     /// Which of the handle and the slid-out labels the pointer is over.
     @PHState package var hoveredChatPageAnchorsParts: Set<ChatPageAnchorsHoverPart> = []
     /// Earlier chat pages the next message recalls into the agent's context.
@@ -1069,6 +1068,7 @@ package struct TaskConversationView: PHView {
             changeWatcher?.stop()
             changeWatcher = nil
             subagentRefresh?.cancel()
+            resetChatPageAnchorsHover()
             terminalSession.terminate()
             // Switching tasks replaces this view without going back first.
             if !isReadOnly, isDraftUnsaved { persistDraft(reportingErrors: false) }
