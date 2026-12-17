@@ -53,6 +53,9 @@ def start_turn(runtime, _session_state, message):
         return
     _session_state.fail_marker = runtime.Path(str(runtime.sys.argv[0]) + ".fail-next-turn-start")
     if _session_state.serial_mode and _session_state.fail_marker.exists():
+        if _session_state.async_mode:
+            rejected_mode = message.get("params", {}).get("collaborationMode", {}).get("mode", "")
+            runtime.Path(str(runtime.sys.argv[0]) + ".rejected-turn-mode").write_text(rejected_mode, encoding="utf-8")
         _session_state.fail_marker.unlink(missing_ok=True)
         runtime.write({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32099, "message": "Fixture rejected the targeted queued turn."}})
         return
@@ -161,6 +164,7 @@ def start_turn(runtime, _session_state, message):
             or ""
         )
         runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"turn": {"id": runtime.TURN_ID, "status": "inProgress"}}})
+        work_items = runtime.nudged_work_items(len(saved.get("turns", [])) - 1)
         if runtime.Path(str(runtime.sys.argv[0]) + ".nudged-steer-pause").exists():
             # The test steers this running nudge turn, as a user can.
             runtime.Path(str(runtime.sys.argv[0]) + ".nudged-steer-ready").write_text("The nudged turn is waiting for a steer.\n", encoding="utf-8")
@@ -182,7 +186,11 @@ def start_turn(runtime, _session_state, message):
                     runtime.write({"jsonrpc": "2.0", "id": _session_state.incoming["id"], "error": {"code": -32000, "message": "No matching active turn."}})
                     continue
                 steered_text = "\n".join(item.get("text", "") for item in steer_params.get("input", []) if item.get("type") == "text")
-                runtime.write({"jsonrpc": "2.0", "id": _session_state.incoming["id"], "result": {"turnId": runtime.TURN_ID}})
+                # Put the acknowledgement and immediate commentary in one stdout write
+                # so the transport can consume both before the request waiter resumes.
+                runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
+                    "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID, "item": work_items.pop(0),
+                }}, response={"jsonrpc": "2.0", "id": _session_state.incoming["id"], "result": {"turnId": runtime.TURN_ID}})
                 steered_history = _session_state.serial_history()
                 steered_history["steerRequests"] = steered_history.get("steerRequests", []) + [steer_params]
                 _session_state.history_path.write_text(runtime.json.dumps(steered_history), encoding="utf-8")
@@ -192,7 +200,7 @@ def start_turn(runtime, _session_state, message):
             # instead of waiting out the steer deadline.
             runtime.Path(str(runtime.sys.argv[0]) + ".nudged-steer-pause").unlink(missing_ok=True)
             runtime.Path(str(runtime.sys.argv[0]) + ".nudged-steer-ready").unlink(missing_ok=True)
-        for _session_state.item in runtime.nudged_work_items(len(saved.get("turns", [])) - 1):
+        for _session_state.item in work_items:
             nudged_final = runtime.Path(str(runtime.sys.argv[0]) + ".nudged-final")
             if _session_state.item.get("phase") == "final_answer" and runtime.Path(f"{nudged_final}-pause").exists():
                 # The test reads the transcript while the steered turn is still running.

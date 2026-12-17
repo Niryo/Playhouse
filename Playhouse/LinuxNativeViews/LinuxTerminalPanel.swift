@@ -394,7 +394,7 @@ private struct LinuxTerminalHost: GtkWidgetRepresentable {
     func makeCoordinator() -> LinuxTerminalHostCoordinator { LinuxTerminalHostCoordinator() }
 
     func makeGtkWidget(context: Context) -> Gtk.Widget {
-        let box = Gtk.Widget(gtk_box_new(GTK_ORIENTATION_VERTICAL, 0))
+        let box = Gtk.Widget(playhouse_gtk_vertical_box_new())
         gtk_widget_set_hexpand(box.widgetPointer, 1)
         gtk_widget_set_vexpand(box.widgetPointer, 1)
         return box

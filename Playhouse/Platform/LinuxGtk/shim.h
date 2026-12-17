@@ -8,6 +8,16 @@
 #include <string.h>
 #include <malloc.h>
 
+// Keep these GTK enum constants in C: GTK headers enter the Swift build through
+// multiple Clang modules, which can hide the constants in whole-module builds.
+static inline void playhouse_gtk_widget_fill_horizontally(GtkWidget *widget) {
+    gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
+}
+
+static inline GtkWidget *playhouse_gtk_vertical_box_new(void) {
+    return gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+}
+
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
 static inline void playhouse_gtk_accessibility(void *widget, const char *identifier,
@@ -962,12 +972,33 @@ static inline void playhouse_menu_button_open_as_menu(GtkWidget *button) {
     gtk_menu_button_set_create_popup_func(menu, playhouse_menu_button_align_popup, NULL, NULL);
 }
 
-/// GTK draws its own widgets (entries, scrollbars, popovers) from the theme's light or dark
-/// variant; SwiftCrossUI's GTK backend can't set a window's color scheme, so the app sets it,
-/// and the popups' colors with it.
-static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
+/// GTK draws what the app's own CSS leaves unstyled (entries, scrollbars, popovers, the window
+/// buttons) from the theme in GtkSettings, which the desktop chooses: GNOME's XSETTINGS, a
+/// settings.ini or the portal name its theme (adw-gtk3, Yaru, …) and its light or dark scheme. As
+/// macOS draws every app from one system appearance, the app pins GTK's own built-in theme
+/// (Adwaita, named Default, which GTK loads from its resources before any theme folder of that
+/// name), so every desktop renders the same base; a value the application sets is one the
+/// desktop's settings never overwrite, as libadwaita does. GTK_THEME, GTK's debugging override,
+/// still wins, as it does over libadwaita. Idempotent; call it before the window's first frame.
+static inline void playhouse_gtk_pin_theme(void) {
     GtkSettings *settings = gtk_settings_get_default();
-    if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", dark, NULL);
+    if (!settings || g_object_get_data(G_OBJECT(settings), "playhouse-theme-pinned")) return;
+    g_object_set_data(G_OBJECT(settings), "playhouse-theme-pinned", settings);
+    g_object_set(settings, "gtk-theme-name", "Default", NULL);
+}
+
+/// The app's Theme setting as GTK's color scheme, which picks the pinned theme's light or dark
+/// variant for GTK's own widgets (SwiftCrossUI's GTK backend can't set a window's), and the
+/// popups' colors. The application's value outranks the desktop's (the portal's), and it replaces
+/// gtk-application-prefer-dark-theme, which GTK 4.24 deprecates. The theme is pinned first:
+/// GTK 4.22 resets its theme's scheme when it loads a theme.
+static inline void playhouse_gtk_set_color_scheme(gboolean dark) {
+    playhouse_gtk_pin_theme();
+    GtkSettings *settings = gtk_settings_get_default();
+    if (settings) {
+        g_object_set(settings, "gtk-interface-color-scheme",
+                     dark ? GTK_INTERFACE_COLOR_SCHEME_DARK : GTK_INTERFACE_COLOR_SCHEME_LIGHT, NULL);
+    }
     GdkDisplay *display = gdk_display_get_default();
     if (display) g_object_set_data(G_OBJECT(display), "playhouse-popups-light", dark ? NULL : GINT_TO_POINTER(1));
     playhouse_popups_install();

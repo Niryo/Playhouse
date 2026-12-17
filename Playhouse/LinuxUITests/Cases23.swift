@@ -80,7 +80,7 @@ extension LinuxUIFixture {
         try assertTaskVisible("Non-blocking question", inColumn: "Waiting Response")
     }
 
-    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses.
+    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
     func test_codex_async_questions_render_and_reply_as_followup() throws {
         _ = try cli(["task", "create", "--title", "Async Codex question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-async-question").path
@@ -89,6 +89,7 @@ extension LinuxUIFixture {
         try Data(Self.linuxFixtureHoldSeconds.utf8).write(to: fixture.root.appendingPathComponent("codex-fixture-async-question.question-hold-seconds"))
         try launchApp(defaultParent: fixture.parent.path)
         try openTask(named: "Async Codex question")
+        try setPlanMode(true)
         try click(waitFor("message-composer"))
         try type("Ask an async question.")
         try click(waitFor("send-message-button") { $0.enabled })
@@ -155,6 +156,7 @@ extension LinuxUIFixture {
         try assert(try revealInConversation(laterAnswerID), "The later question's answer field should scroll into view.")
         try click(waitFor(laterAnswerID))
         try type("Finish after the turn.")
+        try setPlanMode(false)
         try click(waitFor("submit-async-questions-item_playhouse_async_later_question") { $0.enabled })
         let laterAnswer = "Answers received: One more check: Finish after the turn."
         try waitUntil(timeout: .seconds(15), "A question answered after its original turn must refresh the visible conversation.") {
@@ -162,6 +164,12 @@ extension LinuxUIFixture {
                 || self.scrollTranscriptUntilExists("assistant-message-*", containing: laterAnswer) != nil
         }
         try assert(try waitFor("message-composer").text == "An unsent draft stays here.", "The draft survives the later answer.")
+        let fixtureHistory = fixture.root.appendingPathComponent("codex-fixture-async-question.history")
+        let turns = codexFixtureHistory(fixtureHistory)["messages"] as? [[String: Any]] ?? []
+        try assert(turns.first { $0["userMessage"] as? String == "Ask an async question." }?["conversationMode"] as? String == "plan",
+                   "The original async question was asked in Plan.")
+        try assert(turns.first { $0["userMessage"] as? String == "One more check: Finish after the turn." }?["conversationMode"] as? String == "default",
+                   "The later answer starts in explicitly selected Code mode.")
         try attach("Both async questions answered with their responses")
         try click(waitFor("back-to-board-button"))
         try openTask(named: "Async Codex question")
@@ -173,7 +181,7 @@ extension LinuxUIFixture {
         try assert(try waitFor("message-composer").text == "An unsent draft stays here.", "The draft survives reopening.")
     }
 
-    // case-contract: test_codex_async_question_queued_answer_retries | An async question answered after its turn ends stays Pending when the first follow-up fails, rejects duplicate answers across fresh CLI/XPC connections, and becomes Answered only after an explicit queued retry succeeds. The paired UI keeps the card and queue action visible across reopening and then displays the delivered response. A fresh `conversation answered-async` read lists no answered questions while the answer is pending and lists the question once it is delivered. The failed answer is not kept in the conversation as a sent message, and the retry sends it exactly once.
+    // case-contract: test_codex_async_question_queued_answer_retries | An async question answered after its turn ends stays Pending when the first follow-up fails, rejects duplicate answers across fresh CLI/XPC connections, and becomes Answered only after an explicit queued retry succeeds. The paired UI keeps the card and queue action visible across reopening and then displays the delivered response. A fresh `conversation answered-async` read lists no answered questions while the answer is pending and lists the question once it is delivered. The failed answer is not kept in the conversation as a sent message, and the retry sends it exactly once. The first attempt and retry both start in Plan, and the queued answer retains Plan across reopening and a subsequent composer mode change. When a legacy queue entry lacks the mode, retry recovers Plan from the originating question's turn.
     func test_codex_async_question_queued_answer_retries() throws {
         let created = try cli(["task", "create", "--title", "Queued async question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         let taskID = try unwrap(created["id"] as? String, "the task ID")
@@ -181,6 +189,7 @@ extension LinuxUIFixture {
         codexFixtureExecutable = executable.path
         try launchApp(defaultParent: fixture.parent.path)
         try openTask(named: "Queued async question")
+        try setPlanMode(true)
         try click(waitFor("message-composer"))
         try type("Ask a queued async question.")
         try click(waitFor("send-message-button") { $0.enabled })
@@ -204,6 +213,9 @@ extension LinuxUIFixture {
         try assert(queued["asyncQuestionItemID"] as? String == "item_playhouse_async_question", "The queued answer names its question.")
         let queuedID = try unwrap(queued["id"] as? String, "the queued ID")
         try assert(queued["state"] as? String == "needsAction", "The queued answer needs action.")
+        try assert(queued["asyncAnswerMode"] as? String == "plan", "The queue persists the submitted mode.")
+        let rejectedMode = try String(contentsOfFile: executable.path + ".rejected-turn-mode", encoding: .utf8)
+        try assert(rejectedMode == "plan", "The first attempt starts in Plan.")
         let pendingAnswered = try cli(["conversation", "answered-async", taskID])
         try assert(pendingAnswered["itemIDs"] as? [String] == [], "A pending async answer is not answered yet.")
         let queuedReply = "Test and verify: Yes, update paired tests and run required verification\nAdditional detail: Retry this answer."
@@ -221,6 +233,27 @@ extension LinuxUIFixture {
         // The scans end at the bottom; bring the Pending card back into view for the screenshot.
         try assert(try transcriptScan { try self.query(cardID) != nil } && revealInConversation(cardID), "The Pending card can be shown beside its retry action.")
         try attach("Queued async answer pending with its retry action")
+        try setPlanMode(false)
+        let rejectedModeFile = URL(fileURLWithPath: executable.path + ".rejected-turn-mode")
+        try FileManager.default.removeItem(at: rejectedModeFile)
+        FileManager.default.createFile(atPath: executable.path + ".fail-next-turn-start", contents: Data())
+        try click(waitFor(retryID))
+        try waitUntil(timeout: .seconds(10), "The provider rejects the first retry.") {
+            FileManager.default.fileExists(atPath: rejectedModeFile.path)
+        }
+        try assert(try String(contentsOf: rejectedModeFile, encoding: .utf8) == "plan", "The first retry uses the saved Plan mode.")
+        try waitUntil(timeout: .seconds(10), "The failed retry returns to the queue.") {
+            let result = try self.runCLI(["conversation", "queue-list", taskID])
+            return (result["result"] as? [[String: Any]])?.first?["state"] as? String == "needsAction"
+        }
+
+        let queueFile = dataDirectory.appendingPathComponent("queued-conversation-messages.json")
+        var storedQueue = try unwrap(JSONSerialization.jsonObject(with: Data(contentsOf: queueFile)) as? [String: [[String: Any]]], "the queue file")
+        let key = taskID.uppercased()
+        try assert(storedQueue[key]?.first?["id"] as? String == queuedID, "The queue contains the same answer.")
+        let savedMode = storedQueue[key]?[0].removeValue(forKey: "asyncAnswerMode") as? String
+        try assert(savedMode == "plan", "The saved answer had Plan before simulating an older queue.")
+        try JSONSerialization.data(withJSONObject: storedQueue).write(to: queueFile, options: .atomic)
         try click(waitFor(retryID))
         // Playhouse names stored messages after its own turns, so find the answer by content.
         var response: AccessibleElement?
@@ -240,6 +273,9 @@ extension LinuxUIFixture {
         try assert(try transcriptScan { try sentAnswerBubbles() > 0 }, "The retried answer shows as sent.")
         try assert(try !transcriptScan { try sentAnswerBubbles() > 1 }, "The retried answer shows as sent once, not twice.")
         try attach("Queued async answer delivered once and answered")
+        let turns = codexFixtureHistory(URL(fileURLWithPath: executable.path + ".history"))["messages"] as? [[String: Any]] ?? []
+        try assert(turns.first { $0["userMessage"] as? String == queuedReply }?["conversationMode"] as? String == "plan",
+                   "Retry uses the submitted Plan mode after switching the composer to Code.")
         let deliveredMessages = try cli(["conversation", "history", taskID])["messages"] as? [[String: Any]] ?? []
         try assert(deliveredMessages.filter { $0["role"] as? String == "user" && $0["text"] as? String == queuedReply }.count == 1,
                    "The retried answer is sent once.")

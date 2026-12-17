@@ -61,6 +61,7 @@ package enum TaskThreadDeveloperInstructions {
             When the user talks about tasks, the board, backlog, worktrees, repositories, or "create a task", they always mean Playhouse — this app, on this machine. Never use any other task, todo, or issue tool for that, even if one is available to you: anything you create elsewhere is invisible to the user. Manage it with the Playhouse CLI instead of substituting another tool.
 
             \(capabilityInstructions(for: .chat, executable: quotedExecutable))
+            \(artifactPublishingInstructions(id: id, executable: quotedExecutable))
 
             A task created with no repository is a plain card; add repositories only when the user asks for work in a specific repo. Creating a task does not start it — the user runs it from the board. Never start, move or schedule a task unless the user asks you to; when they ask you to schedule one, schedule it the way they asked. Tasks can be sequenced: a task can depend on other tasks (task dependency in help), and a task still in Backlog starts with its saved description once every dependency has merged all linked pull requests or, if it has none, moved to Done, so when the user asks for work to run in order, create the tasks and add those dependencies. Before you delete anything, such as a task, skill, rule or MCP server, confirm with the user.
 
@@ -108,6 +109,8 @@ package enum TaskThreadDeveloperInstructions {
         \(CLICommandCatalog.invocation("conversation present-image", executable: quotedExecutable)) \(id) --image <path> [--caption "short caption"]
         This adds a durable assistant image message to the chat. Use PNG or JPEG files smaller than 10 MB.
 
+        \(artifactPublishingInstructions(id: id, executable: quotedExecutable))
+
         Repository context for this task:
         - Selected repositories (source identity): \(repositories.isEmpty ? "none" : repositories.map(\.repositoryPath).joined(separator: ", "))
         - Active task worktrees for edits: \(repositories.isEmpty || isArchived ? "none" : repositories.map { "\($0.repositoryPath) -> \($0.worktreePath)" }.joined(separator: "; "))
@@ -146,6 +149,12 @@ package enum TaskThreadDeveloperInstructions {
           \(read) \(id) reads entries by position or range, final answers only, or tool calls too.
           \(outline) \(id) gives the outline again.
         Run \(help) conversation --for task for their options. Read only what you need: a final answer at its position is usually enough, and the tool calls between messages only when the details matter.
+        """
+    }
+
+    private static func artifactPublishingInstructions(id: String, executable: String) -> String {
+        """
+        When the user requests a PDF, self-contained HTML document, or MP4 deliverable, use \(CLICommandCatalog.invocation("conversation artifact begin", executable: executable)) to declare it for conversation \(id) before generation. Use the conversation CLI help for command options. Write or copy the deliverable to the returned stagingPath, then use \(CLICommandCatalog.invocation("conversation artifact publish", executable: executable)) to show the preview. To update it, replace the staged file and publish using the same artifact ID. Keep HTML styles and media inline. Only declare requested deliverables. Remove the staged copy when you finish publishing revisions.
         """
     }
 

@@ -826,10 +826,11 @@ extension LinuxUIFixture {
         try attach("failed-delete-retried-after-repository-recovery")
     }
 
-    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and every built-in plugin row (Changes, Pull request mode, Pull requests, Agents info, Scheduled Tasks, Built-in Commands) leads with the icon plugin list reports, each one the app bundles a Linux glyph for; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
+    // case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and every built-in plugin row (Changes, Pull request mode, Pull requests, Agents info, Scheduled Tasks, Built-in Commands) leads with the icon plugin list reports, each one the app bundles a Linux glyph for; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge. The desktop's own theme changes none of this: the Plugins and Debug menus' titles share one height, drawn in the appearance's label color on Linux, whose app bar draws them, and on Linux, under a desktop GTK theme unlike GTK's own, the board, Settings, its Theme menu and the repository popover show none of the theme's colors.
     func test_whole_screen_appearance() throws {
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-screens")
-        try launchApp(defaultParent: fixture.parent.path)
+        // The desktop names a GTK theme unlike GTK's own; the app's colors must not take any of it.
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: try installDesktopThemeProbe())
         let title = "Review import performance"
         try cli(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
         try createTaskFixture(title: "Document the export options", roots: [])
@@ -896,6 +897,8 @@ extension LinuxUIFixture {
             try assertPixel(of: waitFor("board-columns-scroll-view"), normalizedX: 0.02, normalizedY: 0.5,
                             rgb: (gray, gray, gray), accuracy: 8)
             try capture("board")
+            try assertAppBarMenuTitles(theme: theme)
+            for surface in ["settings", "theme-menu", "board"] { try assertNoDesktopThemeColors(in: "screen-\(surface)-\(theme)") }
             try assertLineBreaksAndDate()
 
             try openTask(named: title)
@@ -908,6 +911,7 @@ extension LinuxUIFixture {
             }
             _ = try waitForStableFrame("conversation-repository-branch-from-value")
             try capture("repository-popover")
+            try assertNoDesktopThemeColors(in: "screen-repository-popover-\(theme)")
             try keys("Escape")
             try waitForAbsence("conversation-repository-branch-from-value")
             try moveMouseAway()
@@ -1446,7 +1450,7 @@ extension LinuxUIFixture {
     /// A popup's pixels in the screen rectangle `bounds`, as the macOS `popupPixels`: the
     /// brightest channel at its corners (a point in, outside its rounded corners), and, for each band (a screen row range),
     /// where its runs of ink start, in points from the popup's leading edge, and its brightest
-    /// channel anywhere. Ink is what differs from the popup's background 4 points in.
+    /// channel anywhere. Ink is what differs from the popup's background inside its border.
     private func popupPixels(_ bounds: [Int], bands: [(Int, Int)] = []) throws -> (corners: [Int], runs: [[Int]], peak: Int) {
         let script = """
             import json, sys
@@ -1457,9 +1461,11 @@ extension LinuxUIFixture {
             runs = []
             for top, bottom in json.loads(sys.argv[5]):
                 top, bottom = max(0, top - y), min(h, bottom - y)
-                background = image.getpixel((4, (top + bottom) // 2))
-                # The popup's outer 3 points are its border, not its content.
-                ink = [3 <= cx < w - 3 and any(max(abs(a - b) for a, b in zip(image.getpixel((cx, cy)), background)) > 48 for cy in range(top, bottom))
+                # A composited popup's border and shadow can reach past the first three pixels.
+                # Keep the leading sample inside the surface and before the first icon or label.
+                margin = 8
+                background = image.getpixel((margin, (top + bottom) // 2))
+                ink = [margin <= cx < w - margin and any(max(abs(a - b) for a, b in zip(image.getpixel((cx, cy)), background)) > 48 for cy in range(top, bottom))
                        for cx in range(w)]
                 runs.append([cx for cx in range(w) if ink[cx] and (cx == 0 or not ink[cx - 1])])
             peak = max(max(image.getpixel((cx, cy))) for cx in range(w) for cy in range(h))
@@ -1476,6 +1482,98 @@ extension LinuxUIFixture {
     /// popup is cut to its outline.
     private func assertNoBlackCorners(_ corners: [Int], _ popup: String) throws {
         try assert(!corners.isEmpty && corners.allSatisfy { $0 >= 12 }, "\(popup) should draw nothing black around its shape: corners \(corners)")
+    }
+
+    /// A desktop GTK theme unlike GTK's own, which the desktop names as its theme in the case's
+    /// own XDG folders (the desktop's settings.ini; GNOME's XSETTINGS name its theme over it): any
+    /// of its colors, fonts or switch the app took would change what the case asserts. Returns
+    /// the app's environment for it.
+    private func installDesktopThemeProbe() throws -> [String: String] {
+        let root = runDirectory.appendingPathComponent("desktop-theme", isDirectory: true)
+        let name = "PlayhouseDesktopThemeProbe"
+        let theme = root.appendingPathComponent("data/themes/\(name)/gtk-4.0", isDirectory: true)
+        let settings = root.appendingPathComponent("config/gtk-4.0", isDirectory: true)
+        try FileManager.default.createDirectory(at: theme, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try """
+            * { color: #ff00ff; caret-color: #ff00ff; }
+            window, box, scrolledwindow, viewport, label, button, menubutton > button, popover > contents, tooltip {
+                background-color: #00ff00;
+            }
+            label, button, menubutton > button { font-size: 22px; }
+            switch, switch:checked, switch > slider { background: #ff8000; }
+            switch { min-width: 80px; min-height: 40px; }
+            windowcontrols > button { min-width: 40px; min-height: 40px; background: #00ffff; }
+            """.write(to: theme.appendingPathComponent("gtk.css"), atomically: true, encoding: .utf8)
+        try "[Settings]\ngtk-theme-name=\(name)\n".write(to: settings.appendingPathComponent("settings.ini"), atomically: true, encoding: .utf8)
+        // GTK looks for themes in XDG_DATA_DIRS too, which, unlike XDG_DATA_HOME, the bridge daemon
+        // doesn't take from the app.
+        let dataDirectories = ProcessInfo.processInfo.environment["XDG_DATA_DIRS"].flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/local/share:/usr/share"
+        return ["XDG_DATA_DIRS": root.appendingPathComponent("data").path + ":" + dataDirectories,
+                "XDG_CONFIG_HOME": root.appendingPathComponent("config").path]
+    }
+
+    /// The capture `name` shows none of the probe desktop theme's colors (`installDesktopThemeProbe`):
+    /// nothing the app leaves unstyled (a window's or a view's background, a plain label, a
+    /// switch, the window buttons, a popover) is drawn from the desktop's theme.
+    private func assertNoDesktopThemeColors(in name: String) throws {
+        let script = """
+            import sys
+            from PIL import Image
+            probe = [(255, 0, 255), (0, 255, 0), (255, 128, 0), (0, 255, 255)]
+            with Image.open(sys.argv[1]) as image:
+                pixels = list(image.convert('RGB').getdata())
+            print(sum(1 for p in pixels if any(all(abs(a - b) <= 12 for a, b in zip(p, c)) for c in probe)))
+            """
+        let path = artifacts.appendingPathComponent(name + ".png").path
+        let count = Int(String(decoding: try command("/usr/bin/python3", ["-c", script, path]), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+        try assert(count >= 0 && count <= 4, "\(name) shows the desktop theme's colors in \(count) pixels.")
+    }
+
+    /// The app bar's Plugins and Debug titles are drawn alike, as macOS's menu bar draws its
+    /// menus' titles: at one height, each in the appearance's label color (a light gray in dark,
+    /// a dark gray in light), whatever color and font the desktop's theme gives a menu button.
+    private func assertAppBarMenuTitles(theme: String) throws {
+        let plugins = try waitForStableFrame("plugins-menu"), debug = try waitForStableFrame("debug-menu")
+        var capitalHeights: [Int] = []
+        for (name, anchor) in [("Plugins", plugins), ("Debug", debug)] {
+            try attachRegionScreenshot([anchor], named: "app-bar-\(name.lowercased())-title-\(theme)", padding: 0)
+            // The title's ink: the pixel farthest from the bar behind it.
+            let script = """
+                import sys
+                from collections import Counter
+                from PIL import Image
+                with Image.open(sys.argv[1]) as image:
+                    width, height = image.size
+                    pixels = list(image.convert('RGB').getdata())
+                bar = Counter(pixels).most_common(1)[0][0]
+                def distance(pixel):
+                    return sum((a - b) ** 2 for a, b in zip(pixel, bar))
+                ink = max(pixels, key=distance)
+                # Count pixels with at least 70% of the strongest ink contrast.
+                threshold = distance(ink) * 0.49
+                capital_rows = set()
+                for x in range(width):
+                    rows = {y for y in range(height) if distance(pixels[y * width + x]) > threshold}
+                    if capital_rows and not rows:
+                        break
+                    capital_rows.update(rows)
+                capital_height = max(capital_rows) - min(capital_rows) + 1 if capital_rows else 0
+                print(*ink, capital_height)
+                """
+            let path = artifacts.appendingPathComponent("app-bar-\(name.lowercased())-title-\(theme).png").path
+            let measurement = String(decoding: try command("/usr/bin/python3", ["-c", script, path]), as: UTF8.self)
+                .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+            let ink = measurement.prefix(3)
+            let gray = ink.count == 3 && (ink.max() ?? 0) - (ink.min() ?? 0) <= 40
+            let label = theme == "dark" ? (ink.min() ?? 0) >= 170 : (ink.max() ?? 255) <= 90
+            try assert(gray && label, "The \(name) title is drawn in the \(theme) label color: \(ink)")
+            try assert(measurement.count == 4 && measurement[3] > 0, "The \(name) title has measurable lettering: \(measurement)")
+            capitalHeights.append(measurement[3])
+        }
+        try assert(abs(capitalHeights[0] - capitalHeights[1]) <= 1,
+                   "The rendered Plugins and Debug capitals share one height: \(capitalHeights)")
     }
 
     /// Samples the element's on-screen pixel at the normalized point, as the macOS `assertPixel`.

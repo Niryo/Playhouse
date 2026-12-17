@@ -11,6 +11,7 @@ import PlayhouseUI
 package final class ToolCallExpansionState {
     package var expandedIDs: Set<String> = []
     package var expandedGroupIDs: Set<String> = []
+    fileprivate var loadedGroups: [String: LoadedToolCallGroup] = [:]
 }
 
 /// A run of calls attached to the same message. Other activity rows keep their own place.
@@ -31,7 +32,8 @@ struct ToolCallRun: Identifiable {
     }
 
     static func canGroup(_ first: ConversationActivity, with second: ConversationActivity) -> Bool {
-        first.isTimelineToolCall && second.isTimelineToolCall
+        first.deferredToolCalls == nil && second.deferredToolCalls == nil
+            && first.isTimelineToolCall && second.isTimelineToolCall
             && first.recalledChatPageID == nil && second.recalledChatPageID == nil
             && first.afterMessageID == second.afterMessageID && first.turnID == second.turnID
     }
@@ -41,38 +43,141 @@ struct ToolCallGroups<Row: PHView>: PHView {
     let activities: [ConversationActivity]
     let identifierPrefix: String
     let expansion: ToolCallExpansionState
+    let loadCalls: (ConversationActivity, Int) async throws -> ConversationToolCallPage
     @PHViewBuilder let row: (ConversationActivity) -> Row
 
     var body: some PHView {
         PHForEach(ToolCallRun.consecutive(in: activities)) { run in
             if run.activities.count == 1, let activity = run.activities.first {
-                row(activity)
+                if activity.deferredToolCalls != nil {
+                    CallGroupDisclosure(
+                        id: "\(identifierPrefix)-\(run.id)", activities: run.activities, noun: "tool calls",
+                        expansion: expansion, loadCalls: loadCalls, row: row
+                    )
+                } else {
+                    row(activity)
+                }
             } else {
-                let id = "\(identifierPrefix)-\(run.id)"
-                let isExpanded = expansion.expandedGroupIDs.contains(id)
-                let label = "\(run.activities.count) tool calls"
-                AtomButton(props: ButtonProps(style: "plain"), action: {
-                    if isExpanded {
-                        expansion.expandedGroupIDs.remove(id)
-                    } else {
-                        expansion.expandedGroupIDs.insert(id)
-                    }
-                }) {
-                    AtomStack(props: StackProps(axis: "h", spacing: 7), common: AtomCommon(paddingY: 4)) {
-                        AtomIcon(props: IconProps(name: (isExpanded ? PHIcon.chevronDown : PHIcon.chevronRight).name, size: 9, color: "secondary"))
-                        AtomText(props: TextProps(text: label, size: 11, weight: "medium", color: "secondary"))
-                    }
-                }
-                .accessibilityLabel(label)
-                .accessibilityValue(isExpanded ? "expanded" : "collapsed")
-                .accessibilityHint(isExpanded ? "Hides the individual tool calls" : "Shows the individual tool calls")
-                .accessibilityIdentifier(id)
+                CallGroupDisclosure(
+                    id: "\(identifierPrefix)-\(run.id)",
+                    activities: run.activities,
+                    noun: "tool calls",
+                    expansion: expansion,
+                    row: row
+                )
+            }
+        }
+    }
+}
 
-                if isExpanded {
-                    PHForEach(run.activities) { activity in
-                        row(activity)
-                    }
+/// Several calls folded under one line naming how many there are, collapsed until the reader
+/// expands it. Tool call runs and a turn's finished agents share it.
+struct CallGroupDisclosure<Row: PHView>: PHView {
+    let id: String
+    let activities: [ConversationActivity]
+    /// The plural the line counts in, such as "tool calls" or "agents".
+    let noun: String
+    let expansion: ToolCallExpansionState
+    var loadCalls: ((ConversationActivity, Int) async throws -> ConversationToolCallPage)? = nil
+    @PHViewBuilder let row: (ConversationActivity) -> Row
+
+    var body: some PHView {
+        let deferred = activities.first?.deferredToolCalls
+        let isExpanded = expansion.expandedGroupIDs.contains(id)
+        let count = deferred?.count ?? activities.count
+        let label = count == 1 && deferred != nil ? "1 tool call" : "\(count) \(noun)"
+        AtomButton(props: ButtonProps(style: "plain"), action: {
+            if isExpanded {
+                expansion.expandedGroupIDs.remove(id)
+                expansion.loadedGroups.removeValue(forKey: id)
+            } else {
+                expansion.expandedGroupIDs.insert(id)
+            }
+        }) {
+            AtomStack(props: StackProps(axis: "h", spacing: 7), common: AtomCommon(paddingY: 4)) {
+                AtomIcon(props: IconProps(name: (isExpanded ? PHIcon.chevronDown : PHIcon.chevronRight).name, size: 9, color: "secondary"))
+                AtomText(props: TextProps(text: label, size: 11, weight: "medium", color: "secondary"))
+            }
+        }
+        .accessibilityLabel(label)
+        .accessibilityValue(isExpanded ? "expanded" : "collapsed")
+        .accessibilityHint(isExpanded ? "Hides the individual \(noun)" : "Shows the individual \(noun)")
+        .accessibilityIdentifier(id)
+
+        if isExpanded {
+            if let deferred, let activity = activities.first, let loadCalls {
+                DeferredToolCallRows(
+                    id: id, group: deferred, activity: activity, expansion: expansion, loadCalls: loadCalls, row: row
+                )
+                    .id(deferred)
+            } else {
+                PHForEach(activities) { activity in
+                    row(activity)
                 }
+            }
+        }
+    }
+}
+
+private struct LoadedToolCallGroup {
+    let group: ConversationToolCallGroup
+    var calls: [ConversationActivity]
+    let nextOffset: Int?
+}
+
+private struct DeferredToolCallRows<Row: PHView>: PHView {
+    let id: String
+    let group: ConversationToolCallGroup
+    let activity: ConversationActivity
+    let expansion: ToolCallExpansionState
+    let loadCalls: (ConversationActivity, Int) async throws -> ConversationToolCallPage
+    @PHViewBuilder let row: (ConversationActivity) -> Row
+    @PHState private var requestedOffset = 0
+    @PHState private var retry = 0
+    @PHState private var failed = false
+
+    private var loaded: LoadedToolCallGroup? {
+        guard let loaded = expansion.loadedGroups[id], loaded.group == group else { return nil }
+        return loaded
+    }
+
+    var body: some PHView {
+        let offset = loaded == nil ? 0 : loaded?.nextOffset
+        let loading = !failed && offset == requestedOffset
+        AtomStack(props: StackProps(axis: "v", spacing: 4, align: "leading")) {
+            PHForEach(loaded?.calls ?? []) { activity in
+                row(activity)
+            }
+            if loading {
+                AtomText(props: TextProps(text: "Loading tool calls…", size: 11, color: "secondary"))
+            } else if let offset {
+                AtomButton(
+                    props: ButtonProps(style: "plain"),
+                    common: AtomCommon(testID: "conversation-tool-calls-more-\(activity.id)"),
+                    action: {
+                        if failed {
+                            failed = false
+                            retry += 1
+                        }
+                        requestedOffset = offset
+                    }
+                ) {
+                    AtomText(props: TextProps(text: failed ? "Retry loading tool calls" : "Load more tool calls", size: 11))
+                }
+            }
+        }
+        .task(id: "\(requestedOffset)-\(retry)") {
+            if requestedOffset == 0, retry == 0, loaded != nil { return }
+            do {
+                let page = try await loadCalls(activity, requestedOffset)
+                guard !Task.isCancelled, expansion.expandedGroupIDs.contains(id) else { return }
+                expansion.loadedGroups[id] = LoadedToolCallGroup(
+                    group: group, calls: (loaded?.calls ?? []) + page.calls, nextOffset: page.nextOffset
+                )
+                failed = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                failed = true
             }
         }
     }

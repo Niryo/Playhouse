@@ -718,7 +718,7 @@ extension LinuxUIFixture {
         (try? taskRecord(id: id))??["schedule"] as? [String: Any]
     }
 
-    // case-contract: test_schedule_recurring_template_hidden_and_spawns_runs | A recurring schedule needs a title, and a weekday when it repeats weekly; once confirmed, its template is absent from the board and task list but listed by schedule list and in the Scheduled Tasks popover. A due tick creates a new board task with the schedule's title and context folders, linked by scheduleSourceTaskID, sends the prompt, records the run on the template and advances its next run by one day. A paused schedule doesn't fire, Run now starts a run immediately, and clearing the schedule turns the template into an ordinary Backlog task. A run saves no pull request mode of its own: it takes the one the pull-request-mode plugin keeps for its schedule (a Manual schedule's run reaches Review in Manual mode), and once that is changed to PR a later run reaches Review in PR mode. Saving PR for the tasks saved while PR was the default (once, at a first launch since Manual became the default) leaves such a run with no mode of its own, still inheriting its schedule's, while a run whose schedule was deleted gets PR saved as its own. The template's last run is the latest run, and the Scheduled Tasks popover's Open Last Run closes the popover and opens that run, so going back from it returns to the board.
+    // case-contract: test_schedule_recurring_template_hidden_and_spawns_runs | A recurring schedule needs a title, and a weekday when it repeats weekly; once confirmed, its template is absent from the board and task list but listed by schedule list and in the Scheduled Tasks popover. A due tick creates a new board task with the schedule's title and context folders, linked by scheduleSourceTaskID, sends the prompt, records the run on the template and advances its next run by one day. The popover reflects pause and resume while the store write is blocked, and separate CLI reads see the new state after each save. A paused schedule doesn't fire, Run now starts a run immediately, and clearing the schedule turns the template into an ordinary Backlog task. A run saves no pull request mode of its own: it takes the one the pull-request-mode plugin keeps for its schedule (a Manual schedule's run reaches Review in Manual mode), and once that is changed to PR a later run reaches Review in PR mode. Saving PR for the tasks saved while PR was the default (once, at a first launch since Manual became the default) leaves such a run with no mode of its own, still inheriting its schedule's, while a run whose schedule was deleted gets PR saved as its own. The template's last run is the latest run, and the Scheduled Tasks popover's Open Last Run closes the popover and opens that run, so going back from it returns to the board.
     func test_schedule_recurring_template_hidden_and_spawns_runs() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-schedule-recurring")
         try launchApp(defaultParent: fixture.parent.path)
@@ -793,17 +793,32 @@ extension LinuxUIFixture {
         try assert(abs(advanced.timeIntervalSince(firstRun) - 86400) <= 3600, "A daily schedule advances by one day.")
 
         let activeID = "scheduled-task-active-\(templateID)"
-        try click(waitFor(activeID, timeout: .seconds(5)))
-        try waitUntil(timeout: .seconds(10), "The row's switch pauses the schedule.") { self.taskSchedule(templateID)?["paused"] as? Bool == true }
-        try waitUntil(timeout: .seconds(5), "The summary says Paused") {
-            self.accessibleLabelOrValue(of: try self.query("scheduled-task-summary-\(templateID)")).hasSuffix("Paused")
+        let summaryID = "scheduled-task-summary-\(templateID)"
+        do {
+            let barrier = try LinuxRecordLockBarrier.taskStoreWrite(dataDirectory: dataDirectory)
+            try click(waitFor(activeID, timeout: .seconds(5)))
+            try waitUntil(timeout: .seconds(5), "Pausing updates the row while the store write is blocked.") {
+                try self.query(activeID)?.checked == false
+                    && self.accessibleLabelOrValue(of: self.query(summaryID)).hasSuffix("Paused")
+            }
+            try barrier.release()
         }
+        try waitUntil(timeout: .seconds(10), "The row's switch pauses the schedule.") { self.taskSchedule(templateID)?["paused"] as? Bool == true }
+        try attach("Scheduled Tasks popover with schedule paused")
         let nextRun = try unwrap(scheduleDate(taskSchedule(templateID)?["scheduledAt"] as? String), "the next run")
         let quiet = try unwrap(try runCLI(["schedule", "tick", "--now", scheduleISO(nextRun.addingTimeInterval(600))], extraEnvironment: environment)["result"] as? [String: Any], "the tick")
         try assert((quiet["fired"] as? [Any])?.count == 0, "A paused schedule doesn't fire.")
-        try click(waitFor(activeID))
+        do {
+            let barrier = try LinuxRecordLockBarrier.taskStoreWrite(dataDirectory: dataDirectory)
+            try click(waitFor(activeID))
+            try waitUntil(timeout: .seconds(5), "Resuming updates the row while the store write is blocked.") {
+                try self.query(activeID)?.checked == true
+                    && self.accessibleLabelOrValue(of: self.query(summaryID)).contains(" · Next ")
+            }
+            try barrier.release()
+        }
         try waitUntil(timeout: .seconds(10), "The switch resumes the schedule.") { self.taskSchedule(templateID)?["paused"] as? Bool == false }
-        try attach("Scheduled Tasks popover after pausing and resuming")
+        try attach("Scheduled Tasks popover with schedule active")
 
         _ = try runCLI(["plugin", "state", "--id", "pull-request-mode", "--key", templateID, "--value", #""pr""#])
         try clickScheduledTaskMenuItem(taskID: templateID, item: "scheduled-task-run-now-\(templateID)", title: "Run Now")

@@ -8,9 +8,8 @@
 # Run it from the primary checkout, on master, with a clean tree, after
 # scripts/release-setup.sh. --dry-run builds, signs, verifies and packages
 # into /tmp/playhouse-release/<version> without tagging or publishing.
-# Without --notes-file, Claude Opus drafts the notes from the changes since the
-# last release (scripts/release-notes.sh); you then accept, edit in $EDITOR,
-# regenerate or abort before anything is built.
+# Without --notes-file, the script drafts notes from the changes since the last
+# release using Claude Opus or GPT-6 Sol. You review them before anything is built.
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -95,12 +94,12 @@ export PLAYHOUSE_RELEASE_PRIVATE_KEY
 [[ "$("${repository_root}/scripts/release-tool.sh" public-key)" == "${public_key}" ]] \
   || die "the keychain's manifest key doesn't match ReleaseSigningKey.swift."
 
-draft_notes() { # draft_notes <file>: Opus-written notes; empty (with the reason shown) when Claude fails
+draft_notes() {
   if [[ -n "${latest}" ]] && git -C "${repository_root}" rev-parse -q --verify "refs/tags/v${latest}" >/dev/null; then
-    printf 'Drafting release notes with Claude Opus from the changes since v%s...\n' "${latest}"
+    printf 'Drafting release notes from the changes since v%s...\n' "${latest}"
     if ! "${repository_root}/scripts/release-notes.sh" "v${latest}" "${repository}" > "$1"; then
       : > "$1"
-      printf '\nerror: Claude could not draft the release notes (see above).\n' >&2
+      printf '\nerror: Could not draft the release notes (see above).\n' >&2
       printf 'Fix the cause and [r]egenerate, or [e]dit to write them yourself. Commits since v%s:\n' "${latest}" >&2
       git -C "${repository_root}" log --no-merges --format='  %s' "v${latest}..HEAD" >&2
     fi

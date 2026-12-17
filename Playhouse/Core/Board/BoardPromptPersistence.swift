@@ -110,22 +110,28 @@ extension BoardTaskManager {
         _ id: UUID, prompt: String, imageDataURLs: [String], editedAt: Date? = nil,
         ifCurrentDraftEditedAt: Date? = nil
     ) async throws -> BoardTaskRecord {
-        PlayhouseDiagnostics.record("task.draft.write.started", fields: [
+        var writeFields = [
             "taskID": id.uuidString,
             "promptByteCount": String(prompt.utf8.count),
             "imageCount": String(imageDataURLs.count)
-        ])
+        ]
+        writeFields["writeRevision"] = editedAt.map { String($0.timeIntervalSinceReferenceDate) }
+        writeFields["expectedRevision"] = ifCurrentDraftEditedAt.map { String($0.timeIntervalSinceReferenceDate) }
+        PlayhouseDiagnostics.record("task.draft.write.started", fields: writeFields)
+        let requestFields = writeFields
         if imageDataURLs.count > 8 || imageDataURLs.contains(where: { !ConversationManager.isValidImageDataURL($0) }) {
             throw BridgeCommandError(code: "invalid_argument", message: "Attach up to 8 valid PNG or JPEG images, each smaller than 10 MB.")
         }
         return try await withTaskOperationLock(id) {
             let task = try requireSubject(id)
+            var fields = requestFields
+            fields["previousRevision"] = task.hasUnsentDraft
+                ? String((task.draftEditedAt ?? task.createdAt).timeIntervalSinceReferenceDate) : nil
+            fields["previousDraftBytes"] = String(task.hasUnsentDraft ? task.savedPrompt?.utf8.count ?? 0 : 0)
             if let ifCurrentDraftEditedAt,
                !task.hasUnsentDraft || (task.draftEditedAt ?? task.createdAt) != ifCurrentDraftEditedAt {
-                PlayhouseDiagnostics.record("task.draft.write.skipped", fields: [
-                    "taskID": id.uuidString,
-                    "reason": "draft_changed"
-                ])
+                fields["reason"] = "draft_changed"
+                PlayhouseDiagnostics.record("task.draft.write.skipped", fields: fields)
                 return BoardTaskRecord(task: task)
             }
             task.savedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : prompt
@@ -133,10 +139,10 @@ extension BoardTaskManager {
             task.hasUnsentDraft = task.savedPrompt != nil || !imageDataURLs.isEmpty
             task.draftEditedAt = task.hasUnsentDraft ? (editedAt ?? Date()) : nil
             try await saveTaskContext(taskID: id)
-            PlayhouseDiagnostics.record("task.draft.write.succeeded", fields: [
-                "taskID": id.uuidString,
-                "status": task.status.rawValue
-            ])
+            fields["status"] = task.status.rawValue
+            fields["storedRevision"] = task.draftEditedAt.map { String($0.timeIntervalSinceReferenceDate) }
+            fields["storedDraftBytes"] = String(task.savedPrompt?.utf8.count ?? 0)
+            PlayhouseDiagnostics.record("task.draft.write.succeeded", fields: fields)
             return BoardTaskRecord(task: task)
         }
     }

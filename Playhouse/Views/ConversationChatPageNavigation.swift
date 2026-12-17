@@ -139,7 +139,7 @@ extension TaskConversationView {
         guard !incoming.isEmpty else { return }
         messages = incoming + messages
         earlierStoredMessageCount = windowStart
-        mergeTimelineActivities(window.timelineActivities)
+        mergeTimelineActivities(window)
         collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: incoming))
         restoreAnnotations(from: messages, keepingPending: true)
     }
@@ -151,7 +151,7 @@ extension TaskConversationView {
         guard let index = messages.firstIndex(where: { $0.id == gap.afterMessageID }), index < messages.count - 1 else { return }
         earlierStoredMessageCount += index + 1 + gap.storedMessageCount
         messages.removeFirst(index + 1)
-        mergeTimelineActivities([])
+        mergeTimelineActivities(nil)
     }
 
     /// Renders a window that starts at a page's first message and puts it at the top of the
@@ -234,7 +234,7 @@ extension TaskConversationView {
             } else {
                 historyGap = nil
             }
-            mergeTimelineActivities(page.timelineActivities)
+            mergeTimelineActivities(page)
             collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: filling))
             restoreAnnotations(from: messages, keepingPending: true)
             return true
@@ -408,7 +408,12 @@ extension TaskConversationView {
                 ChatPageAnchorsHandle(
                     isOpen: showsLabels,
                     isLocked: pinsChatPageAnchors,
-                    toggleLock: { pinsChatPageAnchors.toggle() },
+                    toggleLock: {
+                        pinsChatPageAnchors.toggle()
+                        if hoveredChatPageAnchorsParts.contains(.handle) {
+                            hoverChatPageAnchors(.handle, true)
+                        }
+                    },
                     hover: { hoverChatPageAnchors(.handle, $0) }
                 )
                 if showsLabels {
@@ -435,9 +440,8 @@ extension TaskConversationView {
         }
     }
 
-    /// Slides the unlocked labels out while the pointer is over their handle or them, or their
-    /// search has the keyboard, and back in a moment after it leaves both; the delay also
-    /// carries the pointer across the gap between them.
+    /// Opens folded labels after a sustained hover. Once open, a short grace lets the
+    /// pointer cross between the handle and labels before they fold.
     package func hoverChatPageAnchors(_ part: ChatPageAnchorsHoverPart, _ isHovering: Bool) {
         if isHovering {
             // Folding labels slide left across the strip beside them, so a pointer resting there,
@@ -448,18 +452,31 @@ extension TaskConversationView {
         } else {
             hoveredChatPageAnchorsParts.remove(part)
         }
-        chatPageAnchorsCollapse?.cancel()
-        chatPageAnchorsCollapse = nil
-        if !hoveredChatPageAnchorsParts.isEmpty {
-            guard !revealsChatPageAnchors else { return }
-            phWithAnimation(ChatPageAnchorsLayout.slideAnimation) { revealsChatPageAnchors = true }
-        } else if revealsChatPageAnchors {
-            chatPageAnchorsCollapse = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                phWithAnimation(ChatPageAnchorsLayout.slideAnimation) { revealsChatPageAnchors = false }
-            }
+        chatPageAnchorsHoverTransition?.cancel()
+        chatPageAnchorsHoverTransition = nil
+
+        let shouldReveal = !hoveredChatPageAnchorsParts.isEmpty
+        guard shouldReveal != revealsChatPageAnchors else { return }
+        if shouldReveal && pinsChatPageAnchors {
+            // A pinned column is already visible. Keep it open if unlocked under the pointer.
+            revealsChatPageAnchors = true
+            return
         }
+
+        let delay: Duration = shouldReveal ? .milliseconds(350) : .milliseconds(250)
+        chatPageAnchorsHoverTransition = Task { @MainActor in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            chatPageAnchorsHoverTransition = nil
+            phWithAnimation(ChatPageAnchorsLayout.slideAnimation) { revealsChatPageAnchors = shouldReveal }
+        }
+    }
+
+    package func resetChatPageAnchorsHover() {
+        chatPageAnchorsHoverTransition?.cancel()
+        chatPageAnchorsHoverTransition = nil
+        hoveredChatPageAnchorsParts = []
+        revealsChatPageAnchors = false
     }
 
     /// Floats over an earlier chat page the reader jumped to, and takes them back to the end.

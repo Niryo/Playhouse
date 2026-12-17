@@ -22,7 +22,7 @@ package final class BoardTaskManager {
         return try readQueuedMessages()[taskID.uuidString] ?? []
     }
 
-    package func enqueueConversationMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil) throws -> QueuedConversationMessage {
+    package func enqueueConversationMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil, asyncAnswerMode: ConversationMode? = nil) throws -> QueuedConversationMessage {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty || !imageDataURLs.isEmpty else { throw PlayhouseManagerError.invalidMessage }
         let task = try conversationSubject(taskID)
@@ -35,7 +35,7 @@ package final class BoardTaskManager {
         }
         let item = QueuedConversationMessage(
             id: UUID(), taskID: taskID, threadID: threadID, text: normalized, imageDataURLs: imageDataURLs, state: .queued,
-            enqueuedProcessID: nil, asyncQuestionItemID: asyncQuestionItemID
+            enqueuedProcessID: nil, asyncQuestionItemID: asyncQuestionItemID, asyncAnswerMode: asyncAnswerMode
         )
         try mutateQueuedMessages(taskID: taskID) { $0.append(item) }
         return item
@@ -422,7 +422,7 @@ package final class BoardTaskManager {
     package func delete(_ id: UUID, diagnostics: [String: String] = [:]) async throws {
         do {
             try await withConversationTurnReservation(id, timeout: Self.deleteLockTimeout) {
-                try await self.deleteWhileTurnReserved(id, diagnostics: diagnostics)
+                _ = try await self.deleteWhileTurnReserved(id, diagnostics: diagnostics)
             }
         } catch let error as FileLockTimeoutError {
             var fields = ["taskID": id.uuidString, "phase": "lock-wait", "lock": error.purpose]
@@ -435,12 +435,30 @@ package final class BoardTaskManager {
         }
     }
 
-    package func deleteWhileTurnReserved(_ id: UUID, diagnostics: [String: String]) async throws {
+    /// Deletes an epic member only while it is still in Backlog and no turn holds its reservation.
+    package func deleteBacklogMember(_ id: UUID, ofEpic epicID: UUID) async throws -> Bool {
+        try await withConversationTurnReservationIfFree(id) {
+            try await deleteWhileTurnReserved(id, diagnostics: [:], backlogEpicID: epicID)
+        } ?? false
+    }
+
+    private func deleteWhileTurnReserved(
+        _ id: UUID, diagnostics: [String: String], backlogEpicID: UUID? = nil
+    ) async throws -> Bool {
         try await withTaskOperationLock(id, timeout: Self.deleteLockTimeout) {
-            let task = try requireTask(id)
+            let task: BoardTask
+            do {
+                task = try requireTask(id)
+            } catch PlayhouseManagerError.taskNotFound(_) where backlogEpicID != nil {
+                return false
+            }
+            if let backlogEpicID {
+                guard task.epicID == backlogEpicID, task.status == .backlog else { return false }
+            }
             try await withRepositoryAllocationLocks(task.repositoryWorktrees.map(\.repositoryPath), timeout: Self.deleteLockTimeout) {
                 try await deleteTaskWhileLocked(task, diagnostics: diagnostics)
             }
+            return true
         }
     }
 
@@ -471,8 +489,10 @@ package final class BoardTaskManager {
             let storeDirectory = modelContext.storeURL.deletingLastPathComponent()
             try deleteLabelsLeftEmpty(byDeleting: task)
             try removeFromDependents(byDeleting: task)
+            let artifactFiles = try ConversationArtifactManager(context: modelContext).retire(taskID: taskID)
             modelContext.delete(task)
             try await saveTaskContext(taskID: taskID)
+            await ConversationArtifactManager.removeFiles(artifactFiles)
             try? conversationTranscriptStore().remove(taskID)
             // The messages OpenCode's turns saved for the token map go with the task.
             if let openCodeSessionID {

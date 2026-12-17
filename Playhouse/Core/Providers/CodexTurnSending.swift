@@ -214,45 +214,39 @@ extension CodexAppServerClient {
             return try await ConversationSteerMailbox.requestSteer(threadID: expectedThreadID, text: normalized, imageDataURLs: imageDataURLs)
         }
         guard let turnID = target.activeTurnID(for: expectedThreadID) else { return false }
-        let accepted = try await target.sendSteerRequest(threadID: expectedThreadID, turnID: turnID, text: normalized, imageDataURLs: imageDataURLs)
-        // The turn's own stream shows the steer, whoever sent it.
-        if accepted { target.turnContexts[expectedThreadID]?.onSteer(normalized, imageDataURLs) }
-        return accepted
+        return try await target.sendSteerRequest(threadID: expectedThreadID, turnID: turnID, text: normalized, imageDataURLs: imageDataURLs)
     }
 
     package func sendSteerRequest(threadID: String, turnID: String, text: String, imageDataURLs: [String] = []) async throws -> Bool {
         // Verified against `codex-cli 0.162.1` app-server schemas: params require
         // threadId/input/expectedTurnId and the response requires turnId.
+        let sentAt = ConversationManager.steerSentAt
         let response: [String: Any]
         do {
             response = try await request(method: "turn/steer", params: [
                 "threadId": threadID,
                 "input": (text.isEmpty ? [] : [["type": "text", "text": text]]) + imageDataURLs.map { ["type": "image", "url": $0] },
                 "expectedTurnId": turnID
-            ])
+            ]) { [weak self] result in
+                guard result["turnId"] as? String == turnID,
+                      let self, self.activeTurnID(for: threadID) == turnID else { return }
+                // The output pump runs outside the original steer request's task.
+                ConversationManager.$steerSentAt.withValue(sentAt) {
+                    self.turnContexts[threadID]?.onSteer(text, imageDataURLs)
+                }
+            }
         } catch {
             if case ClientError.staleTurn = error {
                 return false
             }
             throw error
         }
-        guard response["turnId"] as? String == turnID else {
-            return false
-        }
-        return true
+        return response["turnId"] as? String == turnID
     }
 
     package func serviceSteerMailbox(threadID: String, turnID: String) async {
         await ConversationSteerMailbox.service(threadID: threadID, turnID: turnID) { text, images in
-            let accepted: Bool
-            do {
-                accepted = try await sendSteerRequest(threadID: threadID, turnID: turnID, text: text, imageDataURLs: images)
-            } catch {
-                if case ClientError.staleTurn = error { return false }
-                throw error
-            }
-            if accepted { turnContexts[threadID]?.onSteer(text, images) }
-            return accepted
+            try await sendSteerRequest(threadID: threadID, turnID: turnID, text: text, imageDataURLs: images)
         } interrupt: {
             try await interruptActiveTurn(threadID: threadID)
         }

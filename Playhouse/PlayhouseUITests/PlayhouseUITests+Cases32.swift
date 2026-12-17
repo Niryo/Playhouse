@@ -1229,7 +1229,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Deferred images: loaded images kept after a later turn")
     }
 
-    // case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. Reading history before dispatch and during launch leaves the task free of a restart notice. A stale empty draft save does not erase the restored draft. The window can read history and Stop before dispatching a follow-up with a response comment; after the Stop catches the launch, the text and comment return to the composer. In the window double-clicking Send leaves one launch active. A later Stop replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error.
+    // case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. Reading history before dispatch and during launch leaves the task free of a restart notice. A stale empty draft save does not erase the restored draft. The window can read history and Stop before dispatching a follow-up with a response comment; after the Stop catches the launch, the text and comment return to the composer. In the window double-clicking Send leaves one launch active. A later Stop replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error. Before the prompt is recorded, bridge history reports it as unrecorded and opening the task during that hold shows exactly one pending bubble.
     func test_codex_stop_during_turn_launch_stops_before_agent_starts() throws {
         let title = "Codex stop during launch"
         let prompt = "Hold until stopped."
@@ -1390,6 +1390,23 @@ extension PlayhouseUITests {
         XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String)
         XCTAssertFalse(element("codex-chat-error").exists)
         attachScreenshot(named: "Stopped before dispatch: follow-up draft and comment restored")
+
+        clearLaunchMarkers(executable)
+        let pendingTitle = "Reopen before recording the prompt"
+        let pendingTask = try createLaunchTask(title: pendingTitle, provider: "codex")
+        try writeLaunchMarker(executable, "thread-start-pause")
+        defer { try? writeLaunchMarker(executable, "thread-start-release") }
+        let pendingSend = try startCLIProcess(["conversation", "send", pendingTask, "--message", prompt])
+        XCTAssertTrue(waitUntil({ self.launchMarkerExists(executable, "thread-start-ready") }, timeout: 15))
+        openTask(named: pendingTitle)
+        XCTAssertTrue(transcriptMessage(prompt).exists)
+        XCTAssertEqual(app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@", "user-message-")).count, 1)
+        attachAppWindowScreenshot(named: "launch-pending-prompt-on-open")
+        let pendingStop = try startCLIProcess(["conversation", "stop", pendingTask])
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: pendingTask)?["status"] as? String) != "In Progress" }, timeout: 10))
+        try writeLaunchMarker(executable, "thread-start-release")
+        XCTAssertEqual(try finishCLIProcess(pendingStop)["ok"] as? Bool, true)
+        XCTAssertEqual(try finishCLIProcess(pendingSend, expectedStatus: 1)["ok"] as? Bool, false)
     }
 
     // case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Continue at once while the session is still starting.
@@ -2667,7 +2684,8 @@ extension PlayhouseUITests {
         // The finished turn folds its commentary and calls into Worked for, where each row is collapsed.
         let disclosure = element("codex-activity-disclosure")
         XCTAssertTrue(disclosure.waitToExist(timeout: 10))
-        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for starts expanded.")
+        XCTAssertTrue(expandActivityDetails(disclosure), "Worked for expands.")
+        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for expands.")
         openToolCallGroup("codex-activity-tool-group-\(turn.read)")
         XCTAssertFalse(element("conversation-item-token-usage-\(turn.commentary)").exists, "The commentary's call is shown on its Read call.")
         // The shell call's output is its call's final 30, not the 2 its blocks streamed with, and
@@ -2803,7 +2821,7 @@ extension PlayhouseUITests {
         return (try message("final_answer"), try message("commentary"), try activity("toolu_call_tokens_read_"), try activity("toolu_call_tokens_glob_"),
                 try activity("toolu_call_tokens_report_"))
     }
-    // case-contract: test_codex_items_show_call_token_usage | Each message and tool call a Codex model call produced shows what that call cost. After a Codex task turn whose app-server streams commentary and reports a first call's usage, streams a command and reports a second call's, then streams the answer and reports a third call's, the history marks the commentary with the first call (100 input, 700 cached, 0 cache write, 10 output; Codex's input count includes its cached part), the command with the second (200, 1,000, 0, 30) and the final answer, stored under its own final ID, with the third (100, 1,400, 0, 12), each as one call, while the prompt carries none, and a second such turn marks its own items the same way. In the open task the answer, which ends its turn, shows its own call's line on the line with its time, above the answer (1.5K tokens (input 100 / 1.4K, output 12)), and the turn's token counter directly beneath it (1,050 tokens: input 650 / 250, output 150); in the turn's expanded Worked for, the commentary's progress panel shows 810 tokens (input 100 / 700, output 10) at its bottom, and the command row shows no line until expanded, when it shows 1.2K tokens (input 200 / 1K, output 30) at its bottom, beside its duration. Codex reports a call's usage once its items have started, without naming the call, so its items are attributed by order, a Codex-specific path.
+    // case-contract: test_codex_items_show_call_token_usage | Each message and tool call a Codex model call produced shows what that call cost. After a Codex task turn whose app-server streams commentary and reports a first call's usage, streams a command and reports a second call's, then streams the answer and reports a third call's, the history marks the commentary with the first call (100 input, 700 cached, 0 cache write, 10 output; Codex's input count includes its cached part), the command with the second (200, 1,000, 0, 30) and the final answer, stored under its own final ID, with the third (100, 1,400, 0, 12), each as one call, while the prompt carries none, and a second such turn marks its own items the same way. In the open task the answer, which ends its turn, shows its own call's line on the line with its time, above the answer (1.5K tokens (input 100 / 1.4K, output 12)), and the turn's token counter directly beneath it (1,050 tokens: input 650 / 250, output 150); in the turn's Worked for, which the final answer folds closed and the reader opens, the commentary's progress panel shows 810 tokens (input 100 / 700, output 10) at its bottom, and the command row shows no line until expanded, when it shows 1.2K tokens (input 200 / 1K, output 30) at its bottom, beside its duration. Codex reports a call's usage once its items have started, without naming the call, so its items are attributed by order, a Codex-specific path.
     func test_codex_items_show_call_token_usage() throws {
         _ = try installCodexFixture(named: "codex-fixture-call-tokens-unique-turns-success")
         launchApp(defaultParent: fixture.parent.path)
@@ -2835,10 +2853,14 @@ extension PlayhouseUITests {
         XCTAssertLessThan(answerLine.frame.minY - answer.frame.maxY, 30, "The turn's line sits right under its answer.")
         attachRegionScreenshot([answerCallLine, answer, answerLine], named: "The Codex answer's call tokens beside its time and the turn's beneath it")
 
+        // The final answer folds Worked for closed: the commentary's line shows only once it is expanded.
         let commentaryLine = element("conversation-item-token-usage-\(commentaryID)")
+        XCTAssertFalse(commentaryLine.exists, "Collapsed Worked for shows no progress tokens.")
         let disclosure = element("codex-activity-disclosure")
         XCTAssertTrue(disclosure.waitToExist(timeout: 10))
-        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for starts expanded.")
+        XCTAssertTrue(waitUntil({ (disclosure.value as? String ?? "").hasPrefix("Collapsed") }, timeout: 5), "The final answer folds Worked for closed.")
+        XCTAssertTrue(expandActivityDetails(disclosure), "Worked for expands.")
+        XCTAssertTrue(element("codex-activity-details").waitToExist(timeout: 5), "Worked for expands.")
         XCTAssertTrue(commentaryLine.waitToExist(timeout: 5), "The expanded progress message shows its call's tokens.")
         XCTAssertEqual(accessibleLabelOrValue(of: commentaryLine), "810 tokens (input 100 / 700, output 10)")
         let progress = element("codex-progress-message-\(commentaryID)")

@@ -354,12 +354,19 @@ extension ConversationManager {
         taskID: UUID,
         itemID: String,
         answers: [String],
+        mode: ConversationMode? = nil,
         historyMessageLimit: Int? = nil
     ) async throws -> (text: String, queued: Bool, history: ConversationHistory?) {
         let providerName = try tasks.conversationSubject(taskID).conversationProvider.displayName
         let messages = try await history(taskID: taskID).messages
         guard let question = messages.first(where: { $0.id == itemID && $0.asyncQuestions != nil }) else {
             throw BridgeCommandError(code: "not_found", message: "That question is not in this conversation.")
+        }
+        let answerMode: ConversationMode
+        if let mode {
+            answerMode = mode
+        } else {
+            answerMode = await asyncQuestionFollowUpMode(taskID: taskID, itemID: question.id)
         }
         guard let questions = question.asyncQuestions, !questions.isEmpty, questions.count == answers.count else {
             throw BridgeCommandError(code: "invalid_argument", message: "Supply one answer for every question in the \(providerName) item.")
@@ -385,7 +392,9 @@ extension ConversationManager {
             try await tasks.recordAnsweredAsyncQuestion(taskID: taskID, itemID: question.id)
             return (reply, false, nil)
         }
-        let item = try await queueMissedSteer(taskID: taskID, text: reply, asyncQuestionItemID: question.id)
+        let item = try await queueMissedSteer(
+            taskID: taskID, text: reply, asyncQuestionItemID: question.id, asyncAnswerMode: answerMode
+        )
         let stillQueued = try queuedMessages(taskID: taskID).contains { $0.id == item.id }
         if !stillQueued { try await tasks.recordAnsweredAsyncQuestion(taskID: taskID, itemID: question.id) }
         return (reply, stillQueued, stillQueued ? nil : try await history(taskID: taskID, messageLimit: historyMessageLimit, includesImageData: true))
@@ -404,14 +413,14 @@ extension ConversationManager {
         try tasks.answeredAsyncQuestionIDs(taskID: taskID)
     }
 
-    package func queueMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil) throws -> QueuedConversationMessage {
+    package func queueMessage(taskID: UUID, text: String, imageDataURLs: [String] = [], asyncQuestionItemID: String? = nil, asyncAnswerMode: ConversationMode? = nil) throws -> QueuedConversationMessage {
         guard imageDataURLs.count <= 8, imageDataURLs.allSatisfy(Self.isValidImageDataURL) else {
             throw BridgeCommandError(code: "invalid_argument", message: "Attach up to 8 valid PNG or JPEG images, each smaller than 10 MB.")
         }
         defer { Self.bumpVisibleRevision(taskID) }
         return try tasks.enqueueConversationMessage(
             taskID: taskID,
-            text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID
+            text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID, asyncAnswerMode: asyncAnswerMode
         )
     }
 
@@ -420,10 +429,11 @@ extension ConversationManager {
         text: String,
         imageDataURLs: [String] = [],
         asyncQuestionItemID: String? = nil,
+        asyncAnswerMode: ConversationMode? = nil,
         onUpdate: @escaping (ConversationUpdate) -> Void = { _ in },
         onUserInput: @escaping (ConversationUserInputRequest) async -> Void = { _ in }
     ) async throws -> QueuedConversationMessage {
-        let item = try queueMessage(taskID: taskID, text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID)
+        let item = try queueMessage(taskID: taskID, text: text, imageDataURLs: imageDataURLs, asyncQuestionItemID: asyncQuestionItemID, asyncAnswerMode: asyncAnswerMode)
         if shouldDrainMissedSteerImmediately(taskID: taskID) {
             Task { @MainActor in
                 await dispatchQueuedMessages(
@@ -778,6 +788,7 @@ package enum TaskDeletion {
 @MainActor
 package enum ConversationTurnLaunch {
     private static var launching: Set<UUID> = []
+    private static var unrecordedSubmissions: Set<UUID> = []
     private static var stopRequests: Set<UUID> = []
     /// Sends accepted for a task that don't own its turn reservation yet, and how many of
     /// them a stop arrived for.
@@ -795,6 +806,14 @@ package enum ConversationTurnLaunch {
     package static func isLaunching(_ taskID: UUID) -> Bool { launching.contains(taskID) }
 
     package static func begin(_ taskID: UUID) { launching.insert(taskID) }
+
+    package static func beginPromptSubmission(_ taskID: UUID) { unrecordedSubmissions.insert(taskID) }
+
+    package static func endPromptSubmission(_ taskID: UUID) { unrecordedSubmissions.remove(taskID) }
+
+    package static func isPromptSubmissionUnrecorded(_ taskID: UUID) -> Bool {
+        unrecordedSubmissions.contains(taskID)
+    }
 
     /// The provider turn exists: held stops and steers go to it now.
     package static func turnStarted(_ taskID: UUID) { settle(taskID, turnStarted: true) }

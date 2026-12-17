@@ -76,6 +76,7 @@ extension TaskConversationView {
             // messages before the rows the transcript shows of them are settled.
             // Buffered text arrived before this history, so it applies first, as it would have unbuffered.
             flushStreamedTextDeltas()
+            let pendingBubble = messages.last { $0.id == submittedPromptBubbleID }
             messages = history.messages
             appliedHistory = true
             earlierStoredMessageCount = history.earlierMessageCount ?? 0
@@ -95,9 +96,10 @@ extension TaskConversationView {
             restoreAnnotations(from: history.messages, keepingPending: sendsInFlight > 0)
             loadSideChats()
             answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
-            activities = history.activities
+            applyHistoryActivities(history)
             timelineActivities = []
-            mergeTimelineActivities(history.timelineActivities)
+            toolCallCounts = [:]
+            mergeTimelineActivities(history)
             providerBoundaries = history.providerBoundaries
             let defaults = WorkspaceSettings.preferencesStore
             if let data = defaults.data(forKey: goalAchievementTimelineDefaultsKey),
@@ -107,20 +109,12 @@ extension TaskConversationView {
             currentGoalGenerationID = defaults.string(forKey: goalGenerationDefaultsKey)
             currentGoalObjective = defaults.string(forKey: goalGenerationObjectiveDefaultsKey)
             currentGoalTimeBaselineSeconds = defaults.object(forKey: goalGenerationTimeBaselineDefaultsKey) as? Double
-            // A pending submitted prompt is shown as a bubble unless its text is already in the
-            // loaded transcript. Only the flag decides draft restoration: `savedPrompt` otherwise
-            // holds the last sent prompt, which can sit beyond the loaded page.
             let pendingSubmittedPrompt = reconciled.map(\.pendingSubmittedPrompt) ?? task.pendingSubmittedPrompt
             let hasUnsentDraft = reconciled?.hasUnsentDraft ?? task.hasUnsentDraft
             let status = reconciled.flatMap { TaskStatus(rawValue: $0.status) } ?? task.status
             let hasPendingSubmittedPrompt = pendingSubmittedPrompt != nil
-            if let submittedPrompt = pendingSubmittedPrompt,
-               !submittedPrompt.isEmpty,
-               !history.messages.contains(where: { $0.role == .user && MentionText.sameUserText($0.text, submittedPrompt) }),
-               // The saved prompt stands in for a recovery prompt the transcript keeps as sent.
-               !(submittedPrompt == PrivatePromptPlaceholder.recoveryAnswer
-                   && history.messages.contains(where: { $0.role == .user && PrivatePromptPlaceholder.isRecoveryAnswer($0.text) })) {
-                messages.append(ConversationMessage(id: UUID().uuidString, role: .user, text: submittedPrompt))
+            if let bubble = submittedPromptBubble(in: history, retaining: pendingBubble) {
+                messages.append(bubble)
             }
             // A marked draft is unsent by definition: steering, queueing, and sending clear it.
             let savedDraft = hasUnsentDraft ? (reconciled.map(\.savedPrompt) ?? task.savedPrompt) ?? "" : ""
@@ -132,10 +126,14 @@ extension TaskConversationView {
                 composerDraft.lastSavedDraftEdit = reconciled?.draftEditedAt
                     ?? (hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt) : nil)
                 composerDraft.settledText = savedDraft
-                draft = savedDraft
+                recordDraftEvent("restored", origin: "history", fields: [
+                    "storedDraftBytes": String(savedDraft.utf8.count),
+                    "hasStoredDraft": String(hasUnsentDraft)
+                ])
+                replaceDraft(savedDraft, origin: "restore")
             } else if isDraftUnsaved {
                 // Autosave skips a reload, so save text that was still waiting for it.
-                persistDraft()
+                persistDraft(origin: "history_reload")
             }
             if !isPreparingSubmittedMessage, restoresDraftImages, pendingImages.isEmpty {
                 pendingImages = (reconciled?.draftImageDataURLs ?? task.draftImageDataURLs).compactMap { dataURL in
@@ -471,6 +469,14 @@ extension TaskConversationView {
         return historyMessages.last?.id ?? GoalAchievementTimelineEntry.beforeFirstMessageID
     }
 
+    package var submittedPromptBubbleID: String { "pending-submission-\(task.id.uuidString)" }
+
+    private func submittedPromptBubble(in history: ConversationHistory, retaining previous: ConversationMessage?) -> ConversationMessage? {
+        guard let text = history.unrecordedSubmittedPrompt else { return nil }
+        if let previous, previous.text == text { return previous }
+        return ConversationMessage(id: submittedPromptBubbleID, role: .user, text: text)
+    }
+
     package func refreshGoalConversation(keepingShownTurn: Bool = false) async {
         do {
             let history = try await conversationManager.history(
@@ -488,9 +494,14 @@ extension TaskConversationView {
             // A provider may not list a running turn's items yet, so mid-turn history can
             // hold less than this window already shows; applying it would blank the turn.
             let historyCount = history.messages.count + (history.earlierMessageCount ?? 0)
-            if keepingShownTurn, historyCount < messages.count + earlierStoredMessageCount + (historyGap?.storedMessageCount ?? 0) { return }
+            let pendingBubble = messages.last { $0.id == submittedPromptBubbleID }
+            let shownCount = messages.count - (pendingBubble == nil ? 0 : 1)
+            if keepingShownTurn, historyCount < shownCount + earlierStoredMessageCount + (historyGap?.storedMessageCount ?? 0) { return }
             applyHistoryMessages(history)
-            activities = history.activities
+            if let bubble = submittedPromptBubble(in: history, retaining: pendingBubble) {
+                messages.append(bubble)
+            }
+            applyHistoryActivities(history)
             providerBoundaries = history.providerBoundaries
             if let recoveryError = pluginBridgeRecoveryError {
                 if errorMessage == recoveryError { errorMessage = nil }
@@ -662,7 +673,9 @@ extension TaskConversationView {
     /// Saves the composer's text and images together as the task's draft, during a turn
     /// as well as between turns. Values are captured now, so a save still completes after
     /// the view goes away.
-    package func persistDraft(reportingErrors: Bool = true, ifCurrentDraftEditedAt: Date? = nil) {
+    package func persistDraft(
+        reportingErrors: Bool = true, ifCurrentDraftEditedAt: Date? = nil, origin: String = "composer"
+    ) {
         draftAutosaveTask?.cancel()
         draftAutosaveTask = nil
         let text = draft
@@ -673,8 +686,18 @@ extension TaskConversationView {
         let previousWrite = composerDraft.draftWriteTask
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
         let expectedEdit = ifCurrentDraftEditedAt ?? (isEmpty ? composerDraft.lastSavedDraftEdit : nil)
-        if isEmpty && expectedEdit == nil { return }
         let editedAt = Date()
+        var fields = [
+            "draftBytes": String(text.utf8.count),
+            "imageCount": String(images.count),
+            "writeRevision": String(editedAt.timeIntervalSinceReferenceDate)
+        ]
+        fields["expectedRevision"] = expectedEdit.map { String($0.timeIntervalSinceReferenceDate) }
+        if isEmpty && expectedEdit == nil {
+            recordDraftEvent("write_skipped_no_revision", origin: origin, fields: fields)
+            return
+        }
+        recordDraftEvent("write_requested", origin: origin, fields: fields)
         composerDraft.lastSavedDraftEdit = isEmpty ? nil : editedAt
         composerDraft.draftWriteTask = Task { @MainActor in
             await previousWrite?.value
@@ -683,6 +706,7 @@ extension TaskConversationView {
                     taskID, prompt: text, imageDataURLs: images, editedAt: editedAt, ifCurrentDraftEditedAt: expectedEdit
                 )
             } catch {
+                recordDraftEvent("write_failed", origin: origin, fields: fields)
                 if reportingErrors { errorMessage = error.localizedDescription }
             }
         }
@@ -775,7 +799,13 @@ extension TaskConversationView {
     /// schedules it; any other update, and the end of the stream, applies it sooner.
     package func bufferStreamedTextDelta(_ delta: String, messageID: String) {
         let pending = pendingTextDeltas
-        if pending.messageID != messageID || pending.taskID != task.id { flushStreamedTextDeltas() }
+        // Text for another message, buffered or already streaming, is written into `messages`
+        // first; more text for the same reply keeps growing it in `liveReply`.
+        if let pendingID = pending.messageID, pendingID != messageID || pending.taskID != task.id {
+            flushStreamedTextDeltas()
+        } else if let liveID = liveReply.messageID, liveID != messageID {
+            flushStreamedTextDeltas()
+        }
         pending.messageID = messageID
         pending.taskID = task.id
         pending.text += delta
@@ -784,12 +814,13 @@ extension TaskConversationView {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: Self.streamedTextApplyInterval)
             pending.isApplyScheduled = false
-            flushStreamedTextDeltas()
+            applyStreamedTextDeltas()
         }
     }
 
-    /// Appends the buffered text to its message, creating the message on the first text.
-    package func flushStreamedTextDeltas() {
+    /// Shows the buffered text. A reply already in `messages` grows in `liveReply`, which only
+    /// its row reads; the first text of a new reply adds its message.
+    package func applyStreamedTextDeltas() {
         let pending = pendingTextDeltas
         guard let messageID = pending.messageID, let taskID = pending.taskID else { return }
         let text = pending.text
@@ -798,14 +829,27 @@ extension TaskConversationView {
         pending.text = ""
         // Text streamed for another task's conversation is never shown in this one.
         guard taskID == task.id, !text.isEmpty else { return }
-        let messageIndex: Int
-        if let existingIndex = messages.firstIndex(where: { $0.id == messageID }) {
-            messageIndex = existingIndex
+        if let index = messages.lastIndex(where: { $0.id == messageID }) {
+            liveReply.append(text, messageID: messageID, current: messages[index].text)
         } else {
-            messages.append(ConversationMessage(id: messageID, role: .assistant, text: ""))
-            messageIndex = messages.index(before: messages.endIndex)
+            commitLiveReply()
+            messages.append(ConversationMessage(id: messageID, role: .assistant, text: text))
         }
-        messages[messageIndex].text += text
+    }
+
+    /// Writes the buffered and streamed text into `messages`, before anything else changes them.
+    package func flushStreamedTextDeltas() {
+        applyStreamedTextDeltas()
+        commitLiveReply()
+    }
+
+    /// Writes the streamed reply's text into its message in `messages`, unless the message
+    /// was written since (as a history read does), which then stands.
+    package func commitLiveReply() {
+        guard let reply = liveReply.commit(),
+              let index = messages.lastIndex(where: { $0.id == reply.messageID }),
+              messages[index].text == reply.base else { return }
+        messages[index].text = reply.text
     }
 
     /// Shows a question; the same question can arrive again, so keep its answers.
@@ -891,15 +935,28 @@ extension TaskConversationView {
     /// match the settled text and are skipped.
     package func scheduleDraftAutosave(_ value: String) {
         draftAutosaveTask?.cancel()
-        guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else { return }
+        guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else {
+            if value.isEmpty || isLoadingHistory {
+                recordDraftEvent("debounce_skipped", origin: "autosave", fields: [
+                    "draftBytes": String(value.utf8.count),
+                    "matchesSettled": String(value == composerDraft.settledText)
+                ])
+            }
+            return
+        }
         draftAutosaveTask = Task { @MainActor in
             // Let AppKit finish a burst of synthesized keystrokes before the
             // main-actor task-store write starts. This keeps long XCTest
             // `typeText` operations responsive while retaining prompt
             // autosave once typing settles.
             try? await Task.sleep(nanoseconds: 750_000_000)
-            guard !Task.isCancelled, !isLoadingHistory, draft == value else { return }
-            persistDraft()
+            guard !Task.isCancelled, !isLoadingHistory, draft == value else {
+                if value.isEmpty {
+                    recordDraftEvent("debounce_cancelled", origin: "autosave")
+                }
+                return
+            }
+            persistDraft(origin: "autosave")
         }
     }
 

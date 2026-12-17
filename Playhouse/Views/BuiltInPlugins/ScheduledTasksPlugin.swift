@@ -14,8 +14,10 @@ import PlayhouseUI
 package struct ScheduledTasksPlugin: PHView {
     package let host: PluginHost
     package let props: [String: PluginValue]
+    @PHEnvironment(\.modelContext) private var modelContext
     @PHState private var errorMessage: String?
     @PHState private var runningTaskIDs = Set<UUID>()
+    @PHState private var pendingPause: [UUID: Bool] = [:]
 
     private var schedules: [String: PluginValue] { props["schedules"]?.object ?? [:] }
 
@@ -104,7 +106,7 @@ package struct ScheduledTasksPlugin: PHView {
 
     private func row(_ task: BoardTaskRecord) -> some PHView {
         let id = task.id.uuidString
-        let paused = task.schedule?.paused == true
+        let paused = pendingPause[task.id] ?? (task.schedule?.paused == true)
         let repositories = task.repositoryWorktrees.map { URL(fileURLWithPath: $0.repositoryPath).lastPathComponent }
         return AtomPanel(
             props: PanelProps(fill: "panel", fillOpacity: 1, cornerRadius: 10),
@@ -124,7 +126,7 @@ package struct ScheduledTasksPlugin: PHView {
                         props: TextProps(text: Self.displayTitle(task), size: 13, weight: "semibold", color: paused ? "secondary" : "primary", lineLimit: 1),
                         common: AtomCommon(testID: "scheduled-task-title-\(id)", fillWidth: true)
                     )
-                    AtomText(props: TextProps(text: Self.summary(task), size: 12, color: "secondary", lineLimit: 1), common: AtomCommon(testID: "scheduled-task-summary-\(id)"))
+                    AtomText(props: TextProps(text: Self.summary(task, paused: paused), size: 12, color: "secondary", lineLimit: 1), common: AtomCommon(testID: "scheduled-task-summary-\(id)"))
                     if !repositories.isEmpty {
                         AtomText(props: TextProps(text: repositories.joined(separator: " · "), size: 10, color: "tertiary", lineLimit: 1))
                     }
@@ -179,10 +181,10 @@ package struct ScheduledTasksPlugin: PHView {
         return prompt.split(separator: "\n").first.map(String.init) ?? task.title
     }
 
-    package static func summary(_ task: BoardTaskRecord) -> String {
+    private static func summary(_ task: BoardTaskRecord, paused: Bool) -> String {
         guard let schedule = task.schedule else { return "" }
         if schedule.kind == TaskScheduleKind.recurring.rawValue {
-            if schedule.paused { return "\(schedule.summary) · Paused" }
+            if paused { return "\(schedule.summary) · Paused" }
             guard let next = schedule.scheduledAt else { return schedule.summary }
             return "\(schedule.summary) · Next \(ScheduleFormatting.relativeTime(next))"
         }
@@ -204,7 +206,22 @@ package struct ScheduledTasksPlugin: PHView {
     }
 
     private func setPaused(_ task: BoardTaskRecord, _ paused: Bool) {
-        perform { try await host.call("bridge", paused ? "schedule.pause" : "schedule.resume", ["taskID": .string(task.id.uuidString)]) }
+        let id = task.id
+        let alreadySaving = pendingPause.updateValue(paused, forKey: id) != nil
+        guard !alreadySaving else { return }
+
+        perform {
+            defer {
+                // The daemon's store notification may still be on its way.
+                _ = try? modelContext.fetch(ModelFetch<BoardTask>(.equals("id", id), limit: 1))
+                pendingPause[id] = nil
+            }
+            // Save one intent at a time so a slow pause cannot finish after a newer resume.
+            while let requested = pendingPause[id] {
+                try await host.call("bridge", requested ? "schedule.pause" : "schedule.resume", ["taskID": .string(id.uuidString)])
+                if pendingPause[id] == requested { break }
+            }
+        }
     }
 
     private func runNow(_ task: BoardTaskRecord) {

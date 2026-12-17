@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases18.swift.
 extension LinuxUIFixture {
-    // case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
+    // case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A history read that defers tool calls returns a count without the individual calls for both earlier and latest settled turns; expanding the count shows the first calls in order and loading more reveals the rest. The CLI can still request bounded eager history. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
     func test_conversation_settled_history_renders_lazily() throws {
         let fixtureCopy = codexFixture(named: "codex-fixture-long-history-lazy-success")
         try assert(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the lazy long-history fixture before launch.")
@@ -85,11 +85,8 @@ extension LinuxUIFixture {
                 _ = try? waitUntil(timeout: .milliseconds(200)) { nearTop(try offset()) }
             }
         }
-        _ = try waitFor(scrollView, timeout: .seconds(20)) { $0.value == "Showing latest 2 of 120 messages" }
-        // A short scroll reveals the first older messages; long upward scrolls then each land on
-        // the oldest rendered message and reveal the messages above it.
-        try scroll(over: try scrollTarget(), clicks: -4)
-        _ = try waitFor(scrollView, timeout: .seconds(10)) { $0.value != "Showing latest 2 of 120 messages" }
+        try waitUntil(timeout: .seconds(20), "Reopening should show the latest turn.") { try isVisible(latest) }
+        // Long upward scrolls land on the oldest rendered message and reveal more history.
         try assert(try revealWholeTranscript(clicks: 40, timeout: .seconds(150)), "Scrolling up should reveal every earlier message; value=\((try? query(scrollView))??.value ?? "nil").")
         try assert(try waitFor(scrollView).value == "Showing latest 120 of 120 messages", "Every message is revealed.")
         try scrollTranscript(clicks: -30, until: { try isVisible(oldest) })
@@ -110,6 +107,28 @@ extension LinuxUIFixture {
         try assert(try waitFor(oldest).top < waitFor(firstAssistant).top, "Rebuilt rows should keep chronological order.")
         try assert(try waitFor(scrollView).value == "Showing latest 120 of 120 messages", "Returning to discarded rows must not reload or shrink the window.")
 
+        let group = "conversation-tool-group-item_long_history_script_1"
+        let firstScript = "conversation-tool-call-item_long_history_script_1"
+        let secondScript = "conversation-tool-call-item_long_history_script_2"
+        let thirdScript = "conversation-tool-call-item_long_history_script_3"
+        try scrollTranscript(clicks: 18, until: { try query(group) != nil }, settle: .milliseconds(200))
+        try assert(try shownText(group).contains("3 tool calls"), "The group names all three calls.")
+        try assert(try query(firstScript) == nil, "The collapsed group has no individual calls.")
+        try assert(try scrollFullyIntoView(group, in: scrollView), "The collapsed group is reachable.")
+        try click(waitFor(group))
+        let firstRow = try waitFor(firstScript)
+        let secondRow = try waitFor(secondScript)
+        try assert(firstRow.top < secondRow.top, "The first page shows the calls in order.")
+        try assert(try query(thirdScript) == nil, "The third call waits for the next page.")
+        let more = "conversation-tool-calls-more-item_long_history_script_1"
+        try assert(try scrollFullyIntoView(more, in: scrollView), "The next page button is reachable.")
+        try click(waitFor(more))
+        _ = try waitFor(thirdScript)
+        try scrollTranscript(clicks: 30, until: { try query(group) == nil })
+        try assert(try query(group) == nil, "The expanded group scrolls out of the rendered window.")
+        try scrollTranscript(clicks: -18, until: { try query(thirdScript) != nil }, settle: .milliseconds(200))
+        _ = try waitFor(thirdScript)
+
         // The earlier turn's command renders inline after its question; expanding it shows every line.
         try bringNearTop(intermediate, coarseClicks: 18)
         try assert(try isVisible(intermediate), "A mid-history message should be reachable once every batch is revealed.")
@@ -128,11 +147,14 @@ extension LinuxUIFixture {
         // the same distance and no scroller calibration is needed.
         func settledTop() throws -> Int { try waitForStableFrame(intermediate, timeout: .seconds(1)).top - waitFor(scrollView).top }
         let intermediateTop = try settledTop()
-        for _ in 0..<2 { try scroll(over: try scrollTarget(), clicks: 30) }
+        // Scroll toward older messages so the test row leaves the smaller buffer below.
+        let viewport = try scrollTarget()
+        let evictionClicks = (viewport.height * 3 + 49) / 50
+        try scroll(over: viewport, clicks: -evictionClicks)
         try waitUntil(timeout: .seconds(5), "Rows scrolled far away should no longer be rendered.") {
             try query(intermediate) == nil && query(callRow) == nil
         }
-        for _ in 0..<2 { try scroll(over: try scrollTarget(), clicks: -30) }
+        try scroll(over: viewport, clicks: evictionClicks)
         try waitUntil(timeout: .seconds(5), "Scrolling back should render the message again.") { try isVisible(intermediate) }
         let returnedTop = try settledTop()
         try assert(abs(returnedTop - intermediateTop) <= 20,
@@ -151,19 +173,20 @@ extension LinuxUIFixture {
         try waitForSideChatBubble(at: userText, isUserText: true)
         try click(waitFor("side-chat-input", timeout: .seconds(5)))
         try type("Keep this side chat draft.")
-        // Scroll from below the bubble, so the wheel reaches the transcript rather than the bubble.
-        func wheelBelowBubble(_ clicks: Int) throws {
+        // Scroll over the transcript's right gutter so the moving bubble does not intercept the wheel.
+        func wheelOverTranscriptGutter(_ clicks: Int) throws {
             let viewport = try waitFor(scrollView)
-            try command("/usr/bin/xdotool", ["mousemove", "--sync", String(viewport.midX), String(viewport.top + viewport.height * 92 / 100)])
+            let gutterX = viewport.left + viewport.width * 97 / 100
+            try command("/usr/bin/xdotool", ["mousemove", "--sync", String(gutterX), String(viewport.midY)])
             try command("/usr/bin/xdotool", ["click", "--repeat", String(abs(clicks)), "--delay", "30", clicks > 0 ? "5" : "4"])
         }
-        for _ in 0..<2 { try wheelBelowBubble(30) }
+        try wheelOverTranscriptGutter(-evictionClicks)
         try waitUntil(timeout: .seconds(5), "The rows around the selected message should still turn into boxes once far away.") {
             try query("user-message-item_long_history_user_22") == nil
         }
         try assert(try query(intermediate) != nil, "The message holding the side chat should keep rendering while far away.")
         try assert(try query("side-chat-bubble") != nil, "The side chat bubble should stay open while its message is scrolled away.")
-        for _ in 0..<2 { try wheelBelowBubble(-30) }
+        try wheelOverTranscriptGutter(evictionClicks)
         try waitUntil(timeout: .seconds(5), "Back at the message, its side chat should still be open.") {
             try isVisible(intermediate) && query("side-chat-bubble") != nil
         }
@@ -237,7 +260,7 @@ extension LinuxUIFixture {
         try launchApp(defaultParent: fixture.primary.path)
 
         try openTask(named: title)
-        _ = try waitFor("conversation-scroll-view", timeout: .seconds(20)) { $0.value == "Showing latest 2 of 121 messages" }
+        _ = try waitFor("conversation-scroll-view", timeout: .seconds(20)) { $0.value?.hasSuffix(" of 121 messages") == true }
         // The composer restores drafts asynchronously after the history loads, so keep checking
         // that it stays empty for a moment rather than trusting the first frame.
         func composerDraft() -> String {
@@ -270,7 +293,7 @@ extension LinuxUIFixture {
         try click(waitFor("back-to-board-button"))
     }
 
-    // case-contract: test_conversation_history_pages_claude_transcript_from_store | Claude turns are stored row by row in the SQLite conversation store: a user image is kept out of the message text payload, and recording a later turn writes only that turn's own rows without rewriting earlier turns. CLI/XPC history stays complete by default; with --limit it reads only the stored turns covering the newest messages and returns those messages plus the count of earlier ones, and --before pages backward to the first message, with pages that join into the complete ordered history, carry its activities, and fill in the image only on the page that holds its message; this still holds after another turn completes. A non-positive or non-numeric limit fails with invalid_argument, an unknown --before message fails with not_found, and an empty conversation returns an empty page. Reopening the conversation in the visible UI reads only the newest page and pins the latest turn, scrolling straight down from that pin keeps the latest question near the top and the latest answer below it with no blank overscroll, and scrolling up then reads the older page from the store ahead of the reader, while loaded messages still remain above the rendered ones, until the first turn and its image are shown, and a turn sent afterwards from the composer keeps the earlier pages loaded without reading them again. A Claude conversation that never chose a model resolves it from its stored turns, in CLI/XPC reads and in the reopened composer’s picker: the newest assistant message that names a model, not an older turn’s model or the provider-wide remembered selection.
+    // case-contract: test_conversation_history_pages_claude_transcript_from_store | Claude turns are stored row by row in the SQLite conversation store: a user image is kept out of the message text payload, and recording a later turn writes only that turn's own rows without rewriting earlier turns. CLI/XPC history stays complete by default; with --limit it reads only the stored turns covering the newest messages and returns those messages plus the count of earlier ones, and --before pages backward to the first message, with pages that join into the complete ordered history, carry its activities, and fill in the image only on the page that holds its message; this still holds after another turn completes. A non-positive or non-numeric limit fails with invalid_argument, an unknown --before message fails with not_found, and an empty conversation returns an empty page. Reopening the conversation in the visible UI reads only the newest page and pins the latest turn, scrolling straight down keeps the latest question pinned when the turn fits, or reaches the last row without blank overscroll when the turn is taller, and the buffer reads the older page from the store after the initial opening, while filling in the background or during upward scrolling. Continuing upward reaches the first turn and its image, and a turn sent afterwards from the composer keeps the earlier pages loaded without reading them again. A Claude conversation that never chose a model resolves it from its stored turns, in CLI/XPC reads and in the reopened composer’s picker: the newest assistant message that names a model, not an older turn’s model or the provider-wide remembered selection.
     func test_conversation_history_pages_claude_transcript_from_store() throws {
         try installClaudeFixtureExecutable(named: "claude-fixture-long-history")
         try launchApp(defaultParent: fixture.parent.path)
@@ -383,7 +406,7 @@ extension LinuxUIFixture {
         let scrollView = "conversation-scroll-view"
         let latestQuestion = "user-message-\(latestUserID)"
         let oldest = "user-message-\(firstUserID)"
-        _ = try waitFor(scrollView, timeout: .seconds(20)) { $0.value == "Showing latest \(latestWindow) of \(total) messages" }
+        _ = try waitFor(scrollView, timeout: .seconds(20)) { $0.value?.hasSuffix(" of \(total) messages") == true }
         func isVisible(_ id: String) throws -> Bool {
             guard let viewport = try query(scrollView), let element = try query(id) else { return false }
             return element.bottom > viewport.top && element.top < viewport.bottom
@@ -391,14 +414,14 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "The latest question is visible on open.") { try isVisible(latestQuestion) }
         try assert(try query(oldest) == nil, "The first turn is not loaded with the newest page.")
         let openReads = try historyReads().dropFirst(readsBeforeOpen)
-        try assert(openReads.contains {
+        try assert(openReads.first.map {
             $0["messageLimit"] as? String == "80" && $0["returnedMessageCount"] as? String == "80"
                 && $0["earlierMessageCount"] as? String == "\(total - 80)" && $0["source"] as? String == "stored-page"
-        }, "Opening reads only the newest 80 messages from the stored turns.")
+        } ?? false, "The first read on opening returns only the newest 80 stored messages.")
         try assert(!openReads.contains { $0["returnedMessageCount"] as? String == "\(total)" }, "Opening never reads the whole conversation.")
         try attach("paged-claude-history-opens-on-the-latest-turn")
-        // Scrolling straight down from the pinned turn must find its end, not blank space below it.
-        try assertTranscriptEndsWithoutOverscroll(questionID: latestQuestion, lastRowID: try transcriptRowID(for: try unwrap(allMessages.last)), turnFitsViewport: false)
+        // The latest short turn stays pinned even after scrolling to the bottom.
+        try assertTranscriptEndsWithoutOverscroll(questionID: latestQuestion, lastRowID: try transcriptRowID(for: try unwrap(allMessages.last)), turnFitsViewport: true)
         try attach("paged-claude-history-scrolled-to-the-bottom")
         func scrollUp(until condition: () throws -> Bool) throws {
             for _ in 0..<40 {
@@ -417,15 +440,11 @@ extension LinuxUIFixture {
                     && $0["earlierMessageCount"] as? String == "0" && $0["deferredImageMessageCount"] as? String == "1"
             }
         }
-        let readsBeforeOlderPage = try historyReads().count
-        try scroll(over: try waitFor(scrollView), clicks: -4)
-        try waitUntil(timeout: .seconds(10), "Scrolling up reveals older messages already loaded.") { renderedMessageCount() > latestWindow }
-        try assert(!olderPageWasRead(after: readsBeforeOlderPage), "The older page is not read while most of the loaded page is still unrevealed above the reader.")
-        // The older page is read while loaded messages remain above the rendered window, so the
-        // reader does not arrive at the oldest loaded message and wait there for it.
+        let readsBeforeOlderPage = readsBeforeOpen
+        try waitUntil(timeout: .seconds(10), "The opening buffer reveals older messages already loaded.") { renderedMessageCount() > latestWindow }
+        // The buffer can cross the page boundary before scrolling, especially with short rows.
         try scrollUp { olderPageWasRead(after: readsBeforeOlderPage) }
-        try assert(olderPageWasRead(after: readsBeforeOlderPage), "Scrolling toward the oldest loaded message reads the older page from the store, leaving its image to load when shown.")
-        try assert(renderedMessageCount() < 80, "The older page is read before the reader runs out of loaded messages; rendered=\(renderedMessageCount()).")
+        try assert(olderPageWasRead(after: readsBeforeOlderPage), "The older page is read after the opening read, leaving its image to load when shown.")
         try attach("older-claude-page-read-from-the-store")
         try scrollUp { renderedMessageCount() > 80 }
         try assert(renderedMessageCount() > 80, "Scrolling on reveals the messages of the older page.")
@@ -691,7 +710,7 @@ extension LinuxUIFixture {
         try assert(try orderEvents().count == eventsBefore + 1, "Reads after the background pass number nothing.")
     }
 
-    // case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, all agent rows appear inside the expanded Worked for section alongside other Codex activity and remain clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
+    // case-contract: test_conversation_shows_subagent_delegation | During a parent turn, Working for renders open and active agents appear as individual named rows, each with an arrow that opens it, outside it, with available path/model/reasoning metadata and started-working wording; a mid-turn collapse the reader performs is honored. When the final answer arrives, Worked for folds closed; opening it shows the finished agents folded into one collapsed row naming how many agents ran, alongside other Codex activity, and expanding that row reveals every agent row, each still clickable. The UI fixture pauses after the final answer to verify this before turn completion while Stop response remains available. Completed, interrupted, and unknown states survive history reload and remain inspectable after reopening. The child thread opens as read-only through thread/read, thread/turns/list, and thread/items/list without editable controls or thread/resume, and diagnostics retain safe RPC outcomes while excluding conversation text, command output, and diffs. Multiple Codex message deltas and command-output deltas are summarized per item with counts and byte totals, flushed at turn completion, and excluded from individual notification records; lifecycle notifications remain individually logged, and diagnostics exclude conversation text, command output, and diffs. A fresh `conversation subagent-history` read returns the completed child's stored conversation content.
     func test_conversation_shows_subagent_delegation() throws {
         let marker = fixture.root.appendingPathComponent(".playhouse-bridge-fixture")
         try assert((try? String(contentsOf: marker, encoding: .utf8)) == "Playhouse bridge tests own this deterministic fixture (v1).\n",
@@ -722,6 +741,17 @@ extension LinuxUIFixture {
         let childIDs = ["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000004"]
         let disclosure = "codex-activity-disclosure"
         let firstChild = "codex-subagent-row-\(childIDs[0])", secondChild = "codex-subagent-row-\(childIDs[1])"
+        // The turn's finished agents fold into one row, collapsed until opened.
+        func waitForCollapsedAgentGroup(_ context: String) throws -> String {
+            let group = try waitFor("codex-activity-agent-group-*", timeout: .seconds(10))
+            try assert(try queryAll("codex-activity-agent-group-*").count == 1, "\(context): the finished agents share one row.")
+            try assert(group.label == "3 agents" || group.name == "3 agents", "\(context): the row counts the three finished agents: \(group.label)")
+            try assert(group.value == "collapsed", "\(context): the agent row starts collapsed: \(group.value ?? "nil")")
+            for child in childIDs {
+                try assert(try query("codex-subagent-row-\(child)") == nil, "\(context): a collapsed agent row hides each agent: \(child)")
+            }
+            return try unwrap(group.id, "the agent group's identifier")
+        }
         try waitUntil(timeout: .seconds(20), "The fixture should expose the active child interval before completion.") { fileExists(subagentReady.path) }
         _ = try waitFor(disclosure, timeout: .seconds(10))
         // Every activity in flight here renders outside the section, so the open section has
@@ -773,22 +803,32 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(20), "The fixture should pause after the final answer appears but before the turn completes.") {
             fileExists(finalAnswerReady.path)
         }
-        try waitUntil(timeout: .seconds(10), "The final answer should immediately produce an expanded Worked for section.") {
+        try waitUntil(timeout: .seconds(10), "The final answer should immediately produce a clean collapsed Worked for section.") {
             guard let section = try query(disclosure) else { return false }
-            return "\(section.label) \(section.name)".contains("Worked for") && (section.value ?? "").hasPrefix("Expanded")
+            return "\(section.label) \(section.name)".contains("Worked for") && (section.value ?? "").hasPrefix("Collapsed")
                 && transcriptContains("The subagent inspected the project structure")
         }
         let stop = try waitFor("pause-response-button")
         try assert(stop.label == "Stop response" || stop.name == "Stop response", "The final-answer transition should be checked while the turn is still responding: \(stop.label)")
-        try assert(try revealInConversation(disclosure), "Worked for should scroll into view.")
-        try toggleDisclosure(disclosure, to: "Collapsed")
         for child in childIDs {
-            try waitForAbsence("codex-subagent-row-\(child)")
+            try assert(try query("codex-subagent-row-\(child)") == nil, "Agent rows should move inside Worked for as soon as the final answer arrives.")
         }
+        try attach("worked-for-folds-when-the-final-answer-arrives")
+        try assert(try revealInConversation(disclosure), "Worked for should scroll into view.")
         try toggleDisclosure(disclosure, to: "Expanded")
+        let agentGroup = try waitForCollapsedAgentGroup("Final answer")
+        try assert(try revealInConversation(agentGroup), "The agent row should scroll into view.")
+        try attach("finished-agents-folded-into-one-row", elementID: agentGroup)
+        try toggleDisclosure(agentGroup, to: "expanded")
         for child in childIDs {
             _ = try waitFor("codex-subagent-row-\(child)")
         }
+        try attach("finished-agents-row-expanded")
+        // Fold both again, so the completed turn shows how the final answer left them.
+        try assert(try revealInConversation(agentGroup), "The agent row should scroll into view before folding it.")
+        try toggleDisclosure(agentGroup, to: "collapsed")
+        try assert(try revealInConversation(disclosure), "Worked for should scroll into view before folding it.")
+        try toggleDisclosure(disclosure, to: "Collapsed")
         try Data("Allow the parent turn to complete.\n".utf8).write(to: finalAnswerRelease)
         try waitForStatus(taskID, "Waiting Response", timeout: .seconds(20))
         try waitUntil(timeout: .seconds(5), "Codex diagnostics should be flushed before checking turn and notification details.") {
@@ -832,8 +872,11 @@ extension LinuxUIFixture {
 
         let workedFor = try waitFor(disclosure, timeout: .seconds(20))
         try assert("\(workedFor.label) \(workedFor.name)".contains("Worked for"), "The completed turn should use the Worked for disclosure.")
-        try assert((workedFor.value ?? "").hasPrefix("Expanded"), "The final answer should arrive with Worked for expanded.")
-        try assert(transcriptContains("The subagent inspected the project structure"), "The final answer should remain visible alongside agent activity.")
+        try assert((workedFor.value ?? "").hasPrefix("Collapsed"), "The completed turn keeps all Codex activity collapsed.")
+        try assert(transcriptContains("The subagent inspected the project structure"), "The final answer should remain visible while agent details are collapsed.")
+        for child in childIDs {
+            try assert(try query("codex-subagent-row-\(child)") == nil, "Agent rows should be hidden inside the collapsed Worked for disclosure.")
+        }
         func assertFinishedRows(_ context: String) throws {
             try assert(try waitFor(firstChild, timeout: .seconds(10)).label.contains("finished working"), "\(context): the completed child reads finished working.")
             try assert(try waitFor(secondChild).label.contains("was interrupted"), "\(context): the interrupted child reads was interrupted.")
@@ -850,6 +893,9 @@ extension LinuxUIFixture {
         let activityRow = try waitFor(activityRowID, timeout: .seconds(10))
         try assert(activityRow.label.contains("Task delegated to subagent") && activityRow.label.contains("Completed"), "The delegation row: \(activityRow.label)")
         _ = try waitFor("name:Agents used")
+        let expandedAgentGroup = try waitForCollapsedAgentGroup("Completed")
+        try assert(try revealInConversation(expandedAgentGroup), "The agent row should scroll into view.")
+        try toggleDisclosure(expandedAgentGroup, to: "expanded")
         try assertFinishedRows("Expanded Worked for")
         try assert(try query("codex-activity-detail-item_playhouse_subagent") == nil, "The collapsed row hides its detail.")
         let delegationToggle = "codex-activity-toggle-item_playhouse_subagent"
@@ -881,9 +927,15 @@ extension LinuxUIFixture {
         try openTask(named: "Subagent delegation")
         let reopened = try waitFor(disclosure, timeout: .seconds(10))
         try assert("\(reopened.label) \(reopened.name)".contains("Worked for"), "The reopened final answer should retain the Worked for disclosure.")
-        try assert((reopened.value ?? "").hasPrefix("Expanded"), "The reopened Worked for is expanded.")
+        try assert((reopened.value ?? "").hasPrefix("Collapsed"), "The reopened Worked for is collapsed.")
+        for child in childIDs {
+            try assert(try query("codex-subagent-row-\(child)") == nil, "Agent rows should remain collapsed inside Worked for after reopening.")
+        }
         _ = try revealInConversation(disclosure)
         try toggleDisclosure(disclosure, to: "Expanded")
+        let reopenedAgentGroup = try waitForCollapsedAgentGroup("Reopened")
+        try assert(try revealInConversation(reopenedAgentGroup), "The reopened agent row should scroll into view.")
+        try toggleDisclosure(reopenedAgentGroup, to: "expanded")
         try assertFinishedRows("Reopened")
         let activities = try cli(["conversation", "history", taskID])["activities"] as? [[String: Any]] ?? []
         let sandbox = try unwrap(activities.first { $0["childThreadID"] as? String == childThreadID }, "the sandbox child's activity")

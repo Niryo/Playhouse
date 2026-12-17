@@ -635,7 +635,7 @@ extension PlayhouseUITests {
         let disclosure = element("codex-activity-disclosure")
         XCTAssertTrue(waitUntil({ disclosure.exists && disclosure.label.hasPrefix("Worked for") }, timeout: 10),
                       "The settled turn should fold into Worked for.")
-        XCTAssertTrue(waitUntil({ disclosure.value as? String == "Expanded, down chevron" }, timeout: 5))
+        XCTAssertTrue(expandActivityDetails(disclosure, timeout: 5), "The settled Worked for opens.")
         XCTAssertFalse(thinking.exists, "Thinking should disappear once the turn settles.")
 
         let firstHistory = try XCTUnwrap(try runCLI(["conversation", "history", firstID])["result"] as? [String: Any])

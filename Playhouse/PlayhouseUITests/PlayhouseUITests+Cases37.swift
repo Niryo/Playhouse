@@ -734,24 +734,25 @@ extension PlayhouseUITests {
         XCTAssertEqual(try epicCLI(["epic", "create", "--title", "Crowded"])["colorIndex"] as? Int, 2)
     }
 
-    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its tasks deletes every member, started and done ones too, through the task delete path, so fresh CLI reads no longer find them, while tasks outside the epic stay. Deleting an unknown epic is rejected.
+    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected.
     func test_epic_delete_keeps_or_deletes_its_tasks() throws {
         launchApp(defaultParent: fixture.parent.path)
         let keptTitles = ["Kept task one", "Kept task two"]
-        let doomedTitles = ["Doomed task one", "Doomed task two", "Doomed task three"]
-        for title in keptTitles + doomedTitles + ["Bystander task"] { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
+        let memberTitles = ["Backlog member", "Review member", "Done member", "In Progress member"]
+        for title in keptTitles + memberTitles + ["Bystander task"] { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
         let kept = try keptTitles.map { try taskID(named: $0) }
-        let doomed = try doomedTitles.map { try taskID(named: $0) }
+        let members = try memberTitles.map { try taskID(named: $0) }
         let keeping = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Keep my tasks", "--task", kept[0], "--task", kept[1]])["id"] as? String)
-        let deleting = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Delete my tasks", "--task", doomed[0], "--task", doomed[1], "--task", doomed[2]])["id"] as? String)
-        try seedTaskStatus("Review", taskIDs: [doomed[1]])
-        try seedTaskStatus("Done", taskIDs: [doomed[2]])
+        let deleting = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Delete my tasks", "--task", members[0], "--task", members[1], "--task", members[2], "--task", members[3]])["id"] as? String)
+        try seedTaskStatus("Review", taskIDs: [members[1]])
+        try seedTaskStatus("Done", taskIDs: [members[2]])
+        try seedTaskStatus("In Progress", taskIDs: [members[3]])
         XCTAssertTrue(element("epic-\(deleting)").waitToExist(timeout: 10))
         element("epic-toggle-\(deleting)").click()
         XCTAssertTrue(waitUntil({ self.element("epic-done-\(deleting)").label == "1 done" }, timeout: 10), "The done member still counts in its epic.")
         element("epic-toggle-\(deleting)").click()
         XCTAssertTrue(waitUntil({ !self.element("epic-tasks-\(deleting)").exists }, timeout: 5), "The epic closes again, so its card's right-click is the epic's.")
-        assertTaskVisible(doomedTitles[1], inColumn: "Review")
+        assertTaskVisible(memberTitles[1], inColumn: "Review")
         assertCLIError(try runCLI(["epic", "delete", UUID().uuidString], expectedStatus: 3), code: "not_found")
 
         func openDelete(_ epicID: String) {
@@ -766,7 +767,6 @@ extension PlayhouseUITests {
         openDelete(keeping)
         XCTAssertTrue(element("confirm-delete-epic-keep-tasks-button").waitToExist(timeout: 5), "Deleting an epic asks what to do with its tasks.")
         XCTAssertTrue(element("confirm-delete-epic-and-tasks-button").exists)
-        attachScreenshot(named: "Delete epic asks whether to keep its tasks")
         element("cancel-delete-epic-button").click()
         XCTAssertTrue(element("epic-\(keeping)").exists)
         XCTAssertNotNil(try epicCLI(["epic", "get", keeping])["id"])
@@ -781,16 +781,27 @@ extension PlayhouseUITests {
         }
         assertCLIError(try runCLI(["epic", "get", keeping], expectedStatus: 3), code: "not_found")
 
-        // Delete Epic and Its Tasks: the epic and every member go, the started and done ones too.
         openDelete(deleting)
-        element("confirm-delete-epic-and-tasks-button").click()
+        let deleteBacklog = element("confirm-delete-epic-and-tasks-button")
+        XCTAssertTrue(deleteBacklog.waitToExist(timeout: 5))
+        XCTAssertEqual(deleteBacklog.label, "Delete Epic and Backlog Tasks")
+        attachScreenshot(named: "Epic deletion offers to delete Backlog tasks")
+        attachElementScreenshot(deleteBacklog, named: "Delete Epic and Backlog Tasks button")
+        deleteBacklog.click()
         XCTAssertTrue(waitUntil({ !self.element("epic-\(deleting)").exists }, timeout: 10))
-        XCTAssertTrue(waitUntil({ !self.element("task-card-\(doomed[1].uppercased())").exists }, timeout: 15), "The deleted started task leaves its column.")
-        for id in doomed {
-            assertCLIError(try runCLI(["task", "get", id], expectedStatus: 3), code: "not_found")
+        assertCLIError(try runCLI(["epic", "get", deleting], expectedStatus: 3), code: "not_found")
+        assertCLIError(try runCLI(["task", "get", members[0]], expectedStatus: 3), code: "not_found")
+        XCTAssertFalse(element("task-card-\(members[0].uppercased())").exists)
+        assertTaskVisible(memberTitles[1], inColumn: "Review")
+        assertTaskVisible(memberTitles[3], inColumn: "In Progress")
+        for (id, status) in zip(members.dropFirst(), ["Review", "Done", "In Progress"]) {
+            let task = try XCTUnwrap(taskRecord(id: id))
+            XCTAssertEqual(task["status"] as? String, status)
+            XCTAssertNil(task["epicID"])
         }
         assertTaskVisible("Bystander task", inColumn: "Backlog")
-        attachScreenshot(named: "Backlog after deleting both epics")
+        revealOnBoard(element("task-card-\(members[1].uppercased())"))
+        attachAppWindowScreenshot(named: "Review task remains after deleting its epic")
     }
 
     /// The board's labels by name, from `label list`.

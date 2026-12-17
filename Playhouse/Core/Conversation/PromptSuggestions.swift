@@ -354,7 +354,7 @@ extension ConversationManager {
 
     /// The latest turn's last answer, for a turn this daemon didn't record (it reattached it).
     private func latestAnswer(taskID: UUID) -> (turnID: String, text: String)? {
-        guard let transcript = try? transcripts.read(taskID, turns: .latest, includeImages: false),
+        guard let transcript = try? transcripts.read(taskID, turns: .latest.with(activities: .none), includeImages: false),
               let turn = transcript.turns.last,
               let answer = turn.messages.last(where: { $0.role == .assistant && !$0.text.isEmpty }) else { return nil }
         return (turn.id, answer.text)

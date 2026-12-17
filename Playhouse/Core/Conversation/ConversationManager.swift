@@ -183,6 +183,7 @@ package final class ConversationManager {
     /// history it is handed carries image data only for the newest turn and marks
     /// earlier messages `imagesDeferred`, to be read through `messageImages`.
     package let defersHistoryImages: Bool
+    package let defersHistoryToolCalls: Bool
     package var dispatchingQueuedMessages = false
     package static var dispatchingQueuedTaskIDs = Set<UUID>()
     /// Bumped whenever a turn changes what a task's conversation shows (its
@@ -215,13 +216,15 @@ package final class ConversationManager {
 
     package init(
         tasks: BoardTaskManager, clients: ConversationClients, settingsManager: WorkspaceSettingsManager? = nil,
-        preferences: UserDefaults = WorkspaceSettings.preferencesStore, defersHistoryImages: Bool = false
+        preferences: UserDefaults = WorkspaceSettings.preferencesStore, defersHistoryImages: Bool = false,
+        defersHistoryToolCalls: Bool = false
     ) {
         self.tasks = tasks
         self.clients = clients
         self.settingsManager = settingsManager ?? WorkspaceSettingsManager()
         self.preferences = preferences
         self.defersHistoryImages = defersHistoryImages
+        self.defersHistoryToolCalls = defersHistoryToolCalls
         if let directory = try? tasks.conversationSteerMailboxDirectory() {
             ConversationSteerMailbox.configure(directory: directory)
         }
@@ -477,7 +480,7 @@ package final class ConversationManager {
             imageDataURLs: [image], phase: "agent_image",
             provider: provider
         )
-        try transcripts.mutate(taskID, turns: .latest) { transcript in
+        try transcripts.mutate(taskID, turns: .latest.with(activities: .none)) { transcript in
             var segment = transcript.segments.last.flatMap { $0.provider == provider ? $0 : nil }
             if segment == nil {
                 let created = ConversationTranscript.Segment(id: UUID().uuidString, provider: provider, startedAt: .now, handoffDelivered: true)
