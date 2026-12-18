@@ -212,7 +212,7 @@ struct MonitorsSidebar: PHView {
     private func refresh() async {
         do {
             let values: [MonitorRecord] = try await client.call("monitor.list").decoded()
-            monitors = values
+            if monitors != values { monitors = values }
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription

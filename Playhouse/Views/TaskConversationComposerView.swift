@@ -31,7 +31,7 @@ extension TaskConversationView {
         }
         return ComposerModel(
             prefix: "",
-            draft: draft,
+            draft: "",
             placeholder: isEnteringGoal ? "Set a goal to keep pursuing" : (isResponding || activeGoal != nil ? "Ask for follow-up changes" : "Message…"),
             enabled: !isReadOnly && !isPreparingSubmittedMessage,
             autofocus: isNewTask,
@@ -63,17 +63,6 @@ extension TaskConversationView {
                 reasonDisabled: isReadOnly
             ) : nil,
             provider: providerMenu,
-            model: isAwaitingProviderInstall ? nil : .init(
-                name: selectedModelName,
-                effort: modelSelection.selectedEffort.title,
-                label: "Model: \(selectedModelName), effort: \(modelSelection.selectedEffort.title)",
-                open: modelSelection.isModelPickerPresented,
-                models: modelSelection.modelOptions.map { option in
-                    .init(id: option.id, title: option.name, checked: modelSelection.pickerModelID == option.id, icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
-                },
-                effortChoices: pickerEffortChoices.map { .init(value: $0.rawValue, label: $0.title) },
-                selectedEffort: modelSelection.pickerEffort.rawValue
-            ),
             schedule: canSchedule ? .init(
                 on: composerSchedule != nil || savedSchedule != nil,
                 help: composerSchedule != nil || savedSchedule != nil ? "Change the schedule" : "Schedule this task",
@@ -88,19 +77,40 @@ extension TaskConversationView {
         )
     }
 
+    package var composerModelPicker: ComposerModel.ModelPicker? {
+        guard !isAwaitingProviderInstall else { return nil }
+        return ComposerModel.ModelPicker(
+            name: selectedModelName,
+            effort: modelSelection.selectedEffort.title,
+            label: "Model: \(selectedModelName), effort: \(modelSelection.selectedEffort.title)",
+            open: modelSelection.isModelPickerPresented,
+            models: modelSelection.modelOptions.map { option in
+                .init(id: option.id, title: option.name, checked: modelSelection.pickerModelID == option.id, icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
+            },
+            effortChoices: pickerEffortChoices.map { .init(value: $0.rawValue, label: $0.title) },
+            selectedEffort: modelSelection.pickerEffort.rawValue
+        )
+    }
+
     /// The context this conversation's placements hand a plugin. Read it only inside
     /// a `PluginPropsScope`: the composer placement reads the draft.
     package func pluginProps(_ plugin: PluginRecord) -> [String: PluginValue] {
-        let selection = composerDraft.selection
-        return PluginContext.props(
+        PluginContext.props(
             plugin: plugin, appearance: pluginAppearance, task: PluginTaskContext(task: task),
-            composer: PluginComposerContext(draft: composerDraft.text, selectionLocation: selection.location, selectionLength: selection.length),
+            composer: pluginComposerContext,
             workspace: PluginWorkspaceContext(
                 revision: workspaceRevision,
                 // Closing the diff keeps `selectedChange` for its dismissal animation.
                 openDiff: isDiffPresented ? selectedChange.map { .init(repository: $0.repository, path: $0.path, group: $0.group.rawValue) } : nil,
                 sidebarCollapsed: isTaskSidebarShownCollapsed
             )
+        )
+    }
+
+    private var pluginComposerContext: PluginComposerContext {
+        let selection = composerDraft.selection
+        return PluginComposerContext(
+            draft: composerDraft.text, selectionLocation: selection.location, selectionLength: selection.length
         )
     }
 
@@ -246,7 +256,7 @@ extension TaskConversationView {
 
     /// Whether the draft has something Return or Send would hand off.
     package var hasSubmittableDraft: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImages.isEmpty
+        composerDraft.hasText || !pendingImages.isEmpty
     }
 
     /// The Send in parallel button: the draft leaves the composer for a parallel bubble, whose

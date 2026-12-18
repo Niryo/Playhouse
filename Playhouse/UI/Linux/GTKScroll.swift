@@ -3,6 +3,27 @@ import CGtkPlayhouse
 import Gtk
 import SwiftCrossUI
 
+public struct PHScrollView<Content: PHView>: PHView {
+    private let scroll: SwiftCrossUI.ScrollView<Content>
+
+    public init(_ axes: Axis.Set = .vertical, @PHViewBuilder _ content: () -> Content) {
+        scroll = SwiftCrossUI.ScrollView(axes, content)
+    }
+
+    public var body: some PHView {
+        scroll.boundWheelDetents()
+    }
+}
+
+private extension SwiftCrossUI.View {
+    func boundWheelDetents() -> some PHView {
+        inspect(.onCreate) { widget in
+            guard let scroll = widget as? Gtk.ScrolledWindow else { return }
+            playhouse_scrolled_window_bound_wheel(scroll.widgetPointer)
+        }
+    }
+}
+
 package struct PHGtkScroll<Content: PHView>: PHView {
     let axis: String?
     let onEndReached: (() -> Void)?
@@ -47,6 +68,7 @@ package struct PHGtkScroll<Content: PHView>: PHView {
                 .environment(\.phGtkInitialScrollAnchor, nil)
                 .environment(\.phGtkScrollStartAction, nil)
         }
+            .boundWheelDetents()
             .inspect(.afterUpdate) { scroll in
                 guard let native = scroll as? Gtk.ScrolledWindow else { return }
                 if wheelWatch.action == nil {

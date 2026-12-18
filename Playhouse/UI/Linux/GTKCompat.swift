@@ -13,7 +13,6 @@ public typealias PHGroup<Content: SwiftCrossUI.View> = SwiftCrossUI.Group<Conten
 public typealias PHHStack<Content: SwiftCrossUI.View> = SwiftCrossUI.HStack<Content>
 public typealias PHZStack<Content: SwiftCrossUI.View> = SwiftCrossUI.ZStack<Content>
 public typealias PHLazyVStack = SwiftCrossUI.LazyVStack
-public typealias PHScrollView<Content: SwiftCrossUI.View> = SwiftCrossUI.ScrollView<Content>
 public typealias PHHorizontalAlignment = SwiftCrossUI.HorizontalAlignment
 public typealias PHVerticalAlignment = SwiftCrossUI.VerticalAlignment
 public typealias PHEdge = SwiftCrossUI.Edge

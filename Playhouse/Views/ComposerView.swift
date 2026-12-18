@@ -304,17 +304,19 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
             common: AtomCommon(padding: 13)
         ) {
             header()
-            AtomEditor(
-                props: EditorProps(
-                    text: model.draft, placeholder: model.placeholder, placeholderTestID: prefix + "composer-placeholder",
-                    enabled: model.enabled, autofocus: model.autofocus, focused: model.focused, focusRequest: model.focusRequest,
-                    inputTestID: prefix + "message-composer", inputLabel: "Message"
-                ),
-                common: AtomCommon(testID: prefix + "message-composer-scroll-view", hint: model.editorHelp),
-                onChange: actions.change, onSubmit: actions.submit, onSteerSubmit: actions.steer,
-                onFocusChange: actions.focusChange, onPasteImage: actions.pasteImage,
-                onSelectionChange: actions.selectionChange, mentions: mentions
-            )
+            ComposerDraftScope {
+                AtomEditor(
+                    props: EditorProps(
+                        text: liveDraft?() ?? model.draft, placeholder: model.placeholder, placeholderTestID: prefix + "composer-placeholder",
+                        enabled: model.enabled, autofocus: model.autofocus, focused: model.focused, focusRequest: model.focusRequest,
+                        inputTestID: prefix + "message-composer", inputLabel: "Message"
+                    ),
+                    common: AtomCommon(testID: prefix + "message-composer-scroll-view", hint: model.editorHelp),
+                    onChange: actions.change, onSubmit: actions.submit, onSteerSubmit: actions.steer,
+                    onFocusChange: actions.focusChange, onPasteImage: actions.pasteImage,
+                    onSelectionChange: actions.selectionChange, mentions: mentions
+                )
+            }
             toolbar
         }
     }
@@ -351,8 +353,8 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
             }
             AtomStack(props: StackProps(axis: "h", spacing: 12)) {
                 providerMenu
-                if let picker = model.model {
-                    modelPicker(picker)
+                if liveModelPicker != nil || model.model != nil {
+                    modelPicker
                 }
                 if let schedule = model.schedule {
                     scheduleButton(schedule)
@@ -446,9 +448,9 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         )
     }
 
-    private func modelPicker(_ picker: ComposerModel.ModelPicker) -> some PHView {
+    private var modelPicker: some PHView {
         ComposerModelPicker(
-            picker: picker, prefix: prefix,
+            picker: liveModelPicker?() ?? model.model, prefix: prefix,
             toggle: actions.toggleModelPicker, dismiss: actions.dismissModelPicker,
             selectModel: actions.selectModel, selectEffort: actions.selectEffort
         )
@@ -527,7 +529,10 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         }
     }
 
-    package init(model: ComposerModel, actions: ComposerActions = ComposerActions(), @PHViewBuilder header: @escaping () -> Header, @PHViewBuilder scheduleContent: @escaping () -> ScheduleContent, pluginActions: PHAnyView? = nil, mentions: ChatEditorMentions = ChatEditorMentions(), keyboardShortcuts: Bool = false) {
+    private let liveModelPicker: (() -> ComposerModel.ModelPicker?)?
+    private let liveDraft: (() -> String)?
+
+    package init(model: ComposerModel, actions: ComposerActions = ComposerActions(), @PHViewBuilder header: @escaping () -> Header, @PHViewBuilder scheduleContent: @escaping () -> ScheduleContent, pluginActions: PHAnyView? = nil, mentions: ChatEditorMentions = ChatEditorMentions(), keyboardShortcuts: Bool = false, liveModelPicker: (() -> ComposerModel.ModelPicker?)? = nil, liveDraft: (() -> String)? = nil) {
         self.model = model
         self.actions = actions
         self.header = header
@@ -535,6 +540,8 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         self.pluginActions = pluginActions
         self.mentions = mentions
         self.keyboardShortcuts = keyboardShortcuts
+        self.liveModelPicker = liveModelPicker
+        self.liveDraft = liveDraft
     }
 }
 
@@ -580,15 +587,20 @@ private struct ComposerToolbarLayout: PHLayout {
 /// The composer shows it in its toolbar and the side chat bubble in its own; `prefix` starts
 /// every accessibility identifier, so the two never share one.
 package struct ComposerModelPicker: PHView {
-    package let picker: ComposerModel.ModelPicker
+    private let picker: () -> ComposerModel.ModelPicker?
     package var prefix = ""
     package let toggle: () -> Void
     package let dismiss: () -> Void
     package let selectModel: (String) -> Void
     package let selectEffort: (String) -> Void
 
+    @PHViewBuilder
     package var body: some PHView {
-        return AtomPopover(
+        if let picker = picker() { popover(picker) }
+    }
+
+    private func popover(_ picker: ComposerModel.ModelPicker) -> some PHView {
+        AtomPopover(
             props: PopoverProps(isPresented: picker.open, arrowEdge: "top", width: 320, inset: 0),
             common: AtomCommon(testID: prefix + "model-picker-popover"),
             onDismiss: dismiss,
@@ -642,7 +654,7 @@ package struct ComposerModelPicker: PHView {
         options.first { $0.value == value }?.label ?? value
     }
 
-    package init(picker: ComposerModel.ModelPicker, prefix: String = "", toggle: @escaping () -> Void, dismiss: @escaping () -> Void, selectModel: @escaping (String) -> Void, selectEffort: @escaping (String) -> Void) {
+    package init(picker: @autoclosure @escaping () -> ComposerModel.ModelPicker?, prefix: String = "", toggle: @escaping () -> Void, dismiss: @escaping () -> Void, selectModel: @escaping (String) -> Void, selectEffort: @escaping (String) -> Void) {
         self.picker = picker
         self.prefix = prefix
         self.toggle = toggle

@@ -251,6 +251,72 @@ static inline GtkEventController *playhouse_add_scroll_watch(GtkWidget *widget, 
     return controller;
 }
 
+// MARK: Wheel detents
+
+static gboolean playhouse_scroll_wheel_adjustment(GtkAdjustment *adjustment, GtkPolicyType policy,
+                                                   double detents) {
+    if (detents == 0 || policy == GTK_POLICY_NEVER) return FALSE;
+    double lower = gtk_adjustment_get_lower(adjustment);
+    double page = gtk_adjustment_get_page_size(adjustment);
+    double upper = gtk_adjustment_get_upper(adjustment) - page;
+    if (page <= 0 || upper <= lower) return FALSE;
+    double current = gtk_adjustment_get_value(adjustment);
+    // Use GTK's distance per wheel detent, bounded by the document.
+    double target = CLAMP(current + detents * pow(page, 2.0 / 3.0), lower, upper);
+    gtk_adjustment_set_value(adjustment, target);
+    return TRUE;
+}
+
+static gboolean playhouse_scroll_wheel(GtkEventControllerScroll *controller, double dx, double dy,
+                                       GtkWidget *widget) {
+    if (gtk_event_controller_scroll_get_unit(controller) != GDK_SCROLL_UNIT_WHEEL)
+        return GDK_EVENT_PROPAGATE;
+    // Nested scroll views use GTK's own handoff between the inner and outer adjustments.
+    GtkNative *native = gtk_widget_get_native(widget);
+    if (!native) return GDK_EVENT_PROPAGATE;
+    for (GtkWidget *parent = gtk_widget_get_parent(widget); parent && gtk_widget_get_native(parent) == native;
+         parent = gtk_widget_get_parent(parent)) {
+        if (GTK_IS_SCROLLED_WINDOW(parent)) return GDK_EVENT_PROPAGATE;
+    }
+    GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    double x, y, surfaceX, surfaceY;
+    if (!event) return GDK_EVENT_PROPAGATE;
+    if (!gdk_event_get_position(event, &x, &y) || !isfinite(x) || !isfinite(y)) {
+        // GTK can deliver wheel detents without coordinates, including on X11.
+        GdkSurface *surface = gtk_native_get_surface(native);
+        GdkSeat *seat = gdk_event_get_seat(event);
+        GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+        if (!surface || !pointer || !gdk_surface_get_device_position(surface, pointer, &x, &y, NULL))
+            return GDK_EVENT_PROPAGATE;
+    }
+    gtk_native_get_surface_transform(native, &surfaceX, &surfaceY);
+    GtkWidget *target = gtk_widget_pick(GTK_WIDGET(native), x - surfaceX, y - surfaceY, GTK_PICK_DEFAULT);
+    if (!target || gtk_widget_get_ancestor(target, GTK_TYPE_SCROLLED_WINDOW) != widget)
+        return GDK_EVENT_PROPAGATE;
+    if (gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller)) & GDK_SHIFT_MASK) {
+        double vertical = dy;
+        dy = dx;
+        dx = vertical;
+    }
+
+    GtkScrolledWindow *scroll = GTK_SCROLLED_WINDOW(widget);
+    GtkPolicyType horizontal, vertical;
+    gtk_scrolled_window_get_policy(scroll, &horizontal, &vertical);
+    gboolean handledHorizontally = playhouse_scroll_wheel_adjustment(
+        gtk_scrolled_window_get_hadjustment(scroll), horizontal, dx);
+    gboolean handledVertically = playhouse_scroll_wheel_adjustment(
+        gtk_scrolled_window_get_vadjustment(scroll), vertical, dy);
+    return handledHorizontally || handledVertically ? GDK_EVENT_STOP : GDK_EVENT_PROPAGATE;
+}
+
+/// A discrete wheel moves the document immediately and stops at its edge. Let GTK handle
+/// touchpad and touchscreen gestures. Run after capture-phase handlers such as wheel zoom.
+static inline void playhouse_scrolled_window_bound_wheel(GtkWidget *widget) {
+    GtkEventController *controller = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    g_signal_connect(controller, "scroll", G_CALLBACK(playhouse_scroll_wheel), widget);
+    gtk_widget_add_controller(widget, controller);
+}
+
 typedef char *(*playhouse_drag_prepare_fn)(void *context);
 typedef void (*playhouse_drop_motion_fn)(void *context);
 typedef gboolean (*playhouse_drop_fn)(void *context, const char *value);
@@ -1936,8 +2002,10 @@ static void playhouse_popover_clamp_anchor(GtkWidget *popover) {
         (int)floor(x0 - origin.origin.x), (int)floor(y0 - origin.origin.y), (int)ceil(x1 - x0), (int)ceil(y1 - y0),
     };
     GdkRectangle current;
-    if (!gtk_popover_get_pointing_to(GTK_POPOVER(popover), &current) || current.x != rect.x || current.y != rect.y
-        || current.width != rect.width || current.height != rect.height) {
+    // GTK fills in the default rectangle even when there is no explicit pointing rectangle.
+    // Setting an equal rectangle on a visible popover presents its surface again.
+    gtk_popover_get_pointing_to(GTK_POPOVER(popover), &current);
+    if (!gdk_rectangle_equal(&current, &rect)) {
         gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     }
 }

@@ -453,7 +453,7 @@ package struct TaskConversationView: PHView {
     }
 
     package var isSendDisabled: Bool {
-        isApplyingSavedRepositories || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImages.isEmpty && unsentAnnotations.isEmpty && !isEnteringGoal) || isDisplayingActiveResponse || isStopLandingOnOwnSend || isLoadingHistory || !hasLoadedConversation || userInputRequest != nil
+        isApplyingSavedRepositories || (!composerDraft.hasText && pendingImages.isEmpty && unsentAnnotations.isEmpty && !isEnteringGoal) || isDisplayingActiveResponse || isStopLandingOnOwnSend || isLoadingHistory || !hasLoadedConversation || userInputRequest != nil
     }
 
     /// A new task can use either schedule, and a recurring template can be edited; an existing
@@ -474,7 +474,7 @@ package struct TaskConversationView: PHView {
 
     package var isScheduleSendDisabled: Bool {
         isApplyingSavedRepositories || isSavingSchedule || isLoadingHistory
-            || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImages.isEmpty)
+            || (!composerDraft.hasText && pendingImages.isEmpty)
     }
 
     package var isRepositoryRootConfigured: Bool {

@@ -493,7 +493,7 @@ package enum PluginContext {
         plugin: PluginRecord,
         appearance: String,
         task: PluginTaskContext?,
-        composer: PluginComposerContext?,
+        composer: @autoclosure () -> PluginComposerContext?,
         workspace: PluginWorkspaceContext? = nil,
         agents: PluginAgentsContext? = nil,
         schedules: PluginSchedulesContext? = nil
@@ -561,7 +561,8 @@ package enum PluginContext {
             props["agents"] = (agents ?? PluginAgentsContext()).value
         }
         if placement == .composerActions {
-            let composer = composer ?? PluginComposerContext(draft: "")
+            // Other placements must not observe the draft or selection while building their props.
+            let composer = composer() ?? PluginComposerContext(draft: "")
             props["composer"] = .object([
                 "draft": .string(composer.draft),
                 "selection": .object([

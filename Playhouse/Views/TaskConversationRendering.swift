@@ -7,7 +7,13 @@ import PlayhouseUI
 @Observable
 package final class ComposerDraftModel {
     package let diagnosticID = UUID()
-    package var text = ""
+    package var text = "" {
+        didSet {
+            let next = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasText != next { hasText = next }
+        }
+    }
+    package private(set) var hasText = false
     /// Bumped to put the keyboard back in the composer, such as after the Skills page closes.
     package var focusRequest = 0
     /// The editor's selected range, in UTF-16 offsets, for the composer's plugins.
