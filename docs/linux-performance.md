@@ -54,7 +54,43 @@ After activation, the home account had an unlocked X11 seat at 3840×2160
 with a compositor, Mint-Y-Aqua theme and accelerated Mesa Intel UHD (JSL).
 The host had GTK 4.14.5, below the 4.22 minimum, and lacked Swift and gtk4.pc.
 The 16-task cold-start retry stopped before launch because the runner checks
-for a seat owned by playhouse-test. Neither fixture produced native timings.
+for a seat owned by playhouse-test. That attempt produced no native timings.
+
+### Home X11 GL benchmark, 2026-12-18
+
+Run `scripts/test-linux-remote.sh home-perf OUTPUT --sizes small,large`
+on the reserved desktop. This run used base `c6e8dc23` with the DRM driver
+check updated. The Celeron N5105 ran Mint X11 at 3840×2160, scale 1, with
+compositing and Mint-Y-Aqua settings. Rootless Podman supplied GTK 4.22.4
+and Swift 6.4.3. This measures the optimized isolated fixture on the real
+desktop. Host GTK and installed-package integration remain separate checks.
+
+X11 exposed the Intel UHD GPU through `card0` instead of `renderD128`.
+Both devices resolved to PCI 0000:00:02.0. For primary handles the driver
+requires positive DRM render time from the app's fdinfo. It recorded 35.98
+and 40.18 ms at startup. The Xvfb/Cairo profile is unchanged.
+
+Both sizes completed five repetitions, 30-second idle samples and a ten-minute
+soak. Each produced 125 samples without errors, timeouts or GTK warnings.
+The report flags 19 of 24 budget rows. Values are median / p90 in ms unless
+marked. The macOS comparison uses the historical Tart Debug run on `9334026`
+(2026-12-13). Hardware, revisions and build modes differ.
+
+| Metric | Budget | GL 16 | GL 150 | macOS 16 | macOS 150 |
+| --- | --- | --- | --- | --- | --- |
+| Cold board paint | ≤ 1000 | 2506.5 / 3290.4 | 4039.3 / 4904.7 | – | – |
+| Short conversation settled | ≤ 150 | 3588.5 / 4091.6 | 3907.1 / 5541.8 | 564.1 / 776.7 | 916.2 / 1368.8 |
+| Long conversation settled | ≤ 150 | 19957.5 / 20871.1 | 21700.7 / 22332.2 | 831.7 / 831.7 | 1260.2 / 1260.2 |
+| Plugins first paint | ≤ 100 | 48.4 / 69.6 | 59 / 77.1 | 363.4 / 393.6 | 567.5 / 592.9 |
+| Transcript scroll after input | ≤ 50 | 910.8 / 17877.4 | 112.3 / 124.6 | 117.8 / 662.5 | 157.4 / 663.5 |
+| Long conversation keystroke | ≤ 50 | 29.2 / 33.6 | 29.9 / 32.3 | 78.4 / 98.6 | 86.5 / 105.1 |
+| Idle board app CPU | < 1% | 1.1 / 1.2% | 1.1 / 1.3% | 0.9 / 1.5% | 7.8 / 10.4% |
+| App RSS from startup to soak end | within 10% | +98.6% | +93.5% | +95.6% | +53.7% |
+
+Long conversations ranged from 2.6 to 20.9 seconds on the small fixture
+and 2.8 to 22.3 seconds on the large one. RSS rose mainly before the soak.
+During the soak the app completed 11 and 10 navigation loops with growth
+of 0.1 and 0.0 MB/min respectively.
 
 ### Remote Cairo baseline, 2026-12-18
 

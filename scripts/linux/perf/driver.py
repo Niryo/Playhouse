@@ -146,6 +146,30 @@ class PerfLog:
         return None
 
 
+def verify_gpu(pid):
+    # X11 DRI3 can pass a primary DRM fd instead of a render node. Accept
+    # that path only with kernel evidence of rendering by this client.
+    proc = pathlib.Path(f"/proc/{pid}")
+    for fd in (proc / "fd").iterdir():
+        node = os.path.realpath(fd)
+        if node.startswith("/dev/dri/renderD"):
+            print(f"App render node: {node}", flush=True)
+            return
+        if not node.startswith("/dev/dri/card"):
+            continue
+        try:
+            info = (proc / "fdinfo" / fd.name).read_text()
+        except FileNotFoundError:
+            continue  # The app closed this descriptor during enumeration.
+        for line in info.splitlines():
+            if line.startswith("drm-engine-render:"):
+                fields = line.split()
+                if len(fields) == 3 and fields[2] == "ns" and int(fields[1]) > 0:
+                    print(f"App GPU: {node} {line}", flush=True)
+                    return
+    raise RuntimeError("No app render node or measured DRM render activity")
+
+
 class Session:
     def __init__(self, options, fixture):
         self.options = options
@@ -766,11 +790,7 @@ def main():
         if launch["timed_out"]:
             return 1
         if os.environ.get("PERF_NATIVE_GL") == "1":
-            fds = sorted({os.path.realpath(fd) for fd in pathlib.Path(f"/proc/{session.pid}/fd").iterdir()})
-            render_nodes = [fd for fd in fds if fd.startswith("/dev/dri/renderD")]
-            print(f"App render nodes: {render_nodes}", flush=True)
-            if not render_nodes:
-                raise RuntimeError("Native Playhouse app did not open a render node")
+            verify_gpu(session.pid)
 
         # Every board control the scenarios press, in one read of the tree.
         session.locate("chat-sidebar-button", "open-workspace-settings", "new-task-button", "done-archive-button",
