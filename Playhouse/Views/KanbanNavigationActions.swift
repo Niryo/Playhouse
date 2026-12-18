@@ -64,6 +64,8 @@ extension KanbanBoardView {
         doneArchive.isPresented = false
         doneArchive.tasks = []
         doneArchive.searchResults = nil
+        doneArchive.searchActionTasks = [:]
+        doneArchive.isSearching = false
         doneArchive.offset = 0
         doneArchive.hasMore = true
     }

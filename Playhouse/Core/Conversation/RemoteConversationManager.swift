@@ -702,8 +702,13 @@ package struct RemoteConversationManager {
         try await daemon.call("schedule.run-now", ["taskID": id(taskID)]).decoded(ScheduledRunOutcome.self)
     }
 
-    package func searchArchive(query: String) async throws -> [BoardTaskRecord] {
-        try await daemon.call("archive.search", ["query": .string(query)]).decoded([BoardTaskRecord].self)
+    package func searchArchive(query: String, scope: ArchiveSearchScope) async throws -> [ArchiveTaskSummary] {
+        let result = try await daemon.call("archive.search", [
+            "query": .string(query), "scope": .string(scope.rawValue), "compact": .boolean(true)
+        ])
+        return try await PlayhouseBackgroundOperation.run(priority: .userInitiated) {
+            try result.decoded([ArchiveTaskSummary].self)
+        }
     }
 }
 

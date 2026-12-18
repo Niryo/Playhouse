@@ -305,13 +305,7 @@ package final class PlayhouseModelContext {
             if refreshing { merge(row, into: existing) }
             return existing
         }
-        let model = Model(storedID: id)
-        for property in Model.persistedProperties {
-            guard row.hasColumn(property.name) else { continue }
-            let value: DatabaseValue = row[property.name]
-            property.apply(model, value)
-            model.persistenceState.snapshot[property.name] = value
-        }
+        let model: Model = try ModelStoreSchema.makeModel(from: row)
         register(model)
         return model
     }
@@ -536,6 +530,18 @@ package enum ModelStoreSchema {
     }
 
     /// Every persisted column, named, so a read fails on a store that lacks one.
+    static func makeModel<Model: PersistentModel>(from row: Row) throws -> Model {
+        guard let id = UUID.fromColumn(row["id"]) else { throw ModelStoreError.unreadableRow(table: Model.tableName) }
+        let model = Model(storedID: id)
+        for property in Model.persistedProperties {
+            guard row.hasColumn(property.name) else { continue }
+            let value: DatabaseValue = row[property.name]
+            property.apply(model, value)
+            model.persistenceState.snapshot[property.name] = value
+        }
+        return model
+    }
+
     package static func columnList<Model: PersistentModel>(_ model: Model.Type) -> String {
         Model.persistedProperties.map(\.name.quotedDatabaseIdentifier).joined(separator: ", ")
     }

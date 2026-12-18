@@ -5,7 +5,7 @@ import PlayhouseUI
 
 /// A pull request the task linked, as the Done archive's chips and the task
 /// header's links show it.
-package struct PullRequestLinkModel: Codable, Equatable {
+package struct PullRequestLinkModel: Codable, Equatable, Sendable {
     package var number: Int
     package var url: String
     /// The repository's folder name, with the worktree's branch when the

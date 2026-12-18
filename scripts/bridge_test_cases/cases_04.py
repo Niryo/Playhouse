@@ -113,10 +113,10 @@ class BridgeTestCases04:
         self.assertEqual(third_record["branchFrom"], "branch-source-for-suffix")
         self.assertEqual(self.run_git(self.primary, "rev-parse", stale_slug).strip(), stale_commit)
         self.assertNotIn(f"branch refs/heads/{stale_slug}\n", self.run_git(self.primary, "worktree", "list", "--porcelain") + "\n")
-    # case-contract: test_task_done_removes_worktree_and_preserves_branch | Sending the first message derives an auto branch from the generated task title, with a prompt fallback when title generation fails. Every linked PR must be merged before the task can move to Done. App focus checks each linked PR no more than once per 20 seconds; rapid focus changes are coalesced into one refresh after the cooldown. An unmerged PR keeps its link and suppresses the completion button. PR links and the green completion button have hit targets of at least 30×30 points. After all PRs merge, a later focus check replaces their links with a green completion button; clicking it waits for the task lock and then trusts that already-confirmed merge state, moving the task to Done immediately without re-querying GitHub even if merge status changed while the lock was held. The CLI's task move command has no such cached state, so it always verifies merge status directly with GitHub before completing, including rechecking after waiting for a contended task lock, and reports unmerged pull requests instead of completing when a PR is not actually merged. Completion removes managed worktrees while preserving their branches, does not merge into the local target, retains conversation history, and exposes the task in the searchable archive, whose conversation keeps its composer for follow-up questions; the CLI and the visible archive search the task's stored transcript, matching both the user's prompts and the assistant's replies case-insensitively; the visible archive loads the newest 40 first, and reveals older tasks as the user scrolls. While only some linked PRs are merged, each merged PR's number shows in merged purple and the task offers no completion checkmark until all are merged. The archive slides in from the board header's archive button as a 340-point SidePanel atom (done-archive-panel) along the window's trailing edge, and its close button slides it away until the button opens it again.
+    # case-contract: test_task_done_removes_worktree_and_preserves_branch | Sending the first message derives an auto branch from the generated task title, with a prompt fallback when title generation fails. Every linked PR must be merged before the task can move to Done. App focus checks each linked PR no more than once per 20 seconds; rapid focus changes are coalesced into one refresh after the cooldown. An unmerged PR keeps its link and suppresses the completion button. PR links and the green completion button have hit targets of at least 30×30 points. After all PRs merge, a later focus check replaces their links with a green completion button; clicking it waits for the task lock and then trusts that already-confirmed merge state, moving the task to Done immediately without re-querying GitHub even if merge status changed while the lock was held. The CLI's task move command has no such cached state, so it always verifies merge status directly with GitHub before completing, including rechecking after waiting for a contended task lock, and reports unmerged pull requests instead of completing when a PR is not actually merged. Completion removes managed worktrees while preserving their branches, does not merge into the local target, retains conversation history, and exposes the task in the searchable archive, whose conversation keeps its composer for follow-up questions; the CLI and the visible archive search the task's stored transcript, matching both the user's prompts and the assistant's replies case-insensitively. Search returns matching titles first, followed by unique conversation matches, with substring matching even for two-character queries. The visible archive shows a search indicator while waiting for conversation results and clearing the query restores browsing; the visible archive loads the newest 40 first, and reveals older tasks as the user scrolls. While only some linked PRs are merged, each merged PR's number shows in merged purple and the task offers no completion checkmark until all are merged. The archive slides in from the board header's archive button as a 340-point SidePanel atom (done-archive-panel) along the window's trailing edge, and its close button slides it away until the button opens it again.
     def test_task_done_removes_worktree_and_preserves_branch(self):
         task = self.create_repo_task("Untitled task", [self.primary, self.secondary])
-        draft = "Please update the README and add concise setup steps for first time contributors tomorrow."
+        draft = "Please update the README and add concise setup steps for first time contributors tomorrow. Include the QX cafe workflow."
         self.assertEqual(self.assert_success(self.call_cli("task", "prompt", task["id"], "--text", draft)[0])["savedPrompt"], draft)
         self.assertTrue(task["repositoryWorktrees"][0]["isPending"])
         self.assertEqual(task["repositoryWorktrees"][0]["branch"], "auto")
@@ -200,17 +200,63 @@ class BridgeTestCases04:
             search, _ = self.call_cli("archive", "search", query)
             search_results = self.assert_success(search)
             self.assertEqual([result["id"] for result in search_results], [task["id"]], "Archive search should find the user's prompt and the assistant's reply in the stored transcript.")
+        def archive_ids(query, scope="all"):
+            search, _ = self.call_cli("archive", "search", query, "--scope", scope)
+            return [item["id"] for item in self.assert_success(search)]
+
+        self.assertEqual(archive_ids("X CAFÉ"), [task["id"]])
+        self.assertEqual(archive_ids("QX", "titles"), [])
+        self.assertEqual(archive_ids("QX", "content"), [task["id"]])
+        index_path = self.data_directory / "Conversations-v1.sqlite"
+
+        with sqlite3.connect(":memory:") as probe:
+            try:
+                probe.execute("CREATE VIRTUAL TABLE probe USING fts5(body, content='', contentless_delete=1, detail=none, tokenize='trigram')")
+                supports_index = True
+            except sqlite3.OperationalError as error:
+                self.assertRegex(str(error), r"no such module|unrecognized|no such tokenizer")
+                supports_index = False
+
+        def task_is_indexed():
+            with sqlite3.connect(index_path) as db:
+                return db.execute("SELECT 1 FROM archive_indexed_tasks WHERE task_id = ? AND dirty = 0", (task["id"],)).fetchone()
+
+        if supports_index:
+            self.wait_for(task_is_indexed, "The Done task should be indexed in the persisted transcript database.")
+            with sqlite3.connect(index_path) as db:
+                postings = db.execute("""
+                    SELECT task_id FROM archive_message_fts JOIN archive_message_keys
+                        ON archive_message_keys.rowid = archive_message_fts.rowid
+                    WHERE archive_message_fts MATCH ?
+                    """, ('"x c" AND "caf" AND "afe"',),
+                ).fetchall()
+                self.assertIn((task["id"],), postings, "The FTS index should persist the normalized substring's trigrams.")
+        self.kill_daemon({})
+        self.assertEqual(archive_ids("X CAFÉ"), [task["id"]], "Archive substring search should survive a daemon restart.")
+        if supports_index:
+            self.assertTrue(task_is_indexed(), "Searching after restart should reuse the persisted index.")
+            failures = [event for event in self.diagnostic_events()
+                        if event.get("event") == "archive.index.query_failed"]
+            self.assertEqual(failures, [], "An indexed query must not silently fall back to a transcript scan.")
+        invalid_scope, _ = self.call_cli("archive", "search", "QX", "--scope", "invalid", expected_status=2)
+        self.assert_failure(invalid_scope, "invalid_argument")
         invalid_search, _ = self.call_cli("archive", "search", "   ", expected_status=2)
         self.assert_failure(invalid_search, "invalid_argument")
         filler_ids = []
         for index in range(1, 41):
-            filler = self.assert_success(self.call_cli("task", "create", "--title", f"Archive page filler {index}", "--prompt", "Fixture task description.", "--root", str(self.custom))[0])
+            title = "QX title match" if index == 1 else f"Archive page filler {index}"
+            filler = self.assert_success(self.call_cli("task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", str(self.custom))[0])
             filler_ids.append(filler["id"])
-            self.complete_fixture_turn(filler["id"])
+            self.complete_fixture_turn(filler["id"], message="Check QX." if index in (1, 40) else "Complete this task.")
+            if index == 1:
+                self.assert_success(self.call_cli("task", "rename", filler["id"], "--title", title)[0])
             moved = self.assert_success(self.call_cli("task", "move", filler["id"], "Done")[0])
             self.assertEqual(moved["status"], "Done")
         board, _ = self.call_cli("board", "list")
         archived_tasks = [item for item in self.assert_success(board)["tasks"] if item["status"] == "Done"]
+        self.assertEqual(archive_ids("QX", "titles"), [filler_ids[0]])
+        self.assertEqual(archive_ids("QX", "content"), [filler_ids[-1], task["id"]])
+        self.assertEqual(archive_ids("QX"), [filler_ids[0], filler_ids[-1], task["id"]])
         archived_ids = {item["id"] for item in archived_tasks}
         self.assertGreaterEqual(len(archived_tasks), 41, "The CLI board read should retain completed tasks beyond the first visible archive page.")
         self.assertTrue(set(filler_ids).issubset(archived_ids), "All persisted archive records should remain available across pages.")
@@ -242,13 +288,17 @@ class BridgeTestCases04:
         self.assertEqual(self.run_git(self.primary, "rev-parse", "main"), target_before)
         self.assertEqual(self.run_git(self.primary, "rev-parse", branch), branch_head, "The branch must keep its commits without merging.")
         self.assertTrue(self.branch_exists(self.primary, branch))
-    # case-contract: test_done_task_accepts_follow_up_conversation | A Done task keeps its conversation open: the UI shows the composer with an archived hint saying a follow-up reopens the task in a fresh worktree from the merge target, instead of a read-only notice; its changes read reports no changes rather than a Git error for the removed worktree, and switching its provider is rejected. A follow-up sent from a Done task moves it back to In Progress before the turn starts, so it shows in the board's In Progress column while the agent works, with a fresh worktree renewed for the removed one. The real provider turn runs in that fresh worktree and is told it as an active task worktree rather than that the task is archived; its completed outcome moves the task to Review, the removed worktree stays removed, and the follow-up and its reply persist in the history across fresh reads. A Done task with no worktree to renew (one with only a context root) reopens to In Progress for its follow-up the same way, keeps that root, and its completed outcome moves it to Review.
+    # case-contract: test_done_task_accepts_follow_up_conversation | A Done task keeps its conversation open: the UI shows the composer with an archived hint saying a follow-up reopens the task in a fresh worktree from the merge target, instead of a read-only notice; its changes read reports no changes rather than a Git error for the removed worktree, and switching its provider is rejected. A follow-up sent from a Done task moves it back to In Progress before the turn starts, so it shows in the board's In Progress column while the agent works, with a fresh worktree renewed for the removed one. The real provider turn runs in that fresh worktree and is told it as an active task worktree rather than that the task is archived; its completed outcome moves the task to Review, the removed worktree stays removed, and the follow-up and its reply persist in the history across fresh reads. A Done task with no worktree to renew (one with only a context root) reopens to In Progress for its follow-up the same way, keeps that root, and its completed outcome moves it to Review. Archive search excludes the task after it reopens and finds its follow-up message once the task is archived again.
     def test_done_task_accepts_follow_up_conversation(self):
         task = self.create_repo_task("Archived follow-up", [self.primary], materialize=True)
         record = task["repositoryWorktrees"][0]
         worktree = Path(record["worktreePath"])
         done = self.assert_success(self.call_cli("task", "move", task["id"], "Done")[0])
         self.assertEqual(done["status"], "Done")
+        def archive_ids(query):
+            return [item["id"] for item in self.assert_success(self.call_cli("archive", "search", query, "--scope", "content")[0])]
+
+        self.assertIn(task["id"], archive_ids("fixture-secret"))
         self.assertFalse(worktree.exists(), "Moving to Done removes the managed worktree before the follow-up.")
         changes = self.assert_success(self.call_cli("task", "changes", "list", task["id"])[0])
         self.assertEqual((changes["unviewed"], changes["viewed"]), ([], []), "A Done task reads no Git changes for its removed worktree instead of failing.")
@@ -286,6 +336,9 @@ class BridgeTestCases04:
         current = self.assert_success(self.call_cli("task", "get", task["id"])[0])
         self.assertEqual(current["status"], "Review", "The follow-up's completed outcome moves the reopened task to Review.")
         self.assertEqual(current["repositoryWorktrees"][0]["worktreePath"], fresh["worktreePath"])
+        self.assertNotIn(task["id"], archive_ids("fixture-secret"))
+        self.assertEqual(self.assert_success(self.call_cli("task", "move", task["id"], "Done")[0])["status"], "Done")
+        self.assertIn(task["id"], archive_ids("files did this archived"))
         history = self.assert_success(self.call_cli(
             "conversation", "history", task["id"],
             extra_environment={"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)},

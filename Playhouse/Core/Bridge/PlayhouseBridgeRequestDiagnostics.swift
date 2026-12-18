@@ -97,7 +97,7 @@ extension PlayhouseBridgeRuntime {
         return try value.decoded(T.self)
     }
 
-    package static func value<T: Encodable>(_ value: T) throws -> BridgeValue {
+    package nonisolated static func value<T: Encodable>(_ value: T) throws -> BridgeValue {
         let data = try JSONEncoder.bridge.encode(value)
         return try JSONDecoder().decode(BridgeValue.self, from: data)
     }

@@ -341,7 +341,7 @@ package enum CLICommandCatalog {
         command("providers install", "<codex|claude|opencode>", "Install a provider's CLI with its official installer.", internalUse),
         command("usage get", "[--refresh|--watch]", "Show Codex and Claude account usage and limits.", chat),
         command("usage login|switch-account", "<codex|claude|opencode>", "Sign in to a provider, or switch its account.", internalUse),
-        command("archive search", "<query>", "Search archived Codex conversations.", internalUse),
+        command("archive search", "<query> [--scope <all|titles|content>]", "Search Done titles and stored conversations.", internalUse),
 
         command("update status", "", "Show the app update's state.", chat),
         command("update check", "[--automatic true|--at-launch true]", "Check for an app update.", chat),
