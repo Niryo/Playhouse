@@ -1404,6 +1404,10 @@
     "expectation": "An event monitor ignores Done transitions of other tasks and interval ticks, then sends a follow-up to a Waiting Response task once its specified prerequisite moves to Done. Repeating the transition leaves one follow-up, and monitor delivery works with the pull request mode service disabled."
   },
   {
+    "id": "test_monitor_subscribes_to_app_events",
+    "expectation": "Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields."
+  },
+  {
     "id": "test_monitor_timeout_cancel_and_recover",
     "expectation": "A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry."
   },

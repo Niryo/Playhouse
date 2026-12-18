@@ -15,8 +15,24 @@ package struct MonitorEventTrigger: Codable, Equatable, Sendable {
     package let fields: [String: BridgeValue]
     package let once: Bool?
 
+    package static let allEvents = "*"
+
+    private enum CodingKeys: String, CodingKey {
+        case name, fields, once
+    }
+
+    package init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        fields = try values.decodeIfPresent([String: BridgeValue].self, forKey: .fields) ?? [:]
+        once = try values.decodeIfPresent(Bool.self, forKey: .once)
+    }
+
     func matches(_ event: PlayhouseEvent) -> Bool {
-        name == event.name && fields.allSatisfy { event.payload[$0.key] == $0.value }
+        (name == Self.allEvents || name == event.name) && fields.allSatisfy { key, value in
+            if key == "pluginID", let pluginID = event.pluginID { return value == .string(pluginID) }
+            return event.payload[key] == value
+        }
     }
 }
 
@@ -60,8 +76,8 @@ package struct MonitorConfiguration: Codable, Equatable, Sendable {
               ttlSeconds.map({ $0 > 0 }) ?? true else {
             throw MonitorManager.invalid("Enter a name, an interval of at least 60 seconds, and positive timeout and TTL values.")
         }
-        if let eventTrigger, !PlayhouseEventName.names.contains(eventTrigger.name) {
-            throw MonitorManager.invalid("Choose a supported Playhouse event.")
+        if let eventTrigger, eventTrigger.name != MonitorEventTrigger.allEvents, !PlayhouseEventName.names.contains(eventTrigger.name) {
+            throw MonitorManager.invalid("Choose * or a supported Playhouse event: \(PlayhouseEventName.names.joined(separator: ", ")).")
         }
         for step in eventTrigger?.once == true ? [action] : [action, stopCondition] {
             guard !step.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

@@ -5,7 +5,7 @@ extension PlayhouseEvents {
         forward = { event in
             Task { @MainActor in
                 do {
-                    try await client.call("events.receive", ["event": try BridgeValue.encoding(event)])
+                    try await client.call("events.receive", ["event": event.bridgeValue])
                 } catch {
                     PlayhouseDiagnostics.record("event.forward.failed", fields: ["name": event.name, "error": "\(error)"])
                 }
@@ -15,7 +15,7 @@ extension PlayhouseEvents {
             while !Task.isCancelled {
                 do {
                     try await client.call("events.subscribe") { frame in
-                        guard let event = try? frame.payload.decoded(PlayhouseEvent.self) else { return }
+                        guard let event = PlayhouseEvent(bridge: frame.payload) else { return }
                         receive(event)
                     }
                 } catch {

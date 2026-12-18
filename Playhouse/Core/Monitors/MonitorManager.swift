@@ -170,14 +170,22 @@ package actor MonitorManager {
     }
 
     private func receive(_ event: PlayhouseEvent, in container: PlayhouseModelContainer, runner: MonitorStepRunner) throws {
-        let candidates = try container.pool.read { db in
-            try String.fetchAll(db, sql: """
-                SELECT id FROM monitors WHERE eventName = ? AND enabled = 1 AND completed = 0 AND removing = 0
-                """, arguments: [event.name])
+        let candidates = try container.pool.read { db -> [UUID] in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT id, configuration FROM monitors
+                WHERE eventName IN (?, ?) AND enabled = 1 AND completed = 0 AND removing = 0
+                """, arguments: [event.name, MonitorEventTrigger.allEvents])
+            return rows.compactMap { row in
+                let config: Data = row["configuration"]
+                let id: String = row["id"]
+                guard (try? JSONDecoder().decode(MonitorConfiguration.self, from: config))?.eventTrigger?.matches(event) == true
+                else { return nil }
+                return UUID(uuidString: id)
+            }
         }
         guard !candidates.isEmpty else { return }
         try recover(in: container)
-        for id in candidates.compactMap(UUID.init(uuidString:)) {
+        for id in candidates {
             _ = try claim(id, at: .now, manually: false, event: event, in: container, runner: runner)
         }
     }
@@ -281,7 +289,7 @@ package actor MonitorManager {
             }
             let outcome: Result<Bool, Error>
             do {
-                let stop = try await runner.poll(id, configuration: config) { process in
+                let stop = try await runner.poll(id, configuration: config, event: event) { process in
                     try await self.recordProcess(process, key: key, token: token, in: container)
                 }
                 outcome = .success(stop)

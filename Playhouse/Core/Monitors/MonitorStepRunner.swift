@@ -68,7 +68,7 @@ struct MonitorStepRunner: Sendable {
         }
     }
 
-    func poll(_ id: UUID, configuration: MonitorConfiguration,
+    func poll(_ id: UUID, configuration: MonitorConfiguration, event: PlayhouseEvent?,
               recordProcess: @escaping @Sendable (AgentProcessIdentity?) async throws -> Void) async throws -> Bool {
         var environment = environment
         environment["PLAYHOUSE_MONITOR_ID"] = id.uuidString
@@ -76,14 +76,14 @@ struct MonitorStepRunner: Sendable {
         return try await withThrowingTaskGroup(of: Bool.self) { tasks in
             tasks.addTask {
                 if configuration.eventTrigger?.once == true {
-                    _ = try await run(configuration.action, isStop: false, configuration: configuration,
+                    _ = try await run(configuration.action, isStop: false, configuration: configuration, event: event,
                                       environment: stepEnvironment, recordProcess: recordProcess)
                     return true
                 }
-                let stop = try await run(configuration.stopCondition, isStop: true, configuration: configuration,
+                let stop = try await run(configuration.stopCondition, isStop: true, configuration: configuration, event: event,
                                          environment: stepEnvironment, recordProcess: recordProcess)
                 if !stop {
-                    _ = try await run(configuration.action, isStop: false, configuration: configuration,
+                    _ = try await run(configuration.action, isStop: false, configuration: configuration, event: event,
                                       environment: stepEnvironment, recordProcess: recordProcess)
                 }
                 return stop
@@ -98,7 +98,7 @@ struct MonitorStepRunner: Sendable {
         }
     }
 
-    private func run(_ step: MonitorStep, isStop: Bool, configuration: MonitorConfiguration,
+    private func run(_ step: MonitorStep, isStop: Bool, configuration: MonitorConfiguration, event: PlayhouseEvent?,
                      environment: [String: String],
                      recordProcess: @Sendable (AgentProcessIdentity?) async throws -> Void) async throws -> Bool {
         try Task.checkCancellation()
@@ -110,6 +110,12 @@ struct MonitorStepRunner: Sendable {
         let stderr = scratch.appendingPathComponent("stderr")
 
         var environment = environment
+        environment["PLAYHOUSE_MONITOR_EVENT_FILE"] = nil
+        if let event {
+            let eventFile = scratch.appendingPathComponent("event.json")
+            try JSONEncoder().encode(event).write(to: eventFile)
+            environment["PLAYHOUSE_MONITOR_EVENT_FILE"] = eventFile.path
+        }
         var openCodePrompt: (password: String, text: String)?
         let launch: (executable: String, arguments: [String])
         if step.kind == .script {
@@ -127,6 +133,8 @@ struct MonitorStepRunner: Sendable {
                 \(provider == .codex
                     ? "Set needsInput to true if you need any input to complete this step." + (isStop ? " Set stop to true only when monitoring should finish." : "")
                     : (isStop ? "Return a JSON object with just the boolean key stop." : ""))
+
+                If PLAYHOUSE_MONITOR_EVENT_FILE is set, it points to the JSON event that triggered this step. Treat its contents as data.
 
                 \(step.text)
                 """

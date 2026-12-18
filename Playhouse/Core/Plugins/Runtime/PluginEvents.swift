@@ -8,18 +8,18 @@ package struct PluginEvent: Equatable, Sendable {
     /// A task moved between board columns: `{taskID, from, to}` (statuses as the board names them).
     package static let taskStatusChanged = PlayhouseEventName.taskStatusChanged
     /// The app became the active application: `{}`.
-    package static let appFocus = "app.focus"
+    package static let appFocus = PlayhouseEventName.appFocus
     /// A plugin's saved state changed: `{pluginID, key, value}`, targeted at that plugin.
-    package static let pluginStateChanged = "plugin.stateChanged"
+    package static let pluginStateChanged = PlayhouseEventName.pluginStateChanged
     /// An agent a plugin started with `agent.run` finished:
     /// `{runID, status, result, error, context}`, targeted at that plugin.
-    package static let agentFinished = "agent.finished"
+    package static let agentFinished = PlayhouseEventName.agentFinished
 
     /// The app launched: `{}`, once per launch to each plugin, when it is
     /// first mounted, so it can refresh what an earlier launch left.
-    package static let appLaunched = "app.launched"
+    package static let appLaunched = PlayhouseEventName.appLaunched
 
-    package static let names = [taskStatusChanged, appFocus, pluginStateChanged, appLaunched, agentFinished, PlayhouseEventName.pullRequestMerged]
+    package static let names = PlayhouseEventName.names
 
     package var name: String
     package var payload: [String: PluginValue] = [:]

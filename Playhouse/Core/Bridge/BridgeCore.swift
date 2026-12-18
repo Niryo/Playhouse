@@ -603,16 +603,31 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
 }
 
 extension BridgeValue {
-    /// A plugin's value as a bridge argument, through the JSON both encode.
     package init(plugin value: PluginValue) {
-        self = (try? JSONDecoder().decode(BridgeValue.self, from: JSONEncoder().encode(value))) ?? .null
+        switch value {
+        case .null: self = .null
+        case .bool(let value): self = .boolean(value)
+        case .number(let value):
+            if let integer = Int(exactly: value) { self = .integer(integer) }
+            else { self = value.isFinite ? .decimal(value) : .null }
+        case .string(let value): self = .string(value)
+        case .array(let values): self = .array(values.map(Self.init(plugin:)))
+        case .object(let values): self = .object(values.mapValues(Self.init(plugin:)))
+        }
     }
 }
 
 extension PluginValue {
-    /// A bridge result as a plugin's value, through the JSON both encode.
     package init(bridge value: BridgeValue) {
-        self = (try? JSONDecoder().decode(PluginValue.self, from: JSONEncoder().encode(value))) ?? .null
+        switch value {
+        case .null: self = .null
+        case .boolean(let value): self = .bool(value)
+        case .integer(let value): self = .number(Double(value))
+        case .decimal(let value): self = value.isFinite ? .number(value) : .null
+        case .string(let value): self = .string(value)
+        case .array(let values): self = .array(values.map(Self.init(bridge:)))
+        case .object(let values): self = .object(values.mapValues(Self.init(bridge:)))
+        }
     }
 }
 

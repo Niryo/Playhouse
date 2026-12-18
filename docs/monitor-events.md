@@ -2,8 +2,31 @@
 
 Create a monitor with `playhouse monitor create --config PATH`. With an
 `eventTrigger`, the monitor waits for events instead of scheduling interval polls.
-The event name and every field in `fields` must match exactly. Omitted fields
-are ignored. Use the task ID as reported by `playhouse task get`.
+Set `name` to a Playhouse event or `"*"` to subscribe to the entire stream.
+Every entry in `fields` must match exactly. Omit `fields` to accept any
+payload. Use the task ID as reported by `playhouse task get`.
+
+| Event | Fields |
+| --- | --- |
+| `task.created` | `taskID`, `title` |
+| `task.updated` | `taskID`, `title`, `fields` (changed task settings and board fields) |
+| `task.deleted` | `taskID`, `title` |
+| `task.statusChanged` | `taskID`, `from`, `to` |
+| `task.pullRequestMerged` | `taskID`, `repository`, `number`, `url`, `targetBranch` |
+| `app.launched`, `app.focus` | No fields |
+| `plugin.stateChanged` | `pluginID`, `key`, `value` |
+| `agent.finished` | `pluginID`, `runID`, `status`, `result`, `error`, `context` |
+
+Task creation, editing and deletion events are emitted after the task store
+commits. Task edits cover changes such as renaming, labels, dependencies, and
+schedule settings. Status transitions have a dedicated event. `agent.finished` describes an agent launched by a plugin. App launch
+and focus events come from the window.
+
+During a triggered stop or action step, `PLAYHOUSE_MONITOR_EVENT_FILE` points
+to a JSON file containing `name`, `payload`, and `pluginID` when the event
+targets a plugin. Both scripts and prompt steps can read it while running.
+Interval and manual runs have no event file. Subscriptions receive live events
+while enabled and idle.
 
 This example sends a follow-up to a Waiting Response task after its prerequisite
 moves to Done. Replace both UUIDs and set `workingDirectory` to an existing
@@ -37,6 +60,6 @@ contains `repository`, `number`, and `url` when Playhouse has it.
 A closed, unmerged PR and a move to Done that bypasses merge verification
 do not produce this event.
 
-Plugins can subscribe to both names via their existing event APIs. A mounted
+Plugin services can subscribe to these events through their existing event API. A mounted
 task card gets status changes as its task props update and receives confirmed
 merge events for its own task.

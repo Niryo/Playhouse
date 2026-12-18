@@ -153,6 +153,45 @@ class BridgeTestCases39:
         history = self.assert_success(self.call_cli("conversation", "history", waiting)[0])
         self.assertEqual([entry["text"] for entry in history["messages"] if entry["role"] == "user"].count(message), 1)
 
+    # case-contract: test_monitor_subscribes_to_app_events | Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields.
+    def test_monitor_subscribes_to_app_events(self):
+        def subscribe(event, expected_event, fields=None, payload_value=None):
+            trigger = {"name": event, "once": True}
+            if fields is not None:
+                trigger["fields"] = fields
+            text = f"""grep -Fq '"{expected_event}"' "$PLAYHOUSE_MONITOR_EVENT_FILE" || exit 1"""
+            if payload_value:
+                text += f'\ngrep -Fiq "{payload_value}" "$PLAYHOUSE_MONITOR_EVENT_FILE"'
+            monitor = self.monitor("create", "--config", self.monitor_config(
+                eventTrigger=trigger, action={"kind": "script", "text": text}))
+            self.assertNotIn("nextRun", monitor)
+            return monitor["id"]
+
+        launch = subscribe("app.launched", "app.launched")
+        self.assert_success(self.call_cli("plugin", "event", "app.launched")[0])
+        self.assertTrue(self.wait_for_monitor_settlement(launch)["completed"])
+        created = subscribe("task.created", "task.created", {"title": "Watched task"})
+        other = self.create_task("Other task", roots=[])["id"]
+        self.monitor_tick(61)
+        self.assertNotIn("lastRun", self.monitor("get", created))
+        self.seed_task_status("Review", other)
+        moved = subscribe("*", "task.statusChanged", {"taskID": other}, "Done")
+        self.assert_success(self.call_cli("task", "move", other, "Done")[0])
+        self.assertTrue(self.wait_for_monitor_settlement(moved)["completed"])
+        task_id = self.create_task("Watched task", roots=[])["id"]
+        self.assertTrue(self.wait_for_monitor_settlement(created)["completed"])
+        updated = subscribe("*", "task.updated", {"title": "Renamed task"}, task_id)
+        self.assert_success(self.call_cli("task", "rename", task_id, "--title", "Renamed task")[0])
+        self.assertTrue(self.wait_for_monitor_settlement(updated)["completed"])
+        deleted = subscribe("*", "task.deleted", {"taskID": task_id}, task_id)
+        self.assert_success(self.call_cli("task", "delete", task_id)[0])
+        self.assertTrue(self.wait_for_monitor_settlement(deleted)["completed"])
+        changed = subscribe("plugin.stateChanged", "plugin.stateChanged",
+                            {"pluginID": "pull-request-mode", "key": "monitor-fixture"}, "value from plugin")
+        self.assert_success(self.call_cli("plugin", "state", "--id", "pull-request-mode", "--key", "monitor-fixture",
+                                          "--value", json.dumps("value from plugin"))[0])
+        self.assertTrue(self.wait_for_monitor_settlement(changed)["completed"])
+
     # case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.
     def test_monitor_timeout_cancel_and_recover(self):
         environment = self.restart_service_environment("codex", "none")
