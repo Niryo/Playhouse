@@ -133,12 +133,19 @@ for case in "${selected[@]}"; do
       PLAYHOUSE_SOURCE_CHECKOUT PLAYHOUSE_SOURCE_WORKTREE PLAYHOUSE_SOURCE_PRIMARY_WORKTREE; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
-  "${as_user[@]}" xvfb-run -a -e "/ui-results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24' dbus-run-session -- bash -euo pipefail -c '
-    openbox >"$6/openbox.log" 2>&1 &
-    manager=$!
+  display_command=(xvfb-run -a -e "/ui-results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24')
+  if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then
+    display_command=(env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" GSK_RENDERER=gl PLAYHOUSE_DESKTOP=1)
+  fi
+  "${as_user[@]}" "${display_command[@]}" dbus-run-session -- bash -euo pipefail -c '
+    manager=
+    if [[ "${PLAYHOUSE_DESKTOP:-}" != 1 ]]; then
+      openbox >"$6/openbox.log" 2>&1 &
+      manager=$!
+    fi
     audio=false
     cleanup() {
-      kill "$manager" 2>/dev/null || true
+      [[ -n "$manager" ]] && kill "$manager" 2>/dev/null || true
       if [[ "$audio" == true ]]; then pulseaudio --kill >/dev/null 2>&1 || true; fi
     }
     trap cleanup EXIT
@@ -160,6 +167,7 @@ for case in "${selected[@]}"; do
     restarts=0
     deadline=$((SECONDS + 90))
     until wmctrl_ready="$(xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" && [[ "$wmctrl_ready" == *"window id #"* ]]; do
+      [[ -n "$manager" ]] || exit 1
       if (( SECONDS >= deadline )); then
         printf "Openbox did not claim the display within 90 seconds (%s restarts); openbox.log:\n" "$restarts" >&2
         cat "$6/openbox.log" "$6/xvfb.log" >&2 2>/dev/null || true

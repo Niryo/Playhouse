@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-  echo "Usage: $0 core | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | status | clean" >&2
+  echo "Usage: $0 core | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | desktop-ui OUTPUT --case ID ... | desktop-screens OUTPUT | desktop-perf OUTPUT | status | clean" >&2
   exit 2
 }
 mode="${1:-}"
@@ -11,12 +11,12 @@ output=
 case "$mode" in
   core|status|clean) (( $# == 0 )) || usage ;;
   bridge) (( $# )) || usage ;;
-  ui|screens|atoms)
+  ui|screens|atoms|desktop-ui|desktop-screens|desktop-perf)
     output="${1:-}"
     [[ -n "$output" && ! -e "$output" && ! -L "$output" ]] || usage
     [[ "$output" == /* ]] || output="$PWD/$output"
     shift
-    if [[ "$mode" == ui ]]; then (( $# )) || usage
+    if [[ "$mode" == *ui ]]; then (( $# )) || usage
     else (( $# == 0 )) || usage; fi ;;
   installed) echo 'Installed tests require ARM64. Remote desktop is x86_64. No local fallback.' >&2; exit 2 ;;
   *) usage ;;
@@ -38,6 +38,14 @@ cd "$(dirname "$0")/.."
 # Pass this checkout's worker without installing or racing to replace a shared script.
 worker="$(base64 < scripts/linux/remote-worker.sh | tr -d '\n')"
 remote() {
+  local account=playhouse-test
+  local options=(-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=16)
+  if [[ "$mode" == desktop-* ]]; then
+    account=home
+    python3 scripts/linux/desktop-lock.py "${options[@]}" "$account@100.127.106.16" \
+      "bash -c \"\$(echo '$worker' | base64 -d)\" worker $mode $args"
+    return
+  fi
   ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=16 \
     playhouse-test@100.127.106.16 "bash -c \"\$(echo '$worker' | base64 -d)\" worker $mode $args"
 }

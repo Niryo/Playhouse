@@ -54,6 +54,8 @@ Whenever you need to read Swift source, use the `swift-nav` skill in `.agents/sk
 
 Always run Linux tests on the dedicated remote desktop via `scripts/test-linux-remote.sh` (see `docs/linux-remote-runner.md`). This overrides local Docker or VMware examples in other guides. Never bypass the shared lock, run on the Mac, or substitute a different suite if unavailable. Report unavailable or unsupported runs as blockers. CI and macOS tests are unchanged. Use a fresh output directory per invocation.
 
+Use `core`, `bridge`, and isolated Xvfb `ui` for routine gates. For explicitly authorized real desktop work use `desktop-ui OUTPUT --case ID`, `desktop-screens OUTPUT` for visual parity, or `desktop-perf OUTPUT` for GPU benchmarks. These drive the signed-in user's X11 desktop. Reserve it for testing, use trusted snapshots only, never unlock it automatically, and report missing session or acceleration as blockers. See docs/linux-remote-runner.md. Native package checks remain separate.
+
 ## Verification scope
 
 - Classify the current task's changed files before invoking verification. Source files include application code, test code, and executable scripts (for example Swift, Python, and shell). Documentation, agent/skill instructions, configuration, contracts/data, and assets alone are non-source changes. If no source files changed, skip tests, builds, parity gates, and all static reviewer agents; report verification as not applicable. This exemption takes precedence over the routine verification requirements below. Mixed changes that include source files use the source-change gate. An explicit user request to run tests or reviews still applies.
