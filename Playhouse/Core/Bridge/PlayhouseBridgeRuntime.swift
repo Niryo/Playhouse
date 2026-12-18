@@ -65,9 +65,7 @@ package final class PlayhouseBridgeRuntime {
             await PlayhouseDiagnostics.endBatch()
             for await event in events {
                 if Task.isCancelled { break }
-                if let payload = try? BridgeValue.encoding(event) {
-                    eventHandler(BridgeEvent(requestID: request.id, type: "domain_event", payload: payload))
-                }
+                eventHandler(BridgeEvent(requestID: request.id, type: "domain_event", payload: event.bridgeValue))
             }
             return .success(request, result: .null)
         }
@@ -863,7 +861,7 @@ package final class PlayhouseBridgeRuntime {
             // An app event (`app.focus`, or a change a window saved itself) for
             // the built-in plugins' services, which run here in the daemon.
             case "events.receive":
-                guard let event: PlayhouseEvent = try request.arguments["event"]?.decoded(),
+                guard let event = request.arguments["event"].flatMap(PlayhouseEvent.init(bridge:)),
                       PlayhouseEventName.names.contains(event.name) else {
                     throw BridgeCommandError(code: "invalid_argument", message: "Unknown domain event.")
                 }

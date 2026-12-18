@@ -4,6 +4,7 @@ extension LinuxUIFixture {
     static let casesMonitors: [String: LinuxUICase] = [
         "test_monitor_configuration_and_history": { try $0.test_monitor_configuration_and_history() },
         "test_monitor_resumes_task_on_done_event": { try $0.test_monitor_resumes_task_on_done_event() },
+        "test_monitor_subscribes_to_app_events": { try $0.test_monitor_subscribes_to_app_events() },
         "test_monitor_poll_lifecycle": { try $0.test_monitor_poll_lifecycle() },
         "test_monitor_timeout_cancel_and_recover": { try $0.test_monitor_timeout_cancel_and_recover() },
         "test_monitor_claude_unattended_prompt": { try $0.test_monitor_claude_unattended_prompt() },
@@ -232,6 +233,76 @@ extension LinuxUIFixture {
         let count = messages.filter { $0["role"] as? String == "user" && $0["text"] as? String == message }.count
         try assert(count == 1, "The monitor submitted one follow-up")
         try attach("The event monitor resumed the Waiting Response task")
+    }
+
+    // case-contract: test_monitor_subscribes_to_app_events | Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields.
+    func test_monitor_subscribes_to_app_events() throws {
+        func subscribe(_ name: String, event: String, expected: String, fields: [String: String]? = nil,
+                       payloadValue: String? = nil) throws -> String {
+            var action = #"""
+                grep -Fq '"\#(expected)"' "$PLAYHOUSE_MONITOR_EVENT_FILE" || exit 1
+                """#
+            if let payloadValue {
+                action += "\n" + #"grep -Fiq "\#(payloadValue)" "$PLAYHOUSE_MONITOR_EVENT_FILE""#
+            }
+            var trigger: [String: Any] = ["name": event, "once": true]
+            trigger["fields"] = fields
+            let config = try monitorConfig(name: name, action: action, eventTrigger: trigger)
+            return try createMonitor(config)
+        }
+        func status(_ id: String, contains text: String) throws {
+            _ = try waitFor("monitor-status-\(id)", containing: text, timeout: .seconds(20))
+        }
+
+        let launch = try subscribe("App launched", event: "app.launched", expected: "app.launched")
+        try launchApp(defaultParent: fixture.parent.path)
+        let created = try subscribe("Task created", event: "task.created", expected: "task.created",
+                                    fields: ["title": "Watched task"])
+        try createTaskFixture(title: "Other task", roots: [])
+        try monitorTick(61)
+        try monitorsPopover()
+        try status(launch, contains: "Done")
+        try status(created, contains: "Never run")
+        try attach("App launch delivered and unrelated task ignored")
+        try click(waitFor("monitors-sidebar"))
+        let other = try taskID(named: "Other task")
+        try seedTaskStatus("Review", taskIDs: [other])
+        let moved = try subscribe("Task status changed", event: "*", expected: "task.statusChanged",
+                                  fields: ["taskID": other], payloadValue: "Done")
+        _ = try runCLI(["task", "move", other, "Done"])
+        try monitorsPopover()
+        try status(moved, contains: "Done")
+        try attach("Wildcard monitor received a status transition")
+        try click(waitFor("monitors-sidebar"))
+        _ = try runCLI(["monitor", "remove", moved])
+        try createTaskFixture(title: "Watched task", roots: [])
+        let task = try taskID(named: "Watched task")
+        try monitorsPopover()
+        try status(created, contains: "Done")
+        try click(waitFor("monitors-sidebar"))
+        let updated = try subscribe("Task updated", event: "*", expected: "task.updated",
+                                    fields: ["title": "Renamed task"], payloadValue: task)
+        _ = try runCLI(["task", "rename", task, "--title", "Renamed task"])
+        try monitorsPopover()
+        try status(updated, contains: "Done")
+        try click(waitFor("monitors-sidebar"))
+        let deleted = try subscribe("Task deleted", event: "*", expected: "task.deleted",
+                                    fields: ["taskID": task], payloadValue: task)
+        try rightClick(waitFor("task-card-\(task)"))
+        try click(waitFor("delete-task-menu-item"))
+        try click(waitFor("confirm-delete-task-button"))
+        try monitorsPopover()
+        try status(deleted, contains: "Done")
+        try attach("App event monitors completed")
+        try click(waitFor("monitors-sidebar"))
+        let changed = try subscribe("Plugin state changed", event: "plugin.stateChanged", expected: "plugin.stateChanged",
+                                    fields: ["pluginID": "pull-request-mode", "key": "monitor-fixture"],
+                                    payloadValue: "value from plugin")
+        _ = try runCLI(["plugin", "state", "--id", "pull-request-mode", "--key", "monitor-fixture",
+                        "--value", #""value from plugin""#])
+        try monitorsPopover()
+        try status(changed, contains: "Done")
+        try attach("Targeted plugin state event delivered")
     }
 
     // case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.

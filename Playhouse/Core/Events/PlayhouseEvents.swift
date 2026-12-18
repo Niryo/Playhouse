@@ -3,6 +3,25 @@ import Foundation
 package struct PlayhouseEvent: Codable, Equatable, Sendable {
     package let name: String
     package let payload: [String: BridgeValue]
+    package let pluginID: String?
+
+    package init(name: String, payload: [String: BridgeValue], pluginID: String? = nil) {
+        self.name = name
+        self.payload = payload
+        self.pluginID = pluginID
+    }
+
+    init?(bridge value: BridgeValue) {
+        guard let object = value.object, let name = object["name"]?.string,
+              let payload = object["payload"]?.object else { return nil }
+        self.init(name: name, payload: payload, pluginID: object["pluginID"]?.string)
+    }
+
+    var bridgeValue: BridgeValue {
+        var object: [String: BridgeValue] = ["name": .string(name), "payload": .object(payload)]
+        if let pluginID { object["pluginID"] = .string(pluginID) }
+        return .object(object)
+    }
 
     package static func statusChanged(taskID: String, from: String, to: String) -> Self {
         Self(name: PlayhouseEventName.taskStatusChanged, payload: ["taskID": .string(taskID), "from": .string(from), "to": .string(to)])

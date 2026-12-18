@@ -40,15 +40,6 @@ struct PlayhouseLinuxApp: App {
         // (a card dragged to Review) reaches them there.
         let eventClient = DaemonClient(configuration: .fromEnvironment())
         PlayhouseEvents.relayToDaemon(using: eventClient)
-        PluginServiceHost.forward = { event in
-            Task { @MainActor in
-                do {
-                    try await eventClient.call("plugin.event", ["name": .string(event.name), "payload": BridgeValue(plugin: .object(event.payload))])
-                } catch {
-                    PlayhouseDiagnostics.record("plugin.event.forward.failed", fields: ["name": event.name, "error": "\(error)"])
-                }
-            }
-        }
         #if DEBUG
         // A test launch names the parent folder the app starts with, as the macOS app does.
         let environment = ProcessInfo.processInfo.environment

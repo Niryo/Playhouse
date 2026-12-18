@@ -401,8 +401,9 @@ package final class PlayhouseModelContext {
             deletedModels.removeAll()
             return
         }
-        let revision = try container.pool.write { db -> Int64 in
+        let (revision, taskEvents) = try container.pool.write { db -> (Int64, [PlayhouseEvent]) in
             let revision = try ModelStoreSchema.nextRevision(db)
+            var taskEvents: [PlayhouseEvent] = []
             for (model, columns) in inserts {
                 let table = tableName(of: model)
                 if try Bool.fetchOne(db, sql: "SELECT 1 FROM \(table.quotedDatabaseIdentifier) WHERE id = ?", arguments: [model.id.uuidString]) == true {
@@ -412,22 +413,43 @@ package final class PlayhouseModelContext {
                 let sql = "INSERT INTO \(table.quotedDatabaseIdentifier) (revision, \(names.map(\.quotedDatabaseIdentifier).joined(separator: ", "))) VALUES (?, \(Array(repeating: "?", count: names.count).joined(separator: ", ")))"
                 try db.execute(sql: sql, arguments: StatementArguments([revision.databaseValue] + names.map { columns[$0]! }))
                 try db.execute(sql: "DELETE FROM deleted_models WHERE entity = ? AND id = ?", arguments: [table, model.id.uuidString])
+                if let task = model as? BoardTask {
+                    taskEvents.append(taskEvent(PlayhouseEventName.taskCreated, id: task.id, title: task.title))
+                }
             }
             for (model, columns) in updates {
                 let names = columns.keys.sorted()
                 let assignments = names.map { "\($0.quotedDatabaseIdentifier) = ?" }.joined(separator: ", ")
                 let sql = "UPDATE \(tableName(of: model).quotedDatabaseIdentifier) SET revision = ?, \(assignments) WHERE id = ?"
-                try db.execute(sql: sql, arguments: StatementArguments([revision.databaseValue] + names.map { columns[$0]! } + [model.persistenceState.snapshot["id"] ?? model.id.columnValue]))
+                let arguments = StatementArguments([revision.databaseValue] + names.map { columns[$0]! } + [model.persistenceState.snapshot["id"] ?? model.id.columnValue])
+                // Status transitions have their own event, including saves that update lifecycle bookkeeping.
+                let editedFields = model is BoardTask ? names.filter(Self.taskEditFields.contains) : []
+                if let task = model as? BoardTask, columns["statusRawValue"] == nil, !editedFields.isEmpty {
+                    if let title = try String.fetchOne(db, sql: sql + " RETURNING title", arguments: arguments) {
+                        taskEvents.append(taskEvent(PlayhouseEventName.taskUpdated, id: task.id, title: title,
+                                                    extra: ["fields": .array(editedFields.map(BridgeValue.string))]))
+                    }
+                } else {
+                    try db.execute(sql: sql, arguments: arguments)
+                }
             }
             for model in deletes {
                 let table = tableName(of: model)
-                try db.execute(sql: "DELETE FROM \(table.quotedDatabaseIdentifier) WHERE id = ?", arguments: [model.id.uuidString])
+                let sql = "DELETE FROM \(table.quotedDatabaseIdentifier) WHERE id = ?"
+                let arguments: StatementArguments = [model.id.uuidString]
+                if let task = model as? BoardTask {
+                    if let title = try String.fetchOne(db, sql: sql + " RETURNING title", arguments: arguments) {
+                        taskEvents.append(taskEvent(PlayhouseEventName.taskDeleted, id: task.id, title: title))
+                    }
+                } else {
+                    try db.execute(sql: sql, arguments: arguments)
+                }
                 try db.execute(
                     sql: "INSERT INTO deleted_models (entity, id, revision) VALUES (?, ?, ?) ON CONFLICT(entity, id) DO UPDATE SET revision = excluded.revision",
                     arguments: [table, model.id.uuidString, revision]
                 )
             }
-            return revision
+            return (revision, taskEvents)
         }
         // With no other writer in between, this context has already seen everything up to its own
         // save, so the change signal it posts to itself doesn't re-read the store.
@@ -447,6 +469,23 @@ package final class PlayhouseModelContext {
         deletedModels.removeAll()
         changeRevision += 1
         container.postChange()
+        for event in taskEvents { PlayhouseEvents.publish(event) }
+    }
+
+    /// User-facing task edits. Draft autosaves, agent bookkeeping, and merge confirmations
+    /// have separate lifecycles and do not trigger generic edit monitors.
+    private static let taskEditFields: Set<String> = [
+        "title", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
+        "conversationModelIDsData", "workspaceRootPathsData", "repositoryWorktreesData", "contextFolderPathsData",
+        "epicID", "labelIDsData", "todosData", "dependencyIDsData",
+        "scheduleKindRawValue", "scheduledAt", "scheduleRecurrenceData", "scheduledPrompt", "schedulePaused"
+    ]
+
+    private func taskEvent(_ name: String, id: UUID, title: String, extra: [String: BridgeValue] = [:]) -> PlayhouseEvent {
+        var payload = extra
+        payload["taskID"] = .string(id.uuidString)
+        payload["title"] = .string(title)
+        return PlayhouseEvent(name: name, payload: payload)
     }
 
     private func registerAny(_ model: any PersistentModel) {
