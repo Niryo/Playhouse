@@ -100,7 +100,11 @@ the window, which Escape dismisses through `onDismiss`; the board's Token
 Stats modal), `Page` (slides in over all of its first child; the built-in Scheduled
 Tasks page) and `SidePanel` (slides in over one edge; the Done archive). The
 owner closes a Page or SidePanel with its own control, as the board's Back
-and close buttons do. A Page or SidePanel keeps an empty AppKit view behind what it covers so
+and close buttons do. A Page with `replace` takes its first child's place at
+once instead, with no slide, and the first child neither shows nor takes input
+while it shows (an open task over the board). The visible child sizes the atom.
+GTK keeps a replacing Page's first child built and skips its layout until Back,
+avoiding the cost of rebuilding a large view such as the board. A Page or SidePanel keeps an empty AppKit view behind what it covers so
 accessibility hit tests reach its controls (without one the board's archive
 rows took clicks but XCUITest couldn't find them), and a SidePanel orders its
 panel ahead of the covered view, so its controls stay reachable even when

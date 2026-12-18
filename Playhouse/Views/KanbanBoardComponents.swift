@@ -187,17 +187,26 @@ package struct KanbanColumnView: PHView {
     }
 
     private var columnContent: some PHView {
-        AtomOverlay(props: OverlayProps(group: false)) {
+        let model = KanbanColumnModel(
+            status: status,
+            taskCount: tasks.count + epics.reduce(0) { $0 + $1.waiting.count },
+            hasEpics: !epics.isEmpty
+        )
+        return AtomOverlay(props: OverlayProps(group: false)) {
             KanbanColumnSection(
-                model: KanbanColumnModel(status: status, taskCount: tasks.count + epics.reduce(0) { $0 + $1.waiting.count }, hasEpics: !epics.isEmpty),
+                model: model,
                 minHeight: Double(minHeight),
                 onAdd: onAddTask
             ) {
                 PHForEach(epics) { item in
                     epicView(item)
                 }
-                PHForEach(tasks) { task in
-                    draggableTaskCard(task)
+                if !tasks.isEmpty {
+                    AtomStack(props: StackProps(spacing: KanbanColumnModel.cardSpacing, align: "leading", lazy: true)) {
+                        PHForEach(tasks) { task in
+                            draggableTaskCard(task)
+                        }
+                    }
                 }
             }
         } overlay: {

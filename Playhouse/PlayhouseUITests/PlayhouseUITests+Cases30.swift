@@ -997,7 +997,7 @@ extension PlayhouseUITests {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).hover()
         XCTAssertTrue(waitUntil({ self.pluginText(hover) == "Hover: idle" }, timeout: 5), "Leaving the Card runs onHover again.")
     }
-    // case-contract: test_plugin_presentation_atoms_open_modal_page_and_side_panel | Plugins present UI the three ways the board does, each a controlled atom whose first child is what it is presented from and stays laid out as usual. On the Plugin Catalog's Modal page, the Open modal button runs onPress (Last: open) and opens a 320-point sheet over the window that starts with the standard header its title props describe (its icon, the Modal title and its subtitle, and a close button) above content that brings no padding of its own yet sits 24 points in from the sheet's edges (the default inset) and a default spacing below the header, with a Done button; Done closes it (Last: done), the header's close button closes it through onDismiss (Last: dismiss), and Escape closes it again through onDismiss. A Required choice Modal on the same page sets dismissible false (`plugin render` reports it, and omits dismissible on the first Modal): opened (Last: required open), its header has no close button and Escape leaves it open without running onDismiss, and only its own Choose button closes it (Last: required choose). On the Popover page the anchor opens a popover whose content, again with no padding of its own, is inset 14 points by default and spaced apart, and Escape dismisses it; a titled Modal and a second Popover each override inset to 0 and spacing to 4, which the UI geometry and `plugin render` tree both confirm. On the Page page, Open page (Last: open) slides a page over the whole 420 by 220 point view below it, covering that view's frame and showing its title, and its Back button closes it (Last: back), uncovering the view. On the SidePanel page, Open trailing (Last: open trailing) slides a 200-point panel as tall as the 480 by 240 point view below it in over that view's trailing edge, Open leading (Last: open leading) over its leading edge, and the panel's close button closes it (Last: close). `plugin render` keeps each atom's presented content in the tree after its first child, and opening or closing is one commit that updates only the presentation atom's props and the readout. `plugin render` reports the Modal's title, subtitle and icon with no inset or spacing set and the Popover's content with no Stack of its own, and an explicit inset and spacing override the defaults with no errors. Only a Modal raises onDismiss: a Page or SidePanel given an onDismiss handler, or a Modal, Page or SidePanel without isPresented or with a mistyped width or edge, or a mistyped Modal title or inset or Popover spacing, is reported in errors.
+    // case-contract: test_plugin_presentation_atoms_open_modal_page_and_side_panel | Plugins present UI the three ways the board does, each a controlled atom whose first child is what it is presented from and stays laid out as usual. On the Plugin Catalog's Modal page, the Open modal button runs onPress (Last: open) and opens a 320-point sheet over the window that starts with the standard header its title props describe (its icon, the Modal title and its subtitle, and a close button) above content that brings no padding of its own yet sits 24 points in from the sheet's edges (the default inset) and a default spacing below the header, with a Done button; Done closes it (Last: done), the header's close button closes it through onDismiss (Last: dismiss), and Escape closes it again through onDismiss. A Required choice Modal on the same page sets dismissible false (`plugin render` reports it, and omits dismissible on the first Modal): opened (Last: required open), its header has no close button and Escape leaves it open without running onDismiss, and only its own Choose button closes it (Last: required choose). On the Popover page the anchor opens a popover whose content, again with no padding of its own, is inset 14 points by default and spaced apart, and Escape dismisses it; a titled Modal and a second Popover each override inset to 0 and spacing to 4, which the UI geometry and `plugin render` tree both confirm. On the Page page, Open page (Last: open) slides a page over the whole 420 by 220 point view below it, covering that view's frame and showing its title, and its Back button closes it (Last: back), uncovering the view. On the same page, a Page with replace true takes the place of the 420 by 120 point view it replaces: Replace with page (Last: replace) shows the 360 by 100 point page at the same origin, with the replaced view absent from accessible controls and a click at its old opener leaving Last: replace, and the page's Back button closes it (Last: replace back), bringing the view back. On the SidePanel page, Open trailing (Last: open trailing) slides a 200-point panel as tall as the 480 by 240 point view below it in over that view's trailing edge, Open leading (Last: open leading) over its leading edge, and the panel's close button closes it (Last: close). `plugin render` keeps each atom's presented content in the tree after its first child, and opening or closing is one commit that updates only the presentation atom's props and the readout. `plugin render` reports the Modal's title, subtitle and icon with no inset or spacing set and the Popover's content with no Stack of its own, and an explicit inset and spacing override the defaults with no errors. Only a Modal raises onDismiss: a Page or SidePanel given an onDismiss handler, or a Modal, Page or SidePanel without isPresented or with a mistyped width or edge, or a mistyped Modal title or inset, Page replace or Popover spacing, is reported in errors.
     func test_plugin_presentation_atoms_open_modal_page_and_side_panel() throws {
         launchApp(defaultParent: fixture.parent.path)
         clickPluginsMenuItem("Plugin Catalog")
@@ -1117,6 +1117,38 @@ extension PlayhouseUITests {
         element("page-back").click()
         XCTAssertTrue(waitUntil({ !page.exists && self.pluginText(self.element("page-last")) == "Last: back" }, timeout: 5), "Back closes the page.")
         XCTAssertTrue(element("page-open").isHittable, "The view is uncovered again.")
+
+        // A replacing Page takes its view's place at once (an open task over the board), and Back brings the view back.
+        let replaceBase = element("page-replace-base")
+        let replacing = element("page-replace-surface")
+        XCTAssertTrue(replaceBase.waitToExist(timeout: 5))
+        let replacedFrame = replaceBase.frame
+        XCTAssertFalse(replacing.exists, "The replacing page starts closed.")
+        let opener = element("page-replace-open")
+        let oldOpenerLocation = opener.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).screenPoint
+        opener.click()
+        XCTAssertTrue(element("page-replace-title").waitToExist(timeout: 5), "Replace with page shows the page.")
+        XCTAssertEqual(pluginText(element("page-last")), "Last: replace")
+        XCTAssertTrue(waitForDisappearance(replaceBase, timeout: 5), "The replaced view leaves while the page shows.")
+        XCTAssertTrue(replacing.exists)
+        let replacementFrame = replacing.frame
+        XCTAssertEqual(replacementFrame.minX, replacedFrame.minX, accuracy: 1, "The page sits where the view was.")
+        XCTAssertEqual(replacementFrame.minY, replacedFrame.minY, accuracy: 1)
+        XCTAssertEqual(replacementFrame.width, 360, accuracy: 1)
+        XCTAssertEqual(replacementFrame.height, 100, accuracy: 1)
+        let window = app.windows.firstMatch
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: oldOpenerLocation.x - origin.screenPoint.x,
+                                   dy: oldOpenerLocation.y - origin.screenPoint.y)).click()
+        XCTAssertEqual(pluginText(element("page-last")), "Last: replace")
+        attachAppWindowScreenshot(named: "Page atom: page replacing its view")
+        let pageDetail = XCTAttachment(screenshot: replacing.screenshot())
+        pageDetail.name = "Replacing Page detail"
+        pageDetail.lifetime = .keepAlways
+        add(pageDetail)
+        element("page-replace-back").click()
+        XCTAssertTrue(waitUntil({ !replacing.exists && self.pluginText(self.element("page-last")) == "Last: replace back" }, timeout: 5), "Back closes the replacing page.")
+        XCTAssertTrue(waitUntil({ self.element("page-replace-open").isHittable }, timeout: 5), "The replaced view is back.")
 
         // SidePanel: slides in over either edge of the view below it; its controls are reachable.
         func pressPanelClose() {

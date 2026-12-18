@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
@@ -82,6 +83,8 @@ package struct TaskConversationView: PHView {
     @PHState package var toolCallExpansion = ToolCallExpansionState()
     /// Owns the transcript's scroll position; see `TranscriptScrollController`.
     @PHState package var transcriptScroll = TranscriptScrollController()
+    @PHState private var historyPresentation = ConversationHistoryPresentation()
+    @PHState private var workspaceWatcher = WorkspaceWatchLifetime()
     package var draft: String {
         get { composerDraft.text }
         nonmutating set { replaceDraft(newValue, origin: "model") }
@@ -147,21 +150,12 @@ package struct TaskConversationView: PHView {
     /// the previous page is still sliding out builds a fresh page that reloads the catalog
     /// instead of reviving the closing one with what it read before.
     @PHState package var skillsPresentation = 0
-    /// What the composer's `@` menu can mention, read from the daemon when a mention starts.
-    @PHState package var mentionCatalog: MentionCatalog?
-    /// The catalog's handles, kept beside it so the composer and each message don't rebuild them on every render.
-    @PHState package var mentionHandles: Set<String> = []
-    /// What the open menu lists, refreshed when the typed mention or the catalog changes rather than on every render.
-    @PHState package var mentionSuggestions: [MentionItem] = []
-    @PHState package var isLoadingMentions = false
     /// The highlighted row of the open mention menu.
     @PHState package var mentionSelection = 0
     /// The last chosen mention, which the editor inserts once.
     @PHState package var mentionEdit: ChatEditorEdit?
     /// The `@` whose menu Escape closed; it stays closed until another mention starts.
     @PHState package var dismissedMentionLocation: Int?
-    /// The plugins' `/` commands, read again as each new `/` is typed.
-    @PHState package var slashEntries: [SlashCommandEntry]?
     /// The list of the command the `/` menu lists, from its plugin when that list opens.
     @PHState package var slashList: PluginCommandList?
     @PHState package var slashListCommand: String?
@@ -181,9 +175,8 @@ package struct TaskConversationView: PHView {
     /// The standalone chat's open parallel bubbles, whose placeholders the transcript shows
     /// after the turn each one returns after.
     @PHState package var parallelChatPlaceholders: [ParallelChatPlaceholder] = []
+    @PHState package var modelSelection = ConversationModelSelection()
     @PHState package var conversationMode: ConversationMode = .code
-    /// The task's saved context mode, read on appear and set by the composer's toggle.
-    @PHState package var conversationContextMode: ConversationContextMode = .full
     @PHState package var isEnteringGoal = false
     @PHState package var activeGoal: ThreadGoal?
     @PHState package var goalAchievementTimelineEntries: [GoalAchievementTimelineEntry] = []
@@ -195,10 +188,6 @@ package struct TaskConversationView: PHView {
     /// Counts the goal reads a Claude turn's end starts, so a read its start began earlier, and
     /// that returns later, can't show the goal as still pursued after the end read found it met.
     @PHState package var goalAfterTurnReadCount = 0
-    @PHState package var modelOptions: [ConversationModelOption] = []
-    @PHState package var selectedModelID = ""
-    @PHState package var selectedEffort: ConversationEffort = .medium
-    @PHState package var composerPicker = ComposerPickerDraft()
     /// The schedule confirmed in the hint. While set, Send schedules the task instead of
     /// sending it; nothing is saved until then.
     @PHState package var composerSchedule: ComposerSchedule?
@@ -219,15 +208,16 @@ package struct TaskConversationView: PHView {
     /// The save of that switch, which a send waits for so it runs with the new provider.
     @PHState package var providerSwitch: Task<Void, Never>?
     @PHState package var providerNotice: String?
-    /// Which providers' CLIs are installed; empty until the daemon has answered.
-    @PHState package var providerInstallStatuses: [ConversationProviderInstallStatus] = []
     /// The provider whose installer is running from the provider menu.
     @PHState package var installingProvider: ConversationProvider?
     @PHState package var messages: [ConversationMessage] = []
     // Oldest message currently rendered in the transcript. The transcript keeps a
     // window that starts here and runs to the newest message; opening a
     // conversation starts the window at the latest user turn.
-    @PHState package var oldestRenderedMessageID: String?
+    package var oldestRenderedMessageID: String? {
+        get { historyPresentation.oldestRenderedMessageID }
+        nonmutating set { historyPresentation.oldestRenderedMessageID = newValue }
+    }
     /// Images of messages whose history page left them out, by `deferredImageKey`,
     /// read as their rows come up. An empty entry is a message that turned out to have none.
     @PHState package var deferredMessageImages: [String: [String]] = [:]
@@ -241,12 +231,18 @@ package struct TaskConversationView: PHView {
     @PHState package var earlierStoredMessageCount = 0
     /// The newest message rendered while the reader browses an earlier chat page. The window
     /// then ends there instead of at the newest message, and grows downward as they scroll.
-    @PHState package var renderedWindowEndID: String?
+    package var renderedWindowEndID: String? {
+        get { historyPresentation.renderedWindowEndID }
+        nonmutating set { historyPresentation.renderedWindowEndID = newValue }
+    }
     /// Messages left unloaded between a chat page the reader jumped to and the newest ones.
     @PHState package var historyGap: ConversationHistoryGap?
     @PHState package var isLoadingNewerConversationMessages = false
     /// Counts chat page jumps, so a page read that a later jump overtook is dropped.
-    @PHState package var chatPageJumpCount = 0
+    package var chatPageJumpCount: Int {
+        get { historyPresentation.chatPageJumpCount }
+        nonmutating set { historyPresentation.chatPageJumpCount = newValue }
+    }
     /// The standalone chat's page labels. Only the labels read it, so the page the reader is on
     /// changes as they scroll without re-rendering the transcript.
     @PHState package var chatPageAnchors = ChatPageAnchorsModel()
@@ -266,8 +262,6 @@ package struct TaskConversationView: PHView {
     /// A send that started a new page is running; its separator stays above the turn until the
     /// turn is filed on that page.
     @PHState package var sendsNewChatPage = false
-    /// The newest question the transcript has presented, which tells one just sent from it.
-    @PHState package var lastScrolledUserMessageID: String?
     @PHState package var annotations: [ConversationAnnotation] = []
     /// Pending comments handed to the turn now running; they leave the saved draft until it ends.
     @PHState package var inFlightAnnotationIDs: Set<UUID> = []
@@ -327,7 +321,6 @@ package struct TaskConversationView: PHView {
     /// The open diff is rechecked one refresh at a time; a refresh asked for meanwhile runs once after.
     @PHState package var isRefreshingOpenDiff = false
     @PHState package var openDiffNeedsRefresh = false
-    @PHState package var changeWatcher: WorkspaceChangeWatcher?
     @PHState package var isTerminalPresented = false
     @PHAppStorage(TerminalPanelLayout.widthKey, store: WorkspaceSettings.preferencesStore)
     package var terminalPanelWidth = Double(TerminalPanelLayout.defaultWidth)
@@ -342,11 +335,17 @@ package struct TaskConversationView: PHView {
     @PHState package var monacoPresentation: DiffEditorPresentation?
     @PHState package var monacoError: String?
     @PHState package var diffChangeCount: Int?
-    @PHState package var isLoadingHistory = false
+    package var isLoadingHistory: Bool {
+        get { historyPresentation.isLoadingHistory }
+        nonmutating set { historyPresentation.isLoadingHistory = newValue }
+    }
     /// False until this window's first history read finishes (messages, pending
     /// question and restored draft are in place). Before that the transcript's
     /// accessibility value says it is loading rather than reporting zero messages.
-    @PHState package var hasLoadedConversation = false
+    package var hasLoadedConversation: Bool {
+        get { historyPresentation.hasLoadedConversation }
+        nonmutating set { historyPresentation.hasLoadedConversation = newValue }
+    }
     @PHState var artifacts: [ConversationArtifact] = []
     @PHState var selectedArtifactID: UUID?
     @PHState var artifactsPresented = false
@@ -378,8 +377,6 @@ package struct TaskConversationView: PHView {
     /// Sends of this window still saving their prompt, before the daemon has them.
     @PHState package var sendsAwaitingDispatch = 0
     @PHState package var queuedMessages: [QueuedConversationMessage] = []
-    /// The next prompt suggested after the latest turn, shown as a chip above the composer.
-    @PHState package var promptSuggestion: PromptSuggestion?
     /// A `.dispatching` follow-up is claimed for delivery: either reserved for a
     /// steer, or sent as its own turn and kept in the store until that whole turn
     /// ends. Only the others are still waiting for the user.
@@ -820,7 +817,7 @@ package struct TaskConversationView: PHView {
                let mode = ConversationMode(rawValue: savedMode) {
                 conversationMode = mode
             }
-            conversationContextMode = (try? conversationManager.contextMode(taskID: task.id)) ?? .full
+            modelSelection.conversationContextMode = (try? conversationManager.contextMode(taskID: task.id)) ?? .full
             // A task that hasn't started reopens with Send in schedule mode. An existing
             // conversation's scheduled message waits in the composer, and Send sends it now.
             if let schedule = savedSchedule, !isExistingConversation {
@@ -1092,25 +1089,20 @@ package struct TaskConversationView: PHView {
             refreshArtifacts()
         }
         .task(id: WorkspaceWatchKey(roots: task.workspaceRootPaths, isWatched: !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty)) {
-            // Only a sidebar plugin reads the folders, so with none (Changes disabled) nothing watches them.
-            guard !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty else {
-                changeWatcher?.stop()
-                changeWatcher = nil
-                return
-            }
+            guard !Task.isCancelled else { return }
+            workspaceWatcher.replace(with: nil)
+            // Only a sidebar plugin reads the folders.
+            guard !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty else { return }
             let watchPaths = await WorkspaceChangeWatcher.watchPaths(workspaceRoots: task.workspaceRootPaths)
             guard !Task.isCancelled else { return }
-            changeWatcher?.stop()
-            changeWatcher = WorkspaceChangeWatcher(paths: watchPaths) {
+            workspaceWatcher.replace(with: WorkspaceChangeWatcher(paths: watchPaths) {
                 Task { await refreshWorkspaceChanges() }
-            }
-            changeWatcher?.start()
+            })
             await refreshWorkspaceChanges()
         }
         .onDisappear {
             recordDraftEvent("disappeared", origin: "view", fields: ["draftBytes": String(draft.utf8.count)])
-            changeWatcher?.stop()
-            changeWatcher = nil
+            workspaceWatcher.replace(with: nil)
             subagentRefresh?.cancel()
             resetChatPageAnchorsHover()
             terminalSession.terminate()
@@ -1209,6 +1201,19 @@ package struct WorkspaceWatchKey: Hashable {
     package init(roots: [String], isWatched: Bool) {
         self.roots = roots
         self.isWatched = isWatched
+    }
+}
+
+/// Holds a native resource without invalidating the conversation when the resource changes.
+@MainActor
+@Observable
+private final class WorkspaceWatchLifetime {
+    @ObservationIgnored private var watcher: WorkspaceChangeWatcher?
+
+    func replace(with replacement: WorkspaceChangeWatcher?) {
+        watcher?.stop()
+        watcher = replacement
+        watcher?.start()
     }
 }
 

@@ -6,46 +6,64 @@ import PlayhouseUI
 extension PHView {
     /// `group`, `combine` and `summary` shape the macOS accessibility tree; GTK keeps each atom's
     /// own element, so they only exist so shared code reads the same on both platforms.
+    /// The layout props become the steps of one `PHAtomFrame` (one widget), in the order macOS's
+    /// `atomFrame` applies them: SwiftCrossUI makes each modifier a widget of its own.
     package func atomCommon(_ common: AtomCommon, atom: AtomType, accessibility: Bool = true, stretchAlignment: PHAlignment? = nil,
                             group: Bool = false, combine: Bool = false, summary: Bool = false, frame: Bool = true) -> some PHView {
-        var view = accessibility ? PHAnyView(phAccessibility(common)) : PHAnyView(self)
-        let alignment = PHAlignment(atomName: common.frameAlign)
-        if let paddingX = common.paddingX { view = PHAnyView(view.padding(.horizontal, atomInset(paddingX))) }
-        if let paddingY = common.paddingY { view = PHAnyView(view.padding(.vertical, atomInset(paddingY))) }
-        if common.hasEdgePadding {
-            view = PHAnyView(view.padding(PHEdgeInsets(
-                top: atomInset(common.paddingTop), bottom: atomInset(common.paddingBottom),
-                leading: atomInset(common.paddingLeading), trailing: atomInset(common.paddingTrailing)
-            )))
+        #if DEBUG
+        let outline: ((PHAtomOutlineHover) -> PHAnyView)? = { pointer in
+            PHAnyView(AtomGtkFrameOutline(atom: atom, pointer: pointer))
         }
-        if common.width != nil || common.height != nil {
-            view = PHAnyView(view.frame(width: common.width, height: common.height, alignment: alignment ?? .center))
+        #else
+        let outline: ((PHAtomOutlineHover) -> PHAnyView)? = nil
+        #endif
+        return PHAtomFrame(
+            steps: common.gtkFrameSteps(stretchAlignment: stretchAlignment),
+            opacity: common.opacity,
+            layoutPriority: common.layoutPriority,
+            hitTesting: common.passThrough.map { !$0 },
+            accessibility: accessibility ? common : AtomCommon(),
+            outline: outline,
+            content: self
+        )
+    }
+}
+
+extension AtomCommon {
+    /// The layout props as frame steps, innermost first.
+    func gtkFrameSteps(stretchAlignment: PHAlignment?) -> [PHAtomFrameStep] {
+        var steps: [PHAtomFrameStep] = []
+        let alignment = PHAlignment(atomName: frameAlign)
+        if let paddingX {
+            let inset = atomInset(paddingX)
+            steps.append(.padding(top: 0, leading: inset, bottom: 0, trailing: inset))
         }
-        if common.fillWidth == true || common.fillHeight == true || common.minWidth != nil ||
-            common.minHeight != nil || common.maxWidth != nil || common.maxHeight != nil {
-            let placement = alignment ?? stretchAlignment ?? (common.fillWidth == true ? .leading : .center)
-            view = PHAnyView(view.frame(
-                minWidth: common.minWidth, maxWidth: common.maxWidth ?? (common.fillWidth == true ? .infinity : nil),
-                minHeight: common.minHeight, maxHeight: common.maxHeight ?? (common.fillHeight == true ? .infinity : nil),
+        if let paddingY {
+            let inset = atomInset(paddingY)
+            steps.append(.padding(top: inset, leading: 0, bottom: inset, trailing: 0))
+        }
+        if hasEdgePadding {
+            steps.append(.padding(top: atomInset(paddingTop), leading: atomInset(paddingLeading),
+                                  bottom: atomInset(paddingBottom), trailing: atomInset(paddingTrailing)))
+        }
+        if width != nil || height != nil {
+            steps.append(.frame(width: width, height: height, alignment: alignment ?? .center))
+        }
+        if fillWidth == true || fillHeight == true || minWidth != nil || minHeight != nil || maxWidth != nil || maxHeight != nil {
+            let placement = alignment ?? stretchAlignment ?? (fillWidth == true ? .leading : .center)
+            steps.append(.flexibleFrame(
+                minWidth: minWidth, maxWidth: maxWidth ?? (fillWidth == true ? .infinity : nil),
+                minHeight: minHeight, maxHeight: maxHeight ?? (fillHeight == true ? .infinity : nil),
                 alignment: placement
             ))
         }
-        if let padding = common.padding { view = PHAnyView(view.padding(atomInset(padding))) }
-        if let opacity = common.opacity { view = PHAnyView(view.opacity(opacity)) }
-        if common.fixedHeight == true { view = PHAnyView(view.fixedSize(horizontal: false, vertical: true)) }
-        if common.fixedSize == true { view = PHAnyView(view.fixedSize()) }
-        if let priority = common.layoutPriority { view = PHAnyView(view.layoutPriority(priority)) }
-        if let passThrough = common.passThrough {
-            view = PHAnyView(view.allowsHitTesting(!passThrough))
+        if let padding {
+            let inset = atomInset(padding)
+            steps.append(.padding(top: inset, leading: inset, bottom: inset, trailing: inset))
         }
-        #if DEBUG
-        // Debug ▸ Highlight Native Atoms outlines the atom, as macOS's AtomCommonModifier does. A
-        // leaf, like macOS's atoms, gets its outline only while the item is on, so atoms cost
-        // nothing extra while it is off. A container keeps its (empty) outline layer, because the
-        // board and the pages sit inside containers and must keep their state when it is turned on.
-        if atom.isContainer || AtomHighlight.isEnabled { view = PHAnyView(view.atomHighlight(atom)) }
-        #endif
-        return view
+        if fixedHeight == true { steps.append(.fixedSize(horizontal: false, vertical: true)) }
+        if fixedSize == true { steps.append(.fixedSize(horizontal: true, vertical: true)) }
+        return steps
     }
 }
 

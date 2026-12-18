@@ -42,6 +42,7 @@ package struct KanbanColumnModel: Codable, Equatable {
     /// The color, as #RRGGBB, washing the whole column and its count so it
     /// stands out on the board (the Waiting Response column's accent).
     package var tint: String?
+    package static let cardSpacing: Double = 13
     package var empty: Empty?
 
     /// `hasEpics`: the Backlog holds epics, which aren't counted as tasks but keep it from being empty.
@@ -93,7 +94,7 @@ package struct KanbanColumnSection<Cards: PHView>: PHView {
                 common: AtomCommon(testID: testID, minHeight: minHeight, fillWidth: true, padding: 0)
             ) {
                 AtomPanel(
-                    props: PanelProps(spacing: 13, fill: tint, fillOpacity: 0.12, cornerRadius: 16, stroke: tint, strokeOpacity: 0.34),
+                    props: PanelProps(spacing: KanbanColumnModel.cardSpacing, fill: tint, fillOpacity: 0.12, cornerRadius: 16, stroke: tint, strokeOpacity: 0.34),
                     common: AtomCommon(minHeight: minHeight, fillWidth: true, padding: 14)
                 ) {
                     content
@@ -101,7 +102,7 @@ package struct KanbanColumnSection<Cards: PHView>: PHView {
             }
         } else {
             AtomPanel(
-                props: PanelProps(spacing: 13, fill: "panel", fillOpacity: 0.78, cornerRadius: 16, stroke: "primary", strokeOpacity: 0.075),
+                props: PanelProps(spacing: KanbanColumnModel.cardSpacing, fill: "panel", fillOpacity: 0.78, cornerRadius: 16, stroke: "primary", strokeOpacity: 0.075),
                 common: AtomCommon(testID: testID, minHeight: minHeight, fillWidth: true, padding: 14)
             ) {
                 content

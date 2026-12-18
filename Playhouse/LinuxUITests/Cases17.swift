@@ -405,7 +405,12 @@ extension LinuxUIFixture {
         let (readingNumber, readingFrame) = try unwrap(reading, "Scrolling up should leave earlier lines in view to read.")
         try release(2)
         try waitForStage(3)
-        try waitUntil(timeout: .seconds(20), "The third stage's lines should still stream in.") { try line(35) != nil }
+        // The transcript can virtualize the new row while the reader is scrolled up.
+        try waitUntil(timeout: .seconds(20), "The third stage should reach history while the reader stays above it.") {
+            let history = try cli(["conversation", "history", taskID])
+            let messages = history["messages"] as? [[String: Any]] ?? []
+            return messages.contains { ($0["text"] as? String)?.hasPrefix("Streamed follow line 35:") == true }
+        }
         // Give a wrongly resumed follow time to move the viewport before judging it.
         _ = try? waitUntil(timeout: .seconds(2)) { try !isOutOfView(line(35)) }
         try assert(try isOutOfView(line(35)), "After scrolling up, new lines should arrive below without pulling the reader down.")

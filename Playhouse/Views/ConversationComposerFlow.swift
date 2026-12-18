@@ -20,23 +20,23 @@ extension TaskConversationView {
 
     /// Recomputes what the open menu lists, at most 80 rows.
     package func refreshMentionSuggestions() {
-        guard let active = activeMention, let mentionCatalog else {
-            if !mentionSuggestions.isEmpty { mentionSuggestions = [] }
+        guard let active = activeMention, let mentionCatalog = composerDraft.mentionCatalog else {
+            if !composerDraft.mentionSuggestions.isEmpty { composerDraft.mentionSuggestions = [] }
             return
         }
-        mentionSuggestions = Array(mentionCatalog.suggestions(query: active.query).prefix(80))
+        composerDraft.mentionSuggestions = Array(mentionCatalog.suggestions(query: active.query).prefix(80))
     }
 
     @PHViewBuilder
     package var mentionMenu: some PHView {
         if let active = activeMention {
-            let items = mentionSuggestions
+            let items = composerDraft.mentionSuggestions
             AtomStack(common: AtomCommon(paddingBottom: 8, paddingLeading: 14, fixedHeight: true)) {
                 ComposerMentionMenu(
                     query: active.query,
                     items: items,
-                    showsRecent: active.query.isEmpty && !(mentionCatalog?.recent.isEmpty ?? true),
-                    isLoading: mentionCatalog == nil,
+                    showsRecent: active.query.isEmpty && !(composerDraft.mentionCatalog?.recent.isEmpty ?? true),
+                    isLoading: composerDraft.mentionCatalog == nil,
                     selectedIndex: min(mentionSelection, max(items.count - 1, 0)),
                     select: { insertMention($0, at: active) }
                 )
@@ -49,16 +49,16 @@ extension TaskConversationView {
     package func messageMentions(_ message: ConversationMessage, visibleText: String) -> [(handle: String, range: NSRange)] {
         guard visibleText.contains("@") else { return [] }
         let listed = MentionText.contextHandles(in: message.text)
-        return MentionText.handles(in: visibleText, known: listed.isEmpty ? mentionHandles : listed)
+        return MentionText.handles(in: visibleText, known: listed.isEmpty ? composerDraft.mentionHandles : listed)
     }
 
     package func loadMentions() async {
-        guard !isLoadingMentions else { return }
-        isLoadingMentions = true
-        defer { isLoadingMentions = false }
-        if let catalog = try? await conversationManager.mentions(taskID: task.id), catalog != mentionCatalog {
-            mentionCatalog = catalog
-            mentionHandles = Set(catalog.items.map(\.handle))
+        guard !composerDraft.isLoadingMentions else { return }
+        composerDraft.isLoadingMentions = true
+        defer { composerDraft.isLoadingMentions = false }
+        if let catalog = try? await conversationManager.mentions(taskID: task.id), catalog != composerDraft.mentionCatalog {
+            composerDraft.mentionCatalog = catalog
+            composerDraft.mentionHandles = Set(catalog.items.map(\.handle))
             refreshMentionSuggestions()
         }
     }
@@ -66,7 +66,7 @@ extension TaskConversationView {
     /// The open menu's keys: the arrows move the highlight, Return or Tab inserts it, Escape closes the menu.
     package func handleMentionKey(_ key: ChatEditorKey) -> Bool {
         guard let active = activeMention else { return false }
-        let items = mentionSuggestions
+        let items = composerDraft.mentionSuggestions
         switch key {
         case .up:
             mentionSelection = max(0, min(mentionSelection, items.count - 1) - 1)
@@ -98,9 +98,8 @@ extension TaskConversationView {
     /// A mention being typed takes the keys instead.
     package var typedSlash: (location: Int, length: Int, query: String)? {
         guard !isReadOnly, isComposerEditing, composerDraft.selection.length == 0, typedMention == nil else { return nil }
-        let entries = slashEntries ?? []
         return SlashCommandText.activeQuery(in: draft, caret: composerDraft.selection.location) { name in
-            entries.contains { $0.name == name && $0.list }
+            composerDraft.slashEntries?.contains { $0.name == name && $0.list } == true
         }
     }
 
@@ -111,11 +110,11 @@ extension TaskConversationView {
 
     /// The command whose own list the open menu shows.
     package var activeSlashCommand: SlashCommandEntry? {
-        activeSlash.flatMap { SlashCommandCatalog.listedCommand($0.query, in: slashEntries ?? []) }
+        activeSlash.flatMap { SlashCommandCatalog.listedCommand($0.query, in: composerDraft.slashEntries ?? []) }
     }
 
     package var isLoadingSlashItems: Bool {
-        guard let command = activeSlashCommand else { return slashEntries == nil }
+        guard let command = activeSlashCommand else { return composerDraft.slashEntries == nil }
         return slashListCommand != command.name || slashList == nil
     }
 
@@ -123,6 +122,7 @@ extension TaskConversationView {
     /// (a path, say) or prose after a command's list shows no menu at all.
     package var slashMenuModel: SlashCommandMenu? {
         guard let active = activeSlash else { return nil }
+        let slashEntries = composerDraft.slashEntries
         let command = SlashCommandCatalog.listedCommand(active.query, in: slashEntries ?? [])
         let menu = SlashCommandCatalog.menu(
             query: active.query, entries: slashEntries ?? [], list: command?.name == slashListCommand ? slashList : nil
@@ -170,8 +170,7 @@ extension TaskConversationView {
 
     /// Reads the commands each new `/` offers, with whether each can run now.
     package func loadSlashEntries() async {
-        let entries = await slashCommandManager.entries()
-        slashEntries = entries
+        composerDraft.slashEntries = await slashCommandManager.entries()
     }
 
     /// Reads the list of the command the menu now lists; a list its plugin returns pending
@@ -386,7 +385,7 @@ extension TaskConversationView {
                 taskID: task.id,
                 request: request,
                 answers: answers,
-                modelID: selectedModelID,
+                modelID: modelSelection.selectedModelID,
                 onUpdate: { update in
                     if update.type == "assistant_final", let text = update.text, !text.isEmpty {
                         streamedRecoveryFinals.append(text)
@@ -450,7 +449,7 @@ extension TaskConversationView {
             prompt: isEmptyDraft ? "" : draft,
             imageDataURLs: isEmptyDraft ? [] : pendingImages.map(\.dataURL),
             mode: conversationMode,
-            modelID: selectedModelID
+            modelID: modelSelection.selectedModelID
         )
         request.keepsPayload = isEmptyDraft
         let taskID = boardTask.id
@@ -545,7 +544,7 @@ extension TaskConversationView {
             prompt: prompt,
             imageDataURLs: pendingImages.map(\.dataURL),
             mode: conversationMode,
-            modelID: selectedModelID
+            modelID: modelSelection.selectedModelID
         )
         let taskID = task.id
         let existingConversation = isExistingConversation
@@ -706,7 +705,7 @@ extension TaskConversationView {
         activities = []
         omittedActivityCount = 0
         // Any send, typed or a clicked suggestion, answers the suggested next prompt.
-        promptSuggestion = nil
+        composerDraft.promptSuggestion = nil
         isPreparingSubmittedMessage = true
         sendsInFlight += 1
         sendsAwaitingDispatch += 1
@@ -760,10 +759,10 @@ extension TaskConversationView {
                     text: usesComposerDraft ? restorableDraft : nil,
                     draftRevision: usesComposerDraft ? composerDraft.lastSavedDraftEdit?.timeIntervalSinceReferenceDate : nil
                 )
-                _ = try await conversationManager.setEffort(taskID: task.id, effort: selectedEffort)
+                _ = try await conversationManager.setEffort(taskID: task.id, effort: modelSelection.selectedEffort)
                 awaitsDispatch = false
                 sendsAwaitingDispatch -= 1
-                _ = try await conversationManager.send(taskID: task.id, text: text, imageDataURLs: imageDataURLs, mode: conversationMode, modelID: selectedModelID, composerSubmission: submission, contextPageIDs: contextPageIDs, startsNewChatPage: startsNewPage, onTurnStarting: {
+                _ = try await conversationManager.send(taskID: task.id, text: text, imageDataURLs: imageDataURLs, mode: conversationMode, modelID: modelSelection.selectedModelID, composerSubmission: submission, contextPageIDs: contextPageIDs, startsNewChatPage: startsNewPage, onTurnStarting: {
                     // A turn the user already stopped, or one a newer send replaced, starts
                     // only to be stopped.
                     if sendGeneration == generation, !isPausingResponse { isResponding = true }

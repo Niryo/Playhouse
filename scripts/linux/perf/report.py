@@ -22,7 +22,8 @@ ROWS = [
     ("chat_close", "settled", 150, "ms", "Close Chat"),
     ("settings_open", "settled", 150, "ms", "Open Settings"),
     ("settings_close", "settled", 150, "ms", "Settings back to the board"),
-    ("new_task", "settled", 150, "ms", "New Task until the composer shows"),
+    ("new_task", "composer_first", None, "ms", "New Task until the composer shows"),
+    ("new_task", "settled", 150, "ms", "New Task: settled"),
     ("done_archive", "settled", 150, "ms", "Open the Done archive"),
     ("card_menu", "popup_first", 100, "ms", "Card context menu: first painted frame"),
     ("plugins_menu", "popup_first", 100, "ms", "Plugins menu: first painted frame"),
@@ -50,13 +51,22 @@ def load(directory, name):
 
 
 def cell(summary, scenario, metric, unit):
-    value = ((summary or {}).get(scenario) or {}).get(metric)
-    if not value:
-        return "–", None
-    return f"{value['median']:g} / {value['p90']:g}{(' ' + unit) if unit else ''}", value["median"]
+    result = (summary or {}).get(scenario) or {}
+    sample = result.get(metric)
+    text = f"{sample['median']:g} / {sample['p90']:g}{(' ' + unit) if unit else ''}" if sample else "–"
+    issues = []
+    if result.get("timeouts"):
+        issues.append(f"{result['timeouts']} timed out")
+    if result.get("errors"):
+        issues.append(f"{result['errors']} errored")
+    if issues:
+        text += " (" + ", ".join(issues) + ")"
+    return text, sample["median"] if sample else None, bool(issues)
 
 
-def status(budget, *medians):
+def status(budget, medians, incomplete):
+    if incomplete:
+        return "❌"
     medians = [median for median in medians if median is not None]
     if budget is None or not medians:
         return ""
@@ -74,14 +84,16 @@ def main():
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     for scenario, metric, budget, unit, label in ROWS:
         cells, medians = [], []
+        incomplete = False
         for size in sizes:
-            text, median = cell(linux[size]["summary"], scenario, metric, unit)
+            text, median, failed = cell(linux[size]["summary"], scenario, metric, unit)
+            incomplete = incomplete or failed
             cells.append(text)
             medians.append(median)
         for data in macos.values():
             cells.append(cell(data.get("summary"), scenario, metric, unit)[0])
         budget_text = f"≤ {budget:g}{(' ' + unit) if unit else ''}" if budget is not None else ""
-        lines.append(f"| {label} | " + " | ".join(cells) + f" | {budget_text} | {status(budget, *medians)} |")
+        lines.append(f"| {label} | " + " | ".join(cells) + f" | {budget_text} | {status(budget, medians, incomplete)} |")
     lines.append("")
     resource_rows = [
         ("rss_after_start_kb", "App RSS after start (MB)"),

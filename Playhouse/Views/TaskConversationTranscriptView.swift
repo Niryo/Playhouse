@@ -736,7 +736,7 @@ extension TaskConversationView {
                 queuedFollowUpList
             }
             newChatPageControl
-            promptSuggestionChip
+            ComposerDraftScope { promptSuggestionChip }
 
             AtomOverlay(props: OverlayProps(align: "top", group: false)) {
                 ComposerView(model: composerModel, actions: composerActions, header: {
@@ -774,7 +774,7 @@ extension TaskConversationView {
                 }, scheduleContent: { scheduleHint }, pluginActions: isReadOnly ? nil : PHAnyView(
                     PluginSlot(placement: .composerActions, props: pluginProps, actions: pluginActions, open: { openConversationPlugin = $0 }, add: startPluginTask)
                 ), mentions: ChatEditorMentions(
-                    handles: mentionHandles, edit: mentionEdit, onKey: handleComposerKey,
+                    handles: composerDraft.mentionHandles, edit: mentionEdit, onKey: handleComposerKey,
                     onEditingChange: { isComposerEditing = $0 }
                 ), keyboardShortcuts: true, liveModelPicker: isAwaitingProviderInstall ? nil : { composerModelPicker }, liveDraft: { draft })
             } overlay: {
@@ -810,7 +810,7 @@ extension TaskConversationView {
                         if name != nil, let command = activeSlashCommand { Task { await loadSlashItems(command) } }
                     }
                     .onChange(of: pluginRegistry.plugins) { _, _ in
-                        if slashEntries != nil { Task { await loadSlashEntries() } }
+                        if composerDraft.slashEntries != nil { Task { await loadSlashEntries() } }
                     }
                     // Read once the conversation is shown: the daemon builds both lists from the
                     // skill, MCP and agent folders, and they would otherwise compete with the history.

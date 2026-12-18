@@ -39,33 +39,33 @@ extension KanbanBoardView {
     }
     @MainActor
     package func loadNextArchivePage() {
-        guard isShowingDoneArchive, archiveHasMore, !isLoadingArchivePage else { return }
-        isLoadingArchivePage = true
+        guard doneArchive.isPresented, doneArchive.hasMore, !doneArchive.isLoadingPage else { return }
+        doneArchive.isLoadingPage = true
         let descriptor = ModelFetch<BoardTask>(
             .equals("statusRawValue", TaskStatus.done.rawValue),
             sortBy: [("createdAt", false)],
             limit: 40,
-            offset: archiveOffset
+            offset: doneArchive.offset
         )
         do {
             let page = try modelContext.fetch(descriptor)
-            archiveTasks.append(contentsOf: page)
-            archiveOffset += page.count
-            archiveHasMore = page.count == 40
+            doneArchive.tasks.append(contentsOf: page)
+            doneArchive.offset += page.count
+            doneArchive.hasMore = page.count == 40
         } catch {
             presentSaveError(error.localizedDescription)
-            archiveHasMore = false
+            doneArchive.hasMore = false
         }
-        isLoadingArchivePage = false
+        doneArchive.isLoadingPage = false
     }
 
     @MainActor
     package func closeDoneArchive() {
-        isShowingDoneArchive = false
-        archiveTasks = []
-        archiveSearchResults = nil
-        archiveOffset = 0
-        archiveHasMore = true
+        doneArchive.isPresented = false
+        doneArchive.tasks = []
+        doneArchive.searchResults = nil
+        doneArchive.offset = 0
+        doneArchive.hasMore = true
     }
 
     package func presentSaveError(_ message: String) {
@@ -183,15 +183,9 @@ extension KanbanBoardView {
     }
 
     package func openNewTask(presentingSchedule: TaskScheduleKind?) {
-        guard !isCreatingNewTask else { return }
-        isCreatingNewTask = true
-        // The board leaves the new task out until its conversation replaces the board: the board
-        // sees the task as soon as it is stored, and on GTK a frame of the board showing its card
-        // stayed up while the conversation was laid out.
-        let id = UUID()
-        openingNewTaskID = id
+        guard let id = newTaskCreation.begin() else { return }
         Task { @MainActor in
-            defer { isCreatingNewTask = false; openingNewTaskID = nil }
+            defer { newTaskCreation.finish() }
             do {
                 let settings = WorkspaceSettingsManager()
                 selectedTask = try await NewBoardTaskCreation.create(in: modelContext, provider: settings.defaultConversationProvider, id: id)

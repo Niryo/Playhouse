@@ -14,10 +14,51 @@ package struct PHGtkStack<Content: PHView>: PHView {
         self.content = content
     }
 
+    /// Whether the stack is a grouped form or one of its sections rather than a plain stack.
+    package static func isFormLayout(_ props: StackProps) -> Bool {
+        props.layout == "form" || props.layout == "section"
+    }
+
+    package static func supportsLazyLayout(_ props: StackProps) -> Bool {
+        props.lazy == true && props.axis != "h" && props.axis != "z" && props.scrollID == nil
+    }
+
     package var body: some PHView {
-        let spacing = props.spacing.flatMap { Int(exactly: $0.rounded()) }
-        switch props.layout == "form" ? "form" : props.layout == "section" ? "section" : props.axis {
-        case "form":
+        if Self.isFormLayout(props) || Self.supportsLazyLayout(props) {
+            formOrLazyBody
+        } else {
+            PHGtkAxisStack(props: props, content: content)
+        }
+    }
+
+    @PHViewBuilder
+    private var formOrLazyBody: some PHView {
+        if Self.isFormLayout(props) {
+            formBody
+        } else {
+            let stackContent = content()
+            let spacing = props.spacing.flatMap { Int(exactly: $0.rounded()) }
+            if let rows = stackContent as? any PHGtkLazyRows,
+               let lazyStack = rows.lazyStack(alignment: lazyAlignment, spacing: spacing) {
+                lazyStack
+            } else {
+                // Mixed content keeps its ordinary layout. The lazy stack needs keyed rows.
+                PHGtkAxisStack(props: props) { stackContent }
+            }
+        }
+    }
+
+    private var lazyAlignment: HorizontalAlignment {
+        switch props.align {
+        case "leading", "topLeading", "bottomLeading": .leading
+        case "trailing", "topTrailing", "bottomTrailing": .trailing
+        default: .center
+        }
+    }
+
+    @PHViewBuilder
+    private var formBody: some PHView {
+        if props.layout == "form" {
             // macOS's grouped Form: its sections scroll inside whatever frame the form is given,
             // 20 points from its sides, a section's title 20 points below the previous group.
             SwiftCrossUI.ScrollView {
@@ -30,22 +71,9 @@ package struct PHGtkStack<Content: PHView>: PHView {
                 guard let native = scroll as? Gtk.ScrolledWindow else { return }
                 gtk_scrolled_window_set_overlay_scrolling(native.opaquePointer, 1)
             }
-        case "section":
+        } else {
             PHGtkFormSection(title: props.sectionTitle, content: content)
-        case "h":
-            HStack(alignment: alignment.vertical, spacing: spacing) { content() }
-        case "z":
-            ZStack(alignment: alignment) { content() }
-        default:
-            VStack(alignment: alignment.horizontal, spacing: spacing) { content() }
-                .inspect(.afterUpdate) { [scrollID = props.scrollID] widget in
-                    PHGtkScrollAnchor.mark(widget, scrollID)
-                }
         }
-    }
-
-    private var alignment: Alignment {
-        Alignment(atomName: props.align) ?? .center
     }
 
     package static func surfaceAlignment(for props: StackProps) -> PHAlignment? {
@@ -60,6 +88,58 @@ package struct PHGtkStack<Content: PHView>: PHView {
             if alignment.horizontal == .center { return .center }
             return Alignment(horizontal: alignment.horizontal, vertical: .top)
         }
+    }
+}
+
+extension StackProps {
+    /// Whether `phStackAppearance` has anything to apply besides a surface's (a text size or
+    /// color for the stack's children, or a collapse).
+    package var hasGtkAppearance: Bool {
+        textSize != nil || textColor != nil || collapsed != nil
+    }
+}
+
+/// A plain stack along `props.axis`, as one SwiftCrossUI `AxisStack`: choosing between a `VStack`,
+/// an `HStack` and a `ZStack` with a `switch` nested a container widget per choice around it.
+package struct PHGtkAxisStack<Content: PHView>: PHView {
+    private let props: StackProps
+    private let content: () -> Content
+
+    package init(props: StackProps, @PHViewBuilder content: @escaping () -> Content) {
+        self.props = props
+        self.content = content
+    }
+
+    package var body: some PHView {
+        let axis: StackAxis = switch props.axis {
+        case "h": .horizontal
+        case "z": .depth
+        default: .vertical
+        }
+        AxisStack(axis: axis, alignment: Alignment(atomName: props.align) ?? .center,
+                  spacing: props.spacing.flatMap { Int(exactly: $0.rounded()) }) { content() }
+            .inspect(.afterUpdate) { [scrollID = props.scrollID] widget in
+                // A place an enclosing Scroll's `scrollTo` reaches (a column's).
+                PHGtkScrollAnchor.mark(widget, axis == .vertical ? scrollID : nil)
+            }
+    }
+}
+
+@MainActor
+private protocol PHGtkLazyRows {
+    func lazyStack(alignment: HorizontalAlignment, spacing: Int?) -> PHAnyView?
+}
+
+extension SwiftCrossUI.ForEach: PHGtkLazyRows where Items: RandomAccessCollection, Child: PHView {
+    fileprivate func lazyStack(alignment: HorizontalAlignment, spacing: Int?) -> PHAnyView? {
+        guard hasStableIdentity else { return nil }
+        return PHAnyView(LazyVStack(alignment: alignment, spacing: spacing ?? 10, margin: 100) { self })
+    }
+}
+
+extension TupleView1: PHGtkLazyRows where View0: PHGtkLazyRows {
+    fileprivate func lazyStack(alignment: HorizontalAlignment, spacing: Int?) -> PHAnyView? {
+        view0.lazyStack(alignment: alignment, spacing: spacing)
     }
 }
 
