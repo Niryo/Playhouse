@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 /// A task's dependencies as the CLI reports them: the tasks it waits for and the tasks that
 /// wait for it, each with its status, and whether it is still waiting.
@@ -26,6 +27,27 @@ package struct TaskStartClaim: Equatable {
 /// description, once all dependencies are satisfied. The board, the CLI and the scheduler all change and
 /// read dependencies here; `TaskScheduler.startTasksWithFinishedDependencies` sends the turns.
 extension BoardTaskManager {
+    /// Read only the fields the picker displays, without loading task conversations or drafts.
+    package func dependencyChoices(for id: UUID, excluding existing: [UUID], matching query: String) async throws -> [EpicTaskRecord] {
+        let pool = modelContext.container.pool
+        let excluded = Set(existing + [id])
+        return try await PlayhouseBackgroundOperation.run {
+            try pool.read { db in
+                try Row.fetchAll(db, sql: """
+                    SELECT id, title, statusRawValue FROM board_tasks
+                    WHERE scheduleKindRawValue IS NOT ? AND legacyStandaloneChatMarker IS NOT 1
+                    ORDER BY title COLLATE NOCASE, id
+                    """, arguments: [TaskScheduleKind.recurring.rawValue]).compactMap { row in
+                    guard let candidateID = UUID.fromColumn(row["id"]), !excluded.contains(candidateID) else { return nil }
+                    let title: String = row["title"]
+                    guard query.isEmpty || title.localizedCaseInsensitiveContains(query)
+                            || candidateID.uuidString.localizedCaseInsensitiveContains(query) else { return nil }
+                    return EpicTaskRecord(id: candidateID, title: title, status: row["statusRawValue"])
+                }
+            }
+        }
+    }
+
     package func dependencies(of id: UUID) throws -> TaskDependenciesRecord {
         let task = try requireDependencyCandidate(id)
         let dependencies = task.dependencyIDs.compactMap { try? requireTask($0) }

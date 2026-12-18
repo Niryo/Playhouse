@@ -28,7 +28,7 @@ extension LinuxUIFixture {
 
     // Auto-start sends through the shared ConversationManager.send, the same path a one-time
     // schedule uses, so one representative provider (Claude) covers it.
-    // case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, the task header shows Depends on: beside the task's status with a link per dependency in its status's color, and a link opens that task. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency.
+    // case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, the Dependencies button beside the task status opens a popover with an empty state or a vertical list of status-colored task links. A link opens its task. Add dependencies opens a dialog that saves multiple selected tasks in selection order, confirmed by fresh CLI reads. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency.
     func test_task_dependencies_start_the_task_once_all_are_done() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-dependencies")
         try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
@@ -37,10 +37,26 @@ extension LinuxUIFixture {
         let waiting = try createClaudeTask("Waiting step")
         try assert(try dependencyIDs(waiting) == [], "A task starts with no dependencies")
 
-        let added = try cli(["task", "dependency", "add", waiting, "--on", first, "--on", second], extraEnvironment: environment)
-        try assert((added["dependencies"] as? [[String: Any]])?.compactMap { $0["id"] as? String } == [first, second], "Dependencies keep the order they were added: \(added)")
-        try assert((added["dependencies"] as? [[String: Any]])?.compactMap { $0["status"] as? String } == ["Backlog", "Backlog"], "Each dependency carries its status")
-        try assert(added["waiting"] as? Bool == true && added["startedTaskIDs"] as? [String] == [], "The task waits")
+        try openTask(named: "Waiting step")
+        let dependencies = try waitFor("task-header-dependencies")
+        let status = try waitFor("task-header-status")
+        try assert(abs(dependencies.midY - status.midY) < 20 && dependencies.left > status.left,
+                   "The Dependencies button sits beside the status")
+        try click(dependencies)
+        _ = try waitFor("task-dependencies-empty")
+        try attach("Empty dependencies popover")
+        try click(waitFor("task-dependencies-add"))
+        _ = try waitFor("task-dependencies-picker")
+        _ = try waitFor("task-dependencies-save") { !$0.enabled }
+        let firstChoice = try waitFor("task-dependencies-choice-\(first)")
+        try assert(try query("task-dependencies-choice-\(waiting)") == nil, "The current task is excluded")
+        try click(firstChoice)
+        try click(waitFor("task-dependencies-choice-\(second)"))
+        try attach("Add dependencies dialog with two tasks selected")
+        try click(waitFor("task-dependencies-save"))
+        try waitForAbsence("task-dependencies-picker")
+        try assert(try dependencyIDs(waiting) == [first, second], "The dialog saves both tasks in selection order")
+
         try cli(["task", "dependency", "add", waiting, "--on", first], extraEnvironment: environment)
         try assert(try dependencyIDs(waiting) == [first, second], "Adding a dependency the task has is skipped; the order stays")
         let listed = try unwrap(try cli(["task", "list"])["tasks"] as? [[String: Any]], "task list")
@@ -49,16 +65,21 @@ extension LinuxUIFixture {
         try assert((try cli(["task", "dependency", "list", first])["dependents"] as? [[String: Any]])?.compactMap { $0["id"] as? String } == [waiting], "A task lists the tasks that wait for it")
         try assert(try taskRecord(id: waiting)?["dependenciesMetAt"] == nil, "The task hasn't started")
 
-        // The header shows Depends on: beside the status, a link per dependency in its status's color.
-        try openTask(named: "Waiting step")
-        _ = try waitFor("task-header-dependencies", timeout: .seconds(10))
-        let status = try waitFor("task-header-status")
+        // The popover lists the dependencies in order, with their current status.
+        try click(waitFor("task-header-dependencies"))
         let firstLink = try waitFor("task-header-dependency-\(first)") { $0.name == "First step" && $0.value == "Backlog" }
         let secondLink = try waitFor("task-header-dependency-\(second)") { $0.name == "Second step" && $0.value == "Backlog" }
-        try assert(firstLink.left < secondLink.left, "Links follow the order the dependencies were added")
-        try assert(abs(firstLink.midY - status.midY) < 20, "The dependencies sit beside the task's status")
-        try attach("Depends on links while both dependencies wait in Backlog", elementID: "task-header-dependencies")
-        try attach("Task header with Depends on beside its status")
+        try assert(firstLink.midY < secondLink.midY, "Links follow the order the dependencies were added")
+        try attach("Dependency links while both dependencies wait in Backlog", elementID: "task-dependencies-popover")
+        try attach("Dependencies popover with two tasks")
+        let populatedAdd = try waitFor("task-dependencies-add")
+        try assert(populatedAdd.midY > secondLink.midY, "Add dependencies appears below the links")
+        try click(populatedAdd)
+        _ = try waitFor("task-dependencies-no-choices")
+        try click(waitFor("task-dependencies-picker-close"))
+        try waitForAbsence("task-dependencies-picker")
+        try assert(try dependencyIDs(waiting) == [first, second], "Closing the picker preserves dependencies")
+        try click(waitFor("task-header-dependencies"))
 
         try seedTaskStatus("Review", taskIDs: [first, second])
         try assert(try cli(["task", "move", first, "Done"], extraEnvironment: environment)["status"] as? String == "Done", "First moves to Done")
@@ -69,9 +90,10 @@ extension LinuxUIFixture {
         try assert(state["waiting"] as? Bool == true, "One unfinished dependency keeps the task waiting")
         try assert(try taskRecord(id: waiting)?["status"] as? String == "Backlog", "The task stays in Backlog")
         try assert(claudeFixturePrompts().isEmpty, "No turn starts while a dependency is unfinished")
-        try attach("Depends on links colored Done and Review", elementID: "task-header-dependencies")
+        try attach("Dependency links colored Done and Review", elementID: "task-dependencies-popover")
 
         // Dragging the last dependency to Done in the window starts the waiting task.
+        try keys("Escape")
         try backToBoardIfNeeded()
         try moveTaskToDone(taskID: second)
         try waitForSettledTask(waiting, "The waiting task starts and follows the ordinary lifecycle")
@@ -83,13 +105,14 @@ extension LinuxUIFixture {
         try assert(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count == 1, "One turn started")
 
         try openTask(named: "Waiting step")
+        try click(waitFor("task-header-dependencies"))
         _ = try waitFor("task-header-dependency-\(first)") { $0.value == "Done" }
         _ = try waitFor("task-header-dependency-\(second)") { $0.value == "Done" }
-        try attach("Depends on links after both dependencies are Done", elementID: "task-header-dependencies")
+        try attach("Dependency links after both dependencies are Done", elementID: "task-dependencies-popover")
         try attach("Started task header with its Done dependencies")
         try click(waitFor("task-header-dependency-\(first)"))
         _ = try waitFor("task-view-title", timeout: .seconds(40)) { $0.label == "First step" }
-        try waitForAbsence("task-header-dependencies")
+        try waitForAbsence("task-dependencies-popover")
         try attach("Dependency link opened its task")
 
         // The agents can reach the API: their help lists it and the started turn's instructions name it.
@@ -110,7 +133,17 @@ extension LinuxUIFixture {
         try assert(turnArguments[promptIndex + 1].contains("task dependency"), "The task agent's instructions tell it tasks can be sequenced")
 
         let late = try createClaudeTask("Late step")
-        try assert(try cli(["task", "dependency", "add", late, "--on", first], extraEnvironment: environment)["startedTaskIDs"] as? [String] == [late], "A task whose dependencies are all Done already starts at once")
+        try openTask(named: "Late step")
+        try click(waitFor("task-header-dependencies"))
+        try click(waitFor("task-dependencies-add"))
+        _ = try waitFor("task-dependencies-choice-\(second)")
+        try click(waitFor("task-dependencies-search"))
+        try type("First")
+        try waitForAbsence("task-dependencies-choice-\(second)")
+        try click(waitFor("task-dependencies-choice-\(first)"))
+        try click(waitFor("task-dependencies-save"))
+        try waitForAbsence("task-dependencies-picker")
+        try assert(try dependencyIDs(late) == [first], "The Done dependency was saved")
         try waitForSettledTask(late, "The late task runs")
     }
 
@@ -183,7 +216,7 @@ extension LinuxUIFixture {
         try assert(claudeFixturePrompts() == [Self.dependentTaskPrompt], "The other dependent has not started")
     }
 
-    // case-contract: test_task_dependencies_reject_cycles_and_can_be_removed | A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the window's header drops the removed link, and a task with no dependencies shows no Depends on:. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts.
+    // case-contract: test_task_dependencies_reject_cycles_and_can_be_removed | A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the Dependencies popover drops the removed link and shows an empty state when there are no dependencies. The add dialog reports a cycle and leaves the saved list empty. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts.
     func test_task_dependencies_reject_cycles_and_can_be_removed() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-dependency-removal")
         try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
@@ -216,19 +249,28 @@ extension LinuxUIFixture {
 
         try openTask(named: "Base step")
         _ = try waitFor("task-header-status")
-        try assert(try query("task-header-dependencies") == nil, "A task with no dependencies shows no Depends on:")
+        try click(waitFor("task-header-dependencies"))
+        _ = try waitFor("task-dependencies-empty")
+        try click(waitFor("task-dependencies-add"))
+        try click(waitFor("task-dependencies-choice-\(top)"))
+        try click(waitFor("task-dependencies-save"))
+        _ = try waitFor("task-dependencies-error") { $0.label.contains("already depends on") }
+        try assert(try dependencyIDs(base) == [], "The dialog rejects a cycle without changing dependencies")
+        try attach("Add dependencies dialog after rejecting a cycle")
+        try click(waitFor("task-dependencies-picker-close"))
+        try waitForAbsence("task-dependencies-picker")
         try openTask(named: "Top step")
-        _ = try waitFor("task-header-dependencies", timeout: .seconds(10))
+        try click(waitFor("task-header-dependencies"))
         _ = try waitFor("task-header-dependency-\(middle)")
         _ = try waitFor("task-header-dependency-\(base)")
-        try attach("Top step depends on Middle and Base", elementID: "task-header-dependencies")
+        try attach("Top step depends on Middle and Base", elementID: "task-dependencies-popover")
 
         let removed = try cli(["task", "dependency", "remove", top, "--on", middle])
         try assert((removed["dependencies"] as? [[String: Any]])?.compactMap { $0["id"] as? String } == [base], "Removing one dependency keeps the rest")
         try waitForAbsence("task-header-dependency-\(middle)")
         _ = try waitFor("task-header-dependency-\(base)")
         try assert((try cli(["task", "dependency", "list", middle])["dependents"] as? [[String: Any]])?.isEmpty == true, "The removed dependency no longer lists the task")
-        try attach("Header after removing the Middle dependency", elementID: "task-header-dependencies")
+        try attach("Header after removing the Middle dependency", elementID: "task-dependencies-popover")
 
         // Deleting a dependency takes it off its dependents.
         try cli(["task", "dependency", "add", top, "--on", middle])
@@ -250,7 +292,7 @@ extension LinuxUIFixture {
         try waitForSettledTask(top, "Top runs")
         try waitForAbsence("task-header-dependency-\(middle)")
         _ = try waitFor("task-header-dependency-\(base)") { $0.value == "Done" }
-        try attach("Top step started once its remaining dependency was Done", elementID: "task-header-dependencies")
+        try attach("Top step started once its remaining dependency was Done", elementID: "task-dependencies-popover")
 
         // Deleting a task's last unfinished dependency starts it once the rest are Done.
         let released = try createClaudeTask("Released step")
@@ -272,6 +314,7 @@ extension LinuxUIFixture {
         try assert(blocked["status"] as? String == "Blocked", "A task with no description can't start by itself")
         try assert((blocked["statusMessage"] as? String)?.contains("no description") == true, "The status says why")
         try assert(claudeFixturePrompts().filter { $0 == Self.dependentTaskPrompt }.count == promptsBefore, "No turn starts for it")
+        try keys("Escape")
         try openTask(named: "Blank step")
         _ = try waitFor("task-status-message", timeout: .seconds(10)) { $0.label.contains("no description") }
         try attach("Task with no description left Blocked after its dependencies")
