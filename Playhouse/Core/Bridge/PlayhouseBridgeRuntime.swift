@@ -368,6 +368,7 @@ package final class PlayhouseBridgeRuntime {
                     } catch {
                         PlayhouseDiagnostics.record("monitor.tick.failed", fields: PlayhouseDiagnostics.errorFields(error))
                     }
+                    taskManager.startArchiveIndexMaintenance()
                     let tickResult = await scheduler.tick(now: tickTime)
                     let compactions = await conversations.idleCompactionTick(now: now)
                     if !compactions.isEmpty { PlayhouseDiagnostics.record("conversation.compaction.idle_tick", fields: ["taskIDs": compactions.joined(separator: ",")]) }

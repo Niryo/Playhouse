@@ -930,31 +930,6 @@ extension ConversationManager {
         }
         return history
     }
-
-    package func searchArchive(query: String) async throws -> [BoardTaskRecord] {
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedQuery.isEmpty else {
-            throw BridgeCommandError(code: "invalid_argument", message: "Archive search query can't be blank.")
-        }
-        let completed = try tasks.list(status: .done)
-        let titleMatches = completed.filter { $0.title.localizedCaseInsensitiveContains(normalizedQuery) }
-        let titleIDs = Set(titleMatches.map(\.id))
-        // Every provider's turns live in Playhouse's transcript store.
-        let store = try transcripts
-        let needle = normalizedQuery.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-        var conversationIDs = Set<UUID>()
-        for task in completed where !titleIDs.contains(task.id) {
-            try Task.checkCancellation()
-            let matches = try store.read(task.id, turns: .all.with(activities: .none), includeImages: false).turns.contains { turn in
-                turn.messages.contains { $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).contains(needle) }
-            }
-            if matches { conversationIDs.insert(task.id) }
-        }
-        let byID = Dictionary(uniqueKeysWithValues: completed.map { ($0.id, $0) })
-        let titles = titleMatches.sorted { $0.createdAt > $1.createdAt }
-        let conversations = conversationIDs.compactMap { byID[$0] }.sorted { $0.createdAt > $1.createdAt }
-        return titles + conversations
-    }
 }
 
 /// A board task's conversation numbered by position, the one numbering the optimized context

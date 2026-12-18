@@ -279,6 +279,7 @@ package final class ConversationTranscriptStore {
 
     package let databaseURL: URL
     private let pool: DatabasePool
+    let archiveIndex: ArchiveTranscriptIndex
 
     private static let storesLock = NSLock()
     private static var stores: [String: ConversationTranscriptStore] = [:]
@@ -306,7 +307,7 @@ package final class ConversationTranscriptStore {
         configuration.busyMode = .timeout(30)
         pool = try DatabasePool(path: databaseURL.path, configuration: configuration)
         _ = chmod(databaseURL.path, 0o600)
-        try pool.write { db in
+        let indexAvailable = try pool.write { db in
             try db.execute(sql: Self.schema)
             // Stores created before rows had a place gain the columns; their rows stay unnumbered
             // until each conversation is numbered on its first history read.
@@ -317,7 +318,20 @@ package final class ConversationTranscriptStore {
                 try db.execute(sql: "ALTER TABLE conversation_activities ADD COLUMN is_compaction INTEGER NOT NULL DEFAULT 0")
             }
             try db.execute(sql: Self.orderIndexes)
+            do {
+                try db.inSavepoint {
+                    try ArchiveTranscriptIndex.install(in: db)
+                    return .commit
+                }
+                return true
+            } catch {
+                Task { @MainActor in
+                    PlayhouseDiagnostics.record("archive.index.unavailable", fields: PlayhouseDiagnostics.errorFields(error))
+                }
+                return false
+            }
         }
+        archiveIndex = ArchiveTranscriptIndex(pool: pool, isAvailable: indexAvailable)
     }
 
     /// Rows are read in conversation order by `seq`; the partial indexes find a conversation
@@ -1168,6 +1182,18 @@ package final class ConversationTranscriptStore {
         try pool.write { db in
             for table in ["conversation_state", "conversation_token_usage", "conversation_call_usage", "conversation_item_aliases", "conversation_turns", "conversation_messages", "conversation_activities"] {
                 try db.execute(sql: "DELETE FROM \(table) WHERE task_id = ?", arguments: [taskID.uuidString])
+            }
+            if archiveIndex.isAvailable {
+                do {
+                    try db.inSavepoint {
+                        try ArchiveTranscriptIndex.removeEntries(in: db, taskID: taskID.uuidString)
+                        return .commit
+                    }
+                } catch {
+                    Task { @MainActor in
+                        PlayhouseDiagnostics.record("archive.index.remove_failed", fields: PlayhouseDiagnostics.errorFields(error))
+                    }
+                }
             }
         }
     }

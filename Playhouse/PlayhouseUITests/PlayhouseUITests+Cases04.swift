@@ -997,7 +997,7 @@ Playhouse.render(h(MergeLabel));
         openMonitors()
         XCTAssertTrue(accessibleLabelOrValue(of: element("monitor-status-\(monitorID)")).contains("Never run"))
     }
-    // case-contract: test_done_task_accepts_follow_up_conversation | A Done task keeps its conversation open: the UI shows the composer with an archived hint saying a follow-up reopens the task in a fresh worktree from the merge target, instead of a read-only notice; its changes read reports no changes rather than a Git error for the removed worktree, and switching its provider is rejected. A follow-up sent from a Done task moves it back to In Progress before the turn starts, so it shows in the board's In Progress column while the agent works, with a fresh worktree renewed for the removed one. The real provider turn runs in that fresh worktree and is told it as an active task worktree rather than that the task is archived; its completed outcome moves the task to Review, the removed worktree stays removed, and the follow-up and its reply persist in the history across fresh reads. A Done task with no worktree to renew (one with only a context root) reopens to In Progress for its follow-up the same way, keeps that root, and its completed outcome moves it to Review.
+    // case-contract: test_done_task_accepts_follow_up_conversation | A Done task keeps its conversation open: the UI shows the composer with an archived hint saying a follow-up reopens the task in a fresh worktree from the merge target, instead of a read-only notice; its changes read reports no changes rather than a Git error for the removed worktree, and switching its provider is rejected. A follow-up sent from a Done task moves it back to In Progress before the turn starts, so it shows in the board's In Progress column while the agent works, with a fresh worktree renewed for the removed one. The real provider turn runs in that fresh worktree and is told it as an active task worktree rather than that the task is archived; its completed outcome moves the task to Review, the removed worktree stays removed, and the follow-up and its reply persist in the history across fresh reads. A Done task with no worktree to renew (one with only a context root) reopens to In Progress for its follow-up the same way, keeps that root, and its completed outcome moves it to Review. Archive search excludes the task after it reopens and finds its follow-up message once the task is archived again.
     func test_done_task_accepts_follow_up_conversation() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         launchApp(defaultParent: fixture.parent.path)
@@ -1016,6 +1016,9 @@ Playhouse.render(h(MergeLabel));
         XCTAssertFalse(FileManager.default.fileExists(atPath: worktreePath), "Moving to Done removes the managed worktree before the follow-up.")
         element("done-archive-button").click()
         let archived = element("done-archive-task-\(taskID)")
+        let archiveSearch = element("done-archive-search")
+        archiveSearch.click()
+        pasteText("fixture-secret", into: archiveSearch)
         XCTAssertTrue(archived.waitToExist(timeout: 10))
         archived.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         let hints = app.descendants(matching: .any).matching(identifier: "archived-conversation-follow-up-hint")
@@ -1088,6 +1091,18 @@ Playhouse.render(h(MergeLabel));
         XCTAssertTrue(waitUntil(followUpReplyBelowQuestion, timeout: 10), "The follow-up's reply persists below it in the reopened conversation.")
         attachScreenshot(named: "Reopened task keeps the follow-up and its reply")
         element("back-to-board-button").click()
+
+        element("done-archive-button").click()
+        replaceText(archiveSearch, with: "fixture-secret")
+        XCTAssertTrue(element("done-archive-empty-state").waitToExist(timeout: 10))
+        element("clear-archive-search-button").click()
+        element("close-done-archive-button").click()
+        moveTaskToDone(taskID: taskID)
+        element("done-archive-button").click()
+        replaceText(archiveSearch, with: "files did this archived")
+        XCTAssertTrue(archived.waitToExist(timeout: 10))
+        element("clear-archive-search-button").click()
+        element("close-done-archive-button").click()
 
         // A task with only a context root has no worktree to renew; its follow-up still reopens it.
         let rooted = try XCTUnwrap(try runCLI([

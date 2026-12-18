@@ -668,23 +668,28 @@ package struct KanbanBoardView: PHView {
     }
 
     private func refreshDoneArchive() async {
-        guard doneArchive.isPresented else { return }
-        let query = doneArchive.search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { doneArchive.searchResults = nil; return }
-        doneArchive.searchResults = nil
-        doneArchive.isIndexing = true
-        defer { doneArchive.isIndexing = false }
+        let query = doneArchive.query
+        guard doneArchive.isPresented, !query.isEmpty else { return }
+        doneArchive.isSearching = true
+        func isCurrent() -> Bool {
+            !Task.isCancelled && doneArchive.isPresented && doneArchive.query == query
+        }
+        defer {
+            if isCurrent() { doneArchive.isSearching = false }
+        }
         do {
-            try await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let records = try await remoteConversations.searchArchive(query: query)
-            guard !Task.isCancelled else { return }
-            doneArchive.searchResults = records.compactMap { try? BoardTaskManager(modelContext: modelContext).taskModel($0.id) }
-        } catch is CancellationError {
-            return
+            let titles = try await archiveSearchRows(query: query, scope: .titles)
+            guard isCurrent() else { return }
+            doneArchive.searchResults = titles
+            try await Task.sleep(for: .milliseconds(query.count < 3 ? 350 : 150))
+            let content = try await archiveSearchRows(query: query, scope: .content)
+            guard isCurrent() else { return }
+            let titleIDs = Set(titles.map(\.id))
+            doneArchive.searchResults = titles + content.filter { !titleIDs.contains($0.id) }
         } catch {
+            guard isCurrent() else { return }
             presentSaveError(error.localizedDescription)
-            doneArchive.searchResults = []
+            if doneArchive.searchResults == nil { doneArchive.searchResults = [] }
         }
     }
 
@@ -1107,30 +1112,59 @@ package struct KanbanBoardView: PHView {
 
     /// The archive reads its loaded pages and search when the panel draws.
     package var doneArchivePanel: some PHView {
-        let query = doneArchive.search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = query.isEmpty ? doneArchive.tasks : (doneArchive.searchResults ?? [])
-        let isEmpty = results.isEmpty && (query.isEmpty ? !doneArchive.hasMore && !doneArchive.isLoadingPage : doneArchive.searchResults != nil) && !doneArchive.isIndexing
+        let isBrowsing = doneArchive.query.isEmpty
+        let isSearching = !isBrowsing && (doneArchive.isSearching || doneArchive.searchResults == nil)
+        let rows: [DoneArchiveModel.Row]
+        if isBrowsing {
+            rows = doneArchive.tasks.map { DoneArchiveModel.row($0, isCreatingPullRequests: taskCreatingPullRequests.contains($0.id)) }
+        } else if doneArchive.searchActionTasks.isEmpty {
+            rows = doneArchive.searchResults ?? []
+        } else {
+            rows = (doneArchive.searchResults ?? []).map { row in
+                guard let id = UUID(uuidString: row.id), let task = doneArchive.searchActionTasks[id] else { return row }
+                return DoneArchiveModel.row(task, isCreatingPullRequests: taskCreatingPullRequests.contains(id))
+            }
+        }
+        let isEmpty = rows.isEmpty && (isBrowsing ? !doneArchive.hasMore && !doneArchive.isLoadingPage : !isSearching)
         let model = DoneArchiveModel(
             search: doneArchive.search,
-            rows: results.map { DoneArchiveModel.row($0, isCreatingPullRequests: taskCreatingPullRequests.contains($0.id)) },
-            emptyMessage: isEmpty ? (query.isEmpty ? "No completed tasks" : "No matching tasks") : nil,
-            loading: doneArchive.isLoadingPage || doneArchive.isIndexing,
-            loadedCount: doneArchive.tasks.count
+            rows: rows,
+            emptyMessage: isEmpty ? (isBrowsing ? "No completed tasks" : "No matching tasks") : nil,
+            loading: isBrowsing && doneArchive.isLoadingPage,
+            loadedCount: isBrowsing ? doneArchive.tasks.count : rows.count,
+            searching: isSearching
         )
         return DoneArchivePanel(model: model, actions: DoneArchiveActions(
             close: closeDoneArchive,
-            search: { doneArchive.search = $0 },
+            search: doneArchive.updateSearch,
             open: { id in
-                guard let task = results.first(where: { $0.id.uuidString == id }) else { return }
+                guard let task = archiveTask(id) else { return }
                 selectedTask = task
                 isSelectedTaskNew = false
                 closeDoneArchive()
             },
             createPullRequests: { id in
-                if let task = results.first(where: { $0.id.uuidString == id }) { createPullRequests(for: task) }
+                guard let task = archiveTask(id) else { return }
+                if !isBrowsing { doneArchive.searchActionTasks[task.id] = task }
+                createPullRequests(for: task)
             },
-            loadMore: { if query.isEmpty { loadNextArchivePage() } }
+            loadMore: { if isBrowsing { loadNextArchivePage() } }
         ))
+    }
+
+    private func archiveSearchRows(query: String, scope: ArchiveSearchScope) async throws -> [DoneArchiveModel.Row] {
+        let summaries = try await remoteConversations.searchArchive(query: query, scope: scope)
+        try Task.checkCancellation()
+        return try await PlayhouseBackgroundOperation.run(priority: .userInitiated) {
+            summaries.map { DoneArchiveModel.row($0, isCreatingPullRequests: false) }
+        }
+    }
+
+    private func archiveTask(_ identifier: String) -> BoardTask? {
+        guard let id = UUID(uuidString: identifier) else { return nil }
+        if doneArchive.query.isEmpty { return doneArchive.tasks.first { $0.id == id } }
+        guard doneArchive.searchResults?.contains(where: { $0.id == id.uuidString }) == true else { return nil }
+        return try? BoardTaskManager(modelContext: modelContext).taskModel(id)
     }
 
 

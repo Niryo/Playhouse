@@ -181,9 +181,11 @@ extension PlayhouseCLI {
             guard rest == ["list"] else { throw CLIError.usage("Use: playhouse board list") }
             return BridgeRequest(command: "board.list")
         case "archive":
-            guard rest.count == 2, rest[0] == "search" else { throw CLIError.usage("Use: playhouse archive search <query>") }
+            guard (rest.count == 2 || (rest.count == 4 && rest[2] == "--scope")), rest[0] == "search" else {
+                throw CLIError.usage("Use: playhouse archive search <query> [--scope <all|titles|content>]")
+            }
             var arguments: [String: BridgeValue] = ["query": .string(rest[1])]
-            if let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"] { arguments["codexHome"] = .string(codexHome) }
+            if rest.count == 4 { arguments["scope"] = .string(rest[3]) }
             return BridgeRequest(command: "archive.search", arguments: arguments)
         case "task":
             guard let operation = rest.first else { throw CLIError.usage("Missing task operation.") }

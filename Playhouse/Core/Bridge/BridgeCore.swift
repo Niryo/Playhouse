@@ -496,7 +496,7 @@ package enum RepositoryAllocationLock {
     }
 }
 
-package struct BoardTaskRecord: Codable, Equatable, Identifiable {
+package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
     package let id: UUID
     package var title: String
     package let status: String
@@ -650,7 +650,7 @@ extension PluginTaskContext {
     }
 }
 
-package struct TaskScheduleRecord: Codable, Equatable {
+package struct TaskScheduleRecord: Codable, Equatable, Sendable {
     package let kind: String
     package let scheduledAt: Date?
     package let recurrence: TaskRecurrence?
