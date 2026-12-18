@@ -12,7 +12,7 @@ scripts/perf/run-macos-tart.sh --out <dir>      # the macOS reference into the s
 python3 scripts/linux/perf/report.py <dir>      # the table again, with macOS beside Linux
 ```
 
-`run.sh` builds this worktree's optimized snapshot in its dev container (the `RELEASE=1` build of `scripts/linux/dev/common.sh`), then for each size starts an isolated session (its own data directory, X display, D-Bus and openbox, as `scripts/linux/dev/sandbox.sh` does), seeds it, runs `driver.py` and copies the results out. It writes `linux-<size>.json` (every run and the summary), the app's frame log and app log per size, and `results.json` and `results.md` (median and p90 per scenario against the budget) to `--out`, by default `/tmp/playhouse-linux-dev/<key>/perf-<time>`. The session stays in the container under `/tmp/phperf/<size>` until the next run, for `profile.sh`.
+`run.sh` builds this worktree's optimized snapshot in its dev container (the `RELEASE=1` build of `scripts/linux/dev/common.sh`), then for each size starts an isolated session (its own data directory, X display, D-Bus and openbox, as `scripts/linux/dev/sandbox.sh` does), seeds it, runs `driver.py` and copies the results out. It writes `linux-<size>.json` (every run and the summary), the app's frame log and app log per size, and `results.json` and `results.md` (median and p90 per scenario against the budget) to `--out`, by default `/tmp/playhouse-linux-dev/<key>/perf-<time>`. The display, window manager and bus exit with the run. The seeded data stays in the container under `/tmp/phperf/<size>` until the next run, so `profile.sh` can start a fresh session with it. When the driver fails, the runner still copies the available per-size results and diagnostic logs before returning the failure.
 
 Compare numbers only from runs under similar load. The Docker VM (6 CPUs) is shared with other worktrees' Linux runs, and a Tart run on the same host starves it; the harness doesn't check for either. Run the macOS reference after the Linux runs, not during them.
 
@@ -39,13 +39,14 @@ With `PLAYHOUSE_LINUX_PERF=<path>`, the GTK app appends an event log there ("Per
 `driver.py` sends input straight to the X server with XTest and takes its time just before, on the same clock. It finds the controls it presses from the app's `where` lines, not from the accessibility tree: once a client reads the tree, GTK sends a D-Bus message for every later change to what it read. The first version of the harness read the tree, and those messages took about 45% of the app's busy main-thread time in every scenario (an idle board with no client reading spent none), made a keystroke five times slower and the idle board's CPU three times higher, added up to about 15% to the large board's screen switches, and made GTK lose presses after a popover closed. A person without a screen reader pays none of that, so the harness doesn't either. A screen reader user does; measuring that is a separate question. The driver still knows which screen is up from the `map` and `unmap` lines. For each scenario it reports:
 
 - **first**: the first frame after the input.
-- **target**: the first frame after the scenario's target widget mapped (for example `conversation-scroll-view` when opening a conversation).
+- **target**: the first frame after the scenario's watched widget maps or unmaps. A timeout can record the event time if there is no later frame.
+- **target_paint**: the first top-level window paint after the watched event. A targeted switch requires this paint before it can settle.
 - **settled**: the last frame before the app went quiet (no frame and no stall for 0.5 s while the main loop kept beating). This is the number the budgets use for screen switches.
 - **frames**, **layouts**, **stall_ms**: frames painted until settled, the layout computations in them, and the main-loop time spent in stalls.
 - **gtk_layout_ms**, **paint_ms**: GTK's measure and allocate, and its snapshot and render, in those frames (in each run's record, not the summary table).
 - **popup_first** and **popup_mapped**: for menus and popovers, the first frame drawn in the popup, and when its window appeared (black until that frame).
 - **after_last_input**: for scrolling, the last frame after the last of 10 wheel notches sent over 200 ms.
-- **lost_presses**: when a press shows nothing (no target screen or popup within 30 s), the driver presses once more, as a few Linux UI cases do, and counts it here. The baseline runs below lost none.
+- **lost_presses**: counts a conversation press that never reaches its target or a popup press that required a retry. Popup probes can retry once. Each conversation trial measures one press.
 
 Each scenario runs 5 times (`--runs`). The idle samples measure CPU time from `/proc` with the beat timer paused (`SIGUSR1`/`SIGUSR2`), so the measurement adds no wakeups. GTK's caret blink is off in the session (it paints a frame every half second in a focused text field), so the idle numbers in a conversation exclude it.
 
@@ -204,6 +205,362 @@ Measured on 2026-12-14, same setup as the baseline, 3 runs per scenario (medians
 - **Memory.** Most of the growth was native Observation keeping every tracking whose properties never change (about 0.8 KB per body evaluation, for the observed object's life); the fork ends a node's trackings when it lays out again or goes away. Label text set through a GObject property leaked its string, and each widget's own CSS provider leaked; both are released now. About 0.9 MB per open-and-Back remains on the small board, after a one-time 18 MB the first time a conversation opens.
 - **Warnings.** SwiftCrossUI rounded child positions up as well as sizes, so a stack's last child ended a pixel past its parent; positions round down now. A sized container measured as its children's extents, so a child animating past it (a sidebar sliding out) made the window's minimum exceed it each frame; it measures as its size now, and the window's root asks its child's height at a width the child can take. The rich label measured its text for a 1-pixel probe below its minimum width.
 - **Budget.** Idle CPU is at the budget (0.3–1.1 %; what remains is the 30-second Agents info tick and the daemon's usage refresh). Memory: an open-and-Back on the small board grows malloc's bytes in use by under 1 MB (`PLAYHOUSE_GTK_DUMP`'s `malloc=`), and RSS after the soak stays within 10% of the soak's first loop; the large soak still misses that (15 MB/min). Screen switches and the long conversation still miss theirs: what remains is construction (Back rebuilds the board, opening tears it down), as the 2.3 section describes.
+
+## Screen switch follow-up (5.3)
+
+The replacing Page keeps the board widgets mounted in GTK and sizes from the active child. Back disposes of the task conversation and shows the existing board. The small GNOME fixture had 5,588 fixed containers on the board before and 4,787 afterward. A sampled task-title widget had a different address after Back in the baseline and the same address after Back in the updated app. With a task open, retaining the hidden board brings the total from 3,819 to 7,569 fixed containers. Back returns it to 4,787. The board and conversation screenshots show the same layout and icon rendering, with fresh fixture timestamps.
+
+The GTK atom layout now combines padding, flexible and fixed frames, fixed size, and common effects in a single frame. The axis of a plain stack is a value instead of another view-builder branch. These changes affect all screens built from these atoms. The conversation's model picker, provider availability, and context mode now use observable state read by the controls and labels that display them. The same presentation state serves Claude and Codex.
+
+Medians in milliseconds from three runs. Docker uses the epic's 4.1 baseline (GTK 4.22, Xvfb, openbox and cairo). The guest pair uses a fresh baseline and updated snapshot with two vCPUs, GTK 4.24.1, and GNOME on Xwayland at 1920×1200. These guest numbers use the same display session and should be compared within this table. Both hosts were doing other work. Switch rows time through the last painted frame and the cold-start row uses first board paint.
+
+| Scenario | Docker small | Docker large | GNOME guest small |
+| --- | ---: | ---: | ---: |
+| Open a task | 2,771 → 2,562 | 5,626 → 2,693 | 2,727 → 2,321 |
+| Open the long conversation | 2,954 → 2,785 | 5,973 → 3,591 | 2,891 → 2,732 |
+| Back to the board | 1,135 → 521 | 6,642 → 895 | 1,239 → 695 |
+| Open Chat | 1,450 → 1,002 | 3,441 → 1,996 | 1,401 → 1,145 |
+| Close Chat | 541 → 382 | 1,151 → 703 | 483 → 409 |
+| Open Settings | 506 → 504 | 979 → 671 | 553 → 503 |
+| Settings back to the board | 509 → 504 | 749 → 509 | 507 → 506 |
+| New Task | 2,344 → 1,968 | 6,689 → 2,525 | 10,969 → 10,636 |
+| Open Done archive | 549 → 532 | 4,610 → 1,521 | 746 → 612 |
+| Cold start, first board paint | 2,001 → 1,236 | 4,360 → 3,928 | 2,578 → 1,615 |
+
+New Task's first composer paint was 1,017 → 677 ms on the guest and 826 / 1,398 ms on updated Docker small / large. The harness now reports composer paint separately from settling and samples the long conversation once per requested run. A three-run guest probe at the same resolution reproduced the long New Task settling time with cursor blinking enabled. Disabling GTK cursor blinking only inside the measured app reduced the median settling time from 10,663 to 2,105 ms and the median frame count from 632 to 12. The composer appeared in 706 and 876 ms respectively. The late paints were an effect of the GNOME/GTK caret settings.
+
+A coordinated main-thread profile of repeatedly opening a task on the large fixture collected 136 busy samples before the icon-cache change. About 78% included `PHGtkAssetIcon.updateGtkWidget` and `gdk_pixbuf_new_from_file_at_scale`. The decoder could be sampled repeatedly during one file load, so this measures the stack's presence in that capture. GTK shares decoded, bounded image variants by path, dimensions and tint, and skips native updates when the same variant is already displayed. At this stage the first decode of each variant still ran on the main thread. This applies to the board's logo, composer, repository controls, Skills and MCP screens. In a shorter profile of the cached build, the decode path occurred in one of 50 samples. Of the 47 busy samples, 20 were classified as SwiftCrossUI layout and 18 as view updates and node creation.
+
+At this stage the target probes placed the first task conversation content at 353 ms on Docker small, 639 ms on Docker large and 440 ms on the guest. The board was visible again at 500, 895 and 459 ms respectively. On the large board, the app computed about 20,269 layouts going Back and 160,220 opening a short conversation. Two separate probes isolated the workspace watcher's revision state and added an outer board reuse boundary. Neither consistently reduced switch times, so the measured build omits them.
+
+### Viewport rows and conversation open
+
+- **GTK stack behavior (b, d).** Board columns and the Done archive use keyed vertical `AtomStack` rows inside an `AtomScroll`. On macOS the lazy stack uses SwiftUI's `LazyVStack`. GTK's stack either ignored the lazy property or built an unbounded slice because its stack measured without the visible height of its enclosing scroller. The atom now forwards the lazy property for keyed vertical rows. The fork uses the scroller's viewport and a small buffer to realize rows, and maintains widget order as rows enter and leave the viewport. This also reduces the first layout of the Raw Input list. Mixed content and scrolls with explicit row anchors keep their existing layout.
+- **Conversation state invalidation (d).** On opening a task, SwiftCrossUI dirtied the root for a slash-command catalog result, for the internal scroll bookkeeping of an already-revealed question, and for an initial goal timestamp even if there was no goal. A GTK dump counted 14,956 layouts for one slash-catalog write. The composer reads the catalog when it needs to show commands, the scroll controller compares the previous question ID, and the first timestamp is assigned only for a task with a goal. Both Claude and Codex use the same composer and transcript state.
+- **Empty repository selection.** New Task uses the shared repository validation path even when no repositories are selected. Returning for an empty selection saves the board read, measured at about 20 ms in the large Docker fixture. The same manager serves both app builds and the CLI.
+
+The results below compare the two builds in this task. Each column shows three-run medians in milliseconds with the same fixture sizes and graphics setup as above. Switch rows time through the last painted frame, except where marked first paint. The Docker runs finished without timeouts or GTK warnings. One GNOME Back press received no layout update and timed out. All three Back presses in a dedicated rerun finished, and the table uses that rerun's median. The guest GTK log also reported missing `adw-gtk3` theme assets.
+
+| Scenario | Docker small | Docker large | GNOME guest small |
+| --- | ---: | ---: | ---: |
+| Open a task | 2,562 → 2,008 | 2,693 → 1,940 | 2,321 → 1,931 |
+| Open the long conversation | 2,785 → 2,471 | 3,591 → 2,279 | 2,732 → 2,665 |
+| Back to the board | 521 → 516 | 895 → 568 | 695 → 621 |
+| Open Chat | 1,002 → 664 | 1,996 → 699 | 1,145 → 660 |
+| Close Chat | 382 → 355 | 703 → 430 | 409 → 383 |
+| Open Settings | 504 → 508 | 671 → 507 | 503 → 506 |
+| Settings back to the board | 504 → 510 | 509 → 506 | 506 → 506 |
+| New Task | 1,968 → 1,289 | 2,525 → 1,473 | 10,636 → 10,624 |
+| New Task, first composer paint | 826 → 612 | 1,398 → 820 | 677 → 654 |
+| Open Done archive | 532 → 530 | 1,521 → 551 | 612 → 530 |
+| Cold start, first board paint | 1,236 → 1,205 | 3,928 → 1,964 | 1,615 → 1,432 |
+
+The 150 ms switch and 1 s cold-start budgets remain open. On large Docker the first target paint for a short conversation was 355 ms, and the switch still ran about 160,000 layouts before settling. The same run put the first Done archive paint at 231 ms and first Back target paint at 565 ms. The direct-click guest Settings probe isolated a tooltip paint from the existing pre-hover benchmark (environment class e). It measured a 114 ms first board frame on returning from Settings and 320 ms to settle.
+
+### Conversation state and atom frames
+
+- **Conversation state invalidation (d).** The task conversation composes the transcript and composer from shared atoms. SwiftUI tracks which bodies read each value. SwiftCrossUI's root was also observing the mention catalog, prompt suggestion, watcher storage and rendered transcript bounds. A GTK trace counted roughly 16,000 layouts for the mention catalog, 27,000 for a suggestion and 19,000–20,000 for each update to the rendered transcript window. The composer and its suggestion chip now own their state, the transcript owns its presentation bounds, and watcher lifetime follows the task without invalidating the view. The standalone Chat pane uses these same views.
+- **Archive presentation (d).** The shared board previously asked its root to lay out the Done archive shell and then asked it to lay out the rows when the first page was assigned. The archive overlay now owns presentation and reads its bounded first page before showing the panel. Search, paging and row actions use the same task store and ordering.
+- **GTK atom frame (d).** SwiftUI applies accessibility and debug drawing as modifiers to the atoms. GTK was adding an accessibility wrapper and an overlay graph for each atom even with Debug highlighting off. The existing GTK atom frame now applies accessibility to its child and creates the debug drawing only while highlighting is enabled. These changes also apply to composing, task cards, Settings and plugin atom views.
+
+This run compared the preceding viewport snapshot with the state and frame changes before the archive panel was attached back to the board to restore macOS hit testing. Values are three-run medians in milliseconds. Switch timings use the last frame except where marked. Docker and GNOME ran on the same host as test and build jobs, which overlap the benchmark. Use the layout counters alongside wall-clock time.
+
+| Scenario | Docker small | Docker large | GNOME guest small |
+| --- | ---: | ---: | ---: |
+| Open a task | 2,008 → 1,844 | 1,940 → 2,319 | 1,931 → 2,088 |
+| Open the long conversation | 2,471 → 1,640 | 2,279 → 2,010 | 2,665 → 2,328 |
+| Back to the board | 516 → 506 | 568 → 506 | 621 → 531 |
+| Open Chat | 664 → 769 | 699 → 764 | 660 → 848 |
+| Close Chat | 355 → 344 | 430 → 456 | 383 → 350 |
+| Open Settings | 508 → 505 | 507 → 505 | 506 → 504 |
+| Settings back to the board | 510 → 504 | 506 → 507 | 506 → 505 |
+| New Task | 1,289 → 1,135 | 1,473 → 1,481 | 10,624 → 10,563 |
+| New Task, first composer paint | 612 → 597 | 820 → 860 | 654 → 621 |
+| Open Done archive | 530 → 514 | 551 → 573 | 530 → 341 |
+| Cold start, first board paint | 1,205 → 1,182 | 1,964 → 2,161 | 1,432 → 1,850 |
+
+On Docker large, opening a short conversation fell from about 160,000 to 87,000 layouts and the long conversation fell from 224,000 to 115,000. The Done panel's first frame was 85 ms on Docker small and 116 ms on GNOME. The median last frame was 514 ms and 341 ms, respectively. The large Done panel still took 554 ms to paint. No benchmark timed out. Docker reported zero GTK warnings. GNOME reported theme and GTK settings warnings and continued repainting the focused New Task composer after its first frame.
+
+For Settings Back, the small Docker frame log shows a second unmap of the same tooltip window followed by a frame with zero SwiftCrossUI layout work. In a separate direct-click control that did not dwell on the buttons first, Settings Back settled in 157 ms on Docker small and 144 ms on Docker large. The standard pre-hover measurements remain in the table.
+
+### Done archive drawer
+
+The board is the base of the shared SidePanel. On macOS this keeps SwiftUI's native accessibility hit-test anchor beneath the board, so both the board and the archive rows receive clicks. On GTK, reading archive visibility in the modifier that wraps the board dirtied that wrapper as the drawer opened (class d). The atom now reads the visibility inside its drawer, and archive search runs inside the visible panel. Plugin SidePanels still take their visibility from their existing props.
+
+The matching Docker comparison opened the actual archive button without hovering long enough to show a tooltip, and timed the first rendered task row and the last frame. Both snapshots mapped the same two row widgets on the small fixture and 16 on the large fixture. Values are medians of three runs.
+
+| Done archive | Docker small | Docker large |
+| --- | ---: | ---: |
+| First task row painted | 198 → 141 ms | 496 → 467 ms |
+| Last frame | 216 → 169 ms | 523 → 486 ms |
+| SwiftCrossUI layouts | 7,875 → 2,655 | 22,427 → 17,193 |
+
+The standard pre-hover run still recorded a median last frame of 535 ms on small Docker and 536 ms on large Docker with the scoped drawer. On the small GNOME fixture, the panel's first paint went from 166 to 101 ms and the last frame from 396 to 319 ms, with 7,875 → 2,655 layouts. The first actual row on large Docker and the last frames remain above the 150 ms target.
+
+### History readiness and Chat animation
+
+- **History readiness (d).** The shared conversation uses the transcript and composer atoms to show the startup loader and gate the composer. A SwiftCrossUI trace counted about 9,400 layouts each when the conversation cleared pending page jumps and marked the first history page loaded. The existing history presentation state now publishes readiness where the loader and composer read it. The page-jump counter is used only to discard stale requests, so its changes do not trigger presentation updates. This also applies to standalone Chat and its page navigation.
+- **Animation clock (c).** The shared board's Chat transition requests 220 ms. SwiftCrossUI was advancing its clock by at most 33 ms per rendered frame, so a delayed GTK frame stretched the transition. The fork now uses monotonic elapsed time from the first frame, preserving the curve and final value. The same clock drives the other GTK size, position and opacity transitions. macOS continues to use SwiftUI's animation driver.
+
+The separate large Docker history comparison counted 87,926 → 70,582 layouts for short conversation open and 119,029 → 105,549 for long conversation open. Short open settled in 2,683 → 1,793 ms and long open in 2,252 → 2,886 ms with builds and tests sharing the host.
+
+| Chat animation measurement | Docker large | GNOME guest small |
+| --- | ---: | ---: |
+| Open Chat, last frame | 628 → 576 ms | 969 → 781 ms |
+| Close Chat, last frame | 380 → 358 ms | 418 → 385 ms |
+| Open Chat, first to last animation tick | 441 → 248 ms | 344 → 231 ms |
+
+These are three-run medians with identical fixture sizes in each comparison. The desktop still has GTK theme warnings. Cold-start attribution in a separate Docker run measured 4–42 ms registering bundled fonts and 2–12 ms opening the store. Most time after readiness went into laying out and painting the board.
+
+The combined snapshot with the scoped archive and history changes and SwiftCrossUI revision `efcb373` was measured again with three runs in Docker and on the GNOME guest. The table gives the epic sign-off baseline and the combined snapshot in milliseconds. Switches use the last frame, and cold start uses first board paint. Build and verification processes shared the host during these runs.
+
+| Scenario | Docker small | Docker large | GNOME guest small |
+| --- | ---: | ---: | ---: |
+| Open a task | 2,771 → 2,302 | 5,626 → 2,232 | 2,449 → 2,057 |
+| Open the long conversation | 2,954 → 2,634 | 5,973 → 1,900 | 2,873 → 2,110 |
+| Back to the board | 1,135 → 509 | 6,642 → 800 | 1,765 → 617 |
+| Open Chat | 1,450 → 1,130 | 3,441 → 1,350 | 1,394 → 1,027 |
+| Close Chat | 541 → 445 | 1,151 → 493 | 550 → 372 |
+| Open Settings | 506 → 508 | 979 → 600 | 585 → 505 |
+| Settings back to the board | 509 → 509 | 749 → 510 | 508 → 504 |
+| Open Done archive | 549 → 528 | 4,610 → 531 | 863 → 391 |
+| Cold start, first board paint | 2,001 → 1,834 | 4,360 → 2,831 | 2,162 → 2,119 |
+
+The New Task composer first painted in 1,113 ms on small Docker, 1,150 ms on large Docker and 670 ms on GNOME. The GNOME window kept repainting while the composer was focused, extending its median last frame to 10,621 ms. No scenario timed out. Docker recorded zero GTK warnings, and GNOME recorded 51 theme and settings warnings. The large Docker fixture did roughly 63,100 layouts for a short open and 101,400 for the long open.
+
+### Commit-time layout and lazy scrolling
+
+The shared stack and frame atoms use SwiftUI layout on macOS and SwiftCrossUI layout on GTK. In SwiftCrossUI, a stack can redistribute space during commit. That pass previously lost the layout version of the view supplying the children, so the children could treat the same inputs as new (class d). SwiftCrossUI now uses the same version for planning and committing the layout. This also reduces work in the composer, task sidebar, and plugin panels.
+
+The GTK lazy stacks now account for their own vertical origin before their first native allocation. Once allocated, they calculate the visible range from the scroll adjustment and their position within its content. A scroll refreshes the mounted rows when the viewport approaches their edge. This fixed a clipped Done row caused by reading the previous frame's position. A matched 150-task wheel-and-open check preserved every pixel in the board and archive captures, including the partial archive row at the bottom. On the same board, collapsing a tall epic with the header already in view made the ungrouped Backlog cards appear and open without scrolling. The scroll observer still only receives notifications when the GTK adjustment changes, so pure geometry changes remain a point to check when adding layouts around lazy lists. Raw Input and the other GTK lazy lists use the same renderer.
+
+These are three-run medians for SwiftCrossUI `6b0fee0` compared with the preceding `efcb373` build. Switches use the last frame except for the separately marked first paints. Build and test processes shared the Docker host during measurement.
+
+| Scenario | Docker small | Docker large | GNOME guest small | GNOME guest large |
+| --- | ---: | ---: | ---: | ---: |
+| Open a task | 2,302 → 1,819 ms | 2,232 → 1,766 ms | 2,057 → 2,033 ms | 1,927 → 1,931 ms |
+| Open the long conversation | 2,634 → 1,534 ms | 1,900 → 1,349 ms | 2,110 → 1,890 ms | 2,386 → 1,746 ms |
+| Back to the board | 509 → 510 ms | 800 → 507 ms | 617 → 584 ms | 752 → 749 ms |
+| Open Chat | 1,130 → 621 ms | 1,350 → 583 ms | 1,027 → 709 ms | 778 → 748 ms |
+| Close Chat | 445 → 334 ms | 493 → 358 ms | 372 → 377 ms | 392 → 395 ms |
+| Open Settings | 508 → 504 ms | 600 → 505 ms | 505 → 503 ms | 516 → 506 ms |
+| Settings back to the board | 509 → 505 ms | 510 → 504 ms | 504 → 505 ms | 506 → 506 ms |
+| New Task, first composer paint | 1,113 → 637 ms | 1,150 → 682 ms | 670 → 786 ms | 678 → 633 ms |
+| New Task, last frame | 1,757 → 981 ms | 1,766 → 1,157 ms | 10,621 → 10,711 ms | 10,648 → 10,602 ms |
+| Open Done archive | 528 → 519 ms | 531 → 525 ms | 391 → 364 ms | 634 → 714 ms |
+| Open Done archive, first panel paint | 123 → 105 ms | 510 → 519 ms | 158 → 129 ms | 408 → 492 ms |
+| Cold start, first board paint | 1,834 → 1,368 ms | 2,831 → 1,723 ms | 2,119 → 1,866 ms | 2,346 → 2,322 ms |
+
+All measured switches still miss the 150 ms last-frame budget. Cold board paint still misses 1 s. The focused New Task composer continued to repaint on GNOME. All runs completed without timeouts. Docker emitted zero GTK warnings and GNOME emitted the same 51 theme and settings warnings as the preceding run.
+
+### Timing attribution for the remaining switches
+
+- On the large Docker board, the conversation had already sent its history request 33 ms before the first shell frame in one traced open. After the history was ready, that open performed another 25,452 layouts and took 876 ms to paint the transcript. This includes rendering the loaded messages and updates from the surrounding conversation state.
+- Tracing the shared Page atom on the large Docker fixture found one substantial final size proposal per warm switch. Its first conversation layout did 7,461 computations and took 560 ms. Later opens made the same number of computations in 135–144 ms. On Back, the retained board's Page layout used another 4,796–5,824 computations in 38–56 ms, within a switch that also disposed of the previous conversation and updated the surrounding views.
+- On the same board, startup waited 304–376 ms for the first board sidebar reads. The saved usage read took 72–123 ms from the app and 5–21 ms inside the daemon. The first board frame includes the Scheduled Tasks entry and saved Agents info.
+- In the three large Docker New Task runs, the existing create diagnostics recorded 140–230 ms for the save. The lock timing includes dispatching the lock acquisition to a background task and waiting to resume the save on the main actor.
+- With the standard hover before a Settings Back click, the small Docker board painted in 61–103 ms in a separate three-run probe. The last frame still came about 504 ms after the click. GTK drops the already hidden tooltip surface when its 500 ms browse timer expires. The standard frame log records the second surface unmap and a parent repaint with zero SwiftCrossUI layouts. Releasing the native surface on the original dismissal moved the second unmap forward. The parent still painted again about 503 ms after the click. [GTK tooltip lifetime](https://raw.githubusercontent.com/GNOME/gtk/gtk-4-22/gtk/gtktooltip.c)
+- In a separate three-run large Docker probe, clicking Settings Back without a hover dwell settled in a median of 136 ms. The same direct-click probe put task Back at 428 ms and Done at 535 ms. The standard pre-hover measurements remain the switch budget reference.
+
+- With the same optimized app, disabling native GTK animations only in an isolated small Docker fixture reduced the short conversation from 1,774 to 1,072 ms settled and from 47 to 9 frames. Both runs used 55,044 median layouts. GTK starts an overlay indicator fade on adjustment changes, including when Playhouse sets the initial transcript position. The macOS scroll shim moves the clip view without requesting an indicator flash. A scoped GTK indicator probe cut the Docker short conversation’s median frame count from 44 to 9, while the median settled time changed from 1,524 to 1,515 ms. On GNOME, it changed from 1,572 to 1,564 ms. The app keeps native animations enabled. [GTK 4.22 scrolled window source](https://raw.githubusercontent.com/GNOME/gtk/gtk-4-22/gtk/gtkscrolledwindow.c)
+
+### Generated tuple view names
+
+SwiftCrossUI uses a widget's view name for inspection and snapshots. For generated tuple views it previously formatted the full Swift generic type, then stripped the generic arguments. This work appeared on 10 of 69 busy samples in an exploratory GTK navigation profile. The fork now gives each generated tuple type its existing short name directly (class d). Widget inspection and snapshot matching use the same names on the board, conversation, archive, Chat, and settings.
+
+Three-run medians below compare 6b0fee0 with eb04e53 in each environment. The benchmark ran only cold start and conversation navigation for this comparison. Every input reached its target.
+
+| Scenario | Docker large, before → after | GNOME small, before → after |
+| --- | ---: | ---: |
+| Cold start: first painted board | 1,451.8 → 1,391.3 ms | 1,496.7 → 1,355.6 ms |
+| Open a short conversation, settled | 1,589.9 → 1,631.3 ms | 1,708.6 → 1,535.7 ms |
+| Open the long conversation, settled | 1,295.6 → 1,258.5 ms | 1,624.2 → 1,617.5 ms |
+| Back to the board, settled | 504.4 → 535.7 ms | 556.7 → 546.7 ms |
+
+Warm switch results varied. The cold change includes variation in startup time before the first board layout. Scrolled board and archive screenshots matched byte for byte on the same Docker fixture.
+
+### Full switch run with the tuple-name change
+
+Three runs per size with the same optimized GTK source and eb04e53. Times are medians in milliseconds. The switch rows use the last paint, except for the separate first-paint measurements. All inputs reached their targets. Docker produced zero GTK warnings and GNOME produced 51 theme and settings warnings per size. Docker ran alongside the focused GTK tests and an experimental build.
+
+| Scenario | Docker 16 | Docker 150 | GNOME 16 | GNOME 150 |
+| --- | ---: | ---: | ---: | ---: |
+| Cold start first board paint | 1,051 | 1,485 | 1,454 | 1,675 |
+| Open a short conversation | 1,563 | 1,823 | 1,713 | 1,580 |
+| Open the long conversation | 1,103 | 1,566 | 1,515 | 1,707 |
+| Back to the board | 506 | 507 | 542 | 667 |
+| Open Chat | 503 | 567 | 740 | 750 |
+| Close Chat | 314 | 334 | 361 | 359 |
+| Open Settings | 503 | 503 | 505 | 504 |
+| Back from Settings | 503 | 503 | 504 | 506 |
+| New Task first composer paint | 494 | 627 | 433 | 516 |
+| New Task settled | 824 | 982 | 10,410 | 10,491 |
+| Open the Done archive | 511 | 518 | 314 | 564 |
+
+GNOME's New Task settled time includes the caret activity described above. On the small GNOME fixture the target first painted at 89 ms for Done, 92 ms for Settings Back, and 139 ms for Close Chat. Their last paints still exceeded the settled budget. The complete run remains above both the cold start and switch targets.
+
+### New Task button scope
+
+The board owned the New Task button's disabled state. On GTK, changing that state could lay out the board as the save started. One traced pass took 179 ms and 14,841 layout computations. The button now observes the save state in its own view. The existing task creation and persistence flow still decides when to open the conversation. The pending ID continues to filter the task out of the board while the store publishes it. A column that filters the pending row observes completion and can show the retained task on Back. Scheduled Tasks and the shortcut use the same creation guard.
+
+Five New Task runs per build on the 150-task fixture, with the same GTK renderer and fork pin:
+
+| Metric | Docker, before → after | GNOME, before → after |
+| --- | ---: | ---: |
+| First paint after clicking New Task | 163.2 → 27.2 ms | 173.1 → 42.4 ms |
+| First composer paint | 651.7 → 562.2 ms | 650.4 → 549.8 ms |
+| Last paint | 1,021.7 → 920.7 ms | 10,621.5 → 10,531.1 ms |
+| SwiftCrossUI layout computations | 83,133 → 67,013 | 79,391 → 63,744 |
+
+The first paint shows button feedback. The first composer paint still exceeds 150 ms. The GNOME last-paint measurements include caret activity. A separate three-run Docker check of the final state model kept first feedback at 40 ms for 16 tasks and 32 ms for 150 tasks. The composer first painted at 723 and 869 ms while that run shared CPU with builds and tests. In the matching GNOME run, first feedback was 38 ms for 16 tasks and 44 ms for 150 tasks. The composer first painted at 430 and 569 ms.
+
+### Completed startup reads
+
+The first board waits for its sidebar's plugin registry and saved Agents info. On the small Docker fixture, the saved usage request had finished by the time the plugin registry finished its menu-session read. The launch barrier still queued a main-actor waiter for the completed usage request. The registry now records completion, and the usage model returns when its report is already available. The first frame still includes Scheduled Tasks and the saved usage.
+
+Five matched launches per build and size gave these medians in milliseconds:
+
+| Metric | Docker 16 | Docker 150 | GNOME 16 | GNOME 150 |
+| --- | ---: | ---: | ---: | ---: |
+| Sidebar ready | 541 → 457 | 559 → 468 | 854 → 735 | 802 → 727 |
+| First board paint | 1,107 → 1,003 | 1,493 → 1,550 | 1,482 → 1,293 | 1,822 → 1,731 |
+
+The earlier readiness held across sizes. First board paint also depends on the subsequent GTK construction pass. The 150-task Docker timings varied during construction while the host shared a Swift build and GTK test run.
+
+### Adaptive Linux GTK scheduling
+
+SwiftCrossUI's GTK event loop drove Foundation's main run loop with a timer that could wait 50 ms between passes. Small, sequential async operations could each wait for that timer. A fixed 5 ms probe lowered the small Docker cold board median from 1,115 to 848 ms and GNOME short-conversation settling from 1,595 to 957 ms. It raised GNOME median idle app CPU to 1.83% on the board and 2.25% in a conversation.
+
+The GTK fork now starts at 5 ms and uses that interval briefly after servicing a Swift run-loop source. It returns to a maximum 50 ms interval at rest and checks for an earlier Foundation timer. Both GTK environments run the same scheduler. The macOS native event loop is unaffected. [Foundation run-loop dispatch](https://github.com/swiftlang/swift-corelibs-foundation/blob/main/Sources/CoreFoundation/CFRunLoop.c)
+
+Three matched runs per build compared eb04e53 with 3cc1a7e using the same app source and fixture in each environment. The following are medians in milliseconds, except for idle app CPU:
+
+| Scenario | Docker 16 | Docker 150 | GNOME 16 |
+| --- | ---: | ---: | ---: |
+| Cold start first board paint | 1,051 → 773 | 1,577 → 1,366 | 1,347 → 1,187 |
+| Open a short conversation, settled | 1,607 → 768 | 1,739 → 838 | 1,598 → 1,447 |
+| Open the long conversation, settled | 1,344 → 912 | 1,213 → 1,504 | 1,803 → 1,263 |
+| Back to the board, settled | 504 → 506 | 508 → 507 | 507 → 518 |
+| Open Chat, settled | 504 → 506 | 546 → 532 | 784 → 597 |
+| New Task first composer paint | 403 → 388 | 550 → 527 | 406 → 448 |
+| Idle app CPU on the board | 0.2% → 0.2% | 0.2% → 0.2% | 0.50% → 0.50% |
+| Idle app CPU in a conversation | 0.5% → 0.4% | 0.2% → 0.2% | 0.75% → 1.00% |
+
+The GNOME control missed its first Back press before the button action ran. Its Back median uses the two successful presses. The candidate completed all three. The large Docker fixture's long conversation was slower in this comparison while the short conversation improved. This result does not establish the 150 ms switch budget.
+
+### Combined build
+
+The combined optimized GTK snapshot includes the New Task state scope, completed startup reads, and the adaptive timer. Docker and the GNOME guest ran the same binary. Each number is the median of three runs in milliseconds. Switch times are settled except where the row specifies first paint.
+
+| Scenario | Docker 16 | Docker 150 | GNOME 16 | GNOME 150 |
+| --- | ---: | ---: | ---: | ---: |
+| Cold start first board paint | 818 | 1,349 | 1,465 | 1,752 |
+| Open a short conversation | 1,027 | 902 | 1,051 | 1,628 |
+| Open the long conversation | 1,291 | 1,273 | 1,239 | 1,583 |
+| Back to the board | 509 | 506 | 509 | 621 |
+| Open Chat | 503 | 837 | 554 | 867 |
+| Close Chat | 332 | 344 | 372 | 389 |
+| Open Settings | 502 | 504 | 504 | 504 |
+| Settings back to the board | 503 | 506 | 505 | 504 |
+| New Task first composer paint | 480 | 564 | 514 | 686 |
+| New Task settled | 790 | 902 | 10,464 | 10,648 |
+| Open the Done archive | 521 | 538 | 349 | 615 |
+
+The 16-task Docker board painted within 1 s in all three launches. The 150-task Docker board and both GNOME boards exceeded 1 s. No switch met 150 ms settled. The small Docker archive first painted at 97 ms, and the small GNOME archive first painted at 112 ms. The settled times include the transition and later native frames.
+
+The GNOME 150-task Back median uses the two successful presses. The first press timed out with no layout work and no board transition. A subsequent press during setup for the next scenario returned to the board. The GNOME New Task measurements include caret blinking. Docker completed every switch with no timeouts or GTK warnings.
+
+Each screen-switch trial measures one press and waits for a top-level paint after the target map or unmap in the frame log. The benchmark keeps timed-out measurements in the raw results. The summary uses completed measurements for its median and p90 and flags a scenario that timed out as failing its budget.
+
+In a separate three-run check per GNOME size, a process-local GTK setting disabled caret blinking on focus. New Task settled in 724 ms on the 16-task board and 958 ms on the 150-task board. The composer first painted at 387 ms and 600 ms. The default desktop run is the basis for the table.
+
+### Bundled asset decoding on GTK
+
+One later cold run on the 150-task GNOME fixture stopped during board construction. Its main-thread stack was blocked in Glycin through GdkPixbuf, called from `PHGtkAssetIcon.updateGtkWidget` while SwiftCrossUI measured the board. The shared `BoardBranding` view uses `AtomIcon` on both platforms. That atom uses SwiftUI's asset image on macOS and the GTK asset shim on Linux. The synchronous GTK decode and the guest's GdkPixbuf loader account for the split (d, e).
+
+The GTK shim reserves the requested icon size and decodes on a background worker. It limits concurrent decodes to three and shares cached or pending variants by file, dimensions and tint. Only the current request updates a live widget. This covers the logo, tinted composer icons, repository controls, Skills and MCP screens, and plugin asset icons.
+
+The GTK launch regression copies the actual app bundle for the case and withholds the original bundled PNG bytes through a pipe. The previous build stops before the board paints while the decoder waits. The async build paints the board, then renders the original logo when the bytes arrive. The regression checks the visible pixels before restoring the normal file. Settled Docker captures of the logo, the tinted Goal icon and the conversation matched byte for byte.
+
+The bounded decoder build completed three runs per fixture size in both environments. The same optimized Linux executable ran on Docker and GNOME. The 16-task GNOME fixture was reseeded after archiving retired test sessions from the guest's temporary filesystem.
+
+| Scenario | Docker 16 | Docker 150 | GNOME 16 | GNOME 150 |
+| --- | ---: | ---: | ---: | ---: |
+| Cold start first board paint | 904 | 1,288 | 1,187 | 1,569 |
+| Open a short conversation | 1,940 | 1,572 | 1,473 | 2,113 |
+| Open the long conversation | 1,101 | 1,128 | 1,201 | 1,364 |
+| Back to the board | 985 | 506 | 509 | 667 |
+| Open Chat | 554 | 520 | 573 | 853 |
+| Close Chat | 326 | 355 | 346 | 422 |
+| Open Settings | 503 | 504 | 505 | 516 |
+| Settings back to the board | 505 | 504 | 505 | 509 |
+| New Task first composer paint | 443 | 541 | 316 | 751 |
+| New Task settled | 755 | 912 | 10,288 | 10,715 |
+| Open the Done archive | 520 | 525 | 338 | 770 |
+
+Times are medians in milliseconds. All recorded runs reached their target. The Docker 16-task cold median is below 1 s, and the other cold medians exceed 1 s. Every settled switch still exceeds 150 ms. Two small Docker short opens had 49 painted frames each during this build and test cohort, compared with seven frames in the other run. GNOME New Task still includes desktop caret blinking.
+
+### First target paint
+
+Use 150 ms as the responsiveness goal and retain the shared transitions.
+These are the first main-window paints after the target marker appeared or
+disappeared, in ms, from the same three-run cohorts above with normal pointer
+hover. Keep settlement alongside this measure to catch expensive later frames.
+
+| Target | Docker 16 | Docker 150 | GNOME 16 | GNOME 150 |
+| --- | ---: | ---: | ---: | ---: |
+| Short conversation Back button | 349 | 283 | 218 | 522 |
+| Long conversation Back button | 270 | 281 | 217 | 343 |
+| Back button disappears | 267 | 394 | 252 | 441 |
+| Chat opens | 307 | 262 | 213 | 359 |
+| Chat closes | 114 | 177 | 135 | 265 |
+| Settings opens | 243 | 275 | 217 | 398 |
+| Settings closes | 89 | 125 | 101 | 169 |
+| New Task composer | 443 | 541 | 316 | 751 |
+| Done panel | 112 | 402 | 117 | 553 |
+
+Seven of 36 medians reach 150 ms. The marker is a proxy for responsiveness.
+In particular, the Back button can appear before history is readable, and
+its disappearance does not prove the board can handle another click.
+New Task has the slowest target paint in all four cohorts, even before
+caret blinking affects settlement. Prioritize construction up to the first
+composer frame when evaluating future changes.
+
+Three additional interleaved pairs on GNOME with 16 tasks compared the
+default allocator with jemalloc preloaded for the benchmark process tree.
+Median cold board paint went from 1,318 to 1,246 ms, short conversation
+from 529 to 508 ms, long conversation from 238 to 192 ms and Done from
+137 to 164 ms. Back timed out once in the control and twice with jemalloc.
+The small sample and missed presses make this unsuitable for choosing a
+new runtime dependency. The app retains its default allocator.
+
+### Direct click and native tooltip comparison
+
+Three interleaved pairs on the same 150-task Docker build compared the standard pre-hover with a click made immediately after moving the pointer to the control. Every press reached its target. Times are medians in milliseconds.
+
+| Switch | Pre-hover target paint | Pre-hover settled | Direct target paint | Direct settled |
+| --- | ---: | ---: | ---: | ---: |
+| Back from a task | 344 | 507 | 318 | 318 |
+| Back from Settings | 107 | 504 | 93 | 93 |
+| Open the Done archive | 319 | 528 | 319 | 524 |
+
+Settings Back completed within 150 ms on all three direct-click trials. The standard pre-hover remains the acceptance measurement. Opening Done stays above budget even when the click follows the pointer move immediately.
+
+The Done click handler, including fetching the first archive page, took 4 ms in a traced large run. In a direct-click trace the first panel paint accounted for 17,062 SwiftCrossUI layouts. Native frames continued for another 187 ms with no additional layout calculations.
+
+Two renderer probes used three fresh large Docker fixtures per variant. Making expanded epic task rows lazy reduced median first board paint from 1,210 to 850 ms. The first Backlog wheel gesture rose from 12,619 to 28,576 layouts and its main-loop stall from 117 to 342 ms. Stopping the widget-name parser at its first generic delimiter reduced median short-conversation target paint from 530 to 448 ms, while cold board paint moved from 1,064 to 1,167 ms and first Back paint from 317 to 388 ms. Both probes stayed out of the build.
+
+A third large Docker probe let GTK's Foundation timer service consecutive ready sources for up to 2 ms per tick. Three matched runs moved the median New Task composer paint from 495 to 512 ms and short conversation settlement from 1,250 to 1,838 ms. Median idle board CPU stayed at 0.6%. The measured build retains the single-source adaptive timer.
+
+The GTK replacing Page normally releases the outgoing conversation while Back lays out the retained board. Delaying the whole release until after the board painted moved the direct-click Back median first target from 344 to 239 ms and its last frame from 344 to 331 ms. Holding only the detached native widgets, with SwiftCrossUI state released immediately, moved the Back median from 295 to 333 ms in a separate matched cohort. Both used three large Docker fixtures per variant. The measured build uses the original immediate release.
+
+Three interleaved large Docker trials per variant measured SwiftCrossUI's observation setup. Allocating the observation lifetime only on demand moved first board paint from 1,275 to 1,092 ms, while short conversation settlement moved from 1,147 to 1,348 ms. Caching the set of fields that may hold observable properties moved first board paint to 1,084 ms and short conversation settlement to 1,216 ms. Neither variant changed the first conversation paint by more than 45 ms at the median. These were prototype builds.
+
+A matching GNOME check of the on-demand lifetime on the 16-task board moved median first board paint from 1,177 to 1,065 ms and short-conversation settlement from 1,838 to 1,845 ms. We recorded one missed Back press in each of the three-run groups. The measured build retains the existing observation setup.
+
+A Docker prototype reused final measurements for repeated size proposals even before the subtree had committed, then laid out the selected proposal again at commit when needed. Two direct-click trials per build on the 150-task fixture showed no consistent win. Done computed 17,062 layouts in all four samples. Long conversation settlement took 965 and 968 ms in the control and 1,121 and 1,153 ms in the prototype. Back took 323 and 247 ms in the control and 310 and 296 ms in the prototype. We discarded this change. These trials test reuse within a layout pass and say little about avoiding invalidation between passes.
+
+Chat uses a shared 220 ms transition and the Done drawer uses a shared 240 ms transition. A last-paint budget of 150 ms also includes those motion frames. First target paint and subsequent animation are reported separately above.
 
 ## Hotspots
 

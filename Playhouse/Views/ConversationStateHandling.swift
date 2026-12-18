@@ -177,6 +177,7 @@ extension TaskConversationView {
             oldestRenderedMessageID = openingWindowStartID
             activeGoal = await goalRead.value
             if let activeGoal {
+                goalStatusUpdatedAt = .now
                 reconcileGoalGeneration(with: activeGoal)
                 if activeGoal.status == "complete",
                    let generationID = currentGoalGenerationID,
@@ -190,7 +191,6 @@ extension TaskConversationView {
                     persistGoalAchievementTimeline()
                 }
             }
-            goalStatusUpdatedAt = .now
         } catch {
             errorMessage = error.localizedDescription
             // History failed, but an unanswered question stays answerable.
@@ -249,10 +249,10 @@ extension TaskConversationView {
     /// "Default" placeholder just because the live fetch hasn't returned yet.
     /// Reads for the provider the window shows, which a switch changes before it is saved.
     package func primeModelOptionsFromCache() {
-        selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? provider.defaultModelID
-        selectedEffort = (try? conversationManager.effort(taskID: task.id)) ?? .medium
+        modelSelection.selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? provider.defaultModelID
+        modelSelection.selectedEffort = (try? conversationManager.effort(taskID: task.id)) ?? .medium
         if let cachedModels = try? conversationManager.cachedModels(taskID: task.id, provider: provider), !cachedModels.isEmpty {
-            modelOptions = cachedModels.newestVersionPerFamily()
+            modelSelection.modelOptions = cachedModels.newestVersionPerFamily()
         }
     }
 
@@ -261,19 +261,19 @@ extension TaskConversationView {
         // The daemon lists the saved provider's models; a switch still saving loads them once saved.
         guard !isSwitchingProvider else { return }
         let refreshedProvider = provider
-        let selectionAtRefreshStart = selectedModelID
+        let selectionAtRefreshStart = modelSelection.selectedModelID
         do {
             let models = try await conversationManager.models(taskID: task.id)
             // A switch while the list loaded shows the other provider's models instead.
             guard provider == refreshedProvider else { return }
-            modelOptions = models
-            if selectedModelID == selectionAtRefreshStart {
-                selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? selectedModelID
+            modelSelection.modelOptions = models
+            if modelSelection.selectedModelID == selectionAtRefreshStart {
+                modelSelection.selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? modelSelection.selectedModelID
             }
-            if !currentEffortChoices.contains(selectedEffort) {
-                selectedEffort = currentEffortChoices.contains(.medium) ? .medium : currentEffortChoices[0]
+            if !currentEffortChoices.contains(modelSelection.selectedEffort) {
+                modelSelection.selectedEffort = currentEffortChoices.contains(.medium) ? .medium : currentEffortChoices[0]
                 // Persist the clamp so the CLI and sends read the same effort the composer shows.
-                _ = try? await conversationManager.setEffort(taskID: task.id, effort: selectedEffort)
+                _ = try? await conversationManager.setEffort(taskID: task.id, effort: modelSelection.selectedEffort)
             }
         } catch {
             // Keep the last known model available when an offline or unauthenticated app-server cannot list models.
@@ -282,12 +282,12 @@ extension TaskConversationView {
 
     /// The prompt names only models the provider lists; an unlisted ID isn't a name.
     package var promptModelName: String? {
-        modelOptions.first(where: { $0.id == selectedModelID })?.name
+        modelSelection.modelOptions.first(where: { $0.id == modelSelection.selectedModelID })?.name
     }
 
     /// The name of the model a send runs, always a concrete ID (see `ConversationManager.modelID`).
     package var selectedModelName: String {
-        modelName(for: selectedModelID)
+        modelName(for: modelSelection.selectedModelID)
     }
 
     /// The label shown above an assistant message is based on the model ID
@@ -296,43 +296,43 @@ extension TaskConversationView {
         let messageProvider = message.provider ?? provider
         let modelID = message.modelID
         let cachedModels = messageProvider == provider
-            ? modelOptions
+            ? modelSelection.modelOptions
             : ((try? conversationManager.cachedModels(taskID: task.id, provider: messageProvider)) ?? [])
         let modelName = modelID.flatMap { id in cachedModels.first(where: { $0.id == id })?.name }
         return messageProvider.assistantLabel(modelName: modelName)
     }
 
     package var pickerEffortChoices: [ConversationEffort] {
-        effortChoices(for: pickerModelID)
+        effortChoices(for: modelSelection.pickerModelID)
     }
 
     package var currentEffortChoices: [ConversationEffort] {
-        effortChoices(for: selectedModelID)
+        effortChoices(for: modelSelection.selectedModelID)
     }
 
     package func effortChoices(for modelID: String) -> [ConversationEffort] {
-        modelOptions.effortChoices(for: modelID)
+        modelSelection.modelOptions.effortChoices(for: modelID)
     }
 
     package func modelName(for modelID: String) -> String {
-        if let name = modelOptions.first(where: { $0.id == modelID })?.name { return name }
+        if let name = modelSelection.modelOptions.first(where: { $0.id == modelID })?.name { return name }
         return modelID == provider.defaultModelID ? provider.defaultModelName : modelID
     }
 
     package func selectPickerModel(_ model: ConversationModelOption) {
-        pickerModelID = model.id
-        pickerEffort = modelOptions.effort(pickerEffort, keptFor: model.id)
+        modelSelection.pickerModelID = model.id
+        modelSelection.pickerEffort = modelSelection.modelOptions.effort(modelSelection.pickerEffort, keptFor: model.id)
     }
 
     /// Closing the picker saves a model only when a different one was clicked: the shown
     /// model is already the one a send runs, so opening and closing it, or changing only the
     /// effort, leaves the model choice as it was.
     package func commitModelPickerSelection() {
-        let effortChanged = selectedEffort != pickerEffort
-        let chosenModelID = pickerModelID
-        let modelChanged = chosenModelID != selectedModelID && ConversationManager.isValidModelID(chosenModelID)
-        if modelChanged { selectedModelID = chosenModelID }
-        selectedEffort = pickerEffort
+        let effortChanged = modelSelection.selectedEffort != modelSelection.pickerEffort
+        let chosenModelID = modelSelection.pickerModelID
+        let modelChanged = chosenModelID != modelSelection.selectedModelID && ConversationManager.isValidModelID(chosenModelID)
+        if modelChanged { modelSelection.selectedModelID = chosenModelID }
+        modelSelection.selectedEffort = modelSelection.pickerEffort
         // The choice is the shown provider's, even while a switch to it is being saved.
         let modelProvider = provider
         if modelChanged {
@@ -345,7 +345,7 @@ extension TaskConversationView {
             }
         }
         guard effortChanged else { return }
-        Task { try? await conversationManager.setEffort(taskID: task.id, effort: pickerEffort) }
+        Task { try? await conversationManager.setEffort(taskID: task.id, effort: modelSelection.pickerEffort) }
     }
     package func mutateGoal(_ action: String, objective: String? = nil, observeRuntime: Bool = false) async -> Bool {
         let stopsClaudeGoal = provider == .claude && (action == "pause" || action == "clear")
@@ -596,14 +596,14 @@ extension TaskConversationView {
     package func refreshPromptSuggestion() {
         guard !isReadOnly else { return }
         guard !providerTurnIsActive else {
-            if promptSuggestion != nil { promptSuggestion = nil }
+            if composerDraft.promptSuggestion != nil { composerDraft.promptSuggestion = nil }
             return
         }
         let taskID = task.id
         Task { @MainActor in
             let suggestion = await conversationManager.promptSuggestion(taskID: taskID)
-            guard task.id == taskID, !providerTurnIsActive, suggestion != promptSuggestion else { return }
-            promptSuggestion = suggestion
+            guard task.id == taskID, !providerTurnIsActive, suggestion != composerDraft.promptSuggestion else { return }
+            composerDraft.promptSuggestion = suggestion
         }
     }
 
@@ -1036,12 +1036,12 @@ extension TaskConversationView {
     }
 
     package var installedProviders: [ConversationProvider] {
-        providerInstallStatuses.filter(\.isInstalled).map(\.provider).filter(isProviderOffered)
+        modelSelection.providerInstallStatuses.filter(\.isInstalled).map(\.provider).filter(isProviderOffered)
     }
 
     /// The providers the menu offers to install. None until the daemon reports what's installed.
     package var missingProviders: [ConversationProvider] {
-        providerInstallStatuses.filter { !$0.isInstalled }.map(\.provider).filter(isProviderOffered)
+        modelSelection.providerInstallStatuses.filter { !$0.isInstalled }.map(\.provider).filter(isProviderOffered)
     }
 
     /// A plugin editor isn't offered OpenCode, which doesn't get Playhouse's plugin skill.
@@ -1053,7 +1053,7 @@ extension TaskConversationView {
     /// isn't installed, switches to one that is, so the composer shows a provider that can run.
     package func loadProviderInstallStatuses(adoptInstalledProvider: Bool = false) async {
         guard let statuses = try? await conversationManager.providerInstallStatuses() else { return }
-        providerInstallStatuses = statuses
+        modelSelection.providerInstallStatuses = statuses
         guard adoptInstalledProvider, !installedProviders.contains(provider),
               let installed = installedProviders.first,
               messages.isEmpty, task.pendingSubmittedPrompt == nil, canSwitchProvider else { return }
@@ -1091,8 +1091,8 @@ extension TaskConversationView {
     package func switchProvider(to newProvider: ConversationProvider, remembersDefault: Bool = true) {
         guard newProvider != provider, canSwitchProvider else { return }
         let shownBoundaries = providerBoundaries
-        let shownModels = modelOptions
-        let shownModelID = selectedModelID
+        let shownModels = modelSelection.modelOptions
+        let shownModelID = modelSelection.selectedModelID
         let shownNotice = providerNotice
         providerBoundaries = providerBoundaries(afterSwitchingTo: newProvider)
         isSwitchingProvider = true
@@ -1100,7 +1100,7 @@ extension TaskConversationView {
         isEnteringGoal = false
         errorMessage = nil
         providerNotice = nil
-        modelOptions = []
+        modelSelection.modelOptions = []
         primeModelOptionsFromCache()
         providerSwitch = Task { @MainActor in
             defer {
@@ -1113,8 +1113,8 @@ extension TaskConversationView {
                 // The switch didn't happen, so the window shows what it showed before.
                 switchedProvider = nil
                 providerBoundaries = shownBoundaries
-                modelOptions = shownModels
-                selectedModelID = shownModelID
+                modelSelection.modelOptions = shownModels
+                modelSelection.selectedModelID = shownModelID
                 providerNotice = shownNotice
                 errorMessage = error.localizedDescription
                 return
@@ -1294,14 +1294,14 @@ extension TaskConversationView {
     /// session holds, not how the agent works. One saved choice is shared by every board
     /// task, so it stays on (or off) across tasks until toggled; a failed save puts it back.
     package func toggleOptimizedContext() {
-        let previous = conversationContextMode
+        let previous = modelSelection.conversationContextMode
         let next: ConversationContextMode = previous == .optimized ? .full : .optimized
-        conversationContextMode = next
+        modelSelection.conversationContextMode = next
         Task {
             do {
                 _ = try await conversationManager.setContextMode(taskID: task.id, mode: next)
             } catch {
-                conversationContextMode = previous
+                modelSelection.conversationContextMode = previous
                 errorMessage = error.localizedDescription
             }
         }

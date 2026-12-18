@@ -13,12 +13,14 @@ package struct AtomStack<Content: PHView>: PHView {
 
     package var body: some PHView {
         #if os(Linux)
-        if props.hasSurface {
-            surfaceOnGTK
+        // A plain stack takes one branch here and is one `AxisStack` below it: each choice
+        // between views on GTK is a container widget of its own.
+        if props.hasSurface || PHGtkStack<Content>.isFormLayout(props) || PHGtkStack<Content>.supportsLazyLayout(props)
+            || props.hasGtkAppearance || pointerChanged != nil {
+            formOrSurfaceOnGTK
         } else {
-            PHGtkStack(props: props, content: content)
+            PHGtkAxisStack(props: props, content: content)
                 .atomCommon(gtkLayout, atom: atom)
-                .phStackAppearance(props, onHover: pointerChanged)
         }
         #else
         PHGroup {
@@ -51,6 +53,17 @@ package struct AtomStack<Content: PHView>: PHView {
     /// edge visible when the native frame must clip the excess.
     private var keepsLeadingEdge: Bool {
         common.width != nil && common.frameAlign == nil && props.align == "leading" && props.axis != "h" && props.axis != "z"
+    }
+
+    @PHViewBuilder
+    private var formOrSurfaceOnGTK: some PHView {
+        if props.hasSurface {
+            surfaceOnGTK
+        } else {
+            PHGtkStack(props: props, content: content)
+                .atomCommon(gtkLayout, atom: atom)
+                .phStackAppearance(props, onHover: pointerChanged)
+        }
     }
 
     private var gtkLayout: AtomCommon {

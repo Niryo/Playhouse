@@ -46,8 +46,8 @@ extension TaskConversationView {
             plan: .init(on: conversationMode == .plan, help: conversationMode == .plan ? "Turn off Plan mode" : "Plan before making changes"),
             // The standalone chat already pages its own context.
             optimizedContext: task.isStandaloneChat ? nil : .init(
-                on: conversationContextMode == .optimized,
-                help: conversationContextMode == .optimized
+                on: modelSelection.conversationContextMode == .optimized,
+                help: modelSelection.conversationContextMode == .optimized
                     ? "Turn off optimized context: follow-ups resume the whole conversation"
                     : "Optimized context: each follow-up starts a fresh session with your messages and the last answer, and the agent reads more on demand"
             ),
@@ -65,14 +65,14 @@ extension TaskConversationView {
             provider: providerMenu,
             model: isAwaitingProviderInstall ? nil : .init(
                 name: selectedModelName,
-                effort: selectedEffort.title,
-                label: "Model: \(selectedModelName), effort: \(selectedEffort.title)",
-                open: isModelPickerPresented,
-                models: modelOptions.map { option in
-                    .init(id: option.id, title: option.name, checked: pickerModelID == option.id, icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
+                effort: modelSelection.selectedEffort.title,
+                label: "Model: \(selectedModelName), effort: \(modelSelection.selectedEffort.title)",
+                open: modelSelection.isModelPickerPresented,
+                models: modelSelection.modelOptions.map { option in
+                    .init(id: option.id, title: option.name, checked: modelSelection.pickerModelID == option.id, icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
                 },
                 effortChoices: pickerEffortChoices.map { .init(value: $0.rawValue, label: $0.title) },
-                selectedEffort: pickerEffort.rawValue
+                selectedEffort: modelSelection.pickerEffort.rawValue
             ),
             schedule: canSchedule ? .init(
                 on: composerSchedule != nil || savedSchedule != nil,
@@ -192,24 +192,24 @@ extension TaskConversationView {
                 }
             },
             toggleModelPicker: {
-                if isModelPickerPresented {
+                if modelSelection.isModelPickerPresented {
                     commitModelPickerSelection()
-                    isModelPickerPresented = false
+                    modelSelection.isModelPickerPresented = false
                 } else {
-                    pickerModelID = selectedModelID
-                    pickerEffort = selectedEffort
-                    isModelPickerPresented = true
+                    modelSelection.pickerModelID = modelSelection.selectedModelID
+                    modelSelection.pickerEffort = modelSelection.selectedEffort
+                    modelSelection.isModelPickerPresented = true
                 }
             },
             dismissModelPicker: {
-                if isModelPickerPresented { commitModelPickerSelection() }
-                isModelPickerPresented = false
+                if modelSelection.isModelPickerPresented { commitModelPickerSelection() }
+                modelSelection.isModelPickerPresented = false
             },
             selectModel: { id in
-                if let option = modelOptions.first(where: { $0.id == id }) { selectPickerModel(option) }
+                if let option = modelSelection.modelOptions.first(where: { $0.id == id }) { selectPickerModel(option) }
             },
             selectEffort: { value in
-                if let effort = ConversationEffort(rawValue: value) { pickerEffort = effort }
+                if let effort = ConversationEffort(rawValue: value) { modelSelection.pickerEffort = effort }
             },
             toggleSchedule: {
                 if isSchedulePopoverPresented {
@@ -449,7 +449,7 @@ extension TaskConversationView {
 
     /// Whether no provider is installed, so the composer offers only the Install AI provider button.
     package var isAwaitingProviderInstall: Bool {
-        !providerInstallStatuses.isEmpty && installedProviders.isEmpty
+        !modelSelection.providerInstallStatuses.isEmpty && installedProviders.isEmpty
     }
 
     /// The installed providers, and an Add entry for each missing one. With none installed the
@@ -473,7 +473,7 @@ extension TaskConversationView {
             )
         }
         // Before the daemon answers every provider is listed, as is the task's own if it was uninstalled.
-        let switchable = providerInstallStatuses.isEmpty
+        let switchable = modelSelection.providerInstallStatuses.isEmpty
             ? ConversationProvider.allCases.filter(isProviderOffered)
             : ConversationProvider.allCases.filter { installedProviders.contains($0) || $0 == provider }
         return .init(

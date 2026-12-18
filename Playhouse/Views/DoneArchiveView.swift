@@ -1,7 +1,43 @@
 import Foundation
+import Observation
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
+
+/// Per-board archive state projected only by the overlaid panel.
+@MainActor
+@Observable
+package final class DoneArchiveState {
+    package var isPresented = false
+    package var search = ""
+    package var isIndexing = false
+    package var searchResults: [BoardTask]?
+    package var tasks: [BoardTask] = []
+    package var offset = 0
+    package var hasMore = true
+    package var isLoadingPage = false
+}
+
+@MainActor
+struct DoneArchiveOverlay<Panel: PHView>: PHViewModifier {
+    let state: DoneArchiveState
+    let boardIsVisible: Bool
+    let refresh: () async -> Void
+    @PHViewBuilder let panel: () -> Panel
+
+    func body(content: Content) -> some PHView {
+        content
+            .atomSidePanel(
+                SidePanelProps(isPresented: false, width: 340),
+                common: AtomCommon(testID: "done-archive-panel"),
+                presentation: { state.isPresented && boardIsVisible }
+            ) {
+                panel().task(id: state.search) {
+                    await refresh()
+                }
+            }
+    }
+}
 
 /// What the Done archive shows, already derived from the loaded or searched
 /// completed tasks: plain values the native archive and the catalog's
@@ -181,12 +217,14 @@ package struct DoneArchivePanel: PHView {
                 }
             } else {
                 AtomScroll(
-                    props: ScrollProps(spacing: 5, lazy: true),
+                    props: ScrollProps(spacing: 5),
                     common: AtomCommon(testID: "\(prefix)done-archive-list", value: model.loadedValue),
                     onEndReached: actions.loadMore
                 ) {
-                    PHForEach(model.rows, id: \.id) { row in
-                        rowView(row)
+                    AtomStack(props: StackProps(spacing: 5, align: "leading", lazy: true)) {
+                        PHForEach(model.rows, id: \.id) { row in
+                            rowView(row)
+                        }
                     }
                     if model.loading {
                         AtomStack(props: StackProps(axis: "h"), common: AtomCommon(fillWidth: true, padding: 12)) {

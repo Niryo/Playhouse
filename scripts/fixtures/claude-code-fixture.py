@@ -202,6 +202,12 @@ def maybe_burn_cpu():
         sys.executable, "-c",
         f"import time\nend = time.time() + {seconds}\nwhile time.time() < end:\n    pass\n",
     ])
+    if stop_file := os.environ.get("PLAYHOUSE_E2E_CLAUDE_FIXTURE_BURN_CPU_STOP_FILE"):
+        stop_path = Path(stop_file)
+        while burner.poll() is None and not stop_path.exists():
+            time.sleep(0.05)
+        if burner.poll() is None:
+            burner.terminate()
     burner.wait()
 
 

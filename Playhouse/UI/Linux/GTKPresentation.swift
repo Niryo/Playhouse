@@ -3,7 +3,7 @@ import CGtkPlayhouse
 import Foundation
 import Gtk
 import GtkBackend
-import SwiftCrossUI
+@_spi(Backends) import SwiftCrossUI
 
 // SwiftUI's presentation and layout-reading members over SwiftCrossUI and GTK:
 // alerts and confirmation dialogs as modal dialogs with the same buttons,
@@ -700,5 +700,67 @@ public struct PHScrollViewReader<Content: SwiftCrossUI.View>: SwiftCrossUI.View 
 public protocol PHAnimatable {
     associatedtype AnimatableData
     var animatableData: AnimatableData { get set }
+}
+
+/// Keeps the base's widgets and state between presentations while laying out only
+/// the visible content. A replacing page sizes itself from that content, like SwiftUI.
+package struct PHGtkReplacingPage<Base: SwiftCrossUI.View, Page: SwiftCrossUI.View>: SwiftCrossUI.View {
+    package var body: TupleView2<Base, Page>
+    private let isPresented: Bool
+
+    package init(isPresented: Bool, base: Base, page: Page) {
+        self.isPresented = isPresented
+        body = TupleView2(base, page)
+    }
+
+    package func asWidget<Backend: BaseAppBackend>(
+        _ children: any ViewGraphNodeChildren, backend: Backend
+    ) -> Backend.Widget {
+        let container = backend.createContainer()
+        for (index, child) in children.widgets(for: backend).enumerated() {
+            backend.insert(child, into: container, at: index)
+            if index == 0 { setVisibility(child, !isPresented) }
+        }
+        return container
+    }
+
+    private var visibleChild: Int { isPresented ? 1 : 0 }
+
+    package func computeLayout<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, proposedSize: ProposedViewSize,
+        environment: EnvironmentValues, backend: Backend
+    ) -> ViewLayoutResult {
+        let children = layoutableChildren(backend: backend, children: children)
+        if !isPresented {
+            // Update the now-empty page so Back releases the old conversation and its resources.
+            _ = children[1].computeLayout(proposedSize: .zero, environment: environment)
+        }
+        return children[visibleChild].computeLayout(proposedSize: proposedSize, environment: environment)
+            .with(\.isNeverFocusable, true)
+    }
+
+    package func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren, layout: ViewLayoutResult,
+        environment: EnvironmentValues, backend: Backend
+    ) {
+        let base = children.widgets(for: backend)[0]
+        if isPresented { setVisibility(base, false) }
+        let layoutChildren = layoutableChildren(backend: backend, children: children)
+        // GTK must see the optional child's insertion and removal while its parent is
+        // visible for AT-SPI clients to receive those updates. Only the retained base hides.
+        if !isPresented { _ = layoutChildren[1].commit() }
+        _ = layoutChildren[visibleChild].commit()
+        backend.setSize(of: widget, to: layout.size.vector)
+        backend.setPosition(ofChildAt: visibleChild, in: widget, to: .zero)
+        if !isPresented { setVisibility(base, true) }
+    }
+
+    @MainActor private func setVisibility<Widget>(_ widget: Widget, _ visible: Bool) {
+        let pointer = (widget as! Gtk.Widget).widgetPointer
+        let value: gboolean = visible ? 1 : 0
+        if gtk_widget_get_visible(pointer) != value {
+            gtk_widget_set_visible(pointer, value)
+        }
+    }
 }
 #endif

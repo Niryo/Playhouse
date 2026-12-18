@@ -132,6 +132,11 @@ class PerfLog:
     def since(self, start, kinds=None):
         return [event for event in self.events if event[1] >= start and (kinds is None or event[0] in kinds)]
 
+    @staticmethod
+    def first_window_paint(events, after_index):
+        return next((stamp for kind, stamp, fields in events[after_index + 1:]
+                     if kind == "render" and fields[0] == "toplevel"), None)
+
     def last(self, kind):
         for event in reversed(self.events):
             if event[0] == kind:
@@ -300,22 +305,25 @@ class Session:
         act()
         sent = time.monotonic()
         result = {"timed_out": False}
-        target_time = None
+        target_index = None
+        target_paint_time = None
         while True:
             time.sleep(0.02)
             self.log.poll()
             now = time.monotonic()
             events = self.log.since(started)
             renders = [event for event in events if event[0] == "render"]
-            if target and target_time is None:
+            if target and target_index is None:
                 kind, name = ("unmap", target[1:]) if target.startswith("-") else ("map", target)
-                hit = next((event for event in events if event[0] == kind and event[2] and event[2][0].startswith(name)), None)
-                target_time = hit[1] if hit else None
+                target_index = next((index for index, event in enumerate(events)
+                                     if event[0] == kind and event[2] and event[2][0] == name), None)
+            if target_index is not None and target_paint_time is None:
+                target_paint_time = self.log.first_window_paint(events, target_index)
             popup_renders = [event for event in renders if self.is_menu(event)]
             # An input that may change nothing (a wheel over a column that already shows all of it)
             # has settled once nothing painted for `quiet` after it: an idle window paints no
             # other frame to wait for.
-            ready = (renders or may_paint_nothing) and (not target or target_time) and (not popup or popup_renders)
+            ready = (renders or may_paint_nothing) and (not target or target_paint_time is not None) and (not popup or popup_renders)
             stalls = [event for event in events if event[0] == "stall"]
             activity = max([sent if may_paint_nothing else started] + [event[1] for event in renders] + [int(event[2][0]) / 1e6 for event in stalls])
             if ready and now - activity >= quiet and self.beating(now):
@@ -337,9 +345,12 @@ class Session:
             "paint_ms": round(sum(int(event[2][7]) for event in renders if len(event[2]) > 7) / 1000, 1),
             "stall_ms": round(sum((int(event[2][0]) / 1e6 - event[1]) * 1000 for event in stalls), 1),
         })
-        if target_time:
-            after = [event for event in renders if event[1] >= target_time]
-            result["target"] = milliseconds(after[0][1]) if after else milliseconds(target_time)
+        if target_index is not None:
+            target_time = events[target_index][1]
+            first_after = next((event[1] for event in events[target_index + 1:] if event[0] == "render"), target_time)
+            result["target"] = milliseconds(first_after)
+            if target_paint_time is not None:
+                result["target_paint"] = milliseconds(target_paint_time)
         if popup:
             popup_renders = [event for event in renders if self.is_menu(event)]
             mapped = next((event for event in self.log.since(started, {"surface", "surface-mapped"}) if self.is_menu(event)), None)
@@ -466,27 +477,34 @@ class Scenarios:
             sidebar = [maps.get(name) for name in ("plugin-entry-scheduled-tasks",) if maps.get(name)]
             if board_mapped and sidebar and "plugins-loaded" in marks:
                 break
-        s.wait_quiet(timeout=30)
+        if board_mapped:
+            s.wait_quiet(timeout=30)
         s.log.poll()
         events = s.log.since(started)
         renders = [event for event in events if event[0] == "render"]
         ms = lambda stamp: round((stamp - started) * 1000, 1) if stamp else None
-        first_after = lambda stamp: next((event[1] for event in renders if stamp and event[1] >= stamp), None)
-        maps = {}
-        for event in events:
+        map_indexes = {}
+        for index, event in enumerate(events):
             if event[0] == "map" and event[2]:
-                maps.setdefault(event[2][0], event[1])
+                map_indexes.setdefault(event[2][0], index)
+
+        def first_paint_of(watched):
+            index = map_indexes.get(watched)
+            return s.log.first_window_paint(events, index) if index is not None else None
+
         marks = {event[2][0]: event[1] for event in events if event[0] == "mark"}
         start_line = next((event for event in events if event[0] == "start"), None)
-        agents = next((stamp for name, stamp in sorted(maps.items(), key=lambda item: item[1]) if name.startswith("plugin-entry-agents") or name.startswith("agents-")), None)
+        agents = next((name for name in map_indexes if name.startswith(("plugin-entry-agents", "agents-"))), None)
+        board_first_paint = first_paint_of("board-title")
         result = {
+            "timed_out": board_first_paint is None,
             "process_to_log": ms(start_line[1]) if start_line else None,
-            "window_first_paint": ms(renders[0][1]) if renders else None,
+            "window_first_paint": ms(s.log.first_window_paint(events, -1)),
             "lifecycle_ready": ms(marks.get("lifecycle-ready")),
-            "board_first_paint": ms(first_after(maps.get("board-title"))),
+            "board_first_paint": ms(board_first_paint),
             "plugins_loaded": ms(marks.get("plugins-loaded")),
-            "sidebar_scheduled_tasks": ms(first_after(maps.get("plugin-entry-scheduled-tasks"))),
-            "sidebar_agents_info": ms(first_after(agents)),
+            "sidebar_scheduled_tasks": ms(first_paint_of("plugin-entry-scheduled-tasks")),
+            "sidebar_agents_info": ms(first_paint_of(agents)),
             "settled": ms(renders[-1][1]) if renders else None,
             "frames": len(renders),
         }
@@ -495,9 +513,11 @@ class Scenarios:
     def open_conversation(self, task):
         s = self.s
         s.ensure_board()
-        result = s.press_until(lambda: s.wait_for(f"task-title-{task['id']}"), lambda: s.measure(s.press(), target="back-to-board-button", timeout=30),
-                               lambda result: "target" in result)
-        s.wait_shown("conversation-scroll-view")
+        s.hover(s.wait_for(f"task-title-{task['id']}"))
+        result = s.measure(s.press(), target="back-to-board-button", timeout=30)
+        result["lost_presses"] = int(result["timed_out"] and "target" not in result)
+        if not result["timed_out"]:
+            s.wait_shown("conversation-scroll-view")
         return result
 
     def back_to_board(self):
@@ -512,6 +532,8 @@ class Scenarios:
         button = s.wait_for("chat-sidebar-button")
         s.hover(button)
         opened = s.measure(s.press(), target="chat-sidebar")
+        if opened["timed_out"]:
+            return {"chat_open": opened}
         button = s.wait_for("chat-sidebar-button")
         s.hover(button)
         closed = s.measure(s.press(), target="-chat-sidebar")
@@ -523,6 +545,8 @@ class Scenarios:
         button = s.wait_for("open-workspace-settings")
         s.hover(button)
         opened = s.measure(s.press(), target="close-workspace-settings")
+        if opened["timed_out"]:
+            return {"settings_open": opened}
         close = s.wait_for("close-workspace-settings")
         s.hover(close)
         closed = s.measure(s.press(), target="-close-workspace-settings")
@@ -533,9 +557,11 @@ class Scenarios:
         s.ensure_board()
         button = s.wait_for("new-task-button")
         s.hover(button)
-        result = s.measure(s.press(), target="back-to-board-button")
-        s.wait_shown("message-composer")
-        s.ensure_board()
+        result = s.measure(s.press(), target="message-composer")
+        result["composer_first"] = result.get("target_paint")
+        if not result["timed_out"]:
+            s.wait_shown("message-composer")
+            s.ensure_board()
         return result
 
     def done_archive(self):
@@ -544,7 +570,8 @@ class Scenarios:
         button = s.wait_for("done-archive-button")
         s.hover(button)
         opened = s.measure(s.press(), target="done-archive-panel")
-        s.ensure_board()
+        if not opened["timed_out"]:
+            s.ensure_board()
         return opened
 
     def popup(self, find, button=1, prepare=None):
@@ -646,6 +673,31 @@ def summarize(values):
             "min": values[0], "max": values[-1]}
 
 
+def summarize_scenarios(raw):
+    summary = {}
+    for name, runs in raw.items():
+        errors = [run for run in runs if "error" in run]
+        timeouts = [run for run in runs if "error" not in run and run.get("timed_out")]
+        complete = [run for run in runs if "error" not in run and not run.get("timed_out")]
+        keys = sorted({
+            key for run in complete for key, value in run.items()
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        })
+        summary[name] = {key: summarize([run.get(key) for run in complete]) for key in keys}
+        summary[name]["errors"] = len(errors)
+        summary[name]["timeouts"] = len(timeouts)
+    return summary
+
+
+def write_results(options, fixture, raw, resources):
+    warnings = gtk_warnings(APP_LOG)
+    with open(options.out, "w") as handle:
+        json.dump({"fixture": fixture, "runs": options.runs, "summary": summarize_scenarios(raw),
+                   "raw": raw, "resources": resources,
+                   "gtk_warnings": {"total": sum(warnings.values()), "by_message": warnings}},
+                  handle, indent=2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("fixture")
@@ -684,12 +736,22 @@ def main():
 
     resources = {}
     try:
+        launch = None
         if wanted("cold_start"):
             for _ in range(options.runs):
-                record("cold_start", scenarios.cold_start())
-        if session.app is None:
-            scenarios.cold_start()
-        session.wait_shown("board-title", timeout=60)
+                launch = scenarios.cold_start()
+                record("cold_start", launch)
+        if launch is None:
+            launch = scenarios.cold_start()
+            if launch["timed_out"]:
+                record("cold_start", launch)
+        elif launch["timed_out"] and only != {"cold_start"}:
+            # Preserve the failed sample. Give the other measurements a fresh window.
+            launch = scenarios.cold_start()
+            if launch["timed_out"]:
+                record("startup_recovery", launch)
+        if launch["timed_out"]:
+            return
         # Every board control the scenarios press, in one read of the tree.
         session.locate("chat-sidebar-button", "open-workspace-settings", "new-task-button", "done-archive-button",
                        "plugins-menu", "plugin-entry-scheduled-tasks", *[f"task-title-{task['id']}" for task in
@@ -704,6 +766,7 @@ def main():
                 opened = guarded("open_conversation", lambda: scenarios.open_conversation(scenarios.short))
                 if opened:
                     record("open_conversation", opened)
+                if opened and not opened["timed_out"]:
                     back = guarded("back_to_board", scenarios.back_to_board)
                     if back:
                         record("back_to_board", back)
@@ -747,11 +810,14 @@ def main():
         for label, task in (("short", scenarios.short), ("long", scenarios.long)):
             if not (wanted("keystroke") or wanted("model_picker") or wanted("scroll_transcript") or wanted("open_conversation")):
                 break
-            opened = guarded(f"open_conversation_{label}", lambda: scenarios.open_conversation(task))
-            if not opened:
+            open_case = f"open_conversation_{label}"
+            open_runs = max(1, options.runs) if label == "long" and wanted("open_conversation") else 1
+            for _ in range(open_runs):
+                opened = guarded(open_case, lambda: scenarios.open_conversation(task))
+                if label == "long" and opened:
+                    record(open_case, opened)
+            if not opened or opened["timed_out"]:
                 continue
-            if label == "long":
-                record("open_conversation_long", opened)
             for _ in range(options.runs):
                 if wanted("keystroke"):
                     keys = guarded(f"keystroke_{label}", scenarios.keystroke)
@@ -808,18 +874,10 @@ def main():
             daemon = session.daemon_pid()
             resources["daemon_rss_after_soak_kb"] = status_value(daemon, "VmRSS") if daemon else None
     finally:
-        session.stop()
-    warnings = gtk_warnings(APP_LOG)
-    summary = {}
-    for name, runs in raw.items():
-        good = [run for run in runs if "error" not in run]
-        keys = sorted({key for run in good for key, value in run.items() if isinstance(value, (int, float)) and not isinstance(value, bool)})
-        summary[name] = {key: summarize([run.get(key) for run in good]) for key in keys}
-        summary[name]["errors"] = len(runs) - len(good)
-        summary[name]["timeouts"] = sum(1 for run in good if run.get("timed_out"))
-    with open(options.out, "w") as handle:
-        json.dump({"fixture": fixture, "runs": options.runs, "summary": summary, "raw": raw, "resources": resources,
-                   "gtk_warnings": {"total": sum(warnings.values()), "by_message": warnings}}, handle, indent=2)
+        try:
+            session.stop()
+        finally:
+            write_results(options, fixture, raw, resources)
 
 
 if __name__ == "__main__":

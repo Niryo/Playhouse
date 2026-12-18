@@ -65,28 +65,43 @@ export PLAYHOUSE_E2E_DEFAULT_PARENT_FOLDER=$d/fixtures/suggested-parent
 export PATH=$d/fixtures/gh-fixture:/usr/local/bin:/usr/bin:/bin
 export CLI=$d/bin/playhouse-cli APP=$d/bin/playhouse FIX=$d/fixtures PERF_SESSION=$d
 ENV
-    chown -R ubuntu:ubuntu $d
-    setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash -c "
-      source $d/env
-      Xvfb :$DISPLAY_NUMBER -screen 0 1920x1200x24 >/dev/null 2>&1 &
-      sleep 1
-      dbus-daemon --session --fork --print-address=1 > $d/dbus
-      echo export DBUS_SESSION_BUS_ADDRESS=\$(cat $d/dbus) >> $d/env
-      openbox >/dev/null 2>&1 &
-      sleep 0.5
-      source $d/env
-      PLAYHOUSE_E2E_CODEX_EXECUTABLE=$d/fixtures/codex-fixture-long-history-success python3 /src/scripts/linux/perf/seed.py $SIZE > $d/fixture.json
-    "'
-  printf 'Measuring the %s fixture…\n' "$size" >&2
-  docker exec "$dev_container" setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash -c "
-    source /tmp/phperf/$size/env
-    python3 /src/scripts/linux/perf/driver.py \$PERF_SESSION/fixture.json \$PERF_SESSION/result.json \
-      --runs $runs --soak-minutes $soak --idle-seconds $idle --only '$only'" | tee "$out/linux-$size.log"
-  docker cp "$dev_container:/tmp/phperf/$size/result.json" "$out/linux-$size.json"
+    chown -R ubuntu:ubuntu $d'
+  status=0
+  docker exec -i "$dev_container" setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env \
+    bash -ec 'source "/tmp/phperf/$1/env"; exec dbus-run-session -- bash -s -- "$@"' \
+    bash "$size" "$runs" "$soak" "$idle" "$only" <<'SESSION' | tee "$out/linux-$size.log" || status=$?
+set -euo pipefail
+size="$1" runs="$2" soak="$3" idle="$4" only="$5"
+Xvfb "$DISPLAY" -screen 0 1920x1200x24 >/dev/null 2>&1 &
+display_pid=$!
+wm_pid=
+cleanup() {
+  # A failed seed can leave its daemon and fixture provider running before the driver starts.
+  pkill -u ubuntu -f "$PERF_SESSION/" 2>/dev/null || true
+  if [[ -n "$wm_pid" ]]; then kill "$wm_pid" 2>/dev/null || true; fi
+  kill "$display_pid" 2>/dev/null || true
+  wait "$display_pid" 2>/dev/null || true
+  if [[ -n "$wm_pid" ]]; then wait "$wm_pid" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+sleep 1
+openbox >/dev/null 2>&1 &
+wm_pid=$!
+sleep 0.5
+# profile.sh replaces this address when it reopens the completed run's fixture.
+printf 'export DBUS_SESSION_BUS_ADDRESS=%q\n' "$DBUS_SESSION_BUS_ADDRESS" >> "$PERF_SESSION/env"
+PLAYHOUSE_E2E_CODEX_EXECUTABLE="$FIX/codex-fixture-long-history-success" \
+  python3 /src/scripts/linux/perf/seed.py "$size" > "$PERF_SESSION/fixture.json"
+printf 'Measuring the %s fixture…\n' "$size" >&2
+python3 /src/scripts/linux/perf/driver.py "$PERF_SESSION/fixture.json" "$PERF_SESSION/result.json" \
+  --runs "$runs" --soak-minutes "$soak" --idle-seconds "$idle" --only "$only"
+SESSION
+  docker cp "$dev_container:/tmp/phperf/$size/result.json" "$out/linux-$size.json" || {
+    if ((status == 0)); then status=1; fi
+  }
   docker cp "$dev_container:/tmp/phperf/$size/perf.log" "$out/linux-$size-perf.log" 2>/dev/null || true
   docker cp "$dev_container:/tmp/phperf/$size/app.log" "$out/linux-$size-app.log" 2>/dev/null || true
-  docker exec -e SIZE="$size" -e DISPLAY_NUMBER="$display" "$dev_container" bash -c \
-    'pkill -u ubuntu -f "/tmp/phperf/$SIZE/" || true; pkill -u ubuntu -f "Xvfb :$DISPLAY_NUMBER" || true'
+  if ((status != 0)); then exit "$status"; fi
 done
 python3 "$here/report.py" "$out"
 printf 'Results: %s\n' "$out" >&2

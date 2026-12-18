@@ -69,7 +69,7 @@ package final class AgentUsageModel {
 
     /// Waits for the read `startFirstRead` began, until `deadline` at the latest.
     package func waitForFirstRead(until deadline: ContinuousClock.Instant) async {
-        guard let firstRead else { return }
+        guard usage == nil, let firstRead else { return }
         await firstRead.wait(until: deadline)
     }
 

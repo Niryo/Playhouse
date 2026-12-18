@@ -305,6 +305,7 @@ extension PlayhouseUITests {
 
         launchApp(defaultParent: fixture.parent.path)
         _ = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude"])
+        let taskID = try taskID(named: title)
         let finalLine = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "assistant-message-", "Streamed follow reply finished."))
             .firstMatch
@@ -360,7 +361,13 @@ extension PlayhouseUITests {
         readingFrame = readingLine.frame
         try release(2)
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready(3).path) }, timeout: 20), "The fixture should hold the third streamed stage.")
-        XCTAssertTrue(line(35).waitToExist(timeout: 10), "The third stage's lines should still stream in.")
+        // The transcript can virtualize the new row while the reader is scrolled up.
+        XCTAssertTrue(waitUntil({
+            let response = try? runCLI(["conversation", "history", taskID])
+            let history = response?["result"] as? [String: Any]
+            let messages = history?["messages"] as? [[String: Any]] ?? []
+            return messages.contains { ($0["text"] as? String)?.hasPrefix("Streamed follow line 35:") == true }
+        }, timeout: 10), "The third stage should reach history while the reader stays above it.")
         // Give a wrongly resumed follow time to move the viewport before judging it.
         _ = waitUntil({ !isOutOfView(line(35)) }, timeout: 2)
         XCTAssertTrue(isOutOfView(line(35)), "After scrolling up, new lines should arrive below without pulling the reader down; line=\(line(35).frame), viewport=\(scrollView.frame).")

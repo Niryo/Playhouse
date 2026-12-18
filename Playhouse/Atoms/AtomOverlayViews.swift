@@ -137,13 +137,34 @@ package struct AtomModal<Base: PHView, Content: PHView>: PHView {
 /// A page that slides in from the trailing edge over all of `base`, on the
 /// window background, while `props.isPresented` (a main sidebar page plugin
 /// over the board). `base` sizes the atom; the owner closes the page.
+/// With `props.replace`, the page shows in place of `base` (an open task over
+/// the board), which SwiftUI rebuilds cheaply when the page closes.
 package struct AtomPage<Base: PHView, Content: PHView>: PHView {
     package var props: PageProps
     package var common = AtomCommon()
     @PHViewBuilder package var base: () -> Base
     @PHViewBuilder package var content: () -> Content
 
-    package var body: some PHView {
+    @PHViewBuilder package var body: some PHView {
+        if props.replace == true {
+            PHGroup {
+                if props.isPresented {
+                    // A container only when the page is named, so an unnamed page adds nothing.
+                    content()
+                        .modifier(Applied(when: common.testID != nil || common.label != nil) {
+                            $0.modifier(AtomAccessibility(common: common.presentationAccessibility, group: true, combine: false))
+                        })
+                } else {
+                    base()
+                }
+            }
+            .atomCommon(common.presentationLayout, atom: .page)
+        } else {
+            sliding
+        }
+    }
+
+    private var sliding: some PHView {
         base()
             .background(PHAccessibilityHitTestAnchor())
             .overlay {
@@ -186,32 +207,54 @@ package struct AtomSidePanel<Base: PHView, Content: PHView>: PHView {
     package var common = AtomCommon()
     @PHViewBuilder package var base: () -> Base
     @PHViewBuilder package var content: () -> Content
-
-    private var leading: Bool { props.edge == "leading" }
+    private let presentation: (() -> Bool)?
 
     package var body: some PHView {
         base()
             .background(PHAccessibilityHitTestAnchor())
             .overlay {
-                // A full-size stack aligned to the edge, holding the panel while it shows.
-                PHZStack(alignment: leading ? .leading : .trailing) {
-                    if props.isPresented {
-                        panel
-                            // Ahead of the covered view, so an accessibility hit test over the
-                            // panel finds its controls even when the covered view is one
-                            // accessibility group (a plugin's base Stack with `group`).
-                            .accessibilitySortPriority(1)
-                            .transition(.move(edge: leading ? .leading : .trailing).combined(with: .opacity))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: leading ? .leading : .trailing)
-                .allowsHitTesting(props.isPresented)
-                .animation(.easeInOut(duration: 0.24), value: props.isPresented)
+                AtomSidePanelDrawer(props: props, common: common, presentation: presentation, content: content)
             }
             // No accessibility container around base and panel: the conversation view is a
             // base, and one around it split its labels' icons into separate elements and kept
             // native tooltips from showing even while nothing was presented.
             .atomCommon(common.presentationLayout(owningHeight: false), atom: .sidePanel)
+    }
+
+    package init(props: SidePanelProps, common: AtomCommon = AtomCommon(), presentation: (() -> Bool)? = nil, @PHViewBuilder base: @escaping () -> Base, @PHViewBuilder content: @escaping () -> Content) {
+        self.props = props
+        self.common = common
+        self.presentation = presentation
+        self.base = base
+        self.content = content
+    }
+}
+
+private struct AtomSidePanelDrawer<Content: PHView>: PHView {
+    let props: SidePanelProps
+    let common: AtomCommon
+    let presentation: (() -> Bool)?
+    @PHViewBuilder let content: () -> Content
+
+    private var leading: Bool { props.edge == "leading" }
+
+    var body: some PHView {
+        // Observe the presentation in the overlay so toggling it keeps the base independent.
+        let showsPanel = presentation?() ?? props.isPresented
+        // A full-size stack aligned to the edge, holding the panel while it shows.
+        PHZStack(alignment: leading ? .leading : .trailing) {
+            if showsPanel {
+                panel
+                    // Ahead of the covered view, so an accessibility hit test over the
+                    // panel finds its controls even when the covered view is one
+                    // accessibility group (a plugin's base Stack with `group`).
+                    .accessibilitySortPriority(1)
+                    .transition(.move(edge: leading ? .leading : .trailing).combined(with: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: leading ? .leading : .trailing)
+        .allowsHitTesting(showsPanel)
+        .animation(.easeInOut(duration: 0.24), value: showsPanel)
     }
 
     private var panel: some PHView {
@@ -226,14 +269,8 @@ package struct AtomSidePanel<Base: PHView, Content: PHView>: PHView {
             .phShadow(color: .black.opacity(0.16), radius: 18, x: leading ? 6 : -6, y: 0)
             .modifier(AtomAccessibility(common: common.presentationAccessibility, group: true, combine: false))
     }
-
-    package init(props: SidePanelProps, common: AtomCommon = AtomCommon(), @PHViewBuilder base: @escaping () -> Base, @PHViewBuilder content: @escaping () -> Content) {
-        self.props = props
-        self.common = common
-        self.base = base
-        self.content = content
-    }
 }
+
 extension PHView {
     /// This view as an `AtomModal`'s base: native owners present a modal from what they already show.
     package func atomModal(_ props: ModalProps, common: AtomCommon = AtomCommon(), onDismiss: @escaping () -> Void, @PHViewBuilder content: @escaping () -> some PHView) -> some PHView {
@@ -246,7 +283,7 @@ extension PHView {
     }
 
     /// This view as an `AtomSidePanel`'s base.
-    package func atomSidePanel(_ props: SidePanelProps, common: AtomCommon = AtomCommon(), @PHViewBuilder content: @escaping () -> some PHView) -> some PHView {
-        AtomSidePanel(props: props, common: common, base: { self }, content: content)
+    package func atomSidePanel(_ props: SidePanelProps, common: AtomCommon = AtomCommon(), presentation: (() -> Bool)? = nil, @PHViewBuilder content: @escaping () -> some PHView) -> some PHView {
+        AtomSidePanel(props: props, common: common, presentation: presentation, base: { self }, content: content)
     }
 }

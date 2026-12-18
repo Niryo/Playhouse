@@ -7,7 +7,7 @@ import Glibc
 extension LinuxUIFixture {
     // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
     func test_service_reports_bridge_version() throws {
-        try launchApp(defaultParent: fixture.parent.path)
+        try launchBoardWhileDecodingLogo()
         try assert(try appWindowIDs().count == 1, "Playhouse should open one board window on launch.")
         _ = try waitFor("board-title", timeout: .seconds(15))
         _ = try waitFor("name:Playhouse logo", timeout: .seconds(5))
@@ -899,6 +899,66 @@ extension LinuxUIFixture {
         let size = try JSONDecoder().decode([Int].self, from: command("/usr/bin/python3", [
             "-c", "import json, sys\nfrom PIL import Image\nwith Image.open(sys.argv[1]) as image: print(json.dumps(list(image.size)))", url.path]))
         return (size[0], size[1])
+    }
+
+    private func launchBoardWhileDecodingLogo() throws {
+        let bundle = try isolateAppBundle()
+        let logo = bundle.appendingPathComponent("Assets/PlayhouseLogo.png")
+        let original = logo.appendingPathExtension("original")
+        let opened = bundle.appendingPathComponent("logo-reader-opened")
+        try FileManager.default.moveItem(at: logo, to: original)
+        defer {
+            if FileManager.default.fileExists(atPath: original.path) {
+                try? FileManager.default.removeItem(at: logo)
+                try? FileManager.default.moveItem(at: original, to: logo)
+            }
+        }
+        try command("/usr/bin/mkfifo", [logo.path])
+
+        // Hold the original PNG bytes until the real board appears. The app still uses its
+        // normal asset reader, and the artwork check below samples the decoded logo.
+        let release = Pipe()
+        let writer = Process()
+        writer.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        writer.arguments = ["-c", """
+            from pathlib import Path
+            from shutil import copyfileobj
+            import sys
+
+            logo, original, opened = map(Path, sys.argv[1:])
+            with logo.open("wb", buffering=0) as output:
+                opened.touch()
+                if sys.stdin.buffer.read(1):
+                    with original.open("rb") as image:
+                        copyfileobj(image, output)
+            """, logo.path, original.path, opened.path]
+        writer.standardInput = release
+        try writer.run()
+        defer {
+            try? release.fileHandleForWriting.close()
+            if writer.isRunning { writer.terminate() }
+            writer.waitUntilExit()
+        }
+
+        try launchApp(defaultParent: fixture.parent.path)
+        try waitUntil(timeout: .seconds(5), "The board opens the pending logo.") {
+            FileManager.default.fileExists(atPath: opened.path)
+        }
+        try release.fileHandleForWriting.write(contentsOf: Data([1]))
+        try waitUntil(timeout: .seconds(5), "The decoder reads the original bundled logo.") {
+            !writer.isRunning
+        }
+        try assert(writer.terminationStatus == 0, "The bundled logo bytes should reach the app.")
+        try waitUntil(timeout: .seconds(8), "The board displays the artwork read from the pipe.") {
+            do {
+                try assertPlayhouseLogoArtwork()
+                return true
+            } catch {
+                return false
+            }
+        }
+        try FileManager.default.removeItem(at: logo)
+        try FileManager.default.moveItem(at: original, to: logo)
     }
 
     /// The header logo as drawn on screen, as the macOS `assertPlayhouseLogoArtwork` samples it.

@@ -1165,7 +1165,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(anchors.exists)
     }
 
-    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found, and typing goes to the task's composer, never the hidden chat's. Going back to the board shows the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
+    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
     func test_standalone_chat_stays_loaded_behind_open_task() throws {
         _ = try installClaudeFixtureExecutable(named: "claude-fixture-chat-behind-task")
         _ = try runCLI(["settings", "set-default-provider", "claude"])
@@ -1228,6 +1228,7 @@ extension PlayhouseUITests {
         let composers = app.descendants(matching: .any).matching(identifier: "message-composer")
         XCTAssertTrue(waitUntil({ transcripts.count == 1 && composers.count == 1 }, timeout: 5),
                       "Only the task's transcript and composer are found: \(transcripts.count) transcripts, \(composers.count) composers.")
+        XCTAssertFalse(card.exists, "The board behind the task is out of accessibility too: its task card isn't found.")
         // The task's composer lies partly under where the chat is drawn, so a click there reaching
         // it shows the hidden chat takes no clicks, and the keyboard the chat had goes to the task.
         let taskComposer = composers.firstMatch
@@ -1243,6 +1244,7 @@ extension PlayhouseUITests {
 
         element("back-to-board-button").click()
         XCTAssertTrue(chatSidebar.waitToExist(timeout: 5), "Going back shows the chat again.")
+        XCTAssertTrue(card.waitToExist(timeout: 5), "Going back shows the board's cards again.")
         // Read at once: a rebuilt chat would be reading its history, then show only its newest window.
         XCTAssertEqual(transcriptValue(), loadedValue, "The chat shows the same rendered messages, without loading again.")
         XCTAssertEqual(chatSidebar.descendants(matching: .progressIndicator).count, 0, "No loading indicator shows in the chat.")

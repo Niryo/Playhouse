@@ -783,7 +783,7 @@ extension LinuxUIFixture {
         return !((try? queryAll("chat-page-separator")) ?? []).contains { $0.top > earlierFrame.top && $0.top < frame.top }
     }
 
-    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found, and typing goes to the task's composer, never the hidden chat's. Going back to the board shows the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
+    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
     func test_standalone_chat_stays_loaded_behind_open_task() throws {
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-chat-behind-task")
         claudeFixtureExecutable = claude.path
@@ -830,14 +830,13 @@ extension LinuxUIFixture {
         let historyBeforeOpeningTask = try chatHistoryReads()
         try assert(historyBeforeOpeningTask.contains { $0["beforeMessageProvided"] as? String == "true" }, "Scrolling up read an earlier history page.")
 
-        let card = try waitFor("task-card-\(taskID.uppercased())", timeout: .seconds(10))
+        _ = try waitFor("task-card-\(taskID.uppercased())", timeout: .seconds(10))
         // Read the settled position immediately before navigation, relative to the scroll viewport.
         func earlyReplyOffset() throws -> Int {
             let reply = try unwrap(try query("assistant-message-*", containing: "Fjords reply 3."), "the early reply")
             return reply.top - (try waitFor("conversation-scroll-view")).top
         }
         let offsetBefore = try earlyReplyOffset()
-        _ = card
         try clickTaskCardTitle(taskID: taskID)
         _ = try waitFor("task-view-title", timeout: .seconds(10))
         try waitForAbsence("chat-sidebar", timeout: .seconds(5))
@@ -846,6 +845,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Only the task's transcript and composer are found.") {
             try self.queryAll("conversation-scroll-view").count == 1 && self.queryAll("message-composer").count == 1
         }
+        try assert(try query("task-card-\(taskID.uppercased())") == nil, "The board behind the task is out of accessibility too: its task card isn't found.")
         // The task's composer lies partly under where the chat is drawn, so a click there reaching
         // it shows the hidden chat takes no clicks, and the keyboard the chat had goes to the task.
         let taskComposer = try waitForStableFrame("message-composer", timeout: .seconds(15))
@@ -862,6 +862,7 @@ extension LinuxUIFixture {
 
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("chat-sidebar", timeout: .seconds(5))
+        _ = try waitFor("task-card-\(taskID.uppercased())", timeout: .seconds(5))
         // Read at once: a rebuilt chat would be reading its history, then show only its newest window.
         try assert(try transcriptValue() == loadedValue, "The chat shows the same rendered messages, without loading again.")
         try assert(try transcriptValue() != "Loading conversation history", "No loading shows in the chat.")

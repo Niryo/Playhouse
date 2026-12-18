@@ -210,7 +210,7 @@ extension TaskConversationView {
         }
         oldestRenderedMessageID = windowStartID
         // The newest question is already in view, so it is not one that was just sent.
-        lastScrolledUserMessageID = latestSentQuestion?.id
+        transcriptScroll.lastScrolledUserMessageID = latestSentQuestion?.id
         // A pending question form renders below the newest turn and must be fully reachable,
         // Submit included. A conversation with no thread yet, as right after a provider switch,
         // has no form: no request is not a request for no thread.
@@ -226,8 +226,8 @@ extension TaskConversationView {
     /// unless they scroll up.
     package func presentNewlySentQuestion() {
         guard hasLoadedConversation, !isLoadingHistory,
-              let question = latestSentQuestion, question.id != lastScrolledUserMessageID else { return }
-        lastScrolledUserMessageID = question.id
+              let question = latestSentQuestion, question.id != transcriptScroll.lastScrolledUserMessageID else { return }
+        transcriptScroll.lastScrolledUserMessageID = question.id
         // A question sent while reading an earlier chat page is shown where it lands.
         if isBrowsingEarlierMessages { returnToLatestMessages() }
         transcriptScroll.pin(.bottom, animated: true)
@@ -248,10 +248,10 @@ extension TaskConversationView {
             }
             oldestRenderedMessageID = renamedStart?.id ?? allMessages[max(0, allMessages.count - renderedCount)].id
         }
-        if let presentedQuestion, presentedQuestion.id == lastScrolledUserMessageID,
+        if let presentedQuestion, presentedQuestion.id == transcriptScroll.lastScrolledUserMessageID,
            let question = latestSentQuestion, question.id != presentedQuestion.id,
            MentionText.sameUserText(question.text, presentedQuestion.text) {
-            lastScrolledUserMessageID = question.id
+            transcriptScroll.lastScrolledUserMessageID = question.id
         }
     }
 
