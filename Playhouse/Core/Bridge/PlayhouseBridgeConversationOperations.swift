@@ -16,7 +16,8 @@ extension PlayhouseBridgeRuntime {
                 throw BridgeCommandError(code: "invalid_argument", message: "Unknown conversation mode '\(modeValue)'. Valid modes: default, plan.")
             }
             let conversations = ConversationManager(
-                tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages
+                tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages,
+                    defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
             )
             let reportsTurnStarting = request.arguments["reportTurnStarting"]?.bool == true
             // Page bookkeeping stays in ConversationManager.send, shared with GUI sends.
@@ -44,7 +45,8 @@ extension PlayhouseBridgeRuntime {
             return try Self.value(history)
         case "conversation.suggestion.send":
             let conversations = ConversationManager(
-                tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages
+                tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages,
+                    defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
             )
             let history = try await conversations.sendPromptSuggestion(taskID: request.requiredUUID("taskID")) { update in
                 if let payload = try? Self.value(update) {
@@ -54,7 +56,8 @@ extension PlayhouseBridgeRuntime {
             return try Self.value(history)
         case "chat.bubble.send":
             let conversations = ConversationManager(
-                tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages
+                tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages,
+                    defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
             )
             var created: ParallelChatBubbleRecord?
             let history = try await conversations.sendInParallel(

@@ -199,6 +199,7 @@ final class LinuxUIFixture {
         launchOverrides = environmentOverrides
         try startApp()
         _ = try waitFor("board-title", timeout: .seconds(30))
+        try focusLaunchedWindow()
         if defaultParent == nil && !keepsSuggestionsFolderPrompt {
             try cli(["settings", "clear-parent"])
         }
@@ -251,6 +252,22 @@ final class LinuxUIFixture {
         if let environmentOverrides { launchOverrides = environmentOverrides }
         try startApp()
         _ = try waitFor("board-title", timeout: .seconds(30))
+        try focusLaunchedWindow()
+    }
+
+    /// Gives the launched app the keyboard, as a person's launch does. GNOME's mutter keeps a
+    /// window that a background process maps (the runner starts the app with no startup
+    /// notification) from taking the focus, so keys the case sends (Ctrl+,) reached the window
+    /// that had it. A window manager that focused the app already (openbox) is left alone, so an
+    /// open dialog of the app keeps the keyboard.
+    private func focusLaunchedWindow() throws {
+        func appIsActive() -> Bool {
+            guard let active = try? command("/usr/bin/xdotool", ["getactivewindow", "getwindowpid"], status: nil) else { return false }
+            return Int32(String(decoding: active, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) == app.processIdentifier
+        }
+        guard !appIsActive() else { return }
+        try command("/usr/bin/xdotool", ["windowactivate", try mainWindowID()], status: nil)
+        try waitUntil(timeout: .seconds(5), "The launched app's window should take the keyboard.") { appIsActive() }
     }
 
     func restartAppAndDaemon() throws {
@@ -578,21 +595,38 @@ final class LinuxUIFixture {
 
     /// The app's main window on screen: x, y, width, height.
     func windowBounds() throws -> [Int] {
-        let ids = String(decoding: try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)]), as: UTF8.self)
+        let best = try appWindowFrames().max { $0.frame[2] * $0.frame[3] < $1.frame[2] * $1.frame[3] }
+        guard let best, best.frame[2] > 0 else { throw LinuxUITestFailure(message: "Playhouse has no visible window") }
+        return best.frame
+    }
+
+    /// Each visible X window of the app with its frame (`xWindowFrame`).
+    func appWindowFrames() throws -> [(id: String, frame: [Int])] {
+        let ids = String(decoding: try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)], status: nil), as: UTF8.self)
             .split(separator: "\n").map(String.init)
-        var best: [Int] = []
-        for id in ids {
-            let shape = String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id]), as: UTF8.self)
-            var values: [String: Int] = [:]
-            for line in shape.split(separator: "\n") {
-                let parts = line.split(separator: "=")
-                if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
+        return try ids.map { ($0, try xWindowFrame($0)) }
+    }
+
+    /// The X window `id` on screen as a person sees it: x, y, width, height. Under a compositor
+    /// (GNOME's mutter) GTK draws a window's shadow inside its X window and names that margin
+    /// (left, right, top, bottom) in _GTK_FRAME_EXTENTS, so the window's content starts inside
+    /// it, as `accessible-window.py` measures it. A window without one (any window under openbox
+    /// without a compositor, and every popup) is its X geometry.
+    func xWindowFrame(_ id: String) throws -> [Int] {
+        let shape = String(decoding: try command("/usr/bin/env", ["LC_ALL=C", "/usr/bin/xwininfo", "-id", id], status: nil), as: UTF8.self)
+        var values: [String: Int] = [:]
+        for line in shape.split(separator: "\n") {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            if parts.count == 2 {
+                values[parts[0].trimmingCharacters(in: .whitespaces)] = Int(parts[1].trimmingCharacters(in: .whitespaces))
             }
-            let bounds = [values["X"] ?? 0, values["Y"] ?? 0, values["WIDTH"] ?? 0, values["HEIGHT"] ?? 0]
-            if best.isEmpty || bounds[2] * bounds[3] > best[2] * best[3] { best = bounds }
         }
-        guard best.count == 4, best[2] > 0 else { throw LinuxUITestFailure(message: "Playhouse has no visible window") }
-        return best
+        let extents = String(decoding: try command("/usr/bin/xprop", ["-id", id, "_GTK_FRAME_EXTENTS"], status: nil), as: UTF8.self)
+        let margins = extents.split(separator: "=").dropFirst().first?
+            .split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? []
+        let (left, right, top, bottom) = margins.count == 4 ? (margins[0], margins[1], margins[2], margins[3]) : (0, 0, 0, 0)
+        return [(values["Absolute upper-left X"] ?? 0) + left, (values["Absolute upper-left Y"] ?? 0) + top,
+                (values["Width"] ?? 0) - left - right, (values["Height"] ?? 0) - top - bottom]
     }
 
     /// Scrolls the wheel over `anchor`: positive `clicks` scroll down, negative up.

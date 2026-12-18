@@ -31,17 +31,33 @@ package enum PHBundledIcons {
 
     @MainActor private static var glyphs: [String: Glyph?] = [:]
     @MainActor private static var paintables: [Key: OpaquePointer] = [:]
+    @MainActor private static var substituted: Set<String> = []
 
     private static let directory: URL? = PlayhouseAppIdentity.siblingExecutable("playhouse")?
         .deletingLastPathComponent().appendingPathComponent("Assets/Icons", isDirectory: true)
 
-    /// The icon's glyph, or nil for a plugin's name with no Playhouse icon, which draws nothing
-    /// as `Image(systemName:)` does for a name SF Symbols lacks. Every `PHIcon` case has one:
-    /// scripts/check-icon-glyphs.py fails the build otherwise.
+    /// The glyph drawn for a plugin's SF Symbol name the set has no glyph for. macOS draws any SF
+    /// Symbol, but only Playhouse's own icons can be bundled here, so such a name keeps its place
+    /// (an icon-only button stays visible) with the plugin symbol rather than drawing nothing.
+    package static let substitute = PHIcon.puzzlepieceExtension
+
+    /// The bundled icon that draws `icon`: itself, `substitute` for a plugin's name the set lacks,
+    /// or nil for an empty name, which draws nothing as `Image(systemName: "")` does.
+    @MainActor
+    private static func bundled(_ icon: PHIcon) -> PHIcon? {
+        guard case .named(let name) = icon else { return icon }
+        guard !name.isEmpty else { return nil }
+        if substituted.insert(name).inserted {
+            PlayhouseDiagnostics.record("icons.bundled.substituted", fields: ["icon": name, "glyph": substitute.sfSymbolName])
+        }
+        return substitute
+    }
+
+    /// The icon's glyph: every `PHIcon` case has one (scripts/check-icon-glyphs.py fails the build
+    /// otherwise), and a plugin's name the set lacks draws `substitute`'s.
     @MainActor
     package static func glyph(_ icon: PHIcon) -> Glyph? {
-        if case .named = icon { return nil }
-        let name = icon.sfSymbolName
+        guard let name = bundled(icon)?.sfSymbolName else { return nil }
         if let cached = glyphs[name] { return cached }
         let glyph = directory.flatMap { load($0.appendingPathComponent(name + ".svg")) }
         if glyph == nil {
@@ -55,8 +71,8 @@ package enum PHBundledIcons {
     /// the drawing widget's CSS color.
     @MainActor
     package static func paintable(_ icon: PHIcon, weight: Font.Weight = .regular) -> OpaquePointer? {
-        guard let glyph = glyph(icon) else { return nil }
-        let key = Key(name: icon.sfSymbolName, weight: weight)
+        guard let glyph = glyph(icon), let name = bundled(icon)?.sfSymbolName else { return nil }
+        let key = Key(name: name, weight: weight)
         if let paintable = paintables[key] { return paintable }
         let paintable = glyph.data.withUnsafeBytes { buffer in
             playhouse_icon_svg_new(buffer.baseAddress, buffer.count, gtkWeight(weight))

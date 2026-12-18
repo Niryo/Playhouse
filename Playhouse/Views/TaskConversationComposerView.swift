@@ -154,7 +154,7 @@ extension TaskConversationView {
 
     package var composerActions: ComposerActions {
         ComposerActions(
-            change: { draft = $0 },
+            change: { replaceDraft($0, origin: "editor") },
             submit: submitDraft,
             steer: {
                 // A turn that is still launching takes the steer as soon as it starts.
@@ -179,7 +179,7 @@ extension TaskConversationView {
                     isEnteringGoal = false
                 } else {
                     enterGoal()
-                    draft = ""
+                    replaceDraft("", origin: "enter_goal")
                 }
             },
             startImplementing: startImplementingPlan,
@@ -258,7 +258,7 @@ extension TaskConversationView {
         draftAutosaveTask?.cancel()
         draftAutosaveTask = nil
         composerDraft.settledText = ""
-        draft = ""
+        replaceDraft("", origin: "parallel_send")
         pendingImages = []
         isComposerFocused = true
         ParallelChatBubbleStore.shared.send(text: text, imageDataURLs: imageDataURLs, using: conversationManager) {

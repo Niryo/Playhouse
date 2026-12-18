@@ -635,7 +635,7 @@ extension TaskConversationView {
         if usesComposerDraft && isEnteringGoal && pendingAnnotations.isEmpty {
             isPreparingSubmittedMessage = true
             composerDraft.stopProtection.didSend()
-            draft = ""
+            replaceDraft("", origin: "goal_submit")
             isEnteringGoal = false
             isResponding = true
             errorMessage = nil
@@ -684,7 +684,7 @@ extension TaskConversationView {
         WorkspaceSettings.preferencesStore.removeObject(forKey: completedResponseDurationDefaultsKey)
         if usesComposerDraft {
             composerDraft.settledText = ""
-            draft = ""
+            replaceDraft("", origin: "send_started")
             recalledChatPages = []
         }
         if startsNewPage {
@@ -703,6 +703,7 @@ extension TaskConversationView {
         errorMessage = nil
         actionNotice = nil
         activities = []
+        omittedActivityCount = 0
         // Any send, typed or a clicked suggestion, answers the suggested next prompt.
         composerDraft.promptSuggestion = nil
         isPreparingSubmittedMessage = true
@@ -888,10 +889,11 @@ extension TaskConversationView {
         }
     }
 
-    /// How long streamed text may wait before it is shown. A provider streams a
-    /// delta every few tokens, and every change to `messages` re-renders the whole
-    /// transcript, so deltas are applied together at most this often.
-    package static let streamedTextApplyInterval: UInt64 = 50_000_000
+    /// How long streamed text may wait before it is shown: about a display frame. A provider
+    /// streams a delta every few tokens; deltas that arrive within one frame are shown together.
+    /// Showing them re-renders only the streaming reply's row (`LiveStreamedReply`), so text
+    /// flows in every frame rather than in jumps.
+    package static let streamedTextApplyInterval: UInt64 = 16_000_000
 
     /// Applies one update of a turn this window streams: its own send, or a running turn it
     /// watches (a CLI send, a schedule, or a turn the daemon reattached after a restart).
@@ -995,25 +997,28 @@ extension TaskConversationView {
                         messages.firstIndex { $0.id == first.id }
                     }
                 }
-                for liveMessage in messages[(pageStart ?? messages.startIndex)...] where !liveMessage.text.isEmpty {
-                    if let persistedIndex = mergedMessages.firstIndex(where: { $0.id == liveMessage.id }) {
-                        if mergedMessages[persistedIndex].text.isEmpty {
-                            mergedMessages[persistedIndex] = liveMessage
+                if pageStart != nil || (history.earlierMessageCount ?? 0) == 0 {
+                    for liveMessage in messages[(pageStart ?? messages.startIndex)...]
+                        where !liveMessage.text.isEmpty && liveMessage.id != submittedPromptBubbleID {
+                        if let persistedIndex = mergedMessages.firstIndex(where: { $0.id == liveMessage.id }) {
+                            if mergedMessages[persistedIndex].text.isEmpty {
+                                mergedMessages[persistedIndex] = liveMessage
+                            }
+                            continue
                         }
-                        continue
-                    }
-                    // A sent message is persisted with its mention block, which the live copy lacks.
-                    let alreadyPersisted = mergedMessages.contains {
-                        $0.role == liveMessage.role && MentionText.sameUserText($0.text, liveMessage.text)
-                    }
-                    if !alreadyPersisted {
-                        mergedMessages.append(liveMessage)
+                        // A sent message is persisted with its mention block, which the live copy lacks.
+                        let alreadyPersisted = mergedMessages.contains {
+                            $0.role == liveMessage.role && MentionText.sameUserText($0.text, liveMessage.text)
+                        }
+                        if !alreadyPersisted {
+                            mergedMessages.append(liveMessage)
+                        }
                     }
                 }
             }
             applyHistoryMessages(history, mergedMessages)
             answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
-            activities = history.activities
+            applyHistoryActivities(history)
             if update.type == "completed" {
                 let sentIDs = Set(pendingAnnotations.map(\.id))
                 for index in annotations.indices where sentIDs.contains(annotations[index].id) {
@@ -1051,7 +1056,9 @@ extension TaskConversationView {
                 moveStreamedRepliesBelowSteer()
                 messages.append(ConversationMessage(id: steerID, role: .user, text: steered, imageDataURLs: update.imageDataURLs ?? []))
             }
-            if let message = update.message, MentionText.sameUserText(draft, message) { draft = "" }
+            if let message = update.message, MentionText.sameUserText(draft, message) {
+                replaceDraft("", origin: "streamed_steer_echo")
+            }
         case "action_notice":
             actionNotice = update.message
         default:
@@ -1064,7 +1071,7 @@ extension TaskConversationView {
         guard !text.isEmpty || !imageDataURLs.isEmpty else { return }
         do {
             _ = try conversationManager.queueMessage(taskID: task.id, text: text, imageDataURLs: imageDataURLs)
-            clearHandedOffDraft()
+            clearHandedOffDraft(origin: "queue_accepted")
             refreshQueuedMessages()
             errorMessage = nil
         } catch { errorMessage = error.localizedDescription }
@@ -1118,7 +1125,7 @@ extension TaskConversationView {
                 // The turn ended first, so the follow-up runs as a turn of its own.
                 if let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) {
                     applyHistoryMessages(history)
-                    activities = history.activities
+                    applyHistoryActivities(history)
                     answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
                 }
             } catch {
@@ -1139,7 +1146,7 @@ extension TaskConversationView {
         guard !text.isEmpty || !imageDataURLs.isEmpty else { return }
         let steer = PendingLocalSteer(text: text, imageDataURLs: imageDataURLs)
         showLocalSteer(steer)
-        clearHandedOffDraft()
+        clearHandedOffDraft(origin: "steer_started")
         errorMessage = nil
         let sentAt = Date()
         deliverSteerInOrder {
@@ -1152,7 +1159,7 @@ extension TaskConversationView {
                 refreshQueuedMessages()
                 if let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) {
                     applyHistoryMessages(history)
-                    activities = history.activities
+                    applyHistoryActivities(history)
                 }
             } catch {
                 // Nothing took the message, so it returns to the composer.
@@ -1178,7 +1185,7 @@ extension TaskConversationView {
                 }
                 let history = try await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize)
                 applyHistoryMessages(history)
-                activities = history.activities
+                applyHistoryActivities(history)
                 answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
                 refreshQueuedMessages()
                 errorMessage = nil

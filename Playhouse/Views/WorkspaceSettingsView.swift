@@ -3,6 +3,8 @@ import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
 
+/// Settings' General and System Prompts tabs. Each tab's form scrolls inside the height its host
+/// gives it: the Settings window on macOS (`PlayhouseApp`), the main window's page on Linux.
 package struct WorkspaceSettingsView: PHView {
     @PHAppStorage(WorkspaceSettings.defaultParentFolderKey, store: WorkspaceSettings.preferencesStore) private var defaultParentFolderPath = ""
     @PHState private var appearance = WorkspaceSettings.preferencesStore.string(forKey: WorkspaceSettings.appearanceKey) ?? "dark"
@@ -36,7 +38,7 @@ package struct WorkspaceSettingsView: PHView {
     }
 
     private var general: some PHView {
-        AtomStack(props: StackProps(group: true, layout: "form"), common: AtomCommon(testID: "workspace-settings-general-form", width: 560, height: 420)) {
+        AtomStack(props: StackProps(group: true, layout: "form"), common: AtomCommon(testID: "workspace-settings-general-form", width: 560, fillHeight: true)) {
             AtomStack(props: StackProps(sectionTitle: "Appearance", layout: "section")) {
                 AtomSegmented(
                     style: "menu", showsLabel: true, fitContent: false,
@@ -326,7 +328,7 @@ package struct SystemPromptsSettingsView: PHView {
     }
 
     package var body: some PHView {
-        AtomStack(props: StackProps(layout: "form"), common: AtomCommon(testID: "workspace-settings-system-prompts-form", width: 640, height: 420)) {
+        AtomStack(props: StackProps(layout: "form"), common: AtomCommon(testID: "workspace-settings-system-prompts-form", width: 640, fillHeight: true)) {
             AtomStack(props: StackProps(layout: "section")) {
                 AtomText(props: TextProps(text: "Change how the agent writes these. Playhouse still adds what each flow needs, such as the task's conversation or its Git and outcome rules, so a changed prompt can't break the flow.", size: 12, color: "secondary", wrap: true))
                     // The Form's first row carries its scroller reveal.

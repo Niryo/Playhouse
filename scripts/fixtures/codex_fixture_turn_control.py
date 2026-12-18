@@ -217,16 +217,27 @@ def success(runtime, _session_state, message):
             "item": {"id": f"item_assistant_fixture_{_session_state.index}", "type": "agentMessage", "phase": "final_answer",
                      "text": runtime.answer_text(_session_state.turn_message)},
         }})
-    if _session_state.mode.endswith("-long-history-success") and _session_state.turn_message == "Create a long history.":
-        # Sixty replies in one turn, so a conversation that was empty when it opened
-        # receives more messages than the newest batch it keeps rendered.
-        for index in range(1, 61):
+    if _session_state.mode.endswith("-long-history-success") and _session_state.turn_message in (
+        "Create a long history.", "Keep this long turn running.", "Fail after a long turn."
+    ):
+        held = _session_state.turn_message == "Keep this long turn running."
+        # The held turn's prompt falls outside the newest history page.
+        for index in range(1, 101):
             runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
                 "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID, "item": {
                     "id": f"item_live_long_history_{index}", "type": "agentMessage", "phase": "final_answer",
                     "text": f"Live long history reply {index:02d}.",
                 },
             }})
+        if held:
+            serial_steer(runtime, _session_state, message, completes=False)
+        if _session_state.turn_message == "Fail after a long turn.":
+            runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+                "threadId": runtime.THREAD_ID,
+                "turn": {"id": runtime.TURN_ID, "status": "failed",
+                         "error": {"message": "Fixture stopped after recording the long reply."}},
+            }})
+            return
         # These replies are the whole turn, and it reports its outcome, so no default
         # answer or status nudge follows them.
         runtime.SELF_CONTAINED_TURNS = getattr(runtime, "SELF_CONTAINED_TURNS", set()) | {runtime.TURN_ID}
@@ -341,7 +352,7 @@ def async_question(runtime, _session_state, message):
     }})
 
 
-def serial_steer(runtime, _session_state, message):
+def serial_steer(runtime, _session_state, message, *, completes=True):
     _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + ".resolve-ready")
     _session_state.resume = runtime.Path(str(runtime.sys.argv[0]) + ".resolve-continue")
     _session_state.ready.write_text("The first serialized fixture turn is active.\n", encoding="utf-8")
@@ -398,10 +409,11 @@ def serial_steer(runtime, _session_state, message):
                 for request in _session_state.steer_requests
             ]
         _session_state.history_path.write_text(runtime.json.dumps(_session_state.saved_history), encoding="utf-8")
-    runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
-        "threadId": runtime.THREAD_ID,
-        "turn": {"id": runtime.TURN_ID, "status": "completed"},
-    }})
+    if completes:
+        runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+            "threadId": runtime.THREAD_ID,
+            "turn": {"id": runtime.TURN_ID, "status": "completed"},
+        }})
 
 
 def serial_queue(runtime, _session_state, message):

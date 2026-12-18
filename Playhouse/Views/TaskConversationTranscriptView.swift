@@ -6,6 +6,9 @@ import PlayhouseUI
 extension TaskConversationView {
     package var conversation: some PHView {
         PHGeometryReader { viewport in
+            #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+            let _ = TranscriptBenchmarkHooks.install(self)
+            #endif
             let scroll = transcriptScroll
             let showsPageAnchors = showsChatPageAnchors(transcriptWidth: viewport.size.width)
             let isBrowsingEarlier = isBrowsingEarlierMessages
@@ -69,7 +72,7 @@ extension TaskConversationView {
                                                     }
                                                 }
                                                 if shouldShowActivityDisclosure, activityDisclosureAnchorID == nil {
-                                                    activityList(inlineToolIDs: rowContext.inlineToolIDs)
+                                                    activityList(context: rowContext)
                                                 }
                                             }
                                         } else {
@@ -86,7 +89,7 @@ extension TaskConversationView {
                                                 emptyConversationPlaceholder
                                             }
                                             if shouldShowActivityDisclosure {
-                                                activityList(inlineToolIDs: rowContext.inlineToolIDs)
+                                                activityList(context: rowContext)
                                             }
                                             PHForEach(providerBoundaries) { boundary in
                                                 providerBoundaryRow(boundary)
@@ -157,8 +160,7 @@ extension TaskConversationView {
                 // Labels slid out before the chat grew too narrow for them stay folded when it widens,
                 // and the parts that vanished under the pointer no longer count as hovered.
                 if !offers {
-                    revealsChatPageAnchors = false
-                    hoveredChatPageAnchorsParts = []
+                    resetChatPageAnchorsHover()
                 }
             }
             .onChange(of: isLoadingHistory) { _, isLoading in
@@ -166,6 +168,9 @@ extension TaskConversationView {
                 // including reloads that leave the messages unchanged.
                 guard !isLoading else { return }
                 presentLatestConversationTurn()
+                #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+                TranscriptBenchmarkHooks.historyApplied?(storedConversationMessageCount)
+                #endif
             }
             .onChange(of: messages.count) { _, _ in
                 presentNewlySentQuestion()
@@ -328,8 +333,7 @@ extension TaskConversationView {
         var ids = Set<String>()
         let latestTurnID = latestConversationTurnID
         if !timelineActivities.isEmpty {
-            var turnByMessageID: [String: String] = [:]
-            for message in messages { if let turnID = message.turnID { turnByMessageID[message.id] = turnID } }
+            let turnByMessageID = turnIDsByMessageID
             for activity in timelineActivities where activity.isTimelineToolCall {
                 guard let anchor = activity.afterMessageID, let turnID = turnByMessageID[anchor],
                       turnID != latestTurnID, ids.insert(activity.id).inserted else { continue }
@@ -349,6 +353,37 @@ extension TaskConversationView {
             byMessageID[anchor, default: []].append(activity)
         }
         return (byMessageID, ids)
+    }
+
+    private var turnIDsByMessageID: [String: String] {
+        Dictionary(messages.compactMap { message in message.turnID.map { (message.id, $0) } }, uniquingKeysWith: { $1 })
+    }
+
+    /// How many calls history left out, by where the ones it returned show: an earlier turn's
+    /// after each message, and the latest turn's, which are its first ones, above the first call
+    /// shown, in Working for or after a reply.
+    package func omittedToolCalls(
+        inlineTools: (byMessageID: [String: [ConversationActivity]], ids: Set<String>)
+    ) -> (byMessageID: [String: Int], inDisclosure: Int) {
+        guard omittedActivityCount > 0 || !toolCallCounts.isEmpty else { return ([:], 0) }
+        let turnByMessageID = turnIDsByMessageID
+        let latestTurnID = latestConversationTurnID
+        var byMessageID: [String: Int] = [:]
+        for (messageID, count) in toolCallCounts where turnByMessageID[messageID] != latestTurnID {
+            let omitted = count - (inlineTools.byMessageID[messageID]?.count ?? 0)
+            if omitted > 0 { byMessageID[messageID] = omitted }
+        }
+        guard omittedActivityCount > 0 else { return (byMessageID, 0) }
+        let activeProcessID = activeProcess?.id
+        let showsCallsInDisclosure = activities.contains {
+            $0.isTimelineToolCall && $0.id != activeProcessID && !inlineTools.ids.contains($0.id)
+        }
+        let firstWithCalls = showsCallsInDisclosure ? nil : conversationMessages.first {
+            turnByMessageID[$0.id] == latestTurnID && inlineTools.byMessageID[$0.id] != nil
+        }
+        guard let firstWithCalls else { return (byMessageID, omittedActivityCount) }
+        byMessageID[firstWithCalls.id] = omittedActivityCount
+        return (byMessageID, 0)
     }
 
     /// The standalone chat's page recalls in the latest turn. They render as their own lines the
@@ -403,17 +438,17 @@ extension TaskConversationView {
     }
 
     @PHViewBuilder
-    package func activityList(inlineToolIDs: Set<String>) -> some PHView {
+    package func activityList(context: TranscriptRowContext) -> some PHView {
         if isDisplayingActiveResponse && progressMessageIDs.isEmpty && activities.allSatisfy(\.isContextCompaction) {
             thinkingRow
         } else {
-            activityDisclosure(inlineToolIDs: inlineToolIDs)
+            activityDisclosure(context: context)
         }
     }
 
-    private func activityDisclosure(inlineToolIDs: Set<String>) -> some PHView {
-        let isExpanded = activityExpansionOverride
-            ?? (isDisplayingActiveResponse || hasCompletedAssistantResponse)
+    private func activityDisclosure(context: TranscriptRowContext) -> some PHView {
+        // Working for stays open while the turn runs; the final answer folds it into Worked for.
+        let isExpanded = activityExpansionOverride ?? isDisplayingActiveResponse
         return AtomStack(props: StackProps(axis: "v", spacing: 8, align: "leading")) {
             AtomButton(props: ButtonProps(style: "plain"), common: AtomCommon(help: "Show or hide activity details"), action: {
                 phWithAnimation(.easeInOut(duration: 0.16)) {
@@ -433,7 +468,7 @@ extension TaskConversationView {
             if isExpanded {
                 let activeProcessID = activeProcess?.id
                 let expandedActivities = activities.filter {
-                    $0.isTimelineToolCall && $0.id != activeProcessID && !inlineToolIDs.contains($0.id)
+                    $0.isTimelineToolCall && $0.id != activeProcessID && !context.inlineToolIDs.contains($0.id)
                         && !(task.isStandaloneChat && $0.recalledChatPageID != nil)
                 }
                 let completedAgentActivities = activities.filter { $0.isSubagent && !$0.isActive }
@@ -456,17 +491,34 @@ extension TaskConversationView {
                             }
                         }
                     }
+                    if context.omittedToolCalls.inDisclosure > 0 {
+                        omittedToolCallsNote(count: context.omittedToolCalls.inDisclosure, testID: "codex-activity-omitted-tool-calls")
+                    }
                     ToolCallGroups(
                         activities: expandedActivities,
                         identifierPrefix: "codex-activity-tool-group",
-                        expansion: toolCallExpansion
+                        expansion: toolCallExpansion,
+                        loadCalls: { activity, offset in
+                            try await conversationManager.toolCalls(taskID: task.id, activity: activity, offset: offset)
+                        }
                     ) { activity in
                         activityRow(activity)
                     }
                     if !completedAgentActivities.isEmpty {
                         AtomText(props: TextProps(text: "Agents used", size: 10, weight: "semibold", color: "secondary"), common: AtomCommon(paddingTop: 4))
-                        PHForEach(completedAgentActivities) { activity in
+                        // Like a run of tool calls, several agents fold into one line naming how many.
+                        if completedAgentActivities.count == 1, let activity = completedAgentActivities.first {
                             subagentTimelineRow(activity)
+                        } else {
+                            CallGroupDisclosure(
+                                // Keyed by the turn, so the reader's choice holds as more agents finish.
+                                id: "codex-activity-agent-group-\(latestConversationTurnID ?? "latest")",
+                                activities: completedAgentActivities,
+                                noun: "agents",
+                                expansion: toolCallExpansion
+                            ) { activity in
+                                subagentTimelineRow(activity)
+                            }
                         }
                     }
                 }
@@ -474,6 +526,17 @@ extension TaskConversationView {
                 .accessibilityIdentifier("codex-activity-details")
             }
         }
+    }
+
+    /// Says how many earlier calls history left out here: of a very long turn's it returns only the newest.
+    package func omittedToolCallsNote(count: Int, testID: String) -> some PHView {
+        AtomText(
+            props: TextProps(
+                text: count == 1 ? "1 earlier tool call isn't shown" : "\(count.formatted()) earlier tool calls aren't shown",
+                size: 12, color: "secondary"
+            ),
+            common: AtomCommon(testID: testID)
+        )
     }
 
     /// Shows that the turn is waiting for output or running tools.
@@ -550,7 +613,7 @@ extension TaskConversationView {
                     }
                 } else {
                     AtomButton(
-                        props: ButtonProps(style: "bordered", disabled: isSubmittingLiveMessage, controlSize: "small"),
+                        props: ButtonProps(style: "bordered", disabled: sendingAsyncQuestionID != nil, controlSize: "small"),
                         common: AtomCommon(testID: "steer-queued-message-\(id)", label: "Steer", help: "Send this follow-up to the active turn now"),
                         action: { steerQueuedMessage(queued) }
                     ) {
@@ -760,6 +823,7 @@ extension TaskConversationView {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer")
+        .environment(\.diagnosticComposerID, composerDraft.diagnosticID)
     }
 }
 
@@ -816,3 +880,20 @@ private struct ConversationHistoryLoadingIndicator: PHView {
         }
     }
 }
+
+#if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+/// Lets `scripts/benchmark-transcript.sh`'s build drive the real transcript: it reports when the
+/// history is shown and streams text through the same path a provider's deltas take. Compiled
+/// only into that benchmark build.
+@MainActor
+package enum TranscriptBenchmarkHooks {
+    package static var historyApplied: ((Int) -> Void)?
+    package static var streamText: ((_ delta: String, _ messageID: String) -> Void)?
+
+    static func install(_ view: TaskConversationView) {
+        streamText = { delta, messageID in
+            view.applyStreamedUpdate(ConversationUpdate(type: "text_delta", text: delta), assistantMessageID: messageID)
+        }
+    }
+}
+#endif

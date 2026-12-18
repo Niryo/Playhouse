@@ -9,7 +9,16 @@ private struct PHDiagnosticChatPageKey: PHEnvironmentKey {
     static let defaultValue: String? = nil
 }
 
+private struct PHDiagnosticComposerKey: PHEnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
 extension PHEnvironmentValues {
+    package var diagnosticComposerID: UUID? {
+        get { self[PHDiagnosticComposerKey.self] }
+        set { self[PHDiagnosticComposerKey.self] = newValue }
+    }
+
     package var diagnosticChatPageID: String? {
         get { self[PHDiagnosticChatPageKey.self] }
         set { self[PHDiagnosticChatPageKey.self] = newValue }

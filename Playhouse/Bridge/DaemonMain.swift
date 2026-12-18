@@ -354,6 +354,8 @@ enum PlayhouseBridgeDaemonMain {
         // The built-in plugins' background halves hear app events here, whether
         // or not a window is open.
         MainActor.assumeIsolated {
+            MonitorManager.subscribeToDomainEvents()
+            PluginServiceHost.subscribeToDomainEvents()
             PluginServiceHost.services = [PullRequestModeService()]
             // The daemon serves every history read, so it numbers stored conversations in the background.
             ConversationManager.numbersConversationsInBackground = true

@@ -151,11 +151,11 @@ extension TaskConversationView {
                 )
             } else if !isReadOnly {
                 AtomButton(
-                    props: ButtonProps(style: "prominent", disabled: isSubmittingLiveMessage || isLoadingHistory || hasEmptyAnswer),
+                    props: ButtonProps(style: "prominent", disabled: sendingAsyncQuestionID != nil || isLoadingHistory || hasEmptyAnswer),
                     common: AtomCommon(testID: "submit-async-questions-\(message.id)", help: "Send your answers to \(provider.displayName)"),
                     action: { submitAsyncQuestions(message) }
                 ) {
-                    AtomText(props: TextProps(text: "Send answers"))
+                    AtomText(props: TextProps(text: sendingAsyncQuestionID == message.id ? "Sending…" : "Send answers"))
                 }
             }
         }
@@ -169,15 +169,17 @@ extension TaskConversationView {
                 .filter { $0.role == .assistant }
                 .map { ($0.id, $0.text) }
         )
-        isSubmittingLiveMessage = true
+        let submittedMode = conversationMode
+        sendingAsyncQuestionID = message.id
         Task { @MainActor in
-            defer { isSubmittingLiveMessage = false }
             do {
-                let result = try await conversationManager.answerAsyncQuestion(taskID: task.id, question: message, answers: answers)
+                let result = try await conversationManager.answerAsyncQuestion(taskID: task.id, question: message, answers: answers, mode: submittedMode)
+                // The answers are in: waiting for the agent's reply to them is no part of sending.
+                sendingAsyncQuestionID = nil
                 if !result.queued { answeredAsyncQuestionIDs.insert(message.id) }
                 if let history = result.history {
                     applyHistoryMessages(history)
-                    activities = history.activities
+                    applyHistoryActivities(history)
                     answeredAsyncQuestionIDs = Set(history.answeredAsyncQuestionIDs)
                 } else if result.queued {
                     refreshQueuedMessages()
@@ -198,20 +200,25 @@ extension TaskConversationView {
                     }
                     if let settledHistory {
                         applyHistoryMessages(settledHistory)
-                        activities = settledHistory.activities
+                        applyHistoryActivities(settledHistory)
                         answeredAsyncQuestionIDs = Set(settledHistory.answeredAsyncQuestionIDs)
                     } else {
                         messages.append(ConversationMessage(id: UUID().uuidString, role: .user, text: result.text))
                     }
                 }
                 errorMessage = nil
-            } catch { errorMessage = error.localizedDescription }
+            } catch {
+                sendingAsyncQuestionID = nil
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
     package func assistantBubble(_ message: ConversationMessage) -> some PHView {
         let displayText = Self.displayableAssistantText(message.text)
-        let accessibilityText = displayText.count <= 1_000 && !displayText.isEmpty
+        // A long reply's characters aren't counted on every update: its UTF-8 length bounds them.
+        let isShortText = displayText.utf8.count <= 1_000 || (displayText.utf8.count <= 4_000 && displayText.count <= 1_000)
+        let accessibilityText = isShortText && !displayText.isEmpty
             ? displayText
             : "Response from \((message.provider ?? provider).displayName)"
         let responseAnnotations = responseAnnotationReferences(for: message)

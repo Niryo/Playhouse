@@ -58,6 +58,9 @@ package struct TaskConversationView: PHView {
     @PHEnvironment(ConversationRuntimeModel.self) package var runtimeModel
     @PHState package var runtimeSlice = ConversationRuntimeSliceObserver()
     @PHEnvironment(\.colorScheme) package var colorScheme
+    #if os(macOS)
+    @PHEnvironment(\.accessibilityReduceMotion) var reduceArtifactSidebarMotion
+    #endif
     @PHAppStorage(WorkspaceSettings.defaultParentFolderKey, store: WorkspaceSettings.preferencesStore) package var defaultParentFolderPath = ""
 
     package let task: any ConversationSubject
@@ -84,7 +87,33 @@ package struct TaskConversationView: PHView {
     @PHState private var workspaceWatcher = WorkspaceWatchLifetime()
     package var draft: String {
         get { composerDraft.text }
-        nonmutating set { composerDraft.text = newValue }
+        nonmutating set { replaceDraft(newValue, origin: "model") }
+    }
+
+    package func replaceDraft(_ value: String, origin: String) {
+        let previous = composerDraft.text
+        if value != previous, origin != "editor" || value.utf8.count <= previous.utf8.count {
+            recordDraftEvent("changed", origin: origin, fields: [
+                "previousBytes": String(previous.utf8.count),
+                "nextBytes": String(value.utf8.count)
+            ])
+        }
+        composerDraft.text = value
+    }
+
+    package func recordDraftEvent(_ action: String, origin: String, fields: [String: String] = [:]) {
+        var metadata = fields
+        metadata["action"] = action
+        metadata["origin"] = origin
+        metadata["taskID"] = task.id.uuidString
+        metadata["composerID"] = composerDraft.diagnosticID.uuidString
+        metadata["threadID"] = task.activeConversationID
+        metadata["turnID"] = isResponding ? messages.last?.turnID : nil
+        metadata["turnGeneration"] = conversationRuntime.snapshot.activeTurnGenerations?[task.id.uuidString]?.uuidString
+        metadata["responding"] = String(isResponding)
+        metadata["loadingHistory"] = String(isLoadingHistory)
+        metadata["draftRevision"] = composerDraft.lastSavedDraftEdit.map { String($0.timeIntervalSinceReferenceDate) }
+        PlayhouseDiagnostics.record("composer.draft", fields: metadata)
     }
     /// Steers this window has shown but the turn's stream hasn't echoed yet, and
     /// the reverse. The turn streams every steer, including this window's own,
@@ -221,9 +250,8 @@ package struct TaskConversationView: PHView {
     package var pinsChatPageAnchors = false
     /// Whether hovering the handle slid the unlocked page labels out.
     @PHState package var revealsChatPageAnchors = false
-    /// Folds the hovered-out labels back in after a short grace, so the pointer can cross from
-    /// the handle to the labels without them closing.
-    @PHState package var chatPageAnchorsCollapse: Task<Void, Never>?
+    /// The pending hover reveal or collapse.
+    @PHState package var chatPageAnchorsHoverTransition: Task<Void, Never>?
     /// Which of the handle and the slid-out labels the pointer is over.
     @PHState package var hoveredChatPageAnchorsParts: Set<ChatPageAnchorsHoverPart> = []
     /// Earlier chat pages the next message recalls into the agent's context.
@@ -248,6 +276,10 @@ package struct TaskConversationView: PHView {
     /// Tool calls from every loaded turn, each shown in the timeline after the
     /// message it followed.
     @PHState package var timelineActivities: [ConversationActivity] = []
+    /// How many earlier tool calls of the latest turn history left out of `activities`.
+    @PHState package var omittedActivityCount = 0
+    /// How many tool calls followed each loaded message whose earlier ones history left out.
+    @PHState package var toolCallCounts: [String: Int] = [:]
     /// A reader's explicit choice takes precedence over the current turn's default.
     @PHState package var activityExpansionOverride: Bool?
     /// The live operation that has run long enough for its own row; see `activeProcess`.
@@ -314,6 +346,12 @@ package struct TaskConversationView: PHView {
         get { historyPresentation.hasLoadedConversation }
         nonmutating set { historyPresentation.hasLoadedConversation = newValue }
     }
+    @PHState var artifacts: [ConversationArtifact] = []
+    @PHState var selectedArtifactID: UUID?
+    @PHState var artifactsPresented = false
+    @PHState var artifactPaneDismissed = false
+    @PHState var artifactPaneWidth = 420.0
+    @PHState var artifactDragStart: Double?
     @PHState package var isApplyingSavedRepositories = false
     @PHState package var isResponding = false
     @PHState package var isPreparingSubmittedMessage = false
@@ -353,7 +391,8 @@ package struct TaskConversationView: PHView {
     @PHState package var editingQueuedMessageID: UUID?
     @PHState package var queuedMessageEditText = ""
     @PHState package var steerDeliveryTail: Task<Void, Never>?
-    @PHState package var isSubmittingLiveMessage = false
+    /// The question card whose answers are on their way to the provider.
+    @PHState package var sendingAsyncQuestionID: String?
     @PHState package var userInputRequest: ConversationUserInputRequest?
     // The live snapshot can still carry a request this window just answered.
     @PHState package var answeredUserInputRequestIDs: Set<String> = []
@@ -361,6 +400,8 @@ package struct TaskConversationView: PHView {
     @PHState package var streamedRecoveryReplies: [String: String] = [:]
     // Text deltas waiting to be applied to `messages`; see `bufferStreamedTextDelta`.
     @PHState package var pendingTextDeltas = PendingStreamedTextDeltas()
+    /// The streaming reply's text since it was last written to `messages`; see `LiveStreamedReply`.
+    @PHState package var liveReply = LiveStreamedReply()
     @PHState package var userInputAnswers: [String: [String]] = [:]
     @PHState package var userInputOther: [String: String] = [:]
     @PHState package var userInputOtherSelected: Set<String> = []
@@ -594,7 +635,7 @@ package struct TaskConversationView: PHView {
     /// top of the viewport with its answer below.
     package var latestConversationTurnStartID: String? {
         let allMessages = conversationMessages
-        return ConversationMessage.latestTurnStartIndex(in: allMessages, continuingIDs: liveSteerMessageIDs).map { allMessages[$0].id }
+        return latestLoadedTurnStartIndex(in: allMessages).map { allMessages[$0].id }
     }
 
     /// Where the rendered window starts when the conversation opens: the newest turn's first
@@ -602,8 +643,14 @@ package struct TaskConversationView: PHView {
     /// the first of the newest that many.
     package var openingWindowStartID: String? {
         let allMessages = conversationMessages
-        guard let turnStart = ConversationMessage.latestTurnStartIndex(in: allMessages, continuingIDs: liveSteerMessageIDs) else { return nil }
+        guard let turnStart = latestLoadedTurnStartIndex(in: allMessages) else { return nil }
         return allMessages[max(turnStart, allMessages.count - Self.openedConversationMessageCount)].id
+    }
+
+    private func latestLoadedTurnStartIndex(in messages: [ConversationMessage]) -> Int? {
+        ConversationMessage.latestTurnStartIndex(
+            in: messages, continuingIDs: liveSteerMessageIDs, mayContinueFirstTurn: earlierStoredMessageCount > 0
+        )
     }
 
     /// The window runs from `oldestRenderedMessageID` to the newest message, or to
@@ -854,7 +901,7 @@ package struct TaskConversationView: PHView {
             }
             if let initialDraft, !initialDraft.isEmpty, draft.isEmpty, !isReadOnly,
                       !isResponding, messages.isEmpty, task.pendingSubmittedPrompt == nil {
-                draft = initialDraft
+                replaceDraft(initialDraft, origin: "prefill")
             } else if let skillFixPrompt, !isReadOnly, !isResponding, messages.isEmpty, task.pendingSubmittedPrompt == nil {
                 // Sent as the composer's own draft, so the composer clears as for any send.
                 draft = skillFixPrompt
@@ -957,7 +1004,7 @@ package struct TaskConversationView: PHView {
             guard !shown.isEmpty || !pendingImages.isEmpty,
                   shown == (task.savedPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             draftAutosaveTask?.cancel()
-            draft = ""
+            replaceDraft("", origin: "stored_draft_consumed")
             composerDraft.settledText = ""
             pendingImages = []
         }
@@ -1037,6 +1084,10 @@ package struct TaskConversationView: PHView {
             // follows the newest message then.
             Task { @MainActor in await refreshGoalAfterTurn(completedTurnID: nil, skipsWithoutGoal: true) }
         }
+        .task(id: hasLoadedConversation ? modelContext.changeRevision : nil) {
+            guard hasLoadedConversation else { return }
+            refreshArtifacts()
+        }
         .task(id: WorkspaceWatchKey(roots: task.workspaceRootPaths, isWatched: !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty)) {
             guard !Task.isCancelled else { return }
             workspaceWatcher.replace(with: nil)
@@ -1050,11 +1101,13 @@ package struct TaskConversationView: PHView {
             await refreshWorkspaceChanges()
         }
         .onDisappear {
+            recordDraftEvent("disappeared", origin: "view", fields: ["draftBytes": String(draft.utf8.count)])
             workspaceWatcher.replace(with: nil)
             subagentRefresh?.cancel()
+            resetChatPageAnchorsHover()
             terminalSession.terminate()
             // Switching tasks replaces this view without going back first.
-            if !isReadOnly, isDraftUnsaved { persistDraft(reportingErrors: false) }
+            if !isReadOnly, isDraftUnsaved { persistDraft(reportingErrors: false, origin: "view_disappeared") }
         }
     }
 
@@ -1078,13 +1131,12 @@ package struct TaskConversationView: PHView {
             && settled.pendingSubmittedPrompt == nil && !(settled.hasUnsentDraft && settled.savedPrompt == text)
     }
 
-    /// The conversation's history when a send that reported failure still added its prompt after
-    /// `anchorID`, the newest message shown before the send; nil when it didn't. When the anchor
-    /// isn't in the fetched page the answer is nil, so the prompt returns to the composer rather
-    /// than risk dropping text that never reached the conversation.
+    /// Returns the newest page if the failed send nevertheless recorded its prompt.
     package func historyIfSendReachedConversation(_ text: String, after anchorID: String?) async -> ConversationHistory? {
-        guard let history = try? await conversationManager.history(taskID: task.id, messageLimit: Self.historyPageSize) else { return nil }
-        return history.containsSubmittedPrompt(text, after: anchorID) ? history : nil
+        guard let history = try? await conversationManager.history(
+            taskID: task.id, messageLimit: Self.historyPageSize, checkingSubmission: text, submittedAfter: anchorID
+        ), history.submissionIsRecorded == true else { return nil }
+        return history
     }
 
     /// Pages that the pending annotations quote from, excluding the page this turn already runs
@@ -1119,11 +1171,11 @@ package struct TaskConversationView: PHView {
 
     /// Text and images handed to the active turn or the queue leave the saved draft
     /// at once, so reopening the task doesn't restore them to the composer.
-    package func clearHandedOffDraft() {
+    package func clearHandedOffDraft(origin: String) {
         composerDraft.settledText = ""
-        draft = ""
+        replaceDraft("", origin: origin)
         pendingImages.removeAll()
-        persistDraft()
+        persistDraft(origin: origin)
     }
 
 

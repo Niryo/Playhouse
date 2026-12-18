@@ -162,6 +162,7 @@ targets += [
         name: "PlayhouseLinuxNativeViews",
         dependencies: [
             "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse", "CVtePlayhouse",
+            "CPopplerArtifact", "CWebKitArtifact",
             .product(name: "Gtk", package: "swift-cross-ui"),
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
@@ -178,6 +179,18 @@ targets += [
         ],
         path: "LinuxApp",
         linkerSettings: bundledImageLibrariesHidden
+    ),
+    .systemLibrary(
+        name: "CWebKitArtifact",
+        path: "Platform/LinuxWebKit",
+        pkgConfig: "webkitgtk-6.0",
+        providers: [.apt(["libwebkitgtk-6.0-dev"])]
+    ),
+    .systemLibrary(
+        name: "CPopplerArtifact",
+        path: "Platform/LinuxPoppler",
+        pkgConfig: "poppler-glib",
+        providers: [.apt(["libpoppler-glib-dev"])]
     ),
     .systemLibrary(
         name: "CGtkPlayhouse",

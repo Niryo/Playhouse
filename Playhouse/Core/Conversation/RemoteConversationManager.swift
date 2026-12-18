@@ -86,14 +86,18 @@ package struct RemoteConversationManager {
         beforeMessageID: String? = nil,
         afterMessageID: String? = nil,
         chatPageID: String? = nil,
+        checkingSubmission submittedText: String? = nil,
+        submittedAfter anchorID: String? = nil,
         onActionRequest: @escaping () -> Void = {}
     ) async throws -> ConversationHistory {
         // The window loads earlier messages' images as it shows them (`messageImages`).
-        var arguments: [String: BridgeValue] = ["taskID": id(taskID), "deferImages": .boolean(true)]
+        var arguments: [String: BridgeValue] = ["taskID": id(taskID), "deferImages": .boolean(true), "deferToolCalls": .boolean(true)]
         if let messageLimit { arguments["limit"] = .string(String(messageLimit)) }
         if let beforeMessageID { arguments["before"] = .string(beforeMessageID) }
         if let afterMessageID { arguments["after"] = .string(afterMessageID) }
         if let chatPageID { arguments["page"] = .string(chatPageID) }
+        if let submittedText { arguments["checkSubmission"] = .string(submittedText) }
+        if let anchorID { arguments["submittedAfter"] = .string(anchorID) }
         // A read changes no running turn, so it doesn't re-read the runtime state either: the
         // subscription keeps that current, and a fresh copy re-rendered every view watching it.
         let result = try await daemon.call("conversation.history", arguments) { event in
@@ -110,12 +114,25 @@ package struct RemoteConversationManager {
         onActionRequest: @escaping () -> Void = {}
     ) async throws -> (history: ConversationHistory, reconciled: BoardTaskRecord?) {
         let result = try await daemon.call("conversation.history", [
-            "taskID": id(taskID), "deferImages": .boolean(true), "includeTask": .boolean(true),
+            "taskID": id(taskID), "deferImages": .boolean(true), "deferToolCalls": .boolean(true), "includeTask": .boolean(true),
             "limit": .string(String(messageLimit)),
         ]) { event in
             if event.type == "action_request" { onActionRequest() }
         }
         return (try result.decoded(ConversationHistory.self), try? result.object?["task"]?.decoded(BoardTaskRecord.self))
+    }
+
+    package func toolCalls(
+        taskID: UUID, activity: ConversationActivity, offset: Int
+    ) async throws -> ConversationToolCallPage {
+        guard let group = activity.deferredToolCalls, let turnID = activity.turnID else {
+            throw BridgeCommandError(code: "invalid_argument", message: "This activity is not a deferred tool call group.")
+        }
+        let result = try await daemon.call("conversation.tool-calls", [
+            "taskID": id(taskID), "turn": .string(turnID), "first": .string(activity.id), "last": .string(group.lastID),
+            "timelineOrder": .boolean(group.usesTimelineOrder), "offset": .string(String(offset)),
+        ])
+        return try result.decoded(ConversationToolCallPage.self)
     }
 
     /// The images of messages a history read marked `imagesDeferred`.
@@ -155,7 +172,7 @@ package struct RemoteConversationManager {
             // The window keeps its own paged transcript, so the finished turn
             // only needs to bring back the newest page rather than everything.
             "historyLimit": .string(String(ConversationHistory.windowPageSize)),
-            "deferImages": .boolean(true),
+            "deferImages": .boolean(true), "deferToolCalls": .boolean(true),
         ]
         if let modelID { arguments["model"] = .string(modelID) }
         if let composerSubmission { arguments["composerSubmission"] = try BridgeValue.encoding(composerSubmission) }
@@ -291,14 +308,16 @@ package struct RemoteConversationManager {
     package func answerAsyncQuestion(
         taskID: UUID,
         question: ConversationMessage,
-        answers: [String]
+        answers: [String],
+        mode: ConversationMode
     ) async throws -> (text: String, queued: Bool, history: ConversationHistory?) {
         let result = try await daemon.call("conversation.answer_async", [
             "taskID": id(taskID),
             "itemID": .string(question.id),
+            "mode": .string(mode.rawValue),
             "answers": .array(answers.map(BridgeValue.string)),
             "historyLimit": .string(String(ConversationHistory.windowPageSize)),
-            "deferImages": .boolean(true),
+            "deferImages": .boolean(true), "deferToolCalls": .boolean(true),
         ])
         let history = try result.object?["history"].map { try $0.decoded(ConversationHistory.self) }
         return (result.object?["text"]?.string ?? "", result.object?["queued"]?.bool ?? false, history)
@@ -621,7 +640,7 @@ package struct RemoteConversationManager {
         _ = try await daemon.call("chat.bubble.send", [
             "message": .string(text),
             "images": .array(imageDataURLs.map(BridgeValue.string)),
-            "deferImages": .boolean(true),
+            "deferImages": .boolean(true), "deferToolCalls": .boolean(true),
         ]) { event in
             if event.type == "bubble_created" { onBubbleCreated() }
         }
@@ -673,8 +692,7 @@ package struct RemoteConversationManager {
         try await daemon.call("task.delete", ["taskID": id(taskID)])
     }
 
-    /// Deletes an epic in the daemon, which also deletes its tasks when `deleteTasks`, stopping
-    /// their agents the way `task delete` does.
+    /// Deletes an epic in the daemon. With `deleteTasks`, it also deletes its Backlog members.
     package func deleteEpic(epicID: UUID, deleteTasks: Bool) async throws {
         try await daemon.call("epic.delete", ["epicID": id(epicID), "deleteTasks": .boolean(deleteTasks)])
     }

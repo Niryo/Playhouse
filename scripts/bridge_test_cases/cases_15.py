@@ -237,7 +237,7 @@ class BridgeTestCases15:
         reminders = [turn for turn in fixture_turns if "Playhouse internal outcome nudge:" in turn.get("userMessage", "")]
         self.assertEqual(len(reminders), 0, "A pending question still being resolved during the recovered turn must suppress private outcome reminders.")
         self.assertFalse(any(event.get("type") == "user_input" for event in events), "Questions from private reminders must not be emitted as user input.")
-    # case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses.
+    # case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
     def test_codex_async_questions_render_and_reply_as_followup(self):
         task_id = self.create_task("Async Codex question", roots=[self.primary])["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -248,7 +248,7 @@ class BridgeTestCases15:
             "Playhouse test owns this Codex protocol fixture (v1).\n", encoding="utf-8"
         )
         env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
-        process = self.start_cli("conversation", "send", task_id, "--message", "Ask an async question.", extra_environment=env)
+        process = self.start_cli("conversation", "send", task_id, "--message", "Ask an async question.", "--mode", "plan", extra_environment=env)
         ready = Path(str(executable) + ".question-ready")
         deadline = time.monotonic() + 20
         while not ready.exists() and time.monotonic() < deadline:
@@ -297,7 +297,7 @@ class BridgeTestCases15:
                                      "--answer", "Try to answer again.", expected_status=1, extra_environment=env)
         self.assert_failure(duplicate, "invalid_transition")
         later, _ = self.call_cli("conversation", "answer-async", task_id, "item_playhouse_async_later_question",
-                                 "--answer", "Finish after the turn.", extra_environment=env)
+                                 "--answer", "Finish after the turn.", "--mode", "default", extra_environment=env)
         self.assertEqual(self.assert_success(later)["text"], "One more check: Finish after the turn.")
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -310,7 +310,11 @@ class BridgeTestCases15:
                          {question["id"], "item_playhouse_async_later_question"})
         self.assertTrue(any("Answers received: One more check: Finish after the turn." in message["text"]
                             for message in completed_history["messages"]))
-    # case-contract: test_codex_async_question_queued_answer_retries | An async question answered after its turn ends stays Pending when the first follow-up fails, rejects duplicate answers across fresh CLI/XPC connections, and becomes Answered only after an explicit queued retry succeeds. The paired UI keeps the card and queue action visible across reopening and then displays the delivered response. A fresh `conversation answered-async` read lists no answered questions while the answer is pending and lists the question once it is delivered. The failed answer is not kept in the conversation as a sent message, and the retry sends it exactly once.
+        turns = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))["messages"]
+        modes = {turn["userMessage"]: turn["conversationMode"] for turn in turns}
+        self.assertEqual(modes["Ask an async question."], "plan")
+        self.assertEqual(modes["One more check: Finish after the turn."], "default")
+    # case-contract: test_codex_async_question_queued_answer_retries | An async question answered after its turn ends stays Pending when the first follow-up fails, rejects duplicate answers across fresh CLI/XPC connections, and becomes Answered only after an explicit queued retry succeeds. The paired UI keeps the card and queue action visible across reopening and then displays the delivered response. A fresh `conversation answered-async` read lists no answered questions while the answer is pending and lists the question once it is delivered. The failed answer is not kept in the conversation as a sent message, and the retry sends it exactly once. The first attempt and retry both start in Plan, and the queued answer retains Plan across reopening and a subsequent composer mode change. When a legacy queue entry lacks the mode, retry recovers Plan from the originating question's turn.
     def test_codex_async_question_queued_answer_retries(self):
         task_id = self.create_task("Queued async question", roots=[self.primary])["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -321,9 +325,17 @@ class BridgeTestCases15:
             "Playhouse test owns this Codex protocol fixture (v1).\n", encoding="utf-8"
         )
         env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
-        first, _ = self.call_cli("conversation", "send", task_id, "--message", "Ask a queued async question.", extra_environment=env)
+        first, _ = self.call_cli("conversation", "send", task_id, "--message", "Ask a queued async question.", "--mode", "plan", extra_environment=env)
         question = next(message for message in self.assert_success(first)["messages"] if message["id"] == "item_playhouse_async_question")
-        Path(str(executable) + ".fail-next-turn-start").touch()
+        invalid_mode, _ = self.call_cli(
+            "conversation", "answer-async", task_id, question["id"], "--mode", "unknown",
+            "--answer", "Yes", "--answer", "Invalid mode.", expected_status=2, extra_environment=env,
+        )
+        self.assert_failure(invalid_mode, "invalid_argument")
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "queue-list", task_id, extra_environment=env)[0]), [])
+        fail_marker = Path(str(executable) + ".fail-next-turn-start")
+        rejected_mode = Path(str(executable) + ".rejected-turn-mode")
+        fail_marker.touch()
         answer, _ = self.call_cli("conversation", "answer-async", task_id, question["id"],
                                   "--answer", "Yes, update paired tests and run required verification",
                                   "--answer", "Retry this answer.", extra_environment=env)
@@ -337,6 +349,8 @@ class BridgeTestCases15:
             time.sleep(0.05)
         self.assertEqual(queued_item["state"], "needsAction")
         self.assertEqual(queued_item["asyncQuestionItemID"], question["id"])
+        self.assertEqual(queued_item["asyncAnswerMode"], "plan")
+        self.assertEqual(rejected_mode.read_text(encoding="utf-8"), "plan")
         pending, _ = self.call_cli("conversation", "history", task_id, extra_environment=env)
         self.assertEqual(self.assert_success(pending)["answeredAsyncQuestionIDs"], [])
         expected_reply = ("Test and verify: Yes, update paired tests and run required verification\n"
@@ -349,6 +363,18 @@ class BridgeTestCases15:
                                      "--answer", "No, leave tests and verification for later",
                                      "--answer", "Duplicate.", expected_status=1, extra_environment=env)
         self.assert_failure(duplicate, "invalid_transition")
+        rejected_mode.unlink()
+        fail_marker.touch()
+        failed_retry, _ = self.call_cli("conversation", "queue-retry", task_id, queued_item["id"], extra_environment=env)
+        self.assertFalse(self.assert_success(failed_retry)["retried"])
+        self.assertEqual(rejected_mode.read_text(encoding="utf-8"), "plan")
+
+        # Simulate a queue file written before async answers stored their mode.
+        queue_file = self.data_directory / "queued-conversation-messages.json"
+        stored_queue = json.loads(queue_file.read_text(encoding="utf-8"))
+        saved_answer, = stored_queue[task_id.upper()]
+        self.assertEqual(saved_answer.pop("asyncAnswerMode"), "plan")
+        queue_file.write_text(json.dumps(stored_queue), encoding="utf-8")
         retried, _ = self.call_cli("conversation", "queue-retry", task_id, queued_item["id"], extra_environment=env)
         self.assertTrue(self.assert_success(retried)["retried"])
         delivered, _ = self.call_cli("conversation", "history", task_id, extra_environment=env)
@@ -360,6 +386,8 @@ class BridgeTestCases15:
         self.assertEqual(sum(message["role"] == "user" and message["text"] == expected_reply
                              for message in delivered_history["messages"]), 1,
                          "The retried answer is sent once.")
+        turns = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))["messages"]
+        self.assertEqual([turn["conversationMode"] for turn in turns if turn["userMessage"] == expected_reply], ["plan"])
     # case-contract: test_codex_async_question_skipped_after_later_message | When Codex leaves two separate async questions open, answering one through CLI/XPC leaves the other open: it is not marked skipped and still takes an answer (a blank answer is refused only as blank). Once the user sends a later message of their own, the remaining question is skipped: the transcript keeps its question text, answering it is rejected as an invalid transition naming it skipped, it is not recorded as answered, and the refused answer adds no message and never reaches Codex. The window keeps the remaining card answerable after the first answer, then shows it marked Skipped with no answer choices, answer fields or Send answers button, also after reopening the task, while the answered card stays Answered.
     def test_codex_async_question_skipped_after_later_message(self):
         task_id = self.create_task("Skipped async question", roots=[self.primary])["id"]

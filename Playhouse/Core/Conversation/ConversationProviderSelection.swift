@@ -448,7 +448,7 @@ extension ConversationManager {
         }
         // Turns follow their segments in order, so the last segment has turns
         // exactly when it owns the latest turn.
-        try transcripts.mutate(taskID, turns: .latest) { transcript in
+        try transcripts.mutate(taskID, turns: .latest.with(activities: .none)) { transcript in
             if transcript.segments.isEmpty {
                 transcript.segments.append(.init(id: UUID().uuidString, provider: task.conversationProvider, startedAt: .now, handoffDelivered: true))
             }

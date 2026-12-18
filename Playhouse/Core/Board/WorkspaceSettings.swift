@@ -334,7 +334,7 @@ package final class PlayhouseDiagnosticsScope: @unchecked Sendable {
 /// What a request's background work needs to keep behaving as part of that
 /// request after the request has returned: its environment, its diagnostics
 /// scope, and the request itself, whose isolation the plugin services' commands
-/// reuse when a change it made raises an event (`PluginServiceHost.origin`).
+/// reuse when a change it made raises an event (`PlayhouseEvents.origin`).
 /// `Task.detached` doesn't inherit task-local values.
 package struct PlayhouseRequestContext: Sendable {
     @TaskLocal package static var diagnosticsScope: PlayhouseDiagnosticsScope?
@@ -344,13 +344,13 @@ package struct PlayhouseRequestContext: Sendable {
     package var origin: BridgeRequest? = nil
 
     @MainActor package static func capture() -> PlayhouseRequestContext {
-        PlayhouseRequestContext(environment: PlayhouseProcessEnvironment.requestEnvironment, scope: diagnosticsScope, origin: PluginServiceHost.origin)
+        PlayhouseRequestContext(environment: PlayhouseProcessEnvironment.requestEnvironment, scope: diagnosticsScope, origin: PlayhouseEvents.origin)
     }
 
     package func run<T>(_ operation: () async throws -> T) async rethrows -> T {
         try await PlayhouseProcessEnvironment.$requestEnvironment.withValue(environment) {
             try await Self.$diagnosticsScope.withValue(scope) {
-                try await PluginServiceHost.$origin.withValue(origin) {
+                try await PlayhouseEvents.$origin.withValue(origin) {
                     try await operation()
                 }
             }

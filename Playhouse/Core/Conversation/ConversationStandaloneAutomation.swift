@@ -254,8 +254,9 @@ extension ConversationManager {
             case .refused(let reason):
                 return try outcome("stalled", states, reason: reason)
             case .merged(let numbers):
-                var result = try outcome("merged", try await tasks.reviewPullRequests(try tasks.taskModel(taskID), includeReviewThreads: true))
-                result.mergedPullRequests = numbers
+                let refreshed = try await tasks.reviewPullRequests(try tasks.taskModel(taskID), includeReviewThreads: true)
+                var result = try outcome(refreshed.contains(where: { !$0.merged }) ? "pending" : "merged", refreshed)
+                if !numbers.isEmpty { result.mergedPullRequests = numbers }
                 return result
             }
         case .pending:

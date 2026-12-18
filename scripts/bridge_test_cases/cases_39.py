@@ -30,18 +30,22 @@ class BridgeTestCases39:
             return record if record.get("lastRun") and not record["running"] else None
         return self.wait_for(settled, "Monitor poll did not settle.")
 
-    # case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
+    # case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
     def test_monitor_configuration_and_history(self):
         invalid = self.call_cli("monitor", "create", "--config", self.monitor_config(intervalSeconds=59), expected_status=2)[0]
         self.assertEqual(invalid["error"]["code"], "invalid_argument")
         self.assertEqual(self.monitor("list"), [])
-        config = self.monitor_config()
+        config = self.monitor_config().read_text(encoding="utf-8")
         monitor = self.assert_success(self.call_cli(
-            "monitor", "create", "--config", "-", input_text=config.read_text(encoding="utf-8")
+            "monitor", "create", "--config", "-", input_text=config
         )[0])
         monitor_id = monitor["id"]
         self.assertTrue(monitor["enabled"])
         self.assertEqual(monitor["configuration"]["timeoutSeconds"], 600)
+        saved_config = self.monitor("get", monitor_id)["configuration"]
+        submitted_config = json.loads(config)
+        for field in ("intervalSeconds", "stopCondition", "action"):
+            self.assertEqual(saved_config[field], submitted_config[field])
         changed = self.monitor("edit", monitor_id, "--config", self.monitor_config(name="Renamed monitor"))
         self.assertEqual(changed["configuration"]["name"], "Renamed monitor")
 
@@ -118,6 +122,36 @@ class BridgeTestCases39:
         self.monitor("disable", expiring["id"])
         self.monitor_tick(31)
         self.assertEqual([item["id"] for item in self.monitor("list")], [monitor_id])
+
+    # case-contract: test_monitor_resumes_task_on_done_event | An event monitor ignores Done transitions of other tasks and interval ticks, then sends a follow-up to a Waiting Response task once its specified prerequisite moves to Done. Repeating the transition leaves one follow-up, and monitor delivery works with the pull request mode service disabled.
+    def test_monitor_resumes_task_on_done_event(self):
+        source, other, waiting = [self.create_task(name, provider="codex")["id"]
+                                  for name in ("Prerequisite", "Other task", "Waiting task")]
+        self.seed_task_status("Review", source, other)
+        self.complete_fixture_turn(waiting, outcome="waiting-response", expected_status="Waiting Response")
+        fixture = self.data_directory / "codex-fixture"
+        environment = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(fixture)}
+        self.assert_success(self.call_cli("plugin", "disable", "--id", "pull-request-mode")[0])
+        message = "Resume after the prerequisite"
+        action = {"kind": "script", "text": (
+            f'"$PLAYHOUSE_CLI" conversation send {waiting} --message "{message}" '
+            '--answer color=Blue --answer token=fixture-secret'
+        )}
+        trigger = {"name": "task.statusChanged", "fields": {"taskID": source, "to": "Done"}, "once": True}
+        invalid = self.call_cli("monitor", "create", "--config", self.monitor_config(
+            eventTrigger={**trigger, "name": "unknown"}), expected_status=2)[0]
+        self.assertEqual(invalid["error"]["code"], "invalid_argument")
+        monitor = self.monitor("create", "--config", self.monitor_config(action=action, eventTrigger=trigger))
+        self.assertNotIn("nextRun", monitor)
+        self.assert_success(self.call_cli("task", "move", other, "Done")[0])
+        self.monitor_tick(61)
+        self.assertNotIn("lastRun", self.monitor("get", monitor["id"]))
+        self.assert_success(self.call_cli("task", "move", source, "Done", extra_environment=environment)[0])
+        self.assertTrue(self.wait_for_monitor_settlement(monitor["id"])["completed"])
+        self.seed_task_status("Review", source)
+        self.assert_success(self.call_cli("task", "move", source, "Done", extra_environment=environment)[0])
+        history = self.assert_success(self.call_cli("conversation", "history", waiting)[0])
+        self.assertEqual([entry["text"] for entry in history["messages"] if entry["role"] == "user"].count(message), 1)
 
     # case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.
     def test_monitor_timeout_cancel_and_recover(self):

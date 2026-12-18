@@ -376,23 +376,25 @@ def bounds(tree, node, pid):
     ).stdout.strip()
     if active not in windows:
         return [0, 0, 0, 0]
-    x, y, _, _ = windows[active]
+    x, y, width, height = windows[active]
     popups = [(wx - x, wy - y, ww, wh) for window_id, (wx, wy, ww, wh) in windows.items() if window_id != active]
-    nested = nested_popover_origin(tree, node, popups)
+    nested = nested_popover_origin(tree, node, popups, (width, height))
     if nested is not None:
         return [x + nested[0] + rect[0], y + nested[1] + rect[1], rect[2], rect[3]]
     inset = popover_content_inset(tree, node, popups)
     return [x + rect[0] + inset, y + rect[1] + inset, rect[2], rect[3]]
 
 
-def nested_popover_origin(tree, node, popups):
+def nested_popover_origin(tree, node, popups, window_size):
     """For a node inside a popover opened from another popover (a menu in the Scheduled Tasks
     popover), GTK reports the inner popover and its content relative to the outer popover's
     surface, not the window. Its nearest ancestor the size of one of the app's popup windows,
     but not at that window's place, is the inner popover: the content's offset within it is
     kept, and the popup window gives the origin. The outer popover is an ancestor at its own popup
     window's place: without one, a widget in the window that happens to be the size of an open
-    popup (a 57 by 17 Recall button below a label's tooltip) is no popover. Returns the
+    popup (a 57 by 17 Recall button below a label's tooltip) is no popover. An ancestor whose
+    reported place lies outside the window (the title bar's update buttons, on a surface of their
+    own) can't be a widget of the window, so it needs no outer popover. Returns the
     window-relative offset to add to the node's rectangle, content inset included, or None
     outside a nested popover."""
     if not popups:
@@ -403,6 +405,9 @@ def nested_popover_origin(tree, node, popups):
             break
         chain.append(ancestor)
     rects = extents(tree, chain)
+
+    def outside_window(rect):
+        return rect[0] < 0 or rect[1] < 0 or rect[0] + rect[2] > window_size[0] + 1 or rect[1] + rect[3] > window_size[1] + 1
 
     def at_its_place(rect):
         return any(abs(rect[2] - pw) <= 1 and abs(rect[3] - ph) <= 1 and abs(rect[1] - py) <= 1 and abs(rect[0] - px) <= 8
@@ -415,7 +420,7 @@ def nested_popover_origin(tree, node, popups):
             return None  # a popover of the window itself
         for px, py, pw, ph in popups:
             if abs(rect[2] - pw) <= 1 and abs(rect[3] - ph) <= 1:
-                if any(outer is not None and at_its_place(outer) for outer in rects[index + 1:]):
+                if outside_window(rect) or any(outer is not None and at_its_place(outer) for outer in rects[index + 1:]):
                     inner_content = rects[index - 1] if index > 0 else None
                     margin_reported = inner_content is not None and inner_content[0] - rect[0] > 1
                     inset = NESTED_POPOVER_CONTENT_INSET if margin_reported else POPOVER_CONTENT_INSET

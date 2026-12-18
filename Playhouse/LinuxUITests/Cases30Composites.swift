@@ -530,13 +530,7 @@ extension LinuxUIFixture {
     }
 
     private func c30WindowGeometry(_ id: String) throws -> [Int] {
-        let shape = String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id], status: nil), as: UTF8.self)
-        var values: [String: Int] = [:]
-        for line in shape.split(separator: "\n") {
-            let parts = line.split(separator: "=")
-            if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
-        }
-        return [values["X"] ?? 0, values["Y"] ?? 0, values["WIDTH"] ?? 0, values["HEIGHT"] ?? 0]
+        try xWindowFrame(id)
     }
 
     private func c30ActiveWindow() throws -> String {

@@ -10,7 +10,7 @@ extension ConversationManager {
         modelID: String? = nil, replacingID: String? = nil, followsRecorded: Bool = false, _ message: ConversationMessage
     ) {
         do {
-            try transcripts.mutate(taskID, turns: .turn(turnID)) { transcript in
+            try transcripts.mutate(taskID, turns: .turn(turnID).with(activities: .none)) { transcript in
                 // `.turn` also loads the latest turn; a message whose turn is gone is
                 // dropped rather than attached to another turn.
                 guard let index = transcript.turns.lastIndex(where: { $0.id == turnID }) else {
@@ -96,8 +96,11 @@ extension ConversationManager {
     package func recordTurnActivity(taskID: UUID, turnID: String, provider: ConversationProvider = .claude, _ activity: ConversationActivity) -> String? {
         // Loads only the turns this update can touch: its own turn, wherever an
         // activity with the same background task lives, and wherever that
-        // activity's background agent report already sits.
+        // activity's background agent report already sits. Of their activities it loads
+        // only those it can touch, so recording a call costs the same however many the
+        // turn has made.
         var selection = ConversationTranscriptStore.TurnSelection(turnIDs: [turnID])
+        selection.activities = .touched(id: activity.id, backgroundTaskID: activity.backgroundTaskID, compactions: activity.isContextCompaction)
         selection.backgroundTaskID = activity.backgroundTaskID
         selection.messageIDs = [ConversationTranscriptStore.backgroundAgentReportMessagePrefix + activity.id]
         var recordedAnchor: String?
@@ -245,7 +248,7 @@ extension ConversationManager {
         guard let segment = transcript.segments.last else { return nil }
         guard !segment.handoffDelivered else { return (segment.id, nil) }
         // Only an undelivered handoff needs to know which turns each segment owns.
-        transcript = try transcripts.read(task.id, turns: .all, includeImages: false)
+        transcript = try transcripts.read(task.id, turns: .all.with(activities: .none), includeImages: false)
         let history = try await history(taskID: task.id, includesImageData: false)
         let current = transcript.segments.count - 1
         let previousOwnSegment = transcript.segments[..<current].lastIndex { $0.provider == provider }

@@ -318,7 +318,7 @@ extension ConversationManager {
         let segment = transcript.segments.last.map { (segmentID: $0.id, handoff: String?.none) }
         // The reattached run carries on in the turn it started, the transcript's newest,
         // since a task runs one turn at a time.
-        guard let localTurn = try transcripts.read(taskID, turns: .all, includeImages: false).turns.last else { return false }
+        guard let localTurn = try transcripts.read(taskID, turns: .latest.with(activities: .none), includeImages: false).turns.last else { return false }
         let recording = TurnRecording()
         recording.selfStartedTurnBaseline = client.selfStartedTurnCount(threadID: threadID)
         if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }
@@ -922,7 +922,7 @@ extension ConversationManager {
     /// The chat's turns with their messages, from Playhouse's own transcript store for either
     /// provider, so recovery never waits on one.
     package func standaloneChatTranscriptMessages(taskID: UUID) -> [ConversationMessage] {
-        let turns = (try? transcripts.read(taskID, turns: .all, includeImages: false).turns) ?? []
+        let turns = (try? transcripts.read(taskID, turns: .all.with(activities: .none), includeImages: false).turns) ?? []
         return turns.flatMap { turn in
             turn.messages.map { message in
                 var message = message
@@ -1128,6 +1128,22 @@ extension ConversationManager {
         }
     }
 
+    func asyncQuestionFollowUpMode(taskID: UUID, itemID: String) async -> ConversationMode {
+        guard let directory = try? transcripts.databaseURL.deletingLastPathComponent() else { return .plan }
+        let mode = try? await PlayhouseBackgroundOperation.run {
+            let store = try ConversationTranscriptStore.open(directory: directory)
+            let selection = ConversationTranscriptStore.TurnSelection(messageIDs: [itemID]).with(activities: .none)
+            let transcript = try store.read(taskID, turns: selection, includeImages: false)
+            guard let turn = transcript.turns.first(where: { turn in
+                turn.messages.contains { $0.id == itemID && $0.asyncQuestions != nil }
+            }) else { return ConversationMode.plan }
+            if transcript.planTurnIDs?.contains(turn.id) == true { return .plan }
+            return turn.messages.first(where: { $0.role == .user })?.submittedMode ?? .plan
+        }
+        // Older transcripts may not establish the mode. Keep these answers in Plan.
+        return mode ?? .plan
+    }
+
     package func dispatchQueuedMessages(
         taskID: UUID,
         mode: ConversationMode,
@@ -1161,12 +1177,20 @@ extension ConversationManager {
                 // and, however delivery ends, its removal or return as needs-action.
                 Self.bumpVisibleRevision(taskID)
                 defer { Self.bumpVisibleRevision(taskID) }
+                let dispatchMode: ConversationMode
+                if let answerMode = item.asyncAnswerMode {
+                    dispatchMode = answerMode
+                } else if let questionID = item.asyncQuestionItemID {
+                    dispatchMode = await asyncQuestionFollowUpMode(taskID: taskID, itemID: questionID)
+                } else {
+                    dispatchMode = mode
+                }
                 do {
                     _ = try await send(
                         taskID: taskID,
                         text: item.text,
                         imageDataURLs: item.imageDataURLs ?? [],
-                        mode: mode,
+                        mode: dispatchMode,
                         modelID: modelID,
                         retainQueuedMessagesOnFailure: false,
                         // Its row left the queue at the claim; its message enters the

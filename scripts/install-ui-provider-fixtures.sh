@@ -56,3 +56,4 @@ for fixture in subagent context-compaction tool-activity long-history-success lo
 done
 
 cp "${repository_root}/scripts/fixtures/monitor-provider-fixture.py" "${fixture_root}/monitor-provider-fixture.py"
+cp "${repository_root}/scripts/fixtures/artifact-preview.pdf" "${repository_root}/scripts/fixtures/artifact-preview.mp4" "${fixture_root}/"

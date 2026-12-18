@@ -6,7 +6,7 @@ import Foundation
 /// through its view or its daemon service. The payload is plain JSON.
 package struct PluginEvent: Equatable, Sendable {
     /// A task moved between board columns: `{taskID, from, to}` (statuses as the board names them).
-    package static let taskStatusChanged = "task.statusChanged"
+    package static let taskStatusChanged = PlayhouseEventName.taskStatusChanged
     /// The app became the active application: `{}`.
     package static let appFocus = "app.focus"
     /// A plugin's saved state changed: `{pluginID, key, value}`, targeted at that plugin.
@@ -19,7 +19,7 @@ package struct PluginEvent: Equatable, Sendable {
     /// first mounted, so it can refresh what an earlier launch left.
     package static let appLaunched = "app.launched"
 
-    package static let names = [taskStatusChanged, appFocus, pluginStateChanged, appLaunched, agentFinished]
+    package static let names = [taskStatusChanged, appFocus, pluginStateChanged, appLaunched, agentFinished, PlayhouseEventName.pullRequestMerged]
 
     package var name: String
     package var payload: [String: PluginValue] = [:]

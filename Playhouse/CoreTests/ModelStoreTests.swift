@@ -26,12 +26,13 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (9, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (11, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
             "conversationModelIDsData", "savedPrompt", "pendingSubmittedPrompt", "hasUnsentDraft", "draftEditedAt",
-            "workspaceRootPathsData", "repositoryWorktreesData", "pastRepositoryWorktreesData", "linkedPullRequestsData", "contextFolderPathsData",
+            "workspaceRootPathsData", "repositoryWorktreesData", "pastRepositoryWorktreesData", "linkedPullRequestsData",
+            "confirmedPullRequestMergesData", "contextFolderPathsData",
             "draftImageDataURLsData", "pendingAnnotationsData", "sideChatsData", "conversationActivityDurationsData",
             "answeredAsyncQuestionIDsData", "viewedWorkspaceChangesData", "totalInputTokens", "totalOutputTokens",
             "totalCacheReadTokens", "totalCacheCreationTokens", "callUsageSnapshotsData", "autoCreatePullRequestOnReview",
@@ -350,6 +351,9 @@ final class ModelStoreTests: XCTestCase {
                 try db.execute(sql: "DROP TABLE board_labels")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN dependencyIDsData")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN dependenciesMetAt")
+                try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN confirmedPullRequestMergesData")
+                try db.execute(sql: "DROP INDEX monitors_event")
+                try db.execute(sql: "ALTER TABLE monitors DROP COLUMN eventName")
                 try db.execute(sql: "PRAGMA user_version = \(ModelStoreSchema.version - 1)")
             }
         }
@@ -374,8 +378,14 @@ final class ModelStoreTests: XCTestCase {
         reopened.insert(dependency)
         let older = try XCTUnwrap(try reopened.fetch(ModelFetch<BoardTask>(.equals("title", "Older store"))).first)
         older.dependencyIDs = [dependency.id]
+        XCTAssertNil(older.confirmedPullRequestMergesData)
+        older.confirmedPullRequestMergesData = try JSONEncoder().encode(["github.com/test/repo/pull/1"])
         try reopened.save()
         let again = PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL))
-        XCTAssertEqual(try again.fetch(ModelFetch<BoardTask>(.equals("title", "Older store"))).first?.dependencyIDs, [dependency.id])
+        let upgraded = try XCTUnwrap(try again.fetch(ModelFetch<BoardTask>(.equals("title", "Older store"))).first)
+        XCTAssertEqual(upgraded.dependencyIDs, [dependency.id])
+        XCTAssertEqual(upgraded.confirmedPullRequestMergesData, older.confirmedPullRequestMergesData)
+        let monitorColumns = try container.pool.read { try $0.columns(in: "monitors").map(\.name) }
+        XCTAssertTrue(monitorColumns.contains("eventName"))
     }
 }

@@ -521,13 +521,13 @@ package final class ModelQuery<Model: PersistentModel> {
 }
 
 package enum ModelStoreSchema {
-    package static let tables = [BoardTask.tableName, StandaloneChat.tableName, BoardEpic.tableName, BoardLabel.tableName]
+    package static let tables = [BoardTask.tableName, StandaloneChat.tableName, BoardEpic.tableName, BoardLabel.tableName, StoredConversationArtifact.tableName]
     /// Bump when a persisted property is added, so existing stores gain its column. A store
     /// already at this version is used as it is: a column missing from it is an error that
     /// reads report, never something papered over.
     /// `ModelStoreTests.testTheSchemaVersionMatchesThePersistedColumns` fails until the
     /// version and its recorded column list there are updated together.
-    package static let version = 9
+    package static let version = 11
 
     package static func migrate(_ db: Database) throws {
         guard try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0 < version else { return }
@@ -546,6 +546,7 @@ package enum ModelStoreSchema {
         case StandaloneChat.tableName: columnList(StandaloneChat.self)
         case BoardEpic.tableName: columnList(BoardEpic.self)
         case BoardLabel.tableName: columnList(BoardLabel.self)
+        case StoredConversationArtifact.tableName: columnList(StoredConversationArtifact.self)
         default: preconditionFailure("\(table) is not a table of the model store.")
         }
     }
@@ -564,12 +565,14 @@ package enum ModelStoreSchema {
         try prepareTable(StandaloneChat.self, db)
         try prepareTable(BoardEpic.self, db)
         try prepareTable(BoardLabel.self, db)
+        try prepareTable(StoredConversationArtifact.self, db)
         try db.execute(sql: """
             CREATE INDEX IF NOT EXISTS board_tasks_by_status ON board_tasks(statusRawValue, createdAt);
             CREATE INDEX IF NOT EXISTS board_tasks_active_schedule ON board_tasks(id)
                 WHERE scheduleKindRawValue IS NOT NULL AND NOT schedulePaused;
             CREATE INDEX IF NOT EXISTS board_tasks_pending_continue ON board_tasks(id) WHERE limitContinueAt IS NOT NULL;
             CREATE INDEX IF NOT EXISTS board_tasks_by_epic ON board_tasks(epicID);
+            CREATE INDEX IF NOT EXISTS conversation_artifacts_by_task ON conversation_artifacts(taskID, createdAt);
             CREATE INDEX IF NOT EXISTS standalone_chats_by_parallel ON standalone_chats(parallelOfChatID);
             """)
     }

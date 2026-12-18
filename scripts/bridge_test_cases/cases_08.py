@@ -193,7 +193,7 @@ class BridgeTestCases08:
         response, _ = self.call_cli("task", "delete", broken_id)
         self.assertTrue(self.assert_success(response)["deleted"])
         self.assertFalse(broken_worktree.exists())
-    # case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and its built-in plugin rows lead with the icons plugin list reports; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge.
+    # case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and every built-in plugin row (Changes, Pull request mode, Pull requests, Agents info, Scheduled Tasks, Built-in Commands) leads with the icon plugin list reports, each one the app bundles a Linux glyph for; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge. The desktop's own theme changes none of this: the Plugins and Debug menus' titles share one height, drawn in the appearance's label color on Linux, whose app bar draws them, and on Linux, under a desktop GTK theme unlike GTK's own, the board, Settings, its Theme menu and the repository popover show none of the theme's colors.
     def test_whole_screen_appearance(self):
         for theme in ("dark", "light"):
             self.assert_success(self.call_cli("settings", "set-appearance", theme)[0])
@@ -263,6 +263,10 @@ class BridgeTestCases08:
             "agents-info": "gauge.with.dots.needle.33percent", "scheduled-tasks": "clock", "built-in-commands": "command",
         })
         self.assertTrue(all(plugin["valid"] for plugin in plugins if plugin["builtIn"]), "Each built-in plugin's row shows its own icon.")
+        # Each is a Playhouse icon, which Linux bundles a glyph for (any other name draws a stand-in there).
+        playhouse = Path(__file__).resolve().parent.parent / "Playhouse"
+        bundled = {path.stem for path in (playhouse / "Resources/LinuxIcons").glob("*.svg")}
+        self.assertEqual(set(icons.values()) - bundled, set(), "Every built-in plugin's icon has a bundled Linux glyph.")
 
     # case-contract: test_default_parent_settings_read_write_clear_and_validation | The default parent can be read, changed, cleared, and an unavailable path is rejected; a fresh CLI read and repository discovery use the persisted parent. Dark and Light appearance choices persist, the removed PR conflict preference is absent from CLI/XPC and Settings, and appearance changes update the open Settings picker. Clearing the default parent does not change roots already saved on a task. Launching with no folder set opens the Suggestions from prompt, which asks for the folder that holds the user's Git repositories and can't be dismissed: it has no Not Now or close button and Escape leaves it open. Cancelling its folder panel returns to the prompt, and choosing a folder there saves it as the default parent and closes it. With the folder cleared again, no root notice sits above the composer, and a send or a schedule without a folder reopens the prompt, keeping the message as the draft and saving no schedule. Changing the suggestion folder from a conversation's repository picker reopens the picker on the new folder, and it never lists the previous folder's repositories, not even while the new list loads.
     def test_default_parent_settings_read_write_clear_and_validation(self):
@@ -641,7 +645,7 @@ class BridgeTestCases08:
         self.assertEqual(returned["savedPrompt"], failed_prompt)
         self.assertIsNone(returned.get("pendingSubmittedPrompt"))
         self.assertNotEqual(returned["status"], "In Progress")
-    # case-contract: test_composer_draft_autosaves_during_active_turn | Composer text typed while the agent responds is autosaved as an unsent draft together with its attached image, without ending the turn's submitted prompt or changing its status, and malformed draft images fail validation without changing the draft. A follow-up queued from elsewhere and dispatched after the turn does not replace the draft, which stays saved after the turn ends and is restored to the composer with its image after navigating away and after an app restart. Text steered or queued from the composer leaves the saved draft and does not reappear after the turn, and sending the draft clears it, its images leaving once the turn starts. A submitted prompt whose turn never started returns to the composer with its images, together with the draft typed after it.
+    # case-contract: test_composer_draft_autosaves_during_active_turn | Composer text typed while the agent responds is autosaved as an unsent draft together with its attached image, without ending the turn's submitted prompt or changing its status, and malformed draft images fail validation without changing the draft. A follow-up queued from elsewhere and dispatched after the turn does not replace the draft, which stays saved after the turn ends and is restored to the composer with its image after navigating away and after an app restart. Text steered or queued from the composer leaves the saved draft and does not reappear after the turn, and sending the draft clears it, its images leaving once the turn starts. A submitted prompt whose turn never started returns to the composer with its images, together with the draft typed after it. Draft clears record previous and stored byte counts without draft content, and revision-guarded composer clears correlate the queue handoff with the store write.
     def test_composer_draft_autosaves_during_active_turn(self):
         task_id = self.create_task(title="Draft beside an active turn")["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -712,11 +716,36 @@ class BridgeTestCases08:
         self.assertTrue(settled["hasUnsentDraft"])
         self.assertEqual(settled["draftImageDataURLs"], saved["draftImageDataURLs"])
 
+        stale_clear = self.assert_success(self.call_cli(
+            "task", "draft", task_id, "--text", "", "--if-draft-revision", "1",
+        )[0])
+        self.assertEqual(stale_clear["savedPrompt"], typed_draft)
         # The composer hands a steered or queued draft off by saving the emptied composer.
-        cleared = self.assert_success(self.call_cli("task", "draft", task_id, "--text", "")[0])
+        cleared = self.assert_success(self.call_cli(
+            "task", "draft", task_id, "--text", "", "--if-draft-revision", str(settled["draftRevision"]),
+        )[0])
         self.assertIsNone(cleared.get("savedPrompt"))
         self.assertEqual(cleared["draftImageDataURLs"], [])
         self.assertFalse(cleared["hasUnsentDraft"])
+        draft_log = self.data_directory / "Diagnostics.jsonl"
+        deadline = time.monotonic() + 5
+        while True:
+            writes = [json.loads(line) for line in draft_log.read_text(encoding="utf-8").splitlines()]
+            clears = [entry for entry in writes if entry.get("event") == "task.draft.write.succeeded"
+                      and entry.get("taskID") == task_id and entry.get("storedDraftBytes") == "0"
+                      and entry.get("previousDraftBytes") == str(len(typed_draft.encode("utf-8")))]
+            if clears or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        self.assertTrue(clears, "The successful clear reports previous and stored byte counts.")
+        self.assertTrue(clears[-1].get("previousRevision"))
+        self.assertEqual(clears[-1]["expectedRevision"], clears[-1]["previousRevision"])
+        self.assertNotIn(typed_draft, json.dumps(clears[-1]))
+        skipped = [entry for entry in writes if entry.get("event") == "task.draft.write.skipped"
+                   and entry.get("taskID") == task_id and entry.get("expectedRevision") == "1.0"]
+        self.assertTrue(skipped, "The stale revision should be diagnosed without clearing the draft.")
+        self.assertEqual(skipped[-1]["previousRevision"], clears[-1]["previousRevision"])
+        self.assertNotIn(typed_draft, json.dumps(skipped[-1]))
         # A CLI prompt write does not consume draft images, so the image stays the unsent draft.
         self.assert_success(self.call_cli("task", "draft", task_id, "--text", "", "--image", image)[0])
         unmarked = self.assert_success(self.call_cli("task", "prompt", task_id, "--text", "")[0])

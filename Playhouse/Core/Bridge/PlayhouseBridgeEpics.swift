@@ -1,12 +1,9 @@
 import Foundation
 
 extension PlayhouseBridgeRuntime {
-    /// The bridge's epic commands. `deleteTask` deletes one board task the way `task delete`
-    /// does, stopping its agent and removing its worktrees, for `epic delete --delete-tasks`.
     package func epicOperation(
         _ request: BridgeRequest,
-        taskManager: BoardTaskManager,
-        deleteTask: (UUID) async throws -> Void
+        taskManager: BoardTaskManager
     ) async throws -> BridgeValue {
         switch request.command {
         case "epic.list":
@@ -30,19 +27,14 @@ extension PlayhouseBridgeRuntime {
         case "epic.reopen":
             return try Self.value(try await taskManager.reopenEpic(Self.epicID(request)))
         case "epic.delete":
-            let id = try Self.epicID(request)
-            let deletesTasks = request.arguments["deleteTasks"]?.bool == true
-            let taskIDs = try taskManager.epicTaskIDs(id)
-            if deletesTasks {
-                // Each task goes the way `task delete` takes it; a failure leaves the epic and
-                // the tasks not yet deleted, so the delete can be retried.
-                for taskID in taskIDs { try await deleteTask(taskID) }
-            }
-            try await taskManager.deleteEpic(id)
+            let result = try await taskManager.deleteEpic(
+                Self.epicID(request),
+                deleteBacklogTasks: request.arguments["deleteTasks"]?.bool == true
+            )
             return .object([
                 "deleted": .boolean(true),
-                "deletedTaskIDs": .array(deletesTasks ? taskIDs.map { .string($0.uuidString) } : []),
-                "ungroupedTaskIDs": .array(deletesTasks ? [] : taskIDs.map { .string($0.uuidString) }),
+                "deletedTaskIDs": .array(result.deletedTaskIDs.map { .string($0.uuidString) }),
+                "ungroupedTaskIDs": .array(result.ungroupedTaskIDs.map { .string($0.uuidString) }),
             ])
         default:
             throw BridgeCommandError(code: "unsupported_command", message: "Unknown epic command \(request.command).")

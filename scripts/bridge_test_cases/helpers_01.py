@@ -1,3 +1,5 @@
+import fcntl
+
 from test_bridge_support import *
 from test_bridge_support import __file__
 from bridge_test_cases.probes import compile_cached
@@ -87,6 +89,9 @@ class BridgeTestHelpers01:
                     # A newest answer taller than the transcript viewport, so a conversation opened
                     # on its question differs visibly from one opened at its end.
                     answer = "\n\n".join([answer, *(f"Long history closing paragraph {number:02d}." for number in range(1, 31))])
+                elif tall_latest_answer and 21 <= index <= 58:
+                    # Keep ten viewport heights shorter than the newest stored page.
+                    answer = "\n\n".join([answer, *(f"Earlier answer paragraph {n}." for n in range(1, 6))])
                 activities = []
                 if index == 21 and mid_history_command:
                     # A mid-history call whose output runs past the clipped lines, so the UI can
@@ -97,6 +102,13 @@ class BridgeTestHelpers01:
                         "durationMs": 5, "isContextCompaction": False, "afterMessageID": "item_long_history_user_21",
                         "output": "".join(f"history-file-{line}.txt\n" for line in range(1, 7)),
                     })
+                if index == 20 and mid_history_command:
+                    # The turn before it ran three commands so long that one history read has room for two.
+                    activities += [{
+                        "id": f"item_long_history_script_{number}", "tool": "Bash", "title": f"Running script {number}",
+                        "input": f"script {number}", "output": "x" * 900_000,
+                        "detail": "", "status": "completed", "isContextCompaction": False, "afterMessageID": "item_long_history_user_20",
+                    } for number in range(1, 4)]
                 messages = [(f"item_long_history_user_{index}", "user", f"Long history user {index:02d}.")]
                 if index == 60 and latest_commentary:
                     messages.append(("item_long_history_commentary_60", "commentary", "Long history commentary 60."))
@@ -163,9 +175,14 @@ class BridgeTestHelpers01:
         self.assertEqual(response.get("error", {}).get("code"), code)
     def diagnostic_events(self):
         path = self.data_directory / "Diagnostics.jsonl"
-        if not path.is_file():
-            return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        # The diagnostics writer holds this lock while appending and rotating.
+        with path.with_suffix(".jsonl.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            try:
+                snapshot = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return []
+        return [json.loads(line) for line in snapshot.splitlines() if line.strip()]
     def create_task(self, title="Bridge task", roots=None, provider=None):
         if roots is None:
             roots = [self.primary]
@@ -436,7 +453,11 @@ class BridgeTestHelpers01:
         set) and returns that command's logged result; the turn itself keeps running."""
         output = Path(str(executable) + ".reattach-close-turn-output")
         before = len(self.jsonl(output))
-        Path(str(executable) + ".reattach-close-turn").write_text(new_title or "", encoding="utf-8")
+        marker = Path(str(executable) + ".reattach-close-turn")
+        staging = marker.with_suffix(".reattach-close-turn.tmp")
+        # The running provider may consume the marker as soon as it exists.
+        staging.write_text(new_title or "", encoding="utf-8")
+        staging.replace(marker)
         self.wait_for(lambda: len(self.jsonl(output)) > before, "The held chat turn runs close-turn.")
         result = self.jsonl(output)[-1]
         self.assertEqual(result["returncode"], 0, result)

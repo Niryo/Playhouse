@@ -75,6 +75,11 @@ struct MonitorStepRunner: Sendable {
         let stepEnvironment = environment
         return try await withThrowingTaskGroup(of: Bool.self) { tasks in
             tasks.addTask {
+                if configuration.eventTrigger?.once == true {
+                    _ = try await run(configuration.action, isStop: false, configuration: configuration,
+                                      environment: stepEnvironment, recordProcess: recordProcess)
+                    return true
+                }
                 let stop = try await run(configuration.stopCondition, isStop: true, configuration: configuration,
                                          environment: stepEnvironment, recordProcess: recordProcess)
                 if !stop {

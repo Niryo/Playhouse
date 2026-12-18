@@ -49,6 +49,7 @@ struct PlayhouseApp: App {
         // The built-in plugins' services run in the daemon; a change this
         // window saves itself (a card dragged to Review) reaches them there.
         let eventClient = DaemonClient()
+        PlayhouseEvents.relayToDaemon(using: eventClient)
         PluginServiceHost.forward = { event in
             Task { @MainActor in
                 do {
@@ -80,6 +81,9 @@ struct PlayhouseApp: App {
         } catch {
             fatalError("Couldn't open the Playhouse task store: \(error.localizedDescription)")
         }
+        #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+        TranscriptBenchmark.appEnvironment = (modelContainer, runtime, registry)
+        #endif
     }
 
     var body: some Scene {
@@ -117,7 +121,9 @@ struct PlayhouseApp: App {
         .defaultSize(width: 1000, height: 760)
 
         Settings {
+            // The Settings window's height; each tab's form fills it and sets the width.
             WorkspaceSettingsView()
+                .frame(height: 420)
                 .environment(updateController)
                 .defaultAppStorage(appPreferences)
         }

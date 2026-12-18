@@ -54,8 +54,6 @@ final class CallTokenUsageTests: XCTestCase {
         let report = ConversationActivity(id: "toolu_report", title: "Running \(Self.reportCommand)", detail: "", status: "completed", tool: "Bash", turnID: "turn", input: Self.reportCommand, afterMessageID: "msg_commentary")
         let stash = ConversationActivity(id: "toolu_stash", title: "Running git stash push", detail: "", status: "completed", tool: "Bash", turnID: "turn", input: "git stash push", afterMessageID: "msg_commentary")
         XCTAssertTrue(report.isTimelineToolCall, "A Playhouse report call is a timeline tool call.")
-        XCTAssertEqual(ConversationActivity.visibleTimelineActivities([report, stash], visibleMessageIDs: ["msg_commentary"], excludedTurnIDs: []).map(\.id),
-                       ["toolu_report", "toolu_stash"], "No call is left out of the timeline.")
 
         let reportUsage = ConversationTokenUsage(inputTokens: 2, outputTokens: 383, cacheReadTokens: 13_162, cacheCreationTokens: 39_412)
         let stashUsage = ConversationTokenUsage(inputTokens: 2, outputTokens: 364, cacheReadTokens: 52_574, cacheCreationTokens: 1_902)

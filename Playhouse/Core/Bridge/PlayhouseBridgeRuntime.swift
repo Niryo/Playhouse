@@ -11,7 +11,7 @@ package final class PlayhouseBridgeRuntime {
     ) async -> BridgeResponse {
         // A change this request saves raises plugin events whose services run
         // their bridge commands as this request: same store, settings and fixtures.
-        await PluginServiceHost.$origin.withValue(request) {
+        await PlayhouseEvents.$origin.withValue(request) {
             await PlayhouseDiagnostics.$actionID.withValue(request.actionID?.uuidString) {
                 await PlayhouseDiagnostics.$bridgeRequestID.withValue(request.id) {
                     let started = DispatchTime.now().uptimeNanoseconds
@@ -56,6 +56,20 @@ package final class PlayhouseBridgeRuntime {
         // CPU samples also live only in this process's memory (the real PIDs).
         if request.command == "conversation.cpuUsage" || request.command == "conversation.cpuUsage.subscribe" {
             return await conversationCPUUsageResponse(request, eventHandler: eventHandler)
+        }
+
+        if request.command == "events.subscribe" {
+            let events = PlayhouseEvents.stream { _, origin in
+                origin?.command != "events.receive" && origin?.dataDirectory == request.dataDirectory
+            }
+            await PlayhouseDiagnostics.endBatch()
+            for await event in events {
+                if Task.isCancelled { break }
+                if let payload = try? BridgeValue.encoding(event) {
+                    eventHandler(BridgeEvent(requestID: request.id, type: "domain_event", payload: payload))
+                }
+            }
+            return .success(request, result: .null)
         }
 
         do {
@@ -567,11 +581,7 @@ package final class PlayhouseBridgeRuntime {
                 }
             case "epic.list", "epic.get", "epic.create", "epic.rename", "epic.add", "epic.remove",
                  "epic.expand", "epic.collapse", "epic.done", "epic.reopen", "epic.delete":
-                result = try await epicOperation(request, taskManager: taskManager) { taskID in
-                    let clients = conversationClients()
-                    let conversations = ConversationManager(tasks: taskManager, clients: clients, settingsManager: settings)
-                    try await conversations.deleteTask(taskID, diagnostics: clients.codex.diagnosticFields())
-                }
+                result = try await epicOperation(request, taskManager: taskManager)
             case "task.start":
                 let scheduler = TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
                 result = try Self.value(try await scheduler.startFromBacklog(request.requiredUUID("taskID")))
@@ -623,7 +633,8 @@ package final class PlayhouseBridgeRuntime {
                 #endif
                 let reconciled = try await taskManager.reconcileLifecycleStatusOnOpen(taskID, clients: clients)
                 let conversations = ConversationManager(
-                    tasks: taskManager, clients: clients, settingsManager: settings, defersHistoryImages: request.defersHistoryImages
+                    tasks: taskManager, clients: clients, settingsManager: settings, defersHistoryImages: request.defersHistoryImages,
+                    defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
                 )
                 let messageLimit = try request.optionalHistoryLimit("limit")
                 let history = try Self.value(await conversations.history(
@@ -635,7 +646,10 @@ package final class PlayhouseBridgeRuntime {
                     beforeMessageID: request.arguments["before"]?.string,
                     afterMessageID: request.arguments["after"]?.string,
                     chatPageID: request.arguments["page"]?.string,
-                    includesImageData: true
+                    includesImageData: true,
+                    keepsLiveToolCalls: (try? taskManager.hasConversationTurnReservation(taskID)) == true,
+                    checkingSubmission: request.arguments["checkSubmission"]?.string,
+                    submittedAfter: request.arguments["submittedAfter"]?.string
                 ))
                 // A window opening the task reads the record this read reconciled, rather than
                 // reconciling it again in a request of its own.
@@ -645,11 +659,41 @@ package final class PlayhouseBridgeRuntime {
                 } else {
                     result = history
                 }
+            case "conversation.tool-calls":
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                let offset = request.arguments["offset"]?.string ?? "0"
+                guard let offset = Int(offset) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "The tool call offset must be an integer.")
+                }
+                result = try Self.value(await conversations.toolCalls(
+                    taskID: request.requiredUUID("taskID"), turnID: request.requiredString("turn"),
+                    firstID: request.requiredString("first"), lastID: request.requiredString("last"),
+                    usesTimelineOrder: request.arguments["timelineOrder"]?.bool == true, offset: offset
+                ))
             case "conversation.images":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 result = try Self.value(await conversations.messageImages(
                     taskID: request.requiredUUID("taskID"), messageIDs: request.arguments["messages"]?.strings ?? []
                 ))
+            case "conversation.artifact.begin", "conversation.artifact.publish", "conversation.artifact.list":
+                let taskID = try request.requiredUUID("taskID")
+                let artifacts = ConversationArtifactManager(context: context)
+                if request.command == "conversation.artifact.list" {
+                    _ = try taskManager.conversationSubject(taskID)
+                    result = try Self.value(artifacts.list(taskID: taskID))
+                } else {
+                    result = try await taskManager.withTaskOperationLock(taskID) {
+                        _ = try taskManager.conversationSubject(taskID)
+                        if request.command == "conversation.artifact.begin" {
+                            return try Self.value(artifacts.begin(
+                                taskID: taskID, title: request.requiredString("title"), format: request.requiredString("format")
+                            ))
+                        }
+                        return try Self.value(await artifacts.publish(
+                            taskID: taskID, artifactID: request.requiredUUID("artifactID")
+                        ))
+                    }
+                }
             case "conversation.present-image":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 result = try Self.value(await conversations.publishImage(
@@ -817,6 +861,13 @@ package final class PlayhouseBridgeRuntime {
                 result = .object(["pluginID": .string(id), "enabled": .boolean(enabled), "revision": .integer(settings.bumpPluginsRevision())])
             // An app event (`app.focus`, or a change a window saved itself) for
             // the built-in plugins' services, which run here in the daemon.
+            case "events.receive":
+                guard let event: PlayhouseEvent = try request.arguments["event"]?.decoded(),
+                      PlayhouseEventName.names.contains(event.name) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Unknown domain event.")
+                }
+                PlayhouseEvents.receive(event)
+                result = .null
             case "plugin.event":
                 let name = try request.requiredString("name")
                 guard PluginEvent.names.contains(name) else {

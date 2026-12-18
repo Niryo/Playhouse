@@ -1,7 +1,7 @@
 import Foundation
 
 extension LinuxUIFixture {
-    // case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
+    // case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
     func test_turn_events_stream_to_a_watcher_that_did_not_send() throws {
         try launchApp()
         guard let executable = ProcessInfo.processInfo.environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] else {
@@ -48,8 +48,15 @@ extension LinuxUIFixture {
         let liveText = try waitFor("assistant-message-*", containing: "Live before release.")
         _ = try waitFor("pause-response-button")
         try assert(liveText.bounds[3] > 0, "Live text is visible before the source turn completes")
+        // A second delta grows the same reply in place rather than adding another message.
+        try Data().write(to: URL(fileURLWithPath: executable + ".reattach-live-more"))
+        let grownText = try waitFor("assistant-message-*", containing: "Live before release. Still streaming.")
+        try assert(grownText.id == liveText.id, "The live reply grows in the same message")
+        _ = try waitFor("pause-response-button")
+        try assert(try queryAll("assistant-message-*", containing: "Live before release.").count == 1,
+                   "The growing reply stays one message")
         try attach("watched-turn-running")
-        try attach("watched-live-reply", elementID: liveText.id)
+        try attach("watched-live-reply", elementID: grownText.id)
         try Data().write(to: release)
         try waitForTurnToSettle()
         sender.waitUntilExit()
@@ -64,6 +71,8 @@ extension LinuxUIFixture {
         let final = try cli(["conversation", "history", id])
         let reply = try watchedMessage(in: final, text: "After restart.")
         _ = try waitFor("assistant-message-\(reply)", matching: { ($0.text ?? $0.name).contains("After restart.") })
+        try assert(try queryAll("assistant-message-*", containing: "Live before release.").count <= 1,
+                   "The live reply is not duplicated when the turn's later text arrives")
         try attach("watched-turn-finished")
         try attach("watched-reply", elementID: "assistant-message-\(reply)")
 

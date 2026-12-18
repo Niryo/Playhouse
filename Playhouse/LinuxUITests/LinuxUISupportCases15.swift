@@ -81,7 +81,7 @@ extension LinuxUIFixture {
     /// sheet, as the macOS `app.sheets.firstMatch.frame`.
     func activeWindowBounds() throws -> [Int] {
         let id = String(decoding: try command("/usr/bin/xdotool", ["getactivewindow"]), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return try xWindowGeometry(id)
+        return try xWindowFrame(id)
     }
 
     /// The bounds of the app's largest visible window other than the one at `excluded`, as the
@@ -89,18 +89,8 @@ extension LinuxUIFixture {
     func windowBounds(excluding excluded: [Int]) throws -> [Int] {
         let ids = String(decoding: try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)]), as: UTF8.self)
             .split(separator: "\n").map(String.init)
-        let candidates = try ids.map(xWindowGeometry).filter { $0 != excluded && $0[2] > 0 }
+        let candidates = try ids.map(xWindowFrame).filter { $0 != excluded && $0[2] > 0 }
         return try unwrap(candidates.max { $0[2] * $0[3] < $1[2] * $1[3] }, "the main window")
-    }
-
-    private func xWindowGeometry(_ id: String) throws -> [Int] {
-        let shape = String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id]), as: UTF8.self)
-        var values: [String: Int] = [:]
-        for line in shape.split(separator: "\n") {
-            let parts = line.split(separator: "=")
-            if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
-        }
-        return [values["X"] ?? 0, values["Y"] ?? 0, values["WIDTH"] ?? 0, values["HEIGHT"] ?? 0]
     }
 
     /// The number of comments the composer's chip reads, or nil when it is absent.

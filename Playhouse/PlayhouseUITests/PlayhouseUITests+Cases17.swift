@@ -9,6 +9,200 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
+    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
+    func test_conversation_artifact_previews() throws {
+        let source = WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui")
+        let executable = dataDirectory.appendingPathComponent("codex-fixture-artifacts-serial-success-wait")
+        try copyFixtureFile(at: source, to: executable)
+        codexFixtureExecutable = executable.path
+        try Data("Playhouse test owns this Codex protocol fixture (v1).\n".utf8)
+            .write(to: dataDirectory.appendingPathComponent(".playhouse-codex-fixture-owner"))
+        let release = URL(fileURLWithPath: executable.path + ".resolve-continue")
+        defer { try? Data().write(to: release) }
+
+        launchApp(defaultParent: fixture.parent.path)
+        let title = "Artifact previews"
+        try createTaskFixture(title: title, roots: [fixture.primary.path])
+        openTask(named: title)
+        let composer = element("message-composer")
+        XCTAssertTrue(composer.waitToExist(timeout: 10))
+        composer.click()
+        composer.typeText("Create my artifact previews.")
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({
+            FileManager.default.fileExists(atPath: executable.path + ".resolve-ready")
+        }, timeout: 20))
+
+        let task = try taskID(named: title)
+        func declare(_ format: String, _ name: String) throws -> (id: String, path: URL) {
+            let result = try XCTUnwrap(try runCLI([
+                "conversation", "artifact", "begin", task, "--title", name, "--format", format,
+            ])["result"] as? [String: Any])
+            return (try XCTUnwrap(result["id"] as? String), URL(fileURLWithPath: try XCTUnwrap(result["stagingPath"] as? String)))
+        }
+        func publish(_ id: String) throws {
+            _ = try runCLI(["conversation", "artifact", "publish", task, id])
+        }
+        let header = element("conversation-header")
+        XCTAssertTrue(header.waitToExist(timeout: 5))
+        let headerWidth = header.frame.width
+        let html = try declare("html", "Overview")
+        let pane = element("artifact-pane")
+        XCTAssertTrue(waitUntil({
+            pane.exists && abs(pane.frame.maxX - header.frame.maxX) <= 2
+        }, timeout: 10))
+        XCTAssertGreaterThanOrEqual(pane.frame.minX + 2, composer.frame.maxX)
+        XCTAssertGreaterThanOrEqual(pane.frame.minY + 2, header.frame.maxY)
+        XCTAssertEqual(pane.frame.maxX, header.frame.maxX, accuracy: 2)
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        func waitForArtifactStatus(_ text: String, timeout: TimeInterval = 10) -> Bool {
+            let status = element("artifact-status-message")
+            return waitUntil({
+                status.exists && (status.label == text || status.value as? String == text)
+            }, timeout: timeout)
+        }
+        XCTAssertTrue(waitForArtifactStatus("Generating…"))
+        let tabStrip = element("artifact-tab-strip")
+        XCTAssertTrue(tabStrip.waitToExist(timeout: 5))
+        XCTAssertLessThanOrEqual(tabStrip.frame.height, 36)
+        XCTAssertEqual(tabStrip.frame.minY, pane.frame.minY, accuracy: 4)
+        attachAppWindowScreenshot(named: "Artifact generating")
+        try Data("<body style=\"background:#9b350e;color:white\"><h1>Artifact overview</h1>".utf8).write(to: html.path)
+        try publish(html.id)
+        XCTAssertTrue(app.webViews.staticTexts["Artifact overview"].waitToExist(timeout: 10))
+        let pdf = try declare("pdf", "Report")
+        let video = try declare("mp4", "Demo")
+        for (artifact, format) in [(pdf, "pdf"), (video, "mp4")] {
+            let fixture = WorkspaceFixture.root.appendingPathComponent("artifact-preview.\(format)")
+            try Data(contentsOf: fixture).write(to: artifact.path)
+            try publish(artifact.id)
+        }
+        let tabs = [html.id, pdf.id, video.id].map { element("artifact-tab-\($0.uppercased())") }
+        for tab in tabs { XCTAssertTrue(tab.waitToExist(timeout: 10)) }
+        XCTAssertLessThan(tabs[0].frame.minX, tabs[1].frame.minX)
+        XCTAssertLessThan(tabs[1].frame.minX, tabs[2].frame.minX)
+        XCTAssertTrue(app.webViews.staticTexts["Artifact overview"].exists, "New tabs preserve the current selection.")
+        try Data("<body style=\"background:#701c86;color:white\"><h1>Updated artifact overview</h1>".utf8).write(to: html.path, options: .atomic)
+        try publish(html.id)
+        XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].waitToExist(timeout: 10))
+        try Data("invalid preview".utf8).write(to: html.path, options: .atomic)
+        let rejected = try runCLI(["conversation", "artifact", "publish", task, html.id], expectedStatus: nil)
+        XCTAssertEqual(rejected["ok"] as? Bool, false)
+        XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].exists)
+        attachAppWindowScreenshot(named: "Artifact HTML preview and tabs")
+
+        let handle = element("artifact-resize")
+        let width = pane.frame.width
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 70, dy: 0)))
+        XCTAssertTrue(waitUntil({ pane.frame.width < width - 20 }, timeout: 5))
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        func assertPreviewColor(_ rgb: (CGFloat, CGFloat, CGFloat)) {
+            XCTAssertTrue(waitUntil({
+                // AVKit composites video separately from the accessibility element capture.
+                guard let visiblePane = regionImage(of: XCUIScreen.main.screenshot(), frames: [pane.frame], padding: 0) else {
+                    return false
+                }
+                return pixelCount(in: visiblePane, step: 4) { color in
+                    abs(color.redComponent - rgb.0) < 0.08 && abs(color.greenComponent - rgb.1) < 0.08
+                        && abs(color.blueComponent - rgb.2) < 0.08
+                } > 120
+            }, timeout: 12), "The pane should draw the fixture’s content.")
+        }
+        tabs[1].click()
+        assertPreviewColor((0.19, 0.35, 0.46))
+        attachAppWindowScreenshot(named: "Artifact PDF preview")
+        element("artifact-tab-\(video.id.uppercased())").click()
+        assertPreviewColor((0.65, 0.88, 0.82))
+        attachScreenshot(named: "Artifact video preview", within: app.windows.firstMatch)
+
+        tabs[0].click()
+        let overview = app.webViews.staticTexts["Updated artifact overview"]
+        XCTAssertTrue(overview.waitToExist(timeout: 10))
+        // Track the native tab title so the result does not depend on when the web view paints.
+        let tabRow = pane.frame.intersection(CGRect(
+            x: pane.frame.minX, y: tabStrip.frame.minY, width: pane.frame.width, height: tabStrip.frame.height
+        ))
+        func overviewTabPosition(in shot: XCUIScreenshot) -> CGFloat? {
+            guard let region = regionImage(of: shot, frames: [tabRow], padding: 0),
+                  let image = region.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            let request = VNRecognizeTextRequest()
+            request.usesLanguageCorrection = false
+            try? VNImageRequestHandler(cgImage: image).perform([request])
+            for observation in request.results ?? [] {
+                guard let text = observation.topCandidates(1).first,
+                      let range = text.string.range(of: "Overview"),
+                      let word = try? text.boundingBox(for: range) else { continue }
+                return word.boundingBox.minX * tabRow.width
+            }
+            return nil
+        }
+        let settledTabPosition = try XCTUnwrap(overviewTabPosition(in: XCUIScreen.main.screenshot()))
+        func clickAndCheckSidebarSlide(_ button: XCUIElement, named name: String) throws {
+            let windowFrame = app.windows.firstMatch.frame
+            var frames: [XCUIScreenshot] = []
+            // XCTest spins the main run loop during the click. Capture there to sample
+            // rendered frames before the click returns with the layout settled.
+            let sampler = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+                frames.append(XCUIScreen.main.screenshot())
+                if frames.count > 24 { frames.removeFirst() }
+            }
+            RunLoop.main.add(sampler, forMode: .common)
+            button.click()
+            sampler.invalidate()
+            let sampledTabs = frames.compactMap { shot in
+                overviewTabPosition(in: shot).map { (shot: shot, position: $0) }
+            }
+            let capturedSlide = sampledTabs.first { sample in
+                let position = sample.position
+                return position > settledTabPosition + 14
+            }?.shot
+            let frame = try XCTUnwrap(
+                capturedSlide,
+                "\(name) should show an intermediate frame at the right edge. Resting x: \(settledTabPosition). "
+                    + "Tab positions from \(frames.count) frames: \(sampledTabs.map(\.position))."
+            )
+            let image = try XCTUnwrap(regionImage(of: frame, frames: [windowFrame], padding: 0))
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let hideSidebar = element("hide-artifacts")
+        XCTAssertEqual(hideSidebar.label, "Hide artifacts sidebar")
+        attachElementScreenshot(hideSidebar, named: "Hide artifacts chevron")
+        try clickAndCheckSidebarSlide(hideSidebar, named: "Artifacts sidebar sliding closed")
+        let showSidebar = element("show-artifacts")
+        XCTAssertTrue(waitUntil({
+            showSidebar.exists && !pane.exists
+        }, timeout: 5))
+        XCTAssertEqual(showSidebar.label, "Show artifacts sidebar")
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        attachAppWindowScreenshot(named: "Artifacts sidebar closed")
+        attachElementScreenshot(showSidebar, named: "Show artifacts handle")
+        let unfinished = try declare("pdf", "Unfinished")
+        XCTAssertFalse(waitUntil({ pane.exists }, timeout: 0.8))
+        try clickAndCheckSidebarSlide(showSidebar, named: "Artifacts sidebar sliding open")
+        XCTAssertTrue(waitUntil({
+            pane.exists && !showSidebar.exists && abs(pane.frame.maxX - header.frame.maxX) <= 2
+        }, timeout: 5))
+        XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
+        XCTAssertTrue(overview.waitToExist(timeout: 10))
+        attachAppWindowScreenshot(named: "Artifacts sidebar reopened")
+        let unfinishedTab = element("artifact-tab-\(unfinished.id.uppercased())")
+        XCTAssertTrue(unfinishedTab.waitToExist(timeout: 5))
+        unfinishedTab.click()
+        XCTAssertTrue(waitForArtifactStatus("Generating…", timeout: 5))
+
+        try Data().write(to: release)
+        XCTAssertTrue(waitForArtifactStatus("Preview unavailable"))
+        element("back-to-board-button").click()
+        openTask(named: title)
+        XCTAssertTrue(element("artifact-pane").waitToExist(timeout: 10))
+        element("artifact-tab-\(html.id.uppercased())").click()
+        XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].waitToExist(timeout: 10))
+    }
+
     // case-contract: test_codex_agent_image_published_during_active_turn | While a Codex turn is active, CLI/XPC image publication avoids requesting provider history; the assistant image is tied to that turn, is recorded in Playhouse's store when published, so it follows the turn's prompt and precedes the answer that arrives later and the next turn in ordered history, as for Claude, and remains visible after reopening the conversation.
     func test_codex_agent_image_published_during_active_turn() throws {
         let source = WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui")
@@ -256,7 +450,7 @@ extension PlayhouseUITests {
             summaries: ["in /tmp/playhouse-fixture", "in /tmp/playhouse-fixture"]
         )
     }
-    // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, an expanded Worked for shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
+    // case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, Worked for folds closed; opening it shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
     func test_claude_running_turn_shows_tool_calls_after_their_messages() throws {
         let executable = dataDirectory.appendingPathComponent("claude-fixture-timeline-tools")
         try copyFixtureFile(at: WorkspaceFixture.root.appendingPathComponent("claude-fixture-ui"), to: executable)
@@ -366,7 +560,9 @@ extension PlayhouseUITests {
                       "Once the turn finishes, its calls leave the transcript.")
         XCTAssertFalse(group.exists, "The inline group leaves with its calls when the turn settles.")
         XCTAssertTrue(waitUntil({ !self.element("codex-activity-thinking").exists }, timeout: 5))
-        XCTAssertEqual(disclosure.value as? String, "Expanded, down chevron", "Worked for starts expanded.")
+        XCTAssertTrue(waitUntil({ disclosure.value as? String == "Collapsed, right chevron" }, timeout: 5),
+                      "The final answer folds Worked for closed.")
+        XCTAssertTrue(expandLatestWorkedFor(), "The finished turn should offer its Worked for list.")
         let details = element("codex-activity-details")
         let workedGroup = element("codex-activity-tool-group-\(callIDs[1])")
         XCTAssertTrue(workedGroup.waitToExist(timeout: 5))
@@ -407,7 +603,7 @@ extension PlayhouseUITests {
         let history = try runCLI(["conversation", "history", taskID])["result"] as? [String: Any]
         XCTAssertEqual((history?["messages"] as? [Any])?.count, 0)
     }
-    // case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer shows an expanded Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed.
+    // case-contract: test_conversation_shows_mcp_and_dynamic_tool_activity | MCP and dynamic tool lifecycle updates coalesce by stable item ID into distinct visible conversation rows; each call reports its start and measured duration, and completed durations persist through history reload. While a tool call holds the sent turn active, the transcript never shows blank space: the submitted user message is in view, or, once the turn's activity has outgrown the viewport and the transcript follows it, the message sits above the latest live activity, which is in view. The three MCP and dynamic calls start together in a collapsed group with the fixture's setup call. After the reader expands it, the long running command joins the group and the group stays expanded. The command stays inside the group while running and as it completes. The conversation header has no live activity line while responding. Working for starts expanded, with tool groups collapsed, including after reopening the task mid-turn. A Thinking spinner is visible while tools are running, whether the section is collapsed or open, and disappears once they finish. Every in-flight call is readable from mid-turn history. A collapse the reader performs mid-turn is honored and survives the activity updates that follow, and the final answer folds the section into a collapsed Worked for. The expanded Working for list shows each call's live duration; each finished call is one line until the reader expands it, which reveals its detail and completed duration, and collapsing returns it to one line. In-progress, completed, and failed statuses, server/tool identity, and safe result summaries render without duplicate rows in the live turn and in history reloaded from Playhouse's store. Arguments and raw result text are never exposed. Reopening the settled turn shows the settled call count before expansion, and the deferred history read carries only the group summary for those calls.
     func test_conversation_shows_mcp_and_dynamic_tool_activity() throws {
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-tool-activity").path
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: try XCTUnwrap(codexFixtureExecutable)))
@@ -563,12 +759,14 @@ extension PlayhouseUITests {
                 format: "identifier == %@ AND label CONTAINS %@", "codex-activity-row-\(id)", status
             )).firstMatch.exists
         }
-        // The final answer keeps the outer disclosure open.
+        // The final answer folds the turn's activity into a collapsed Worked for; open it once settled.
         XCTAssertTrue(waitUntil({ self.element("codex-activity-disclosure").exists && self.element("codex-activity-disclosure").label.hasPrefix("Worked for") }, timeout: 30), "The turn should settle into Worked for.")
-        XCTAssertEqual(element("codex-activity-disclosure").value as? String, "Expanded, down chevron",
-                       "Worked for should start expanded.")
+        XCTAssertTrue(waitUntil({ self.element("codex-activity-disclosure").value as? String == "Collapsed, right chevron" }, timeout: 5),
+                      "The final answer should fold the section into a collapsed Worked for.")
         XCTAssertTrue(waitUntil({ !thinking.exists }, timeout: 5), "Thinking should stop when the tools finish.")
-        attachAppWindowScreenshot(named: "Worked for after the final answer")
+        XCTAssertFalse(activityDetails.exists, "A collapsed Worked for hides the turn's activity rows.")
+        attachScreenshot(named: "Worked for closes when the final answer arrives")
+        XCTAssertTrue(expandActivityDetails(), "The settled Worked for opens.")
         XCTAssertTrue(waitUntil({
             let shown = activityRowShows("item_fixture_mcp_call", "Completed")
                 && activityRowShows("item_fixture_dynamic_call", "Failed")
@@ -620,9 +818,21 @@ extension PlayhouseUITests {
         XCTAssertEqual(savedActivities.filter { $0["id"] as? String == "item_fixture_dynamic_call" }.count, 1)
         element("back-to-board-button").click()
         openTask(named: "Tool activity")
-        XCTAssertEqual(activityDisclosure.value as? String, "Expanded, down chevron")
+        XCTAssertTrue(waitUntil({ activityDisclosure.value as? String == "Collapsed, right chevron" }, timeout: 15),
+                      "The reopened settled turn shows a collapsed Worked for.")
+        XCTAssertTrue(expandActivityDetails(activityDisclosure), "The reopened Worked for opens.")
         let reloadedActivityDetails = element("codex-activity-details")
         XCTAssertTrue(reloadedActivityDetails.waitToExist(timeout: 5))
+        let reopenedGroup = element("codex-activity-tool-group-item_playhouse_subagent")
+        XCTAssertTrue(reopenedGroup.waitToExist(timeout: 5))
+        let setup = try XCTUnwrap(savedActivities.first { $0["id"] as? String == "item_playhouse_subagent" })
+        let count = savedActivities.filter {
+            $0["afterMessageID"] as? String == setup["afterMessageID"] as? String
+                && $0["turnID"] as? String == setup["turnID"] as? String
+                && $0["childThreadID"] == nil && $0["isContextCompaction"] as? Bool != true
+        }.count
+        XCTAssertEqual(reopenedGroup.label, "\(count) tool calls")
+        XCTAssertFalse(element("codex-activity-row-item_fixture_mcp_call").exists)
         openToolCallGroup("codex-activity-tool-group-item_playhouse_subagent")
         let reloadedMcpRow = reloadedActivityDetails.descendants(matching: .any).matching(identifier: "codex-activity-row-item_fixture_mcp_call").firstMatch
         XCTAssertTrue(reloadedMcpRow.waitToExist(timeout: 20), "Completed MCP activity should remain in Working for after history reload.")
@@ -703,7 +913,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "COMPACTION_OPAQUE_SENTINEL")).count, 0)
         XCTAssertLessThan(reloaded.frame.minY, app.staticTexts["Context compaction completed."].frame.minY)
     }
-    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents only the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. Scrolling upward reveals earlier messages automatically, a few at a time, starting from a reader already at the top of the rendered messages; they are revealed while the reader is near the oldest rendered message and stop once the reader rests away from it, while the message the reader is on stays in place and chronological order is preserved. A conversation that was empty when it opened establishes no window: when its sent turn streams sixty replies, each stored as its own message in order, it keeps the newest 40 of those 61 messages rendered as they arrive. Reopened once that turn settles, its sixty replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, renders only the messages above it that fill the viewport (more than the six it opens with, fewer than 40) and not the turn's question, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order.
+    // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. After the opening view is displayed, older messages render in small background batches up to a buffer of ten viewport heights above the pinned question. A short upward scroll uses the existing buffer, and scrolling farther replenishes it while preserving the reader's position and chronological order. A conversation that was empty when it opened establishes no window: when its sent turn streams 100 replies, each stored as its own message in order, it keeps the newest 40 of those 101 messages rendered once the turn settles. Reopened once that turn settles, its 100 replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, fills the viewport and buffers older replies in small batches, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order. While a single turn is held open past the newest history page, reopening during that turn fills the viewport from the newest replies and shows two later user messages in order without repeating the original prompt. The CLI page omits that stored prompt and returns no unrecorded stand-in while the task still marks the submission pending; the previous page preserves its original message ID and timestamp. An explicit submission check after the previous turn proves delivery even when the prompt is outside the page. An anchor at the prompt itself fails that check. The sending view also settles a turn longer than one page without appending its prompt as a new message. If the provider reports failure after writing a long turn, the latest replies remain visible and the delivered prompt stays out of the composer and saved draft.
     func test_conversation_loads_newest_messages_before_older_history() throws {
         let fixtureCopy = WorkspaceFixture.root.appendingPathComponent("codex-fixture-long-history-success")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the long-history fixture before launch.")
@@ -727,21 +937,23 @@ extension PlayhouseUITests {
         let latestQuestion = element("user-message-item_long_history_user_60")
         let oldest = element("user-message-item_long_history_user_1")
         // A conversation that was empty when it opened establishes no window, so the sent
-        // turn's sixty replies keep the newest batch rendered rather than collapsing to the
+        // turn's one hundred replies keep the newest batch rendered rather than collapsing to the
         // turn being answered.
         let liveScrollView = element("conversation-scroll-view")
         XCTAssertTrue(waitUntil({
-            liveScrollView.value as? String == "Showing latest 40 of 61 messages"
-        }, timeout: 20), "A live session should keep the newest batch rendered, not collapse to the latest turn.")
-        XCTAssertTrue(transcriptMessage("Live long history reply 60.").waitToExist(timeout: 10), "The newest live reply is rendered.")
+            liveScrollView.value as? String == "Showing latest 40 of 101 messages" && self.noTurnIsRunning()
+        }, timeout: 60), "The sending window applies the completed page.")
+        XCTAssertTrue(transcriptMessage("Live long history reply 100.").waitToExist(timeout: 10), "The newest live reply is rendered.")
         attachScreenshot(named: "long-history-0-live-newest-batch")
         XCTAssertTrue(waitUntil({
             !self.element("codex-working-duration").exists && self.noTurnIsRunning()
         }, timeout: 20), "The sent turn should settle before earlier history is seeded.")
-        // The settled turn's sixty replies are its own, so the newest turn is far longer than
+        // The settled turn's one hundred replies are its own, so the newest turn is far longer than
         // what a conversation renders when it opens. Reopened, it opens at its end on its newest
-        // messages, and only the messages above them that fill the viewport render with them.
+        // messages, and older replies render to fill the viewport and the buffer above it.
         let seededTaskID = try taskID(named: "Long conversation history")
+        XCTAssertTrue((liveScrollView.value as? String ?? "").hasSuffix(" of 101 messages"))
+        XCTAssertFalse(transcriptContains("Create a long history."), "The completed page must not append the off-page prompt.")
         let liveHistory = try XCTUnwrap(try runCLI(["conversation", "history", seededTaskID])["result"] as? [String: Any])
         let liveQuestionID = try XCTUnwrap(((liveHistory["messages"] as? [[String: Any]])?.first)?["id"] as? String)
         openTask(named: "Long conversation history")
@@ -749,31 +961,27 @@ extension PlayhouseUITests {
         func reopenedLiveCount() -> Int {
             (reopenedLive.value as? String ?? "").split(separator: " ").compactMap { Int($0) }.first ?? 0
         }
-        let newestLiveReply = transcriptMessage("Live long history reply 60.")
+        let newestLiveReply = transcriptMessage("Live long history reply 100.")
         XCTAssertTrue(waitUntil({
-            (reopenedLive.value as? String ?? "").hasSuffix(" of 61 messages") && newestLiveReply.exists
+            (reopenedLive.value as? String ?? "").hasSuffix(" of 101 messages") && newestLiveReply.exists
                 && reopenedLive.frame.intersects(newestLiveReply.frame)
         }, timeout: 20), "Reopening a long newest turn should show its newest reply; value=\(reopenedLive.value as? String ?? "nil").")
-        // The window fills the viewport a few messages at a time, then rests.
+        // The window fills the viewport and buffers older replies a few at a time, then rests.
         var settledCount = reopenedLiveCount()
         var settledSince = Date()
         XCTAssertTrue(waitUntil({
             let count = reopenedLiveCount()
             if count != settledCount { settledCount = count; settledSince = Date() }
             return Date().timeIntervalSince(settledSince) >= 1.5
-        }, timeout: 15), "The opening window should stop growing once the viewport is full.")
+        }, timeout: 15), "The opening window should stop growing once the buffer is ready.")
         // Six messages open the window; one-line replies that short leave the viewport to fill.
-        XCTAssertGreaterThan(settledCount, 6, "The messages above the newest few should render until they fill the viewport; rendered=\(settledCount).")
-        XCTAssertLessThan(settledCount, 40, "Opening should not render the whole long turn; rendered=\(settledCount).")
-        XCTAssertFalse(element("user-message-\(liveQuestionID)").exists, "The long turn's question stays unrendered until the reader scrolls up to it.")
+        XCTAssertGreaterThan(settledCount, 6, "The messages above the newest few should render to fill the viewport and its buffer; rendered=\(settledCount).")
         XCTAssertGreaterThanOrEqual(newestLiveReply.frame.maxY, reopenedLive.frame.maxY - 140,
                                     "The long turn opens at its end; reply=\(newestLiveReply.frame), viewport=\(reopenedLive.frame).")
         XCTAssertLessThanOrEqual(newestLiveReply.frame.maxY, reopenedLive.frame.maxY + 4,
                                  "The newest reply is fully in view, not cut off below it; reply=\(newestLiveReply.frame), viewport=\(reopenedLive.frame).")
         attachScreenshot(named: "long-history-1-long-turn-opens-at-end")
         reopenedLive.scroll(byDeltaX: 0, deltaY: 1500)
-        XCTAssertTrue(waitUntil({ reopenedLiveCount() > settledCount }, timeout: 10),
-                      "Scrolling up should reveal the long turn's earlier replies.")
         reopenedLive.scroll(byDeltaX: 0, deltaY: 40_000)
         for _ in 0..<40 {
             guard !element("user-message-\(liveQuestionID)").exists else { break }
@@ -781,7 +989,47 @@ extension PlayhouseUITests {
             _ = waitUntil({ self.element("user-message-\(liveQuestionID)").exists }, timeout: 0.5)
         }
         XCTAssertTrue(element("user-message-\(liveQuestionID)").waitToExist(timeout: 5), "Scrolling up reaches the long turn's question.")
-        attachScreenshot(named: "long-history-2-long-turn-question-revealed")
+        attachAppWindowScreenshot(named: "long-history-2-long-turn-question-revealed")
+        let heldPrompt = "Keep this long turn running."
+        let release = URL(fileURLWithPath: fixtureCopy.path + ".resolve-continue")
+        element("back-to-board-button").click()
+        let heldSend = try startCLIProcess(["conversation", "send", seededTaskID, "--message", heldPrompt])
+        defer { try? Data().write(to: release) }
+        XCTAssertTrue(waitUntil({
+            guard FileManager.default.fileExists(atPath: fixtureCopy.path + ".resolve-ready"),
+                  let history = try? self.runCLI(["conversation", "history", seededTaskID, "--limit", "1"])["result"] as? [String: Any],
+                  let latest = (history["messages"] as? [[String: Any]])?.last?["text"] as? String else { return false }
+            return ["Live long history reply 99.", "Live long history reply 100."].contains(latest)
+        }, timeout: 20), "The held turn must store its replies before the later user messages are sent.")
+        for text in ["Status check one.", "Status check two."] {
+            let result = try runCLI(["conversation", "steer", seededTaskID, "--message", text])["result"] as? [String: Any]
+            XCTAssertEqual(result?["accepted"] as? Bool, true)
+        }
+        openTask(named: "Long conversation history")
+        let firstCheck = transcriptMessage("Status check one.")
+        let secondCheck = transcriptMessage("Status check two.")
+        // Opening scrolls to the newest messages after layout. Before that scroll settles,
+        // separate accessibility reads can see frames from two different scroll positions.
+        XCTAssertTrue(waitUntil({
+            firstCheck.exists && secondCheck.exists && firstCheck.frame.minY < secondCheck.frame.minY
+        }, timeout: 10), "Both stored status checks are in order after reopening.")
+        XCTAssertFalse(transcriptContains(heldPrompt), "The stored prompt is above the newest page.")
+        attachAppWindowScreenshot(named: "long-history-running-latest-messages")
+        try Data().write(to: release)
+        // Drain the long history response before waiting for the CLI to exit.
+        let heldResult = heldSend.stdout.fileHandleForReading.readDataToEndOfFile()
+        heldSend.process.waitUntilExit()
+        XCTAssertEqual(heldSend.process.terminationStatus, 0, String(decoding: heldResult.suffix(512), as: UTF8.self))
+        XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 60))
+
+        composer.click()
+        composer.typeText("Fail after a long turn.")
+        element("send-message-button").click()
+        XCTAssertTrue(element("codex-chat-error").waitToExist(timeout: 60))
+        XCTAssertEqual(composer.value as? String, "", "The prompt reached the transcript before the failure.")
+        XCTAssertTrue(transcriptMessage("Live long history reply 100.").exists)
+        attachAppWindowScreenshot(named: "long-history-delivered-before-failure")
+
         // Earlier sessions' turns are already in Playhouse's own store; the provider holds none of them.
         XCTAssertTrue(terminateAppAndWait(app), "Playhouse must stop before its stored history is seeded.")
         try seedLongHistory(seededTaskID, tallLatestAnswer: true)
@@ -790,23 +1038,37 @@ extension PlayhouseUITests {
         openTask(named: "Long conversation history")
         let scrollView = element("conversation-scroll-view")
         XCTAssertTrue(waitUntil({
-            scrollView.value as? String == "Showing latest 2 of 120 messages"
-        }, timeout: 20), "Reopening should render only the latest user turn.")
+            (scrollView.value as? String ?? "").hasSuffix(" of 120 messages") && latestQuestion.exists
+        }, timeout: 20), "Reopening should load the newest history.")
         XCTAssertTrue(latestQuestion.exists, "The latest user question should be rendered with its answer.")
-        XCTAssertTrue(latestQuestion.isHittable, "The latest user question should be visible immediately.")
+        XCTAssertTrue(waitUntil({ latestQuestion.isHittable }, timeout: 10),
+                      "The latest user question should be visible when the opening layout settles.")
         XCTAssertTrue(latest.exists, "Reopening a populated conversation should immediately present the newest message.")
-        XCTAssertTrue(scrollView.frame.intersects(latest.frame), "The newest message should be visible as soon as the latest page loads.")
         // The newest answer is taller than the viewport, so a conversation opened at its end
         // rather than on its question would have carried the question out of view.
         func assertPinnedToLatestQuestion(_ context: String) {
-            let topGap = latestQuestion.frame.minY - scrollView.frame.minY
-            XCTAssertGreaterThanOrEqual(topGap, -30, "\(context): the latest question should not start above the viewport; gap=\(topGap).")
-            XCTAssertLessThanOrEqual(topGap, 120, "\(context): the latest question should be pinned to the top of the viewport; gap=\(topGap).")
-            XCTAssertGreaterThan(latest.frame.minY, latestQuestion.frame.minY, "\(context): the latest answer should be rendered below the latest question.")
-            XCTAssertGreaterThan(latest.frame.maxY, scrollView.frame.maxY, "\(context): the latest answer should run on past the bottom of the viewport, not be scrolled to its end; answer=\(latest.frame), viewport=\(scrollView.frame).")
+            var topGap: CGFloat = .infinity
+            var answerBottomGap: CGFloat = .infinity
+            XCTAssertTrue(waitUntil({
+                let viewport = scrollView.frame
+                guard let question = renderedFrame(latestQuestion), let answer = renderedFrame(latest) else { return false }
+                topGap = question.minY - viewport.minY
+                answerBottomGap = answer.maxY - viewport.maxY
+                return (-30...120).contains(topGap) && viewport.intersects(answer)
+                    && answer.minY > question.minY && answerBottomGap > 0
+            }, timeout: 5), "\(context): the latest question should be pinned with its answer below it and extending past the viewport. Question gap=\(topGap), answer bottom gap=\(answerBottomGap).")
         }
         assertPinnedToLatestQuestion("Reopening")
-        XCTAssertFalse(oldest.exists, "Older messages should not be rendered in the initial message window.")
+        let bufferedReply = element("assistant-message-item_long_history_assistant_59")
+        XCTAssertTrue(bufferedReply.waitToExist(timeout: 10), "Older replies should render before the reader scrolls.")
+        XCTAssertTrue(waitUntil({
+            ((try? diagnosticEvents()) ?? []).contains {
+                $0["event"] as? String == "conversation.history.prefetch_started"
+                    && $0["firstMessageID"] as? String == "item_long_history_user_60"
+                    && $0["laidOutMessages"] as? String == "2"
+            }
+        }, timeout: 5), "The latest turn must lay out alone before the first background batch.")
+        XCTAssertFalse(oldest.exists, "The bounded opening buffer should leave the oldest message out of the window.")
         let longTaskID = try taskID(named: "Long conversation history")
         let history = try XCTUnwrap(try runCLI(["conversation", "history", longTaskID])["result"] as? [String: Any])
         let allMessages = try XCTUnwrap(history["messages"] as? [[String: Any]])
@@ -841,17 +1103,38 @@ extension PlayhouseUITests {
                 if settle > 0 { _ = waitUntil(condition, timeout: settle) }
             }
         }
-        XCTAssertEqual(scrollView.value as? String, "Showing latest 2 of 120 messages", "Opening the conversation must not render earlier turns.")
+        var bufferedCount = 0
+        var bufferStableSince = Date()
+        XCTAssertTrue(waitUntil({
+            let count = renderedCount()
+            if count != bufferedCount {
+                bufferedCount = count
+                bufferStableSince = Date()
+            }
+            guard Date().timeIntervalSince(bufferStableSince) >= 0.75, (6..<80).contains(count) else { return false }
+            let viewport = scrollView.frame
+            return allMessages.suffix(count).prefix(4).contains { message in
+                guard let row = try? transcriptRow(for: message), let frame = renderedFrame(row) else { return false }
+                return (9.5...11.0).contains((viewport.minY - frame.minY) / viewport.height)
+            }
+        }, timeout: 10), "The opening buffer should extend about ten viewport heights above the latest question.")
+        XCTAssertTrue(waitUntil({
+            guard let frame = renderedFrame(bufferedReply) else { return false }
+            return frame.maxY <= scrollView.frame.minY + 20
+        }, timeout: 5), "The buffered reply should be above the pinned question once its frame settles.")
+        assertPinnedToLatestQuestion("After buffering")
         XCTAssertFalse(intermediate.exists, "The first message in the excluded prior page should not be rendered before scrolling.")
         attachScreenshot(named: "Reopened on the latest question")
         scrollView.scroll(byDeltaX: 0, deltaY: 200)
-        XCTAssertTrue(waitUntil({ renderedCount() > 2 }, timeout: 10), "An upward scroll should reveal older messages when the reader is already at the top of the rendered messages.")
+        XCTAssertTrue(waitUntil({ isVisible(bufferedReply) }, timeout: 5),
+                      "A short upward scroll should enter the buffered history.")
         XCTAssertTrue(waitUntil({ isVisible(latestQuestion) }, timeout: 5), "Revealing older messages should keep the message the reader was on in view instead of jumping.")
         // Older messages are revealed a few at a time and only while the reader is near the
         // oldest rendered one, so a short scroll reveals a short stretch of them. The question
         // moves down by no more than the scroll itself.
         XCTAssertLessThanOrEqual(abs(latestQuestion.frame.minY - scrollView.frame.minY), 350, "The message that was at the top should stay where the scroll left it when older messages are inserted above it.")
-        XCTAssertLessThan(renderedCount(), 80, "A short scroll should not reveal the history far above the reader; rendered=\(renderedCount()).")
+        XCTAssertFalse(waitUntil({ renderedCount() != bufferedCount }, timeout: 0.75),
+                       "A short scroll should use the established buffer; rendered=\(renderedCount()).")
         XCTAssertFalse(isVisible(oldest), "The first older messages should not yet reach the oldest message.")
         attachScreenshot(named: "Older messages revealed above the latest question")
 
@@ -860,10 +1143,19 @@ extension PlayhouseUITests {
         // Messages keep being revealed above the reader while one they can see stays where it
         // is. Had the viewport not held its place, each insertion would have carried the reader
         // into older messages, revealing more, until the whole history had rendered.
-        XCTAssertTrue(waitUntil({ renderedCount() > 42 }, timeout: 5), "The messages above the one the reader reached should be rendered ahead of them; rendered=\(renderedCount()).")
-        let restingTop = firstLoadedUser.frame.minY
+        XCTAssertTrue(waitUntil({ renderedCount() > bufferedCount }, timeout: 5), "The messages above the one the reader reached should be rendered ahead of them; rendered=\(renderedCount()).")
+        XCTAssertTrue(waitForStableFrame(firstLoadedUser), "The last wheel step should finish before measuring the reading position.")
+        XCTAssertTrue(isVisible(firstLoadedUser), "The reader's question stays in view as the buffer grows.")
+        let restingTop = firstLoadedUser.frame.minY - scrollView.frame.minY
         let restingCount = renderedCount()
-        XCTAssertFalse(waitUntil({ abs((renderedFrame(firstLoadedUser)?.minY ?? .infinity) - restingTop) > 20 }, timeout: 2), "Revealing older messages should not move the message the reader is on.")
+        // During a layout pass an AX snapshot can briefly report the old scroll offset.
+        // Consecutive displaced samples establish that the reading position really moved.
+        var displacedSamples = 0
+        XCTAssertFalse(waitUntil({
+            let top = renderedFrame(firstLoadedUser).map { $0.minY - scrollView.frame.minY } ?? .infinity
+            displacedSamples = abs(top - restingTop) > 20 ? displacedSamples + 1 : 0
+            return displacedSamples >= 2
+        }, timeout: 2), "Revealing older messages should not move the reader's question from \(restingTop) points below the viewport top.")
         XCTAssertGreaterThanOrEqual(renderedCount(), restingCount, "Revealed messages stay rendered.")
         XCTAssertLessThan(renderedCount(), 120, "Automatic pagination should stop while the reader rests away from the top; rendered=\(renderedCount()).")
         XCTAssertFalse(isVisible(oldest), "The oldest page should still be out of view.")
@@ -924,15 +1216,14 @@ extension PlayhouseUITests {
         element("back-to-board-button").click()
         openTask(named: "Long conversation history")
         XCTAssertTrue(waitUntil({
-            scrollView.value as? String == "Showing latest 2 of 120 messages"
-        }, timeout: 20), "Reopening after the switch should open on the latest turn instead of keeping the revealed history.")
+            (scrollView.value as? String ?? "").hasSuffix(" of 120 messages") && latestQuestion.exists
+        }, timeout: 20), "Reopening after the switch should load the newest history.")
         XCTAssertEqual(element("conversation-provider-menu").value as? String, "claude", "The reopened conversation keeps the saved switch.")
         XCTAssertTrue(waitUntil({ isVisible(latestQuestion) }, timeout: 5), "The latest question should be visible again after reopening.")
         assertPinnedToLatestQuestion("Reopening after the switch")
         attachScreenshot(named: "Reopening after the switch opens on the latest question")
         XCTAssertFalse(oldest.exists, "Reopening should not keep older messages rendered.")
-        scrollView.scroll(byDeltaX: 0, deltaY: 200)
-        XCTAssertTrue(waitUntil({ renderedCount() > 2 }, timeout: 10), "Upward scrolling must still reveal earlier messages after reopening.")
+        XCTAssertTrue(bufferedReply.waitToExist(timeout: 10), "Reopening after the switch should buffer older replies again.")
         // Long upward scrolls, as dragging the scroller's knob to the top does, each land on the
         // oldest rendered message and reveal the messages above it, including the page still in
         // the store, until the first messages are reached.

@@ -1,0 +1,5 @@
+module CPopplerArtifact [system] {
+    header "shim.h"
+    link "poppler-glib"
+    export *
+}

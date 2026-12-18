@@ -42,13 +42,13 @@ extension TaskConversationView {
                 isLoadingEarlierConversationMessages = false
                 // A reader who reached the oldest loaded message meanwhile is waiting there.
                 if loaded, renderedConversationMessages.first?.id == oldestLoadedID {
-                    revealOlderConversationMessages()
+                    transcriptScroll.bufferOlderRowsIfNeeded()
                 }
             }
         }
         guard currentStartIndex > 0 else { return }
         oldestRenderedMessageID = allMessages[max(0, currentStartIndex - Self.olderConversationMessageBatchSize)].id
-        // Messages shorter than the viewport leave the reader still near the top.
+        // Short batches can leave the buffer below its target.
         transcriptScroll.didRevealOlderRows()
     }
 
@@ -68,7 +68,7 @@ extension TaskConversationView {
             let earlier = page.messages.filter { !loadedIDs.contains($0.id) }
             messages = earlier + messages
             earlierStoredMessageCount = page.earlierMessageCount ?? 0
-            mergeTimelineActivities(page.timelineActivities)
+            mergeTimelineActivities(page)
             collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: earlier))
             restoreAnnotations(from: messages, keepingPending: true)
             return !earlier.isEmpty
@@ -112,7 +112,7 @@ extension TaskConversationView {
         let windowStart = conversationMessages.first { $0.id == oldestRenderedMessageID }
         defer {
             keepPendingLocalSteers()
-            mergeTimelineActivities(history.timelineActivities)
+            mergeTimelineActivities(history)
             keepTranscriptPosition(renderedCount: renderedCount, windowStart: windowStart, presentedQuestion: presentedQuestion)
         }
         let incoming = incoming ?? history.messages
@@ -170,14 +170,23 @@ extension TaskConversationView {
         }
     }
 
-    /// Adds a history read's placed tool calls, replacing earlier copies of the
-    /// same calls, and drops calls whose message is no longer loaded.
-    package func mergeTimelineActivities(_ incoming: [ConversationActivity]) {
-        let incomingIDs = Set(incoming.map(\.id))
-        let loadedMessageIDs = Set(messages.map(\.id))
-        timelineActivities = (timelineActivities.filter { !incomingIDs.contains($0.id) } + incoming).filter {
-            $0.afterMessageID.map(loadedMessageIDs.contains) == true
-        }
+    /// Shows a history read's activities, with how many of the latest turn's it left out.
+    package func applyHistoryActivities(_ history: ConversationHistory) {
+        activities = history.activities
+        omittedActivityCount = history.omittedActivityCount ?? 0
+    }
+
+    /// A history page replaces the calls on its own messages. The same group can
+    /// arrive as individual live calls and then as one settled summary.
+    package func mergeTimelineActivities(_ history: ConversationHistory?) {
+        let covered = Set(history?.messages.map(\.id) ?? [])
+        let loaded = Set(messages.map(\.id))
+        toolCallCounts = toolCallCounts.filter { loaded.contains($0.key) && !covered.contains($0.key) }
+        toolCallCounts.merge(history?.toolCallCounts ?? [:]) { _, new in new }
+        timelineActivities = timelineActivities.filter {
+            guard let anchor = $0.afterMessageID else { return false }
+            return loaded.contains(anchor) && !covered.contains(anchor)
+        } + (history?.timelineActivities ?? []).filter { $0.afterMessageID.map(loaded.contains) == true }
     }
 
     /// The newest question the user sent themselves.
@@ -189,7 +198,7 @@ extension TaskConversationView {
     /// the top of the viewport. A turn that is running, or a question form waiting below it,
     /// opens at the end of the transcript instead and follows what arrives. A turn too long to
     /// render at once opens at its end on its newest messages, and the messages above them
-    /// render until they fill the viewport (see `openingWindowStartID`).
+    /// render after the first layout to fill the viewport and buffer older history.
     package func presentLatestConversationTurn() {
         // A reload leaves any earlier chat page the reader had jumped to.
         renderedWindowEndID = nil
@@ -208,7 +217,7 @@ extension TaskConversationView {
         let hasQuestionForm = userInputRequest.map { $0.threadID == task.activeConversationID } ?? false
         let opensOnQuestion = windowStartID == turnStartID
         transcriptScroll.pin(isResponding || hasQuestionForm || !opensOnQuestion ? .bottom : .latestTurn)
-        if !opensOnQuestion { transcriptScroll.fillViewportWithOlderRows() }
+        transcriptScroll.bufferOlderRowsAfterOpening(startingAt: windowStartID)
     }
 
     /// A question that was just sent lands at the top of the viewport while its answer streams in
@@ -272,6 +281,8 @@ extension TaskConversationView {
         /// The page separator above each rendered message that starts a page, and whether it
         /// offers to recall the page.
         package var pageSeparators: [String: TranscriptPageSeparator] = [:]
+        /// How many calls history left out, by where the others show; see `omittedToolCalls`.
+        package var omittedToolCalls: (byMessageID: [String: Int], inDisclosure: Int) = ([:], 0)
 
         package init(inlineTools: [String: [ConversationActivity]], inlineToolIDs: Set<String>, activityDisclosureAnchorID: String?, latestTurnStartID: String?, conversationMessages: [ConversationMessage], boundariesByAnchorID: [String: [ConversationProviderBoundary]], goalEntriesByAnchorID: [String: [GoalAchievementTimelineEntry]], orderedContextCompactions: [ConversationActivity], parallelPlaceholdersByMessageID: [String: [ParallelChatPlaceholder]] = [:], parallelPlaceholdersAfterMessageID: [String: [ParallelChatPlaceholder]] = [:]) {
             self.inlineTools = inlineTools
@@ -316,6 +327,7 @@ extension TaskConversationView {
             parallelPlaceholdersByMessageID: placeholders.before,
             parallelPlaceholdersAfterMessageID: placeholders.after
         )
+        context.omittedToolCalls = omittedToolCalls(inlineTools: inlineTools)
         context.pageSeparators = transcriptPageSeparators(rendered: renderedIDs)
         return context
     }
@@ -383,6 +395,7 @@ extension TaskConversationView {
             // A live call of the latest turn still changes after it joins its message's rows.
             for tool in context.inlineTools[message.id] ?? [] {
                 hasher.combine(tool.id)
+                hasher.combine(tool.deferredToolCalls)
                 hasher.combine(tool.status)
                 hasher.combine(tool.output?.utf16.count ?? 0)
                 hasher.combine(tool.callTokenUsage?.summary)
@@ -456,7 +469,7 @@ extension TaskConversationView {
                 .id("chat-page-separator-\(separator.page.id)-\(message.id)")
         }
         if message.id == context.activityDisclosureAnchorID {
-            activityList(inlineToolIDs: context.inlineToolIDs)
+            activityList(context: context)
         }
     }
 
@@ -487,10 +500,16 @@ extension TaskConversationView {
             goalAchievementTimelineRow(entry)
                 .id(entry.id)
         }
+        if let count = context.omittedToolCalls.byMessageID[message.id] {
+            omittedToolCallsNote(count: count, testID: "conversation-omitted-tool-calls-\(message.id)")
+        }
         ToolCallGroups(
             activities: context.inlineTools[message.id] ?? [],
             identifierPrefix: "conversation-tool-group",
-            expansion: toolCallExpansion
+            expansion: toolCallExpansion,
+            loadCalls: { activity, offset in
+                try await conversationManager.toolCalls(taskID: task.id, activity: activity, offset: offset)
+            }
         ) { activity in
             if let pageID = activity.recalledChatPageID {
                 ChatPageRecallRow(activityID: activity.id, pageID: pageID)
@@ -543,10 +562,20 @@ extension TaskConversationView {
         }
     }
 
+    /// `message` with the text it has streamed since it was last written to `messages`.
+    package func liveReplyMessage(_ message: ConversationMessage) -> ConversationMessage {
+        guard message.role == .assistant, let text = liveReply.text(for: message.id, current: message.text) else { return message }
+        var live = message
+        live.text = text
+        return live
+    }
+
     /// A message as the transcript shows it. A background agent's report is the agent's work, not
     /// the parent's reply, so it gets the agent's row, which opens the report, instead of a bubble.
     @PHViewBuilder
     package func transcriptEntry(_ message: ConversationMessage) -> some PHView {
+        // A streaming reply shows the text it has grown to, which only this row reads.
+        let message = liveReplyMessage(message)
         let reportPrefix = ConversationTranscriptStore.backgroundAgentReportMessagePrefix
         if message.role == .assistant, message.phase == "subagent_report", message.id.hasPrefix(reportPrefix) {
             let agentID = String(message.id.dropFirst(reportPrefix.count))

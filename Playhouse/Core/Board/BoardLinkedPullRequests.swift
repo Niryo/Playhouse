@@ -45,7 +45,7 @@ extension BoardTaskManager {
                 records.append(linked)
             }
             task.linkedPullRequests = records
-            try await saveTaskContext(taskID: id)
+            try await saveConfirmedMerges(linked.isPullRequestMerged ? [ConfirmedPullRequestMerge(linked)] : [], on: task)
             PlayhouseDiagnostics.record("task.pr.linked_by_url", fields: [
                 "taskID": id.uuidString, "repository": linked.repository, "number": String(linked.number)
             ])
@@ -143,19 +143,26 @@ extension BoardTaskManager {
     }
 
     private func recordLinkedPullRequestOutcomes(_ id: UUID, states: [PullRequestReviewState]) async throws {
-        let merged = Set(states.filter(\.merged).compactMap(\.url))
-        let closed = Set(states.filter(\.closed).compactMap(\.url))
-        guard !merged.isEmpty || !closed.isEmpty else { return }
+        let outcomes = states.filter { $0.merged || $0.closed }
+        guard !outcomes.isEmpty else { return }
         try await withTaskOperationLock(id) {
             let task = try requireTask(id)
-            var changed = false
-            task.linkedPullRequests = task.linkedPullRequests.map { record in
+            var confirmations: [ConfirmedPullRequestMerge] = []
+            let current = task.linkedPullRequests
+            let records = current.map { record in
+                guard let state = outcomes.first(where: { $0.url == record.url }) else { return record }
                 var record = record
-                if !record.isPullRequestMerged, merged.contains(record.url) { record.isPullRequestMerged = true; changed = true }
-                if !record.isPullRequestClosed, closed.contains(record.url) { record.isPullRequestClosed = true; changed = true }
+                if state.merged {
+                    record.isPullRequestMerged = true
+                    confirmations.append(ConfirmedPullRequestMerge(state))
+                }
+                if state.closed { record.isPullRequestClosed = true }
                 return record
             }
-            if changed { try await saveTaskContext(taskID: id) }
+            if records != current { task.linkedPullRequests = records }
+            if records != current || !confirmations.isEmpty {
+                try await saveConfirmedMerges(confirmations, on: task)
+            }
         }
     }
 

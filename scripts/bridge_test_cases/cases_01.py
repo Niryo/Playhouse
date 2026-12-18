@@ -835,7 +835,7 @@ class BridgeTestCases01:
                                     "The reattached runner numbers its requests past the old daemon's.")
                     self.wait_for(lambda: not self.agent_process_alive(agent), "The stopped Claude run is killed by its verified pid.")
                     self.wait_for(lambda: not manifest_path.parent.exists(), "The stopped run's folder is removed.")
-    # case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
+    # case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
     def test_turn_events_stream_to_a_watcher_that_did_not_send(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-reattach-watch")
         environment = {"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(executable)}
@@ -857,6 +857,9 @@ class BridgeTestCases01:
         live = Path(str(executable) + ".reattach-live")
         live.touch()
         self.wait_for(lambda: not live.exists(), "The held provider emitted a live delta.")
+        more = Path(str(executable) + ".reattach-live-more")
+        more.touch()
+        self.wait_for(lambda: not more.exists(), "The held provider grew the live reply.")
         Path(str(executable) + ".reattach-release").touch()
         sent, sent_events = self.finish_cli(sender, "conversation send", timeout=60)
         self.assert_success(sent)
@@ -864,7 +867,8 @@ class BridgeTestCases01:
         self.assertEqual(self.assert_success(watched), {"watched": True})
         self.assertEqual(events[0]["type"], "watching")
         streamed = "".join(event["payload"].get("text") or "" for event in events if event["type"] == "text_delta")
-        self.assertIn("Live before release.", streamed, "The watcher receives the delta from the held turn.")
+        self.assertIn("Live before release. Still streaming.", streamed,
+                      "The watcher receives both deltas of the held turn's reply, in order.")
         self.assertIn("After restart.", streamed, "The watcher streams the text of a turn it didn't send.")
         self.assertEqual(events[-1]["type"], "completed")
         self.assertIn("After restart.", [m["text"] for m in events[-1]["payload"]["history"]["messages"]])

@@ -679,8 +679,26 @@ extension PlayhouseUITests {
         let bubble = try assertAutomaticMessageBubble(taskID: taskID, containing: "Merge conflicts:")
         attachElementScreenshot(bubble, named: "Green's conflict fix turn shown as an automatic Playhouse message")
     }
-    // case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying.
+    // case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying. Independent event monitors match direct and externally confirmed merges by task and target branch, once per PR across repeated status refreshes. A plugin service receives the same merge payload, and the mounted task card plugin hears only the event for its own task.
     func test_task_pr_merge_mode_merges_green_pull_request() throws {
+        let source = #"""
+Playhouse.service.on("task.pullRequestMerged", function (event) {
+  return Playhouse.setState(event.taskID, event.payload);
+});
+function MergeLabel() {
+  var props = Playhouse.useProps();
+  var count = React.useState(0);
+  React.useEffect(function () {
+    return Playhouse.on("task.pullRequestMerged", function () {
+      count[1](function (n) { return n + 1; });
+    });
+  }, []);
+  return h(Text, { testID: "merge-count-" + props.task.id }, "Merge events: " + count[0]);
+}
+Playhouse.render(h(MergeLabel));
+"""#
+        try writeInstalledPlugin("merge-observer", source: source, placement: "taskItem", presentation: "inline",
+                                 extra: ["events": ["task.pullRequestMerged"]])
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         var ghEnvironment = try makeGitHubStateFixture(expectedNumbers: []).merging(Self.prCheckCooldownEnvironment) { $1 }
         ghEnvironment["PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS"] = "2"
@@ -706,6 +724,15 @@ extension PlayhouseUITests {
             element("back-to-board-button").click()
         }
         let (taskID, refusedID) = (taskIDs[0], taskIDs[1])
+        func watchMerge(_ id: String, branch: String, name: String) throws -> String {
+            let config = try monitorConfig(name: name, eventTrigger: [
+                "name": "task.pullRequestMerged", "fields": ["taskID": id, "targetBranch": branch]
+            ])
+            return try monitorID(config: config)
+        }
+        let direct = try watchMerge(taskID, branch: "main", name: "Direct merge")
+        let external = try watchMerge(refusedID, branch: "main", name: "External merge")
+        let unrelated = try watchMerge(taskID, branch: "elsewhere", name: "Unrelated branch")
         /// The no-checks grace runs from the head's commit time; pin it either way.
         func commitHead(_ id: String, committedAt: String? = nil) throws {
             let record = try XCTUnwrap((try taskRecord(id: id)?["repositoryWorktrees"] as? [[String: Any]])?.first)
@@ -747,6 +774,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(completeButton.waitToExist(timeout: 20), "Once green, merge mode should merge the PR and the card should offer completion.")
         XCTAssertEqual(merges().filter { $0.contains("\t811\t") }, ["merged\t811\t--squash"], "The PR is merged once with the first allowed method.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Review", "Merging leaves the task in Review for the user to complete.")
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("merge-count-\(taskID)")) == "Merge events: 1" }, timeout: 10))
+        XCTAssertTrue(accessibleLabelOrValue(of: element("merge-count-\(refusedID)")) == "Merge events: 0")
         attachScreenshot(named: "Merge mode merged the green PR and the card offers completion")
 
         // Long past the grace with still no checks (a repository without CI): merge mode
@@ -774,6 +803,26 @@ extension PlayhouseUITests {
         assertTaskVisible("PR merge refused UI", inColumn: "Waiting Response")
         XCTAssertEqual(merges().filter { $0.contains("\t812\t") }, ["merge-failed\t812\t--squash", "merge-failed\t812\t--merge"], "A refused merge is not retried within a pass.")
         attachScreenshot(named: "A refused merge stops in Waiting Response with GitHub's reason")
+        XCTAssertNil(try monitorResult(["get", external])["lastRun"])
+        XCTAssertNil(try pluginState("merge-observer")[refusedID])
+        try (try String(contentsOf: stateURL, encoding: .utf8)).replacingOccurrences(of: "812=unmerged", with: "812=merged")
+            .write(to: stateURL, atomically: true, encoding: .utf8)
+        for _ in 0..<2 {
+            _ = try runCLI(["task", "pr", "status", refusedID], extraEnvironment: ghEnvironment)
+        }
+        XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("merge-count-\(refusedID)")) == "Merge events: 1" }, timeout: 10))
+        XCTAssertTrue(waitUntil({
+            guard let state = try? self.pluginState("merge-observer") else { return false }
+            return [taskID, refusedID].allSatisfy { (state[$0] as? [String: Any])?["targetBranch"] as? String == "main" }
+        }, timeout: 10))
+        openMonitors()
+        for monitor in [direct, external] {
+            XCTAssertTrue(element("monitor-unread-\(monitor)").waitToExist(timeout: 10))
+            let result = try runCLI(["monitor", "history", monitor])["result"] as? [[String: Any]]
+            XCTAssertEqual(result?.compactMap { $0["message"] as? String }, ["Poll action ran"])
+        }
+        XCTAssertTrue(accessibleLabelOrValue(of: element("monitor-status-\(unrelated)")).contains("Never run"))
+        attachScreenshot(named: "Direct and externally confirmed merges reached their monitors")
     }
     // case-contract: test_task_pr_conflicts_detect_without_mutation | The real Git CLI detects merge conflicts without mutation, and PR creation still publishes the task branch and reaches the normal GitHub CLI path; conflicts do not block PR creation. PR creation writes its description with the task's provider, sending the Pull request description prompt, changed in Settings here, followed by the task title and the conversation. CLI/XPC resolves staged conflicts locally without pushing and commits and pushes a staged resolution without changing the target. The paired UI confirms PR creation proceeds for a conflicted branch, and once the conflicting PR is linked its number shows red with no separate conflict action beside it.
     func test_task_pr_conflicts_detect_without_mutation() throws {
@@ -885,7 +934,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(conflictActions.count, 0, "The card offers no separate conflict action; Green mode fixes conflicts.")
         attachElementScreenshot(element("task-card-\(taskID)"), named: "A linked conflicting PR shows red with no conflict action (card)")
     }
-    // case-contract: test_review_probe_failure_alerts_only_while_in_review | A Review task whose linked pull request probe fails reports it: `task pr status` fails as operation_failed with the GitHub CLI's error, and the board raises its Pull request operation failed alert naming that error. Once the task moves to Done with --allow-unmerged, which removes its worktree, it is Done with no worktree left, a board probe that was already running when it moved raises no alert, and `task pr status` of the Done task lists only its recorded pull request, without probing, instead of the GitHub CLI's error.
+    // case-contract: test_review_probe_failure_alerts_only_while_in_review | A Review task whose linked pull request probe fails reports it: `task pr status` fails as operation_failed with the GitHub CLI's error, and the board raises its Pull request operation failed alert naming that error. Once the task moves to Done with --allow-unmerged, which removes its worktree, it is Done with no worktree left, a board probe that was already running when it moved raises no alert, and `task pr status` of the Done task lists only its recorded pull request, without probing, instead of the GitHub CLI's error. An event monitor for a confirmed merge of that task remains idle.
     func test_review_probe_failure_alerts_only_while_in_review() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         // PR 999 is never probed, so every probe of 123 waits for it, then fails: a probe error
@@ -907,6 +956,10 @@ extension PlayhouseUITests {
         XCTAssertTrue(terminateAppAndWait(app))
         try seedTaskPullRequest(taskID: taskID, number: 123, url: "https://github.com/playhouse-test/fixture/pull/123")
 
+        let config = try monitorConfig(name: "Wait for confirmed merge", eventTrigger: [
+            "name": "task.pullRequestMerged", "fields": ["taskID": taskID]
+        ])
+        let monitorID = try monitorID(config: config)
         let startedDirectory = URL(fileURLWithPath: try XCTUnwrap(ghEnvironment["PLAYHOUSE_E2E_GH_STARTED_DIRECTORY"]))
         let started = startedDirectory.appendingPathComponent("123")
         launchApp(defaultParent: fixture.parent.path, environmentOverrides: ghEnvironment.merging(Self.prCheckCooldownEnvironment) { $1 })
@@ -941,6 +994,8 @@ extension PlayhouseUITests {
         let doneStates = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)["result"] as? [[String: Any]]
         XCTAssertEqual(doneStates?.compactMap { $0["number"] as? Int }, [123], "A Done task whose worktree was removed lists only its recorded pull request, without probing GitHub.")
         XCTAssertNil(doneStates?.first?["past"])
+        openMonitors()
+        XCTAssertTrue(accessibleLabelOrValue(of: element("monitor-status-\(monitorID)")).contains("Never run"))
     }
     // case-contract: test_done_task_accepts_follow_up_conversation | A Done task keeps its conversation open: the UI shows the composer with an archived hint saying a follow-up reopens the task in a fresh worktree from the merge target, instead of a read-only notice; its changes read reports no changes rather than a Git error for the removed worktree, and switching its provider is rejected. A follow-up sent from a Done task moves it back to In Progress before the turn starts, so it shows in the board's In Progress column while the agent works, with a fresh worktree renewed for the removed one. The real provider turn runs in that fresh worktree and is told it as an active task worktree rather than that the task is archived; its completed outcome moves the task to Review, the removed worktree stays removed, and the follow-up and its reply persist in the history across fresh reads. A Done task with no worktree to renew (one with only a context root) reopens to In Progress for its follow-up the same way, keeps that root, and its completed outcome moves it to Review.
     func test_done_task_accepts_follow_up_conversation() throws {
