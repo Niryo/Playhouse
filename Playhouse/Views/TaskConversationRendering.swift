@@ -6,7 +6,13 @@ import PlayhouseUI
 @Observable
 package final class ComposerDraftModel {
     package let diagnosticID = UUID()
-    package var text = ""
+    package var text = "" {
+        didSet {
+            let next = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasText != next { hasText = next }
+        }
+    }
+    package private(set) var hasText = false
     /// Bumped to put the keyboard back in the composer, such as after the Skills page closes.
     package var focusRequest = 0
     /// The editor's selected range, in UTF-16 offsets, for the composer's plugins.
@@ -20,6 +26,15 @@ package final class ComposerDraftModel {
     @ObservationIgnored package var stopProtection = ComposerStopProtection()
     /// The latest pending-comment save; the next one waits for it.
     @ObservationIgnored package var annotationSaveTask: Task<Void, Never>?
+}
+
+/// Pending picker edits are observed by the popover rather than the entire conversation.
+@MainActor
+@Observable
+package final class ComposerPickerDraft {
+    package var modelID = ""
+    package var effort: ConversationEffort = .medium
+    package var isPresented = false
 }
 
 /// Evaluates `content` in its own body, so Observation attributes the composer's draft reads to

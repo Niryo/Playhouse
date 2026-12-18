@@ -198,9 +198,7 @@ package struct TaskConversationView: PHView {
     @PHState package var modelOptions: [ConversationModelOption] = []
     @PHState package var selectedModelID = ""
     @PHState package var selectedEffort: ConversationEffort = .medium
-    @PHState package var pickerModelID = ""
-    @PHState package var pickerEffort: ConversationEffort = .medium
-    @PHState package var isModelPickerPresented = false
+    @PHState package var composerPicker = ComposerPickerDraft()
     /// The schedule confirmed in the hint. While set, Send schedules the task instead of
     /// sending it; nothing is saved until then.
     @PHState package var composerSchedule: ComposerSchedule?
@@ -458,7 +456,7 @@ package struct TaskConversationView: PHView {
     }
 
     package var isSendDisabled: Bool {
-        isApplyingSavedRepositories || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImages.isEmpty && unsentAnnotations.isEmpty && !isEnteringGoal) || isDisplayingActiveResponse || isStopLandingOnOwnSend || isLoadingHistory || !hasLoadedConversation || userInputRequest != nil
+        isApplyingSavedRepositories || (!composerDraft.hasText && pendingImages.isEmpty && unsentAnnotations.isEmpty && !isEnteringGoal) || isDisplayingActiveResponse || isStopLandingOnOwnSend || isLoadingHistory || !hasLoadedConversation || userInputRequest != nil
     }
 
     /// A new task can use either schedule, and a recurring template can be edited; an existing
@@ -479,7 +477,7 @@ package struct TaskConversationView: PHView {
 
     package var isScheduleSendDisabled: Bool {
         isApplyingSavedRepositories || isSavingSchedule || isLoadingHistory
-            || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImages.isEmpty)
+            || (!composerDraft.hasText && pendingImages.isEmpty)
     }
 
     package var isRepositoryRootConfigured: Bool {

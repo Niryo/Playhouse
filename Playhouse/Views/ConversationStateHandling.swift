@@ -303,7 +303,7 @@ extension TaskConversationView {
     }
 
     package var pickerEffortChoices: [ConversationEffort] {
-        effortChoices(for: pickerModelID)
+        effortChoices(for: composerPicker.modelID)
     }
 
     package var currentEffortChoices: [ConversationEffort] {
@@ -320,19 +320,19 @@ extension TaskConversationView {
     }
 
     package func selectPickerModel(_ model: ConversationModelOption) {
-        pickerModelID = model.id
-        pickerEffort = modelOptions.effort(pickerEffort, keptFor: model.id)
+        composerPicker.modelID = model.id
+        composerPicker.effort = modelOptions.effort(composerPicker.effort, keptFor: model.id)
     }
 
     /// Closing the picker saves a model only when a different one was clicked: the shown
     /// model is already the one a send runs, so opening and closing it, or changing only the
     /// effort, leaves the model choice as it was.
     package func commitModelPickerSelection() {
-        let effortChanged = selectedEffort != pickerEffort
-        let chosenModelID = pickerModelID
+        let effortChanged = selectedEffort != composerPicker.effort
+        let chosenModelID = composerPicker.modelID
         let modelChanged = chosenModelID != selectedModelID && ConversationManager.isValidModelID(chosenModelID)
         if modelChanged { selectedModelID = chosenModelID }
-        selectedEffort = pickerEffort
+        selectedEffort = composerPicker.effort
         // The choice is the shown provider's, even while a switch to it is being saved.
         let modelProvider = provider
         if modelChanged {
@@ -345,7 +345,7 @@ extension TaskConversationView {
             }
         }
         guard effortChanged else { return }
-        Task { try? await conversationManager.setEffort(taskID: task.id, effort: pickerEffort) }
+        Task { try? await conversationManager.setEffort(taskID: task.id, effort: composerPicker.effort) }
     }
     package func mutateGoal(_ action: String, objective: String? = nil, observeRuntime: Bool = false) async -> Bool {
         let stopsClaudeGoal = provider == .claude && (action == "pause" || action == "clear")

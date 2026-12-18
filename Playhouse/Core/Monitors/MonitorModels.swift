@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-package struct MonitorStep: Codable, Sendable {
+package struct MonitorStep: Codable, Equatable, Sendable {
     package enum Kind: String, Codable, CaseIterable, Sendable {
         case script, prompt
     }
@@ -10,7 +10,7 @@ package struct MonitorStep: Codable, Sendable {
     package var text = ""
 }
 
-package struct MonitorEventTrigger: Codable, Sendable {
+package struct MonitorEventTrigger: Codable, Equatable, Sendable {
     package let name: String
     package let fields: [String: BridgeValue]
     package let once: Bool?
@@ -20,7 +20,7 @@ package struct MonitorEventTrigger: Codable, Sendable {
     }
 }
 
-package struct MonitorConfiguration: Codable, Sendable {
+package struct MonitorConfiguration: Codable, Equatable, Sendable {
     package var name = ""
     package var intervalSeconds = 60
     package var eventTrigger: MonitorEventTrigger?
@@ -83,7 +83,7 @@ package struct MonitorConfiguration: Codable, Sendable {
     }
 }
 
-package struct MonitorNotification: Codable, Identifiable, Sendable {
+package struct MonitorNotification: Codable, Equatable, Identifiable, Sendable {
     package let id: Int
     package let createdAt: Date
     package let message: String
@@ -95,7 +95,7 @@ package struct MonitorNotification: Codable, Identifiable, Sendable {
     }
 }
 
-package struct MonitorRecord: Codable, Identifiable, Sendable {
+package struct MonitorRecord: Codable, Equatable, Identifiable, Sendable {
     package let id: UUID
     package let configuration: MonitorConfiguration
     package let createdAt: Date

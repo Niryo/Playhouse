@@ -702,16 +702,26 @@ extension LinuxUIFixture {
         try assert(try taskRecord(id: activeTaskID)?["status"] as? String == "Waiting Response", "The released task waits for a response")
         try assertTaskVisible("In Progress layout", inColumn: "Waiting Response")
 
-        for index in 1...12 {
+        for index in 1...16 {
             try createTaskFixture(title: "Backlog scroll \(index)", roots: [fixture.primary.path])
         }
-        // XCUITest's isHittable for a card: its center lies inside the visible board.
+        let boardWindowFrame = try windowBounds()
+        // Match XCUITest's isHittable by clipping the AT-SPI viewport to the window.
         func inView(_ id: String) throws -> Bool {
             guard let card = try query(id), let viewport = try query("board-columns-scroll-view") else { return false }
-            return card.midY >= viewport.top && card.midY <= viewport.bottom && card.midX >= viewport.left && card.midX <= viewport.right
+            let visibleLeft = max(viewport.left, boardWindowFrame[0])
+            let visibleRight = min(viewport.right, boardWindowFrame[0] + boardWindowFrame[2])
+            let visibleTop = max(viewport.top, boardWindowFrame[1])
+            let visibleBottom = min(viewport.bottom, boardWindowFrame[1] + boardWindowFrame[3])
+            return card.midY >= visibleTop && card.midY < visibleBottom && card.midX >= visibleLeft && card.midX < visibleRight
         }
         let lowestTaskID = "task-card-\(try taskID(named: "Backlog scroll 1"))"
-        try assert(!(try inView(lowestTaskID)), "The final backlog task should begin below the board viewport.")
+        let newestTaskID = "task-card-\(try taskID(named: "Backlog scroll 16"))"
+        _ = try waitForStableFrame(newestTaskID)
+        try scroll(over: boardViewport, clicks: -30)
+        try waitUntil(timeout: .seconds(5), "The backlog should begin at the top with its last card below the viewport.") {
+            try inView(newestTaskID) && !inView(lowestTaskID)
+        }
         for _ in 0..<20 {
             guard !(try inView(lowestTaskID)) else { break }
             try scroll(over: boardViewport, clicks: 3)
@@ -719,13 +729,21 @@ extension LinuxUIFixture {
         }
         try waitUntil(timeout: .seconds(10), "Vertical board scrolling should make lower backlog tasks reachable.") { try inView(lowestTaskID) }
 
+        // Reach the bottom, then reverse a single detent without clicking or moving focus.
+        try scroll(over: boardViewport, clicks: 12)
+        let lowestAtEdge = try waitForStableFrame(lowestTaskID)
+        try scroll(over: boardViewport, clicks: -1)
+        try waitUntil(timeout: .seconds(5), "The first reverse wheel input should move the board away from its edge.") {
+            guard let lowest = try query(lowestTaskID) else { return false }
+            return lowest.midY > lowestAtEdge.midY + 4
+        }
+
         // When the scroll view centered narrower content itself, a sideways scroll nudge
         // followed by a content-height change left hit testing flush left while the columns
         // still drew centered, so clicks missed every card and button until the window was
         // resized. The board now places its columns itself; this guards that they stay put.
         // The newest card lands at the top, so start there; any later vertical scroll would
         // re-sync the stale geometry and hide the regression.
-        let newestTaskID = "task-card-\(try taskID(named: "Backlog scroll 12"))"
         for _ in 0..<20 {
             guard !(try inView(newestTaskID)) else { break }
             try scroll(over: boardViewport, clicks: -3)

@@ -749,6 +749,14 @@ extension PlayhouseUITests {
         }
         XCTAssertTrue(waitUntil({ lowestTask.exists && lowestTask.isHittable }, timeout: 10), "Vertical board scrolling should make lower backlog tasks reachable.")
 
+        // Reach the bottom, then reverse without clicking or moving focus.
+        boardViewport.scroll(byDeltaX: 0, deltaY: -1200)
+        XCTAssertTrue(waitForStableFrame(lowestTask))
+        let lowestAtEdge = lowestTask.frame
+        boardViewport.scroll(byDeltaX: 0, deltaY: 120)
+        XCTAssertTrue(waitUntil({ lowestTask.frame.midY > lowestAtEdge.midY + 4 }, timeout: 5),
+                      "The first reverse wheel input should move the board away from its edge.")
+
         // When the scroll view centered narrower content itself, a sideways scroll nudge
         // followed by a content-height change left hit testing flush left while the columns
         // still drew centered, so clicks missed every card and button until the window was
