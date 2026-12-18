@@ -20,12 +20,15 @@ package struct AtomScroll<Content: PHView>: PHView {
     }
 
     package var body: some PHView {
+        // Named scroll requests need their destination's widget even when it is offscreen.
+        let lazy = props.lazy == true && props.axis != "h" && props.axis != "horizontal" && props.axis != "both"
+            && props.scrollTo == nil && props.scrollRequest == nil
         PHGtkScroll(axis: props.axis, onEndReached: onEndReached, scrollTo: props.scrollTo, scrollRequest: props.scrollRequest,
                     onVerticalWheel: onVerticalWheel) {
             if props.directContent == true {
                 content()
             } else {
-                AtomStack(props: StackProps(axis: props.axis == "h" ? "h" : "v", spacing: props.spacing, align: "leading"),
+                AtomStack(props: StackProps(axis: props.axis == "h" ? "h" : "v", spacing: props.spacing, align: "leading", lazy: lazy),
                           common: AtomCommon(fillWidth: props.axis != "h", padding: props.inset), content: content)
             }
         }

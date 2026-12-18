@@ -80,7 +80,7 @@ final class LinuxUIFixture {
     static let submitWithoutTurn = ["PLAYHOUSE_E2E_SUBMIT_WITHOUT_TURN": "1"]
 
     private(set) var app = Process()
-    private let appPath: String
+    private var appPath: String
     /// The app's bundled fonts and their `metrics.json` (`PHBundledFonts`), staged beside it.
     var bundledFontsDirectory: String { URL(fileURLWithPath: appPath).deletingLastPathComponent().appendingPathComponent("Assets/Fonts").path }
     let cliPath: String
@@ -173,6 +173,23 @@ final class LinuxUIFixture {
     }
 
     // MARK: - App lifecycle
+
+    /// Gives a case its own executable and bundled assets without changing the runner's build.
+    func isolateAppBundle() throws -> URL {
+        let executable = URL(fileURLWithPath: appPath)
+        let source = executable.deletingLastPathComponent()
+        let bundle = dataDirectory.appendingPathComponent("app-bundle", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
+        let runtimeItems = [
+            executable.lastPathComponent, "playhouse-cli", "playhouse-daemon", "playhouse-identity.json",
+            "Assets", "PluginRuntime", "GRDB_GRDB.bundle",
+        ]
+        let paths = runtimeItems.map { source.appendingPathComponent($0).path }
+        // Staged runtime directories also contain resource symlinks (for example Fonts).
+        try command("/usr/bin/cp", ["-RL", "--"] + paths + [bundle.path])
+        appPath = bundle.appendingPathComponent(executable.lastPathComponent).path
+        return bundle
+    }
 
     /// Launches the GTK app, as the macOS suite's `launchApp` does: a case launched without a
     /// folder starts with the fixture's parent, so the Suggestions folder prompt stays closed,

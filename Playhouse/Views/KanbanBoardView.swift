@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
@@ -218,7 +219,7 @@ package struct KanbanBoardView: PHView {
     }
     /// Board cards. Recurring schedule templates aren't board tasks; the Scheduled Tasks popover
     /// lists them, and each of their runs appears here as its own task.
-    package var tasks: [BoardTask] { allTasks.filter { !$0.isRecurringScheduleTemplate && !deletingTaskIDs.contains($0.id) && $0.id != openingNewTaskID } }
+    package var tasks: [BoardTask] { allTasks.filter { !$0.isRecurringScheduleTemplate && !deletingTaskIDs.contains($0.id) && !newTaskCreation.suppresses($0.id) } }
     /// Every epic, oldest first; `openEpics(members:)` are those still on the Backlog.
     @PHState package var epicsQuery = ModelQuery<BoardEpic>(ModelFetch(sortBy: [("createdAt", true)]))
     /// Every task in an epic, done ones too, so an epic can count its started and done tasks.
@@ -239,9 +240,7 @@ package struct KanbanBoardView: PHView {
     package var scheduledTasks: [BoardTask] { scheduledTasksQuery.results(in: modelContext) }
     /// Opens the next new task with the schedule hint already showing, set to this kind.
     @PHState package var presentScheduleOnOpen: TaskScheduleKind?
-    @PHState package var isCreatingNewTask = false
-    /// The task New Task is creating, which the board leaves out until its conversation opens.
-    @PHState package var openingNewTaskID: UUID?
+    @PHState package var newTaskCreation = KanbanNewTaskCreation()
     @PHState package var saveError: String?
     @PHState package var lifecycleResetNotice: String?
     @PHState package var draggedTaskID: UUID?
@@ -256,14 +255,7 @@ package struct KanbanBoardView: PHView {
     @PHState package var deleteError: String?
     @PHState package var isShowingDeleteConfirmation = false
     @PHState package var isDoneTargetActive = false
-    @PHState package var isShowingDoneArchive = false
-    @PHState package var archiveSearchText = ""
-    @PHState package var isIndexingArchive = false
-    @PHState package var archiveSearchResults: [BoardTask]?
-    @PHState package var archiveTasks: [BoardTask] = []
-    @PHState package var archiveOffset = 0
-    @PHState package var archiveHasMore = true
-    @PHState package var isLoadingArchivePage = false
+    @PHState package var doneArchive = DoneArchiveState()
     @PHState package var taskCreatingPullRequests = Set<UUID>()
     /// Prompts that tasks opened by the Skills page's Fix with Agent send when they appear.
     @PHState package var skillFixPrompts: [UUID: String] = [:]
@@ -673,26 +665,26 @@ package struct KanbanBoardView: PHView {
 
             boardLayers
         }
-        .task(id: "\(isShowingDoneArchive)-\(archiveSearchText)") {
-            guard isShowingDoneArchive else { return }
-            if archiveTasks.isEmpty && archiveHasMore { loadNextArchivePage() }
-            let query = archiveSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !query.isEmpty else { archiveSearchResults = nil; return }
-            archiveSearchResults = nil
-            isIndexingArchive = true
-            defer { isIndexingArchive = false }
-            do {
-                try await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                let records = try await remoteConversations.searchArchive(query: query)
-                guard !Task.isCancelled else { return }
-                archiveSearchResults = records.compactMap { try? BoardTaskManager(modelContext: modelContext).taskModel($0.id) }
-            } catch is CancellationError {
-                return
-            } catch {
-                presentSaveError(error.localizedDescription)
-                archiveSearchResults = []
-            }
+    }
+
+    private func refreshDoneArchive() async {
+        guard doneArchive.isPresented else { return }
+        let query = doneArchive.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { doneArchive.searchResults = nil; return }
+        doneArchive.searchResults = nil
+        doneArchive.isIndexing = true
+        defer { doneArchive.isIndexing = false }
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let records = try await remoteConversations.searchArchive(query: query)
+            guard !Task.isCancelled else { return }
+            doneArchive.searchResults = records.compactMap { try? BoardTaskManager(modelContext: modelContext).taskModel($0.id) }
+        } catch is CancellationError {
+            return
+        } catch {
+            presentSaveError(error.localizedDescription)
+            doneArchive.searchResults = []
         }
     }
 
@@ -709,11 +701,13 @@ package struct KanbanBoardView: PHView {
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { boardContentWidth = $0 }
                     }
 
-                    if let selectedTask {
-                        conversationView(for: selectedTask)
-                    } else {
-                        boardBody
-                    }
+                    // The open task takes the board's place; GTK keeps the board built behind it.
+                    boardBody
+                        .atomPage(PageProps(isPresented: selectedTask != nil, replace: true)) {
+                            if let selectedTask {
+                                conversationView(for: selectedTask)
+                            }
+                        }
                 }
             } overlay: {
                 // The chat keeps its viewport while a task opens, without affecting the task's size.
@@ -763,17 +757,10 @@ package struct KanbanBoardView: PHView {
                 }
             }
         }
-        // The SidePanel atom below keeps a platform view behind the board, without which
-        // accessibility hit tests over the opened Done archive resolve to the board's scroll
-        // view underneath (see `PHAccessibilityHitTestAnchor`).
-        // The archive is a SidePanel atom over the board; the main sidebar's
-        // page, modal and side panel plugins present over it too.
-        .atomSidePanel(
-            SidePanelProps(isPresented: isShowingDoneArchive && selectedTask == nil, width: 340),
-            common: AtomCommon(testID: "done-archive-panel")
-        ) {
+        // The SidePanel's accessibility anchor belongs behind the board it covers.
+        .modifier(DoneArchiveOverlay(state: doneArchive, boardIsVisible: selectedTask == nil, refresh: refreshDoneArchive) {
             doneArchivePanel
-        }
+        })
         .pluginPresentation(
             boardOnly($openBoardPlugin),
             props: mainSidebarPluginProps,
@@ -1082,15 +1069,14 @@ package struct KanbanBoardView: PHView {
 
             AtomStack(props: StackProps(axis: "h", spacing: 14)) {
                 DoneArchiveButton(shortcut: AppShortcut.doneArchive) {
-                    phWithAnimation(.easeInOut(duration: 0.24)) { isShowingDoneArchive.toggle() }
+                    phWithAnimation(.easeInOut(duration: 0.24)) {
+                        doneArchive.isPresented.toggle()
+                        if doneArchive.isPresented, doneArchive.tasks.isEmpty, doneArchive.hasMore {
+                            loadNextArchivePage()
+                        }
+                    }
                 }
-                AtomButton(
-                    props: ButtonProps(style: "prominent", disabled: isCreatingNewTask, shortcut: AppShortcut.newTask),
-                    common: AtomCommon(testID: "new-task-button", help: "Create a new task", paddingX: 7, paddingY: 3),
-                    action: openNewTask
-                ) {
-                    AtomLabel(props: LabelProps(text: "New Task", icon: PHIcon.plus.name, size: 13, weight: "semibold"))
-                }
+                KanbanNewTaskButton(creation: newTaskCreation, open: openNewTask)
             }
         }
     }
@@ -1119,21 +1105,21 @@ package struct KanbanBoardView: PHView {
         }
     }
 
-    /// The archive's display model and actions; the board owns the loaded pages and the search.
+    /// The archive reads its loaded pages and search when the panel draws.
     package var doneArchivePanel: some PHView {
-        let query = archiveSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = query.isEmpty ? archiveTasks : (archiveSearchResults ?? [])
-        let isEmpty = results.isEmpty && (query.isEmpty ? !archiveHasMore && !isLoadingArchivePage : archiveSearchResults != nil) && !isIndexingArchive
+        let query = doneArchive.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = query.isEmpty ? doneArchive.tasks : (doneArchive.searchResults ?? [])
+        let isEmpty = results.isEmpty && (query.isEmpty ? !doneArchive.hasMore && !doneArchive.isLoadingPage : doneArchive.searchResults != nil) && !doneArchive.isIndexing
         let model = DoneArchiveModel(
-            search: archiveSearchText,
+            search: doneArchive.search,
             rows: results.map { DoneArchiveModel.row($0, isCreatingPullRequests: taskCreatingPullRequests.contains($0.id)) },
             emptyMessage: isEmpty ? (query.isEmpty ? "No completed tasks" : "No matching tasks") : nil,
-            loading: isLoadingArchivePage || isIndexingArchive,
-            loadedCount: archiveTasks.count
+            loading: doneArchive.isLoadingPage || doneArchive.isIndexing,
+            loadedCount: doneArchive.tasks.count
         )
         return DoneArchivePanel(model: model, actions: DoneArchiveActions(
             close: closeDoneArchive,
-            search: { archiveSearchText = $0 },
+            search: { doneArchive.search = $0 },
             open: { id in
                 guard let task = results.first(where: { $0.id.uuidString == id }) else { return }
                 selectedTask = task
@@ -1283,3 +1269,46 @@ extension KanbanBoardView: Equatable {
     package static func == (lhs: Self, rhs: Self) -> Bool { true }
 }
 #endif
+
+@MainActor
+@Observable
+package final class KanbanNewTaskCreation {
+    private(set) var isSaving = false
+
+    // A pending ID only filters a new row as the store publishes it. Publishing the ID itself
+    // would invalidate the board before the row exists.
+    @ObservationIgnored private var pendingID: UUID?
+
+    package func suppresses(_ id: UUID) -> Bool {
+        // A column observes completion only if it has filtered this row out.
+        pendingID == id && isSaving
+    }
+
+    package func begin() -> UUID? {
+        guard !isSaving else { return nil }
+        let id = UUID()
+        pendingID = id
+        isSaving = true
+        return id
+    }
+
+    package func finish() {
+        pendingID = nil
+        isSaving = false
+    }
+}
+
+private struct KanbanNewTaskButton: PHView {
+    let creation: KanbanNewTaskCreation
+    let open: () -> Void
+
+    var body: some PHView {
+        AtomButton(
+            props: ButtonProps(style: "prominent", disabled: creation.isSaving, shortcut: AppShortcut.newTask),
+            common: AtomCommon(testID: "new-task-button", help: "Create a new task", paddingX: 7, paddingY: 3),
+            action: open
+        ) {
+            AtomLabel(props: LabelProps(text: "New Task", icon: PHIcon.plus.name, size: 13, weight: "semibold"))
+        }
+    }
+}

@@ -42,44 +42,64 @@ package struct AtomButton<Content: PHView>: PHView {
     /// hover capsule, `emphasis` points of padding, while a sized one's slot is the target and
     /// its capsule.
     private var linuxLabel: PHAnyView {
-        var label = PHAnyView(content())
+        let steps = labelFrameSteps
+        let emphasis = props.emphasis.map { emphasis in
+            // A sized button's capsule tints its own slot; GTK can't let it spill past the button.
+            common.width == nil && common.height == nil ? CGFloat(emphasis) : 0
+        }
+        // One frame for every size and padding step (see `PHAtomFrame`), and none without any.
+        switch (steps.isEmpty, emphasis) {
+        case (true, nil): return PHAnyView(content())
+        case let (true, padding?): return PHAnyView(content().actionButtonHoverEmphasis(padding: padding))
+        case (false, nil): return PHAnyView(PHAtomFrame(steps: steps, opacity: nil, layoutPriority: nil, hitTesting: nil, content: content()))
+        case let (false, padding?):
+            return PHAnyView(PHAtomFrame(steps: steps, opacity: nil, layoutPriority: nil, hitTesting: nil, content: content())
+                .actionButtonHoverEmphasis(padding: padding))
+        }
+    }
+
+    /// The label's padding and size steps, innermost first.
+    private var labelFrameSteps: [PHAtomFrameStep] {
         // macOS's atomFrame pads the label inside the button too, so the padding is part of the
         // click target and accessible frame (a repository chip's settings button is 7 points
         // taller each way than its name).
-        if let paddingX = common.paddingX { label = PHAnyView(label.padding(.horizontal, atomInset(paddingX))) }
-        if let paddingY = common.paddingY { label = PHAnyView(label.padding(.vertical, atomInset(paddingY))) }
+        var steps: [PHAtomFrameStep] = []
+        if let paddingX = common.paddingX {
+            steps.append(.padding(top: 0, leading: atomInset(paddingX), bottom: 0, trailing: atomInset(paddingX)))
+        }
+        if let paddingY = common.paddingY {
+            steps.append(.padding(top: atomInset(paddingY), leading: 0, bottom: atomInset(paddingY), trailing: 0))
+        }
         if common.hasEdgePadding {
-            label = PHAnyView(label.padding(PHEdgeInsets(
-                top: atomInset(common.paddingTop), bottom: atomInset(common.paddingBottom),
-                leading: atomInset(common.paddingLeading), trailing: atomInset(common.paddingTrailing)
-            )))
+            steps.append(.padding(top: atomInset(common.paddingTop), leading: atomInset(common.paddingLeading),
+                                  bottom: atomInset(common.paddingBottom), trailing: atomInset(common.paddingTrailing)))
         }
         if common.width != nil || common.height != nil {
-            label = PHAnyView(label.frame(width: common.width, height: common.height, alignment: PHAlignment(atomName: common.frameAlign) ?? .center))
+            steps.append(.frame(width: common.width, height: common.height, alignment: PHAlignment(atomName: common.frameAlign) ?? .center))
         }
         if common.minWidth != nil || common.minHeight != nil {
-            label = PHAnyView(label.frame(minWidth: common.minWidth, minHeight: common.minHeight))
+            steps.append(.flexibleFrame(minWidth: common.minWidth, maxWidth: nil, minHeight: common.minHeight, maxHeight: nil, alignment: .center))
         }
-        if let padding = common.padding { label = PHAnyView(label.padding(atomInset(padding))) }
+        if let padding = common.padding {
+            let inset = atomInset(padding)
+            steps.append(.padding(top: inset, leading: inset, bottom: inset, trailing: inset))
+        }
         switch props.style {
         case "bordered", "prominent", "automatic":
-            let height: CGFloat = props.controlSize == "small" ? 20 : (props.controlSize == "large" ? 28 : 24)
-            let inset: CGFloat = props.controlSize == "small" ? 10 : 12
+            let height: Double = props.controlSize == "small" ? 20 : (props.controlSize == "large" ? 28 : 24)
+            let inset = props.controlSize == "small" ? 10 : 12
             // macOS's bezel keeps its insets above and below a label taller than a line of text,
             // as beside it: a 30-point icon in a regular bordered button is 38 points tall.
             let verticalInset = Int((height - 16) / 2)
-            label = PHAnyView(label.padding(.horizontal, inset).padding(.vertical, verticalInset).frame(minHeight: height))
+            steps.append(.padding(top: 0, leading: inset, bottom: 0, trailing: inset))
+            steps.append(.padding(top: verticalInset, leading: 0, bottom: verticalInset, trailing: 0))
+            steps.append(.flexibleFrame(minWidth: nil, maxWidth: nil, minHeight: height, maxHeight: nil, alignment: .center))
         default:
             if props.controlSize == "large" {
-                label = PHAnyView(label.padding(.vertical, 4))
+                steps.append(.padding(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
         }
-        if let emphasis = props.emphasis {
-            // A sized button's capsule tints its own slot; GTK can't let it spill past the button.
-            let padding = common.width == nil && common.height == nil ? CGFloat(emphasis) : 0
-            label = PHAnyView(label.actionButtonHoverEmphasis(padding: padding))
-        }
-        return label
+        return steps
     }
 
     private var outsideButton: AtomCommon {

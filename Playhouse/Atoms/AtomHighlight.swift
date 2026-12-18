@@ -43,6 +43,7 @@ package enum AtomHighlight {
     #endif
 }
 
+#if !os(Linux)
 private struct HighlightNativeAtomsKey: PHEnvironmentKey {
     static let defaultValue = false
 }
@@ -53,6 +54,7 @@ extension PHEnvironmentValues {
         set { self[HighlightNativeAtomsKey.self] = newValue }
     }
 }
+#endif
 
 private struct AtomHighlightRootModifier: PHViewModifier {
     @PHAppStorage(AtomHighlight.defaultsKey) private var enabled = false
@@ -106,7 +108,6 @@ private struct AtomHighlightGtkOverlay: PHViewModifier {
     @PHState private var hover = PHWidgetHover()
 
     func body(content: Content) -> some PHView {
-        let color: PHColor = atom.isContainer ? .orange : .green
         hover.changed = { inside in
             if hovering != (enabled && inside) { hovering = enabled && inside }
         }
@@ -116,24 +117,43 @@ private struct AtomHighlightGtkOverlay: PHViewModifier {
             .phTrackHover(hover)
             .overlay(alignment: .topLeading) {
                 if enabled {
-                    PHZStack(alignment: .topLeading) {
-                        PHRectangle()
-                            .strokeBorder(color.opacity(0.8), lineWidth: 1)
-                            .accessibilityValue(atom.rawValue)
-                            .accessibilityIdentifier(atom.isContainer ? "atom-highlight-container" : "atom-highlight-leaf")
-                        if hovering {
-                            PHText(atom.rawValue)
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 3)
-                                .background(color, in: PHRoundedRectangle(cornerRadius: 2))
-                                .fixedSize()
-                                .accessibilityIdentifier("atom-hover-label")
-                        }
-                    }
-                    .allowsHitTesting(false)
+                    AtomHighlightGtkDrawing(atom: atom, hovering: hovering)
                 }
             }
+    }
+}
+
+struct AtomGtkFrameOutline: PHView {
+    let atom: AtomType
+    let pointer: PHAtomOutlineHover
+
+    var body: some PHView {
+        AtomHighlightGtkDrawing(atom: atom, hovering: pointer.isInside)
+    }
+}
+
+private struct AtomHighlightGtkDrawing: PHView {
+    let atom: AtomType
+    let hovering: Bool
+
+    var body: some PHView {
+        let color: PHColor = atom.isContainer ? .orange : .green
+        PHZStack(alignment: .topLeading) {
+            PHRectangle()
+                .strokeBorder(color.opacity(0.8), lineWidth: 1)
+                .accessibilityValue(atom.rawValue)
+                .accessibilityIdentifier(atom.isContainer ? "atom-highlight-container" : "atom-highlight-leaf")
+            if hovering {
+                PHText(atom.rawValue)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 3)
+                    .background(color, in: PHRoundedRectangle(cornerRadius: 2))
+                    .fixedSize()
+                    .accessibilityIdentifier("atom-hover-label")
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 #else

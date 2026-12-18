@@ -26,6 +26,9 @@ import PlayhouseUI
 /// pass to correct an earlier one.
 @MainActor
 package final class TranscriptScrollController {
+    /// The newest question already presented, so a later send can be pinned once.
+    package var lastScrolledUserMessageID: String?
+
     package enum Pin {
         /// The newest question at the top of the viewport.
         case latestTurn

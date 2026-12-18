@@ -726,6 +726,7 @@ package final class BoardTaskManager {
         _ candidates: [RepositoryWorktreeRecord],
         excludingTaskID: UUID?
     ) throws {
+        guard !candidates.isEmpty else { return }
         for other in try listModels() where other.id != excludingTaskID && other.status != .done {
             for candidate in candidates {
                 let repositoryPath = Self.canonicalPath(candidate.repositoryPath)

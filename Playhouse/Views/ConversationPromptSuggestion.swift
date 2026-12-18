@@ -8,7 +8,7 @@ import PlayhouseUI
 extension TaskConversationView {
     /// Shown between turns, whatever the composer holds; the next send clears it.
     package var visiblePromptSuggestion: PromptSuggestion? {
-        guard let promptSuggestion, !isReadOnly, !isResponding, !providerTurnIsActive,
+        guard let promptSuggestion = composerDraft.promptSuggestion, !isReadOnly, !isResponding, !providerTurnIsActive,
               userInputRequest == nil else { return nil }
         return promptSuggestion
     }

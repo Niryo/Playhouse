@@ -298,7 +298,7 @@ Playhouse.render(h(Page));
         self.assertIn("Topic 03 reply 1.", recalled["userText"])
         self.assertNotIn("Topic 04 reply 1.", recalled["userText"], "Only the recalled page is carried.")
 
-    # case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found, and typing goes to the task's composer, never the hidden chat's. Going back to the board shows the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
+    # case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
     def test_standalone_chat_stays_loaded_behind_open_task(self):
         self.assert_success(self.call_cli("settings", "set-default-provider", "claude")[0])
         self.assert_success(self.call_cli("settings", "clear-parent")[0])
@@ -326,6 +326,8 @@ Playhouse.render(h(Page));
 
         # The UI case checks navigation and focus. Here the task and chat use separate histories.
         board_task = self.create_task("Covers the loaded chat")
+        before_task_ids = {task["id"] for task in self.assert_success(cli("task", "list"))["tasks"]}
+        self.assertIn(board_task["id"], before_task_ids)
         self.assert_success(cli("conversation", "send", chat_id, "--message", "anchor-page:Late-tide:1"))
         latest = self.assert_success(cli("conversation", "history", chat_id, "--limit", "80"))
         self.assertEqual(latest["messages"][-1]["text"], "Late tide reply 1.", "The reply lands in the chat's own history.")
@@ -334,7 +336,9 @@ Playhouse.render(h(Page));
         self.assertEqual(task_history["messages"], [], "The chat's turn never reaches the board task.")
         # The task and the chat stay separate records: the chat is still the one chat, off the board.
         self.assertEqual(self.assert_success(cli("chat", "open"))["id"], chat_id)
-        self.assertNotIn(chat_id, [task["id"] for task in self.assert_success(cli("task", "list"))["tasks"]])
+        after_task_ids = {task["id"] for task in self.assert_success(cli("task", "list"))["tasks"]}
+        self.assertIn(board_task["id"], after_task_ids, "The covering task remains on the board.")
+        self.assertNotIn(chat_id, after_task_ids)
 
     # case-contract: test_standalone_chat_page_labels_search | Above the standalone chat's page labels, a small search field narrows them to the pages whose titles contain its text, read from the whole chat rather than only the newest ten labels, matching case-insensitively and literally: `chat page list --title <text>` returns those pages newest first, its --limit counting matches, surrounding spaces ignored, message text not searched, % and _ matching only themselves, no match an empty list, blank text the same as no filter, and --title without a value invalid_argument. In the chat, the field sits just above the labels the handle slides out, inside their hovered area; typing filters the labels, including a page older than the labels first read, and clicking a match jumps to that page; while the field has the keyboard, unlocked labels stay out after the pointer leaves them. Text that matches nothing shows No matching pages, and the clear button, or Escape, restores every label. The search is Playhouse-owned and shared by Claude and Codex, so one representative provider (Claude) covers the case.
     def test_standalone_chat_page_labels_search(self):

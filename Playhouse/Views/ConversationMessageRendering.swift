@@ -504,9 +504,9 @@ extension TaskConversationView {
                                     selectedText: selection.text,
                                     source: selection.source,
                                     savedChat: selection.sideChatID.flatMap { id in sideChats.first { $0.id == id } },
-                                    models: modelOptions,
-                                    modelID: selectedModelID,
-                                    effort: selectedEffort,
+                                    models: modelSelection.modelOptions,
+                                    modelID: modelSelection.selectedModelID,
+                                    effort: modelSelection.selectedEffort,
                                     conversationManager: conversationManager,
                                     dismiss: { dismissSelectionPopover(selection) }
                                 )

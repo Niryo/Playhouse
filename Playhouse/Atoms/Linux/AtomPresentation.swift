@@ -127,13 +127,31 @@ package struct AtomModal<Base: PHView, Content: PHView>: PHView {
 
 /// A page over all of `base`, on the window background, while
 /// `props.isPresented`. `base` sizes the atom; the owner closes the page.
+/// A replacing page hides `base` but keeps it built: building a large base's
+/// widgets again (the board's cards behind an open task) costs seconds on GTK.
 package struct AtomPage<Base: PHView, Content: PHView>: PHView {
     package var props: PageProps
     package var common = AtomCommon()
     @PHViewBuilder package var base: () -> Base
     @PHViewBuilder package var content: () -> Content
 
-    package var body: some PHView {
+    @PHViewBuilder package var body: some PHView {
+        if props.replace == true {
+            PHGtkReplacingPage(isPresented: props.isPresented, base: base(), page: replacingContent)
+                .atomCommon(common.presentationLayout, atom: .page, accessibility: false)
+        } else {
+            overlay
+        }
+    }
+
+    @PHViewBuilder private var replacingContent: some PHView {
+        if props.isPresented {
+            content()
+                .atomCommon(common.presentationAccessibility, atom: .page)
+        }
+    }
+
+    private var overlay: some PHView {
         base()
             .overlay {
                 if props.isPresented {
@@ -162,36 +180,53 @@ package struct AtomSidePanel<Base: PHView, Content: PHView>: PHView {
     package var common = AtomCommon()
     @PHViewBuilder package var base: () -> Base
     @PHViewBuilder package var content: () -> Content
+    private let presentation: (() -> Bool)?
 
     private var leading: Bool { props.edge == "leading" }
 
     package var body: some PHView {
         base()
             .overlay(alignment: leading ? .leading : .trailing) {
-                if props.isPresented {
-                    PHHStack(spacing: 0) {
-                        if !leading { hairline }
-                        content()
-                            .frame(width: props.width ?? 340)
-                            .frame(maxHeight: .infinity, alignment: .top)
-                        if leading { hairline }
-                    }
-                    .background(PHColor.atom("window"))
-                    .atomCommon(common.presentationAccessibility, atom: .sidePanel)
-                }
+                AtomSidePanelDrawer(props: props, common: common, presentation: presentation, content: content)
             }
             .atomCommon(common.presentationLayout(owningHeight: false), atom: .sidePanel, accessibility: false)
     }
 
-    private var hairline: some PHView {
-        PHRectangle().fill(PHColor.atom("primary").opacity(0.10)).frame(width: 1)
-    }
-
-    package init(props: SidePanelProps, common: AtomCommon = AtomCommon(), @PHViewBuilder base: @escaping () -> Base, @PHViewBuilder content: @escaping () -> Content) {
+    package init(props: SidePanelProps, common: AtomCommon = AtomCommon(), presentation: (() -> Bool)? = nil, @PHViewBuilder base: @escaping () -> Base, @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
+        self.presentation = presentation
         self.base = base
         self.content = content
+    }
+}
+
+private struct AtomSidePanelDrawer<Content: PHView>: PHView {
+    let props: SidePanelProps
+    let common: AtomCommon
+    let presentation: (() -> Bool)?
+    @PHViewBuilder let content: () -> Content
+
+    private var leading: Bool { props.edge == "leading" }
+
+    var body: some PHView {
+        // Observe the presentation in the overlay so toggling it keeps the base independent.
+        let showsPanel = presentation?() ?? props.isPresented
+        if showsPanel {
+            PHHStack(spacing: 0) {
+                if !leading { hairline }
+                content()
+                    .frame(width: props.width ?? 340)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                if leading { hairline }
+            }
+            .background(PHColor.atom("window"))
+            .atomCommon(common.presentationAccessibility, atom: .sidePanel)
+        }
+    }
+
+    private var hairline: some PHView {
+        PHRectangle().fill(PHColor.atom("primary").opacity(0.10)).frame(width: 1)
     }
 }
 
@@ -204,8 +239,8 @@ extension PHView {
         AtomPage(props: props, common: common, base: { self }, content: content)
     }
 
-    package func atomSidePanel(_ props: SidePanelProps, common: AtomCommon = AtomCommon(), @PHViewBuilder content: @escaping () -> some PHView) -> some PHView {
-        AtomSidePanel(props: props, common: common, base: { self }, content: content)
+    package func atomSidePanel(_ props: SidePanelProps, common: AtomCommon = AtomCommon(), presentation: (() -> Bool)? = nil, @PHViewBuilder content: @escaping () -> some PHView) -> some PHView {
+        AtomSidePanel(props: props, common: common, presentation: presentation, base: { self }, content: content)
     }
 }
 #endif

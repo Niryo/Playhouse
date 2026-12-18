@@ -19,6 +19,7 @@ package final class PluginRegistry {
     /// the plugins' sidebar rows come with its first frame rather than after it.
     @ObservationIgnored private var firstLoad: Task<Void, Never>?
     @ObservationIgnored private var firstLoadTaken = false
+    @ObservationIgnored private var firstLoadFinished = false
 
     package init(client: DaemonClient = DaemonClient()) {
         self.client = client
@@ -27,12 +28,15 @@ package final class PluginRegistry {
     /// Starts reading the plugins as the app launches, before the window's first update.
     package func startFirstLoad() {
         guard firstLoad == nil else { return }
-        firstLoad = Task { await reload() }
+        firstLoad = Task {
+            await reload()
+            firstLoadFinished = true
+        }
     }
 
     /// Waits for the load `startFirstLoad` started, until `deadline` at the latest.
     package func waitForFirstLoad(until deadline: ContinuousClock.Instant) async {
-        guard let firstLoad else { return }
+        guard !firstLoadFinished, let firstLoad else { return }
         await firstLoad.wait(until: deadline)
     }
 
