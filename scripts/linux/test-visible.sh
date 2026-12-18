@@ -12,13 +12,25 @@ fi
 rm -f "$0"
 unset PLAYHOUSE_VISIBLE_RUNNING_COPY
 
+source_root="${PLAYHOUSE_SOURCE_CHECKOUT:-/src}"
+results="${PLAYHOUSE_LINUX_UI_RESULTS:-/ui-results}"
+test_user=ubuntu
+if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then test_user="$(id -un)"; fi
+run_as_test_user() {
+  if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then
+    "$@"
+  else
+    setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env "$@"
+  fi
+}
+
 scratch=(--scratch-path "$1" --force-resolved-versions)
 shift
 if [[ -n "${PLAYHOUSE_LINUX_UI_PREBUILT:-}" ]]; then
   # A development runner may carry cases that are not registered yet.
   registry="$("$PLAYHOUSE_LINUX_UI_PREBUILT/playhouse-linux-ui-runner" --list)"
 else
-  registry="$(python3 /src/scripts/check-test-parity.py --list-linux-ui)"
+  registry="$(python3 "$source_root/scripts"/check-test-parity.py --list-linux-ui)"
 fi
 if [[ -z "$registry" ]]; then
   printf 'The Linux UI registry is empty.\n' >&2
@@ -55,14 +67,14 @@ else
     swift build "${scratch[@]}" --product "$product"
   done
   binaries="$(swift build "${scratch[@]}" --show-bin-path)"
-  ln -sfn /work/Playhouse/Resources/PluginRuntime "$binaries/PluginRuntime"
-  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" \
+  ln -sfn "$PWD/Resources/PluginRuntime" "$binaries/PluginRuntime"
+  bash "$source_root/scripts"/linux/stage-desktop-assets.sh "$PWD" \
     "$binaries/Assets/PlayhouseLogo.png" "$binaries/Assets/AppIcon.png"
-  runner=/tmp/playhouse-linux-ui-runner
+  runner="${PLAYHOUSE_LINUX_UI_TEMP:-/tmp}/playhouse-linux-ui-runner"
   swiftc LinuxUITests/*.swift -o "$runner"
   # The app, CLI and daemon carry this worktree's test identity (scripts/app-profile.sh).
-  source /src/scripts/app-profile.sh
-  playhouse_load_app_profile /src
+  source "$source_root/scripts"/app-profile.sh
+  playhouse_load_app_profile "$source_root"
   playhouse_write_linux_build_identity "$binaries" "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.linux"
 fi
 # Every case's daemon serves the bridge the build identity names, as a macOS test bundle's does.
@@ -75,7 +87,7 @@ failed=()
 for case in "${selected[@]}"; do
   index=$((index + 1))
   printf 'Linux UI %s/%s: %s\n' "$index" "${#selected[@]}" "$case"
-  case_root="$(mktemp -d /tmp/playhouse-linux-ui.XXXXXX)"
+  case_root="$(mktemp -d "${PLAYHOUSE_LINUX_UI_TEMP:-/tmp}/playhouse-linux-ui.XXXXXX")"
   export PLAYHOUSE_DATA_DIRECTORY="$case_root/data"
   if [[ "$case" == test_worktree_app_profiles_isolate_identity_and_store ]]; then
     # Exercise the GTK app and CLI's identity-derived endpoint in this case.
@@ -86,6 +98,7 @@ for case in "${selected[@]}"; do
   export PLAYHOUSE_MUTE_SOUNDS=1
   export XDG_RUNTIME_DIR="$case_root/runtime"
   export XDG_CONFIG_HOME="$case_root/config"
+  export XDG_DATA_HOME="$case_root/share" XDG_CACHE_HOME="$case_root/cache" XDG_STATE_HOME="$case_root/state"
   export GTK_A11Y=atspi
   export GDK_BACKEND=x11
   export GSK_RENDERER=cairo
@@ -101,8 +114,8 @@ for case in "${selected[@]}"; do
   if [[ "$case" == test_task_workspace_changes_group_staged_and_unstaged_diffs ]]; then
     fixture_options=(--workspace-changes)
   fi
-  python3 /src/scripts/prepare-e2e-fixture.py --fixture-root "$case_root/fixtures" "${fixture_options[@]}"
-  bash /src/scripts/install-ui-provider-fixtures.sh "$case_root/fixtures"
+  python3 "$source_root/scripts"/prepare-e2e-fixture.py --fixture-root "$case_root/fixtures" "${fixture_options[@]}"
+  bash "$source_root/scripts"/install-ui-provider-fixtures.sh "$case_root/fixtures"
   # These cases read their provider fixture from the runner's environment; every other case
   # picks its fixture in Swift, as the macOS suite does.
   if [[ "$case" == test_conversation_transcript_reopens_from_local_store ||
@@ -110,7 +123,7 @@ for case in "${selected[@]}"; do
         "$case" == test_schedule_one_time_task_fires_when_due ||
         "$case" == test_settings_status_sounds_toggle_mutes_task_sounds ||
         "$case" == test_turn_events_stream_to_a_watcher_that_did_not_send ]]; then
-    providers=/src/scripts/fixtures
+    providers="$source_root/scripts/fixtures"
     export PLAYHOUSE_E2E_CODEX_EXECUTABLE="$PLAYHOUSE_DATA_DIRECTORY/codex-fixture-local-store"
     export PLAYHOUSE_E2E_CLAUDE_EXECUTABLE="$PLAYHOUSE_DATA_DIRECTORY/claude-fixture-local-store"
     if [[ "$case" == test_turn_events_stream_to_a_watcher_that_did_not_send ]]; then
@@ -123,18 +136,20 @@ for case in "${selected[@]}"; do
     printf '%s\n' 'Playhouse test owns this Claude Code protocol fixture (v1).' >"$PLAYHOUSE_DATA_DIRECTORY/.playhouse-claude-fixture-owner"
   fi
   pattern="${case#test_}"
-  mkdir -p "/ui-results/$pattern"
-  chown -R ubuntu:ubuntu "$case_root" "/ui-results/$pattern"
-  as_user=(setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env env)
+  mkdir -p "$results/$pattern"
+  if [[ "$test_user" == ubuntu ]]; then chown -R ubuntu:ubuntu "$case_root" "$results/$pattern"; fi
+  as_user=(run_as_test_user env)
   for variable in PLAYHOUSE_DATA_DIRECTORY PLAYHOUSE_E2E_DEFAULTS_SUITE \
       PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE \
-      PLAYHOUSE_BRIDGE_SERVICE_NAME XDG_RUNTIME_DIR XDG_CONFIG_HOME TMPDIR \
+      PLAYHOUSE_BRIDGE_SERVICE_NAME XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME TMPDIR \
       GTK_A11Y GDK_BACKEND GSK_RENDERER PLAYHOUSE_MUTE_SOUNDS PLAYHOUSE_TRACE PLAYHOUSE_GTK_DUMP PLAYHOUSE_LINUX_UI_PROFILE \
       PLAYHOUSE_SOURCE_CHECKOUT PLAYHOUSE_SOURCE_WORKTREE PLAYHOUSE_SOURCE_PRIMARY_WORKTREE; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
-  display_command=(xvfb-run -a -e "/ui-results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24')
+  display_command=(xvfb-run -a -e "$results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24')
   if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then
+    source "$source_root/scripts/linux/verify-test-seat.sh"
+    playhouse_verify_seat
     display_command=(env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" GSK_RENDERER=gl PLAYHOUSE_DESKTOP=1)
   fi
   "${as_user[@]}" "${display_command[@]}" dbus-run-session -- bash -euo pipefail -c '
@@ -143,10 +158,12 @@ for case in "${selected[@]}"; do
       openbox >"$6/openbox.log" 2>&1 &
       manager=$!
     fi
-    audio=false
+    audio_pid=
+    container_audio=false
     cleanup() {
       [[ -n "$manager" ]] && kill "$manager" 2>/dev/null || true
-      if [[ "$audio" == true ]]; then pulseaudio --kill >/dev/null 2>&1 || true; fi
+      if [[ -n "$audio_pid" ]]; then kill "$audio_pid" 2>/dev/null || true; fi
+      if [[ "$container_audio" == true ]]; then pulseaudio --kill >/dev/null 2>&1 || true; fi
     }
     trap cleanup EXIT
     # Cases that assert played status sounds need a sound server (a null sink) to play to.
@@ -155,9 +172,23 @@ for case in "${selected[@]}"; do
           "$1" == test_waiting_and_blocked_tasks_move_directly_to_review_and_done ||
           "$1" == test_task_progress_reports_publish_persist_and_clear ||
           "$1" == test_codex_interrupted_turn_blocks_with_reason_and_can_retry ]]; then
-      pulseaudio -n --log-target=stderr --daemonize=yes --disable-shm=true --exit-idle-time=-1 \
-        --load=module-native-protocol-unix --load=module-null-sink
-      audio=true
+      unset PULSE_SERVER
+      if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then
+        # Both libcanberra and the test server use the default socket under
+        # this case-specific private XDG_RUNTIME_DIR. Stop only the process we started.
+        pulseaudio -n --log-target=stderr --daemonize=no --disable-shm=true --exit-idle-time=-1 \
+          --use-pid-file=no --load=module-native-protocol-unix --load=module-null-sink &
+        audio_pid=$!
+        for attempt in $(seq 1 100); do
+          pactl get-default-sink >/dev/null 2>&1 && break
+          kill -0 "$audio_pid"
+          sleep 0.1
+        done
+      else
+        pulseaudio -n --log-target=stderr --daemonize=yes --disable-shm=true --exit-idle-time=-1 \
+          --load=module-native-protocol-unix --load=module-null-sink
+        container_audio=true
+      fi
       pactl get-default-sink >/dev/null
     fi
     # Openbox can take several seconds to claim the display when two cases start at once.
@@ -182,7 +213,7 @@ for case in "${selected[@]}"; do
       fi
       sleep 0.05
     done
-    if [[ "$1" == test_conversation_artifact_previews ]]; then
+    if [[ "$1" == test_conversation_artifact_previews && "${PLAYHOUSE_DESKTOP:-}" != 1 ]]; then
       # This Docker harness blocks nested user namespaces. The case renders its own
       # local fixtures inside the Docker boundary, using the browser subprocess.
       export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
@@ -205,8 +236,8 @@ for case in "${selected[@]}"; do
       *) limit=900s ;;
     esac
     timeout --kill-after=5s "$limit" "$0" "$@"
-  ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" /src/scripts/linux \
-    "$case_root/fixtures/suggested-parent/primary" "/ui-results/$pattern" && status=0 || status=$?
+  ' "$runner" "$case" "$binaries/playhouse" "$binaries/playhouse-cli" "$source_root/scripts"/linux \
+    "$case_root/fixtures/suggested-parent/primary" "$results/$pattern" && status=0 || status=$?
   unset PLAYHOUSE_E2E_DEFAULTS_SUITE PLAYHOUSE_E2E_CODEX_EXECUTABLE PLAYHOUSE_E2E_CLAUDE_EXECUTABLE
   if (( status == 0 )); then
     passed=$((passed + 1))
@@ -219,18 +250,18 @@ for case in "${selected[@]}"; do
   # its children) outlives its daemon by design, so a later daemon can reuse it; the case stops
   # it. Anything else still running there after the grace period leaked, and fails the case.
   for attempt in $(seq 1 100); do
-    pgrep -u ubuntu -f "$case_root" >/dev/null || break
+    pgrep -u "$test_user" -f "$case_root" >/dev/null || break
     sleep 0.1
   done
   shared=()
-  for server in $(pgrep -u ubuntu -f "app-server .*$case_root/data/codex-runs/" || true); do
+  for server in $(pgrep -u "$test_user" -f "app-server .*$case_root/data/codex-runs/" || true); do
     shared+=("$server" $(pgrep -P "$server" || true))
   done
   leaked=""
-  for process in $(pgrep -u ubuntu -f "$case_root" || true); do
+  for process in $(pgrep -u "$test_user" -f "$case_root" || true); do
     [[ " ${shared[*]-} " == *" $process "* ]] || leaked+="$(ps -o pid=,args= -p "$process" || true)"$'\n'
   done
-  pkill -KILL -u ubuntu -f "$case_root" || true
+  pkill -KILL -u "$test_user" -f "$case_root" || true
   if [[ -n "$leaked" ]]; then
     printf 'Linux UI FAILED (leaked processes): %s\n%s' "$case" "$leaked"
     if (( status == 0 )); then
@@ -242,7 +273,7 @@ for case in "${selected[@]}"; do
   # line (a case that fails mid-turn can leave its daemon or provider fixture writing there),
   # or the removal would end the suite early. Cases running beside it keep their own. The scan
   # runs as the case user: without CAP_SYS_PTRACE, root can't read another user's environment.
-  setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash -c '
+  run_as_test_user bash -c '
     for environ in /proc/[0-9]*/environ; do
       [[ "$environ" == "/proc/$$/environ" ]] && continue
       if tr "\0" "\n" 2>/dev/null <"$environ" | grep -Fxq "PLAYHOUSE_DATA_DIRECTORY=$1"; then
@@ -253,7 +284,7 @@ for case in "${selected[@]}"; do
     done' _ "$PLAYHOUSE_DATA_DIRECTORY" "$case" || true
   # A failed case's diagnostics go with its artifacts; the rest of its folder is removed.
   if [[ " ${failed[*]-} " == *" $case "* ]]; then
-    cp "$PLAYHOUSE_DATA_DIRECTORY"/Diagnostics.jsonl* "/ui-results/$pattern/" 2>/dev/null || true
+    cp "$PLAYHOUSE_DATA_DIRECTORY"/Diagnostics.jsonl* "$results/$pattern/" 2>/dev/null || true
   fi
   for attempt in 1 2 3 4 5; do
     rm -rf "$case_root" 2>/dev/null && break

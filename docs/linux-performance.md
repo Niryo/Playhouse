@@ -14,6 +14,81 @@ python3 scripts/linux/perf/report.py <dir>      # the table again, with macOS be
 
 `run.sh` builds this worktree's optimized snapshot in its dev container (the `RELEASE=1` build of `scripts/linux/dev/common.sh`), then for each size starts an isolated session (its own data directory, X display, D-Bus and openbox, as `scripts/linux/dev/sandbox.sh` does), seeds it, runs `driver.py` and copies the results out. It writes `linux-<size>.json` (every run and the summary), the app's frame log and app log per size, and `results.json` and `results.md` (median and p90 per scenario against the budget) to `--out`, by default `/tmp/playhouse-linux-dev/<key>/perf-<time>`. The display, window manager and bus exit with the run. The seeded data stays in the container under `/tmp/phperf/<size>` until the next run, so `profile.sh` can start a fresh session with it. When the driver fails, the runner still copies the available per-size results and diagnostic logs before returning the failure.
 
+### Dedicated remote runs
+
+Use separate fresh artifact directories for each profile and fixture size:
+
+```sh
+scripts/test-linux-remote.sh perf /tmp/cairo-small --sizes small
+scripts/test-linux-remote.sh perf /tmp/cairo-large --sizes large
+scripts/test-linux-remote.sh desktop-perf /tmp/native-small --sizes small
+scripts/test-linux-remote.sh desktop-perf /tmp/native-large --sizes large
+```
+
+The first pair records the CI-like Xvfb/Openbox/Cairo baseline. The second
+requires a provisioned test-only X11 compositor, hardware GL, host GTK, and an
+isolated app store. It requires one monitor at GTK scale 1 and at least
+1920×1200. See [remote runner provisioning](linux-remote-runner.md).
+Both paths use the same fixture driver and budget report, with five runs,
+a ten-minute soak and 30-second idle samples by default. Keep the conditions,
+build and driver logs, raw per-scenario JSON and app/frame logs together. A
+budget comparison requires the default full run for each size. Failed or
+incomplete measurements remain diagnostic artifacts.
+
+Add the matching `macos-small.json` and `macos-large.json` reference files
+to a copy of each completed Linux result set and rerun `report.py`. Identify
+the reference revision and conditions beside the Linux revision and snapshot
+hash. Keep native, Cairo, and any manual Wayland/fractional observations in
+separate result sets.
+
+### Current desktop verification status
+
+On 2026-12-18, the dedicated SSH target reported x86-64 Linux Mint 22.3 on
+the Celeron N5105. The dedicated account had no graphical seat, no readable
+and writable render node, and no GTK development metadata. This is an
+environment difference (class e). A native 16-task and 150-task run, desktop
+screenshots, and installed-package checks still require isolated provisioned
+sessions.
+
+After activation, the home account had an unlocked X11 seat at 3840×2160
+with a compositor, Mint-Y-Aqua theme and accelerated Mesa Intel UHD (JSL).
+The host had GTK 4.14.5, below the 4.22 minimum, and lacked Swift and gtk4.pc.
+The 16-task cold-start retry stopped before launch because the runner checks
+for a seat owned by playhouse-test. Neither fixture produced native timings.
+
+### Remote Cairo baseline, 2026-12-18
+
+Both fixtures completed on the Celeron N5105 using master `c8b23e15` plus the
+runner changes, rootless Podman with Ubuntu 26.04.1, Swift 6.4.3, GTK 4.22.4,
+Xvfb at 1920×1200, Openbox and GSK Cairo. The build used Swift release `-O`
+with per-file optimization and `-DDEBUG` for fixture isolation. Each size used
+five repetitions, 30-second idle samples and a ten-minute soak. The archive
+SHA-256 was `bd724833927a9946a0d74ebd54f9a1080a64a948ca65116640929e381ce4ee64`.
+
+Selected values are median / p90 except RSS change. The macOS values are the
+2026-12-13 Tart Debug reference on `9334026` from the historical baseline below.
+They provide context across different revisions, builds and hardware.
+
+| Metric | Budget | Remote Cairo 16 | Remote Cairo 150 | macOS 16 | macOS 150 |
+| --- | --- | --- | --- | --- | --- |
+| Cold board paint | ≤ 1,000 ms | 2,344.7 / 2,398.9 ms | 3,900.9 / 4,042.7 ms | – | – |
+| Open a short conversation, settled | ≤ 150 ms | 3,534.1 / 4,825.0 ms | 3,802.7 / 4,275.4 ms | 564.1 / 776.7 ms | 916.2 / 1,368.8 ms |
+| Open the long conversation, settled | ≤ 150 ms | 19,831.6 / 22,148.5 ms | 22,268.6 / 22,548.6 ms | 831.7 / 831.7 ms | 1,260.2 / 1,260.2 ms |
+| Plugins menu, first paint | ≤ 100 ms | 46.6 / 53.4 ms | 51.2 / 53.8 ms | 363.4 / 393.6 ms | 567.5 / 592.9 ms |
+| Scroll long transcript, after last input | ≤ 50 ms | 807.8 / 919.3 ms | 696.2 / 970.3 ms | 117.8 / 662.5 ms | 157.4 / 663.5 ms |
+| Keystroke in long conversation | ≤ 50 ms | 28.8 / 28.9 ms | 27.7 / 28.7 ms | 78.4 / 98.6 ms | 86.5 / 105.1 ms |
+| Idle board CPU, app | < 1% | 1.1 / 1.2% | 1.2 / 1.2% | 0.9 / 1.5% | 7.8 / 10.4% |
+| Idle board CPU, daemon | < 1% | 0.9 / 0.9% | 0.9 / 1.0% | 0.8 / 0.8% | 0.8 / 0.9% |
+| App RSS change after soak | within 10% | +92.5% | +88.5% | +95.6% | +53.7% |
+
+Each fixture recorded 125 scenario samples, zero errors or timeouts, and zero
+GTK warnings. The app stayed up through both soaks, completing 11 and 9 loops.
+Cold board paint, every measured screen switch, several popup and scroll
+timings, app idle CPU and app RSS growth missed their budgets on both sizes.
+The raw evidence includes both fixture JSON files, frame and app logs,
+`conditions.txt`, and `comparison.md` with the full table and historical macOS
+reference.
+
 Compare numbers only from runs under similar load. The Docker VM (6 CPUs) is shared with other worktrees' Linux runs, and a Tart run on the same host starves it; the harness doesn't check for either. Run the macOS reference after the Linux runs, not during them.
 
 ### Fixtures

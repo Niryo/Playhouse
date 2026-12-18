@@ -42,30 +42,8 @@ for size in ${sizes//,/ }; do
   docker exec -e SIZE="$size" -e DISPLAY_NUMBER="$display" "$dev_container" bash /src/scripts/linux/perf/prepare.sh
   status=0
   docker exec -i "$dev_container" setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env \
-    bash -ec 'source "/tmp/phperf/$1/env"; exec dbus-run-session -- bash -s -- "$@"' \
-    bash "$size" "$runs" "$soak" "$idle" "$only" <<'SESSION' | tee "$out/linux-$size.log" || status=$?
-set -euo pipefail
-size="$1" runs="$2" soak="$3" idle="$4" only="$5"
-Xvfb "$DISPLAY" -screen 0 1920x1200x24 >/dev/null 2>&1 &
-display_pid=$!
-wm_pid=
-cleanup() {
-  # A failed seed can leave its daemon and fixture provider running before the driver starts.
-  pkill -u ubuntu -f "$PERF_SESSION/" 2>/dev/null || true
-  if [[ -n "$wm_pid" ]]; then kill "$wm_pid" 2>/dev/null || true; fi
-  kill "$display_pid" 2>/dev/null || true
-  wait "$display_pid" 2>/dev/null || true
-  if [[ -n "$wm_pid" ]]; then wait "$wm_pid" 2>/dev/null || true; fi
-}
-trap cleanup EXIT
-sleep 1
-openbox >/dev/null 2>&1 &
-wm_pid=$!
-sleep 0.5
-# profile.sh replaces this address when it reopens the completed run's fixture.
-printf 'export DBUS_SESSION_BUS_ADDRESS=%q\n' "$DBUS_SESSION_BUS_ADDRESS" >> "$PERF_SESSION/env"
-bash /src/scripts/linux/perf/measure.sh "$@"
-SESSION
+    bash -ec 'source "/tmp/phperf/$1/env"; exec dbus-run-session -- bash /src/scripts/linux/perf/xvfb.sh "$@"' \
+    bash "$size" "$runs" "$soak" "$idle" "$only" 2>&1 | tee "$out/linux-$size.log" || status=$?
   docker cp "$dev_container:/tmp/phperf/$size/result.json" "$out/linux-$size.json" || {
     if ((status == 0)); then status=1; fi
   }

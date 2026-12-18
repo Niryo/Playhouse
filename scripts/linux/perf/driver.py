@@ -25,10 +25,12 @@ import argparse
 import ctypes
 import json
 import os
+import pathlib
 import re
 import signal
 import statistics
 import subprocess
+import sys
 import time
 import traceback
 
@@ -210,6 +212,8 @@ class Session:
                             width, height)
             self.window = best and (best[1], best[2])
             self.window_size = best and (best[3], best[4])
+        if not self.window and os.getenv("PERF_NATIVE_GL") == "1":
+            raise RuntimeError("Cannot locate native Playhouse window")
         return self.window or (0, 0)
 
     def visible_center(self, element):
@@ -583,7 +587,14 @@ class Scenarios:
         # Closed as a person closes it, by a click on empty board space: after Escape, GTK lost
         # or delayed the next press on the large board (docs/linux-ui-porting.md describes
         # lost presses after a popover closes).
-        s.x.move(*EMPTY_SPOT)
+        point = EMPTY_SPOT
+        if os.environ.get("PERF_NATIVE_GL") == "1":
+            left, top = s.window_origin()
+            if not s.window_size:
+                raise RuntimeError("Cannot locate the native window for popup dismissal")
+            width, height = s.window_size
+            point = (left + width - 20, top + height - 20)
+        s.x.move(*point)
         s.wait_quiet()
         s.x.button(1)
         s.wait_quiet()
@@ -727,6 +738,8 @@ def main():
             traceback.print_exc()
             shot = os.path.join(SESSION, f"error-{name}-{len(raw.get(name, []))}.png")
             try:
+                if os.getenv("PERF_NATIVE") == "1":
+                    raise PermissionError("No whole-desktop capture on a shared seat")
                 from PIL import ImageGrab
                 ImageGrab.grab().save(shot)
             except Exception:
@@ -751,7 +764,14 @@ def main():
             if launch["timed_out"]:
                 record("startup_recovery", launch)
         if launch["timed_out"]:
-            return
+            return 1
+        if os.environ.get("PERF_NATIVE_GL") == "1":
+            fds = sorted({os.path.realpath(fd) for fd in pathlib.Path(f"/proc/{session.pid}/fd").iterdir()})
+            render_nodes = [fd for fd in fds if fd.startswith("/dev/dri/renderD")]
+            print(f"App render nodes: {render_nodes}", flush=True)
+            if not render_nodes:
+                raise RuntimeError("Native Playhouse app did not open a render node")
+
         # Every board control the scenarios press, in one read of the tree.
         session.locate("chat-sidebar-button", "open-workspace-settings", "new-task-button", "done-archive-button",
                        "plugins-menu", "plugin-entry-scheduled-tasks", *[f"task-title-{task['id']}" for task in
@@ -808,7 +828,7 @@ def main():
                 scenarios.scroll_to_top(column)
         # Conversation scenarios: the short conversation, then the long one.
         for label, task in (("short", scenarios.short), ("long", scenarios.long)):
-            if not (wanted("keystroke") or wanted("model_picker") or wanted("scroll_transcript") or wanted("open_conversation")):
+            if not (wanted("keystroke") or wanted("model_picker") or wanted("scroll_transcript") or wanted("open_conversation") or wanted("idle")):
                 break
             open_case = f"open_conversation_{label}"
             open_runs = max(1, options.runs) if label == "long" and wanted("open_conversation") else 1
@@ -878,7 +898,33 @@ def main():
             session.stop()
         finally:
             write_results(options, fixture, raw, resources)
+    expected_outputs = {
+        "cold_start": ("cold_start",),
+        "open_conversation": ("open_conversation", "open_conversation_long"),
+        "back_to_board": ("back_to_board",),
+        "chat": ("chat_open", "chat_close"),
+        "settings": ("settings_open", "settings_close"),
+        "new_task": ("new_task",),
+        "done_archive": ("done_archive",),
+        "card_menu": ("card_menu",),
+        "plugins_menu": ("plugins_menu",),
+        "scheduled_popover": ("scheduled_popover",),
+        "scroll_board": ("scroll_board",),
+        "keystroke": ("keystroke_short", "keystroke_long"),
+        "model_picker": ("model_picker",),
+        "scroll_transcript": ("scroll_transcript",),
+        "idle": ("idle_board", "idle_conversation"),
+    }
+    missing = {name for scenario, outputs in expected_outputs.items() if wanted(scenario)
+               for name in outputs if not raw.get(name)}
+    if wanted("soak") and options.soak_minutes > 0 and not resources.get("soak_loops"):
+        missing.add("soak")
+    if missing:
+        print(f"Missing requested measurements: {', '.join(sorted(missing))}", file=sys.stderr)
+    return int(bool(missing) or (not raw and not resources.get("soak_loops")) or "soak_app_exit" in resources or any(
+        "error" in sample or sample.get("timed_out") for samples in raw.values() for sample in samples
+    ))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
