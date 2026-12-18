@@ -5,17 +5,6 @@ scratch=(--scratch-path "$1" --force-resolved-versions)
 mode="$2"
 shift 2
 
-if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then
-  {
-    echo "X11 $DISPLAY GSK_RENDERER=gl"
-    lscpu
-    pkg-config --modversion gtk4
-    setpriv --reuid=ubuntu --regid=ubuntu --init-groups glxinfo -B
-  } | tee /ui-results/desktop.txt
-  grep -Eq 'Accelerated: yes' /ui-results/desktop.txt ||
-    { echo 'Hardware acceleration required.' >&2; exit 1; }
-fi
-
 # SwiftPM resolves remote dependencies into a lockfile beside Package.swift.
 # Build from an isolated writable copy while keeping the host source read-only.
 mkdir -p /work
@@ -25,7 +14,7 @@ cd /work/Playhouse
 cp /src/scripts/linux/Package.resolved Package.resolved
 
 if [[ "$mode" == perf ]]; then
-  exec bash /src/scripts/linux/perf/desktop.sh
+  exec bash /src/scripts/linux/perf/remote.sh "$@"
 fi
 
 if [[ "$mode" == screens ]]; then
