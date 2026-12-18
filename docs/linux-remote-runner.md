@@ -43,3 +43,26 @@ output (pilot out directory, native target tree and build database) while
 retaining dependency checkouts. The pinned toolchain uses its native SwiftPM
 backend without debug symbols, with one job and batches of up to eight files. Podman limits the
 container to 5 GiB with no additional swap.
+
+## Real desktop runs
+
+Reserve the unlocked Cinnamon X11 desktop for the duration. These commands
+can move the pointer, type, change the clipboard and capture visible content.
+Close private windows and use only trusted code. X11 clients can access the
+whole session. SSH keys for both accounts are required.
+
+```sh
+scripts/test-linux-remote.sh desktop-ui /tmp/desktop-case --case test_task_progress_reports_publish_persist_and_clear
+scripts/test-linux-remote.sh desktop-screens /tmp/desktop-screens
+scripts/test-linux-remote.sh desktop-perf /tmp/desktop-perf
+```
+
+The client holds the same playhouse-test lock while home runs a separate
+rootless Podman cache under ~/playhouse-desktop-runner. It requires seat0,
+~/.Xauthority and renderD128. The Ubuntu container uses the host X server
+and Mesa GL with a private session bus. desktop.txt records CPU, GTK and GL
+details. Desktop screens uses the normal fixture comparison. Performance
+runs both optimized fixtures with five repetitions, ten-minute soak and
+30-second idle measurement. Budget up to two hours for the container.
+No desktop login, package installation or display settings are changed.
+Use ordinary ui and screens for the isolated Cairo baseline.

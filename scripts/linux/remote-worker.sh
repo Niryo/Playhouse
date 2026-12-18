@@ -1,9 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-cd "$HOME/playhouse-runner"
+desktop=()
+if [[ "$1" == desktop-* ]]; then
+  [[ "$(id -un)" == home ]] || exit 2
+  mkdir -p "$HOME/playhouse-desktop-runner"
+  cd "$HOME/playhouse-desktop-runner"
+  [[ "$(pwd -P)" == /home/home/playhouse-desktop-runner ]] || exit 2
+  session="$(loginctl show-seat seat0 -p ActiveSession --value)"
+  [[ -n "$session" && "$(loginctl show-session "$session" -p Name --value)" == home &&
+     "$(loginctl show-session "$session" -p Type --value)" == x11 &&
+     "$(loginctl show-session "$session" -p LockedHint --value)" == no ]] ||
+    { echo "Need an unlocked home X11 desktop on seat0." >&2; exit 1; }
+  display="$(loginctl show-session "$session" -p Display --value)"
+  [[ "$display" =~ ^:[0-9]+$ && -r ~/.Xauthority && -w /dev/dri/renderD128 ]] ||
+    { echo "Missing X11 display, authority or render node." >&2; exit 1; }
+  desktop=(--userns=keep-id:uid=1000,gid=1000 --user 0:0 --device /dev/dri/renderD128
+    -v /tmp/.X11-unix:/tmp/.X11-unix:ro -v "$HOME/playhouse-desktop-runner/run/auth:/desktop-auth:ro"
+    -e DISPLAY="$display" -e XAUTHORITY=/desktop-auth -e PLAYHOUSE_DESKTOP=1)
+else
+  cd "$HOME/playhouse-runner"
+  [[ "$(id -un)" == playhouse-test && "$(pwd -P)" == /home/playhouse-test/playhouse-runner ]] || exit 2
+fi
 root="$PWD"
-[[ "$(id -un)" == playhouse-test && "$(pwd -P)" == /home/playhouse-test/playhouse-runner ]] || exit 2
 mkdir -p state
 
 podman=(podman --root "$root/engine/storage" --runroot "$root/runroot")
@@ -18,7 +37,7 @@ else
 fi
 
 delete_directory() {
-  python3 - "$1" <<'PY'
+  "${podman[@]}" unshare python3 - "$1" <<'PY'
 import pathlib, shutil, sys
 
 directory = pathlib.Path(sys.argv[1])
@@ -54,7 +73,7 @@ case "$action" in
     cleanup
     exit
     ;;
-  core|bridge|ui|screens|atoms) mode="$action" ;;
+  core|bridge|ui|screens|atoms|desktop-ui|desktop-screens|desktop-perf) mode="${action#desktop-}" ;;
   *) exit 2 ;;
 esac
 cleanup
@@ -73,7 +92,7 @@ lock_key="$(sha256sum slot/src/scripts/linux/Package.resolved | cut -d' ' -f1)"
 build_key="$image_key-$lock_key"
 if [[ -d slot/build ]] && {
   [[ "$build_key" != "$(cat state/build-key 2>/dev/null || true)" ]] ||
-  (( $(du -sk slot/build | cut -f1) > 12582912 ))
+  (( $("${podman[@]}" unshare du -sk slot/build | cut -f1) > 12582912 ))
 }; then
   echo "Replacing the Swift build cache." >&2
   delete_directory "$root/slot/build"
@@ -90,6 +109,9 @@ if [[ "$image_key" != "$(cat state/image-key 2>/dev/null || true)" ]] ||
   fi
   sed '1s@^FROM swift:@FROM docker.io/library/swift:@' \
     slot/src/scripts/linux/Dockerfile > engine/context/Dockerfile
+  if [[ "$action" == desktop-* ]]; then
+    echo 'RUN apt-get update && apt-get install -y --no-install-recommends mesa-utils libgl1-mesa-dri && rm -rf /var/lib/apt/lists/*' >> engine/context/Dockerfile
+  fi
   timeout -k 30s 30m "${podman[@]}" build --layers=false --force-rm \
     -t "$image" engine/context >&2
   printf '%s\n' "$image_key" > state/image-key
@@ -99,19 +121,28 @@ if [[ -d slot/build ]]; then
     echo "Removing incomplete Swift compiler output." >&2
     delete_directory "$root/slot/build/out"
     delete_directory "$root/slot/build/x86_64-unknown-linux-gnu"
-    rm -f slot/build/build.db slot/build/build.db-*
+    "${podman[@]}" unshare bash -c 'rm -f slot/build/build.db slot/build/build.db-*'
   fi
   echo "Reusing the Swift build cache." >&2
 else
   echo "Starting with an empty Swift build cache." >&2
 fi
 mkdir -p slot/build run/artifacts
-chmod 755 slot/build run/artifacts
+"${podman[@]}" unshare chmod 755 slot/build run/artifacts
 printf '%s\n' "$build_key" > state/build-key
 destination=/ui-results
 if [[ "$mode" == atoms ]]; then destination=/atom-results; fi
+limit=2700
+if [[ "$action" == desktop-* ]]; then
+  limit=7200
+  touch run/auth
+  xauth nlist "$display" | sed 's/^..../ffff/' | xauth -f run/auth nmerge -
+  [[ -s run/auth ]] || { echo "No display cookie." >&2; exit 1; }
+  # keep-id maps container root to the first subordinate uid and ubuntu to home.
+  "${podman[@]}" unshare chown 1:1 slot/build run/artifacts
+fi
 result=0
-"${podman[@]}" run --rm --memory=5g --memory-swap=5g --pull=never --init --timeout 2700 --name "$container" \
+"${podman[@]}" run --rm --memory=5g --memory-swap=5g --pull=never --init --timeout "$limit" "${desktop[@]}" --name "$container" \
   -v "$root/slot/src:/src:ro" -v "$root/slot/build:/build" \
   -v "$root/run/artifacts:$destination" \
   -e PLAYHOUSE_SOURCE_CHECKOUT=/src \
