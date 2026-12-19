@@ -1284,6 +1284,11 @@ def main():
                             write({"type": "result", "subtype": "error", "is_error": True, "result": "Interrupted"})
                             return 0
                     raise TimeoutError("Compaction was not interrupted.")
+                if Path(str(sys.argv[0]) + ".compact-fail-without-result").exists():
+                    write({"type": "system", "subtype": "status", "status": "compacting"})
+                    write({"type": "command_lifecycle", "command_uuid": current_command_uuid, "state": "completed"})
+                    write({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "Compaction failed."})
+                    continue
                 if Path(str(sys.argv[0]) + ".compact-fail").exists():
                     write({"type": "system", "subtype": "status", "status": "compacting"})
                     write({"type": "system", "subtype": "status", "status": None, "compact_result": "failed"})

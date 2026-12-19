@@ -342,6 +342,8 @@ package final class ConversationTranscriptStore {
     CREATE INDEX IF NOT EXISTS conversation_messages_unordered ON conversation_messages(task_id) WHERE seq IS NULL;
     CREATE INDEX IF NOT EXISTS conversation_activities_unordered ON conversation_activities(task_id) WHERE seq IS NULL;
     CREATE INDEX IF NOT EXISTS conversation_activities_compactions ON conversation_activities(task_id, seq) WHERE is_compaction = 1;
+    CREATE INDEX IF NOT EXISTS conversation_activities_active_compactions
+        ON conversation_activities(task_id, turn_id) WHERE \(isActiveCompaction);
     CREATE INDEX IF NOT EXISTS conversation_activities_turn ON conversation_activities(task_id, turn_id, position, seq, id);
     CREATE INDEX IF NOT EXISTS conversation_activities_agents ON conversation_activities(task_id, turn_id, position) WHERE \(isAgent);
     CREATE INDEX IF NOT EXISTS conversation_activities_calls
@@ -352,6 +354,7 @@ package final class ConversationTranscriptStore {
     /// timeline draws (`isTimelineToolCall` with its message). Queries repeat these terms exactly
     /// as the indexes above have them and name the index, so SQLite finds the rows without
     /// reading any payload to test them.
+    private static let isActiveCompaction = "is_compaction = 1 AND lower(json_extract(payload, '$.status')) IN ('inprogress', 'running')"
     private static let isAgent = "json_extract(payload, '$.childThreadID') IS NOT NULL"
     private static let anchor = "json_extract(payload, '$.afterMessageID')"
     private static let isToolCall = "is_compaction = 0 AND NOT (\(isAgent))"
@@ -937,6 +940,37 @@ package final class ConversationTranscriptStore {
                 arguments: [taskID.uuidString]
             ).map { row in
                 (row["turn_id"], try Self.decode(ConversationActivity.self, row["payload"]), row["seq"])
+            }
+        }
+    }
+
+    /// Settle only active rows, keeping their original start and transcript position.
+    package func settleActiveCompactions(
+        _ taskID: UUID, turnID: String?, status: String, title: String
+    ) throws -> [ConversationActivity] {
+        try pool.write { db in
+            let key = taskID.uuidString
+            let turnFilter = turnID == nil ? "" : " AND turn_id = ?"
+            let rows = try Row.fetchAll(
+                db, sql: """
+                    SELECT turn_id, payload FROM conversation_activities INDEXED BY conversation_activities_active_compactions
+                    WHERE task_id = ? AND \(Self.isActiveCompaction)\(turnFilter)
+                    """,
+                arguments: StatementArguments([key] + (turnID.map { [$0] } ?? []))
+            )
+            return try rows.map { row in
+                let storedTurnID: String = row["turn_id"]
+                let original = try Self.decode(ConversationActivity.self, row["payload"])
+                let activity = ConversationActivity(
+                    id: original.id, title: title, detail: original.detail, status: status,
+                    startedAt: original.startedAt, isContextCompaction: true, turnID: storedTurnID,
+                    timelineOrder: original.timelineOrder, afterMessageID: original.afterMessageID, compaction: original.compaction
+                )
+                try db.execute(
+                    sql: "UPDATE conversation_activities SET payload = ? WHERE task_id = ? AND turn_id = ? AND id = ?",
+                    arguments: [try Self.json(activity), key, storedTurnID, activity.id]
+                )
+                return activity
             }
         }
     }

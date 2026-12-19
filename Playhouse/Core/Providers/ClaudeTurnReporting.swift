@@ -351,7 +351,7 @@ extension ClaudeSessionRunner {
             id: id, title: status == "failed"
                 ? (automatic ? "Automatic context compaction failed" : "Context compaction failed")
                 : (automatic ? "Context compacted automatically" : "Context compacted"), detail: detail,
-            status: status, isContextCompaction: true, turnID: activeTurnID, compaction: details
+            status: status, startedAt: status == "inProgress" ? .now : nil, isContextCompaction: true, turnID: activeTurnID, compaction: details
         )
     }
 

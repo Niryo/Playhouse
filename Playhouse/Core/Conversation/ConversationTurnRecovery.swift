@@ -213,6 +213,7 @@ extension ConversationManager {
             return
         }
         defer { tasks.clearConversationTurnOutcome(taskID) }
+        endOpenCompactions(taskID: taskID)
         guard task.status == .inProgress else { return }
         if let pending = try? transcripts.readState(taskID).pendingUserInputRequest, pending.threadID == task.activeConversationID {
             // A saved question stays answerable, as when the task is reconciled on open.
@@ -335,6 +336,7 @@ extension ConversationManager {
         let result: ConversationReattachResult
         var phase = "\(provider.rawValue)-reattached-turn"
         do {
+            defer { endOpenCompactions(taskID: taskID, turnID: localTurn.id, onUpdate: onUpdate) }
             result = try await client.followReattachedTurn(
                 threadID: threadID, workspace: workspace, callbacks: callbacks,
                 onAttached: { attached.set(true) }

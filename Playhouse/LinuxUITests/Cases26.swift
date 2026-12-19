@@ -1,8 +1,9 @@
 import Foundation
+import Glibc
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases26.swift.
 extension LinuxUIFixture {
-    // case-contract: test_claude_cold_resume_and_model_switch_compaction | A Claude session with more than the minimum context is compacted before the next real prompt after its cache has been idle for over 60 minutes, and again before a model switch. The cold-resume and model-switch triggers are persisted with context sizes, each `/compact` fixture turn precedes the real prompt, the visible maintenance rows precede their corresponding prompts, and a model switch runs `/compact` with the old model before the requested model starts. When the cache is expired and automatic compaction is disabled, the first resumed response with near-zero cache reads and a large cache write records one cache miss, visible in Token Stats. If Claude reports a compaction failure, the failed maintenance row is recorded, the event is marked unsuccessful, and the user's prompt still runs and appears in history. Failed attempts are labelled as failures in the conversation and Token Stats. Stopping during compaction prevents the submitted work from starting.
+    // case-contract: test_claude_cold_resume_and_model_switch_compaction | A Claude session with more than the minimum context is compacted before the next real prompt after its cache has been idle for over 60 minutes, and again before a model switch. The cold-resume and model-switch triggers are persisted with context sizes, each `/compact` fixture turn precedes the real prompt, the visible maintenance rows precede their corresponding prompts, and a model switch runs `/compact` with the old model before the requested model starts. When the cache is expired and automatic compaction is disabled, the first resumed response with near-zero cache reads and a large cache write records one cache miss, visible in Token Stats. If Claude reports a failed maintenance turn without a compaction result, the failed maintenance row is recorded, the event is marked unsuccessful, and the user's prompt still runs and appears in history. Failed attempts are labelled as failures in the conversation and Token Stats. Stopping during compaction prevents the submitted work from starting.
     func test_claude_cold_resume_and_model_switch_compaction() throws {
         var environment = try installClaudeFixture(named: "claude-fixture-ui-resume-compaction")
         environment["CLAUDE_CONFIG_DIR"] = dataDirectory.appendingPathComponent("claude-config").path
@@ -82,7 +83,7 @@ extension LinuxUIFixture {
         try waitForAbsence("token-stats-resume-cache-miss-0", timeout: .seconds(5))
 
         _ = try cli(["settings", "set-auto-compaction", "--enabled", "true"])
-        let failureMarker = URL(fileURLWithPath: executable.path + ".compact-fail")
+        let failureMarker = URL(fileURLWithPath: executable.path + ".compact-fail-without-result")
         try Data().write(to: failureMarker)
         let failureTask = try unwrap(try cli([
             "task", "create", "--title", "Failed Claude compaction", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude",
@@ -220,7 +221,7 @@ extension LinuxUIFixture {
                    "The prompt still runs after an asynchronous failure.")
     }
 
-    // case-contract: test_claude_compaction_shows_one_row | A Claude compaction is one conversation row. A provider auto-compaction whose start Claude Code reports twice under different ids before its boundary leaves exactly one completed compaction row in the latest turn's history, with no row still in progress. A compaction that starts before the daemon is killed and ends after it, so its boundary reaches a daemon that never saw the row reported for its start, shows one in-progress row while the turn runs, before and after the restart, then one completed row with its context sizes as soon as the boundary arrives while the turn is still running, and records one compaction event. A long turn that compacts twice shows each compaction where it happened: the first after the text and tool call written before it and before the summary message Claude Code continues from, the second between the messages written after the first and its own summary, never stacked after the turn's last message. Compaction rows stored without the message they follow are placed the same way, by when each compaction finished.
+    // case-contract: test_claude_compaction_shows_one_row | A Claude compaction is one conversation row. A provider auto-compaction whose start Claude Code reports twice under different ids before its boundary leaves exactly one completed compaction row in the latest turn's history, with no row still in progress. A compaction that starts before the daemon is killed and ends after it, so its boundary reaches a daemon that never saw the row reported for its start, shows one in-progress row while the turn runs, before and after the restart, then one completed row with its context sizes as soon as the boundary arrives while the turn is still running, and records one compaction event. A long turn that compacts twice shows each compaction where it happened: the first after the text and tool call written before it and before the summary message Claude Code continues from, the second between the messages written after the first and its own summary, never stacked after the turn's last message. Compaction rows stored without the message they follow are placed the same way, by when each compaction finished. The row keeps the compaction's first reported start, across a daemon restart too, so its running time never restarts. A turn that is stopped during its compaction, or whose agent dies with the daemon, leaves one interrupted row titled Context compaction stopped, never a row still in progress.
     func test_claude_compaction_shows_one_row() throws {
         func compactionRows(_ taskID: String, environment: [String: String] = [:]) throws -> [[String: Any]] {
             let history = try cli(["conversation", "history", taskID], extraEnvironment: environment)
@@ -338,6 +339,19 @@ extension LinuxUIFixture {
             ((try? compactionRows(taskID, environment: environment)) ?? []).map { $0["status"] as? String } == ["inProgress"]
         }
         try assert(try visibleRows().count == 1, "The running compaction is drawn once.")
+        let originalRow = try unwrap(compactionRows(taskID, environment: environment).first)
+        let startedAt = try unwrap(originalRow["startedAt"] as? String)
+        let start = try Date(startedAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let elapsedID = "context-compaction-elapsed-\(try unwrap(originalRow["id"] as? String))"
+        func elapsedSeconds() throws -> Int? {
+            guard let text = try query(elapsedID)?.value else { return nil }
+            let parts = text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+            guard let last = parts.last else { return nil }
+            return parts.count == 2 ? parts[0] * 60 + last : last
+        }
+        try waitUntil(timeout: .seconds(10), "The timer advances before the restart.") {
+            try (elapsedSeconds() ?? 0) >= 4
+        }
         try attach("compaction-rows-3-compacting-before-restart")
         try attach("compaction-rows-3-compacting-row", elementID: try unwrap(try spinningRows().first?.id))
 
@@ -347,8 +361,16 @@ extension LinuxUIFixture {
         try assert(try compactionRows(taskID, environment: environment).map { $0["status"] as? String } == ["inProgress"],
                    "While the turn runs, its compaction is one in-progress row.")
         _ = try waitFor("context-compaction-row-*", containing: "In progress", timeout: .seconds(10))
-        try assert(try visibleRows().count == 1, "The reconnected window draws the running compaction once.")
+        try backToBoardIfNeeded()
+        try openTask(named: "Compaction across a restart")
+        _ = try waitFor("context-compaction-row-*", containing: "In progress", timeout: .seconds(10))
+        try assert(try visibleRows().count == 1, "The reopened transcript draws the running compaction once.")
         try assert(try spinningRows().count == 1, "One row is in progress.")
+        try waitUntil(timeout: .seconds(15), "The timer still counts from the original start after reconnecting.") {
+            guard let elapsed = try elapsedSeconds() else { return false }
+            return elapsed >= 4 && abs(Date().timeIntervalSince(start) - Double(elapsed)) < 2
+        }
+        try attach("Compaction timer continued after daemon restart")
         // Only the next daemon reads the boundary; the turn keeps running after it.
         touch(executable + ".reattach-compact-end")
         // The turn holds until its release, so only the streamed boundary can end the row here.
@@ -380,6 +402,33 @@ extension LinuxUIFixture {
         try assert(details?["postTokens"] as? Int == 6000, "The row keeps the context after.")
         let usage = try cli(["task", "token-usage", taskID], extraEnvironment: environment)
         try assert((usage["contextCompactions"] as? [[String: Any]])?.count == 1, "The compaction is recorded once.")
+
+        // A turn stopped during its compaction never reports that compaction's end, so the row ends with the turn.
+        touch(executable + ".reattach-compact")
+        try sendFromComposer("Compact until stopped.")
+        _ = try waitFor("context-compaction-row-*", containing: "In progress", timeout: .seconds(20))
+        try click(waitFor("pause-response-button"))
+        try waitUntil(timeout: .seconds(20), "No row keeps compacting once its turn stopped.") { try spinningRows().isEmpty }
+        _ = try waitFor("context-compaction-row-*", containing: "Context compaction stopped", timeout: .seconds(10))
+        try assert(try compactionRows(taskID, environment: environment).last?["status"] as? String == "interrupted", "The stopped compaction is stored as interrupted.")
+        try attach("compaction-rows-5-stopped-during-compaction")
+
+        touch(executable + ".reattach-compact")
+        try sendFromComposer("Compact until the agent is lost.")
+        _ = try waitFor("context-compaction-row-*", containing: "In progress", timeout: .seconds(20))
+        let agent = try unwrap(agentManifest(kind: "claude", service: environment)?.manifest["process"] as? [String: Any])
+        let pid = try unwrap((agent["pid"] as? NSNumber)?.int32Value)
+        try assert(agentIsAlive(agent), "The compaction agent is alive before the restart.")
+        let daemonPID = try unwrap(daemonProcessID(environment: environment))
+        try assert(kill(pid_t(daemonPID), SIGSTOP) == 0, "Suspend the private daemon before killing its agent.")
+        let agentSignal = kill(pid, SIGKILL)
+        try assert(kill(pid_t(daemonPID), SIGKILL) == 0, "Restart the private daemon.")
+        try assert(agentSignal == 0, "The provider dies across the restart.")
+        try waitForStatus(taskID, "Waiting Response", environment: environment)
+        try waitUntil(timeout: .seconds(20), "Both interrupted compactions show as stopped.") {
+            try spinningRows().isEmpty && visibleRows().filter { $0.label.contains("Context compaction stopped") }.count == 2
+        }
+        try attach("Compaction stopped after losing its agent")
     }
 
     // case-contract: test_claude_long_automatic_notice_is_compact | A Claude Code synthetic notice longer than the automatic message preview stays whole: the streamed steered message and fresh CLI/XPC history carry every line of it under the Claude Code notice marker, between the turn's answer and Claude's reply, and a short notice is recorded unchanged too. In the transcript the long notice renders as an automatic message from Claude Code collapsed to an eight-line preview ending in an ellipsis, with a Show more control whose accessibility label names expanding the automatic message; expanding the streamed notice while its turn still runs reveals all of its text and survives the reload that gives it its history id and the reload after a later turn, and collapsing restores the preview. A short notice shows in full with no control or preview, the user's own prompts never get one, the bubble's accessibility label keeps the full text, and reopening the task shows the long notice collapsed again. The preview is Playhouse-owned presentation shared by every automatic message whatever the provider, and only Claude Code injects a synthetic message inside a turn, so Claude is the representative provider.

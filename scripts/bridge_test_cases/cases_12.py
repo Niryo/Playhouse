@@ -165,7 +165,7 @@ class BridgeTestCases12:
         self.assertNotIn("RAW_RESULT_SECRET", reloaded_serialized)
         reloaded_result = self.assert_success(reloaded_response)
         self.assertIn("Show tool activity.", [message["text"] for message in reloaded_result["messages"]])
-    # case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering.
+    # case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering. While the compaction runs, its row shows a running time that moves every second and a note that new messages wait until it finishes; both go away when it ends.
     def test_conversation_shows_context_compaction(self):
         task_id = self.create_task(title="Context compaction")["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -177,6 +177,7 @@ class BridgeTestCases12:
         )
         env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable), "PLAYHOUSE_FIXTURE_WORKSPACE": str(self.primary)}
         command = ("conversation", "send", task_id, "--message", "Compact the context.")
+        before_send = datetime.datetime.now(datetime.timezone.utc)
         process = self.start_cli(*command, extra_environment=env, binary_output=True)
         ready = Path(str(executable) + ".compaction-ready")
         release = Path(str(executable) + ".compaction-release")
@@ -201,6 +202,12 @@ class BridgeTestCases12:
             self.assertTrue(ready.exists())
             self.assertEqual(len(active), 1)
             self.assertEqual(active[0]["status"], "inProgress")
+            started_at = active[0]["startedAt"]
+            start = datetime.datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+            self.assertLessEqual(before_send, start)
+            self.assertLessEqual(start, datetime.datetime.now(datetime.timezone.utc))
+            live_history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=env)[0])
+            self.assertEqual([row["startedAt"] for row in live_history["activities"] if row.get("isContextCompaction")], [started_at])
             release.write_text("Release compaction completion.\n", encoding="utf-8")
             stdout, stderr = process.communicate(timeout=60)
             self.assertEqual(process.returncode, 0, f"CLI exit mismatch for {command}: {stderr!r}")
@@ -220,6 +227,7 @@ class BridgeTestCases12:
         reloaded_rows = [item for item in reloaded["activities"] if item.get("isContextCompaction")]
         self.assertEqual(len(reloaded_rows), 1)
         self.assertEqual(reloaded_rows[0]["status"], "completed")
+        self.assertEqual(reloaded_rows[0]["startedAt"], started_at)
         self.assertNotIn("COMPACTION_OPAQUE_SENTINEL", json.dumps(reloaded_rows))
         user = next(item for item in reloaded["messages"] if item.get("role") == "user")
         assistant = next(item for item in reloaded["messages"] if item.get("role") == "assistant")

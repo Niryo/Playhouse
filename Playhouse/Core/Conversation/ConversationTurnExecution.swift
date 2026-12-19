@@ -726,6 +726,7 @@ extension ConversationManager {
                 isOptimizedContext: task.conversationContextMode == .optimized,
                 provider: provider
             )
+            defer { endOpenCompactions(taskID: taskID, turnID: localTurnID, onUpdate: onUpdate) }
             try await client.sendMessage(
                 sendsClaudeGoalCommand ? normalizedText : ConversationHandoff.prompt(normalizedText, context: turnContext),
                 imageDataURLs: imageDataURLs,

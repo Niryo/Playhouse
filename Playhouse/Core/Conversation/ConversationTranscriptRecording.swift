@@ -179,6 +179,28 @@ extension ConversationManager {
         return recordedAnchor
     }
 
+    /// Ends the compaction rows still in progress, of one turn or of the whole conversation when no
+    /// turn of it runs. A turn that was stopped, or whose agent died, never reports the end of a
+    /// compaction it started.
+    package func endOpenCompactions(
+        taskID: UUID, turnID: String? = nil, failed: Bool = false,
+        onUpdate: (ConversationUpdate) -> Void = { _ in }
+    ) {
+        do {
+            let activities = try transcripts.settleActiveCompactions(
+                taskID, turnID: turnID, status: failed ? "failed" : "interrupted",
+                title: failed ? "Automatic context compaction failed" : "Context compaction stopped"
+            )
+            for activity in activities {
+                onUpdate(ConversationUpdate(type: "activity", activity: activity))
+            }
+        } catch {
+            var fields = PlayhouseDiagnostics.errorFields(error)
+            fields["taskID"] = taskID.uuidString
+            PlayhouseDiagnostics.record("conversation.compaction.end_failed", fields: fields)
+        }
+    }
+
     package func debugImportRecordClaudeMessage(taskID: UUID, turnID: String, modelID: String?, _ message: ConversationMessage) { recordTurnMessage(taskID: taskID, turnID: turnID, modelID: modelID, message) } // DEBUG-IMPORT:
     package func debugImportRecordClaudeActivity(taskID: UUID, turnID: String, _ activity: ConversationActivity) { recordTurnActivity(taskID: taskID, turnID: turnID, activity) } // DEBUG-IMPORT:
     package func debugImportPrepareSegmentID(taskID: UUID) async throws -> String? { try await prepareSegment(task: tasks.conversationSubject(taskID))?.segmentID } // DEBUG-IMPORT:
@@ -296,6 +318,8 @@ extension ConversationManager {
         package enum ActivityWrite { case now, holdUntil(Date), held }
 
         package func activityWrite(_ activity: ConversationActivity, now: Date = .now) -> ActivityWrite {
+            // Compaction rows settle with the turn. A deferred start could reopen a settled row.
+            guard !activity.isContextCompaction else { return .now }
             if let last = activityWrites[activity.id], last.status == activity.status,
                activity.durationMs == nil, now.timeIntervalSince(last.at) < 1 {
                 let alreadyHeld = heldActivities[activity.id] != nil

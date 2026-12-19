@@ -859,7 +859,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(reloadedToolRows.contains("RAW_ARGUMENT_SECRET"))
         XCTAssertFalse(reloadedToolRows.contains("RAW_RESULT_SECRET"))
     }
-    // case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering.
+    // case-contract: test_conversation_shows_context_compaction | contextCompaction item/started and item/completed coalesce into one concise timeline event; missing summaries ignore malformed opaque payload fields and never render their data, and the event survives a fresh history reload from Playhouse's transcript store with correct prompt/response ordering. While the compaction runs, its row shows a running time that moves every second and a note that new messages wait until it finishes; both go away when it ends.
     func test_conversation_shows_context_compaction() throws {
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-context-compaction").path
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: try XCTUnwrap(codexFixtureExecutable)))
@@ -884,6 +884,15 @@ extension PlayhouseUITests {
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "context-compaction-row-item_playhouse_compaction").count, 1)
         XCTAssertFalse((row.label + " " + (row.value as? String ?? "")).contains("COMPACTION_OPAQUE_SENTINEL"))
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "COMPACTION_OPAQUE_SENTINEL")).count, 0)
+        let elapsed = element("context-compaction-elapsed-item_playhouse_compaction")
+        XCTAssertTrue(elapsed.waitToExist(timeout: 5), "A running compaction shows how long it has run.")
+        let firstElapsed = elapsed.value as? String ?? ""
+        XCTAssertTrue(firstElapsed.hasSuffix("s"), "The running time reads in seconds: \(firstElapsed)")
+        XCTAssertTrue(waitUntil({ (elapsed.value as? String ?? firstElapsed) != firstElapsed }, timeout: 5), "The running time moves while the compaction runs.")
+        let note = element("context-compaction-note-item_playhouse_compaction")
+        XCTAssertTrue(accessibleLabelOrValue(of: note).contains("New messages wait until it finishes."))
+        attachAppWindowScreenshot(named: "Codex context compaction timer and queue note")
+        attachElementScreenshot(row, named: "Codex compaction row with elapsed timer")
         try "Release context compaction.\n".write(to: release, atomically: true, encoding: .utf8)
         // Query by label: reading `row.label` while the reload below briefly removes the
         // row is a fatal snapshot error, not a polled false.
@@ -896,6 +905,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({
             app.descendants(matching: .any).matching(identifier: "context-compaction-row-item_playhouse_compaction").count == 1
         }, timeout: 5), "The completed compaction should remain exactly one row after the transcript reloads.")
+        XCTAssertFalse(elapsed.exists, "A finished compaction shows no running time.")
+        XCTAssertFalse(element("context-compaction-note-item_playhouse_compaction").exists, "A finished compaction holds no message back.")
         XCTAssertFalse((row.label + " " + (row.value as? String ?? "")).contains("COMPACTION_OPAQUE_SENTINEL"))
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "COMPACTION_OPAQUE_SENTINEL")).count, 0)
         let finalMessage = app.staticTexts["Context compaction completed."]

@@ -44,6 +44,7 @@ extension ConversationManager {
         developerInstructions: String?, now: Date, onUpdate: @escaping (ConversationUpdate) -> Void
     ) async -> Bool {
         let turnID = UUID().uuidString.lowercased()
+        defer { endOpenCompactions(taskID: taskID, turnID: turnID, failed: true, onUpdate: onUpdate) }
         var usageReports: [ConversationTurnUsageReport] = []
         func persistUsage() async {
             for report in usageReports {
