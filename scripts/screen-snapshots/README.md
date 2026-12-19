@@ -1,9 +1,10 @@
 # Whole-screen pixel comparisons
 
-Run the focused GTK capture case and compare it with the checked-in Tart references in Docker:
+Run the focused GTK capture case on the dedicated X11 desktop and compare it
+with the checked-in Tart references:
 
 ```sh
-scripts/test-linux-core.sh --screens /tmp/playhouse-screen-comparison
+scripts/test-linux-remote.sh screens /tmp/playhouse-screen-comparison
 ```
 
 Open `comparison/report.html` inside the output directory. It groups the
@@ -73,9 +74,45 @@ committing updated reference PNGs.
 
 ## Baselines
 
-Every fixture is gated by a measured `tolerance` except five advisory ones whose
-two captures show different things by design: the native folder chooser (in each
-appearance), the macOS menu bar's Plugins and Debug menus (drawn in the system's
+The current macOS references come from the focused Tart
+`test_whole_screen_appearance` run on master `6c382ea5` with a 1920 × 1200
+guest display. The exporter normalized all 48 captures. The refresh includes
+the logo introduced in `1ee921d7`, which the previous references predated.
+The board's `BoardBranding` passes `PlayhouseLogo` to `AtomIcon`. macOS's
+`PHImage` resolves that asset from its catalog, and GTK's `PHGtkAssetIcon`
+loads the PNG staged from the same catalog entry. This was a stale reference
+(category e). It affected the board in both appearances, the busy board, and
+captures with the board visible behind a menu, popover, or sheet.
+
+The earlier remote Xvfb `scripts/test-linux-remote.sh screens` run on `c9e2609a`
+passed all 43 gated comparisons and returned five advisory pairs with the
+then-refreshed references. The busy-board pair measured 4.40% visibly changed at
+the existing 6% limit. No tolerance changed in this refresh.
+
+As a control, the `6c382ea5` Tart references also pass all 43 gates against
+those saved Xvfb captures, with five advisory pairs and 4.36% visibly changed
+on the busy board.
+
+On `6c382ea5`, the remote screens runner uses the dedicated home X11 desktop.
+Its focused case captured the busy board with the shared logo and then stopped
+at the Plugins menu pixel assertion. The scan located the first ink of the
+Pull requests icon at x=24 and the title at x=44 from the popup crop's left
+edge. The expected ranges are 12–22 and 32–44. That assertion measures from
+the GTK popup surface bounds and includes its shadow margin. The run stopped
+before saving that popup, so the respective contributions of surface margin
+and glyph placement are unconfirmed.
+
+The desktop run also exposed a window geometry difference (category e).
+The GTK fixture asks `xdotool` for a 1680 × 900 X window, then its capture
+helper removes the compositor's `_GTK_FRAME_EXTENTS`. The resulting crops
+were 1652 × 871 or 1657 × 871, including the board, Settings and conversation
+screens. Tart sets and captures a 1680 × 900 app window. The native run
+therefore provides partial visual evidence and cannot establish the full
+48-pair comparison at the current fixture geometry.
+
+Every fixture is gated by a measured `tolerance` except five advisory ones: the
+native folder chooser (in each appearance), the macOS menu bar's Plugins and
+Debug menus (drawn in the system's
 light appearance over the desktop, where GTK draws them from its app bar), and the
 Plugin Catalog, a window of its own on macOS and a page of the main window on GTK.
 A gated fixture fails when more than `maxChangedFraction` of its pixels differ by
@@ -175,7 +212,50 @@ platforms, so only element crops list their sizes.
 - The macOS Plugins and Debug menus are menu bar menus, drawn in the system's
   appearance over the desktop (light and translucent in Tart), while GTK draws
   them in the app's appearance from its app bar.
+- The Debug menus also differ in available commands (categories a and c).
+  Both show **Highlight Native Atoms**. The macOS app target also registers
+  **Import Conversation…** via `DebugConversationImportMenu`, a temporary
+  developer tool that opens an AppKit file picker and invokes the importer.
+  `LinuxWindowTitleBar` builds its own Debug `AtomMenu` and registers only
+  the highlight action. The advisory pair therefore includes a command
+  difference in addition to the difference in menu presentation.
 - A sheet (Rename, Labels, Add to Epic, Token Stats) dims the window it covers
   on both platforms: macOS draws its own dimming, and the GTK app dims the
   window behind a SwiftCrossUI sheet to match (`sheet-parent` in `shim.h`). The
   macOS window turns inactive under it too, so its controls lose their tint.
+
+## GTK Backlog count measurement
+
+The remote Xvfb run on `c9e2609a` reproduced the `GtkLabel` warning (minimum
+width 11, natural width 10, `for_size=14`) during busy-board seeding with
+GTK 4.22.4 and Pango 1.57.0. A
+temporary GLib log writer captured the live widget and the native stack. The
+label displayed `11`, had buildable ID `column-count-backlog`, and was inside
+`PHGtkAtomText` and the count badge's `AtomPanel`.
+
+`KanbanBoardView` renders `KanbanColumnView`, which feeds its count to
+`KanbanColumnSection.header`. The shared header places an 11-point rounded,
+semibold `AtomText` inside an `AtomPanel`. The Plugin Catalog column demo uses
+the same section. On macOS the atom uses `PHText` (`SwiftUI.Text`). On GTK
+`PHGtkAtomText` creates a SwiftCrossUI `Text` whose `GtkBackend.createTextView`
+creates a `CustomLabel` backed by `GtkLabel`. The probed label used
+word-character wrapping and tail ellipsizing, with both width-character
+limits unset.
+
+The warning occurs in the native allocation pass (`gtk_widget_allocate`),
+after SwiftCrossUI has computed its layout. GTK's `gtk_label_measure` calls
+`get_width_for_height` for a wrapped label. It searches for the natural width
+with ellipsizing disabled, then measures the minimum with the label's
+ellipsizing restored. For this count and height the two measurements are
+inverted. GTK's generic size-request code logs the warning and clamps the
+natural width to the minimum. This is a GTK sizing issue (category d) on the
+shared text path. [GtkLabel measurement](https://github.com/GNOME/gtk/blob/4.22.4/gtk/gtklabel.c#L1277)
+· [GTK size-request validation](https://github.com/GNOME/gtk/blob/4.22.4/gtk/gtksizerequest.c#L297)
+
+The warning also occurred during busy-board seeding on master `6c382ea5`
+in the dedicated `home` X11 session on seat0. That run used the GL renderer
+on accelerated Intel graphics with container GTK 4.22.4 and Pango 1.57.0.
+It reported the same 11 px minimum, 10 px natural width and 14 px height as
+the Xvfb run. The earlier instrumented Xvfb run identified the widget and
+allocation stack. This refresh leaves the badge and shared text behavior
+unchanged.
