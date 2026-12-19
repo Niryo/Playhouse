@@ -85,7 +85,7 @@ package struct EpicItemView<Tasks: PHView>: PHView {
                     }
                     if model.isExpanded {
                         progress
-                        AtomStack(props: StackProps(axis: "v", spacing: 8, group: true), common: AtomCommon(testID: "epic-tasks-\(id)", fillWidth: true)) {
+                        AtomStack(props: StackProps(axis: "v", spacing: 8, group: true, lazy: true), common: AtomCommon(testID: "epic-tasks-\(id)", fillWidth: true)) {
                             tasks()
                         }
                     }

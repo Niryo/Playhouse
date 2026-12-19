@@ -150,11 +150,18 @@ for case in "${selected[@]}"; do
   if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then
     source "$source_root/scripts/linux/verify-test-seat.sh"
     playhouse_verify_seat
-    display_command=(env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" GSK_RENDERER=gl PLAYHOUSE_DESKTOP=1)
+  elif [[ "${PLAYHOUSE_CONTAINER_SEAT:-}" == 1 ]]; then
+    # The host worker checked logind under the shared lock. Give only the
+    # unprivileged test process a private copy of the mounted seat cookie.
+    install -o ubuntu -m 600 /seat-auth "$case_root/.Xauthority"
+    XAUTHORITY="$case_root/.Xauthority"
+  fi
+  if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 || "${PLAYHOUSE_CONTAINER_SEAT:-}" == 1 ]]; then
+    display_command=(env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" GSK_RENDERER=gl PLAYHOUSE_USE_SEAT=1)
   fi
   "${as_user[@]}" "${display_command[@]}" dbus-run-session -- bash -euo pipefail -c '
     manager=
-    if [[ "${PLAYHOUSE_DESKTOP:-}" != 1 ]]; then
+    if [[ "${PLAYHOUSE_USE_SEAT:-}" != 1 ]]; then
       openbox >"$6/openbox.log" 2>&1 &
       manager=$!
     fi

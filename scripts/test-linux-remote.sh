@@ -43,7 +43,11 @@ cd "$(dirname "$0")/.."
 revision="$(git rev-parse HEAD)"
 worker_path=scripts/linux/remote-worker.sh
 account=playhouse-test
-if [[ "$mode" == home-perf ]]; then
+case "$mode" in
+  ui|screens) mode="home-$mode" ;;
+  desktop-*) mode="home-${mode#desktop-}" ;;
+esac
+if [[ "$mode" == home-* ]]; then
   host="${PLAYHOUSE_LINUX_REMOTE_HOST:-100.127.106.16}"
   [[ "$host" == 100.127.106.16 ]] || exit 2
   account=home
@@ -55,9 +59,6 @@ if [[ "$mode" == home-perf ]]; then
     echo "$d"')
   [[ "$lockdir" =~ ^/tmp/ph-lock\.[a-zA-Z0-9]{8}$ ]] || exit 2
   args="$lockdir $args"
-elif [[ "$mode" == desktop-* ]]; then
-  worker_path=scripts/linux/remote-desktop.sh
-  mode="${mode#desktop-}"
 fi
 # Pass this checkout's worker without installing or racing to replace a shared script.
 worker="$(base64 < "$worker_path" | tr -d '\n')"

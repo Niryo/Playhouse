@@ -26,9 +26,8 @@ scripts/test-linux-remote.sh desktop-perf /tmp/native-large --sizes large
 ```
 
 The first pair records the CI-like Xvfb/Openbox/Cairo baseline. The second
-requires a provisioned test-only X11 compositor, hardware GL, host GTK, and an
-isolated app store. It requires one monitor at GTK scale 1 and at least
-1920×1200. See [remote runner provisioning](linux-remote-runner.md).
+uses the home X11 compositor and hardware GL with container GTK and an
+isolated app store. See [remote runner provisioning](linux-remote-runner.md).
 Both paths use the same fixture driver and budget report, with five runs,
 a ten-minute soak and 30-second idle samples by default. Keep the conditions,
 build and driver logs, raw per-scenario JSON and app/frame logs together. A
@@ -41,20 +40,172 @@ the reference revision and conditions beside the Linux revision and snapshot
 hash. Keep native, Cairo, and any manual Wayland/fractional observations in
 separate result sets.
 
-### Current desktop verification status
+### Historical desktop preflight
 
 On 2026-12-18, the dedicated SSH target reported x86-64 Linux Mint 22.3 on
 the Celeron N5105. The dedicated account had no graphical seat, no readable
 and writable render node, and no GTK development metadata. This is an
-environment difference (class e). A native 16-task and 150-task run, desktop
-screenshots, and installed-package checks still require isolated provisioned
-sessions.
+environment difference (class e). The wrapper now uses home for both desktop benchmarks and screenshots.
+Installed-package checks remain separate.
 
 After activation, the home account had an unlocked X11 seat at 3840×2160
 with a compositor, Mint-Y-Aqua theme and accelerated Mesa Intel UHD (JSL).
 The host had GTK 4.14.5, below the 4.22 minimum, and lacked Swift and gtk4.pc.
 The 16-task cold-start retry stopped before launch because the runner checks
 for a seat owned by playhouse-test. That attempt produced no native timings.
+
+### Parity 6.3 on the dedicated runner, 2026-12-19 UTC
+
+Both profiles compiled and ran on `750f8488` with one prerequisite change.
+Swift 6.4.3 optimized the force-trying GRDB row subscripts in
+`BoardTaskManager.dependencyChoices` into a store shared between the result
+and Swift error pointers. LLVM rejected that merge. Calling the throwing
+`Row.decode` directly lets the existing read propagate errors. The reported
+builds retain release `-O`, per-file compilation, LLVM verification, fixture
+access via `-DDEBUG` and all shared animations.
+
+The Intel Celeron N5105 ran GTK 4.22.4 in Podman. GL used the composited
+home X11 seat at 3840×2160 with Mesa 26.2.4 Intel UHD JSL acceleration.
+Cairo used Xvfb 1920×1200 and Openbox. The host-native playhouse-test
+session was unavailable. Run `scripts/test-linux-remote.sh` with
+`home-perf` or `perf`, a fresh output directory and
+`--sizes small,large --runs 5 --soak-minutes 0 --only cold_start,open_conversation,model_picker,scroll_transcript`.
+Each size had five launches and short opens, ten picker opens across both
+conversation lengths and ten long transcript gestures in alternating
+directions. No timeouts, lost presses or GTK warnings were recorded.
+
+Median / p90 in milliseconds. The historical macOS reference is the
+2026-12-13 Tart Debug run on `9334026` below. Dashes indicate unavailable
+metrics. The Mac picker timestamp measures tracking or presentation.
+Scroll settlement starts at the first input, the tail at the last input.
+
+| Event | Budget | GL 16 | GL 150 | Cairo 16 | Cairo 150 | Mac 16 | Mac 150 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Board first paint | 1000 | 2519.8 / 4666.4 | 4052.2 / 4832.9 | 2362.5 / 2947.0 | 3886.9 / 3938.5 | – | – |
+| Board settled | – | 3503.3 / 5732.7 | 5942.5 / 6916.5 | 3334.0 / 4124.5 | 5751.2 / 5974.8 | 2056.6 / 3287 | 8749.9 / 18999.3 |
+| Short conversation first target paint | 150 | 700.4 / 1869.3 | 823.1 / 2012.6 | 690.0 / 1809.5 | 819.7 / 1935.8 | – | – |
+| Short conversation settled | – | 3552.8 / 5133.8 | 2803.5 / 4205.7 | 3246.7 / 4930.3 | 3478.0 / 4302.8 | 564.1 / 776.7 | 916.2 / 1368.8 |
+| Picker mapped | – | 215.5 / 240.5 | 244.8 / 257.9 | 219.2 / 236.0 | 240.1 / 255.3 | – | – |
+| Picker first paint | 100 | 526.0 / 797.2 | 581.5 / 840.3 | 416.2 / 527.7 | 464.6 / 588.3 | 696 / 853.4 | 710.8 / 791.7 |
+| Picker settled | – | 527.6 / 870.6 | 588.5 / 1197.3 | 530.7 / 553.3 | 552.0 / 965.6 | – | – |
+| Scroll first frame | – | 122.6 / 205.5 | 37.4 / 247.2 | 118.9 / 202.1 | 39.0 / 248.4 | – | – |
+| Scroll settled | – | 1011.0 / 1118.6 | 327.4 / 1162.5 | 1009.2 / 1116.9 | 471.0 / 1162.4 | – | – |
+| Scroll tail | 50 | 803.0 / 914.1 | 122.5 / 957.1 | 805.8 / 913.0 | 267.5 / 959.1 | 117.8 / 662.5 | 157.4 / 663.5 |
+
+All four median budgets failed at both sizes in both profiles. The measurements
+separate three kinds of work.
+
+* **Board and conversation construction.** The GL window first painted at
+  707 / 703 ms (16 / 150 tasks). Board content arrived much later and grew
+  with fixture size. Short opens recorded 62,772 / 42,622 SwiftCrossUI layout
+  computations and 3,035 / 2,387 ms of main-loop stalls through settlement.
+  GTK layout took 164 / 102 ms. The counters span the whole transition and
+  cannot assign those stalls to the first target frame alone.
+* **Picker mapping and drawing.** The shared composer and side chat use
+  `ComposerModelPicker` → `AtomPopover`. GTK creates a content graph and
+  commits it before calling `gtk_popover_popup`. Mapping already exceeded
+  budget in every group. All four groups had 1,446 median layout computations
+  and less than 10 ms median GTK paint time. These probes do not attribute
+  the remaining delay specifically to CSS.
+* **Transcript frame tail.** The transcript's `PHScrollView` wraps
+  SwiftCrossUI's scroll view on Linux. Its discrete wheel handler updates
+  the adjustment directly. Median main-loop stall time was zero for each
+  group. The small fixture drew 42–42.5 median frames per gesture versus six
+  on the large fixture. The last window frame may include other redraws.
+  A scroll offset trace is needed to distinguish motion from trailing paints
+  before changing native scroll behavior.
+
+#### After sharing GTK custom button CSS, 2026-12-19 UTC
+
+A separate optimized small Cairo run sampled CPU stacks at 21 ms intervals.
+Of 1,976 samples, 53 included both `GtkCustomButton.loadCSS` and CSS provider
+work. These stacks span the run and cannot allocate time to a specific frame.
+SwiftCrossUI `ea04fca` shares the default display's provider across custom
+buttons. Its existing equality guard skips identical loads. Color scheme
+changes still reload the rules. This affects board, composer, side chat and
+picker buttons without changing SwiftUI, animation or input handling.
+
+Same fixtures, sample counts, environments, units and Mac reference as above.
+The timed runs excluded the sampler. Neither profile logged GTK warnings
+or timed-out actions.
+
+| Event | Budget | GL 16 | GL 150 | Cairo 16 | Cairo 150 | Mac 16 | Mac 150 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Board first paint | 1000 | 2515.3 / 4744.5 | 4015.3 / 4740.5 | 2355.1 / 2852.2 | 3843.3 / 3891.9 | – | – |
+| Board settled | – | 3481.7 / 5916.4 | 5874.2 / 6743.6 | 3316.5 / 3984.2 | 5652.0 / 5839.9 | 2056.6 / 3287 | 8749.9 / 18999.3 |
+| Short conversation first target paint | 150 | 647.4 / 1813.2 | 722.4 / 1865.5 | 633.1 / 1775.8 | 714.6 / 1846.9 | – | – |
+| Short conversation settled | – | 3365.5 / 3904.5 | 2793.0 / 4990.6 | 3029.0 / 4737.2 | 3556.9 / 4182.9 | 564.1 / 776.7 | 916.2 / 1368.8 |
+| Picker mapped | – | 174.8 / 212.0 | 176.8 / 189.8 | 166.3 / 172.9 | 177.4 / 187.2 | – | – |
+| Picker first paint | 100 | 370.4 / 772.1 | 380.4 / 761.3 | 311.0 / 365.6 | 323.6 / 388.2 | 696 / 853.4 | 710.8 / 791.7 |
+| Picker settled | – | 657.4 / 940.5 | 530.0 / 877.8 | 706.6 / 1260.4 | 740.5 / 1264.9 | – | – |
+| Scroll first frame | – | 88.4 / 138.9 | 92.2 / 162.5 | 87.0 / 136.5 | 91.8 / 145.1 | – | – |
+| Scroll settled | – | 685.4 / 1048.2 | 969.2 / 1079.4 | 681.9 / 1049.3 | 691.9 / 1058.6 | – | – |
+| Scroll tail | 50 | 479.2 / 843.8 | 764.2 / 872.6 | 478.2 / 845.9 | 488.2 / 855.0 | 117.8 / 662.5 | 157.4 / 663.5 |
+
+Median picker first paint improved 25–35% and short conversation first
+paint improved 7–13%. Board paint changed by less than 2%. Picker settlement
+slowed in three groups. The scroll tail fell on the small fixture and rose on
+the large one in both profiles. These are window frames, so they do not prove
+that transcript motion continued. All four median budgets still miss.
+The measurements do not isolate redundant layout passes, offscreen card
+construction or popup graph lifetime from the remaining work.
+
+#### Expanded epic rows, 2026-12-19 UTC
+
+The large fixture expands a 12-task epic below the viewport. In the preceding
+run, every first board frame mapped 35 task titles, including all 12 in the
+epic. Ordinary column cards already used a lazy stack. The nested stack in
+`EpicItemView` requested eager layout on both platforms. SwiftCrossUI built,
+measured and committed the offscreen GTK card trees (class d, eager layout
+cost). The shared composite now requests the existing lazy vertical
+`AtomStack` for its keyed rows. SwiftUI uses LazyVStack and PHGtkStack uses
+the fork's viewport-aware LazyVStack. Only expanded board epics use this
+composite. No animation or platform override changed.
+
+Same host, fixtures and historical Mac reference as above. Base `750f8488`
+with the compilation fix, fork `ea04fca` and lazy epic rows. GTK 4.22.4 in
+Podman on home X11 GL and on isolated Xvfb Cairo. Source archive SHA256
+prefixes were `bca1069180ef` and `dbfef75fcc1c` respectively. Run
+`home-perf` and `perf` with separate output directories and
+`--runs 5 --soak-minutes 0 --only cold_start,open_conversation,model_picker,scroll_transcript`.
+Values are median / p90 milliseconds. Each Linux column has five board and
+short conversation samples, ten picker samples across short and long
+conversations, and ten alternating scroll samples. No timeouts or GTK
+warnings. This focused comparison excludes soak and idle sign-off.
+
+| Event | Budget | GL 16 | GL 150 | Cairo 16 | Cairo 150 | Mac 16 | Mac 150 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Board first paint | 1000 | 2495.1 / 3263.7 | 3154.2 / 3941.2 | 2319.3 / 2907.9 | 3000.0 / 3040.1 | – | – |
+| Board settled | – | 3462.6 / 4424.6 | 4428.2 / 5349.7 | 3272.9 / 4012.5 | 4260.8 / 4384.0 | 2056.6 / 3287 | 8749.9 / 18999.3 |
+| Short conversation first target paint | 150 | 654.7 / 1810.6 | 679.6 / 1864.2 | 638.9 / 1757.1 | 668.5 / 1799.9 | – | – |
+| Short conversation settled | – | 3382.8 / 3990.8 | 3603.4 / 4218.7 | 3008.3 / 4677.3 | 3130.5 / 4789.7 | 564.1 / 776.7 | 916.2 / 1368.8 |
+| Picker mapped | – | 172.6 / 180.7 | 172.6 / 176.9 | 167.0 / 172.8 | 172.6 / 175.9 | – | – |
+| Picker first paint | 100 | 363.2 / 757.2 | 378.9 / 756.5 | 316.4 / 368.8 | 320.0 / 383.6 | 696 / 853.4 | 710.8 / 791.7 |
+| Picker settled | – | 818.5 / 1253.9 | 849.7 / 1261.6 | 739.7 / 1104.2 | 537.2 / 1106.7 | – | – |
+| Scroll first frame | – | 91.4 / 139.9 | 91.7 / 145.2 | 85.9 / 136.3 | 92.4 / 146.1 | – | – |
+| Scroll settled | – | 685.3 / 1049.7 | 690.7 / 1057.2 | 682.2 / 1047.3 | 692.8 / 1060.5 | – | – |
+| Scroll tail | 50 | 480.6 / 845.2 | 486.1 / 852.6 | 478.8 / 843.8 | 489.4 / 856.8 | 117.8 / 662.5 | 157.4 / 663.5 |
+
+All ten large launches mapped 23 titles. Median first-board layout counts
+fell from 50,123 to 31,443 and commits from 11,154 to 8,038. Large-board
+first paint improved 21% on GL and 22% on Cairo. Settlement improved 25%
+on both. Small-board first paint changed by less than 2%, consistent with
+its lack of an epic. The GTK expanded-epic case produced identical PNGs
+before and after. That case covers visible membership and persisted
+expansion. It does not scroll through all 12 benchmark rows.
+
+All four budgets still miss. Large-board GL conversation settlement rose
+from 2,793 to 3,603 ms and picker settlement from 530 to 850 ms. The
+samples do not establish causality. Picker mapping alone exceeds 100 ms.
+The popup shim constructs a fresh graph on open. Retaining it across
+dismissal risks stale menu state and would not help the first opening.
+
+The scroll tail combines two distinct populations. Upward median tails
+were 839.5 / 845.3 ms (GL small / large) and 840.6 / 855.3 ms (Cairo).
+Returning down took 117.2 / 126.5 ms and 116.7 / 124.3 ms respectively.
+The GTK wheel handler sets the adjustment directly. Window frame logs
+include overlay fades and other animations, so they cannot separate
+scroll motion from subsequent painting. No motion was disabled.
 
 ### Home X11 GL benchmark, 2026-12-18
 
