@@ -54,6 +54,45 @@ The host had GTK 4.14.5, below the 4.22 minimum, and lacked Swift and gtk4.pc.
 The 16-task cold-start retry stopped before launch because the runner checks
 for a seat owned by playhouse-test. That attempt produced no native timings.
 
+### Parity 7.1 on the dedicated runner, 2026-12-19 UTC
+
+The Celeron N5105 runner used GTK 4.22.4 and Swift 6.4.3 in rootless Podman. The
+compared app code is the same as master `4fe8578f`, which refreshed screen references
+only. Each completed profile used five repetitions per scenario, 30-second idle samples
+and a ten-minute soak for each fixture size.
+
+The CI-like Xvfb/Openbox Cairo profile recorded build `6c382ea5` and source archive
+SHA-256 `813c033dc04571fde516eb24f5cfb88e2db0b7cb3423a2186c621d6036002e14`. The 16-task
+fixture recorded 125 samples, 0 errors or timeouts, 0 GTK warnings and 13 soak loops.
+The 150-task fixture recorded 125 samples, 0 errors or timeouts, 0 GTK warnings and 12
+soak loops.
+
+The accelerated X11 re-run was blocked at the SSH preflight. The earlier GL results
+remain in the sections below.
+
+Values are median / p90 in milliseconds unless marked. The macOS reference is the
+historical Tart Debug run on `9334026` (2026-12-13). Hardware, build modes and revisions
+differ.
+
+| Scenario | Budget | Cairo 16 | Cairo 150 | macOS 16 | macOS 150 |
+| --- | --- | --- | --- | --- | --- |
+| Cold start: first painted board | ≤ 1,000 ms | 2377.6 / 2556.9 | 3008.9 / 3058.7 | – | – |
+| Open a task's conversation | ≤ 150 ms | 3350.3 / 4720.9 | 3468.6 / 4034 | 564.1 / 776.7 | 916.2 / 1368.8 |
+| Open the long conversation | ≤ 150 ms | 13988.3 / 14043.2 | 13932.5 / 14533.4 | 831.7 / 831.7 | 1260.2 / 1260.2 |
+| Open Chat | ≤ 150 ms | 1250.9 / 1601.5 | 1310.5 / 1712.9 | 616.7 / 1084.1 | 1606.8 / 1966.7 |
+| Open Settings | ≤ 150 ms | 618.9 / 763.6 | 691.4 / 1121.4 | 502.5 / 2018.8 | 529.2 / 1118.8 |
+| Open the Done archive | ≤ 150 ms | 550.1 / 826.5 | 910.2 / 1598.7 | 974.5 / 1272.9 | 1406.9 / 1969.8 |
+| Plugins menu: first painted frame | ≤ 100 ms | 45.5 / 52.9 | 47.5 / 54.2 | 363.4 / 393.6 | 567.5 / 592.9 |
+| Model picker: first painted frame | ≤ 100 ms | 311.8 / 372.4 | 326.6 / 439.4 | 696 / 853.4 | 710.8 / 791.7 |
+| Scroll the long transcript: last frame after last input | ≤ 50 ms | 490.1 / 845.1 | 777.6 / 861.5 | 117.8 / 662.5 | 157.4 / 663.5 |
+| Keystroke to glyph, long conversation | ≤ 50 ms | 25.7 / 28.5 | 28.3 / 67 | 78.4 / 98.6 | 86.5 / 105.1 |
+| Idle CPU on the board (app) | < 1% | 1.1% / 1.2% | 1.1% / 1.2% | 0.9 / 1.5% | 7.8 / 10.4% |
+| Idle CPU on the board (daemon) | < 1% | 0.9% / 0.9% | 0.9% / 0.9% | 0.8 / 0.8% | 0.8 / 0.9% |
+| App RSS change after soak | within 10% | +87.5% | +103.9% | +95.6% | +53.7% |
+
+The runner reports contain the full scenario tables, resource samples, GTK logs and
+rendering conditions.
+
 ### Parity 6.3 on the dedicated runner, 2026-12-19 UTC
 
 Both profiles compiled and ran on `750f8488` with one prerequisite change.
