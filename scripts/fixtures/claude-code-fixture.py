@@ -202,6 +202,12 @@ def maybe_burn_cpu():
         sys.executable, "-c",
         f"import time\nend = time.time() + {seconds}\nwhile time.time() < end:\n    pass\n",
     ])
+    if stop_file := os.environ.get("PLAYHOUSE_E2E_CLAUDE_FIXTURE_BURN_CPU_STOP_FILE"):
+        stop_path = Path(stop_file)
+        while burner.poll() is None and not stop_path.exists():
+            time.sleep(0.05)
+        if burner.poll() is None:
+            burner.terminate()
     burner.wait()
 
 
@@ -1278,6 +1284,11 @@ def main():
                             write({"type": "result", "subtype": "error", "is_error": True, "result": "Interrupted"})
                             return 0
                     raise TimeoutError("Compaction was not interrupted.")
+                if Path(str(sys.argv[0]) + ".compact-fail-without-result").exists():
+                    write({"type": "system", "subtype": "status", "status": "compacting"})
+                    write({"type": "command_lifecycle", "command_uuid": current_command_uuid, "state": "completed"})
+                    write({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "Compaction failed."})
+                    continue
                 if Path(str(sys.argv[0]) + ".compact-fail").exists():
                     write({"type": "system", "subtype": "status", "status": "compacting"})
                     write({"type": "system", "subtype": "status", "status": None, "compact_result": "failed"})

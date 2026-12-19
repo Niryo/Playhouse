@@ -1,7 +1,54 @@
 import Foundation
+import Observation
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
+
+/// Per-board archive state projected only by the overlaid panel.
+@MainActor
+@Observable
+package final class DoneArchiveState {
+    package var isPresented = false
+    package var search = ""
+    package var isSearching = false
+    package var searchResults: [DoneArchiveModel.Row]?
+    package var searchActionTasks: [UUID: BoardTask] = [:]
+    package var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    package func updateSearch(_ value: String) {
+        let previous = query
+        search = value
+        if query != previous {
+            searchResults = nil
+            isSearching = !query.isEmpty
+        }
+    }
+    package var tasks: [BoardTask] = []
+    package var offset = 0
+    package var hasMore = true
+    package var isLoadingPage = false
+}
+
+@MainActor
+struct DoneArchiveOverlay<Panel: PHView>: PHViewModifier {
+    let state: DoneArchiveState
+    let boardIsVisible: Bool
+    let refresh: () async -> Void
+    @PHViewBuilder let panel: () -> Panel
+
+    func body(content: Content) -> some PHView {
+        content
+            .atomSidePanel(
+                SidePanelProps(isPresented: false, width: 340),
+                common: AtomCommon(testID: "done-archive-panel"),
+                presentation: { state.isPresented && boardIsVisible }
+            ) {
+                panel().task(id: state.query) {
+                    await refresh()
+                }
+            }
+    }
+}
 
 /// What the Done archive shows, already derived from the loaded or searched
 /// completed tasks: plain values the native archive and the catalog's
@@ -11,8 +58,8 @@ import PlayhouseUI
 package struct DoneArchiveModel: Codable, Equatable {
     /// A row's pull request actions: the Create button while a repository
     /// still awaits one, then a chip per linked pull request.
-    package struct PullRequests: Codable, Equatable {
-        package struct Create: Codable, Equatable {
+    package struct PullRequests: Codable, Equatable, Sendable {
+        package struct Create: Codable, Equatable, Sendable {
             /// "PR", or "PRs" for several repositories.
             package var title: String
             package var busy: Bool
@@ -39,7 +86,7 @@ package struct DoneArchiveModel: Codable, Equatable {
         }
     }
 
-    package struct Row: Codable, Equatable {
+    package struct Row: Codable, Equatable, Sendable {
         /// The task's UUID.
         package var id: String
         package var title: String
@@ -61,41 +108,58 @@ package struct DoneArchiveModel: Codable, Equatable {
     package var rows: [Row]
     /// Shown instead of the list: No completed tasks, or No matching tasks.
     package var emptyMessage: String?
-    /// A page or the search is still loading.
+    /// A page is still loading.
     package var loading: Bool
+    package var searching: Bool?
     /// "40 tasks loaded", the list's accessibility value.
     package var loadedValue: String
     /// The Done status color, as #RRGGBB.
     package var accent: String
 
-    package init(prefix: String = "", search: String, rows: [Row], emptyMessage: String?, loading: Bool, loadedCount: Int) {
+    package init(prefix: String = "", search: String, rows: [Row], emptyMessage: String?, loading: Bool, loadedCount: Int, searching: Bool = false) {
         self.prefix = prefix
         self.search = search
         self.rows = rows
         self.emptyMessage = emptyMessage
         self.loading = loading
+        self.searching = searching
         loadedValue = "\(loadedCount) tasks loaded"
         accent = AtomColor.hex(TaskStatus.done.accent)
     }
 
     /// A completed task's row, its pull request actions as the board offers them.
     package static func row(_ task: BoardTask, isCreatingPullRequests: Bool) -> Row {
+        row(id: task.id, title: task.title, date: task.createdAt, repositories: task.repositoryWorktrees,
+            past: task.pastRepositoryWorktrees, linked: task.linkedPullRequests, busy: isCreatingPullRequests)
+    }
+
+    package static func row(_ task: ArchiveTaskSummary, isCreatingPullRequests: Bool) -> Row {
+        row(id: task.id, title: task.title, date: task.createdAt, repositories: task.repositoryWorktrees,
+            past: task.pastRepositoryWorktrees, linked: task.linkedPullRequests, busy: isCreatingPullRequests)
+    }
+
+    private static func row(
+        id: UUID, title: String, date: Date, repositories: [RepositoryWorktreeRecord],
+        past: [RepositoryWorktreeRecord], linked: [LinkedPullRequestRecord], busy: Bool
+    ) -> Row {
         Row(
-            id: task.id.uuidString,
-            title: task.title,
-            date: task.createdAt.playhouseFormatted(date: .long, time: .omitted),
-            pullRequests: task.repositoryWorktrees.isEmpty ? nil : pullRequests(task, busy: isCreatingPullRequests)
+            id: id.uuidString,
+            title: title,
+            date: date.playhouseFormatted(date: .long, time: .omitted),
+            pullRequests: repositories.isEmpty ? nil : pullRequests(repositories, past: past, linked: linked, busy: busy)
         )
     }
 
-    private static func pullRequests(_ task: BoardTask, busy: Bool) -> PullRequests {
-        let linked = task.repositoryWorktrees.filter { $0.pullRequestNumber != nil && $0.pullRequestURL != nil }
-        let awaiting = task.repositoryWorktrees.filter(\.awaitsPullRequest)
-        let started = task.repositoryWorktrees.filter { !$0.isPending }
+    private static func pullRequests(
+        _ repositories: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord], linked: [LinkedPullRequestRecord], busy: Bool
+    ) -> PullRequests {
+        let linkedWorktrees = repositories.filter { $0.pullRequestNumber != nil && $0.pullRequestURL != nil }
+        let awaiting = repositories.filter(\.awaitsPullRequest)
+        let started = repositories.filter { !$0.isPending }
         let hasMultipleRepositories = (awaiting.isEmpty ? started : awaiting).count > 1
         let title = hasMultipleRepositories ? "PRs" : "PR"
         var create: PullRequests.Create?
-        if linked.isEmpty {
+        if linkedWorktrees.isEmpty {
             create = .init(
                 title: title, busy: busy,
                 label: hasMultipleRepositories ? "PRs. Create pull requests for each repository linked to this completed task" : "PR. Create a pull request for each repository linked to this completed task",
@@ -108,7 +172,9 @@ package struct DoneArchiveModel: Codable, Equatable {
                 help: "Create pull requests for repositories without a linked pull request"
             )
         }
-        return PullRequests(create: create, links: PullRequestLinkModel.links(of: task))
+        let links = PullRequestLinkModel.links(current: repositories, past: past)
+            + PullRequestLinkModel.links(linkOnly: linked)
+        return PullRequests(create: create, links: links)
     }
 }
 
@@ -173,6 +239,15 @@ package struct DoneArchivePanel: PHView {
                     }
                 }
             }
+            if model.searching == true {
+                AtomStack(props: StackProps(axis: "h", spacing: 8), common: AtomCommon(fillWidth: true, padding: 8)) {
+                    AtomSpinner()
+                    AtomText(
+                        props: TextProps(text: "Searching conversations…", size: 12, color: "secondary"),
+                        common: AtomCommon(testID: "\(prefix)done-archive-searching")
+                    )
+                }
+            }
             if let message = model.emptyMessage {
                 AtomStack(props: StackProps(axis: "v", align: "center", fillOpacity: 0), common: AtomCommon(fillWidth: true)) {
                     AtomSpacer()
@@ -181,12 +256,14 @@ package struct DoneArchivePanel: PHView {
                 }
             } else {
                 AtomScroll(
-                    props: ScrollProps(spacing: 5, lazy: true),
+                    props: ScrollProps(spacing: 5),
                     common: AtomCommon(testID: "\(prefix)done-archive-list", value: model.loadedValue),
                     onEndReached: actions.loadMore
                 ) {
-                    PHForEach(model.rows, id: \.id) { row in
-                        rowView(row)
+                    AtomStack(props: StackProps(spacing: 5, align: "leading", lazy: true)) {
+                        PHForEach(model.rows, id: \.id) { row in
+                            rowView(row)
+                        }
                     }
                     if model.loading {
                         AtomStack(props: StackProps(axis: "h"), common: AtomCommon(fillWidth: true, padding: 12)) {

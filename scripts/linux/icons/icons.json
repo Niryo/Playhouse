@@ -89,6 +89,17 @@
    }
   ]
  },
+ "arrow.triangle.pull": {
+  "layers": [
+   {
+    "svg": "<path d=\"M6.66 6.5v17.35\"/><path d=\"M6.66 11.5c0 3.4 2 5.8 7.5 8.7\"/>"
+   },
+   {
+    "mode": "both",
+    "svg": "<path d=\"M4.1 6.5L6.66 2.9l2.56 3.6z\"/>"
+   }
+  ]
+ },
  "arrow.triangle.swap": {
   "layers": [
    {
@@ -400,6 +411,17 @@
    }
   ]
  },
+ "gauge.with.dots.needle.33percent": {
+  "layers": [
+   {
+    "svg": "<circle cx=\"14.1\" cy=\"13.62\" r=\"10.94\"/>"
+   },
+   {
+    "mode": "fill",
+    "svg": "<circle cx=\"14.1\" cy=\"6.9\" r=\"0.98\"/><circle cx=\"18.84\" cy=\"8.76\" r=\"0.98\"/><circle cx=\"20.88\" cy=\"13.68\" r=\"0.98\"/><circle cx=\"18.9\" cy=\"18.36\" r=\"0.98\"/><circle cx=\"9.36\" cy=\"18.36\" r=\"0.98\"/><circle cx=\"7.38\" cy=\"13.68\" r=\"0.98\"/><path d=\"M9.24 9.12L15.4 13.05L13.4 15.05z\"/><circle cx=\"14.4\" cy=\"14.04\" r=\"1.68\"/>"
+   }
+  ]
+ },
  "gearshape": {
   "layers": [
    {
@@ -616,6 +638,13 @@
    },
    {
     "svg": "<path d=\"M12 8v8M8 12h8\"/>"
+   }
+  ]
+ },
+ "plusminus": {
+  "layers": [
+   {
+    "svg": "<path d=\"M10.08 2.66V14.4\"/><path d=\"M3.98 8.64h12.2\"/><path d=\"M3.98 20.26h12.2\"/>"
    }
   ]
  },

@@ -413,7 +413,7 @@ package enum PluginAgentRuns {
             result: outcome.result, error: outcome.error, context: record.context
         )
         // As the request that started the run, so its service reaches the same store.
-        PluginServiceHost.$origin.withValue(origin) { PluginServiceHost.publish(event) }
+        PlayhouseEvents.$origin.withValue(origin) { PluginServiceHost.publish(event) }
     }
 
     /// Stops a run; its plugin hears `agent.finished` with status `cancelled`.

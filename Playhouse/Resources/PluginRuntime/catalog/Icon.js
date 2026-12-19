@@ -2,6 +2,7 @@
 // `original` draws the asset in its own colors.
 // Every icon Playhouse names (PHIcon), in its order: macOS draws the SF Symbol and Linux the glyph
 // it bundles for it (Resources/LinuxIcons), so the gallery compares the two sets side by side.
+// Linux draws a name outside this list as puzzlepiece.extension, the plugin symbol.
 // scripts/check-icon-glyphs.py keeps the list complete.
 var ICONS = [
   "archivebox",
@@ -15,6 +16,7 @@ var ICONS = [
   "arrow.triangle.2.circlepath",
   "arrow.triangle.branch",
   "arrow.triangle.merge",
+  "arrow.triangle.pull",
   "arrow.triangle.swap",
   "arrow.up",
   "arrow.up.left.and.arrow.down.right",
@@ -54,6 +56,7 @@ var ICONS = [
   "folder.badge.gearshape",
   "folder.fill",
   "gauge.open.with.lines.needle.33percent.and.arrowtriangle.from.0percent.to.50percent",
+  "gauge.with.dots.needle.33percent",
   "gearshape",
   "gearshape.2",
   "gearshape.2.fill",
@@ -80,6 +83,7 @@ var ICONS = [
   "photo",
   "play.fill",
   "plus",
+  "plusminus",
   "plus.square.dashed",
   "puzzlepiece.extension",
   "questionmark",
@@ -128,6 +132,9 @@ Playhouse.render(h(Stack, { axis: "v", spacing: 12, align: "leading" },
     h(Icon, { asset: "ConflictIndicator", color: "orange", width: 16, height: 16, testID: "icon-asset" }),
     h(Text, { size: 11, color: "secondary" }, "asset: \"PlayhouseLogo\", original colors, 50 × 50"),
     h(Icon, { asset: "PlayhouseLogo", original: true, width: 50, height: 50, label: "Playhouse logo", testID: "icon-asset-original" })),
+  h(Stack, { axis: "h", spacing: 8, group: true, testID: "icon-substitute-example", label: "Icon outside the set" },
+    h(Icon, { name: "textformat.123", size: 15, label: "textformat.123", testID: "icon-substitute" }),
+    h(Text, { size: 11, color: "secondary" }, "name: \"textformat.123\", not a Playhouse icon: macOS draws it, Linux the plugin symbol")),
   h(Text, { size: 11, color: "secondary" }, "Every Playhouse icon, 15 points, ten to a row"),
   h(Gallery)
 ));

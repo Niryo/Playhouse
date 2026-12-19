@@ -169,10 +169,11 @@ extension TaskConversationView {
                 .filter { $0.role == .assistant }
                 .map { ($0.id, $0.text) }
         )
+        let submittedMode = conversationMode
         sendingAsyncQuestionID = message.id
         Task { @MainActor in
             do {
-                let result = try await conversationManager.answerAsyncQuestion(taskID: task.id, question: message, answers: answers)
+                let result = try await conversationManager.answerAsyncQuestion(taskID: task.id, question: message, answers: answers, mode: submittedMode)
                 // The answers are in: waiting for the agent's reply to them is no part of sending.
                 sendingAsyncQuestionID = nil
                 if !result.queued { answeredAsyncQuestionIDs.insert(message.id) }
@@ -510,9 +511,9 @@ extension TaskConversationView {
                                     selectedText: selection.text,
                                     source: selection.source,
                                     savedChat: selection.sideChatID.flatMap { id in sideChats.first { $0.id == id } },
-                                    models: modelOptions,
-                                    modelID: selectedModelID,
-                                    effort: selectedEffort,
+                                    models: modelSelection.modelOptions,
+                                    modelID: modelSelection.selectedModelID,
+                                    effort: modelSelection.selectedEffort,
                                     conversationManager: conversationManager,
                                     dismiss: { dismissSelectionPopover(selection) }
                                 )

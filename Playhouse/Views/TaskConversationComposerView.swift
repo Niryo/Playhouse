@@ -31,7 +31,7 @@ extension TaskConversationView {
         }
         return ComposerModel(
             prefix: "",
-            draft: draft,
+            draft: "",
             placeholder: isEnteringGoal ? "Set a goal to keep pursuing" : (isResponding || activeGoal != nil ? "Ask for follow-up changes" : "Message…"),
             enabled: !isReadOnly && !isPreparingSubmittedMessage,
             autofocus: isNewTask,
@@ -46,8 +46,8 @@ extension TaskConversationView {
             plan: .init(on: conversationMode == .plan, help: conversationMode == .plan ? "Turn off Plan mode" : "Plan before making changes"),
             // The standalone chat already pages its own context.
             optimizedContext: task.isStandaloneChat ? nil : .init(
-                on: conversationContextMode == .optimized,
-                help: conversationContextMode == .optimized
+                on: modelSelection.conversationContextMode == .optimized,
+                help: modelSelection.conversationContextMode == .optimized
                     ? "Turn off optimized context: follow-ups resume the whole conversation"
                     : "Optimized context: each follow-up starts a fresh session with your messages and the last answer, and the agent reads more on demand"
             ),
@@ -63,17 +63,6 @@ extension TaskConversationView {
                 reasonDisabled: isReadOnly
             ) : nil,
             provider: providerMenu,
-            model: isAwaitingProviderInstall ? nil : .init(
-                name: selectedModelName,
-                effort: selectedEffort.title,
-                label: "Model: \(selectedModelName), effort: \(selectedEffort.title)",
-                open: isModelPickerPresented,
-                models: modelOptions.map { option in
-                    .init(id: option.id, title: option.name, checked: pickerModelID == option.id, icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
-                },
-                effortChoices: pickerEffortChoices.map { .init(value: $0.rawValue, label: $0.title) },
-                selectedEffort: pickerEffort.rawValue
-            ),
             schedule: canSchedule ? .init(
                 on: composerSchedule != nil || savedSchedule != nil,
                 help: composerSchedule != nil || savedSchedule != nil ? "Change the schedule" : "Schedule this task",
@@ -88,19 +77,40 @@ extension TaskConversationView {
         )
     }
 
+    package var composerModelPicker: ComposerModel.ModelPicker? {
+        guard !isAwaitingProviderInstall else { return nil }
+        return ComposerModel.ModelPicker(
+            name: selectedModelName,
+            effort: modelSelection.selectedEffort.title,
+            label: "Model: \(selectedModelName), effort: \(modelSelection.selectedEffort.title)",
+            open: modelSelection.isModelPickerPresented,
+            models: modelSelection.modelOptions.map { option in
+                .init(id: option.id, title: option.name, checked: modelSelection.pickerModelID == option.id, icon: nil, help: "Select \(option.name)", testID: "model-option-\(option.id)")
+            },
+            effortChoices: pickerEffortChoices.map { .init(value: $0.rawValue, label: $0.title) },
+            selectedEffort: modelSelection.pickerEffort.rawValue
+        )
+    }
+
     /// The context this conversation's placements hand a plugin. Read it only inside
     /// a `PluginPropsScope`: the composer placement reads the draft.
     package func pluginProps(_ plugin: PluginRecord) -> [String: PluginValue] {
-        let selection = composerDraft.selection
-        return PluginContext.props(
+        PluginContext.props(
             plugin: plugin, appearance: pluginAppearance, task: PluginTaskContext(task: task),
-            composer: PluginComposerContext(draft: composerDraft.text, selectionLocation: selection.location, selectionLength: selection.length),
+            composer: pluginComposerContext,
             workspace: PluginWorkspaceContext(
                 revision: workspaceRevision,
                 // Closing the diff keeps `selectedChange` for its dismissal animation.
                 openDiff: isDiffPresented ? selectedChange.map { .init(repository: $0.repository, path: $0.path, group: $0.group.rawValue) } : nil,
                 sidebarCollapsed: isTaskSidebarShownCollapsed
             )
+        )
+    }
+
+    private var pluginComposerContext: PluginComposerContext {
+        let selection = composerDraft.selection
+        return PluginComposerContext(
+            draft: composerDraft.text, selectionLocation: selection.location, selectionLength: selection.length
         )
     }
 
@@ -154,7 +164,7 @@ extension TaskConversationView {
 
     package var composerActions: ComposerActions {
         ComposerActions(
-            change: { draft = $0 },
+            change: { replaceDraft($0, origin: "editor") },
             submit: submitDraft,
             steer: {
                 // A turn that is still launching takes the steer as soon as it starts.
@@ -179,7 +189,7 @@ extension TaskConversationView {
                     isEnteringGoal = false
                 } else {
                     enterGoal()
-                    draft = ""
+                    replaceDraft("", origin: "enter_goal")
                 }
             },
             startImplementing: startImplementingPlan,
@@ -192,24 +202,24 @@ extension TaskConversationView {
                 }
             },
             toggleModelPicker: {
-                if isModelPickerPresented {
+                if modelSelection.isModelPickerPresented {
                     commitModelPickerSelection()
-                    isModelPickerPresented = false
+                    modelSelection.isModelPickerPresented = false
                 } else {
-                    pickerModelID = selectedModelID
-                    pickerEffort = selectedEffort
-                    isModelPickerPresented = true
+                    modelSelection.pickerModelID = modelSelection.selectedModelID
+                    modelSelection.pickerEffort = modelSelection.selectedEffort
+                    modelSelection.isModelPickerPresented = true
                 }
             },
             dismissModelPicker: {
-                if isModelPickerPresented { commitModelPickerSelection() }
-                isModelPickerPresented = false
+                if modelSelection.isModelPickerPresented { commitModelPickerSelection() }
+                modelSelection.isModelPickerPresented = false
             },
             selectModel: { id in
-                if let option = modelOptions.first(where: { $0.id == id }) { selectPickerModel(option) }
+                if let option = modelSelection.modelOptions.first(where: { $0.id == id }) { selectPickerModel(option) }
             },
             selectEffort: { value in
-                if let effort = ConversationEffort(rawValue: value) { pickerEffort = effort }
+                if let effort = ConversationEffort(rawValue: value) { modelSelection.pickerEffort = effort }
             },
             toggleSchedule: {
                 if isSchedulePopoverPresented {
@@ -246,7 +256,7 @@ extension TaskConversationView {
 
     /// Whether the draft has something Return or Send would hand off.
     package var hasSubmittableDraft: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImages.isEmpty
+        composerDraft.hasText || !pendingImages.isEmpty
     }
 
     /// The Send in parallel button: the draft leaves the composer for a parallel bubble, whose
@@ -258,7 +268,7 @@ extension TaskConversationView {
         draftAutosaveTask?.cancel()
         draftAutosaveTask = nil
         composerDraft.settledText = ""
-        draft = ""
+        replaceDraft("", origin: "parallel_send")
         pendingImages = []
         isComposerFocused = true
         ParallelChatBubbleStore.shared.send(text: text, imageDataURLs: imageDataURLs, using: conversationManager) {
@@ -449,7 +459,7 @@ extension TaskConversationView {
 
     /// Whether no provider is installed, so the composer offers only the Install AI provider button.
     package var isAwaitingProviderInstall: Bool {
-        !providerInstallStatuses.isEmpty && installedProviders.isEmpty
+        !modelSelection.providerInstallStatuses.isEmpty && installedProviders.isEmpty
     }
 
     /// The installed providers, and an Add entry for each missing one. With none installed the
@@ -473,7 +483,7 @@ extension TaskConversationView {
             )
         }
         // Before the daemon answers every provider is listed, as is the task's own if it was uninstalled.
-        let switchable = providerInstallStatuses.isEmpty
+        let switchable = modelSelection.providerInstallStatuses.isEmpty
             ? ConversationProvider.allCases.filter(isProviderOffered)
             : ConversationProvider.allCases.filter { installedProviders.contains($0) || $0 == provider }
         return .init(

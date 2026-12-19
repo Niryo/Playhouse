@@ -181,9 +181,11 @@ extension PlayhouseCLI {
             guard rest == ["list"] else { throw CLIError.usage("Use: playhouse board list") }
             return BridgeRequest(command: "board.list")
         case "archive":
-            guard rest.count == 2, rest[0] == "search" else { throw CLIError.usage("Use: playhouse archive search <query>") }
+            guard (rest.count == 2 || (rest.count == 4 && rest[2] == "--scope")), rest[0] == "search" else {
+                throw CLIError.usage("Use: playhouse archive search <query> [--scope <all|titles|content>]")
+            }
             var arguments: [String: BridgeValue] = ["query": .string(rest[1])]
-            if let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"] { arguments["codexHome"] = .string(codexHome) }
+            if rest.count == 4 { arguments["scope"] = .string(rest[3]) }
             return BridgeRequest(command: "archive.search", arguments: arguments)
         case "task":
             guard let operation = rest.first else { throw CLIError.usage("Missing task operation.") }
@@ -1310,6 +1312,28 @@ extension PlayhouseCLI {
         case "conversation":
             guard let operation = rest.first else { throw CLIError.usage("Missing conversation operation.") }
             let tail = Array(rest.dropFirst())
+            if operation == "artifact" {
+                guard tail.count >= 2 else { throw CLIError.usage("An artifact operation and task ID are required.") }
+                let arguments: [String: BridgeValue] = ["taskID": .string(tail[1])]
+                switch tail[0] {
+                case "begin":
+                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--title", "--format"])
+                    guard let title = flags["--title"]?.first, let format = flags["--format"]?.first else {
+                        throw CLIError.usage("Artifact declarations require --title and --format.")
+                    }
+                    return BridgeRequest(command: "conversation.artifact.begin", arguments: [
+                        "taskID": .string(tail[1]), "title": .string(title), "format": .string(format)
+                    ])
+                case "publish" where tail.count == 3:
+                    return BridgeRequest(command: "conversation.artifact.publish", arguments: [
+                        "taskID": .string(tail[1]), "artifactID": .string(tail[2])
+                    ])
+                case "list" where tail.count == 2:
+                    return BridgeRequest(command: "conversation.artifact.list", arguments: arguments)
+                default:
+                    throw CLIError.usage("Use: playhouse help conversation")
+                }
+            }
             if operation == "runtime" {
                 guard tail.isEmpty || tail == ["--watch"] else { throw CLIError.usage("Use: playhouse conversation runtime [--watch]") }
                 return BridgeRequest(command: tail.isEmpty ? "conversation.runtime" : "conversation.runtime.subscribe")
@@ -1329,15 +1353,38 @@ extension PlayhouseCLI {
                 return BridgeRequest(command: "conversation.events.subscribe", arguments: arguments)
             case "history":
                 let options = Array(tail.dropFirst())
-                let flags = try parseFlags(options.filter { $0 != "--defer-images" && $0 != "--include-task" }, valueFlags: ["--limit", "--before", "--after", "--page"])
+                let switches: Set = ["--defer-images", "--defer-tool-calls", "--include-task"]
+                let flags = try parseFlags(
+                    options.filter { !switches.contains($0) },
+                    valueFlags: ["--limit", "--before", "--after", "--page", "--check-submission", "--submitted-after"]
+                )
                 var arguments: [String: BridgeValue] = ["taskID": .string(id)]
                 if let limit = flags["--limit"]?.first { arguments["limit"] = .string(limit) }
                 if let before = flags["--before"]?.first { arguments["before"] = .string(before) }
                 if let after = flags["--after"]?.first { arguments["after"] = .string(after) }
                 if let page = flags["--page"]?.first { arguments["page"] = .string(page) }
                 if options.contains("--defer-images") { arguments["deferImages"] = .boolean(true) }
+                if options.contains("--defer-tool-calls") { arguments["deferToolCalls"] = .boolean(true) }
+                if let prompt = flags["--check-submission"]?.first { arguments["checkSubmission"] = .string(prompt) }
+                if let anchor = flags["--submitted-after"]?.first {
+                    guard flags["--check-submission"] != nil else {
+                        throw CLIError.usage("--submitted-after requires --check-submission.")
+                    }
+                    arguments["submittedAfter"] = .string(anchor)
+                }
                 if options.contains("--include-task") { arguments["includeTask"] = .boolean(true) }
                 return BridgeRequest(command: "conversation.history", arguments: arguments)
+            case "tool-calls":
+                let options = Array(tail.dropFirst())
+                let flags = try parseFlags(options.filter { $0 != "--timeline-order" }, valueFlags: ["--turn", "--first", "--last", "--offset"])
+                guard let turn = flags["--turn"]?.first, let first = flags["--first"]?.first, let last = flags["--last"]?.first else {
+                    throw CLIError.usage("Specify --turn, --first and --last to load a tool call group.")
+                }
+                return BridgeRequest(command: "conversation.tool-calls", arguments: [
+                    "taskID": .string(id), "turn": .string(turn), "first": .string(first), "last": .string(last),
+                    "timelineOrder": .boolean(options.contains("--timeline-order")),
+                    "offset": .string(flags["--offset"]?.first ?? "0"),
+                ])
             case "images":
                 let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--message"])
                 guard let messages = flags["--message"], !messages.isEmpty else {
@@ -1497,12 +1544,14 @@ extension PlayhouseCLI {
                 }
                 return BridgeRequest(command: "conversation.repair_user_input", arguments: ["taskID": .string(id), "sourceTaskID": .string(sourceTaskID)])
             case "answer-async":
-                guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse conversation answer-async <task-id> <item-id> --answer <text> [--answer <text>]...") }
-                let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--answer"])
-                return BridgeRequest(command: "conversation.answer_async", arguments: [
+                guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse conversation answer-async <task-id> <item-id> --answer <text> [--answer <text>]... [--mode default|plan]") }
+                let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--answer", "--mode"])
+                var arguments: [String: BridgeValue] = [
                     "taskID": .string(id), "itemID": .string(tail[1]),
-                    "answers": .array((flags["--answer"] ?? []).map(BridgeValue.string))
-                ])
+                    "answers": .array((flags["--answer"] ?? []).map(BridgeValue.string)),
+                ]
+                arguments["mode"] = flags["--mode"]?.first.map(BridgeValue.string)
+                return BridgeRequest(command: "conversation.answer_async", arguments: arguments)
             case "answer-user-input":
                 guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse conversation answer-user-input <task-id> <request-id> --answer <question-id>=<answer> [--answer <question-id>=<answer>]...") }
                 let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--answer"])

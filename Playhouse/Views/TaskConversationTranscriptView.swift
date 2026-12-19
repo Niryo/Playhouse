@@ -160,8 +160,7 @@ extension TaskConversationView {
                 // Labels slid out before the chat grew too narrow for them stay folded when it widens,
                 // and the parts that vanished under the pointer no longer count as hovered.
                 if !offers {
-                    revealsChatPageAnchors = false
-                    hoveredChatPageAnchorsParts = []
+                    resetChatPageAnchorsHover()
                 }
             }
             .onChange(of: isLoadingHistory) { _, isLoading in
@@ -498,7 +497,10 @@ extension TaskConversationView {
                     ToolCallGroups(
                         activities: expandedActivities,
                         identifierPrefix: "codex-activity-tool-group",
-                        expansion: toolCallExpansion
+                        expansion: toolCallExpansion,
+                        loadCalls: { activity, offset in
+                            try await conversationManager.toolCalls(taskID: task.id, activity: activity, offset: offset)
+                        }
                     ) { activity in
                         activityRow(activity)
                     }
@@ -734,7 +736,7 @@ extension TaskConversationView {
                 queuedFollowUpList
             }
             newChatPageControl
-            promptSuggestionChip
+            ComposerDraftScope { promptSuggestionChip }
 
             AtomOverlay(props: OverlayProps(align: "top", group: false)) {
                 ComposerView(model: composerModel, actions: composerActions, header: {
@@ -772,55 +774,58 @@ extension TaskConversationView {
                 }, scheduleContent: { scheduleHint }, pluginActions: isReadOnly ? nil : PHAnyView(
                     PluginSlot(placement: .composerActions, props: pluginProps, actions: pluginActions, open: { openConversationPlugin = $0 }, add: startPluginTask)
                 ), mentions: ChatEditorMentions(
-                    handles: mentionHandles, edit: mentionEdit, onKey: handleComposerKey,
+                    handles: composerDraft.mentionHandles, edit: mentionEdit, onKey: handleComposerKey,
                     onEditingChange: { isComposerEditing = $0 }
-                ), keyboardShortcuts: true)
+                ), keyboardShortcuts: true, liveModelPicker: isAwaitingProviderInstall ? nil : { composerModelPicker }, liveDraft: { draft })
             } overlay: {
-                // Zero-height anchor sends the menus up over the transcript.
-                AtomOverlay(props: OverlayProps(align: "bottomLeading", group: false)) {
-                    AtomStack(common: AtomCommon(height: 0, fillWidth: true)) {}
-                } overlay: {
-                    mentionMenu
-                    slashMenu
+                ComposerDraftScope {
+                    // Zero-height anchor sends the menus up over the transcript.
+                    AtomOverlay(props: OverlayProps(align: "bottomLeading", group: false)) {
+                        AtomStack(common: AtomCommon(height: 0, fillWidth: true)) {}
+                    } overlay: {
+                        mentionMenu
+                        slashMenu
+                    }
+                    .onChange(of: typedMention?.location) { _, location in
+                        if location != dismissedMentionLocation { dismissedMentionLocation = nil }
+                    }
+                    .onChange(of: activeMention?.location) { _, location in
+                        mentionSelection = 0
+                        refreshMentionSuggestions()
+                        // Each new mention reads the catalog again, so it shows the latest recent mentions.
+                        if location != nil { Task { await loadMentions() } }
+                    }
+                    .onChange(of: activeMention?.query) { _, _ in
+                        mentionSelection = 0
+                        refreshMentionSuggestions()
+                    }
+                    .onChange(of: typedSlash?.location) { _, location in
+                        if location != dismissedSlashLocation { dismissedSlashLocation = nil }
+                        // Each new `/` reads the commands again, so they follow the plugins and the task's agent.
+                        if location != nil { Task { await loadSlashEntries() } }
+                    }
+                    .onChange(of: activeSlash?.query) { _, _ in slashSelection = 0 }
+                    .onChange(of: activeSlashCommand?.name) { _, name in
+                        // Each opening reads the list again, so it shows the latest servers, skills and plugins.
+                        if name != nil, let command = activeSlashCommand { Task { await loadSlashItems(command) } }
+                    }
+                    .onChange(of: pluginRegistry.plugins) { _, _ in
+                        if composerDraft.slashEntries != nil { Task { await loadSlashEntries() } }
+                    }
+                    // Read once the conversation is shown: the daemon builds both lists from the
+                    // skill, MCP and agent folders, and they would otherwise compete with the history.
+                    .task(id: hasLoadedConversation ? task.id : nil) {
+                        guard hasLoadedConversation else { return }
+                        await loadMentions()
+                        await loadSlashEntries()
+                    }
+                    .onChange(of: draft) { _, newValue in scheduleDraftAutosave(newValue) }
                 }
             }
-                .onChange(of: typedMention?.location) { _, location in
-                    if location != dismissedMentionLocation { dismissedMentionLocation = nil }
-                }
-                .onChange(of: activeMention?.location) { _, location in
-                    mentionSelection = 0
-                    refreshMentionSuggestions()
-                    // Each new mention reads the catalog again, so it shows the latest recent mentions.
-                    if location != nil { Task { await loadMentions() } }
-                }
-                .onChange(of: activeMention?.query) { _, _ in
-                    mentionSelection = 0
-                    refreshMentionSuggestions()
-                }
-                .onChange(of: typedSlash?.location) { _, location in
-                    if location != dismissedSlashLocation { dismissedSlashLocation = nil }
-                    // Each new `/` reads the commands again, so they follow the plugins and the task's agent.
-                    if location != nil { Task { await loadSlashEntries() } }
-                }
-                .onChange(of: activeSlash?.query) { _, _ in slashSelection = 0 }
-                .onChange(of: activeSlashCommand?.name) { _, name in
-                    // Each opening reads the list again, so it shows the latest servers, skills and plugins.
-                    if name != nil, let command = activeSlashCommand { Task { await loadSlashItems(command) } }
-                }
-                .onChange(of: pluginRegistry.plugins) { _, _ in
-                    if slashEntries != nil { Task { await loadSlashEntries() } }
-                }
-                // Read once the conversation is shown: the daemon builds both lists from the
-                // skill, MCP and agent folders, and they would otherwise compete with the history.
-                .task(id: hasLoadedConversation ? task.id : nil) {
-                    guard hasLoadedConversation else { return }
-                    await loadMentions()
-                    await loadSlashEntries()
-                }
-                .onChange(of: draft) { _, newValue in scheduleDraftAutosave(newValue) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer")
+        .environment(\.diagnosticComposerID, composerDraft.diagnosticID)
     }
 }
 

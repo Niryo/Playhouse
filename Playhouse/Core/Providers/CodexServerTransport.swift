@@ -442,7 +442,12 @@ extension CodexAppServerClient {
 
     /// `timeout` fails a request the app-server never answers without stopping the server; a
     /// late answer is then ignored like any answer with no pending request.
-    package func request(method: String, params: [String: Any], timeout: Duration? = nil) async throws -> [String: Any] {
+    package func request(
+        method: String,
+        params: [String: Any],
+        timeout: Duration? = nil,
+        onSuccess: (([String: Any]) -> Void)? = nil
+    ) async throws -> [String: Any] {
         let requestID = nextRequestID
         nextRequestID += 1
         let startedAt = DispatchTime.now().uptimeNanoseconds
@@ -462,16 +467,16 @@ extension CodexAppServerClient {
         PlayhouseDiagnostics.record("codex.rpc.request.started", fields: fields)
 
         return try await withCheckedThrowingContinuation { continuation in
-            pendingRequests[requestID] = continuation
+            pendingRequests[requestID] = PendingRequest(continuation: continuation, onSuccess: onSuccess)
             if let timeout {
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: timeout)
-                    guard let self, let continuation = self.pendingRequests.removeValue(forKey: requestID) else { return }
+                    guard let self, let pending = self.pendingRequests.removeValue(forKey: requestID) else { return }
                     self.pendingRequestDiagnostics.removeValue(forKey: requestID)
                     PlayhouseDiagnostics.record("codex.rpc.request.timed_out", fields: [
                         "requestID": String(requestID), "method": method,
                     ])
-                    continuation.resume(throwing: ClientError.protocolFailure("Codex did not answer \(method) in time."))
+                    pending.continuation.resume(throwing: ClientError.protocolFailure("Codex did not answer \(method) in time."))
                 }
             }
             do {
@@ -560,7 +565,7 @@ extension CodexAppServerClient {
         }
 
         guard let requestID = message["id"] as? Int,
-              let continuation = pendingRequests.removeValue(forKey: requestID) else {
+              let pending = pendingRequests.removeValue(forKey: requestID) else {
             return
         }
         let requestDiagnostics = pendingRequestDiagnostics.removeValue(forKey: requestID)
@@ -579,7 +584,7 @@ extension CodexAppServerClient {
                 "errorCode": String(describing: serverError["code"] ?? "unknown"),
                 "errorDescription": "Codex returned an RPC error."
             ]) { _, new in new })
-            continuation.resume(throwing: Self.error(
+            pending.continuation.resume(throwing: Self.error(
                 forServerMessage: detail,
                 method: requestDiagnostics?.method
             ))
@@ -587,13 +592,15 @@ extension CodexAppServerClient {
             PlayhouseDiagnostics.record("codex.rpc.response.succeeded", fields: responseFields.merging([
                 "resultFieldNames": result.keys.sorted().joined(separator: ",")
             ]) { _, new in new })
-            continuation.resume(returning: result)
+            // Deliver response-ordered events before consuming the next frame.
+            pending.onSuccess?(result)
+            pending.continuation.resume(returning: result)
         } else {
             PlayhouseDiagnostics.record("codex.rpc.response.failed", fields: responseFields.merging([
                 "errorCode": "empty_response",
                 "errorDescription": "Codex returned an empty response."
             ]) { _, new in new })
-            continuation.resume(throwing: ClientError.protocolFailure("Codex returned an empty response."))
+            pending.continuation.resume(throwing: ClientError.protocolFailure("Codex returned an empty response."))
         }
     }
 

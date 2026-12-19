@@ -207,9 +207,9 @@ extension PlayhouseUITests {
         add(attachment)
     }
     /// Attaches the complete app window, including its surrounding panels and context.
-    func attachAppWindowScreenshot(named name: String) {
+    func attachAppWindowScreenshot(named name: String, waitForWindow: Bool = true) {
         let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        if waitForWindow { XCTAssertTrue(window.waitForExistence(timeout: 5)) }
         let attachment = XCTAttachment(screenshot: window.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

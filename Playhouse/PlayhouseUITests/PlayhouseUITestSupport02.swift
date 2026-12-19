@@ -1108,6 +1108,9 @@ extension PlayhouseUITests {
                 // A newest answer taller than the transcript viewport, so a conversation opened
                 // on its question differs visibly from one opened at its end.
                 answer = ([answer] + (1...30).map { String(format: "Long history closing paragraph %02d.", $0) }).joined(separator: "\n\n")
+            } else if tallLatestAnswer && (21...58).contains(index) {
+                // Keep ten viewport heights shorter than the newest stored page.
+                answer = ([answer] + (1...5).map { "Earlier answer paragraph \($0)." }).joined(separator: "\n\n")
             }
             var activities: [[String: Any]] = []
             if index == 21 && midHistoryCommand {
@@ -1124,7 +1127,8 @@ extension PlayhouseUITests {
                 // The turn before it ran three commands so long that one history read has room for two.
                 activities += (1...3).map { number in [
                     "id": "item_long_history_script_\(number)", "tool": "Bash",
-                    "title": "Running script \(number) " + String(repeating: "x", count: 900_000),
+                    "title": "Running script \(number)",
+                    "input": "script \(number)", "output": String(repeating: "x", count: 900_000),
                     "detail": "", "status": "completed", "isContextCompaction": false, "afterMessageID": "item_long_history_user_20",
                 ] }
             }

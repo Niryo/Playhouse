@@ -182,15 +182,17 @@ extension ConversationManager {
     /// Ends the compaction rows still in progress, of one turn or of the whole conversation when no
     /// turn of it runs. A turn that was stopped, or whose agent died, never reports the end of a
     /// compaction it started.
-    package func endOpenCompactions(taskID: UUID, turnID: String? = nil, onUpdate: (ConversationUpdate) -> Void = { _ in }) {
+    package func endOpenCompactions(
+        taskID: UUID, turnID: String? = nil, failed: Bool = false,
+        onUpdate: (ConversationUpdate) -> Void = { _ in }
+    ) {
         do {
-            for row in try transcripts.contextCompactions(taskID) where row.activity.isActive && (turnID == nil || row.turnID == turnID) {
-                let ended = ConversationActivity(
-                    id: row.activity.id, title: "Context compaction stopped", detail: "", status: "interrupted",
-                    isContextCompaction: true, turnID: row.turnID
-                )
-                recordTurnActivity(taskID: taskID, turnID: row.turnID, ended)
-                onUpdate(ConversationUpdate(type: "activity", activity: ended))
+            let activities = try transcripts.settleActiveCompactions(
+                taskID, turnID: turnID, status: failed ? "failed" : "interrupted",
+                title: failed ? "Automatic context compaction failed" : "Context compaction stopped"
+            )
+            for activity in activities {
+                onUpdate(ConversationUpdate(type: "activity", activity: activity))
             }
         } catch {
             var fields = PlayhouseDiagnostics.errorFields(error)
@@ -316,6 +318,8 @@ extension ConversationManager {
         package enum ActivityWrite { case now, holdUntil(Date), held }
 
         package func activityWrite(_ activity: ConversationActivity, now: Date = .now) -> ActivityWrite {
+            // Compaction rows settle with the turn. A deferred start could reopen a settled row.
+            guard !activity.isContextCompaction else { return .now }
             if let last = activityWrites[activity.id], last.status == activity.status,
                activity.durationMs == nil, now.timeIntervalSince(last.at) < 1 {
                 let alreadyHeld = heldActivities[activity.id] != nil

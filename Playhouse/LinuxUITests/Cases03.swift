@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases03.swift.
 extension LinuxUIFixture {
-    // case-contract: test_task_done_removes_worktree_and_preserves_branch | Sending the first message derives an auto branch from the generated task title, with a prompt fallback when title generation fails. Every linked PR must be merged before the task can move to Done. App focus checks each linked PR no more than once per 20 seconds; rapid focus changes are coalesced into one refresh after the cooldown. An unmerged PR keeps its link and suppresses the completion button. PR links and the green completion button have hit targets of at least 30×30 points. After all PRs merge, a later focus check replaces their links with a green completion button; clicking it waits for the task lock and then trusts that already-confirmed merge state, moving the task to Done immediately without re-querying GitHub even if merge status changed while the lock was held. The CLI's task move command has no such cached state, so it always verifies merge status directly with GitHub before completing, including rechecking after waiting for a contended task lock, and reports unmerged pull requests instead of completing when a PR is not actually merged. Completion removes managed worktrees while preserving their branches, does not merge into the local target, retains conversation history, and exposes the task in the searchable archive, whose conversation keeps its composer for follow-up questions; the CLI and the visible archive search the task's stored transcript, matching both the user's prompts and the assistant's replies case-insensitively; the visible archive loads the newest 40 first, and reveals older tasks as the user scrolls. While only some linked PRs are merged, each merged PR's number shows in merged purple and the task offers no completion checkmark until all are merged. The archive slides in from the board header's archive button as a 340-point SidePanel atom (done-archive-panel) along the window's trailing edge, and its close button slides it away until the button opens it again.
+    // case-contract: test_task_done_removes_worktree_and_preserves_branch | Sending the first message derives an auto branch from the generated task title, with a prompt fallback when title generation fails. Every linked PR must be merged before the task can move to Done. App focus checks each linked PR no more than once per 20 seconds; rapid focus changes are coalesced into one refresh after the cooldown. An unmerged PR keeps its link and suppresses the completion button. PR links and the green completion button have hit targets of at least 30×30 points. After all PRs merge, a later focus check replaces their links with a green completion button; clicking it waits for the task lock and then trusts that already-confirmed merge state, moving the task to Done immediately without re-querying GitHub even if merge status changed while the lock was held. The CLI's task move command has no such cached state, so it always verifies merge status directly with GitHub before completing, including rechecking after waiting for a contended task lock, and reports unmerged pull requests instead of completing when a PR is not actually merged. Completion removes managed worktrees while preserving their branches, does not merge into the local target, retains conversation history, and exposes the task in the searchable archive, whose conversation keeps its composer for follow-up questions; the CLI and the visible archive search the task's stored transcript, matching both the user's prompts and the assistant's replies case-insensitively. Search returns matching titles first, followed by unique conversation matches, with substring matching even for two-character queries. The visible archive shows a search indicator while waiting for conversation results and clearing the query restores browsing; the visible archive loads the newest 40 first, and reveals older tasks as the user scrolls. While only some linked PRs are merged, each merged PR's number shows in merged purple and the task offers no completion checkmark until all are merged. The archive slides in from the board header's archive button as a 340-point SidePanel atom (done-archive-panel) along the window's trailing edge, and its close button slides it away until the button opens it again.
     func test_task_done_removes_worktree_and_preserves_branch() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [123, 456]).merging(Self.prCheckCooldownEnvironment) { $1 }
@@ -20,7 +20,7 @@ extension LinuxUIFixture {
         try assert(branch == "auto", "A pending repository's branch is auto: \(branch)")
         try assert(record["isPending"] as? Bool == true, "The repository is pending")
         try assert(path == fixture.primary.path, "A pending repository points at its source: \(path)")
-        let taskPrompt = "Please update the README and add concise setup steps for first time contributors tomorrow."
+        let taskPrompt = "Please update the README and add concise setup steps for first time contributors tomorrow. Include the QX cafe workflow."
         let generatedBranch = "generated-fixture-title"
         try assert(record["mergeTarget"] == nil, "A pending repository's merge target is undecided until its settings open or the task starts.")
         _ = try waitFor("message-composer", timeout: .seconds(15)) { $0.enabled }
@@ -136,20 +136,29 @@ extension LinuxUIFixture {
 
         let archiveFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-title-archive-ui").path
         try assert(FileManager.default.isExecutableFile(atPath: archiveFixtureExecutable), "The archive fixture is installed")
+        var titleMatchID = ""
+        var newestContentID = ""
+        var longTranscriptID = ""
         for index in 1...39 {
+            if index == 39 {
+                let titleMatch = try unwrap(try runCLI(["task", "create", "--title", "fixture-secret title match QX", "--prompt", Self.fixtureTaskPrompt, "--root", fixture.custom.path])["result"] as? [String: Any], "title match")
+                titleMatchID = try unwrap(titleMatch["id"] as? String, "title match id")
+                _ = try runCLI(
+                    ["conversation", "send", titleMatchID, "--message", "Echo the outcome command for \(titleMatchID). Check QX.", "--answer", "color=Blue", "--answer", "token=fixture-secret"],
+                    extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": archiveFixtureExecutable])
+                try assert((try runCLI(["task", "move", titleMatchID, "Done"])["result"] as? [String: Any])?["status"] as? String == "Done", "The title match is Done")
+            }
             let filler = try unwrap(try runCLI(["task", "create", "--title", "Archive page filler \(index)", "--prompt", Self.fixtureTaskPrompt, "--root", fixture.custom.path])["result"] as? [String: Any], "filler")
             let fillerID = try unwrap(filler["id"] as? String, "filler id")
+            let message = "Echo the outcome command for \(fillerID)." + (index == 39 ? " Check QX." : "")
+            if index == 1 { longTranscriptID = fillerID }
+            if index == 39 { newestContentID = fillerID }
             _ = try runCLI(
-                ["conversation", "send", fillerID, "--message", "Echo the outcome command for \(fillerID).", "--answer", "color=Blue", "--answer", "token=fixture-secret"],
+                ["conversation", "send", fillerID, "--message", message, "--answer", "color=Blue", "--answer", "token=fixture-secret"],
                 extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": archiveFixtureExecutable])
             try assert((try runCLI(["task", "move", fillerID, "Done"])["result"] as? [String: Any])?["status"] as? String == "Done", "The filler is Done")
         }
-        let titleMatch = try unwrap(try runCLI(["task", "create", "--title", "fixture-secret title match", "--prompt", Self.fixtureTaskPrompt, "--root", fixture.custom.path])["result"] as? [String: Any], "title match")
-        let titleMatchID = try unwrap(titleMatch["id"] as? String, "title match id")
-        _ = try runCLI(
-            ["conversation", "send", titleMatchID, "--message", "Echo the outcome command for \(titleMatchID).", "--answer", "color=Blue", "--answer", "token=fixture-secret"],
-            extraEnvironment: ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": archiveFixtureExecutable])
-        try assert((try runCLI(["task", "move", titleMatchID, "Done"])["result"] as? [String: Any])?["status"] as? String == "Done", "The title match is Done")
+
 
         let archiveResultID = "done-archive-task-\(taskID)"
         let titleMatchResultID = "done-archive-task-\(titleMatchID)"
@@ -190,15 +199,56 @@ extension LinuxUIFixture {
         try searchArchive("no-such-archive-task")
         _ = try waitFor("done-archive-empty-state", timeout: .seconds(10))
         try click(waitFor("clear-archive-search-button"))
-        try searchArchive("FiXtUrE-SeCrEt")
-        _ = try waitFor(titleMatchResultID, timeout: .seconds(10))
+        _ = try waitFor("done-archive-list") { $0.value == "40 tasks loaded" }
+        try waitForAbsence(archiveResultID)
+        let newestContentResultID = "done-archive-task-\(newestContentID)"
+        // Add a long, unmatched conversation to the real store so the
+        // short-query scan stays visible through a full GTK accessibility read.
+        try storedConversationExecute("""
+            WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM numbers WHERE n < 20),
+            turn AS (SELECT task_id, id FROM conversation_turns WHERE task_id = '\(longTranscriptID)' LIMIT 1),
+            content AS (SELECT replace(hex(zeroblob(512000)), '00', 'café ') AS text)
+            INSERT INTO conversation_messages(task_id, turn_id, id, position, payload)
+            SELECT task_id, id, 'archive-search-load-' || n, 1000 + n,
+                   json_object('id', 'archive-search-load-' || n, 'role', 'assistant', 'text', text, 'imageDataURLs', json('[]'))
+            FROM turn CROSS JOIN numbers CROSS JOIN content;
+            """)
+        let searchField = try waitFor("done-archive-search")
+        try setClipboard("QX")
+        try click(searchField)
+        try keys("ctrl+v")
+        try attach("Archive search loader")
+        let loaderID = "done-archive-searching"
+        let loaderLabel = "name:Searching conversations…"
+        let titlePhaseIDs = [loaderID, loaderLabel, titleMatchResultID, newestContentResultID, "done-archive-empty-state"]
+        try waitUntil(timeout: .seconds(5), "The title match is visible under the loader before any conversation matches.") {
+            let snapshot = try queryEach(titlePhaseIDs)
+            return (snapshot[loaderID] != nil || snapshot[loaderLabel] != nil) && snapshot[titleMatchResultID] != nil
+                && snapshot[newestContentResultID] == nil && snapshot["done-archive-empty-state"] == nil
+        }
+        try attach("Archive search loader detail", elementID: "done-archive-panel")
+        try waitUntil("The title match should precede the newer conversation match.") {
+            let elements = try queryAll("done-archive-*")
+            guard let title = elements.first(where: { $0.id == titleMatchResultID }),
+                  let newest = elements.first(where: { $0.id == newestContentResultID }),
+                  let oldest = elements.first(where: { $0.id == archiveResultID }) else { return false }
+            return elements.contains { $0.id == "done-archive-list" && $0.value == "3 tasks loaded" }
+                && !elements.contains { $0.id == "done-archive-searching" }
+                && title.top < newest.top && newest.top < oldest.top
+        }
+        try attach("Title match above the conversation matches")
+        try attach("Archive search ordered results detail", elementID: "done-archive-panel")
+        try storedConversationExecute("""
+            DELETE FROM conversation_messages WHERE task_id = '\(longTranscriptID)' AND id GLOB 'archive-search-load-*';
+            """)
         try click(waitFor("clear-archive-search-button"))
-        try searchArchive("answers RECEIVED: blue")
+        try waitForAbsence("clear-archive-search-button")
+        try pasteText("answers RECEIVED: blue", into: waitFor("done-archive-search"))
         try waitUntil("Searching the assistant's stored reply should show its conversation match and filter out unrelated title matches.") {
             try query(archiveResultID) != nil && query(titleMatchResultID) == nil
         }
         try click(waitFor("clear-archive-search-button"))
-        try searchArchive("FIRST time CONTRIBUTORS tomorrow")
+        try pasteText("X CAFÉ", into: waitFor("done-archive-search"))
         try waitUntil("Searching the user's stored prompt should show its conversation match and filter out unrelated title matches.") {
             try query(archiveResultID) != nil && query(titleMatchResultID) == nil
         }

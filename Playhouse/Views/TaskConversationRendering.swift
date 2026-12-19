@@ -3,13 +3,29 @@ import Observation
 import PlayhouseAtoms
 import PlayhouseCore
 import PlayhouseUI
+
 @Observable
 package final class ComposerDraftModel {
-    package var text = ""
+    package let diagnosticID = UUID()
+    package var text = "" {
+        didSet {
+            let next = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasText != next { hasText = next }
+        }
+    }
+    package private(set) var hasText = false
     /// Bumped to put the keyboard back in the composer, such as after the Skills page closes.
     package var focusRequest = 0
     /// The editor's selected range, in UTF-16 offsets, for the composer's plugins.
     package var selection = NSRange(location: 0, length: 0)
+    /// Read by the slash menu. Warming the catalog should leave the rest of the conversation idle.
+    package var slashEntries: [SlashCommandEntry]?
+    package var mentionCatalog: MentionCatalog?
+    // Reuse the set for the editor and for old transcript messages without stored handles.
+    package var mentionHandles: Set<String> = []
+    package var mentionSuggestions: [MentionItem] = []
+    @ObservationIgnored package var isLoadingMentions = false
+    package var promptSuggestion: PromptSuggestion?
     /// The composer text that needs no save: the draft last saved or restored, or the empty
     /// composer a send, steer, or queue left behind.
     @ObservationIgnored package var settledText = ""
@@ -19,6 +35,34 @@ package final class ComposerDraftModel {
     @ObservationIgnored package var stopProtection = ComposerStopProtection()
     /// The latest pending-comment save; the next one waits for it.
     @ObservationIgnored package var annotationSaveTask: Task<Void, Never>?
+}
+
+/// The model controls and labels observe these values where they render. A cache refresh
+/// can update them without invalidating the conversation's entire view tree.
+@Observable
+package final class ConversationModelSelection {
+    /// The task's saved context mode, read on appear and set by the composer's toggle.
+    package var conversationContextMode: ConversationContextMode = .full
+    package var modelOptions: [ConversationModelOption] = []
+    package var selectedModelID = ""
+    package var selectedEffort: ConversationEffort = .medium
+    package var pickerModelID = ""
+    package var pickerEffort: ConversationEffort = .medium
+    package var isModelPickerPresented = false
+    /// Which providers' CLIs are installed; empty until the daemon has answered.
+    package var providerInstallStatuses: [ConversationProviderInstallStatus] = []
+}
+
+/// The range currently drawn and whether its history is being loaded. Transcript and
+/// composer controls observe these values where they display them.
+@Observable
+package final class ConversationHistoryPresentation {
+    package var oldestRenderedMessageID: String?
+    package var renderedWindowEndID: String?
+    package var isLoadingHistory = false
+    package var hasLoadedConversation = false
+    // An asynchronous jump compares its generation after awaiting history.
+    @ObservationIgnored package var chatPageJumpCount = 0
 }
 
 /// Evaluates `content` in its own body, so Observation attributes the composer's draft reads to

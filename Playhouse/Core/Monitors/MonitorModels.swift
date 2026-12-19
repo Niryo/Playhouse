@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-package struct MonitorStep: Codable, Sendable {
+package struct MonitorStep: Codable, Equatable, Sendable {
     package enum Kind: String, Codable, CaseIterable, Sendable {
         case script, prompt
     }
@@ -10,9 +10,36 @@ package struct MonitorStep: Codable, Sendable {
     package var text = ""
 }
 
-package struct MonitorConfiguration: Codable, Sendable {
+package struct MonitorEventTrigger: Codable, Equatable, Sendable {
+    package let name: String
+    package let fields: [String: BridgeValue]
+    package let once: Bool?
+
+    package static let allEvents = "*"
+
+    private enum CodingKeys: String, CodingKey {
+        case name, fields, once
+    }
+
+    package init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        fields = try values.decodeIfPresent([String: BridgeValue].self, forKey: .fields) ?? [:]
+        once = try values.decodeIfPresent(Bool.self, forKey: .once)
+    }
+
+    func matches(_ event: PlayhouseEvent) -> Bool {
+        (name == Self.allEvents || name == event.name) && fields.allSatisfy { key, value in
+            if key == "pluginID", let pluginID = event.pluginID { return value == .string(pluginID) }
+            return event.payload[key] == value
+        }
+    }
+}
+
+package struct MonitorConfiguration: Codable, Equatable, Sendable {
     package var name = ""
     package var intervalSeconds = 60
+    package var eventTrigger: MonitorEventTrigger?
     package var workingDirectory = FileManager.default.homeDirectoryForCurrentUser.path
     package var action = MonitorStep()
     package var stopCondition = MonitorStep()
@@ -25,16 +52,17 @@ package struct MonitorConfiguration: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case name, intervalSeconds, workingDirectory, action, stopCondition, provider
-        case ttlSeconds, deleteWhenDone, timeoutSeconds
+        case ttlSeconds, deleteWhenDone, timeoutSeconds, eventTrigger
     }
 
     package init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         name = try values.decode(String.self, forKey: .name)
-        intervalSeconds = try values.decode(Int.self, forKey: .intervalSeconds)
+        intervalSeconds = try values.decodeIfPresent(Int.self, forKey: .intervalSeconds) ?? 60
+        eventTrigger = try values.decodeIfPresent(MonitorEventTrigger.self, forKey: .eventTrigger)
         workingDirectory = try values.decode(String.self, forKey: .workingDirectory)
         action = try values.decode(MonitorStep.self, forKey: .action)
-        stopCondition = try values.decode(MonitorStep.self, forKey: .stopCondition)
+        stopCondition = try values.decodeIfPresent(MonitorStep.self, forKey: .stopCondition) ?? MonitorStep()
         provider = try values.decodeIfPresent(ConversationProvider.self, forKey: .provider)
         ttlSeconds = try values.decodeIfPresent(Int.self, forKey: .ttlSeconds)
         deleteWhenDone = try values.decodeIfPresent(Bool.self, forKey: .deleteWhenDone) ?? false
@@ -48,10 +76,13 @@ package struct MonitorConfiguration: Codable, Sendable {
               ttlSeconds.map({ $0 > 0 }) ?? true else {
             throw MonitorManager.invalid("Enter a name, an interval of at least 60 seconds, and positive timeout and TTL values.")
         }
-        for step in [action, stopCondition] {
+        if let eventTrigger, eventTrigger.name != MonitorEventTrigger.allEvents, !PlayhouseEventName.names.contains(eventTrigger.name) {
+            throw MonitorManager.invalid("Choose * or a supported Playhouse event: \(PlayhouseEventName.names.joined(separator: ", ")).")
+        }
+        for step in eventTrigger?.once == true ? [action] : [action, stopCondition] {
             guard !step.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !step.text.contains("\0") else {
-                throw MonitorManager.invalid("Enter both an action and a stop condition.")
+                throw MonitorManager.invalid(eventTrigger?.once == true ? "Enter an action." : "Enter both an action and a stop condition.")
             }
             if step.kind == .prompt, provider == nil {
                 throw MonitorManager.invalid("Select a provider for prompt steps.")
@@ -68,7 +99,7 @@ package struct MonitorConfiguration: Codable, Sendable {
     }
 }
 
-package struct MonitorNotification: Codable, Identifiable, Sendable {
+package struct MonitorNotification: Codable, Equatable, Identifiable, Sendable {
     package let id: Int
     package let createdAt: Date
     package let message: String
@@ -80,7 +111,7 @@ package struct MonitorNotification: Codable, Identifiable, Sendable {
     }
 }
 
-package struct MonitorRecord: Codable, Identifiable, Sendable {
+package struct MonitorRecord: Codable, Equatable, Identifiable, Sendable {
     package let id: UUID
     package let configuration: MonitorConfiguration
     package let createdAt: Date
@@ -142,6 +173,10 @@ enum MonitorSchema {
             );
             CREATE INDEX IF NOT EXISTS monitor_notifications_history ON monitor_notifications(monitorID, id DESC);
             """)
+        if try !db.columns(in: "monitors").contains(where: { $0.name == "eventName" }) {
+            try db.execute(sql: "ALTER TABLE monitors ADD COLUMN eventName TEXT")
+        }
+        try db.execute(sql: "CREATE INDEX IF NOT EXISTS monitors_event ON monitors(eventName) WHERE enabled = 1 AND completed = 0")
     }
 }
 

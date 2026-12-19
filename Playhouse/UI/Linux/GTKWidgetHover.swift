@@ -10,6 +10,16 @@ public final class PHWidgetHover {
     public var changed: (Bool) -> Void = { _ in }
 
     public init() {}
+
+    func install(on widget: Gtk.Widget) {
+        let box = Unmanaged.passRetained(self).toOpaque()
+        playhouse_gtk_add_hover_handler(widget.widgetPointer, box, { context, inside in
+            let tracker = Unmanaged<PHWidgetHover>.fromOpaque(context!).takeUnretainedValue()
+            MainActor.assumeIsolated { tracker.changed(inside != 0) }
+        }, { context in
+            Unmanaged<PHWidgetHover>.fromOpaque(context!).release()
+        })
+    }
 }
 
 extension SwiftCrossUI.View {
@@ -17,15 +27,7 @@ extension SwiftCrossUI.View {
     /// target, which wraps the view in a widget of its own. Apply it below another modifier (an
     /// `overlay`), since an `inspect` returned straight from a body never runs.
     public func phTrackHover(_ tracker: PHWidgetHover) -> some SwiftCrossUI.View {
-        inspect(.onCreate) { widget in
-            let box = Unmanaged.passRetained(tracker).toOpaque()
-            playhouse_gtk_add_hover_handler(widget.widgetPointer, box, { context, inside in
-                let tracker = Unmanaged<PHWidgetHover>.fromOpaque(context!).takeUnretainedValue()
-                MainActor.assumeIsolated { tracker.changed(inside != 0) }
-            }, { context in
-                Unmanaged<PHWidgetHover>.fromOpaque(context!).release()
-            })
-        }
+        inspect(.onCreate) { tracker.install(on: $0) }
     }
 }
 #endif

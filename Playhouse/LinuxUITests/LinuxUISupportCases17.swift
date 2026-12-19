@@ -304,6 +304,9 @@ extension LinuxUIFixture {
                 if index == 60 and tall:
                     # A newest answer taller than the transcript viewport.
                     answer = "\\n\\n".join([answer] + [f"Long history closing paragraph {n:02d}." for n in range(1, 31)])
+                elif tall and 21 <= index <= 58:
+                    # Keep ten viewport heights shorter than the newest stored page.
+                    answer = "\\n\\n".join([answer] + [f"Earlier answer paragraph {n}." for n in range(1, 6)])
                 activities = []
                 if index == 21 and mid_command:
                     # A mid-history call whose output runs past the clipped lines.
@@ -317,7 +320,8 @@ extension LinuxUIFixture {
                 if index == 20 and mid_command:
                     # The turn before it ran three commands so long that one history read has room for two.
                     activities += [{
-                        "id": f"item_long_history_script_{n}", "tool": "Bash", "title": f"Running script {n} " + "x" * 900_000,
+                        "id": f"item_long_history_script_{n}", "tool": "Bash", "title": f"Running script {n}",
+                        "input": f"script {n}", "output": "x" * 900_000,
                         "detail": "", "status": "completed", "isContextCompaction": False, "afterMessageID": "item_long_history_user_20",
                     } for n in range(1, 4)]
                 turns.append((f"turn_long_history_{index}", [(f"item_long_history_user_{index}", "user", f"Long history user {number}."),

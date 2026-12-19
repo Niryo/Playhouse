@@ -305,13 +305,7 @@ package final class PlayhouseModelContext {
             if refreshing { merge(row, into: existing) }
             return existing
         }
-        let model = Model(storedID: id)
-        for property in Model.persistedProperties {
-            guard row.hasColumn(property.name) else { continue }
-            let value: DatabaseValue = row[property.name]
-            property.apply(model, value)
-            model.persistenceState.snapshot[property.name] = value
-        }
+        let model: Model = try ModelStoreSchema.makeModel(from: row)
         register(model)
         return model
     }
@@ -407,8 +401,9 @@ package final class PlayhouseModelContext {
             deletedModels.removeAll()
             return
         }
-        let revision = try container.pool.write { db -> Int64 in
+        let (revision, taskEvents) = try container.pool.write { db -> (Int64, [PlayhouseEvent]) in
             let revision = try ModelStoreSchema.nextRevision(db)
+            var taskEvents: [PlayhouseEvent] = []
             for (model, columns) in inserts {
                 let table = tableName(of: model)
                 if try Bool.fetchOne(db, sql: "SELECT 1 FROM \(table.quotedDatabaseIdentifier) WHERE id = ?", arguments: [model.id.uuidString]) == true {
@@ -418,22 +413,43 @@ package final class PlayhouseModelContext {
                 let sql = "INSERT INTO \(table.quotedDatabaseIdentifier) (revision, \(names.map(\.quotedDatabaseIdentifier).joined(separator: ", "))) VALUES (?, \(Array(repeating: "?", count: names.count).joined(separator: ", ")))"
                 try db.execute(sql: sql, arguments: StatementArguments([revision.databaseValue] + names.map { columns[$0]! }))
                 try db.execute(sql: "DELETE FROM deleted_models WHERE entity = ? AND id = ?", arguments: [table, model.id.uuidString])
+                if let task = model as? BoardTask {
+                    taskEvents.append(taskEvent(PlayhouseEventName.taskCreated, id: task.id, title: task.title))
+                }
             }
             for (model, columns) in updates {
                 let names = columns.keys.sorted()
                 let assignments = names.map { "\($0.quotedDatabaseIdentifier) = ?" }.joined(separator: ", ")
                 let sql = "UPDATE \(tableName(of: model).quotedDatabaseIdentifier) SET revision = ?, \(assignments) WHERE id = ?"
-                try db.execute(sql: sql, arguments: StatementArguments([revision.databaseValue] + names.map { columns[$0]! } + [model.persistenceState.snapshot["id"] ?? model.id.columnValue]))
+                let arguments = StatementArguments([revision.databaseValue] + names.map { columns[$0]! } + [model.persistenceState.snapshot["id"] ?? model.id.columnValue])
+                // Status transitions have their own event, including saves that update lifecycle bookkeeping.
+                let editedFields = model is BoardTask ? names.filter(Self.taskEditFields.contains) : []
+                if let task = model as? BoardTask, columns["statusRawValue"] == nil, !editedFields.isEmpty {
+                    if let title = try String.fetchOne(db, sql: sql + " RETURNING title", arguments: arguments) {
+                        taskEvents.append(taskEvent(PlayhouseEventName.taskUpdated, id: task.id, title: title,
+                                                    extra: ["fields": .array(editedFields.map(BridgeValue.string))]))
+                    }
+                } else {
+                    try db.execute(sql: sql, arguments: arguments)
+                }
             }
             for model in deletes {
                 let table = tableName(of: model)
-                try db.execute(sql: "DELETE FROM \(table.quotedDatabaseIdentifier) WHERE id = ?", arguments: [model.id.uuidString])
+                let sql = "DELETE FROM \(table.quotedDatabaseIdentifier) WHERE id = ?"
+                let arguments: StatementArguments = [model.id.uuidString]
+                if let task = model as? BoardTask {
+                    if let title = try String.fetchOne(db, sql: sql + " RETURNING title", arguments: arguments) {
+                        taskEvents.append(taskEvent(PlayhouseEventName.taskDeleted, id: task.id, title: title))
+                    }
+                } else {
+                    try db.execute(sql: sql, arguments: arguments)
+                }
                 try db.execute(
                     sql: "INSERT INTO deleted_models (entity, id, revision) VALUES (?, ?, ?) ON CONFLICT(entity, id) DO UPDATE SET revision = excluded.revision",
                     arguments: [table, model.id.uuidString, revision]
                 )
             }
-            return revision
+            return (revision, taskEvents)
         }
         // With no other writer in between, this context has already seen everything up to its own
         // save, so the change signal it posts to itself doesn't re-read the store.
@@ -453,6 +469,23 @@ package final class PlayhouseModelContext {
         deletedModels.removeAll()
         changeRevision += 1
         container.postChange()
+        for event in taskEvents { PlayhouseEvents.publish(event) }
+    }
+
+    /// User-facing task edits. Draft autosaves, agent bookkeeping, and merge confirmations
+    /// have separate lifecycles and do not trigger generic edit monitors.
+    private static let taskEditFields: Set<String> = [
+        "title", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
+        "conversationModelIDsData", "workspaceRootPathsData", "repositoryWorktreesData", "contextFolderPathsData",
+        "epicID", "labelIDsData", "todosData", "dependencyIDsData",
+        "scheduleKindRawValue", "scheduledAt", "scheduleRecurrenceData", "scheduledPrompt", "schedulePaused"
+    ]
+
+    private func taskEvent(_ name: String, id: UUID, title: String, extra: [String: BridgeValue] = [:]) -> PlayhouseEvent {
+        var payload = extra
+        payload["taskID"] = .string(id.uuidString)
+        payload["title"] = .string(title)
+        return PlayhouseEvent(name: name, payload: payload)
     }
 
     private func registerAny(_ model: any PersistentModel) {
@@ -521,13 +554,13 @@ package final class ModelQuery<Model: PersistentModel> {
 }
 
 package enum ModelStoreSchema {
-    package static let tables = [BoardTask.tableName, StandaloneChat.tableName, BoardEpic.tableName, BoardLabel.tableName]
+    package static let tables = [BoardTask.tableName, StandaloneChat.tableName, BoardEpic.tableName, BoardLabel.tableName, StoredConversationArtifact.tableName]
     /// Bump when a persisted property is added, so existing stores gain its column. A store
     /// already at this version is used as it is: a column missing from it is an error that
     /// reads report, never something papered over.
     /// `ModelStoreTests.testTheSchemaVersionMatchesThePersistedColumns` fails until the
     /// version and its recorded column list there are updated together.
-    package static let version = 9
+    package static let version = 11
 
     package static func migrate(_ db: Database) throws {
         guard try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0 < version else { return }
@@ -536,6 +569,18 @@ package enum ModelStoreSchema {
     }
 
     /// Every persisted column, named, so a read fails on a store that lacks one.
+    static func makeModel<Model: PersistentModel>(from row: Row) throws -> Model {
+        guard let id = UUID.fromColumn(row["id"]) else { throw ModelStoreError.unreadableRow(table: Model.tableName) }
+        let model = Model(storedID: id)
+        for property in Model.persistedProperties {
+            guard row.hasColumn(property.name) else { continue }
+            let value: DatabaseValue = row[property.name]
+            property.apply(model, value)
+            model.persistenceState.snapshot[property.name] = value
+        }
+        return model
+    }
+
     package static func columnList<Model: PersistentModel>(_ model: Model.Type) -> String {
         Model.persistedProperties.map(\.name.quotedDatabaseIdentifier).joined(separator: ", ")
     }
@@ -546,6 +591,7 @@ package enum ModelStoreSchema {
         case StandaloneChat.tableName: columnList(StandaloneChat.self)
         case BoardEpic.tableName: columnList(BoardEpic.self)
         case BoardLabel.tableName: columnList(BoardLabel.self)
+        case StoredConversationArtifact.tableName: columnList(StoredConversationArtifact.self)
         default: preconditionFailure("\(table) is not a table of the model store.")
         }
     }
@@ -564,12 +610,14 @@ package enum ModelStoreSchema {
         try prepareTable(StandaloneChat.self, db)
         try prepareTable(BoardEpic.self, db)
         try prepareTable(BoardLabel.self, db)
+        try prepareTable(StoredConversationArtifact.self, db)
         try db.execute(sql: """
             CREATE INDEX IF NOT EXISTS board_tasks_by_status ON board_tasks(statusRawValue, createdAt);
             CREATE INDEX IF NOT EXISTS board_tasks_active_schedule ON board_tasks(id)
                 WHERE scheduleKindRawValue IS NOT NULL AND NOT schedulePaused;
             CREATE INDEX IF NOT EXISTS board_tasks_pending_continue ON board_tasks(id) WHERE limitContinueAt IS NOT NULL;
             CREATE INDEX IF NOT EXISTS board_tasks_by_epic ON board_tasks(epicID);
+            CREATE INDEX IF NOT EXISTS conversation_artifacts_by_task ON conversation_artifacts(taskID, createdAt);
             CREATE INDEX IF NOT EXISTS standalone_chats_by_parallel ON standalone_chats(parallelOfChatID);
             """)
     }

@@ -1,25 +1,22 @@
 #!/usr/bin/env bash
-# Drafts user-facing release notes for scripts/release.sh with Claude Opus.
+# Drafts user-facing release notes for scripts/release.sh.
 #
 #   scripts/release-notes.sh <previous-tag> [<repository>]
 #
 # Collects every non-merge commit in <previous-tag>..HEAD with its message, the
 # files it changed and, for subjects ending in "(#123)", that pull request's
-# description from GitHub. Sends all of it to the latest Claude Opus through the
-# installed Claude Code CLI (`claude -p`, using its existing sign-in) and prints
-# short, product-style notes of only the major new features and fixes, under
-# "What's new" and "Fixes", on stdout.
-# Retries once, then exits non-zero with Claude's error when the CLI is missing or
-# fails.
+# description from GitHub. Tries Claude Opus first, then GPT-6 Sol through Codex.
+# Prints short, product-style notes on stdout, or exits non-zero if both fail.
 set -euo pipefail
+
+# The caller may have loaded the release manifest signing key.
+unset PLAYHOUSE_RELEASE_PRIVATE_KEY
 
 since="${1:?usage: release-notes.sh <previous-tag> [<repository>]}"
 repository="${2:-Niryo/Playhouse}"
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 model="${PLAYHOUSE_RELEASE_NOTES_MODEL:-opus}"   # the CLI's alias for the latest Opus
 max_pr_chars=4000
-
-command -v claude >/dev/null || { printf 'release-notes: the Claude Code CLI (claude) is not installed.\n' >&2; exit 1; }
 
 changes="$(mktemp)"
 trap 'rm -f "${changes}"' EXIT
@@ -77,18 +74,45 @@ PROMPT
 # Run outside the repository so project instructions and settings aren't loaded.
 cd "${TMPDIR:-/tmp}"
 errors="$(mktemp)"
-trap 'rm -f "${changes}" "${errors}"' EXIT
-notes=""
-for attempt in 1 2; do
-  if notes="$(claude -p --model "${model}" --tools "" --no-session-persistence --strict-mcp-config \
-      --setting-sources "" --system-prompt "${system_prompt}" < "${changes}" 2> "${errors}")" \
-    && [[ -n "${notes//[[:space:]]/}" ]]; then
-    break
+codex_message="$(mktemp)"
+trap 'rm -f "${changes}" "${errors}" "${codex_message}"' EXIT
+
+draft_with() {
+  local provider="$1" attempt notes
+  shift
+  if ! command -v "${provider}" >/dev/null; then
+    printf 'release-notes: %s is not installed.\n' "${provider}" >&2
+    return 1
   fi
-  printf 'release-notes: claude attempt %s failed%s\n' "${attempt}" "$([[ -s "${errors}" ]] && printf ':' || printf ' with no error output.')" >&2
-  sed 's/^/  /' "${errors}" >&2
-  printf '%s\n' "${notes}" | head -5 | sed 's/^/  stdout: /' >&2
-  notes=""
-done
-[[ -n "${notes}" ]] || { printf 'release-notes: Claude could not draft the notes (is `claude` on PATH and signed in?).\n' >&2; exit 1; }
-printf '%s\n' "${notes}"
+  for attempt in 1 2; do
+    if notes="$("$@" < "${changes}" 2> "${errors}")" && [[ -n "${notes//[[:space:]]/}" ]]; then
+      printf '%s\n' "${notes}"
+      return 0
+    fi
+    printf 'release-notes: %s attempt %s failed%s\n' "${provider}" "${attempt}" \
+      "$([[ -s "${errors}" ]] && printf ':' || printf ' with no error output.')" >&2
+    sed 's/^/  /' "${errors}" >&2
+    printf '%s\n' "${notes}" | sed -n '1,5s/^/  stdout: /p' >&2
+  done
+  return 1
+}
+
+draft_with_codex() {
+  : > "${codex_message}"
+  codex exec --model gpt-6-sol --ephemeral --ignore-user-config --skip-git-repo-check \
+    --sandbox read-only --disable shell_tool --disable apps --disable plugins \
+    -c 'approval_policy="never"' -c 'web_search="disabled"' \
+    --output-last-message "${codex_message}" "${system_prompt}" >/dev/null &&
+    cat "${codex_message}"
+}
+
+if draft_with claude claude -p --model "${model}" --tools "" --no-session-persistence \
+    --strict-mcp-config --setting-sources "" --system-prompt "${system_prompt}"; then
+  exit 0
+fi
+printf 'release-notes: falling back to GPT-6 Sol through Codex.\n' >&2
+if draft_with codex draft_with_codex; then
+  exit 0
+fi
+printf 'release-notes: Claude and Codex could not draft the notes.\n' >&2
+exit 1

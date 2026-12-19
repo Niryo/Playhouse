@@ -39,54 +39,17 @@ for size in ${sizes//,/ }; do
   # The session: the snapshot, isolated data, the UI fixtures, and a display of its own with a
   # window manager, as scripts/linux/dev/sandbox.sh starts. GTK's caret blink is off: it paints
   # a frame every half second in a focused text field, which no scenario is about.
-  docker exec -e SIZE="$size" -e DISPLAY_NUMBER="$display" "$dev_container" bash -c '
-    set -e
-    d=/tmp/phperf/$SIZE
-    pkill -u ubuntu -f "$d/" 2>/dev/null || true; pkill -u ubuntu -f "Xvfb :$DISPLAY_NUMBER" 2>/dev/null || true
-    rm -rf $d; mkdir -p $d; cp -a /tmp/phperf-bin $d/bin
-    mkdir -m 700 $d/data $d/runtime; mkdir -p $d/config/gtk-4.0
-    printf "[Settings]\ngtk-cursor-blink=false\n" > $d/config/gtk-4.0/settings.ini
-    bridge=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[\"bridgeIdentifier\"])" "$d/bin/playhouse-identity.json")
-    python3 /src/scripts/prepare-e2e-fixture.py --fixture-root $d/fixtures >/dev/null
-    bash /src/scripts/install-ui-provider-fixtures.sh $d/fixtures
-    cat > $d/env <<ENV
-export DISPLAY=:$DISPLAY_NUMBER
-export PLAYHOUSE_DATA_DIRECTORY=$d/data
-export PLAYHOUSE_E2E_DEFAULTS_SUITE=$d/data/preferences
-export PLAYHOUSE_BRIDGE_SERVICE_NAME=$bridge.perf$SIZE
-export PLAYHOUSE_MUTE_SOUNDS=1
-export XDG_RUNTIME_DIR=$d/runtime
-export XDG_CONFIG_HOME=$d/config
-export GTK_A11Y=atspi GDK_BACKEND=x11 GSK_RENDERER=cairo
-export CODEX_HOME=$d/data/codex-home
-export PLAYHOUSE_E2E_CODEX_EXECUTABLE=$d/fixtures/codex-fixture-ui
-export PLAYHOUSE_E2E_CLAUDE_EXECUTABLE=none PLAYHOUSE_E2E_OPENCODE_EXECUTABLE=none
-export PLAYHOUSE_E2E_DEFAULT_PARENT_FOLDER=$d/fixtures/suggested-parent
-export PATH=$d/fixtures/gh-fixture:/usr/local/bin:/usr/bin:/bin
-export CLI=$d/bin/playhouse-cli APP=$d/bin/playhouse FIX=$d/fixtures PERF_SESSION=$d
-ENV
-    chown -R ubuntu:ubuntu $d
-    setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash -c "
-      source $d/env
-      Xvfb :$DISPLAY_NUMBER -screen 0 1920x1200x24 >/dev/null 2>&1 &
-      sleep 1
-      dbus-daemon --session --fork --print-address=1 > $d/dbus
-      echo export DBUS_SESSION_BUS_ADDRESS=\$(cat $d/dbus) >> $d/env
-      openbox >/dev/null 2>&1 &
-      sleep 0.5
-      source $d/env
-      PLAYHOUSE_E2E_CODEX_EXECUTABLE=$d/fixtures/codex-fixture-long-history-success python3 /src/scripts/linux/perf/seed.py $SIZE > $d/fixture.json
-    "'
-  printf 'Measuring the %s fixture…\n' "$size" >&2
-  docker exec "$dev_container" setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env bash -c "
-    source /tmp/phperf/$size/env
-    python3 /src/scripts/linux/perf/driver.py \$PERF_SESSION/fixture.json \$PERF_SESSION/result.json \
-      --runs $runs --soak-minutes $soak --idle-seconds $idle --only '$only'" | tee "$out/linux-$size.log"
-  docker cp "$dev_container:/tmp/phperf/$size/result.json" "$out/linux-$size.json"
+  docker exec -e SIZE="$size" -e DISPLAY_NUMBER="$display" "$dev_container" bash /src/scripts/linux/perf/prepare.sh
+  status=0
+  docker exec -i "$dev_container" setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env \
+    bash -ec 'source "/tmp/phperf/$1/env"; exec dbus-run-session -- bash /src/scripts/linux/perf/xvfb.sh "$@"' \
+    bash "$size" "$runs" "$soak" "$idle" "$only" 2>&1 | tee "$out/linux-$size.log" || status=$?
+  docker cp "$dev_container:/tmp/phperf/$size/result.json" "$out/linux-$size.json" || {
+    if ((status == 0)); then status=1; fi
+  }
   docker cp "$dev_container:/tmp/phperf/$size/perf.log" "$out/linux-$size-perf.log" 2>/dev/null || true
   docker cp "$dev_container:/tmp/phperf/$size/app.log" "$out/linux-$size-app.log" 2>/dev/null || true
-  docker exec -e SIZE="$size" -e DISPLAY_NUMBER="$display" "$dev_container" bash -c \
-    'pkill -u ubuntu -f "/tmp/phperf/$SIZE/" || true; pkill -u ubuntu -f "Xvfb :$DISPLAY_NUMBER" || true'
+  if ((status != 0)); then exit "$status"; fi
 done
 python3 "$here/report.py" "$out"
 printf 'Results: %s\n' "$out" >&2

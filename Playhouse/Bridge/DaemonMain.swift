@@ -354,6 +354,8 @@ enum PlayhouseBridgeDaemonMain {
         // The built-in plugins' background halves hear app events here, whether
         // or not a window is open.
         MainActor.assumeIsolated {
+            MonitorManager.subscribeToDomainEvents()
+            PluginServiceHost.subscribeToDomainEvents()
             PluginServiceHost.services = [PullRequestModeService()]
             // The daemon serves every history read, so it numbers stored conversations in the background.
             ConversationManager.numbersConversationsInBackground = true
@@ -531,10 +533,9 @@ enum PlayhouseBridgeDaemonMain {
             responseBox.response = response
             semaphore.signal()
         }
-        // A turn outlives the window that started it, but a subscription exists
-        // only for its window: stop it when the peer goes away. Every streaming
-        // command ends in `.subscribe`; one left running holds the daemon awake.
-        if request.command.hasSuffix(".subscribe") {
+        // Subscriptions and archive searches belong to the requesting window.
+        // Stop them when the peer disconnects. Provider turns continue independently.
+        if request.command.hasSuffix(".subscribe") || request.command == "archive.search" {
             Thread.detachNewThread {
                 while let chunk = try? connection.readAvailable(), !chunk.isEmpty {}
                 requestTask.cancel()

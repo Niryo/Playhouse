@@ -123,7 +123,7 @@ products += [
 
 #if os(Linux)
 packageDependencies += [
-    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "c571c8b5698ff677849f824b4b03a6da7385cb92"),
+    .package(url: "https://github.com/Niryo/swift-cross-ui", revision: "3cc1a7ec79fc7f88afa8461d598771ec0213dc75"),
 ]
 targets += [
     .target(
@@ -162,6 +162,7 @@ targets += [
         name: "PlayhouseLinuxNativeViews",
         dependencies: [
             "PlayhouseCore", "PlayhouseViews", "PlayhouseAtoms", "PlayhouseUI", "CGtkPlayhouse", "CVtePlayhouse",
+            "CPopplerArtifact", "CWebKitArtifact",
             .product(name: "Gtk", package: "swift-cross-ui"),
             .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
             .product(name: "GtkBackend", package: "swift-cross-ui"),
@@ -178,6 +179,18 @@ targets += [
         ],
         path: "LinuxApp",
         linkerSettings: bundledImageLibrariesHidden
+    ),
+    .systemLibrary(
+        name: "CWebKitArtifact",
+        path: "Platform/LinuxWebKit",
+        pkgConfig: "webkitgtk-6.0",
+        providers: [.apt(["libwebkitgtk-6.0-dev"])]
+    ),
+    .systemLibrary(
+        name: "CPopplerArtifact",
+        path: "Platform/LinuxPoppler",
+        pkgConfig: "poppler-glib",
+        providers: [.apt(["libpoppler-glib-dev"])]
     ),
     .systemLibrary(
         name: "CGtkPlayhouse",

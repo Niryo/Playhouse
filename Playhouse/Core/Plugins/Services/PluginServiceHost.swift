@@ -63,17 +63,17 @@ package struct PluginServiceContext {
 /// events its manifest lists.
 @MainActor
 package enum PluginServiceHost {
-    /// The request being performed, whose isolation a service's commands reuse.
-    @TaskLocal package static var origin: BridgeRequest?
+    package static func subscribeToDomainEvents() {
+        PlayhouseEvents.subscribe { event, _ in
+            deliver(PluginEvent(event))
+        }
+    }
 
     package nonisolated(unsafe) static var services: [any PluginService] = []
     /// Set in the daemon: the script plugins' services for the store `context`'s
     /// request reaches, found afresh for each event, so a plugin saved, deleted,
     /// enabled or disabled is heard (or not) from its next event on.
     package nonisolated(unsafe) static var scriptServices: (@MainActor (PluginServiceContext) async -> [any PluginService])?
-    /// Set in the app: sends an event it raised to the daemon's services.
-    package nonisolated(unsafe) static var forward: ((PluginEvent) -> Void)?
-
     private static var running: [UUID: (taskID: String?, task: Task<Void, Never>)] = [:]
 
     /// How many events in a row may each be raised by a service's reaction to the one
@@ -90,12 +90,14 @@ package enum PluginServiceHost {
     }
 
     package static func publish(_ event: PluginEvent) {
-        if let forward {
-            forward(event)
-            return
-        }
+        PlayhouseEvents.publish(PlayhouseEvent(
+            name: event.name, payload: event.payload.mapValues(BridgeValue.init(plugin:)), pluginID: event.pluginID
+        ))
+    }
+
+    private static func deliver(_ event: PluginEvent) {
         guard !services.isEmpty || scriptServices != nil else { return }
-        guard let origin else {
+        guard let origin = PlayhouseEvents.origin else {
             PlayhouseDiagnostics.record("plugin.event.dropped", fields: ["name": event.name, "reason": "no-origin-request"])
             return
         }
@@ -175,5 +177,11 @@ package enum PluginServiceHost {
         while let next = running.values.first(where: { $0.taskID == id }) {
             await next.task.value
         }
+    }
+}
+
+extension PluginEvent {
+    package init(_ event: PlayhouseEvent) {
+        self.init(name: event.name, payload: event.payload.mapValues(PluginValue.init(bridge:)), pluginID: event.pluginID)
     }
 }

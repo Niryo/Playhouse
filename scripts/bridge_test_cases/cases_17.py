@@ -614,7 +614,7 @@ class BridgeTestCases17:
         history = json.loads(history_path.read_text(encoding="utf-8"))["turns"]
         self.assertIsNone(history[-1]["autoCompactWindow"], "Disabled settings leave Claude's built-in auto-compaction alone.")
         self.assertEqual(history[-1]["autoCompactOverrides"], {}, "Turning Playhouse's triggers off never turns off Claude Code's own auto-compaction.")
-    # case-contract: test_claude_cold_resume_and_model_switch_compaction | A Claude session with more than the minimum context is compacted before the next real prompt after its cache has been idle for over 60 minutes, and again before a model switch. The cold-resume and model-switch triggers are persisted with context sizes, each `/compact` fixture turn precedes the real prompt, the visible maintenance rows precede their corresponding prompts, and a model switch runs `/compact` with the old model before the requested model starts. When the cache is expired and automatic compaction is disabled, the first resumed response with near-zero cache reads and a large cache write records one cache miss, visible in Token Stats. If Claude reports a compaction failure, the failed maintenance row is recorded, the event is marked unsuccessful, and the user's prompt still runs and appears in history. Failed attempts are labelled as failures in the conversation and Token Stats. Stopping during compaction prevents the submitted work from starting.
+    # case-contract: test_claude_cold_resume_and_model_switch_compaction | A Claude session with more than the minimum context is compacted before the next real prompt after its cache has been idle for over 60 minutes, and again before a model switch. The cold-resume and model-switch triggers are persisted with context sizes, each `/compact` fixture turn precedes the real prompt, the visible maintenance rows precede their corresponding prompts, and a model switch runs `/compact` with the old model before the requested model starts. When the cache is expired and automatic compaction is disabled, the first resumed response with near-zero cache reads and a large cache write records one cache miss, visible in Token Stats. If Claude reports a failed maintenance turn without a compaction result, the failed maintenance row is recorded, the event is marked unsuccessful, and the user's prompt still runs and appears in history. Failed attempts are labelled as failures in the conversation and Token Stats. Stopping during compaction prevents the submitted work from starting.
     def test_claude_cold_resume_and_model_switch_compaction(self):
         environment = self.install_claude_fixture("claude-fixture-resume-compaction")
         environment["CLAUDE_CONFIG_DIR"] = str(self.data_directory / "claude-config")
@@ -666,7 +666,7 @@ class BridgeTestCases17:
         self.assertEqual((misses[0]["cacheReadTokens"], misses[0]["cacheWriteTokens"]), (0, 250000))
 
         self.assert_success(self.call_cli("settings", "set-auto-compaction", "--enabled", "true")[0])
-        failure_marker = Path(str(fixture) + ".compact-fail")
+        failure_marker = Path(str(fixture) + ".compact-fail-without-result")
         failure_marker.touch()
         failure_task = self.assert_success(self.call_cli(
             "task", "create", "--title", "Failed Claude compaction", "--prompt", "Fixture task description.",
@@ -836,11 +836,13 @@ class BridgeTestCases17:
         sender.communicate(timeout=20)
         assert_compaction_stopped(stopped_id)
 
+        other_agents = {manifest["process"]["pid"] for _, manifest in self.claude_runs(restart_environment)}
         lost_id, sender = start_compacting("Lost during a compaction")
-        agents = [manifest["process"]["pid"] for kind, _, manifest in self.agent_manifests() if kind == "claude"]
+        agents = [manifest["process"] for _, manifest in self.claude_runs(restart_environment)
+                  if manifest["process"]["pid"] not in other_agents and self.agent_process_alive(manifest["process"])]
+        self.assertEqual(len(agents), 1, "Only the lost task's Claude agent should be killed.")
         self.kill_daemon(restart_environment)
-        for pid in agents:
-            os.kill(pid, signal.SIGKILL)
+        os.kill(agents[0]["pid"], signal.SIGKILL)
         sender.communicate(timeout=20)
         self.wait_for(lambda: self.task_for(lost_id, restart_environment)["status"] == "Waiting Response",
                       "The next daemon settles the turn whose agent is gone.")
@@ -867,7 +869,9 @@ class BridgeTestCases17:
     def test_task_cpu_usage_reports_claude_process_tree_load(self):
         environment = self.install_claude_fixture("claude-fixture-cpu-usage")
         environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_BURN_CPU"] = "1"
-        environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_BURN_CPU_SECONDS"] = "6"
+        environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_BURN_CPU_SECONDS"] = "40"
+        stop_file = self.data_directory / "stop-claude-cpu-burn"
+        environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_BURN_CPU_STOP_FILE"] = str(stop_file)
         task_id = self.assert_success(self.call_cli(
             "task", "create", "--title", "Claude CPU usage", "--prompt", "Fixture task description.", "--root", self.primary, "--provider", "claude"
         )[0])["id"]
@@ -882,44 +886,44 @@ class BridgeTestCases17:
             try:
                 self.call_cli(
                     "conversation", "send", task_id, "--message", "Tell me a story.",
-                    timeout=30, extra_environment=environment,
+                    timeout=55, extra_environment=environment,
                 )
             except Exception as error:
                 send_failures.append(error)
 
         sender = threading.Thread(target=send_turn, daemon=True)
         sender.start()
-        deadline = time.monotonic() + 10
-        session_id = None
-        while time.monotonic() < deadline:
-            active = self.assert_success(self.call_cli("task", "get", task_id)[0])
-            session_id = active.get("claudeSessionID")
-            if session_id:
-                break
-            time.sleep(0.1)
-        self.assertTrue(session_id, "The Claude fixture turn should start a session while it burns CPU.")
+        try:
+            deadline = time.monotonic() + 15
+            session_id = None
+            while time.monotonic() < deadline:
+                active = self.assert_success(self.call_cli("task", "get", task_id)[0])
+                session_id = active.get("claudeSessionID")
+                if session_id:
+                    break
+                time.sleep(0.1)
+            self.assertTrue(session_id, "The Claude fixture turn should start a session while it burns CPU.")
 
-        # The Claude process doesn't necessarily become sample-able in the same
-        # instant its session ID is persisted, so it can take a read or two
-        # before a read establishes a baseline (reported as not-running, same
-        # as a genuinely idle task, since there is nothing yet to diff
-        # against) that the next read can turn into a measured percentage;
-        # poll instead of assuming a fixed pair of reads lines up with that.
-        established_baseline = False
-        second = None
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            reading = self.assert_success(self.call_cli("task", "cpu-usage", task_id)[0])
-            if reading["cpuPercent"] is not None:
-                second = reading
-                break
-            established_baseline = True
-            time.sleep(0.3)
-        self.assertTrue(established_baseline, "At least one earlier read should have sampled the process tree first.")
-        self.assertIsNotNone(second, "A busy process tree should eventually report a measured percentage.")
-        self.assertGreater(second["cpuPercent"], 0, "A CPU-burning child process should register non-zero usage.")
-
-        sender.join(timeout=20)
+            # A persisted session can precede a sampleable process, and the
+            # child can appear after an early zero reading. Wait for the real
+            # process tree to supply both a baseline and a positive delta.
+            established_baseline = False
+            percent = None
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                reading = self.assert_success(self.call_cli("task", "cpu-usage", task_id)[0])
+                percent = reading["cpuPercent"]
+                if percent is None:
+                    established_baseline = True
+                elif percent > 0:
+                    break
+                time.sleep(0.3)
+            self.assertTrue(established_baseline, "At least one earlier read should have sampled the process tree first.")
+            self.assertTrue(percent is not None and percent > 0,
+                            f"A CPU-burning child process should register non-zero usage, got {percent}.")
+        finally:
+            stop_file.touch()
+            sender.join(timeout=20)
         self.assertFalse(sender.is_alive(), "The Claude fixture turn should complete.")
         self.assertFalse(send_failures, f"The Claude turn should succeed: {send_failures}")
 

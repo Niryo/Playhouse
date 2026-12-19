@@ -1453,16 +1453,21 @@ package struct ModalProps: AtomProps {
 /// rest in a leading column on the window background. The first child stays
 /// laid out as usual and sizes the atom. It is controlled: the page shows
 /// while `isPresented` is true, and the owner closes it with its own control
-/// (the page's Back button). Its `testID` names the page.
+/// (the page's Back button). Its `testID` names the page. With `replace`, the
+/// page takes the first child's place at once instead (an open task over the
+/// board): no slide and no shadow, and the first child neither shows nor takes
+/// input or accessibility while the page shows.
 package struct PageProps: AtomProps {
     package static let atomType = AtomType.page
 
     package var isPresented: Bool
+    package var replace: Bool?
 
-    package enum CodingKeys: String, CodingKey, CaseIterable { case isPresented }
+    package enum CodingKeys: String, CodingKey, CaseIterable { case isPresented, replace }
 
-    package init(isPresented: Bool) {
+    package init(isPresented: Bool, replace: Bool? = nil) {
         self.isPresented = isPresented
+        self.replace = replace
     }
 }
 

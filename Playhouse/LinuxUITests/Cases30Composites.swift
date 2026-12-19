@@ -295,7 +295,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Leaving the Card runs onHover again") { pluginText(try? query("card-hover")) == "Hover: idle" }
     }
 
-    // case-contract: test_plugin_presentation_atoms_open_modal_page_and_side_panel | Plugins present UI the three ways the board does, each a controlled atom whose first child is what it is presented from and stays laid out as usual. On the Plugin Catalog's Modal page, the Open modal button runs onPress (Last: open) and opens a 320-point sheet over the window that starts with the standard header its title props describe (its icon, the Modal title and its subtitle, and a close button) above content that brings no padding of its own yet sits 24 points in from the sheet's edges (the default inset) and a default spacing below the header, with a Done button; Done closes it (Last: done), the header's close button closes it through onDismiss (Last: dismiss), and Escape closes it again through onDismiss. A Required choice Modal on the same page sets dismissible false (`plugin render` reports it, and omits dismissible on the first Modal): opened (Last: required open), its header has no close button and Escape leaves it open without running onDismiss, and only its own Choose button closes it (Last: required choose). On the Popover page the anchor opens a popover whose content, again with no padding of its own, is inset 14 points by default and spaced apart, and Escape dismisses it; a titled Modal and a second Popover each override inset to 0 and spacing to 4, which the UI geometry and `plugin render` tree both confirm. On the Page page, Open page (Last: open) slides a page over the whole 420 by 220 point view below it, covering that view's frame and showing its title, and its Back button closes it (Last: back), uncovering the view. On the SidePanel page, Open trailing (Last: open trailing) slides a 200-point panel as tall as the 480 by 240 point view below it in over that view's trailing edge, Open leading (Last: open leading) over its leading edge, and the panel's close button closes it (Last: close). `plugin render` keeps each atom's presented content in the tree after its first child, and opening or closing is one commit that updates only the presentation atom's props and the readout. `plugin render` reports the Modal's title, subtitle and icon with no inset or spacing set and the Popover's content with no Stack of its own, and an explicit inset and spacing override the defaults with no errors. Only a Modal raises onDismiss: a Page or SidePanel given an onDismiss handler, or a Modal, Page or SidePanel without isPresented or with a mistyped width or edge, or a mistyped Modal title or inset or Popover spacing, is reported in errors.
+    // case-contract: test_plugin_presentation_atoms_open_modal_page_and_side_panel | Plugins present UI the three ways the board does, each a controlled atom whose first child is what it is presented from and stays laid out as usual. On the Plugin Catalog's Modal page, the Open modal button runs onPress (Last: open) and opens a 320-point sheet over the window that starts with the standard header its title props describe (its icon, the Modal title and its subtitle, and a close button) above content that brings no padding of its own yet sits 24 points in from the sheet's edges (the default inset) and a default spacing below the header, with a Done button; Done closes it (Last: done), the header's close button closes it through onDismiss (Last: dismiss), and Escape closes it again through onDismiss. A Required choice Modal on the same page sets dismissible false (`plugin render` reports it, and omits dismissible on the first Modal): opened (Last: required open), its header has no close button and Escape leaves it open without running onDismiss, and only its own Choose button closes it (Last: required choose). On the Popover page the anchor opens a popover whose content, again with no padding of its own, is inset 14 points by default and spaced apart, and Escape dismisses it; a titled Modal and a second Popover each override inset to 0 and spacing to 4, which the UI geometry and `plugin render` tree both confirm. On the Page page, Open page (Last: open) slides a page over the whole 420 by 220 point view below it, covering that view's frame and showing its title, and its Back button closes it (Last: back), uncovering the view. On the same page, a Page with replace true takes the place of the 420 by 120 point view it replaces: Replace with page (Last: replace) shows the 360 by 100 point page at the same origin, with the replaced view absent from accessible controls and a click at its old opener leaving Last: replace, and the page's Back button closes it (Last: replace back), bringing the view back. On the SidePanel page, Open trailing (Last: open trailing) slides a 200-point panel as tall as the 480 by 240 point view below it in over that view's trailing edge, Open leading (Last: open leading) over its leading edge, and the panel's close button closes it (Last: close). `plugin render` keeps each atom's presented content in the tree after its first child, and opening or closing is one commit that updates only the presentation atom's props and the readout. `plugin render` reports the Modal's title, subtitle and icon with no inset or spacing set and the Popover's content with no Stack of its own, and an explicit inset and spacing override the defaults with no errors. Only a Modal raises onDismiss: a Page or SidePanel given an onDismiss handler, or a Modal, Page or SidePanel without isPresented or with a mistyped width or edge, or a mistyped Modal title or inset, Page replace or Popover spacing, is reported in errors.
     func test_plugin_presentation_atoms_open_modal_page_and_side_panel() throws {
         try launchApp(defaultParent: fixture.parent.path)
         func open(_ atom: String) throws {
@@ -432,6 +432,29 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(5), "Back closes the page.") { try query("page-demo") == nil && text("page-last") == "Last: back" }
         try assert(try waitFor("page-open").enabled, "The view is uncovered again.")
 
+        // A replacing Page takes its view's place at once (an open task over the board), and Back brings the view back.
+        let replaceBase = try waitFor("page-replace-base", timeout: .seconds(5))
+        try assert(try query("page-replace-surface") == nil, "The replacing page starts closed.")
+        let opener = try waitFor("page-replace-open")
+        try click(opener)
+        _ = try waitFor("page-replace-title", timeout: .seconds(5))
+        try assert(text("page-last") == "Last: replace", "Replace with page ran onPress.")
+        // GTK keeps the replaced view built but hidden, which leaves the accessibility tree.
+        try waitForAbsence("page-replace-base", timeout: .seconds(5))
+        let replacing = try waitFor("page-replace-surface")
+        try assert(abs(replacing.left - replaceBase.left) <= 1 && abs(replacing.top - replaceBase.top) <= 1
+                   && abs(replacing.width - 360) <= 1 && abs(replacing.height - 100) <= 1,
+                   "The page sits where the view was: \(replacing.bounds) for \(replaceBase.bounds)")
+        try click(opener)
+        try assert(text("page-last") == "Last: replace", "The previous opener location takes no input.")
+        try attach("Page atom- page replacing its view")
+        try attach("Replacing Page detail", elementID: "page-replace-surface")
+        try click(waitFor("page-replace-back"))
+        try waitUntil(timeout: .seconds(5), "Back closes the replacing page.") {
+            try query("page-replace-surface") == nil && text("page-last") == "Last: replace back"
+        }
+        try assert(try waitFor("page-replace-open").enabled, "The replaced view is back.")
+
         // SidePanel: slides in over either edge of the view below it; its controls are reachable.
         func pressPanelClose() throws { try click(waitFor("side-panel-close", timeout: .seconds(5))) }
         try open("SidePanel")
@@ -507,13 +530,7 @@ extension LinuxUIFixture {
     }
 
     private func c30WindowGeometry(_ id: String) throws -> [Int] {
-        let shape = String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id], status: nil), as: UTF8.self)
-        var values: [String: Int] = [:]
-        for line in shape.split(separator: "\n") {
-            let parts = line.split(separator: "=")
-            if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
-        }
-        return [values["X"] ?? 0, values["Y"] ?? 0, values["WIDTH"] ?? 0, values["HEIGHT"] ?? 0]
+        try xWindowFrame(id)
     }
 
     private func c30ActiveWindow() throws -> String {

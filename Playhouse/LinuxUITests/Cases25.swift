@@ -425,8 +425,13 @@ extension LinuxUIFixture {
             if accessibleLabelOrValue(of: try query("raw-input-text-loaded")).hasPrefix("\(logLength) of") { break }
             try scroll(over: text, clicks: 100)
         }
-        try scroll(over: text, clicks: 45)
-        _ = try waitFor("raw-input-text-line-1000", timeout: .seconds(30))
+        // The final chunk is loaded before the reader reaches its end. Keep sending wheel
+        // input until the last line is in the viewport instead of assuming a wheel distance.
+        try waitUntil(timeout: .seconds(90), "Scrolling the log reaches line 1000.") {
+            try scroll(over: text, clicks: 100)
+            guard let line = try query("raw-input-text-line-1000", subtree: text.accessibilityPath) else { return false }
+            return line.bottom > text.top && line.top < text.bottom
+        }
         try assertTokenText("raw-input-text-loaded", equals: "\(logLength) of \(logLength) characters loaded")
         try attach("Scrolling the log reaches its last line")
         try click(waitFor("close-raw-input-button"))

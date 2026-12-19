@@ -81,18 +81,14 @@ extension KanbanBoardView {
         }
     }
 
-    /// Deletes the epic in the daemon, which deletes its tasks too when asked. Their cards leave
-    /// the board at once and come back only if the delete fails.
+    /// Deletes the epic in the daemon and lets the board update from the saved changes.
     package func deleteEpic(_ epic: BoardEpic, deleteTasks: Bool) {
         let epicID = epic.id
-        let taskIDs = deleteTasks ? Set((epicMembers[epicID] ?? []).map(\.id)) : []
-        deletingTaskIDs.formUnion(taskIDs)
         epicBeingDeleted = nil
         Task { @MainActor in
             do {
                 try await remoteConversations.deleteEpic(epicID: epicID, deleteTasks: deleteTasks)
             } catch {
-                deletingTaskIDs.subtract(taskIDs)
                 deleteError = "\(error.localizedDescription)\n\nDiagnostic log: \(PlayhouseDiagnostics.logURL.path)"
             }
         }

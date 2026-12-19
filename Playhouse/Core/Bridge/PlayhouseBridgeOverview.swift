@@ -16,12 +16,19 @@ extension PlayhouseBridgeRuntime {
         case "board.list", "task.list":
             return try Self.value(["tasks": taskManager.list()])
         case "archive.search":
-            let conversations = ConversationManager(
-                tasks: taskManager,
-                clients: ConversationClients(codex: CodexAppServerClient(), claude: ClaudeCodeClient(), opencode: OpenCodeClient()),
-                settingsManager: settings
+            let scope: ArchiveSearchScope
+            if request.arguments["scope"] != nil {
+                let value = try request.requiredString("scope")
+                guard let requested = ArchiveSearchScope(rawValue: value) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Archive search scope must be all, titles, or content.")
+                }
+                scope = requested
+            } else {
+                scope = .all
+            }
+            return try await taskManager.searchArchive(
+                query: request.requiredString("query"), scope: scope, compact: request.arguments["compact"]?.bool == true
             )
-            return try Self.value(await conversations.searchArchive(query: request.requiredString("query")))
         default:
             throw BridgeCommandError(code: "unsupported_command", message: "Unsupported overview command: \(request.command).")
         }

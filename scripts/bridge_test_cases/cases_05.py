@@ -659,7 +659,7 @@ class BridgeTestCases05:
         self.assertIn("critically", observed["prompt"], "The default Green guidance is back.")
         self.assertNotIn("Merge conflicts:", observed["prompt"], "A pull request without conflicts gets no conflict steps.")
         self.assertNotIn("Review threads:", observed["prompt"], "A pull request without review threads gets no review thread line.")
-    # case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying.
+    # case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying. Independent event monitors match direct and externally confirmed merges by task and target branch, once per PR across repeated status refreshes. A plugin service receives the same merge payload, and the mounted task card plugin hears only the event for its own task.
     def test_task_pr_merge_mode_merges_green_pull_request(self):
         task = self.create_repo_task("PR merge mode", [self.primary], merge_targets={self.primary: "main"}, materialize=True)
         refused = self.create_repo_task("PR merge refused", [self.secondary], merge_targets={self.secondary: "main"}, materialize=True)
@@ -686,6 +686,21 @@ class BridgeTestCases05:
 
         def merges():
             return [line for line in merge_log.read_text(encoding="utf-8").splitlines() if line.startswith("merge")] if merge_log.exists() else []
+
+        self.write_installed_plugin("merge-observer", """
+Playhouse.service.on("task.pullRequestMerged", function (event) {
+  return Playhouse.setState(event.taskID, event.payload);
+});
+""", presentation="headless", manifest={"events": ["task.pullRequestMerged"]})
+
+        def watch_merge(task_id, branch):
+            return self.monitor("create", "--config", self.monitor_config(eventTrigger={
+                "name": "task.pullRequestMerged", "fields": {"taskID": task_id, "targetBranch": branch}
+            }))["id"]
+
+        direct = watch_merge(task["id"], "main")
+        external = watch_merge(refused["id"], "main")
+        wrong_branch = watch_merge(task["id"], "elsewhere")
 
         pending = self.assert_success(self.call_cli("task", "pr", "autopilot", task["id"], "--merge", extra_environment=gh_environment)[0])
         self.assertEqual(pending["action"], "pending")
@@ -742,7 +757,25 @@ class BridgeTestCases05:
         self.assertEqual(merges()[-1], "merge-failed\t812\t--merge")
         idle = self.assert_success(self.call_cli("task", "pr", "autopilot", refused["id"], "--merge", extra_environment=gh_environment)[0])
         self.assertEqual(idle["action"], "inactive", "A refused merge does not retry.")
-    # case-contract: test_review_probe_failure_alerts_only_while_in_review | A Review task whose linked pull request probe fails reports it: `task pr status` fails as operation_failed with the GitHub CLI's error, and the board raises its Pull request operation failed alert naming that error. Once the task moves to Done with --allow-unmerged, which removes its worktree, it is Done with no worktree left, a board probe that was already running when it moved raises no alert, and `task pr status` of the Done task lists only its recorded pull request, without probing, instead of the GitHub CLI's error.
+        self.wait_for_monitor_settlement(direct)
+        self.assertEqual(len(self.monitor("history", direct)), 1)
+        self.assertIsNone(self.monitor("get", external).get("lastRun"))
+        self.assertIsNone(self.monitor("get", wrong_branch).get("lastRun"))
+        gh_state.write_text(gh_state.read_text(encoding="utf-8").replace("812=unmerged", "812=merged"), encoding="utf-8")
+        for _ in range(2):
+            report = self.assert_success(self.call_cli("task", "pr", "status", refused["id"], extra_environment=gh_environment)[0])
+            self.assertTrue(report[0]["merged"])
+        for entry, number in [(task, 811), (refused, 812)]:
+            payload = self.wait_for(lambda: self.plugin_state("merge-observer").get(entry["id"]),
+                                    "The background plugin did not see the confirmed merge.")
+            self.assertEqual(payload["targetBranch"], "main")
+            self.assertEqual(payload["number"], number)
+        self.wait_for_monitor_settlement(external)
+        self.assertEqual(len(self.monitor("history", external)), 1)
+        self.assertEqual(len(self.monitor("history", direct)), 1)
+        self.assertIsNone(self.monitor("get", wrong_branch).get("lastRun"))
+
+    # case-contract: test_review_probe_failure_alerts_only_while_in_review | A Review task whose linked pull request probe fails reports it: `task pr status` fails as operation_failed with the GitHub CLI's error, and the board raises its Pull request operation failed alert naming that error. Once the task moves to Done with --allow-unmerged, which removes its worktree, it is Done with no worktree left, a board probe that was already running when it moved raises no alert, and `task pr status` of the Done task lists only its recorded pull request, without probing, instead of the GitHub CLI's error. An event monitor for a confirmed merge of that task remains idle.
     def test_review_probe_failure_alerts_only_while_in_review(self):
         task = self.create_repo_task("Review probe failure", [self.primary], materialize=True)
         self.assertEqual(task["status"], "Review")
@@ -757,6 +790,9 @@ class BridgeTestCases05:
         status, _ = self.call_cli("task", "pr", "status", task["id"], expected_status=1, extra_environment=environment)
         self.assert_failure(status, "operation_failed")
         self.assertIn("fixture probe failure", status["error"]["message"], "The probe reports the GitHub CLI's own error.")
+        monitor_id = self.monitor("create", "--config", self.monitor_config(eventTrigger={
+            "name": "task.pullRequestMerged", "fields": {"taskID": task["id"]}
+        }))["id"]
         moved, _ = self.call_cli("task", "move", task["id"], "Done", "--allow-unmerged", extra_environment=environment)
         self.assertEqual(self.assert_success(moved)["status"], "Done")
         self.assertFalse(worktree.exists(), "Moving to Done removes the worktree a later probe would read.")
@@ -764,6 +800,7 @@ class BridgeTestCases05:
         listed = self.assert_success(self.call_cli("task", "pr", "status", task["id"], extra_environment=environment)[0])
         self.assertEqual([(item["number"], item.get("past")) for item in listed], [(123, None)],
                          "A Done task whose worktree was removed lists only its recorded pull request, without probing GitHub.")
+        self.assertIsNone(self.monitor("get", monitor_id).get("lastRun"))
     # case-contract: test_review_pr_conflicts_probe_shows_red_link | Separate Review task cards probe their linked pull requests concurrently on app focus, with refreshes limited to one per 20 seconds, with focus events during cooldown coalesced into one trailing refresh. `task pr status` reports a conflicting pull request with hasConflicts and red health beside a mergeable green one, and a mergeable pull request whose remote head is not pushed locally with its differing remote and local heads and no conflict. The board colours the conflicting pull request's number red and the mergeable one's green, with no separate conflict action on either card (Green mode fixes conflicts), and gives each PR link a hit target of at least 30×30 points. `task pr verify` is no longer a command: it fails as invalid_argument pointing at help.
     def test_review_pr_conflicts_probe_shows_red_link(self):
         task = self.create_repo_task("Review PR conflict probe", [self.primary, self.secondary], materialize=True)
@@ -781,7 +818,7 @@ class BridgeTestCases05:
         executable = directory / "gh"
         executable.write_text(
             "#!/bin/sh\n"
-            "if [ \"$1\" != pr ] || [ \"$2\" != view ] || { [ \"$3\" != 123 ] && [ \"$3\" != 456 ]; } || [ \"$4\" != --json ] || [ \"$5\" != mergedAt,mergeable,headRefOid,statusCheckRollup,state ]; then\n"
+            "if [ \"$1\" != pr ] || [ \"$2\" != view ] || { [ \"$3\" != 123 ] && [ \"$3\" != 456 ]; } || [ \"$4\" != --json ] || [ \"$5\" != mergedAt,mergeable,headRefOid,statusCheckRollup,state,url,baseRefName ]; then\n"
             "  echo 'Unexpected gh fixture command' >&2\n"
             "  exit 2\n"
             "fi\n"

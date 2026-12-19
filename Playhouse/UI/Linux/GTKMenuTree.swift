@@ -80,9 +80,20 @@ package struct PHGtkMenuTree: PHView {
         let testID: String?
         let latest: Latest
 
-        func makeGtkWidget(context: Context) -> MenuTreeButton { MenuTreeButton() }
+        /// Styled and labelled before GTK first measures it, as the Menu atom's anchor.
+        func makeGtkWidget(context: Context) -> MenuTreeButton {
+            let button = MenuTreeButton()
+            updateGtkWidget(button, context: context)
+            return button
+        }
+
         func updateGtkWidget(_ widget: MenuTreeButton, context: Context) {
-            widget.configure(title: title, testID: testID, sections: latest.sections) { [latest] id in latest.onSelect?(id) }
+            // The Menu atom's anchor, titled with its chevron: the desktop's theme never picks
+            // the title's font or color.
+            let environment = context.environment
+            GTKInputAppearance.apply("ph-input-menu", dark: environment.colorScheme == .dark, to: widget.widgetPointer)
+            let label = MenuLabel(MenuProps(text: title, indicator: true, items: []), environment: environment)
+            widget.configure(title: title, label: label, testID: testID, sections: latest.sections) { [latest] id in latest.onSelect?(id) }
         }
     }
 }
@@ -96,12 +107,18 @@ private final class MenuTreeButton: Gtk.Widget {
     private var rows: [Gtk.Button] = []
     private var onSelect: ((String) -> Void)?
 
-    func configure(title: String, testID: String?, sections: [PHMenuTreeSection], onSelect: @escaping (String) -> Void) {
+    private var displayedLabel: MenuLabel?
+    /// The label's parts, kept so their CSS stays applied.
+    private var labelParts: [Gtk.Widget] = []
+
+    func configure(title: String, label: MenuLabel, testID: String?, sections: [PHMenuTreeSection], onSelect: @escaping (String) -> Void) {
         self.onSelect = onSelect
-        if gtk_menu_button_get_label(opaquePointer).map({ String(cString: $0) }) != title {
-            gtk_menu_button_set_label(opaquePointer, title)
+        if displayedLabel != label {
+            displayedLabel = label
+            labelParts = label.install(in: opaquePointer)
         }
-        gtk_menu_button_set_always_show_arrow(opaquePointer, 1)
+        // The label draws its own chevron, in the title's color, instead of GTK's arrow.
+        gtk_menu_button_set_always_show_arrow(opaquePointer, 0)
         gtk_menu_button_set_has_frame(opaquePointer, 0)
         gtk_widget_set_cursor_from_name(widgetPointer, "pointer")
         playhouse_gtk_accessibility(widgetPointer, testID, title, nil, nil)

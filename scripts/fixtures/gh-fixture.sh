@@ -119,7 +119,7 @@ if [ "$1" = repo ] && [ "$2" = clone ]; then
   git -C "$4" config "url.$bare.insteadOf" "https://github.com/$3.git"
   exit 0
 fi
-if [ "$1" = pr ] && [ "$2" = view ] && [ "$4" = --json ] && [ "$5" = number,url,state,headRefName ]; then
+if [ "$1" = pr ] && [ "$2" = view ] && [ "$4" = --json ] && [ "$5" = number,url,state,headRefName,baseRefName ]; then
   printf 'detect\t%s\t%s\n' "$PWD" "$*" >> "$PLAYHOUSE_E2E_GH_DETECT_LOG"
   number=$(printf '%s' "$3" | sed -n 's|^https://github.com/playhouse-test/fixture/pull/\([0-9][0-9]*\)$|\1|p')
   branch=$(awk -F= -v number="$number" 'index($1, "head.") == 1 && $2 == number { print substr($1, 6); exit }' "$PLAYHOUSE_E2E_GH_STATE_PATH")
@@ -209,13 +209,13 @@ if [ "$1" != pr ] || [ "$2" != view ] || ! printf '%s' "$3" | grep -Eq '^[0-9]+$
 fi
 printf '%s\n' "$3" >> "$PLAYHOUSE_E2E_GH_CALL_LOG"
 state=$(awk -F= -v number="$3" '$1 == number { print $2 }' "$PLAYHOUSE_E2E_GH_STATE_PATH")
-if [ "$5" = mergedAt ]; then
+if [ "$5" = mergedAt,url,baseRefName ]; then
   if [ "$state" = merged ]; then
     printf '{"mergedAt":"2026-10-22T00:00:00Z"}\n'
   else
     printf '{"mergedAt":null}\n'
   fi
-elif [ "$5" = mergedAt,mergeable,headRefOid,statusCheckRollup,state ]; then
+elif [ "$5" = mergedAt,mergeable,headRefOid,statusCheckRollup,state,url,baseRefName ]; then
   if [ -n "${PLAYHOUSE_E2E_GH_STARTED_DIRECTORY:-}" ] && [ -n "${PLAYHOUSE_E2E_GH_EXPECTED_IDS:-}" ]; then
     touch "$PLAYHOUSE_E2E_GH_STARTED_DIRECTORY/$3"
     parallel=0

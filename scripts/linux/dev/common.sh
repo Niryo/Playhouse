@@ -92,7 +92,7 @@ else
   ln -sfn /work/Playhouse/Resources/PluginRuntime "$b/PluginRuntime"
   bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$b/Assets/PlayhouseLogo.png" "$b/Assets/AppIcon.png"
   rm -rf "$app"; mkdir -p "$app"
-  cp -a $b/playhouse $b/playhouse-cli $b/playhouse-daemon $b/Assets $b/GRDB_GRDB.bundle "$app/"
+  cp -a $b/playhouse $b/playhouse-cli $b/playhouse-daemon $b/Assets "$b"/GRDB_GRDB.* "$app/"
   cp -a /work/Playhouse/Resources/PluginRuntime "$app/PluginRuntime"
   # The binaries carry this worktree'"'"'s test identity (scripts/app-profile.sh).
   (

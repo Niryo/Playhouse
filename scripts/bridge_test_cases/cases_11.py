@@ -2,6 +2,93 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases11:
+    # case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
+    def test_conversation_artifact_previews(self):
+        task_id = self.create_repo_task("Artifact previews", [self.primary])["id"]
+        other_id = self.create_repo_task("Other conversation", [self.primary])["id"]
+
+        def operation(action, *arguments, task=task_id, exit_status=0):
+            response, _ = self.call_cli("conversation", "artifact", action, task, *arguments, expected_status=exit_status)
+            return self.assert_success(response) if exit_status == 0 else response
+
+        (self.primary / "ordinary-output.html").write_text("<h1>Undeclared output</h1>", encoding="utf-8")
+        self.assertEqual(operation("list"), [])
+        self.assert_failure(operation("begin", "--title", "Unsafe format", "--format", "svg", exit_status=2), "invalid_argument")
+        codex = self.install_codex_fixture("codex-fixture-artifacts-serial-success-wait")
+        executable = codex["PLAYHOUSE_E2E_CODEX_EXECUTABLE"]
+        send_args = ("conversation", "send", task_id, "--message", "Create artifact previews.")
+        send = self.start_cli(*send_args, extra_environment=codex)
+        try:
+            self.wait_for(lambda: Path(executable + ".resolve-ready").exists(), "Codex should hold its first turn open.")
+            runtime = self.assert_success(self.call_cli("conversation", "runtime")[0])
+            generation = next(value for key, value in runtime["activeTurnGenerations"].items() if key.lower() == task_id.lower())
+            declarations = [
+                operation("begin", "--title", title, "--format", format)
+                for title, format in [("Overview", "html"), ("Report", "pdf"), ("Demo", "mp4")]
+            ]
+            self.assertTrue(all(item["turnGeneration"] == generation for item in declarations))
+        finally:
+            Path(executable + ".resolve-continue").touch()
+        self.finish_cli(send, send_args, timeout=30)
+        codex_history = json.loads(Path(executable + ".history").read_text(encoding="utf-8"))
+        codex_instructions = codex_history["threadStartDeveloperInstructions"]
+
+        claude = self.install_claude_fixture("claude-fixture-artifacts-guide")
+        claude_task = self.create_task("Claude artifact guide", provider="claude")
+        claude_prompt = "Describe this fixture."
+        self.assert_success(self.call_cli("conversation", "send", claude_task["id"], "--message", claude_prompt, extra_environment=claude)[0])
+        history = json.loads(Path(claude["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] + ".history").read_text(encoding="utf-8"))
+        arguments = next(turn["arguments"] for turn in history["turns"] if turn.get("userText") == claude_prompt)
+        claude_instructions = arguments[arguments.index("--append-system-prompt") + 1]
+        for instructions in [codex_instructions, claude_instructions]:
+            self.assertIn("conversation artifact begin", instructions)
+            self.assertIn("conversation artifact publish", instructions)
+            self.assertIn("stagingPath", instructions)
+        self.assertEqual(operation("list"), declarations)
+        self.assertTrue(all("previewPath" not in item for item in declarations))
+        overview, report, demo = declarations
+        identity = overview["id"]
+        stage = Path(overview["stagingPath"])
+        self.assert_failure(operation("publish", identity, exit_status=2), "invalid_argument")
+        self.assert_failure(operation("publish", identity, task=other_id, exit_status=3), "not_found")
+        sample = b"<h1>Artifact overview</h1>"
+        stage.write_bytes(sample)
+        original = operation("publish", identity)
+        self.assertEqual(Path(original["previewPath"]).read_bytes(), sample)
+        stage.write_bytes(b"invalid HTML")
+        self.assert_failure(operation("publish", identity, exit_status=2), "invalid_argument")
+        stage.unlink()
+        stage.symlink_to(original["previewPath"])
+        self.assert_failure(operation("publish", identity, exit_status=2), "invalid_argument")
+        self.assertEqual(operation("list")[0], original)
+        self.assertEqual(Path(original["previewPath"]).read_bytes(), sample)
+        stage.unlink()
+        updated = b"<h1>Updated artifact overview</h1>"
+        stage.write_bytes(updated)
+        latest = operation("publish", identity)
+        self.assertEqual(latest["id"], identity)
+        self.assertNotEqual(latest["previewPath"], original["previewPath"])
+        fixtures = Path(__file__).resolve().parent / "fixtures"
+        published = [latest]
+        for artifact in [report, demo]:
+            source = fixtures / ("artifact-preview." + artifact["format"])
+            Path(artifact["stagingPath"]).write_bytes(source.read_bytes())
+            item = operation("publish", artifact["id"])
+            self.assertEqual(Path(item["previewPath"]).read_bytes(), source.read_bytes())
+            published.append(item)
+            corrupt = b"%PDF-1.4\n" if artifact["format"] == "pdf" else bytes.fromhex("0000000c6674797069736f6d")
+            Path(artifact["stagingPath"]).write_bytes(corrupt)
+            self.assert_failure(operation("publish", artifact["id"], exit_status=2), "invalid_argument")
+            self.assertEqual(Path(item["previewPath"]).read_bytes(), source.read_bytes())
+        self.assertEqual(operation("list", task=other_id), [])
+        self.kill_daemon({})
+        self.assertEqual(operation("list"), published)
+        self.assertEqual(Path(latest["previewPath"]).read_bytes(), updated)
+        self.assert_success(self.call_cli("task", "delete", task_id)[0])
+        for item in published:
+            self.assertFalse(Path(item["stagingPath"]).exists())
+            self.assertFalse(Path(item["previewPath"]).exists())
+
     # case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Command-Return steers the active turn with attached text and images, then clears the accepted draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. Plain Return queues a follow-up; while the composer has a draft during the active turn, Send replaces Stop and queues the follow-up with its attached image like Return, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The obsolete footer Queue and Steer buttons are absent and the active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
     def test_conversation_steers_and_queues_active_turn(self):
         task = self.create_repo_task("Active turn message controls", [self.primary])

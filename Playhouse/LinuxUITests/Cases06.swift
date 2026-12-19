@@ -262,13 +262,8 @@ extension LinuxUIFixture {
         let main = try mainWindowID()
         let windows = try String(decoding: command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)], status: nil), as: UTF8.self)
             .split(separator: "\n").map(String.init).filter { $0 != main }.compactMap { id -> [Int]? in
-                var values: [String: Int] = [:]
-                for line in String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id], status: nil), as: UTF8.self).split(separator: "\n") {
-                    let parts = line.split(separator: "=")
-                    if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
-                }
-                guard let x = values["X"], let y = values["Y"], let width = values["WIDTH"], let height = values["HEIGHT"], width > 1, height > 1 else { return nil }
-                return [x, y, width, height]
+                let frame = try xWindowFrame(id)
+                return frame[2] > 1 && frame[3] > 1 ? frame : nil
             }
         // The menu is the one window holding all of its items; a tooltip over an item holds only part of them.
         // An item counts by its middle, as `popoverWindowBounds` finds a popup: GTK reports a popup's rows

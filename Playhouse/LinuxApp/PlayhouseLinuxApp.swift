@@ -39,15 +39,7 @@ struct PlayhouseLinuxApp: App {
         // The built-in plugins' services run in the daemon; a change this window saves itself
         // (a card dragged to Review) reaches them there.
         let eventClient = DaemonClient(configuration: .fromEnvironment())
-        PluginServiceHost.forward = { event in
-            Task { @MainActor in
-                do {
-                    try await eventClient.call("plugin.event", ["name": .string(event.name), "payload": BridgeValue(plugin: .object(event.payload))])
-                } catch {
-                    PlayhouseDiagnostics.record("plugin.event.forward.failed", fields: ["name": event.name, "error": "\(error)"])
-                }
-            }
-        }
+        PlayhouseEvents.relayToDaemon(using: eventClient)
         #if DEBUG
         // A test launch names the parent folder the app starts with, as the macOS app does.
         let environment = ProcessInfo.processInfo.environment
@@ -109,6 +101,8 @@ struct PlayhouseLinuxApp: App {
                     .environment(agentUsageModel)
                     .environment(pluginRegistry)
                     .inspect(.onCreate) { widget in
+                        // GTK's own theme, not the desktop's, before the window's first frame.
+                        playhouse_gtk_pin_theme()
                         LinuxPerfLog.install()
                         Self.addSearchTasksShortcut(to: widget.widgetPointer)
                         playhouse_gtk_disable_inspector_keys(widget.widgetPointer)
@@ -208,9 +202,9 @@ private struct LinuxMainWindow: PHView {
         .preferredColorScheme(appearance == "light" ? .light : .dark)
         // SwiftCrossUI's GTK backend ignores a preferred color scheme (it can't override a
         // window's), so the chosen appearance is set on the environment the views resolve
-        // their adaptive colors from, and on GTK's own widgets.
+        // their adaptive colors from, and on GTK's own widgets, whatever the desktop's theme.
         .environment(\.colorScheme, appearance == "light" ? .light : .dark)
-        .task(id: appearance) { playhouse_gtk_prefer_dark_theme(appearance == "light" ? 0 : 1) }
+        .task(id: appearance) { playhouse_gtk_set_color_scheme(appearance == "light" ? 0 : 1) }
         // The window's activity as its views see it, for the performance log: a menu or popover
         // the window opens leaves it active, as on macOS.
         .onChange(of: scenePhase, initial: true) { _, phase in

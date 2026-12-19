@@ -155,6 +155,14 @@ extension BoardTaskManager {
                         throw BridgeCommandError(code: "operation_failed", message: "GitHub didn't report its head commit.")
                     }
                     let method = try await pullRequestService.merge(record, headOid: head, executable: executable)
+                    // GitHub can queue a merge without completing it. Record only a mergedAt confirmation.
+                    guard let confirmed = try? await pullRequestService.confirmedMerge(record, executable: executable) else { continue }
+                    var updated = task.repositoryWorktrees
+                    if let index = updated.firstIndex(of: record) {
+                        updated[index].isPullRequestMerged = true
+                        task.repositoryWorktrees = updated
+                    }
+                    try await saveConfirmedMerges([confirmed], on: task)
                     merged.append(number)
                     PlayhouseDiagnostics.record("task.pr.autopilot.merged", fields: [
                         "taskID": id.uuidString, "number": String(number), "method": method
@@ -398,11 +406,7 @@ extension BoardTaskManager {
         // A closed pull request has no review state left to act on; the card shows it closed.
         let records = task.repositoryWorktrees.filter { $0.pullRequestNumber != nil && !$0.isPullRequestClosed }
         let states = try await reviewPullRequests(records, includeReviewThreads: includeReviewThreads)
-        try await recordPullRequestOutcomes(
-            task.id,
-            merged: states.filter(\.merged).map(\.worktreePath),
-            closed: states.filter(\.closed).map(\.worktreePath)
-        )
+        try await recordPullRequestOutcomes(task.id, states: states)
         // Pull requests linked by URL alone are read from GitHub by URL, without a checkout.
         let linked = try await reviewLinkedPullRequests(task, includeReviewThreads: includeReviewThreads)
         return states.filter { !$0.closed } + linked
@@ -411,29 +415,33 @@ extension BoardTaskManager {
     /// Persists that these worktrees' linked pull requests merged, so follow-up turns
     /// are told to renew the worktree instead of committing to the finished branch, or
     /// closed unmerged on GitHub, so the card shows them closed and Done doesn't wait on them.
-    package func recordPullRequestOutcomes(_ id: UUID, merged: [String], closed: [String]) async throws {
-        let mergedPaths = Set(merged)
-        let closedPaths = Set(closed)
-        guard !mergedPaths.isEmpty || !closedPaths.isEmpty else { return }
+    private func recordPullRequestOutcomes(_ id: UUID, states: [PullRequestReviewState]) async throws {
+        let outcomes = states.filter { $0.merged || $0.closed }
+        guard !outcomes.isEmpty else { return }
         try await withTaskOperationLock(id) {
             let task = try requireTask(id)
-            var changed = false
-            let records = task.repositoryWorktrees.map { record in
+            var confirmations: [ConfirmedPullRequestMerge] = []
+            let current = task.repositoryWorktrees
+            let records = current.map { record in
+                guard let state = outcomes.first(where: {
+                    $0.worktreePath == record.worktreePath && $0.number == record.pullRequestNumber &&
+                        (record.pullRequestURL == nil || $0.url == record.pullRequestURL ||
+                         (Self.isSamePullRequest($0.url, record.pullRequestURL) &&
+                          $0.url.flatMap { URL(string: $0)?.host?.lowercased() } ==
+                          record.pullRequestURL.flatMap { URL(string: $0)?.host?.lowercased() }))
+                }) else { return record }
                 var record = record
-                guard record.pullRequestNumber != nil else { return record }
-                if !record.isPullRequestMerged, mergedPaths.contains(record.worktreePath) {
+                if state.merged {
                     record.isPullRequestMerged = true
-                    changed = true
+                    confirmations.append(ConfirmedPullRequestMerge(state))
                 }
-                if !record.isPullRequestClosed, closedPaths.contains(record.worktreePath) {
-                    record.isPullRequestClosed = true
-                    changed = true
-                }
+                if state.closed { record.isPullRequestClosed = true }
                 return record
             }
-            guard changed else { return }
-            task.repositoryWorktrees = records
-            try await saveTaskContext(taskID: id)
+            if records != current { task.repositoryWorktrees = records }
+            if records != current || !confirmations.isEmpty {
+                try await saveConfirmedMerges(confirmations, on: task)
+            }
         }
     }
 
@@ -475,10 +483,12 @@ extension BoardTaskManager {
         }
         guard !candidates.isEmpty else { return }
         let executable = try? pullRequestService.resolveExecutable()
-        var updates: [(old: RepositoryWorktreeRecord, new: RepositoryWorktreeRecord, retired: RepositoryWorktreeRecord?)] = []
+        typealias Update = (old: RepositoryWorktreeRecord, new: RepositoryWorktreeRecord, retired: RepositoryWorktreeRecord?, confirmed: ConfirmedPullRequestMerge?)
+        var updates: [Update] = []
         for record in candidates {
             var updated = record
             var retired: RepositoryWorktreeRecord?
+            var confirmed: ConfirmedPullRequestMerge?
             if let branch = try? await worktreeService.checkedOutBranch(record), branch != record.branch {
                 if let problem = await adoptedBranchProblem(branch, for: record, in: task) {
                     // Keeping the recorded branch leaves Review's "switch it back" check in force.
@@ -509,6 +519,10 @@ extension BoardTaskManager {
                         updated.pullRequestNumber = found.number
                         updated.pullRequestURL = found.url
                         updated.isPullRequestMerged = found.isMerged
+                        if found.isMerged {
+                            confirmed = ConfirmedPullRequestMerge(url: found.url, number: found.number,
+                                                                  repository: updated.repositoryPath, targetBranch: found.baseRefName ?? updated.mergeTarget)
+                        }
                         updated.isPullRequestClosed = found.isClosed
                         updated.pullRequestSkippedHead = nil
                         PlayhouseDiagnostics.record("task.pr.detect.found", fields: [
@@ -522,12 +536,12 @@ extension BoardTaskManager {
                     ])
                 }
             }
-            if updated != record { updates.append((record, updated, retired)) }
+            if updated != record { updates.append((record, updated, retired, confirmed)) }
         }
         guard !updates.isEmpty else { return }
         try await withTaskOperationLock(id) {
             let task = try requireTask(id)
-            var applied: [(old: RepositoryWorktreeRecord, new: RepositoryWorktreeRecord, retired: RepositoryWorktreeRecord?)] = []
+            var applied: [Update] = []
             task.repositoryWorktrees = task.repositoryWorktrees.map { current in
                 guard let update = updates.first(where: { $0.old == current }) else { return current }
                 // Another worktree or task may have taken the branch while GitHub answered.
@@ -537,7 +551,7 @@ extension BoardTaskManager {
             }
             guard !applied.isEmpty else { return }
             retirePullRequests(applied.compactMap(\.retired), on: task)
-            try await saveTaskContext(taskID: id)
+            try await saveConfirmedMerges(applied.compactMap(\.confirmed), on: task)
         }
     }
 
@@ -640,7 +654,9 @@ extension BoardTaskManager {
             if current.hasPullRequest, current.pullRequestURL != pullRequest.url || current.branch != branch {
                 retirePullRequests([current], on: task)
             }
-            try await saveTaskContext(taskID: id)
+            let confirmed = ConfirmedPullRequestMerge(url: pullRequest.url, number: pullRequest.number,
+                                                       repository: current.repositoryPath, targetBranch: pullRequest.baseRefName ?? current.mergeTarget)
+            try await saveConfirmedMerges(pullRequest.isMerged ? [confirmed] : [], on: task)
             PlayhouseDiagnostics.record("task.pr.linked", fields: [
                 "taskID": id.uuidString, "worktreePath": record.worktreePath, "number": String(pullRequest.number)
             ])
@@ -774,18 +790,20 @@ extension BoardTaskManager {
                 }
                 // A merged PR's branch is usually deleted on the remote, so there is
                 // nothing left to fetch or push; local work stays committed.
-                var isMerged = record.isPullRequestMerged
-                if !isMerged, let executable {
-                    isMerged = (try? await pullRequestService.isMerged(record, executable: executable)) == true
+                let confirmed: ConfirmedPullRequestMerge?
+                if !record.isPullRequestMerged, let executable {
+                    confirmed = try? await pullRequestService.confirmedMerge(record, executable: executable)
+                } else {
+                    confirmed = nil
                 }
-                if isMerged {
-                    if !record.isPullRequestMerged {
+                if record.isPullRequestMerged || confirmed != nil {
+                    if let confirmed {
                         task.repositoryWorktrees = task.repositoryWorktrees.map { candidate in
                             var candidate = candidate
                             if candidate == record { candidate.isPullRequestMerged = true }
                             return candidate
                         }
-                        try await saveTaskContext(taskID: id)
+                        try await saveConfirmedMerges([confirmed], on: task)
                     }
                     results.append(TaskBranchSyncResult(repositoryPath: record.repositoryPath, action: "pr-merged"))
                     continue

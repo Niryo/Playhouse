@@ -13,6 +13,10 @@ tar -C /src --exclude='Playhouse/.build' --exclude='Playhouse/.swiftpm' -cf - Pl
 cd /work/Playhouse
 cp /src/scripts/linux/Package.resolved Package.resolved
 
+if [[ "$mode" == perf ]]; then
+  exec bash /src/scripts/linux/perf/remote.sh "$@"
+fi
+
 if [[ "$mode" == screens ]]; then
   mkdir -p /ui-results
   manifest=/src/scripts/screen-snapshots/fixtures.json

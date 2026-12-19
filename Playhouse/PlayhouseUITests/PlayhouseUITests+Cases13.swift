@@ -713,7 +713,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Codex chat page keeps every turn after a relaunch")
     }
 
-    // case-contract: test_standalone_chat_page_anchors_jump_and_recall | The standalone chat's pages can be read one at a time: `conversation history --page <page-id> --limit N` returns the window that starts at that page's first message, with earlierMessageCount and laterMessageCount telling how much of the chat lies before and after it, and `--after <message-id>` continues the window forward, so jumping to an old page reads only that page's window rather than every page around it. The windows match the same slices of the full history; an unknown page or message is not_found, combining --before, --after and --page is invalid_argument, and --page on a board task is invalid_argument. In the chat, a compact column of page labels left of the transcript, centered on its height, lists the pages by title (long titles truncated), newest at the bottom, well apart, at most 10 in view at a time with no scroll bar, reading only the 10 newest labels at first and older ones, 10 at a time, only as the column is scrolled up, and shown as soon as the chat opens without waiting for the provider's model list, with the store's pages indexed by chat and age so reading the newest few never sorts the whole chat; clicking a label shows that page from its first message with only its window loaded (the transcript reports Showing earlier), scrolling down loads the following messages, the label of the page at the top of the transcript is marked current, and Latest returns to the newest messages, as does the Jump to bottom arrow centered below the labels, from an earlier page or after scrolling up the newest messages, at once and without the labels moving off the transcript's middle. Unlocked, which is the default, the labels are folded into a long thin handle at the transcript's leading edge halfway down it, and the messages keep their width: hovering the handle slides the labels out and pushes the messages right without narrowing them, widening the chat sidebar by the labels' room, which pushes the board's columns right, instead of reflowing the messages' text, the handle's target reaches the chat's leading edge, so with the chat against the main board sidebar's border, a pointer pushed against that border beside the handle slides them out too, they stay out as the pointer moves from the handle onto them, and moving the pointer off them folds them back in, once, even when the pointer rests beside them where the folding labels pass. The handle stays beside the open labels, thicker, under a small open lock icon that is absent while they are folded, and clicking it locks them open after the pointer leaves, closing the lock while the handle keeps its color, which persists across a relaunch; clicking it again unlocks them, opening the lock, so they fold back into the handle when the pointer leaves; agent replies end at the same right edge as the user's messages. A page separator's Recall button, with a hint that it references that conversation, returns to the bottom of the chat and shows Recalling <title> in the composer; the next message carries that page into the turn through the provider-neutral context-page seeding (the CLI's --context-page), and the indication can be removed and clears after sending. Page windows, labels and recall are Playhouse-owned and shared by Claude and Codex, so one representative provider (Claude) covers the case.
+    // case-contract: test_standalone_chat_page_anchors_jump_and_recall | The standalone chat's pages can be read one at a time: `conversation history --page <page-id> --limit N` returns the window that starts at that page's first message, with earlierMessageCount and laterMessageCount telling how much of the chat lies before and after it, and `--after <message-id>` continues the window forward, so jumping to an old page reads only that page's window rather than every page around it. The windows match the same slices of the full history; an unknown page or message is not_found, combining --before, --after and --page is invalid_argument, and --page on a board task is invalid_argument. In the chat, a compact column of page labels left of the transcript, centered on its height, lists the pages by title (long titles truncated), newest at the bottom, well apart, at most 10 in view at a time with no scroll bar, reading only the 10 newest labels at first and older ones, 10 at a time, only as the column is scrolled up, and shown as soon as the chat opens without waiting for the provider's model list, with the store's pages indexed by chat and age so reading the newest few never sorts the whole chat; clicking a label shows that page from its first message with only its window loaded (the transcript reports Showing earlier), scrolling down loads the following messages, the label of the page at the top of the transcript is marked current, and Latest returns to the newest messages, as does the Jump to bottom arrow centered below the labels, from an earlier page or after scrolling up the newest messages, at once and without the labels moving off the transcript's middle. Unlocked, which is the default, the labels are folded into a long thin handle at the transcript's leading edge halfway down it, and the messages keep their width: a quick pass over the handle leaves the labels folded, and resting the pointer on it slides the labels out and pushes the messages right without narrowing them, widening the chat sidebar by the labels' room, which pushes the board's columns right, instead of reflowing the messages' text, the handle's target reaches the chat's leading edge, so with the chat against the main board sidebar's border, a pointer pushed against that border beside the handle slides them out too, they stay out as the pointer moves from the handle onto them, and moving the pointer off them folds them back in, once, even when the pointer rests beside them where the folding labels pass. The handle stays beside the open labels, thicker, under a small open lock icon that is absent while they are folded, and clicking it locks them open after the pointer leaves, closing the lock while the handle keeps its color, which persists across a relaunch; clicking it again unlocks them, opening the lock, so they fold back into the handle when the pointer leaves; agent replies end at the same right edge as the user's messages. A page separator's Recall button, with a hint that it references that conversation, returns to the bottom of the chat and shows Recalling <title> in the composer; the next message carries that page into the turn through the provider-neutral context-page seeding (the CLI's --context-page), and the indication can be removed and clears after sending. Page windows, labels and recall are Playhouse-owned and shared by Claude and Codex, so one representative provider (Claude) covers the case.
     func test_standalone_chat_page_anchors_jump_and_recall() throws {
         executionTimeAllowance = 360 // It walks 45 pages: jumps, Latest, Jump to bottom, recall, a turn and a relaunch.
         let executable = try installClaudeFixtureExecutable(named: "claude-fixture-chat-page-anchors")
@@ -827,6 +827,38 @@ extension PlayhouseUITests {
         let backlogColumn = element("column-backlog")
         XCTAssertTrue(backlogColumn.exists, "The board's columns show beside the chat.")
         let foldedColumnLeft = backlogColumn.frame.minX
+        let handleFrame = handle.frame
+        let offHandle = element("board-title")
+        func pointerIsOverHandle() -> Bool {
+            guard let pointer = CGEvent(source: nil)?.location else { return false }
+            return handleFrame.contains(pointer)
+        }
+
+        offHandle.hover()
+        XCTAssertFalse(pointerIsOverHandle(), "Start the pass outside the handle.")
+        let briefHoverFinished = DispatchSemaphore(value: 0)
+        var briefHoverDuration: TimeInterval?
+        // Measure the pointer's actual time inside the handle, excluding XCTest's setup time.
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { briefHoverFinished.signal() }
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while !pointerIsOverHandle() {
+                guard ProcessInfo.processInfo.systemUptime < deadline else { return }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            let entry = ProcessInfo.processInfo.systemUptime
+            while pointerIsOverHandle() {
+                guard ProcessInfo.processInfo.systemUptime < deadline else { return }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            briefHoverDuration = ProcessInfo.processInfo.systemUptime - entry
+        }
+        handle.hover()
+        offHandle.hover()
+        XCTAssertEqual(briefHoverFinished.wait(timeout: .now() + 5), .success)
+        XCTAssertLessThan(try XCTUnwrap(briefHoverDuration, "The pointer must enter and leave the handle."), 0.35)
+        XCTAssertEqual(handle.value as? String, "folded", "A quick pass over the handle leaves the titles folded.")
+        XCTAssertFalse(waitUntil({ anchors.exists }, timeout: 0.6), "Leaving the handle cancels the pending reveal.")
         attachScreenshot(named: "chat-page-anchors-folded-into-handle")
         attachElementScreenshot(handle, named: "chat-page-anchors-handle-folded-closeup")
 
@@ -1133,7 +1165,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(anchors.exists)
     }
 
-    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found, and typing goes to the task's composer, never the hidden chat's. Going back to the board shows the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
+    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
     func test_standalone_chat_stays_loaded_behind_open_task() throws {
         _ = try installClaudeFixtureExecutable(named: "claude-fixture-chat-behind-task")
         _ = try runCLI(["settings", "set-default-provider", "claude"])
@@ -1196,6 +1228,7 @@ extension PlayhouseUITests {
         let composers = app.descendants(matching: .any).matching(identifier: "message-composer")
         XCTAssertTrue(waitUntil({ transcripts.count == 1 && composers.count == 1 }, timeout: 5),
                       "Only the task's transcript and composer are found: \(transcripts.count) transcripts, \(composers.count) composers.")
+        XCTAssertFalse(card.exists, "The board behind the task is out of accessibility too: its task card isn't found.")
         // The task's composer lies partly under where the chat is drawn, so a click there reaching
         // it shows the hidden chat takes no clicks, and the keyboard the chat had goes to the task.
         let taskComposer = composers.firstMatch
@@ -1211,6 +1244,7 @@ extension PlayhouseUITests {
 
         element("back-to-board-button").click()
         XCTAssertTrue(chatSidebar.waitToExist(timeout: 5), "Going back shows the chat again.")
+        XCTAssertTrue(card.waitToExist(timeout: 5), "Going back shows the board's cards again.")
         // Read at once: a rebuilt chat would be reading its history, then show only its newest window.
         XCTAssertEqual(transcriptValue(), loadedValue, "The chat shows the same rendered messages, without loading again.")
         XCTAssertEqual(chatSidebar.descendants(matching: .progressIndicator).count, 0, "No loading indicator shows in the chat.")

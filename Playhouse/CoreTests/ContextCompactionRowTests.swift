@@ -22,6 +22,17 @@ final class ContextCompactionRowTests: XCTestCase {
         XCTAssertEqual(rows.map(\.startedAt), [start])
     }
 
+    @MainActor
+    func testRepeatedCompactionStartsAreNeverDeferredPastTurnCleanup() {
+        let recording = ConversationManager.TurnRecording()
+        let activity = compaction("row", startedAt: start)
+        guard case .now = recording.activityWrite(activity, now: start),
+              case .now = recording.activityWrite(activity, now: start.addingTimeInterval(0.1)) else {
+            return XCTFail("Compaction starts must be written before the turn can stop.")
+        }
+        XCTAssertNil(recording.releaseHeldActivity(activity.id, now: start.addingTimeInterval(1)))
+    }
+
     func testElapsedLabelMovesEverySecondWhileTheCompactionRuns() {
         let running = compaction("row", startedAt: start)
         for (seconds, label) in [(-1.0, "0s"), (0, "0s"), (59.9, "59s"), (60, "1m 0s"), (74, "1m 14s")] {

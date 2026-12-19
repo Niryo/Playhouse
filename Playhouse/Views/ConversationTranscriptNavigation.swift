@@ -42,13 +42,13 @@ extension TaskConversationView {
                 isLoadingEarlierConversationMessages = false
                 // A reader who reached the oldest loaded message meanwhile is waiting there.
                 if loaded, renderedConversationMessages.first?.id == oldestLoadedID {
-                    revealOlderConversationMessages()
+                    transcriptScroll.bufferOlderRowsIfNeeded()
                 }
             }
         }
         guard currentStartIndex > 0 else { return }
         oldestRenderedMessageID = allMessages[max(0, currentStartIndex - Self.olderConversationMessageBatchSize)].id
-        // Messages shorter than the viewport leave the reader still near the top.
+        // Short batches can leave the buffer below its target.
         transcriptScroll.didRevealOlderRows()
     }
 
@@ -68,7 +68,7 @@ extension TaskConversationView {
             let earlier = page.messages.filter { !loadedIDs.contains($0.id) }
             messages = earlier + messages
             earlierStoredMessageCount = page.earlierMessageCount ?? 0
-            mergeTimelineActivities(page.timelineActivities, toolCallCounts: page.toolCallCounts)
+            mergeTimelineActivities(page)
             collapsedProgressTurnIDs.formUnion(Self.answeredTurnIDs(in: earlier))
             restoreAnnotations(from: messages, keepingPending: true)
             return !earlier.isEmpty
@@ -112,7 +112,7 @@ extension TaskConversationView {
         let windowStart = conversationMessages.first { $0.id == oldestRenderedMessageID }
         defer {
             keepPendingLocalSteers()
-            mergeTimelineActivities(history.timelineActivities, toolCallCounts: history.toolCallCounts)
+            mergeTimelineActivities(history)
             keepTranscriptPosition(renderedCount: renderedCount, windowStart: windowStart, presentedQuestion: presentedQuestion)
         }
         let incoming = incoming ?? history.messages
@@ -176,15 +176,17 @@ extension TaskConversationView {
         omittedActivityCount = history.omittedActivityCount ?? 0
     }
 
-    /// Adds a history read's placed tool calls, replacing earlier copies of the
-    /// same calls, and drops calls whose message is no longer loaded.
-    package func mergeTimelineActivities(_ incoming: [ConversationActivity], toolCallCounts counts: [String: Int]? = nil) {
-        let incomingIDs = Set(incoming.map(\.id))
-        let loadedMessageIDs = Set(messages.map(\.id))
-        toolCallCounts = toolCallCounts.merging(counts ?? [:]) { $1 }.filter { loadedMessageIDs.contains($0.key) }
-        timelineActivities = (timelineActivities.filter { !incomingIDs.contains($0.id) } + incoming).filter {
-            $0.afterMessageID.map(loadedMessageIDs.contains) == true
-        }
+    /// A history page replaces the calls on its own messages. The same group can
+    /// arrive as individual live calls and then as one settled summary.
+    package func mergeTimelineActivities(_ history: ConversationHistory?) {
+        let covered = Set(history?.messages.map(\.id) ?? [])
+        let loaded = Set(messages.map(\.id))
+        toolCallCounts = toolCallCounts.filter { loaded.contains($0.key) && !covered.contains($0.key) }
+        toolCallCounts.merge(history?.toolCallCounts ?? [:]) { _, new in new }
+        timelineActivities = timelineActivities.filter {
+            guard let anchor = $0.afterMessageID else { return false }
+            return loaded.contains(anchor) && !covered.contains(anchor)
+        } + (history?.timelineActivities ?? []).filter { $0.afterMessageID.map(loaded.contains) == true }
     }
 
     /// The newest question the user sent themselves.
@@ -196,7 +198,7 @@ extension TaskConversationView {
     /// the top of the viewport. A turn that is running, or a question form waiting below it,
     /// opens at the end of the transcript instead and follows what arrives. A turn too long to
     /// render at once opens at its end on its newest messages, and the messages above them
-    /// render until they fill the viewport (see `openingWindowStartID`).
+    /// render after the first layout to fill the viewport and buffer older history.
     package func presentLatestConversationTurn() {
         // A reload leaves any earlier chat page the reader had jumped to.
         renderedWindowEndID = nil
@@ -208,14 +210,14 @@ extension TaskConversationView {
         }
         oldestRenderedMessageID = windowStartID
         // The newest question is already in view, so it is not one that was just sent.
-        lastScrolledUserMessageID = latestSentQuestion?.id
+        transcriptScroll.lastScrolledUserMessageID = latestSentQuestion?.id
         // A pending question form renders below the newest turn and must be fully reachable,
         // Submit included. A conversation with no thread yet, as right after a provider switch,
         // has no form: no request is not a request for no thread.
         let hasQuestionForm = userInputRequest.map { $0.threadID == task.activeConversationID } ?? false
         let opensOnQuestion = windowStartID == turnStartID
         transcriptScroll.pin(isResponding || hasQuestionForm || !opensOnQuestion ? .bottom : .latestTurn)
-        if !opensOnQuestion { transcriptScroll.fillViewportWithOlderRows() }
+        transcriptScroll.bufferOlderRowsAfterOpening(startingAt: windowStartID)
     }
 
     /// A question that was just sent lands at the top of the viewport while its answer streams in
@@ -224,8 +226,8 @@ extension TaskConversationView {
     /// unless they scroll up.
     package func presentNewlySentQuestion() {
         guard hasLoadedConversation, !isLoadingHistory,
-              let question = latestSentQuestion, question.id != lastScrolledUserMessageID else { return }
-        lastScrolledUserMessageID = question.id
+              let question = latestSentQuestion, question.id != transcriptScroll.lastScrolledUserMessageID else { return }
+        transcriptScroll.lastScrolledUserMessageID = question.id
         // A question sent while reading an earlier chat page is shown where it lands.
         if isBrowsingEarlierMessages { returnToLatestMessages() }
         transcriptScroll.pin(.bottom, animated: true)
@@ -246,10 +248,10 @@ extension TaskConversationView {
             }
             oldestRenderedMessageID = renamedStart?.id ?? allMessages[max(0, allMessages.count - renderedCount)].id
         }
-        if let presentedQuestion, presentedQuestion.id == lastScrolledUserMessageID,
+        if let presentedQuestion, presentedQuestion.id == transcriptScroll.lastScrolledUserMessageID,
            let question = latestSentQuestion, question.id != presentedQuestion.id,
            MentionText.sameUserText(question.text, presentedQuestion.text) {
-            lastScrolledUserMessageID = question.id
+            transcriptScroll.lastScrolledUserMessageID = question.id
         }
     }
 
@@ -393,6 +395,7 @@ extension TaskConversationView {
             // A live call of the latest turn still changes after it joins its message's rows.
             for tool in context.inlineTools[message.id] ?? [] {
                 hasher.combine(tool.id)
+                hasher.combine(tool.deferredToolCalls)
                 hasher.combine(tool.status)
                 hasher.combine(tool.output?.utf16.count ?? 0)
                 hasher.combine(tool.callTokenUsage?.summary)
@@ -503,7 +506,10 @@ extension TaskConversationView {
         ToolCallGroups(
             activities: context.inlineTools[message.id] ?? [],
             identifierPrefix: "conversation-tool-group",
-            expansion: toolCallExpansion
+            expansion: toolCallExpansion,
+            loadCalls: { activity, offset in
+                try await conversationManager.toolCalls(taskID: task.id, activity: activity, offset: offset)
+            }
         ) { activity in
             if let pageID = activity.recalledChatPageID {
                 ChatPageRecallRow(activityID: activity.id, pageID: pageID)

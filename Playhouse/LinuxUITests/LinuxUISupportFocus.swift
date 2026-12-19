@@ -28,20 +28,8 @@ extension LinuxUIFixture {
 
     /// The X window id of the app's largest visible window.
     func mainWindowID() throws -> String {
-        let ids = String(decoding: try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)]), as: UTF8.self)
-            .split(separator: "\n").map(String.init)
-        var best: (id: String, area: Int)?
-        for id in ids {
-            let shape = String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id]), as: UTF8.self)
-            var values: [String: Int] = [:]
-            for line in shape.split(separator: "\n") {
-                let parts = line.split(separator: "=")
-                if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
-            }
-            let area = (values["WIDTH"] ?? 0) * (values["HEIGHT"] ?? 0)
-            if area > (best?.area ?? 0) { best = (id, area) }
-        }
-        guard let best else { throw LinuxUITestFailure(message: "Playhouse has no visible window") }
+        let best = try appWindowFrames().max { $0.frame[2] * $0.frame[3] < $1.frame[2] * $1.frame[3] }
+        guard let best, best.frame[2] * best.frame[3] > 0 else { throw LinuxUITestFailure(message: "Playhouse has no visible window") }
         return best.id
     }
 
@@ -255,14 +243,9 @@ extension LinuxUIFixture {
         let ids = String(decoding: try command("/usr/bin/xdotool", ["search", "--onlyvisible", "--pid", String(app.processIdentifier)], status: nil), as: UTF8.self)
             .split(separator: "\n").map(String.init).filter { $0 != main }
         for id in ids {
-            let shape = String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id], status: nil), as: UTF8.self)
-            var values: [String: Int] = [:]
-            for line in shape.split(separator: "\n") {
-                let parts = line.split(separator: "=")
-                if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
-            }
-            guard let x = values["X"], let y = values["Y"], let width = values["WIDTH"], let height = values["HEIGHT"],
-                  width > 1, height > 1 else { continue }
+            let frame = try xWindowFrame(id)
+            let (x, y, width, height) = (frame[0], frame[1], frame[2], frame[3])
+            guard width > 1, height > 1 else { continue }
             let horizontalGap = max(0, max(element.left - (x + width), x - element.right))
             let verticalGap = max(0, max(element.top - (y + height), y - element.bottom))
             if horizontalGap <= distance && verticalGap <= distance { return [x, y, width, height] }

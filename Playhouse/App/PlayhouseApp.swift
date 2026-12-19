@@ -49,15 +49,7 @@ struct PlayhouseApp: App {
         // The built-in plugins' services run in the daemon; a change this
         // window saves itself (a card dragged to Review) reaches them there.
         let eventClient = DaemonClient()
-        PluginServiceHost.forward = { event in
-            Task { @MainActor in
-                do {
-                    try await eventClient.call("plugin.event", ["name": .string(event.name), "payload": BridgeValue(plugin: .object(event.payload))])
-                } catch {
-                    PlayhouseDiagnostics.record("plugin.event.forward.failed", fields: ["name": event.name, "error": "\(error)"])
-                }
-            }
-        }
+        PlayhouseEvents.relayToDaemon(using: eventClient)
         #if DEBUG
         if let suiteName = environment["PLAYHOUSE_E2E_DEFAULTS_SUITE"],
            let isolatedPreferences = UserDefaults(suiteName: suiteName) {
@@ -120,7 +112,9 @@ struct PlayhouseApp: App {
         .defaultSize(width: 1000, height: 760)
 
         Settings {
+            // The Settings window's height; each tab's form fills it and sets the width.
             WorkspaceSettingsView()
+                .frame(height: 420)
                 .environment(updateController)
                 .defaultAppStorage(appPreferences)
         }

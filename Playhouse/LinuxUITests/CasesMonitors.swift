@@ -3,6 +3,8 @@ import Foundation
 extension LinuxUIFixture {
     static let casesMonitors: [String: LinuxUICase] = [
         "test_monitor_configuration_and_history": { try $0.test_monitor_configuration_and_history() },
+        "test_monitor_resumes_task_on_done_event": { try $0.test_monitor_resumes_task_on_done_event() },
+        "test_monitor_subscribes_to_app_events": { try $0.test_monitor_subscribes_to_app_events() },
         "test_monitor_poll_lifecycle": { try $0.test_monitor_poll_lifecycle() },
         "test_monitor_timeout_cancel_and_recover": { try $0.test_monitor_timeout_cancel_and_recover() },
         "test_monitor_claude_unattended_prompt": { try $0.test_monitor_claude_unattended_prompt() },
@@ -10,16 +12,17 @@ extension LinuxUIFixture {
         "test_monitor_opencode_unattended_prompt": { try $0.test_monitor_opencode_unattended_prompt() },
     ]
 
-    private func monitorConfig(
+    func monitorConfig(
         name: String = "Issue monitor", stop: String = "exit 1",
         action: String = #""$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" --message "Poll action ran""#,
-        kind: String = "script", provider: String? = nil, timeout: Int = 60, ttl: Int? = nil, deleteWhenDone: Bool = false
+        kind: String = "script", provider: String? = nil, timeout: Int = 60, ttl: Int? = nil, deleteWhenDone: Bool = false, eventTrigger: [String: Any]? = nil
     ) throws -> String {
         var value: [String: Any] = [
             "name": name, "workingDirectory": workspace, "intervalSeconds": 60,
             "stopCondition": ["kind": kind, "text": stop], "action": ["kind": kind, "text": action],
             "timeoutSeconds": timeout, "deleteWhenDone": deleteWhenDone
         ]
+        value["eventTrigger"] = eventTrigger
         value["provider"] = provider
         value["ttlSeconds"] = ttl
         let path = dataDirectory.appendingPathComponent("monitor-config.json")
@@ -27,16 +30,16 @@ extension LinuxUIFixture {
         return path.path
     }
 
-    private func createMonitor(_ config: String, environment: [String: String] = [:]) throws -> String {
+    func createMonitor(_ config: String, environment: [String: String] = [:]) throws -> String {
         try unwrap(cli(["monitor", "create", "--config", config], extraEnvironment: environment)["id"] as? String, "Monitor ID")
     }
 
-    private func monitorHistory(_ id: String, environment: [String: String] = [:]) throws -> [String] {
+    func monitorHistory(_ id: String, environment: [String: String] = [:]) throws -> [String] {
         let response = try runCLI(["monitor", "history", id], extraEnvironment: environment)
         return (response["result"] as? [[String: Any]] ?? []).compactMap { $0["message"] as? String }
     }
 
-    private func monitorsPopover() throws {
+    func monitorsPopover() throws {
         if try query("monitor-new") == nil { try click(waitFor("monitors-sidebar")) }
         _ = try waitFor("monitor-new")
     }
@@ -60,9 +63,11 @@ extension LinuxUIFixture {
         _ = try cli(["schedule", "tick", "--now", now], extraEnvironment: environment)
     }
 
-    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
+    // case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
     func test_monitor_configuration_and_history() throws {
         try launchApp()
+        try assertNativeHelpText(for: "monitors-sidebar", equals: "Set up recurring checks and jobs")
+        try attach("monitor-hover-help")
         try monitorsPopover()
         _ = try waitFor("monitors-empty")
         try click(waitFor("monitor-new"))
@@ -187,6 +192,117 @@ extension LinuxUIFixture {
         try monitorTick(31)
         try waitUntil { try self.query("monitor-name-\(expiring)") == nil }
         _ = try waitFor("monitor-name-\(id)")
+    }
+
+    // case-contract: test_monitor_resumes_task_on_done_event | An event monitor ignores Done transitions of other tasks and interval ticks, then sends a follow-up to a Waiting Response task once its specified prerequisite moves to Done. Repeating the transition leaves one follow-up, and monitor delivery works with the pull request mode service disabled.
+    func test_monitor_resumes_task_on_done_event() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        func task(_ name: String) throws -> String {
+            try unwrap(try cli(["task", "create", "--title", name, "--prompt", Self.fixtureTaskPrompt, "--provider", "codex"])["id"] as? String, "Task ID")
+        }
+        let source = try task("Prerequisite")
+        let other = try task("Other task")
+        let waiting = try task("Waiting task")
+        try seedTaskStatus("Review", taskIDs: [source, other])
+        _ = try runCLI(["plugin", "disable", "--id", "pull-request-mode"])
+        let message = "Resume after the prerequisite"
+        let action = #""$PLAYHOUSE_CLI" conversation send \#(waiting) --message "\#(message)" --answer color=Blue --answer token=fixture-secret"#
+        let config = try monitorConfig(name: "Resume Waiting task", action: action, eventTrigger: [
+            "name": "task.statusChanged", "fields": ["taskID": source, "to": "Done"], "once": true
+        ])
+        let id = try createMonitor(config)
+        try launchApp(defaultParent: fixture.parent.path)
+        try openTask(named: "Waiting task")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Waiting task", reportCompletedOutcome: false)
+        try click(waitFor("back-to-board-button"))
+        _ = try runCLI(["task", "move", other, "Done"])
+        try monitorTick(61)
+        try monitorsPopover()
+        _ = try waitFor("monitor-status-\(id)", containing: "Never run")
+        try click(waitFor("monitors-sidebar"))
+        try moveTaskToDone(taskID: source)
+        try monitorsPopover()
+        _ = try waitFor("monitor-status-\(id)", containing: "Done", timeout: .seconds(30))
+        try seedTaskStatus("Review", taskIDs: [source])
+        _ = try runCLI(["task", "move", source, "Done"])
+        try click(waitFor("monitors-sidebar"))
+        try openTask(named: "Waiting task")
+        _ = try waitFor("user-message-*", containing: message)
+        let history = try runCLI(["conversation", "history", waiting])["result"] as? [String: Any]
+        let messages = history?["messages"] as? [[String: Any]] ?? []
+        let count = messages.filter { $0["role"] as? String == "user" && $0["text"] as? String == message }.count
+        try assert(count == 1, "The monitor submitted one follow-up")
+        try attach("The event monitor resumed the Waiting Response task")
+    }
+
+    // case-contract: test_monitor_subscribes_to_app_events | Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields.
+    func test_monitor_subscribes_to_app_events() throws {
+        func subscribe(_ name: String, event: String, expected: String, fields: [String: String]? = nil,
+                       payloadValue: String? = nil) throws -> String {
+            var action = #"""
+                grep -Fq '"\#(expected)"' "$PLAYHOUSE_MONITOR_EVENT_FILE" || exit 1
+                """#
+            if let payloadValue {
+                action += "\n" + #"grep -Fiq "\#(payloadValue)" "$PLAYHOUSE_MONITOR_EVENT_FILE""#
+            }
+            var trigger: [String: Any] = ["name": event, "once": true]
+            trigger["fields"] = fields
+            let config = try monitorConfig(name: name, action: action, eventTrigger: trigger)
+            return try createMonitor(config)
+        }
+        func status(_ id: String, contains text: String) throws {
+            _ = try waitFor("monitor-status-\(id)", containing: text, timeout: .seconds(20))
+        }
+
+        let launch = try subscribe("App launched", event: "app.launched", expected: "app.launched")
+        try launchApp(defaultParent: fixture.parent.path)
+        let created = try subscribe("Task created", event: "task.created", expected: "task.created",
+                                    fields: ["title": "Watched task"])
+        try createTaskFixture(title: "Other task", roots: [])
+        try monitorTick(61)
+        try monitorsPopover()
+        try status(launch, contains: "Done")
+        try status(created, contains: "Never run")
+        try attach("App launch delivered and unrelated task ignored")
+        try click(waitFor("monitors-sidebar"))
+        let other = try taskID(named: "Other task")
+        try seedTaskStatus("Review", taskIDs: [other])
+        let moved = try subscribe("Task status changed", event: "*", expected: "task.statusChanged",
+                                  fields: ["taskID": other], payloadValue: "Done")
+        _ = try runCLI(["task", "move", other, "Done"])
+        try monitorsPopover()
+        try status(moved, contains: "Done")
+        try attach("Wildcard monitor received a status transition")
+        try click(waitFor("monitors-sidebar"))
+        _ = try runCLI(["monitor", "remove", moved])
+        try createTaskFixture(title: "Watched task", roots: [])
+        let task = try taskID(named: "Watched task")
+        try monitorsPopover()
+        try status(created, contains: "Done")
+        try click(waitFor("monitors-sidebar"))
+        let updated = try subscribe("Task updated", event: "*", expected: "task.updated",
+                                    fields: ["title": "Renamed task"], payloadValue: task)
+        _ = try runCLI(["task", "rename", task, "--title", "Renamed task"])
+        try monitorsPopover()
+        try status(updated, contains: "Done")
+        try click(waitFor("monitors-sidebar"))
+        let deleted = try subscribe("Task deleted", event: "*", expected: "task.deleted",
+                                    fields: ["taskID": task], payloadValue: task)
+        try rightClick(waitFor("task-card-\(task)"))
+        try click(waitFor("delete-task-menu-item"))
+        try click(waitFor("confirm-delete-task-button"))
+        try monitorsPopover()
+        try status(deleted, contains: "Done")
+        try attach("App event monitors completed")
+        try click(waitFor("monitors-sidebar"))
+        let changed = try subscribe("Plugin state changed", event: "plugin.stateChanged", expected: "plugin.stateChanged",
+                                    fields: ["pluginID": "pull-request-mode", "key": "monitor-fixture"],
+                                    payloadValue: "value from plugin")
+        _ = try runCLI(["plugin", "state", "--id", "pull-request-mode", "--key", "monitor-fixture",
+                        "--value", #""value from plugin""#])
+        try monitorsPopover()
+        try status(changed, contains: "Done")
+        try attach("Targeted plugin state event delivered")
     }
 
     // case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.

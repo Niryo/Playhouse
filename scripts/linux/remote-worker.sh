@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+seat=()
+if [[ "$1" == home-perf ]]; then
+  [[ "$(id -un)" == home ]]
+  mkdir -p "$HOME/playhouse-seat-runner"
+  cd "$HOME/playhouse-seat-runner"
+  [[ "$(pwd -P)" == /home/home/playhouse-seat-runner ]]
+  exec 9<"$3/lock"
+else
+cd "$HOME/playhouse-runner"
+[[ "$(id -un)" == playhouse-test && "$(pwd -P)" == /home/playhouse-test/playhouse-runner ]] || exit 2
+mkdir -p state
+exec 9>state/lock
+fi
+root="$PWD"
+mkdir -p state
+
+podman=(podman --root "$root/engine/storage" --runroot "$root/runroot")
+image=localhost/playhouse-runner
+container=playhouse-test-run
+
+if [[ "${1:-}" == status ]]; then
+  flock -n 9 || { echo "Playhouse runner is busy."; exit 0; }
+else
+  flock -w 3600 9 || { echo "Playhouse runner is busy." >&2; exit 75; }
+fi
+
+delete_directory() {
+  "${podman[@]}" unshare python3 - "$1" <<'PY'
+import pathlib, shutil, sys
+
+directory = pathlib.Path(sys.argv[1])
+if directory.exists():
+    shutil.rmtree(directory)
+PY
+}
+
+cleanup() {
+  if "${podman[@]}" container exists "$container"; then
+    "${podman[@]}" rm -fv "$container" >/dev/null || return
+  else
+    local status=$?
+    [[ "$status" == 1 ]] || return "$status"
+  fi
+  if [[ -d "$root/run" ]]; then
+    "${podman[@]}" unshare python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$root/run"
+  fi
+}
+
+mkdir -p slot engine/context runroot
+action="${1:-}"
+shift
+revision="${1:-}"
+shift
+case "$action" in
+  status)
+    "${podman[@]}" unshare du -sh engine slot runroot state
+    if [[ -d run ]]; then "${podman[@]}" unshare du -sh run; fi
+    "${podman[@]}" ps -a
+    "${podman[@]}" images
+    exit
+    ;;
+  clean)
+    cleanup
+    exit
+    ;;
+  home-perf)
+    shift
+    mode=perf
+    session=$(loginctl show-seat seat0 -p ActiveSession --value)
+    [[ -n "$session" ]]
+    for property in Name=home Type=x11 Active=yes LockedHint=no Display=:0; do
+      loginctl show-session "$session" | grep -Fx "$property" >&2
+    done
+    DISPLAY=:0 glxinfo -B | grep 'Accelerated: yes' >&2
+    seat=(--device=/dev/dri/renderD128 --device=/dev/dri/card0 -v /tmp/.X11-unix/X0:/tmp/.X11-unix/X0:ro
+          -v "$root/run/auth:/seat-auth:ro" -e XAUTHORITY=/seat-auth -e DISPLAY=:0 -e PERF_NATIVE=1 -e PERF_NATIVE_GL=1)
+    ;;
+  core|bridge|ui|screens|atoms|perf) mode="$action" ;;
+  *) exit 2 ;;
+esac
+cleanup
+trap 'status=$?; cleanup || { echo "Runner cleanup failed." >&2; if (( status == 0 )); then status=1; fi; }; exit "$status"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# One lock covers upload, build, test, artifact streaming and cleanup.
+: > state/snapshot
+snapshot="$root/run/source.tar.gz"
+mkdir -p run
+if [[ "$action" == home-perf ]]; then
+  # Keep the inhibitor on a private DBus connection until the worker exits.
+  mkfifo run/guard-ready
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" python3 -c '
+import os, time, sys
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+bus.call_sync("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+              "org.freedesktop.ScreenSaver", "Inhibit",
+              GLib.Variant("(ss)", ("Playhouse", "Reserved X11 benchmark")),
+              GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
+print("ready", flush=True)
+while os.getppid() == int(sys.argv[1]):
+    time.sleep(1)
+' "$$" 9>&- >run/guard-ready &
+  IDLE_GUARD_PID=$!
+  read -r -t 10 ready <run/guard-ready
+  [[ "$ready" == ready ]]
+  xauth nlist :0 | sed 's/^..../ffff/' | xauth -f run/auth nmerge -
+  test -s run/auth
+fi
+timeout 5m cat > "$snapshot"
+snapshot_hash="$(sha256sum "$snapshot" | cut -d' ' -f1)"
+delete_directory "$root/slot/src"
+mkdir -m 755 slot/src
+(umask 022; timeout 5m tar -xzf "$snapshot" -C slot/src)
+image_key="$(sha256sum slot/src/scripts/linux/Dockerfile | cut -d' ' -f1)"
+lock_key="$(sha256sum slot/src/scripts/linux/Package.resolved | cut -d' ' -f1)"
+rm "$snapshot"
+build_key="$image_key-$lock_key"
+if [[ -d slot/build ]] && {
+  [[ "$build_key" != "$(cat state/build-key 2>/dev/null || true)" ]] ||
+  (( $("${podman[@]}" unshare du -sk slot/build | cut -f1) > 12582912 ))
+}; then
+  echo "Replacing the Swift build cache." >&2
+  delete_directory "$root/slot/build"
+fi
+if (( $(df -Pk "$root" | awk 'END {print $4}') < 15728640 )); then
+  echo "Playhouse runner requires at least 15 GiB free before starting." >&2
+  exit 1
+fi
+if [[ "$image_key" != "$(cat state/image-key 2>/dev/null || true)" ]] ||
+   ! "${podman[@]}" image exists "$image"; then
+  : > state/image-key
+  if "${podman[@]}" image exists "$image"; then
+    "${podman[@]}" image rm -f "$image" >&2
+  fi
+  sed '1s@^FROM swift:@FROM docker.io/library/swift:@' \
+    slot/src/scripts/linux/Dockerfile > engine/context/Dockerfile
+  if [[ "$action" == home-perf ]]; then
+    echo 'RUN apt-get update && apt-get install -y mesa-utils libgl1-mesa-dri libgtk-4-bin gir1.2-gtk-4.0' >> engine/context/Dockerfile
+  fi
+  timeout -k 30s 30m "${podman[@]}" build --layers=false --force-rm \
+    -t "$image" engine/context >&2
+  printf '%s\n' "$image_key" > state/image-key
+fi
+if [[ -d slot/build ]]; then
+  if [[ ! -f slot/build/.compiled ]]; then
+    echo "Removing incomplete Swift compiler output." >&2
+    delete_directory "$root/slot/build/out"
+    delete_directory "$root/slot/build/perf-scratch"
+    delete_directory "$root/slot/build/x86_64-unknown-linux-gnu"
+    "${podman[@]}" unshare bash -c 'rm -f slot/build/build.db slot/build/build.db-*'
+  fi
+  echo "Reusing the Swift build cache." >&2
+else
+  echo "Starting with an empty Swift build cache." >&2
+fi
+mkdir -p slot/build run/artifacts
+"${podman[@]}" unshare chmod 755 slot/build run/artifacts
+printf '%s\n' "$build_key" > state/build-key
+destination=/ui-results
+if [[ "$mode" == atoms ]]; then destination=/atom-results; fi
+limit=2700
+if [[ "$mode" == perf ]]; then limit=10800; fi
+result=0
+if [[ "$action" == home-perf ]]; then
+  kill -0 "$IDLE_GUARD_PID"
+  [[ "$(loginctl show-seat seat0 -p ActiveSession --value)" == "$session" ]]
+fi
+"${podman[@]}" run "${seat[@]}" --rm --memory=5g --memory-swap=5g --pull=never --init --timeout "$limit" --name "$container" \
+  -v "$root/slot/src:/src:ro" -v "$root/slot/build:/build" \
+  -v "$root/run/artifacts:$destination" \
+  -e "PLAYHOUSE_PERF_REVISION=$revision" -e "PLAYHOUSE_PERF_SNAPSHOT=$snapshot_hash" \
+  -e PLAYHOUSE_SOURCE_CHECKOUT=/src \
+  -e PLAYHOUSE_SOURCE_WORKTREE=/src -e PLAYHOUSE_SOURCE_PRIMARY_WORKTREE=/src \
+  -w /src/Playhouse "$image" bash -c '
+    swift() {
+      case "$1" in
+        build|test)
+          local subcommand="$1"
+          shift
+          rm -f /build/.compiled
+          # SwiftBuild can launch many frontends even at --jobs 1.
+          command swift "$subcommand" --build-system native -debug-info-format none --jobs 1 \
+            -Xswiftc -driver-batch-size-limit -Xswiftc 8 "$@" || return $?
+          touch /build/.compiled
+          ;;
+        *) command swift "$@" ;;
+      esac
+    }
+    export -f swift
+    exec bash /src/scripts/linux/test-in-container.sh "$@"
+  ' runner /build "$mode" "$@" >&2 || result=$?
+"${podman[@]}" unshare tar -C run/artifacts -cf - .
+exit "$result"

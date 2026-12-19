@@ -23,22 +23,39 @@ package enum POSIX {
     // Linux branch of POSIX, for the privileged package helper.
     package static var isEffectiveRoot: Bool { Glibc.geteuid() == 0 }
 
-    package static func openOwnedRegularFile(_ url: URL, owner: UInt32) throws -> FileHandle {
-        let descriptor = Glibc.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+    #endif
+
+    package static func openOwnedRegularFile(_ url: URL, owner: UInt32? = nil) throws -> FileHandle {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        return try checkedRegularFile(descriptor, owner: owner ?? geteuid(), singleLink: false)
+    }
+
+    /// Open the assigned staging leaf without following links in the managed directory.
+    package static func openArtifactStagingFile(_ url: URL) throws -> FileHandle {
+        let directory = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw posixError() }
+        defer { close(directory) }
+        let descriptor = openat(directory, url.lastPathComponent, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        return try checkedRegularFile(descriptor, owner: geteuid(), singleLink: true)
+    }
+
+    private static func checkedRegularFile(_ descriptor: Int32, owner: UInt32, singleLink: Bool) throws -> FileHandle {
         guard descriptor >= 0 else { throw posixError() }
         var information = stat()
-        guard Glibc.fstat(descriptor, &information) == 0 else {
+        guard fstat(descriptor, &information) == 0 else {
             let error = posixError()
-            _ = Glibc.close(descriptor)
+            _ = close(descriptor)
             throw error
         }
-        guard (information.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), information.st_uid == owner else {
-            _ = Glibc.close(descriptor)
+        guard (information.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), information.st_uid == owner,
+              !singleLink || information.st_nlink == 1 else {
+            _ = close(descriptor)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
         }
         return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     }
 
+    #if os(Linux)
     package static func readLaunchAcknowledgement(timeout: Duration) throws -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {

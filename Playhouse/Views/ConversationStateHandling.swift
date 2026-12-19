@@ -76,6 +76,7 @@ extension TaskConversationView {
             // messages before the rows the transcript shows of them are settled.
             // Buffered text arrived before this history, so it applies first, as it would have unbuffered.
             flushStreamedTextDeltas()
+            let pendingBubble = messages.last { $0.id == submittedPromptBubbleID }
             messages = history.messages
             appliedHistory = true
             earlierStoredMessageCount = history.earlierMessageCount ?? 0
@@ -98,7 +99,7 @@ extension TaskConversationView {
             applyHistoryActivities(history)
             timelineActivities = []
             toolCallCounts = [:]
-            mergeTimelineActivities(history.timelineActivities, toolCallCounts: history.toolCallCounts)
+            mergeTimelineActivities(history)
             providerBoundaries = history.providerBoundaries
             let defaults = WorkspaceSettings.preferencesStore
             if let data = defaults.data(forKey: goalAchievementTimelineDefaultsKey),
@@ -108,20 +109,12 @@ extension TaskConversationView {
             currentGoalGenerationID = defaults.string(forKey: goalGenerationDefaultsKey)
             currentGoalObjective = defaults.string(forKey: goalGenerationObjectiveDefaultsKey)
             currentGoalTimeBaselineSeconds = defaults.object(forKey: goalGenerationTimeBaselineDefaultsKey) as? Double
-            // A pending submitted prompt is shown as a bubble unless its text is already in the
-            // loaded transcript. Only the flag decides draft restoration: `savedPrompt` otherwise
-            // holds the last sent prompt, which can sit beyond the loaded page.
             let pendingSubmittedPrompt = reconciled.map(\.pendingSubmittedPrompt) ?? task.pendingSubmittedPrompt
             let hasUnsentDraft = reconciled?.hasUnsentDraft ?? task.hasUnsentDraft
             let status = reconciled.flatMap { TaskStatus(rawValue: $0.status) } ?? task.status
             let hasPendingSubmittedPrompt = pendingSubmittedPrompt != nil
-            if let submittedPrompt = pendingSubmittedPrompt,
-               !submittedPrompt.isEmpty,
-               !history.messages.contains(where: { $0.role == .user && MentionText.sameUserText($0.text, submittedPrompt) }),
-               // The saved prompt stands in for a recovery prompt the transcript keeps as sent.
-               !(submittedPrompt == PrivatePromptPlaceholder.recoveryAnswer
-                   && history.messages.contains(where: { $0.role == .user && PrivatePromptPlaceholder.isRecoveryAnswer($0.text) })) {
-                messages.append(ConversationMessage(id: UUID().uuidString, role: .user, text: submittedPrompt))
+            if let bubble = submittedPromptBubble(in: history, retaining: pendingBubble) {
+                messages.append(bubble)
             }
             // A marked draft is unsent by definition: steering, queueing, and sending clear it.
             let savedDraft = hasUnsentDraft ? (reconciled.map(\.savedPrompt) ?? task.savedPrompt) ?? "" : ""
@@ -133,10 +126,14 @@ extension TaskConversationView {
                 composerDraft.lastSavedDraftEdit = reconciled?.draftEditedAt
                     ?? (hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt) : nil)
                 composerDraft.settledText = savedDraft
-                draft = savedDraft
+                recordDraftEvent("restored", origin: "history", fields: [
+                    "storedDraftBytes": String(savedDraft.utf8.count),
+                    "hasStoredDraft": String(hasUnsentDraft)
+                ])
+                replaceDraft(savedDraft, origin: "restore")
             } else if isDraftUnsaved {
                 // Autosave skips a reload, so save text that was still waiting for it.
-                persistDraft()
+                persistDraft(origin: "history_reload")
             }
             if !isPreparingSubmittedMessage, restoresDraftImages, pendingImages.isEmpty {
                 pendingImages = (reconciled?.draftImageDataURLs ?? task.draftImageDataURLs).compactMap { dataURL in
@@ -180,6 +177,7 @@ extension TaskConversationView {
             oldestRenderedMessageID = openingWindowStartID
             activeGoal = await goalRead.value
             if let activeGoal {
+                goalStatusUpdatedAt = .now
                 reconcileGoalGeneration(with: activeGoal)
                 if activeGoal.status == "complete",
                    let generationID = currentGoalGenerationID,
@@ -193,7 +191,6 @@ extension TaskConversationView {
                     persistGoalAchievementTimeline()
                 }
             }
-            goalStatusUpdatedAt = .now
         } catch {
             errorMessage = error.localizedDescription
             // History failed, but an unanswered question stays answerable.
@@ -252,10 +249,10 @@ extension TaskConversationView {
     /// "Default" placeholder just because the live fetch hasn't returned yet.
     /// Reads for the provider the window shows, which a switch changes before it is saved.
     package func primeModelOptionsFromCache() {
-        selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? provider.defaultModelID
-        selectedEffort = (try? conversationManager.effort(taskID: task.id)) ?? .medium
+        modelSelection.selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? provider.defaultModelID
+        modelSelection.selectedEffort = (try? conversationManager.effort(taskID: task.id)) ?? .medium
         if let cachedModels = try? conversationManager.cachedModels(taskID: task.id, provider: provider), !cachedModels.isEmpty {
-            modelOptions = cachedModels.newestVersionPerFamily()
+            modelSelection.modelOptions = cachedModels.newestVersionPerFamily()
         }
     }
 
@@ -264,19 +261,19 @@ extension TaskConversationView {
         // The daemon lists the saved provider's models; a switch still saving loads them once saved.
         guard !isSwitchingProvider else { return }
         let refreshedProvider = provider
-        let selectionAtRefreshStart = selectedModelID
+        let selectionAtRefreshStart = modelSelection.selectedModelID
         do {
             let models = try await conversationManager.models(taskID: task.id)
             // A switch while the list loaded shows the other provider's models instead.
             guard provider == refreshedProvider else { return }
-            modelOptions = models
-            if selectedModelID == selectionAtRefreshStart {
-                selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? selectedModelID
+            modelSelection.modelOptions = models
+            if modelSelection.selectedModelID == selectionAtRefreshStart {
+                modelSelection.selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? modelSelection.selectedModelID
             }
-            if !currentEffortChoices.contains(selectedEffort) {
-                selectedEffort = currentEffortChoices.contains(.medium) ? .medium : currentEffortChoices[0]
+            if !currentEffortChoices.contains(modelSelection.selectedEffort) {
+                modelSelection.selectedEffort = currentEffortChoices.contains(.medium) ? .medium : currentEffortChoices[0]
                 // Persist the clamp so the CLI and sends read the same effort the composer shows.
-                _ = try? await conversationManager.setEffort(taskID: task.id, effort: selectedEffort)
+                _ = try? await conversationManager.setEffort(taskID: task.id, effort: modelSelection.selectedEffort)
             }
         } catch {
             // Keep the last known model available when an offline or unauthenticated app-server cannot list models.
@@ -285,12 +282,12 @@ extension TaskConversationView {
 
     /// The prompt names only models the provider lists; an unlisted ID isn't a name.
     package var promptModelName: String? {
-        modelOptions.first(where: { $0.id == selectedModelID })?.name
+        modelSelection.modelOptions.first(where: { $0.id == modelSelection.selectedModelID })?.name
     }
 
     /// The name of the model a send runs, always a concrete ID (see `ConversationManager.modelID`).
     package var selectedModelName: String {
-        modelName(for: selectedModelID)
+        modelName(for: modelSelection.selectedModelID)
     }
 
     /// The label shown above an assistant message is based on the model ID
@@ -299,43 +296,43 @@ extension TaskConversationView {
         let messageProvider = message.provider ?? provider
         let modelID = message.modelID
         let cachedModels = messageProvider == provider
-            ? modelOptions
+            ? modelSelection.modelOptions
             : ((try? conversationManager.cachedModels(taskID: task.id, provider: messageProvider)) ?? [])
         let modelName = modelID.flatMap { id in cachedModels.first(where: { $0.id == id })?.name }
         return messageProvider.assistantLabel(modelName: modelName)
     }
 
     package var pickerEffortChoices: [ConversationEffort] {
-        effortChoices(for: pickerModelID)
+        effortChoices(for: modelSelection.pickerModelID)
     }
 
     package var currentEffortChoices: [ConversationEffort] {
-        effortChoices(for: selectedModelID)
+        effortChoices(for: modelSelection.selectedModelID)
     }
 
     package func effortChoices(for modelID: String) -> [ConversationEffort] {
-        modelOptions.effortChoices(for: modelID)
+        modelSelection.modelOptions.effortChoices(for: modelID)
     }
 
     package func modelName(for modelID: String) -> String {
-        if let name = modelOptions.first(where: { $0.id == modelID })?.name { return name }
+        if let name = modelSelection.modelOptions.first(where: { $0.id == modelID })?.name { return name }
         return modelID == provider.defaultModelID ? provider.defaultModelName : modelID
     }
 
     package func selectPickerModel(_ model: ConversationModelOption) {
-        pickerModelID = model.id
-        pickerEffort = modelOptions.effort(pickerEffort, keptFor: model.id)
+        modelSelection.pickerModelID = model.id
+        modelSelection.pickerEffort = modelSelection.modelOptions.effort(modelSelection.pickerEffort, keptFor: model.id)
     }
 
     /// Closing the picker saves a model only when a different one was clicked: the shown
     /// model is already the one a send runs, so opening and closing it, or changing only the
     /// effort, leaves the model choice as it was.
     package func commitModelPickerSelection() {
-        let effortChanged = selectedEffort != pickerEffort
-        let chosenModelID = pickerModelID
-        let modelChanged = chosenModelID != selectedModelID && ConversationManager.isValidModelID(chosenModelID)
-        if modelChanged { selectedModelID = chosenModelID }
-        selectedEffort = pickerEffort
+        let effortChanged = modelSelection.selectedEffort != modelSelection.pickerEffort
+        let chosenModelID = modelSelection.pickerModelID
+        let modelChanged = chosenModelID != modelSelection.selectedModelID && ConversationManager.isValidModelID(chosenModelID)
+        if modelChanged { modelSelection.selectedModelID = chosenModelID }
+        modelSelection.selectedEffort = modelSelection.pickerEffort
         // The choice is the shown provider's, even while a switch to it is being saved.
         let modelProvider = provider
         if modelChanged {
@@ -348,7 +345,7 @@ extension TaskConversationView {
             }
         }
         guard effortChanged else { return }
-        Task { try? await conversationManager.setEffort(taskID: task.id, effort: pickerEffort) }
+        Task { try? await conversationManager.setEffort(taskID: task.id, effort: modelSelection.pickerEffort) }
     }
     package func mutateGoal(_ action: String, objective: String? = nil, observeRuntime: Bool = false) async -> Bool {
         let stopsClaudeGoal = provider == .claude && (action == "pause" || action == "clear")
@@ -472,6 +469,14 @@ extension TaskConversationView {
         return historyMessages.last?.id ?? GoalAchievementTimelineEntry.beforeFirstMessageID
     }
 
+    package var submittedPromptBubbleID: String { "pending-submission-\(task.id.uuidString)" }
+
+    private func submittedPromptBubble(in history: ConversationHistory, retaining previous: ConversationMessage?) -> ConversationMessage? {
+        guard let text = history.unrecordedSubmittedPrompt else { return nil }
+        if let previous, previous.text == text { return previous }
+        return ConversationMessage(id: submittedPromptBubbleID, role: .user, text: text)
+    }
+
     package func refreshGoalConversation(keepingShownTurn: Bool = false) async {
         do {
             let history = try await conversationManager.history(
@@ -489,8 +494,13 @@ extension TaskConversationView {
             // A provider may not list a running turn's items yet, so mid-turn history can
             // hold less than this window already shows; applying it would blank the turn.
             let historyCount = history.messages.count + (history.earlierMessageCount ?? 0)
-            if keepingShownTurn, historyCount < messages.count + earlierStoredMessageCount + (historyGap?.storedMessageCount ?? 0) { return }
+            let pendingBubble = messages.last { $0.id == submittedPromptBubbleID }
+            let shownCount = messages.count - (pendingBubble == nil ? 0 : 1)
+            if keepingShownTurn, historyCount < shownCount + earlierStoredMessageCount + (historyGap?.storedMessageCount ?? 0) { return }
             applyHistoryMessages(history)
+            if let bubble = submittedPromptBubble(in: history, retaining: pendingBubble) {
+                messages.append(bubble)
+            }
             applyHistoryActivities(history)
             providerBoundaries = history.providerBoundaries
             if let recoveryError = pluginBridgeRecoveryError {
@@ -586,14 +596,14 @@ extension TaskConversationView {
     package func refreshPromptSuggestion() {
         guard !isReadOnly else { return }
         guard !providerTurnIsActive else {
-            if promptSuggestion != nil { promptSuggestion = nil }
+            if composerDraft.promptSuggestion != nil { composerDraft.promptSuggestion = nil }
             return
         }
         let taskID = task.id
         Task { @MainActor in
             let suggestion = await conversationManager.promptSuggestion(taskID: taskID)
-            guard task.id == taskID, !providerTurnIsActive, suggestion != promptSuggestion else { return }
-            promptSuggestion = suggestion
+            guard task.id == taskID, !providerTurnIsActive, suggestion != composerDraft.promptSuggestion else { return }
+            composerDraft.promptSuggestion = suggestion
         }
     }
 
@@ -663,7 +673,9 @@ extension TaskConversationView {
     /// Saves the composer's text and images together as the task's draft, during a turn
     /// as well as between turns. Values are captured now, so a save still completes after
     /// the view goes away.
-    package func persistDraft(reportingErrors: Bool = true, ifCurrentDraftEditedAt: Date? = nil) {
+    package func persistDraft(
+        reportingErrors: Bool = true, ifCurrentDraftEditedAt: Date? = nil, origin: String = "composer"
+    ) {
         draftAutosaveTask?.cancel()
         draftAutosaveTask = nil
         let text = draft
@@ -674,8 +686,18 @@ extension TaskConversationView {
         let previousWrite = composerDraft.draftWriteTask
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
         let expectedEdit = ifCurrentDraftEditedAt ?? (isEmpty ? composerDraft.lastSavedDraftEdit : nil)
-        if isEmpty && expectedEdit == nil { return }
         let editedAt = Date()
+        var fields = [
+            "draftBytes": String(text.utf8.count),
+            "imageCount": String(images.count),
+            "writeRevision": String(editedAt.timeIntervalSinceReferenceDate)
+        ]
+        fields["expectedRevision"] = expectedEdit.map { String($0.timeIntervalSinceReferenceDate) }
+        if isEmpty && expectedEdit == nil {
+            recordDraftEvent("write_skipped_no_revision", origin: origin, fields: fields)
+            return
+        }
+        recordDraftEvent("write_requested", origin: origin, fields: fields)
         composerDraft.lastSavedDraftEdit = isEmpty ? nil : editedAt
         composerDraft.draftWriteTask = Task { @MainActor in
             await previousWrite?.value
@@ -684,6 +706,7 @@ extension TaskConversationView {
                     taskID, prompt: text, imageDataURLs: images, editedAt: editedAt, ifCurrentDraftEditedAt: expectedEdit
                 )
             } catch {
+                recordDraftEvent("write_failed", origin: origin, fields: fields)
                 if reportingErrors { errorMessage = error.localizedDescription }
             }
         }
@@ -912,15 +935,28 @@ extension TaskConversationView {
     /// match the settled text and are skipped.
     package func scheduleDraftAutosave(_ value: String) {
         draftAutosaveTask?.cancel()
-        guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else { return }
+        guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else {
+            if value.isEmpty || isLoadingHistory {
+                recordDraftEvent("debounce_skipped", origin: "autosave", fields: [
+                    "draftBytes": String(value.utf8.count),
+                    "matchesSettled": String(value == composerDraft.settledText)
+                ])
+            }
+            return
+        }
         draftAutosaveTask = Task { @MainActor in
             // Let AppKit finish a burst of synthesized keystrokes before the
             // main-actor task-store write starts. This keeps long XCTest
             // `typeText` operations responsive while retaining prompt
             // autosave once typing settles.
             try? await Task.sleep(nanoseconds: 750_000_000)
-            guard !Task.isCancelled, !isLoadingHistory, draft == value else { return }
-            persistDraft()
+            guard !Task.isCancelled, !isLoadingHistory, draft == value else {
+                if value.isEmpty {
+                    recordDraftEvent("debounce_cancelled", origin: "autosave")
+                }
+                return
+            }
+            persistDraft(origin: "autosave")
         }
     }
 
@@ -1000,12 +1036,12 @@ extension TaskConversationView {
     }
 
     package var installedProviders: [ConversationProvider] {
-        providerInstallStatuses.filter(\.isInstalled).map(\.provider).filter(isProviderOffered)
+        modelSelection.providerInstallStatuses.filter(\.isInstalled).map(\.provider).filter(isProviderOffered)
     }
 
     /// The providers the menu offers to install. None until the daemon reports what's installed.
     package var missingProviders: [ConversationProvider] {
-        providerInstallStatuses.filter { !$0.isInstalled }.map(\.provider).filter(isProviderOffered)
+        modelSelection.providerInstallStatuses.filter { !$0.isInstalled }.map(\.provider).filter(isProviderOffered)
     }
 
     /// A plugin editor isn't offered OpenCode, which doesn't get Playhouse's plugin skill.
@@ -1017,7 +1053,7 @@ extension TaskConversationView {
     /// isn't installed, switches to one that is, so the composer shows a provider that can run.
     package func loadProviderInstallStatuses(adoptInstalledProvider: Bool = false) async {
         guard let statuses = try? await conversationManager.providerInstallStatuses() else { return }
-        providerInstallStatuses = statuses
+        modelSelection.providerInstallStatuses = statuses
         guard adoptInstalledProvider, !installedProviders.contains(provider),
               let installed = installedProviders.first,
               messages.isEmpty, task.pendingSubmittedPrompt == nil, canSwitchProvider else { return }
@@ -1055,8 +1091,8 @@ extension TaskConversationView {
     package func switchProvider(to newProvider: ConversationProvider, remembersDefault: Bool = true) {
         guard newProvider != provider, canSwitchProvider else { return }
         let shownBoundaries = providerBoundaries
-        let shownModels = modelOptions
-        let shownModelID = selectedModelID
+        let shownModels = modelSelection.modelOptions
+        let shownModelID = modelSelection.selectedModelID
         let shownNotice = providerNotice
         providerBoundaries = providerBoundaries(afterSwitchingTo: newProvider)
         isSwitchingProvider = true
@@ -1064,7 +1100,7 @@ extension TaskConversationView {
         isEnteringGoal = false
         errorMessage = nil
         providerNotice = nil
-        modelOptions = []
+        modelSelection.modelOptions = []
         primeModelOptionsFromCache()
         providerSwitch = Task { @MainActor in
             defer {
@@ -1077,8 +1113,8 @@ extension TaskConversationView {
                 // The switch didn't happen, so the window shows what it showed before.
                 switchedProvider = nil
                 providerBoundaries = shownBoundaries
-                modelOptions = shownModels
-                selectedModelID = shownModelID
+                modelSelection.modelOptions = shownModels
+                modelSelection.selectedModelID = shownModelID
                 providerNotice = shownNotice
                 errorMessage = error.localizedDescription
                 return
@@ -1258,14 +1294,14 @@ extension TaskConversationView {
     /// session holds, not how the agent works. One saved choice is shared by every board
     /// task, so it stays on (or off) across tasks until toggled; a failed save puts it back.
     package func toggleOptimizedContext() {
-        let previous = conversationContextMode
+        let previous = modelSelection.conversationContextMode
         let next: ConversationContextMode = previous == .optimized ? .full : .optimized
-        conversationContextMode = next
+        modelSelection.conversationContextMode = next
         Task {
             do {
                 _ = try await conversationManager.setContextMode(taskID: task.id, mode: next)
             } catch {
-                conversationContextMode = previous
+                modelSelection.conversationContextMode = previous
                 errorMessage = error.localizedDescription
             }
         }

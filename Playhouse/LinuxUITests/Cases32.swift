@@ -887,7 +887,7 @@ extension LinuxUIFixture {
         try attach("Skills page: the Skills button reopened the JavaScript page")
     }
 
-    // case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. Reading history before dispatch and during launch leaves the task free of a restart notice. A stale empty draft save does not erase the restored draft. The window can read history and Stop before dispatching a follow-up with a response comment; after the Stop catches the launch, the text and comment return to the composer. In the window double-clicking Send leaves one launch active. A later Stop replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error.
+    // case-contract: test_codex_stop_during_turn_launch_stops_before_agent_starts | A Stop that arrives while Codex is still starting the thread moves the task out of In Progress at once, before Codex answers. Nothing of the message is sent: the send ends with turn_stopped, no turn starts, the prompt returns to the draft with no failure reason, and the task returns to the status it had before the send. A steer sent for that message before the Stop is stopped with it: it ends with turn_stopped, is not queued and never runs as a turn of its own. A follow-up queued during that launch stays in the queue, marked as needing the user's action, and does not run. A Stop that arrives after turn/start was sent but before Codex acknowledged the turn also leaves In Progress at once, and Codex's turn/interrupt follows as soon as the turn has its ID, leaving the task in Waiting Response. Reading history before dispatch and during launch leaves the task free of a restart notice. A stale empty draft save does not erase the restored draft. The window can read history and Stop before dispatching a follow-up with a response comment; after the Stop catches the launch, the text and comment return to the composer. In the window double-clicking Send leaves one launch active. A later Stop replaces Stop at once while the provider is still held; the stopped steer's bubble leaves the transcript and its text returns to the composer with the stopped message, without an error. Before the prompt is recorded, bridge history reports it as unrecorded and opening the task during that hold shows exactly one pending bubble.
     func test_codex_stop_during_turn_launch_stops_before_agent_starts() throws {
         let title = "Codex stop during launch"
         let prompt = "Hold until stopped."
@@ -1042,6 +1042,27 @@ extension LinuxUIFixture {
         try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == nil, "The stopped follow-up has no restart notice.")
         try assert(try query("codex-chat-error") == nil, "Stopping the launch does not show an error.")
         try attach("Stopped before dispatch: follow-up draft and comment restored")
+
+        clearLaunchMarkers(executable)
+        let pendingTitle = "Reopen before recording the prompt"
+        let pendingTask = try createLaunchTask(title: pendingTitle, provider: "codex")
+        try writeLaunchMarker(executable, "thread-start-pause")
+        defer { try? writeLaunchMarker(executable, "thread-start-release") }
+        let pendingSend = try startCLIProcess(["conversation", "send", pendingTask, "--message", prompt])
+        try waitUntil(timeout: .seconds(15), "The thread starts without recording the prompt.") {
+            self.launchMarkerExists(executable, "thread-start-ready")
+        }
+        try openTask(named: pendingTitle)
+        try assert(try transcriptMessage(prompt) != nil && queryAll("user-message-*").count == 1,
+                   "The opened conversation shows the pending prompt once.")
+        try attach("launch-pending-prompt-on-open")
+        let pendingStop = try startCLIProcess(["conversation", "stop", pendingTask])
+        try waitUntil(timeout: .seconds(10), "Stop settles the launch.") {
+            try self.taskRecord(id: pendingTask)?["status"] as? String != "In Progress"
+        }
+        try writeLaunchMarker(executable, "thread-start-release")
+        try assert(try finishCLIProcess(pendingStop)["ok"] as? Bool == true, "Stop succeeds.")
+        try assert(try finishCLIProcess(pendingSend, expectedStatus: 1)["ok"] as? Bool == false, "The send was stopped.")
     }
 
     // case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Continue at once while the session is still starting.

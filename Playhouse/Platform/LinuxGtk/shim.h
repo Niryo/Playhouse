@@ -8,6 +8,16 @@
 #include <string.h>
 #include <malloc.h>
 
+// Keep these GTK enum constants in C: GTK headers enter the Swift build through
+// multiple Clang modules, which can hide the constants in whole-module builds.
+static inline void playhouse_gtk_widget_fill_horizontally(GtkWidget *widget) {
+    gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
+}
+
+static inline GtkWidget *playhouse_gtk_vertical_box_new(void) {
+    return gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+}
+
 /// The identifier, label, description and help an atom gives its widget. AT-SPI shows a value
 /// only on range widgets, so a caller passes another control's value as its description.
 static inline void playhouse_gtk_accessibility(void *widget, const char *identifier,
@@ -239,6 +249,72 @@ static inline GtkEventController *playhouse_add_scroll_watch(GtkWidget *widget, 
     g_signal_connect_data(controller, "scroll", G_CALLBACK(playhouse_scroll_trampoline), handler, playhouse_scroll_handler_destroy, 0);
     gtk_widget_add_controller(widget, controller);
     return controller;
+}
+
+// MARK: Wheel detents
+
+static gboolean playhouse_scroll_wheel_adjustment(GtkAdjustment *adjustment, GtkPolicyType policy,
+                                                   double detents) {
+    if (detents == 0 || policy == GTK_POLICY_NEVER) return FALSE;
+    double lower = gtk_adjustment_get_lower(adjustment);
+    double page = gtk_adjustment_get_page_size(adjustment);
+    double upper = gtk_adjustment_get_upper(adjustment) - page;
+    if (page <= 0 || upper <= lower) return FALSE;
+    double current = gtk_adjustment_get_value(adjustment);
+    // Use GTK's distance per wheel detent, bounded by the document.
+    double target = CLAMP(current + detents * pow(page, 2.0 / 3.0), lower, upper);
+    gtk_adjustment_set_value(adjustment, target);
+    return TRUE;
+}
+
+static gboolean playhouse_scroll_wheel(GtkEventControllerScroll *controller, double dx, double dy,
+                                       GtkWidget *widget) {
+    if (gtk_event_controller_scroll_get_unit(controller) != GDK_SCROLL_UNIT_WHEEL)
+        return GDK_EVENT_PROPAGATE;
+    // Nested scroll views use GTK's own handoff between the inner and outer adjustments.
+    GtkNative *native = gtk_widget_get_native(widget);
+    if (!native) return GDK_EVENT_PROPAGATE;
+    for (GtkWidget *parent = gtk_widget_get_parent(widget); parent && gtk_widget_get_native(parent) == native;
+         parent = gtk_widget_get_parent(parent)) {
+        if (GTK_IS_SCROLLED_WINDOW(parent)) return GDK_EVENT_PROPAGATE;
+    }
+    GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    double x, y, surfaceX, surfaceY;
+    if (!event) return GDK_EVENT_PROPAGATE;
+    if (!gdk_event_get_position(event, &x, &y) || !isfinite(x) || !isfinite(y)) {
+        // GTK can deliver wheel detents without coordinates, including on X11.
+        GdkSurface *surface = gtk_native_get_surface(native);
+        GdkSeat *seat = gdk_event_get_seat(event);
+        GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+        if (!surface || !pointer || !gdk_surface_get_device_position(surface, pointer, &x, &y, NULL))
+            return GDK_EVENT_PROPAGATE;
+    }
+    gtk_native_get_surface_transform(native, &surfaceX, &surfaceY);
+    GtkWidget *target = gtk_widget_pick(GTK_WIDGET(native), x - surfaceX, y - surfaceY, GTK_PICK_DEFAULT);
+    if (!target || gtk_widget_get_ancestor(target, GTK_TYPE_SCROLLED_WINDOW) != widget)
+        return GDK_EVENT_PROPAGATE;
+    if (gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller)) & GDK_SHIFT_MASK) {
+        double vertical = dy;
+        dy = dx;
+        dx = vertical;
+    }
+
+    GtkScrolledWindow *scroll = GTK_SCROLLED_WINDOW(widget);
+    GtkPolicyType horizontal, vertical;
+    gtk_scrolled_window_get_policy(scroll, &horizontal, &vertical);
+    gboolean handledHorizontally = playhouse_scroll_wheel_adjustment(
+        gtk_scrolled_window_get_hadjustment(scroll), horizontal, dx);
+    gboolean handledVertically = playhouse_scroll_wheel_adjustment(
+        gtk_scrolled_window_get_vadjustment(scroll), vertical, dy);
+    return handledHorizontally || handledVertically ? GDK_EVENT_STOP : GDK_EVENT_PROPAGATE;
+}
+
+/// A discrete wheel moves the document immediately and stops at its edge. Let GTK handle
+/// touchpad and touchscreen gestures. Run after capture-phase handlers such as wheel zoom.
+static inline void playhouse_scrolled_window_bound_wheel(GtkWidget *widget) {
+    GtkEventController *controller = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    g_signal_connect(controller, "scroll", G_CALLBACK(playhouse_scroll_wheel), widget);
+    gtk_widget_add_controller(widget, controller);
 }
 
 typedef char *(*playhouse_drag_prepare_fn)(void *context);
@@ -962,12 +1038,33 @@ static inline void playhouse_menu_button_open_as_menu(GtkWidget *button) {
     gtk_menu_button_set_create_popup_func(menu, playhouse_menu_button_align_popup, NULL, NULL);
 }
 
-/// GTK draws its own widgets (entries, scrollbars, popovers) from the theme's light or dark
-/// variant; SwiftCrossUI's GTK backend can't set a window's color scheme, so the app sets it,
-/// and the popups' colors with it.
-static inline void playhouse_gtk_prefer_dark_theme(gboolean dark) {
+/// GTK draws what the app's own CSS leaves unstyled (entries, scrollbars, popovers, the window
+/// buttons) from the theme in GtkSettings, which the desktop chooses: GNOME's XSETTINGS, a
+/// settings.ini or the portal name its theme (adw-gtk3, Yaru, …) and its light or dark scheme. As
+/// macOS draws every app from one system appearance, the app pins GTK's own built-in theme
+/// (Adwaita, named Default, which GTK loads from its resources before any theme folder of that
+/// name), so every desktop renders the same base; a value the application sets is one the
+/// desktop's settings never overwrite, as libadwaita does. GTK_THEME, GTK's debugging override,
+/// still wins, as it does over libadwaita. Idempotent; call it before the window's first frame.
+static inline void playhouse_gtk_pin_theme(void) {
     GtkSettings *settings = gtk_settings_get_default();
-    if (settings) g_object_set(settings, "gtk-application-prefer-dark-theme", dark, NULL);
+    if (!settings || g_object_get_data(G_OBJECT(settings), "playhouse-theme-pinned")) return;
+    g_object_set_data(G_OBJECT(settings), "playhouse-theme-pinned", settings);
+    g_object_set(settings, "gtk-theme-name", "Default", NULL);
+}
+
+/// The app's Theme setting as GTK's color scheme, which picks the pinned theme's light or dark
+/// variant for GTK's own widgets (SwiftCrossUI's GTK backend can't set a window's), and the
+/// popups' colors. The application's value outranks the desktop's (the portal's), and it replaces
+/// gtk-application-prefer-dark-theme, which GTK 4.24 deprecates. The theme is pinned first:
+/// GTK 4.22 resets its theme's scheme when it loads a theme.
+static inline void playhouse_gtk_set_color_scheme(gboolean dark) {
+    playhouse_gtk_pin_theme();
+    GtkSettings *settings = gtk_settings_get_default();
+    if (settings) {
+        g_object_set(settings, "gtk-interface-color-scheme",
+                     dark ? GTK_INTERFACE_COLOR_SCHEME_DARK : GTK_INTERFACE_COLOR_SCHEME_LIGHT, NULL);
+    }
     GdkDisplay *display = gdk_display_get_default();
     if (display) g_object_set_data(G_OBJECT(display), "playhouse-popups-light", dark ? NULL : GINT_TO_POINTER(1));
     playhouse_popups_install();
@@ -1905,8 +2002,10 @@ static void playhouse_popover_clamp_anchor(GtkWidget *popover) {
         (int)floor(x0 - origin.origin.x), (int)floor(y0 - origin.origin.y), (int)ceil(x1 - x0), (int)ceil(y1 - y0),
     };
     GdkRectangle current;
-    if (!gtk_popover_get_pointing_to(GTK_POPOVER(popover), &current) || current.x != rect.x || current.y != rect.y
-        || current.width != rect.width || current.height != rect.height) {
+    // GTK fills in the default rectangle even when there is no explicit pointing rectangle.
+    // Setting an equal rectangle on a visible popover presents its surface again.
+    gtk_popover_get_pointing_to(GTK_POPOVER(popover), &current);
+    if (!gdk_rectangle_equal(&current, &rect)) {
         gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     }
 }

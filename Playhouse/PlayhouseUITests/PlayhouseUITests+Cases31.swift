@@ -1839,24 +1839,10 @@ Playhouse.render(h(CardButton));
         XCTAssertTrue(card.frame.contains(modePill.frame) && card.frame.contains(surface.frame), "Both are inside the card.")
         attachElementScreenshot(card, named: "Task card plugin in a Waiting Response card's bottom row")
 
-        // The card's controls are built-in plugins: disabling the mode pill's removes it, and the installed plugin stays.
-        let menu = app.menuBars.menuBarItems["Plugins"]
-        menu.click()
-        XCTAssertTrue(menu.menuItems["Pull requests — Task card"].waitToExist(timeout: 5), "The Plugins menu lists the card's built-ins.")
-        app.typeKey(.escape, modifierFlags: [])
-        clickInstalledPluginAction("Disable", pluginRow: "Pull request mode — Task card")
-        XCTAssertTrue(waitForDisappearance(modePill, timeout: 10), "Disabling the built-in Pull request mode removes the card's mode pill.")
-        XCTAssertTrue(surface.exists, "The installed task card plugin stays.")
-        attachElementScreenshot(card, named: "Task card with the Pull request mode built-in disabled")
-        _ = try runCLI(["plugin", "enable", "--id", "pull-request-mode"])
-        XCTAssertTrue(modePill.waitToExist(timeout: 10), "Enabling it brings the mode pill back.")
-
         // A task card plugin with a button opens with its card's task.
         let entry = cardRow.descendants(matching: .any)["plugin-entry-card-button"]
         XCTAssertTrue(entry.waitToExist(timeout: 10), "A popover task card plugin has an entry button on the card.")
-        // The returning pill re-lays out the card's bottom row; a click sent meanwhile lands on the
-        // card and opens its task instead.
-        XCTAssertTrue(waitForStableFrame(entry), "The card's bottom row settles once its mode pill is back.")
+        XCTAssertTrue(waitForStableFrame(entry), "The card's bottom row settles before opening the popover.")
         entry.click()
         let buttonTask = element("button-task")
         XCTAssertTrue(waitUntil({ buttonTask.exists && self.pluginText(buttonTask) == "Task card plugin" }, timeout: 10),
@@ -1922,6 +1908,18 @@ Playhouse.render(h(CardButton));
         XCTAssertGreaterThanOrEqual(focusProbes(), focusesBefore + 1)
         attachElementScreenshot(card, named: "Task card plugin probed on focus through its throttle")
         attachScreenshot(named: "Board with a task card plugin")
+
+        // The card's controls are built-in plugins: disabling the mode pill's removes it, and the installed plugin stays.
+        let menu = app.menuBars.menuBarItems["Plugins"]
+        menu.click()
+        XCTAssertTrue(menu.menuItems["Pull requests — Task card"].waitToExist(timeout: 5), "The Plugins menu lists the card's built-ins.")
+        app.typeKey(.escape, modifierFlags: [])
+        clickInstalledPluginAction("Disable", pluginRow: "Pull request mode — Task card")
+        XCTAssertTrue(waitForDisappearance(modePill, timeout: 10), "Disabling the built-in Pull request mode removes the card's mode pill.")
+        XCTAssertTrue(surface.exists, "The installed task card plugin stays.")
+        attachElementScreenshot(card, named: "Task card with the Pull request mode built-in disabled")
+        _ = try runCLI(["plugin", "enable", "--id", "pull-request-mode"])
+        XCTAssertTrue(modePill.waitToExist(timeout: 10), "Enabling it brings the mode pill back.")
 
         // Only a task card's plugin may move a task or raise an alert:
         // from the board's sidebar and the conversation sidebar the window refuses them.

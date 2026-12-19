@@ -282,10 +282,14 @@ extension BoardTaskManager {
                 return
             }
             if installed { try library.delete(id: id) } else { try library.discardDraft(id: id) }
+            let artifacts = ConversationArtifactManager(context: modelContext)
+            var artifactFiles: [URL] = []
             for id in ids {
                 if let chat = try standaloneChatModel(id) { modelContext.delete(chat) }
+                artifactFiles += try artifacts.retire(taskID: id)
             }
             if !ids.isEmpty { try modelContext.save() }
+            await ConversationArtifactManager.removeFiles(artifactFiles)
         }
         try await reserve(0)
     }
