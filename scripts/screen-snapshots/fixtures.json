@@ -417,7 +417,7 @@
         "macos",
         "linux"
       ],
-      "reason": "macOS draws the Debug menu as a menu bar menu in the system's light appearance over the desktop; GTK draws it in the app's appearance from its app bar.",
+      "reason": "Both Debug menus show Highlight Native Atoms. Only the macOS Debug menu includes the temporary Import Conversation command. macOS uses a system menu and GTK uses the app bar.",
       "requiresForeground": true
     },
     {
