@@ -38,11 +38,11 @@ extension BoardTaskManager {
                     WHERE scheduleKindRawValue IS NOT ? AND legacyStandaloneChatMarker IS NOT 1
                     ORDER BY title COLLATE NOCASE, id
                     """, arguments: [TaskScheduleKind.recurring.rawValue]).compactMap { row in
-                    guard let candidateID = UUID.fromColumn(row["id"]), !excluded.contains(candidateID) else { return nil }
-                    let title: String = row["title"]
+                    guard let candidateID = UUID.fromColumn(try row.decode(forColumn: "id")), !excluded.contains(candidateID) else { return nil }
+                    let title: String = try row.decode(forColumn: "title")
                     guard query.isEmpty || title.localizedCaseInsensitiveContains(query)
                             || candidateID.uuidString.localizedCaseInsensitiveContains(query) else { return nil }
-                    return EpicTaskRecord(id: candidateID, title: title, status: row["statusRawValue"])
+                    return EpicTaskRecord(id: candidateID, title: title, status: try row.decode(forColumn: "statusRawValue"))
                 }
             }
         }

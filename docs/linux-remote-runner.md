@@ -1,6 +1,6 @@
 # Home Linux runner
 
-Run from the checkout with SSH key access to playhouse-test@100.127.106.16
+Run from the checkout with SSH key access to home and playhouse-test on 100.127.106.16
 over Tailscale. Use the repository client instead of the old pilot in ~/.local/bin.
 
 ```sh
@@ -28,8 +28,8 @@ up to one hour (exit 75 on contention), including clean. Status reports busy
 immediately. Four CPUs, 7.5 GiB RAM, swap pressure and one writable SwiftPM
 tree favor one job and one Swift build worker. GTK cases run sequentially.
 The lock covers source replacement, build, test, result transfer and teardown.
-Tests run in a disposable container with a read-only source mount and private
-display for GTK. Logs stream to stderr. Artifacts return even on test failure.
+Tests run in a disposable container with a read-only source mount and use the live
+home display for GTK UI and screen comparisons. Logs stream to stderr. Artifacts return even on test failure.
 
 The worker reaps the named test container and run directory before tests
 and on exit. After a hard kill use clean or the next run. The container has
@@ -59,59 +59,18 @@ snapshot and starts a private 1920×1200 Xvfb display with Openbox and Cairo per
 size. Cairo builds use per-file release optimization within the runner’s 5 GiB
 container limit. The native build uses SwiftPM’s default release optimization. The budget is three hours per container, including the build. Preserve
 each fresh output directory, including `conditions.txt`, raw metrics and logs.
-The desktop commands now use only the dedicated test account.
-
-### Provisioned native X11 session
-
-Have the administrator arrange a dedicated `playhouse-test` graphical login on
-an isolated X11 seat or a supported Ubuntu Desktop 26.04 LTS spare machine (GTK 4.22 or later). Provide a compositor, direct
-render-node access for that account, and a screen large enough for the fixture
-columns. On a spare machine provide the same dedicated runner state directory
-(`~/playhouse-runner/state`) and install the pinned Swift toolchain and native
-GTK, WebKitGTK, VTE, Poppler, SQLite and audio build dependencies. See
-`scripts/linux/Dockerfile` for build dependencies. The host also needs its
-session's X11 tools, `gtk4-query-settings`, `glxinfo`, Python 3 with Pillow,
-GDK 4 introspection for system Python, a systemd user manager, and the fixture tools from the Dockerfile. Use a trusted
-checkout at the recorded master revision in the dedicated account.
+On 100.127.106.16, always run GTK UI cases and screen comparisons through the graphical home account. Use scripts/test-linux-remote.sh ui OUTPUT --case ID, screens OUTPUT or home-perf OUTPUT. The desktop-* aliases use the same home X11 seat in rootless Podman. Reserve the display for trusted tests. Both SSH accounts are required for the shared lock. Never choose playhouse-test for graphical work or fall back to Xvfb. Core, bridge, atom snapshots and the explicit CI-like perf baseline remain isolated.
 
 ### Unattended desktop preflight
 
-Routine container jobs need only the configured runner and SSH key. A busy
-`status` does not indicate a login failure. For native jobs check the target
-over the same noninteractive SSH connection that the runner uses.
-
-```sh
-ssh -o BatchMode=yes playhouse-test@100.127.106.16 '
-  id
-  loginctl list-sessions
-  command -v swift && swift --version
-  pkg-config --modversion gtk4
-  pkg-config --atleast-version=4.22 gtk4 || echo "Need GTK 4.22+ development files"
-  test -r "$HOME/.Xauthority" || echo "Missing readable Xauthority"
-  for node in /dev/dri/renderD*; do
-    test -r "$node" && test -w "$node" || echo "No usable access to $node"
-  done
-'
-```
-
-A missing local X11 login requires provisioning. An SSH shell cannot unlock a
-login that does not exist. Fix missing build dependencies before switching
-seats. Device ACLs may become available only after activation, so recheck them.
-For a spare host use its actual address and separately authorized seat policy.
-
-On 100.127.106.16 agents may activate and unlock an existing graphical session
-for `home` or `playhouse-test` for desktop verification without further approval.
-This exposes the desktop to people nearby. Use only the account needed for
-the requested work. The snapshot and native helper both require `playhouse-test`.
-Do not switch away from another running test. Connect as the verified owner,
-then set `sid` to the current ID from logind in that remote shell.
+Use SSH with BatchMode to check both accounts. On home, check loginctl list-sessions, podman info and DISPLAY=:0 glxinfo -B. Verify the local home X11 session on seat0 and :0. Never switch during another job. Activation and unlock of that existing session are authorized on this runner. Set sid to its current ID in the home shell.
 
 ```sh
 (
   set -eu
   : "${sid:?select the current graphical session}"
   prop() { loginctl show-session "$sid" -p "$1" --value; }
-  case "$(id -un)" in home|playhouse-test) ;; *) exit 1 ;; esac
+  case "$(id -un)" in home) ;; *) exit 1 ;; esac
   test "$(prop User)" = "$(id -u)"
   test "$(prop Remote)" = no
   test "$(prop Seat)" = seat0
@@ -136,39 +95,6 @@ Do not grant unrestricted sudo or wildcard access to loginctl, store passwords,
 disable authentication or change lock settings. Verify recovery from a locked
 test session before relying on it. After logout or reboot a new graphical
 login may still be necessary.
-
-### Native runs
-
-Keep the dedicated screen reserved for testing with only test windows open.
-Benchmarks and screen captures require one monitor at 100% GTK scale and at
-least 1920×1200. Run 200% and fractional-scale package checks manually.
-
-```sh
-scripts/test-linux-remote.sh desktop-perf ~/native-small --sizes small
-scripts/test-linux-remote.sh desktop-perf ~/native-large --sizes large
-```
-
-The remote entry points stream the source snapshot and return artifacts. They
-discover the active X11 seat owned by `playhouse-test` through logind. Provision
-standard SSH key access, an Xauthority file at the dedicated account's
-`~/.Xauthority`, and put the native Swift toolchain on its noninteractive PATH.
-Use `PLAYHOUSE_LINUX_REMOTE_HOST` to select the provisioned spare host.
-
-```sh
-scripts/test-linux-remote.sh desktop-ui /tmp/native-case --case test_task_progress_reports_publish_persist_and_clear
-scripts/test-linux-remote.sh desktop-screens /tmp/native-screens
-scripts/test-linux-remote.sh desktop-perf /tmp/native-small --sizes small
-```
-
-A smoke run can use `--sizes small --runs 1 --soak-minutes 0 --only cold_start`.
-Preflight records the session, CPU, GTK settings, display modes, compositor and
-GL capabilities in `conditions.txt`. It requires hardware GL, a readable and
-writable render node, and a live compositor on the account's X11 screen. It
-builds against the host libraries and uses a transient user service with a
-private D-Bus session and a fresh store per fixture. The build has a 90-minute
-timeout and each fixture has its own 90-minute timeout. The shared lock covers
-build, measurement, artifact collection and cleanup. Check the raw metrics for
-errors and timeouts independently of budget misses.
 
 ### Native package and visual evidence
 
@@ -199,7 +125,7 @@ shipping package. The supported arm64 procedure is documented in
 requirements remain arm64. Collect the equivalent launcher and workflow
 evidence there and record the exact package build and commit.
 
-### Container benchmark on the home seat
+### Graphical tests and benchmark on the home seat
 
 Reserve the entire desktop for trusted test code. X11 gives the container access
 to the live display and input. The container isolates stores and dependencies,

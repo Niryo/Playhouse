@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 seat=()
-if [[ "$1" == home-perf ]]; then
+if [[ "$1" == home-* ]]; then
   [[ "$(id -un)" == home ]]
   mkdir -p "$HOME/playhouse-seat-runner"
   cd "$HOME/playhouse-seat-runner"
@@ -66,9 +66,9 @@ case "$action" in
     cleanup
     exit
     ;;
-  home-perf)
+  home-perf|home-ui|home-screens)
     shift
-    mode=perf
+    mode="${action#home-}"
     session=$(loginctl show-seat seat0 -p ActiveSession --value)
     [[ -n "$session" ]]
     for property in Name=home Type=x11 Active=yes LockedHint=no Display=:0; do
@@ -76,9 +76,14 @@ case "$action" in
     done
     DISPLAY=:0 glxinfo -B | grep 'Accelerated: yes' >&2
     seat=(--device=/dev/dri/renderD128 --device=/dev/dri/card0 -v /tmp/.X11-unix/X0:/tmp/.X11-unix/X0:ro
-          -v "$root/run/auth:/seat-auth:ro" -e XAUTHORITY=/seat-auth -e DISPLAY=:0 -e PERF_NATIVE=1 -e PERF_NATIVE_GL=1)
+          -v "$root/run/auth:/seat-auth:ro" -e XAUTHORITY=/seat-auth -e DISPLAY=:0)
+    if [[ "$mode" == perf ]]; then
+      seat+=(-e PERF_NATIVE=1 -e PERF_NATIVE_GL=1)
+    else
+      seat+=(-e PLAYHOUSE_CONTAINER_SEAT=1)
+    fi
     ;;
-  core|bridge|ui|screens|atoms|perf) mode="$action" ;;
+  core|bridge|atoms|perf) mode="$action" ;;
   *) exit 2 ;;
 esac
 cleanup
@@ -91,7 +96,7 @@ trap 'exit 129' HUP
 : > state/snapshot
 snapshot="$root/run/source.tar.gz"
 mkdir -p run
-if [[ "$action" == home-perf ]]; then
+if [[ "$action" == home-* ]]; then
   # Keep the inhibitor on a private DBus connection until the worker exits.
   mkfifo run/guard-ready
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" python3 -c '
@@ -140,7 +145,7 @@ if [[ "$image_key" != "$(cat state/image-key 2>/dev/null || true)" ]] ||
   fi
   sed '1s@^FROM swift:@FROM docker.io/library/swift:@' \
     slot/src/scripts/linux/Dockerfile > engine/context/Dockerfile
-  if [[ "$action" == home-perf ]]; then
+  if [[ "$action" == home-* ]]; then
     echo 'RUN apt-get update && apt-get install -y mesa-utils libgl1-mesa-dri libgtk-4-bin gir1.2-gtk-4.0' >> engine/context/Dockerfile
   fi
   timeout -k 30s 30m "${podman[@]}" build --layers=false --force-rm \
@@ -167,7 +172,7 @@ if [[ "$mode" == atoms ]]; then destination=/atom-results; fi
 limit=2700
 if [[ "$mode" == perf ]]; then limit=10800; fi
 result=0
-if [[ "$action" == home-perf ]]; then
+if [[ "$action" == home-* ]]; then
   kill -0 "$IDLE_GUARD_PID"
   [[ "$(loginctl show-seat seat0 -p ActiveSession --value)" == "$session" ]]
 fi
