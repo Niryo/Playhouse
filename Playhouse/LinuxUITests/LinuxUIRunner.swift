@@ -180,10 +180,13 @@ final class LinuxUIFixture {
         let source = executable.deletingLastPathComponent()
         let bundle = dataDirectory.appendingPathComponent("app-bundle", isDirectory: true)
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
+        // GRDB's resource bundle, as scripts/linux/dev/common.sh copies `GRDB_GRDB.*`: whether the
+        // toolchain emits one, and its extension, depends on the Swift version.
+        let grdbResources = try FileManager.default.contentsOfDirectory(atPath: source.path).filter { $0.hasPrefix("GRDB_GRDB.") }
         let runtimeItems = [
             executable.lastPathComponent, "playhouse-cli", "playhouse-daemon", "playhouse-identity.json",
-            "Assets", "PluginRuntime", "GRDB_GRDB.bundle",
-        ]
+            "Assets", "PluginRuntime",
+        ] + grdbResources
         let paths = runtimeItems.map { source.appendingPathComponent($0).path }
         // Staged runtime directories also contain resource symlinks (for example Fonts).
         try command("/usr/bin/cp", ["-RL", "--"] + paths + [bundle.path])

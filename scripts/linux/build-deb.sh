@@ -65,7 +65,7 @@ destination, version, build, commit, channel = sys.argv[1:]
 Path(destination).write_text(json.dumps({"version": version, "build": build, "commit": commit, "channel": channel}) + "\n")
 MAPPING
 cp -R Resources/PluginRuntime "$target/PluginRuntime"
-bash "$repo"/scripts/linux/stage-desktop-assets.sh "$PWD" "$target/Assets/PlayhouseLogo.png" \
+bash "$repo"/scripts/linux/stage-desktop-assets.sh "$PWD" "$target/Assets" \
   "$root/usr/share/icons/hicolor/512x512/apps/com.playhouse.app.png"
 install -m 644 "$repo/LICENSE" "$root/usr/share/doc/playhouse/copyright"
 install -m 644 Resources/LinuxFonts/*-OFL.txt "$root/usr/share/doc/playhouse/"
