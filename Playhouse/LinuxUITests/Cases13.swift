@@ -827,6 +827,11 @@ extension LinuxUIFixture {
         try click(chatComposer)
         let chatFrame = try waitFor("chat-sidebar")
         try attach("Chat scrolled up to its earliest page, composer focused")
+        func boardAppearances() throws -> Int {
+            try diagnosticEvents().filter { $0["event"] as? String == "board.columns.appeared" }.count
+        }
+        let initialAppearances = try boardAppearances()
+        try assert(initialAppearances > 0, "The board columns appeared before navigation.")
         let historyBeforeOpeningTask = try chatHistoryReads()
         try assert(historyBeforeOpeningTask.contains { $0["beforeMessageProvided"] as? String == "true" }, "Scrolling up read an earlier history page.")
 
@@ -871,6 +876,7 @@ extension LinuxUIFixture {
         let chatDraft = try waitFor("message-composer").text ?? ""
         try assert(!chatDraft.contains("Typed into the task."), "No typing reached the hidden chat: \(chatDraft)")
         try assert(try chatHistoryReads().count == historyBeforeOpeningTask.count, "Switching to a task and back issues no chat history request.")
+        try assert(try boardAppearances() == initialAppearances, "Back should reveal the mounted board without rebuilding its columns.")
         try attach("Back on the board, the chat as it was left")
 
         // A chat turn that completes while a task is open shows on going back.
