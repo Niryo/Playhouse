@@ -179,8 +179,14 @@ extension LinuxUIFixture {
         let taskID = try unwrap(created["id"] as? String, "The task has an ID")
         try assertTaskVisible(title, inColumn: "Backlog")
 
-        let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let unsafe = caches.appendingPathComponent("Playhouse-bridge-guard-\(UUID().uuidString)", isDirectory: true)
+        // The runner points XDG_CACHE_HOME into the case's /tmp folder, so the unsafe folder goes in the
+        // test user's real home, outside every temporary root the guard allows.
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let unsafe = home.appendingPathComponent("Playhouse-bridge-guard-\(UUID().uuidString)", isDirectory: true)
+        let resolvedHome = home.resolvingSymlinksInPath().path
+        try assert(!["/tmp", FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path].contains {
+            resolvedHome == $0 || resolvedHome.hasPrefix($0 + "/")
+        }, "The guard folder lies outside the temporary roots: \(unsafe.path)")
         try assert(!FileManager.default.fileExists(atPath: unsafe.path), "The guard folder is new")
         try FileManager.default.createDirectory(at: unsafe, withIntermediateDirectories: false)
         let marker = unsafe.appendingPathComponent(".playhouse-test-owner")
