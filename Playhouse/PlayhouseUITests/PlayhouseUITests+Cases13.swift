@@ -1211,6 +1211,11 @@ extension PlayhouseUITests {
         chatComposer.click()
         let chatFrame = chatSidebar.frame
         attachAppWindowScreenshot(named: "Chat scrolled up to its earliest page, composer focused")
+        func boardAppearances() throws -> Int {
+            try diagnosticEvents().filter { $0["event"] as? String == "board.columns.appeared" }.count
+        }
+        let initialAppearances = try boardAppearances()
+        XCTAssert(initialAppearances > 0, "The board columns appeared before navigation.")
         let historyBeforeOpeningTask = try chatHistoryReads()
         XCTAssertTrue(historyBeforeOpeningTask.contains { $0["beforeMessageProvided"] as? String == "true" },
                       "Scrolling up read an earlier history page.")
@@ -1254,6 +1259,7 @@ extension PlayhouseUITests {
         let chatDraft = chatComposer.value as? String ?? ""
         XCTAssertFalse(chatDraft.contains("Typed into the task."), "No typing reached the hidden chat: \(chatDraft)")
         XCTAssertEqual(try chatHistoryReads().count, historyBeforeOpeningTask.count, "Switching to a task and back issues no chat history request.")
+        XCTAssert(try boardAppearances() == initialAppearances, "Back should reveal the mounted board without rebuilding its columns.")
         attachAppWindowScreenshot(named: "Back on the board, the chat as it was left")
 
         // A chat turn that completes while a task is open shows on going back.

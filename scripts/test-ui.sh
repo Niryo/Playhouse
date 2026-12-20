@@ -68,7 +68,7 @@ test_output_dir="$(mktemp -d "${TMPDIR:-/tmp}/playhouse-ui.XXXXXX")"
 prepare_workspace_changes=0
 if (( ${#ui_cases[@]} == 0 )) && [[ -z "${perf_harness}" ]]; then
   prepare_workspace_changes=1
-else
+elif (( ${#ui_cases[@]} > 0 )); then
   for ui_case in "${ui_cases[@]}"; do
     if [[ "${ui_case}" == "test_task_workspace_changes_group_staged_and_unstaged_diffs" ]]; then
       prepare_workspace_changes=1

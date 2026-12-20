@@ -122,13 +122,14 @@ private struct ChatSidebarClip: PHShape {
 /// board's state storage, so an older copy of them stays valid.
 package struct StandaloneChatPanel: PHView, Equatable {
     package let chat: StandaloneChat
+    private let covered: Bool
     /// A new plugin editor's starting prompt.
     package var initialDraft: String? = nil
     package let onOpenTask: (UUID, String) -> Void
     package let onClose: () -> Void
 
     package static func == (lhs: StandaloneChatPanel, rhs: StandaloneChatPanel) -> Bool {
-        lhs.chat === rhs.chat && lhs.initialDraft == rhs.initialDraft
+        lhs.chat === rhs.chat && lhs.initialDraft == rhs.initialDraft && lhs.covered == rhs.covered
     }
 
     package var body: some PHView {
@@ -138,10 +139,14 @@ package struct StandaloneChatPanel: PHView, Equatable {
             onOpenTask: onOpenTask,
             onBack: onClose
         )
+        .environment(\.isKeptAliveHidden, covered)
+        .accessibilityHidden(covered)
+        .disabled(covered)
     }
 
-    package init(chat: StandaloneChat, initialDraft: String? = nil, onOpenTask: @escaping (UUID, String) -> Void, onClose: @escaping () -> Void) {
+    package init(chat: StandaloneChat, covered: Bool = false, initialDraft: String? = nil, onOpenTask: @escaping (UUID, String) -> Void, onClose: @escaping () -> Void) {
         self.chat = chat
+        self.covered = covered
         self.initialDraft = initialDraft
         self.onOpenTask = onOpenTask
         self.onClose = onClose
@@ -706,13 +711,31 @@ package struct KanbanBoardView: PHView {
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { boardContentWidth = $0 }
                     }
 
-                    // The open task takes the board's place; GTK keeps the board built behind it.
+                    #if os(macOS)
+                    // Keep one board and its scroll position alive across task switches.
+                    // Only the foreground conversation owns input and accessibility.
+                    AtomStack(common: AtomCommon(
+                        fillWidth: true, fillHeight: true, opacity: selectedTask == nil ? 1 : 0,
+                        passThrough: selectedTask != nil
+                    )) {
+                        boardBody
+                    }
+                    .disabled(selectedTask != nil)
+                    .accessibilityHidden(selectedTask != nil)
+                    .environment(\.isKeptAliveHidden, selectedTask != nil)
+
+                    if let selectedTask {
+                        conversationView(for: selectedTask)
+                    }
+                    #else
+                    // GTK's replacing page already retains the board.
                     boardBody
                         .atomPage(PageProps(isPresented: selectedTask != nil, replace: true)) {
                             if let selectedTask {
                                 conversationView(for: selectedTask)
                             }
                         }
+                    #endif
                 }
             } overlay: {
                 // The chat keeps its viewport while a task opens, without affecting the task's size.
@@ -792,7 +815,7 @@ package struct KanbanBoardView: PHView {
                     PHEmptyView()
                 }
 
-                if isChatOverlayVisible {
+                if isShowingChatSidebar && chatTask != nil {
                     AtomStack(common: AtomCommon(width: Double(chatSidebarShownWidth), fillHeight: true, decorative: true)) {
                         PHEmptyView()
                     }
@@ -824,6 +847,7 @@ package struct KanbanBoardView: PHView {
                                 .modifier(TopLeadingScrollAlignment())
                                 .scrollContentBackground(.hidden)
                                 .accessibilityIdentifier("board-columns-scroll-view")
+                                .onAppear { PlayhouseDiagnostics.record("board.columns.appeared", fields: [:]) }
 
                                 AtomStack(common: AtomCommon(paddingTrailing: Double(HoverRevealScrollers.scrollerWidth))) {
                                     DoneDropDrawer(
@@ -922,13 +946,12 @@ package struct KanbanBoardView: PHView {
                 .id(chatTask.id)
                 .accessibilityHidden(selectedTask != nil)
                 .disabled(selectedTask != nil)
-                .environment(\.isKeptAliveHidden, selectedTask != nil)
             }
         }
     }
 
     private func standaloneChatPanel(_ chatTask: StandaloneChat) -> some PHView {
-        StandaloneChatPanel(chat: chatTask, onOpenTask: openTask(_:sending:)) {
+        StandaloneChatPanel(chat: chatTask, covered: selectedTask != nil, onOpenTask: openTask(_:sending:)) {
             setChatSidebarVisible(false)
         }
         .equatable()
