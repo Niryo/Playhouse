@@ -329,13 +329,14 @@ extension PlayhouseUITests {
         // The logo keeps its aspect ratio inside its 50-point frame, the board header's size.
         XCTAssertEqual(max(logo.frame.width, logo.frame.height), 50, accuracy: 1)
         XCTAssertEqual(logo.label, "Playhouse logo")
-        // The logo's own blue, purple and pink, which a template (single-tint) image can't show. Only its opaque
+        // The logo's own purple, teal and orange, which a template (single-tint) image can't show. Only its opaque
         // spots are sampled: the catalog is light, and the board header's check assumes the dark board behind it.
         let logoImage = logo.screenshot().image
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.50, rgb: (71, 176, 235), accuracy: 30)
-        assertPixel(logoImage, normalizedX: 0.80, normalizedY: 0.50, rgb: (148, 41, 121), accuracy: 30)
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (177, 54, 171), accuracy: 35)
-        assertPixel(logoImage, normalizedX: 0.80, normalizedY: 0.80, rgb: (240, 82, 121), accuracy: 30)
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (96, 78, 242), accuracy: 30)
+        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (18, 160, 196), accuracy: 30)
+        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.64, rgb: (245, 155, 35), accuracy: 30)
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (96, 78, 242), accuracy: 30)
+        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.82, rgb: (18, 160, 196), accuracy: 30)
         attachScreenshot(named: "Icon atom with an original-color asset")
         // The gallery shows every PHIcon once, each labelled with its SF Symbol name, at the symbol's frame.
         let gallery = element("icon-gallery")

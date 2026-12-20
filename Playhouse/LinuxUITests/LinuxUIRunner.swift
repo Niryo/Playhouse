@@ -182,9 +182,14 @@ final class LinuxUIFixture {
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
         let runtimeItems = [
             executable.lastPathComponent, "playhouse-cli", "playhouse-daemon", "playhouse-identity.json",
-            "Assets", "PluginRuntime", "GRDB_GRDB.bundle",
+            "Assets", "PluginRuntime",
         ]
-        let paths = runtimeItems.map { source.appendingPathComponent($0).path }
+        // SwiftPM emits GRDB's resource bundle only when its GRDB version ships resources, so a
+        // build without one has nothing to copy.
+        let optionalItems = ["GRDB_GRDB.bundle"].filter {
+            FileManager.default.fileExists(atPath: source.appendingPathComponent($0).path)
+        }
+        let paths = (runtimeItems + optionalItems).map { source.appendingPathComponent($0).path }
         // Staged runtime directories also contain resource symlinks (for example Fonts).
         try command("/usr/bin/cp", ["-RL", "--"] + paths + [bundle.path])
         appPath = bundle.appendingPathComponent(executable.lastPathComponent).path

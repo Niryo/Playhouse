@@ -63,8 +63,8 @@ extension LinuxUIFixture {
         let corner = try imagePixels(assets.appendingPathComponent("PlayhouseLogo.png"), [[0, 0]])[0]
         try assert(corner[3] < 13, "The in-app logo should retain transparency: \(corner)")
         let iconPoints: [([Double], [Int], Int)] = [
-            ([0.22, 0.54], [70, 177, 235], 20), ([0.76, 0.54], [149, 41, 121], 20), ([0.49, 0.40], [250, 178, 117], 24),
-            ([0.22, 0.82], [176, 53, 169], 24), ([0.76, 0.82], [240, 82, 121], 20), ([0.02, 0.02], [44, 47, 54], 5),
+            ([0.22, 0.54], [97, 78, 245], 20), ([0.80, 0.54], [19, 160, 196], 20), ([0.49, 0.62], [245, 155, 35], 20),
+            ([0.26, 0.82], [96, 77, 243], 20), ([0.76, 0.82], [17, 159, 195], 20), ([0.02, 0.02], [44, 47, 54], 5),
         ]
         let iconPixels = try imagePixels(assets.appendingPathComponent("AppIcon.png"), iconPoints.map(\.0))
         for (point, pixel) in zip(iconPoints, iconPixels) {
@@ -965,10 +965,10 @@ extension LinuxUIFixture {
     fileprivate func assertPlayhouseLogoArtwork() throws {
         try attach("playhouse-logo", elementID: "name:Playhouse logo")
         let expected: [([Double], [Int], Int)] = [
-            ([0.20, 0.50], [71, 176, 235], 30), ([0.80, 0.50], [148, 41, 121], 30), ([0.50, 0.66], [245, 179, 124], 35),
-            ([0.20, 0.80], [177, 54, 171], 35), ([0.80, 0.80], [240, 82, 121], 30),
+            ([0.20, 0.44], [96, 78, 242], 30), ([0.78, 0.44], [18, 160, 196], 30), ([0.50, 0.64], [245, 155, 35], 30),
+            ([0.20, 0.80], [96, 78, 242], 30), ([0.78, 0.82], [18, 160, 196], 30),
         ]
-        // GTK draws the 2016x2126 artwork at 47x50 pixels centered in its 50-point frame, so a sample point
+        // GTK draws the 1769x1743 artwork at about 50x49 pixels centered in its 50-point frame, so a sample point
         // that macOS's own resampling puts just inside a color can land on its antialiased edge here: each
         // color must show within two pixels of its point.
         let capture = artifacts.appendingPathComponent("playhouse-logo.png")

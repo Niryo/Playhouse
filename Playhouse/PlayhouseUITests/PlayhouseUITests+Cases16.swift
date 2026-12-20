@@ -939,8 +939,12 @@ extension PlayhouseUITests {
             "conversation", "present-image", taskID, "--image", image.path, "--caption", "During Claude turn",
         ])["result"] as? [String: Any]
         let imageID = try XCTUnwrap(published?["id"] as? String)
-        // Verify the image's rendered row on reopen below. Here, verify AppKit updated
-        // while holding the uncommitted accent and the SwiftUI focus binding was false.
+        // Verify the image's rendered row on reopen below. The turn ending while AppKit holds the
+        // uncommitted accent re-renders the composer (it stops responding); verify that update
+        // reached the editor with the accent still marked and the SwiftUI focus binding false.
+        try Data("Release Claude's turn.\n".utf8).write(to: release)
+        _ = try finishCLIProcess(send)
+        XCTAssertTrue(app.staticTexts["Claude answer after the image."].waitToExist(timeout: 20))
         let diagnostics = dataDirectory.appendingPathComponent("Diagnostics.jsonl")
         XCTAssertTrue(waitUntil({
             guard let log = try? String(contentsOf: diagnostics, encoding: .utf8) else { return false }
@@ -961,10 +965,6 @@ extension PlayhouseUITests {
             composer.value as? String == expectedDraft
                 && (try? taskRecord(id: taskID)?["savedPrompt"] as? String) == expectedDraft
         }, timeout: 10), "The composed character should reach both the editor and persisted draft.")
-
-        try Data("Release Claude's turn.\n".utf8).write(to: release)
-        _ = try finishCLIProcess(send)
-        XCTAssertTrue(app.staticTexts["Claude answer after the image."].waitToExist(timeout: 20))
 
         let history = try runCLI(["conversation", "history", taskID])["result"] as? [String: Any]
         let messages = try XCTUnwrap(history?["messages"] as? [[String: Any]])

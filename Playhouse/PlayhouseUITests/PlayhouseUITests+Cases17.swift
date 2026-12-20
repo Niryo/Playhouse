@@ -142,13 +142,15 @@ extension PlayhouseUITests {
             let windowFrame = app.windows.firstMatch.frame
             var frames: [XCUIScreenshot] = []
             // XCTest spins the main run loop during the click. Capture there to sample
-            // rendered frames before the click returns with the layout settled.
+            // rendered frames before the click returns with the layout settled. The click
+            // can also return before the slide starts, so sampling continues briefly after it.
             let sampler = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
                 frames.append(XCUIScreen.main.screenshot())
-                if frames.count > 24 { frames.removeFirst() }
+                if frames.count > 48 { frames.removeFirst() }
             }
             RunLoop.main.add(sampler, forMode: .common)
             button.click()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
             sampler.invalidate()
             let sampledTabs = frames.compactMap { shot in
                 overviewTabPosition(in: shot).map { (shot: shot, position: $0) }
