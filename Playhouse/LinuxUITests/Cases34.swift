@@ -741,7 +741,9 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(30), "The held turn waits for a steer.") { FileManager.default.fileExists(atPath: executable + ".steer-ready") }
         let heldSession = try unwrap(try taskRecord(id: taskID)?["claudeSessionID"] as? String, "held session")
         let steerText = "Steer: keep it short."
-        try steerFromComposer(steerText)
+        try click(waitFor("message-composer"))
+        try type(steerText)
+        try keys("Return")
         try waitUntil(timeout: .seconds(10), "The steer joins the running turn's transcript.") { try self.transcriptMessage(steerText) != nil }
         try waitUntil(timeout: .seconds(30), "The steer reached the held turn.") { FileManager.default.fileExists(atPath: executable + ".steer-answer-ready") }
         func queueList() -> [[String: Any]]? {
@@ -751,10 +753,10 @@ extension LinuxUIFixture {
             let before = queueList()?.count ?? 0
             try click(waitFor("message-composer"))
             try type(text)
-            try keys("Return")
-            try waitUntil(timeout: .seconds(10), "Return while the turn runs queues \(text)") { (queueList()?.count ?? 0) > before }
+            try click(waitFor("composer-queue-message-button"))
+            try waitUntil(timeout: .seconds(10), "The Queue button queues \(text)") { (queueList()?.count ?? 0) > before }
         }
-        try waitUntil(timeout: .seconds(10), "Return while the turn runs queues both follow-ups.") { queueList()?.count == 2 }
+        try waitUntil(timeout: .seconds(10), "The Queue button queues both follow-ups.") { queueList()?.count == 2 }
         let queued = try unwrap(queueList(), "queue")
         for text in ["First queued follow-up.", "Second queued follow-up."] {
             let id = try unwrap(queued.first { $0["text"] as? String == text }?["id"] as? String, "queued \(text)")

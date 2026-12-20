@@ -17,9 +17,14 @@ screens OUTPUT and atoms OUTPUT run snapshot checks. Installed-package fixtures
 require ARM64 and cannot run on this x86_64 host. Report this blocker. Never
 substitute a local run or modify the personal desktop for VMware tests.
 
-The client streams its worker and a compressed snapshot of tracked and
+The client sends its worker over SSH and uses rsync to upload a compressed snapshot of tracked and
 nonignored files under Playhouse, Vendor, scripts and LICENSE. Keep secrets out
 of these paths. Symlinks are rejected. No Git history or remote Git writes.
+Install rsync on the client and both runner accounts. Each account retains
+one private archive in its runner's state/upload directory for incremental
+transfers. The client makes up to three attempts within a 30-minute upload
+window. If the controlling SSH session drops, rerun the command with a fresh
+output path to reuse partial data. The worker verifies SHA-256 before extraction.
 The dedicated account needs Bash, flock, Python 3, GNU tar, rootless Podman
 and ~/playhouse-runner. No permanent script installation is needed.
 

@@ -587,7 +587,7 @@ extension LinuxUIFixture {
         let followUp = "Check the other blocked tasks too."
         try click(waitFor("message-composer"))
         try type(followUp)
-        try keys("Return")
+        try click(waitFor("composer-queue-message-button"))
         let queuedID = try waitForQueuedMessage(taskID, text: followUp, "The follow-up should be queued behind the parked turn.")
         let steerButton = try waitFor("steer-queued-message-\(queuedID)", timeout: .seconds(10))
         try attach("Parked turn with the queued follow-up ready to steer")

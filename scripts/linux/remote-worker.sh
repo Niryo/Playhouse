@@ -117,13 +117,20 @@ while os.getppid() == int(sys.argv[1]):
   xauth nlist :0 | sed 's/^..../ffff/' | xauth -f run/auth nmerge -
   test -s run/auth
 fi
+# Signal readiness only after taking the shared lock. Keep one private
+# delta basis per account across runs, outside the disposable run directory.
+mkdir -p -m 700 state/upload
+printf '%s/state/upload\n' "${root##*/}"
 echo "Receiving the Playhouse source snapshot." >&2
-timeout 15m cat > "$snapshot" || {
+read -r -t 1800 expected || {
   status=$?
-  echo "Playhouse runner could not receive the source snapshot (exit $status)." >&2
+  echo "Playhouse runner could not receive the source snapshot (upload interrupted or timed out, exit $status)." >&2
   exit "$status"
 }
+[[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+flock -w 150 state/upload/upload.lock cp state/upload/source.tar.gz "$snapshot"
 snapshot_hash="$(sha256sum "$snapshot" | cut -d' ' -f1)"
+[[ "$snapshot_hash" == "$expected" ]] || { echo 'Snapshot checksum mismatch' >&2; exit 1; }
 delete_directory "$root/slot/src"
 mkdir -m 755 slot/src
 (umask 022; timeout 5m tar -xzf "$snapshot" -C slot/src)

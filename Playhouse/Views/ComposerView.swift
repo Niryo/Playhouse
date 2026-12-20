@@ -198,9 +198,11 @@ package struct ComposerModel: Codable, Equatable {
     /// Nil where the conversation can't be scheduled.
     package var schedule: Schedule?
     package var parallelSend: ParallelSend? = nil
+    /// Nil when Queue is hidden.
+    package var queueDisabled: Bool? = nil
     package var primary: Primary
 
-    package init(prefix: String, draft: String, placeholder: String, enabled: Bool, autofocus: Bool, focused: Bool, focusRequest: Int, editorHelp: String, skills: Bool, attach: Attach, plan: ModeToggle, optimizedContext: ModeToggle? = nil, goal: ModeToggle? = nil, startImplementing: StartImplementing? = nil, provider: ProviderMenu, model: ModelPicker? = nil, schedule: Schedule? = nil, parallelSend: ParallelSend? = nil, primary: Primary) {
+    package init(prefix: String, draft: String, placeholder: String, enabled: Bool, autofocus: Bool, focused: Bool, focusRequest: Int, editorHelp: String, skills: Bool, attach: Attach, plan: ModeToggle, optimizedContext: ModeToggle? = nil, goal: ModeToggle? = nil, startImplementing: StartImplementing? = nil, provider: ProviderMenu, model: ModelPicker? = nil, schedule: Schedule? = nil, parallelSend: ParallelSend? = nil, queueDisabled: Bool? = nil, primary: Primary) {
         self.prefix = prefix
         self.draft = draft
         self.placeholder = placeholder
@@ -219,6 +221,7 @@ package struct ComposerModel: Codable, Equatable {
         self.model = model
         self.schedule = schedule
         self.parallelSend = parallelSend
+        self.queueDisabled = queueDisabled
         self.primary = primary
     }
 }
@@ -252,9 +255,10 @@ package struct ComposerActions {
     package var toggleSchedule: () -> Void = {}
     package var dismissSchedule: () -> Void = {}
     package var sendInParallel: () -> Void = {}
+    package var queue: () -> Void = {}
     package var primary: (String) -> Void = { _ in }
 
-    package init(change: @escaping (String) -> Void = { _ in }, submit: @escaping () -> Void = {}, steer: @escaping () -> Void = {}, focusChange: @escaping (Bool) -> Void = { _ in }, pasteImage: @escaping (Data) -> Void = { _ in }, selectionChange: @escaping (NSRange) -> Void = { _ in }, openSkills: @escaping () -> Void = {}, attach: @escaping () -> Void = {}, togglePlan: @escaping () -> Void = {}, toggleOptimizedContext: @escaping () -> Void = {}, toggleGoal: @escaping () -> Void = {}, startImplementing: @escaping () -> Void = {}, showRepositoryPicker: @escaping () -> Void = {}, provider: @escaping (String) -> Void = { _ in }, toggleModelPicker: @escaping () -> Void = {}, dismissModelPicker: @escaping () -> Void = {}, selectModel: @escaping (String) -> Void = { _ in }, selectEffort: @escaping (String) -> Void = { _ in }, toggleSchedule: @escaping () -> Void = {}, dismissSchedule: @escaping () -> Void = {}, sendInParallel: @escaping () -> Void = {}, primary: @escaping (String) -> Void = { _ in }) {
+    package init(change: @escaping (String) -> Void = { _ in }, submit: @escaping () -> Void = {}, steer: @escaping () -> Void = {}, focusChange: @escaping (Bool) -> Void = { _ in }, pasteImage: @escaping (Data) -> Void = { _ in }, selectionChange: @escaping (NSRange) -> Void = { _ in }, openSkills: @escaping () -> Void = {}, attach: @escaping () -> Void = {}, togglePlan: @escaping () -> Void = {}, toggleOptimizedContext: @escaping () -> Void = {}, toggleGoal: @escaping () -> Void = {}, startImplementing: @escaping () -> Void = {}, showRepositoryPicker: @escaping () -> Void = {}, provider: @escaping (String) -> Void = { _ in }, toggleModelPicker: @escaping () -> Void = {}, dismissModelPicker: @escaping () -> Void = {}, selectModel: @escaping (String) -> Void = { _ in }, selectEffort: @escaping (String) -> Void = { _ in }, toggleSchedule: @escaping () -> Void = {}, dismissSchedule: @escaping () -> Void = {}, sendInParallel: @escaping () -> Void = {}, queue: @escaping () -> Void = {}, primary: @escaping (String) -> Void = { _ in }) {
         self.change = change
         self.submit = submit
         self.steer = steer
@@ -276,6 +280,7 @@ package struct ComposerActions {
         self.toggleSchedule = toggleSchedule
         self.dismissSchedule = dismissSchedule
         self.sendInParallel = sendInParallel
+        self.queue = queue
         self.primary = primary
     }
 }
@@ -361,6 +366,9 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
                 }
                 AtomStack(props: StackProps(axis: "h", spacing: 5)) {
                     primary
+                    if let queueDisabled = model.queueDisabled {
+                        queueButton(disabled: queueDisabled)
+                    }
                     if let parallelSend = model.parallelSend {
                         parallelSendButton(parallelSend)
                     }
@@ -505,6 +513,16 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         }
     }
 
+    private func queueButton(disabled: Bool) -> some PHView {
+        AtomButton(
+            props: ButtonProps(disabled: disabled),
+            common: AtomCommon(testID: prefix + "composer-queue-message-button", label: "Queue message", help: "Queue this follow-up for after the current turn"),
+            action: actions.queue
+        ) {
+            primaryIcon(PHIcon.listBulletRectangle.name, fill: "primary", opacity: 0.72, size: 12, radius: 13, dimmed: disabled, diameter: 26)
+        }
+    }
+
     private func parallelSendButton(_ parallelSend: ComposerModel.ParallelSend) -> some PHView {
         AtomButton(
             props: ButtonProps(disabled: parallelSend.disabled),
@@ -520,10 +538,10 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         }
     }
 
-    private func primaryIcon(_ name: String, fill: String, opacity: Double, size: Double, radius: Double, dimmed: Bool = false) -> some PHView {
+    private func primaryIcon(_ name: String, fill: String, opacity: Double, size: Double, radius: Double, dimmed: Bool = false, diameter: Double = 31) -> some PHView {
         AtomPanel(
             props: PanelProps(fill: fill, fillOpacity: opacity, cornerRadius: radius),
-            common: AtomCommon(width: 31, height: 31, padding: 0, opacity: dimmed ? 0.45 : 1)
+            common: AtomCommon(width: diameter, height: diameter, padding: 0, opacity: dimmed ? 0.45 : 1)
         ) {
             AtomIcon(props: IconProps(name: name, size: size, weight: "bold", color: "white"))
         }

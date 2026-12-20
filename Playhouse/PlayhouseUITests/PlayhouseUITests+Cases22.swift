@@ -53,7 +53,7 @@ extension PlayhouseUITests {
         let composer = element("message-composer")
         composer.click()
         composer.typeText(stranded)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         let queued = try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]
         let queuedID = try XCTUnwrap(queued?.first(where: { $0["text"] as? String == stranded })?["id"] as? String)
         XCTAssertTrue(element("queued-message-text-\(queuedID)").waitToExist(timeout: 10),

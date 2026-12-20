@@ -1263,13 +1263,13 @@ extension PlayhouseUITests {
         XCTAssertTrue(transcriptMessage(steerText).waitToExist(timeout: 2), "The steer should join the transcript at once.")
         composer.click()
         composer.typeText(followUpText)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         var followUpID = ""
         XCTAssertTrue(waitUntil({
             let rows = (try? self.runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]) ?? []
             followUpID = rows.first(where: { $0["text"] as? String == followUpText })?["id"] as? String ?? ""
             return !followUpID.isEmpty
-        }, timeout: 5), "Return should queue a follow-up while Codex is still starting the conversation.")
+        }, timeout: 5), "Queue should save a follow-up while Codex is still starting the conversation.")
         XCTAssertTrue(element("queued-message-text-\(followUpID)").waitToExist(timeout: 2))
         attachScreenshot(named: "Codex launch: Stop is available while the thread starts")
         attachElementScreenshot(stop, named: "Codex launch: the Stop button while the thread starts")
@@ -1447,7 +1447,7 @@ extension PlayhouseUITests {
         XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String, "A user's stop leaves no failure reason.")
     }
 
-    // case-contract: test_codex_steer_during_turn_launch_reaches_started_turn | A steer sent while Codex is still starting the thread waits for the turn instead of missing it: once the turn has its ID the steer reaches that turn through turn/steer and is not queued for a turn of its own. A follow-up can be queued during the same launch, before Codex has named the conversation; steered, it reaches that turn the same way and leaves the queue. One left in the queue runs once as a turn of its own after that turn ends. In the window the steer's bubble joins the transcript and the composer clears at once, a follow-up typed with Return joins the queue at once without an error, and its row gives way to its bubble at once when steered, while Codex is still held and has not received either. When Codex sends the turn's first commentary ahead of its turn/start answer, and so takes both steers only after Playhouse recorded that commentary, both steers still stay above it: in recorded history, and in the window as the turn streams and after the task is reopened while the turn still runs.
+    // case-contract: test_codex_steer_during_turn_launch_reaches_started_turn | A steer sent while Codex is still starting the thread waits for the turn instead of missing it: once the turn has its ID the steer reaches that turn through turn/steer and is not queued for a turn of its own. A follow-up can be queued during the same launch, before Codex has named the conversation; steered, it reaches that turn the same way and leaves the queue. One left in the queue runs once as a turn of its own after that turn ends. In the window the steer's bubble joins the transcript and the composer clears at once, a follow-up submitted with the Queue button joins the queue at once without an error, and its row gives way to its bubble at once when steered, while Codex is still held and has not received either. When Codex sends the turn's first commentary ahead of its turn/start answer, and so takes both steers only after Playhouse recorded that commentary, both steers still stay above it: in recorded history, and in the window as the turn streams and after the task is reopened while the turn still runs.
     func test_codex_steer_during_turn_launch_reaches_started_turn() throws {
         let title = "Codex steer during launch"
         let steerText = "Steer the turn that is still starting."
@@ -1470,7 +1470,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ self.launchMarkerExists(executable, "thread-start-ready") }, timeout: 15), "Codex should be held while starting the thread.")
         composer.click()
         composer.typeText(steerText)
-        composer.typeKey(.return, modifierFlags: .command)
+        composer.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(transcriptMessage(steerText).waitToExist(timeout: 2), "The steer should join the transcript at once, while Codex is still held.")
         XCTAssertEqual(composer.value as? String, "", "The composer should clear as soon as the steer is sent.")
         XCTAssertFalse(launchMarkerExists(executable, "resolve-ready"), "Codex has not started the turn, so it cannot have the steer yet.")
@@ -1480,13 +1480,13 @@ extension PlayhouseUITests {
         // A queued follow-up steered during the same launch.
         composer.click()
         composer.typeText(rowText)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         var rowID = ""
         XCTAssertTrue(waitUntil({
             let rows = (try? self.runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]) ?? []
             rowID = rows.first(where: { $0["text"] as? String == rowText })?["id"] as? String ?? ""
             return !rowID.isEmpty
-        }, timeout: 5), "Return should queue a follow-up while Codex is still starting the conversation.")
+        }, timeout: 5), "Queue should save a follow-up while Codex is still starting the conversation.")
         XCTAssertTrue(element("queued-message-text-\(rowID)").waitToExist(timeout: 2), "The queued follow-up's row should show at once.")
         XCTAssertEqual(composer.value as? String, "", "The composer should clear as soon as the follow-up is queued.")
         XCTAssertFalse(element("codex-chat-error").exists, "Queueing during the launch is not an error.")
@@ -1503,13 +1503,13 @@ extension PlayhouseUITests {
         // A follow-up queued during the launch and left in the queue.
         composer.click()
         composer.typeText(laterText)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         var laterID = ""
         XCTAssertTrue(waitUntil({
             let rows = (try? self.runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]) ?? []
             laterID = rows.first(where: { $0["text"] as? String == laterText })?["id"] as? String ?? ""
             return !laterID.isEmpty
-        }, timeout: 5), "Return should queue a second follow-up while Codex is still starting the conversation.")
+        }, timeout: 5), "Queue should save a second follow-up while Codex is still starting the conversation.")
         XCTAssertTrue(element("queued-message-text-\(laterID)").waitToExist(timeout: 2))
 
         try? FileManager.default.removeItem(atPath: executable + ".thread-start-pause")
