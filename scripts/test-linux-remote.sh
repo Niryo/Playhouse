@@ -52,7 +52,7 @@ if [[ "$mode" == home-* ]]; then
   [[ "$host" == 100.127.106.16 ]] || exit 2
   account=home
   # Expose only a read-only handle to the same flock inode across accounts.
-  lockdir=$(ssh -T -o BatchMode=yes "playhouse-test@$host" 'set -e
+  lockdir=$(ssh -T -o BatchMode=yes -o ConnectTimeout=15 "playhouse-test@$host" 'set -e
     d=$(mktemp -d /tmp/ph-lock.XXXXXXXX)
     ln playhouse-runner/state/lock "$d/lock"
     chmod 711 "$d"
@@ -62,23 +62,54 @@ if [[ "$mode" == home-* ]]; then
 fi
 # Pass this checkout's worker without installing or racing to replace a shared script.
 worker="$(base64 < "$worker_path" | tr -d '\n')"
-remote() {
-  ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=16 \
-    "$account@${PLAYHOUSE_LINUX_REMOTE_HOST:-100.127.106.16}" "bash -c \"\$(echo '$worker' | base64 -d)\" worker $mode $revision $args"
-}
-if [[ "$mode" == status || "$mode" == clean ]]; then remote </dev/null; exit; fi
+target="$account@${PLAYHOUSE_LINUX_REMOTE_HOST:-100.127.106.16}"
+connection=(ssh -T -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=16)
+remote=("${connection[@]}" "$target" "bash -c \"\$(echo '$worker' | base64 -d)\" worker $mode $revision $args")
+if [[ "$mode" == status || "$mode" == clean ]]; then "${remote[@]}" </dev/null; exit; fi
 
 temp="$(mktemp -d "${TMPDIR:-/tmp}/playhouse-remote.XXXXXX")"
 cleanup() {
   rm -rf -- "$temp"
   if [[ "$account" == home ]]; then
-    ssh -nT -o BatchMode=yes "playhouse-test@$host" "unlink '$lockdir/lock' && rmdir '$lockdir'"
+    ssh -nT -o BatchMode=yes -o ConnectTimeout=15 "playhouse-test@$host" "unlink '$lockdir/lock' && rmdir '$lockdir'"
   fi
 }
 trap cleanup EXIT
 bash scripts/linux/source-snapshot.sh "$temp/src.tar.gz"
 result=0
-remote < "$temp/src.tar.gz" > "$temp/results.tar" || result=$?
+# Keep the lock-owning SSH channel open while rsync uses a second channel.
+python3 - "$temp/src.tar.gz" "$target" "${connection[*]}" "${remote[@]}" > "$temp/results.tar" <<'PY' || result=$?
+import hashlib, shutil, subprocess, sys, time
+
+source, target, transport, *remote = sys.argv[1:]
+with open(source, "rb") as archive:
+    digest = hashlib.sha256(archive.read()).hexdigest()
+with subprocess.Popen(remote, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+    directory = worker.stdout.readline().strip().decode()
+    if directory not in ("playhouse-runner/state/upload", "playhouse-seat-runner/state/upload"):
+        worker.stdin.close()
+        sys.exit(worker.wait() or 1)
+    print("Uploading Linux snapshot to", target, file=sys.stderr)
+    for attempt in range(3):
+        if worker.poll() is not None:
+            sys.exit(worker.returncode or 1)
+        if attempt:
+            print("Resuming snapshot upload", file=sys.stderr)
+            time.sleep(3)
+        status = subprocess.call([
+            "rsync", "--partial", "--checksum", "--timeout=120", "-e", transport,
+            f"--rsync-path=flock -w 150 {directory}/upload.lock timeout 30m rsync",
+            source, f"{target}:{directory}/source.tar.gz",
+        ], stdout=sys.stderr)
+        if status == 0:
+            break
+    else:
+        sys.exit(status)
+    worker.stdin.write((digest + "\n").encode())
+    worker.stdin.close()
+    shutil.copyfileobj(worker.stdout, sys.stdout.buffer)
+    sys.exit(worker.wait())
+PY
 if [[ -n "$output" && -s "$temp/results.tar" ]]; then
   mkdir -p -- "$(dirname "$output")"
   mkdir -- "$output"

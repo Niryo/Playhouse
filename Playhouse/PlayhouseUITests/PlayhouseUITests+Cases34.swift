@@ -651,16 +651,16 @@ extension PlayhouseUITests {
         let steerText = "Steer: keep it short."
         composer.click()
         composer.typeText(steerText)
-        composer.typeKey(.return, modifierFlags: .command)
+        composer.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(transcriptMessage(steerText).waitToExist(timeout: 10), "The steer joins the running turn's transcript.")
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".steer-answer-ready") }, timeout: 30), "The steer reached the held turn.")
         for text in ["First queued follow-up.", "Second queued follow-up."] {
             composer.click()
             composer.typeText(text)
-            composer.typeKey(.return, modifierFlags: [])
+            element("composer-queue-message-button").click()
         }
         XCTAssertTrue(waitUntil({ ((try? self.runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.count ?? 0) == 2 }, timeout: 10),
-                      "Return while the turn runs queues both follow-ups.")
+                      "The Queue button queues both follow-ups.")
         let queued = try XCTUnwrap(try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])
         for text in ["First queued follow-up.", "Second queued follow-up."] {
             let id = try XCTUnwrap(queued.first { $0["text"] as? String == text }?["id"] as? String)

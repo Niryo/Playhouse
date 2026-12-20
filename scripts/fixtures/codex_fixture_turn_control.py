@@ -418,11 +418,13 @@ def serial_steer(runtime, _session_state, message, *, completes=True):
 
 def serial_queue(runtime, _session_state, message):
     _session_state.hold_marker = runtime.Path(str(runtime.sys.argv[0]) + ".hold-next-queued-turn")
+    # A numeric marker allows time for UI relaunch before the explicit release.
+    hold = _session_state.hold_marker.read_text(encoding="utf-8").strip()
     _session_state.hold_marker.unlink(missing_ok=True)
     _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + ".queued-turn-ready")
     _session_state.release = runtime.Path(str(runtime.sys.argv[0]) + ".queued-turn-release")
     _session_state.ready.write_text("A targeted queued turn is active.\n", encoding="utf-8")
-    _session_state.deadline = runtime.time.monotonic() + 30
+    _session_state.deadline = runtime.time.monotonic() + (int(hold) if hold.isdecimal() else 30)
     _session_state.steer_requests = []
     _session_state.rejected_steer_requests = []
     completed_before_steer = False

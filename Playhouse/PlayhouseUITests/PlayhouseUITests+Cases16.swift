@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Command-Return steers the active turn with attached text and images, then clears the accepted draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. Plain Return queues a follow-up; while the composer has a draft during the active turn, Send replaces Stop and queues the follow-up with its attached image like Return, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The obsolete footer Queue and Steer buttons are absent and the active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
+    // case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Send and Return steer the active turn. An accepted steer delivers its text and attached images, leaves the waiting queue intact, and clears the draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. In the UI, Queue appears only during an active turn with nonblank draft text. Send replaces Stop when there is a submittable draft, and Queue sits to the right of Send at a smaller size. Queue saves the follow-up with its attached image, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
     func test_conversation_steers_and_queues_active_turn() throws {
         let sharedFixture = WorkspaceFixture.root.appendingPathComponent("codex-fixture-steer-queue-serial-success-wait")
         let fixtureOwner = try String(contentsOf: WorkspaceFixture.root.appendingPathComponent(WorkspaceFixture.ownerMarker), encoding: .utf8)
@@ -45,6 +45,7 @@ extension PlayhouseUITests {
         composer.typeText(firstPrompt)
         XCTAssertEqual(composer.value as? String, firstPrompt, "The first prompt must be present before starting the fixture turn.")
         let sendButton = element("send-message-button")
+        XCTAssertFalse(element("composer-queue-message-button").exists, "Queue should be hidden before a turn begins.")
         XCTAssertTrue(sendButton.isEnabled, "The exact first prompt should enable Send before starting the fixture turn. composer=\(composer.value as? String ?? "<none>"), composerEnabled=\(composer.isEnabled), sendEnabled=\(sendButton.isEnabled); \(app.debugDescription)")
         element("send-message-button").click()
         let ready = URL(fileURLWithPath: sharedFixture.path + ".resolve-ready")
@@ -66,9 +67,10 @@ extension PlayhouseUITests {
             "The fixture should hold the current turn active. History: \(activeFixtureHistoryText); fixture files: \(activeFixtureFiles); send diagnostics: \(fixtureDiagnostics); visible error: \(visibleError)"
         )
         XCTAssertFalse(element("steer-current-turn-button").exists, "The old footer Steer button should be absent.")
-        XCTAssertFalse(element("queue-message-after-turn-button").exists, "The old footer Queue button should be absent.")
+        XCTAssertFalse(element("composer-queue-message-button").exists, "Queue should be hidden for an empty composer.")
         XCTAssertEqual(element("pause-response-button").label, "Stop response", "The active-turn control should match the reference stop affordance.")
         XCTAssertTrue(app.staticTexts["Ask for follow-up changes"].exists, "The active composer should identify follow-up changes.")
+        attachAppWindowScreenshot(named: "Active turn with an empty composer")
         let preservedDraft = "Keep this unsent draft while steering."
         composer.typeText(preservedDraft)
         let missedSteer = try runCLI(["conversation", "steer", taskID, "--message", "Queue this missed steer."])["result"] as? [String: Any]
@@ -120,9 +122,11 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("pending-chat-images").waitToExist(timeout: 5), "An image attached to a steer should remain previewed until accepted.")
         let steersReceived = sharedFixture.path + ".steers-received"
         try? FileManager.default.removeItem(atPath: steersReceived)
-        composer.typeKey(.return, modifierFlags: .command)
-        XCTAssertTrue(transcriptMessage(uiSteeringText).waitToExist(timeout: 2), "Command-Return should show the steer in the transcript at once.")
-        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: steersReceived) }, timeout: 10), "Command-Return should steer the active turn with the composer text and image.")
+        let queueBeforeSend = (try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.compactMap { $0["id"] as? String }
+        element("send-message-button").click()
+        XCTAssertTrue(transcriptMessage(uiSteeringText).waitToExist(timeout: 2), "Send should show the steer in the transcript at once.")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: steersReceived) }, timeout: 10), "Send should steer the active turn with the composer text and image.")
+        XCTAssertEqual((try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, queueBeforeSend, "Send should leave the waiting queue intact.")
         // The earlier steer may have scrolled out of the lazy stack below the newer one: check
         // each steer's own image rather than counting what is on screen.
         // The bubble's ID is looked up again on each poll: it changes when the saved message
@@ -131,19 +135,20 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({
             uiSteerID = userMessageID(uiSteeringText)
             return !uiSteerID.isEmpty && self.element("chat-image-\(uiSteerID)-0").exists
-        }, timeout: 10), "The Command-Return steer should render as a user message with its image.")
-        XCTAssertFalse(element("chat-image-\(uiSteerID)-1").exists, "The Command-Return steer should show its one image once.")
+        }, timeout: 10), "The Send-button steer should render as a user message with its image.")
+        attachAppWindowScreenshot(named: "Send steers the conversation during an active turn")
+        XCTAssertFalse(element("chat-image-\(uiSteerID)-1").exists, "The Send-button steer should show its one image once.")
         // The newest turn renders eagerly, so its exact counts still hold: one bubble for the steer
         // and one image outside the earlier steer, whether or not that steer is rendered now.
         XCTAssertEqual(app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "user-message-", uiSteeringText)).count, 1,
-                       "The Command-Return steer should render once.")
+                       "The Send-button steer should render once.")
         XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND NOT (identifier BEGINSWITH %@)", "chat-image-", "chat-image-\(cliSteerID)-"
-        )).count, 1, "Only the Command-Return steer's image should join the transcript.")
+        )).count, 1, "Only the Send-button steer's image should join the transcript.")
         XCTAssertTrue(scrollTranscriptUntilExists(element("chat-image-\(cliSteerID)-0")), "The earlier CLI/XPC steer should keep its image.")
         XCTAssertFalse(element("chat-image-\(cliSteerID)-1").exists, "The earlier CLI/XPC steer should keep exactly its one image.")
         XCTAssertFalse(element("pending-chat-images").exists, "An accepted steer should clear its image preview.")
-        XCTAssertEqual(composer.value as? String, "", "An accepted Command-Return steer should clear the draft.")
+        XCTAssertEqual(composer.value as? String, "", "An accepted Send-button steer should clear the draft.")
         let rejectNextSteer = sharedFixture.path + ".reject-next-steer"
         let missedUISteerText = "Queue this missed UI steer with its image."
         let userBubbles: (String) -> Int = { text in
@@ -157,8 +162,8 @@ extension PlayhouseUITests {
         composer.click()
         composer.typeText(missedUISteerText)
         composer.typeKey("v", modifierFlags: .command)
-        XCTAssertTrue(element("pending-chat-images").waitToExist(timeout: 5), "The steer's image should be previewed before Command-Return.")
-        composer.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(element("pending-chat-images").waitToExist(timeout: 5), "The steer's image should be previewed before Return.")
+        composer.typeKey(.return, modifierFlags: [])
         let refusedSteerError = element("codex-chat-error")
         XCTAssertTrue(refusedSteerError.waitToExist(timeout: 10), "A steer Codex refuses for another reason should report the error.")
         XCTAssertTrue(refusedSteerError.label.localizedCaseInsensitiveContains("refused this steer"), "The error should be the provider's: \(refusedSteerError.label)")
@@ -187,7 +192,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("pending-chat-images").exists, "Queue acceptance should clear the attached image preview.")
         composer.click()
         composer.typeText(missedRowSteerText)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         let queued = try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]
         XCTAssertEqual(queued?.count, 2, "Both the missed composer steer and the ordinary follow-up should be queued.")
         let missedRowItem = try XCTUnwrap(queued?.first(where: { $0["text"] as? String == missedRowSteerText }))
@@ -239,37 +244,44 @@ extension PlayhouseUITests {
         XCTAssertEqual(element("pause-response-button").label, "Stop response", "The fixture turn should still be active, showing Stop, before typing a second follow-up.")
         XCTAssertFalse(element("send-message-button").exists, "An empty composer during an active turn shows Stop, not Send.")
         composer.click()
-        composer.typeText(rowSteeringText)
         composer.typeKey("v", modifierFlags: .command)
-        XCTAssertTrue(element("pending-chat-images").waitToExist(timeout: 5), "The queued follow-up's image should be previewed before Return.")
-        XCTAssertEqual(composer.value as? String, rowSteeringText, "The native composer should contain the second follow-up before Return.")
+        XCTAssertTrue(element("pending-chat-images").waitToExist(timeout: 5), "The queued follow-up's image should be previewed before queueing.")
+        XCTAssertFalse(element("composer-queue-message-button").exists, "An attachment alone should leave Queue hidden.")
+        composer.typeText(rowSteeringText)
+        XCTAssertEqual(composer.value as? String, rowSteeringText, "The native composer should contain the second follow-up before queueing.")
         // With a draft, Send takes Stop's place while the turn is still running.
         let activeTurnSend = element("send-message-button")
         XCTAssertTrue(activeTurnSend.waitToExist(timeout: 5), "Send should replace Stop while the composer has a draft. app=\(app.debugDescription)")
         XCTAssertFalse(element("pause-response-button").exists, "Stop should give way to Send while the composer has a draft.")
         XCTAssertTrue(activeTurnSend.isEnabled, "Send should be enabled during the active turn when the composer has a draft.")
-        attachScreenshot(named: "Send replaces Stop while a follow-up is typed")
-        attachElementScreenshot(activeTurnSend, named: "The Send button during an active turn")
-        activeTurnSend.click()
+        let queueButton = element("composer-queue-message-button")
+        XCTAssertTrue(queueButton.isEnabled)
+        XCTAssertGreaterThan(queueButton.frame.minX, activeTurnSend.frame.maxX)
+        XCTAssertLessThan(queueButton.frame.width, activeTurnSend.frame.width)
+        XCTAssertLessThan(queueButton.frame.height, activeTurnSend.frame.height)
+        attachAppWindowScreenshot(named: "Send and Queue during an active turn")
+        attachElementScreenshot(queueButton, named: "Queue button during an active turn")
+        element("composer-queue-message-button").click()
         var acceptedQueue: [[String: Any]]?
         XCTAssertTrue(waitUntil({
             acceptedQueue = try? self.runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]
             return acceptedQueue?.contains(where: { $0["text"] as? String == rowSteeringText }) == true
-        }, timeout: 5), "Send should queue the typed follow-up while the active turn is held. composer=\(composer.value as? String ?? "<none>"), error=\(element("codex-chat-error").exists ? element("codex-chat-error").label : "<none>"), fixtureHeld=\(FileManager.default.fileExists(atPath: ready.path))")
-        XCTAssertEqual(composer.value as? String ?? "", "", "Send should clear the queued draft.")
+        }, timeout: 5), "Queue should save the typed follow-up while the active turn is held. composer=\(composer.value as? String ?? "<none>"), error=\(element("codex-chat-error").exists ? element("codex-chat-error").label : "<none>"), fixtureHeld=\(FileManager.default.fileExists(atPath: ready.path))")
+        XCTAssertEqual(composer.value as? String ?? "", "", "Queue should clear the queued draft.")
         let activeTurnControl = element("pause-response-button")
         XCTAssertTrue(activeTurnControl.waitToExist(timeout: 5), "Stop should return once the queued draft clears the composer.")
+        XCTAssertFalse(element("composer-queue-message-button").exists, "Queue should disappear after the draft clears.")
         XCTAssertEqual(activeTurnControl.label, "Stop response")
-        XCTAssertTrue(activeTurnControl.isEnabled, "Stop should still pause the running turn after Send queues a follow-up.")
+        XCTAssertTrue(activeTurnControl.isEnabled, "Stop should still pause the running turn after Queue saves a follow-up.")
         let acceptedQueueItem = try XCTUnwrap(acceptedQueue?.first(where: { $0["text"] as? String == rowSteeringText }))
         let acceptedQueueID = try XCTUnwrap(acceptedQueueItem["id"] as? String)
-        let acceptedQueueImages = try XCTUnwrap(acceptedQueueItem["imageDataURLs"] as? [String], "Send should queue the attached image with the follow-up.")
+        let acceptedQueueImages = try XCTUnwrap(acceptedQueueItem["imageDataURLs"] as? [String], "Queue should save the attached image with the follow-up.")
         XCTAssertEqual(acceptedQueueImages.count, 1)
         XCTAssertTrue(acceptedQueueImages[0].hasPrefix("data:image/png;base64,"))
         XCTAssertFalse(element("pending-chat-images").exists, "Queueing a follow-up should clear its image preview.")
         XCTAssertTrue(element("queued-message-images-\(acceptedQueueID)").waitToExist(timeout: 5), "A queued row should show that it carries an image.")
         XCTAssertEqual(element("queued-message-images-\(acceptedQueueID)").label, "1 attached image")
-        attachScreenshot(named: "Queued follow-up with an attached image")
+        attachAppWindowScreenshot(named: "Queued follow-up with an attached image")
         element("back-to-board-button").click()
         openTask(named: "Active turn message controls")
         XCTAssertTrue(element("queued-message-images-\(acceptedQueueID)").waitToExist(timeout: 10), "The queued row's image should persist across reopening.")
@@ -297,7 +309,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Steered queued follow-up shows its image")
         composer.click()
         composer.typeText("Remove this queued row.")
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         let removable = try XCTUnwrap((try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.first(where: { $0["text"] as? String == "Remove this queued row." }))
         let removableID = try XCTUnwrap(removable["id"] as? String)
         element("remove-queued-message-\(removableID)").click()
@@ -307,7 +319,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ !element("queued-message-text-\(removableID)").exists }, timeout: 5), "Removing a queued follow-up should remove the visible row.")
         composer.click()
         composer.typeText(queuedText)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         let afterTurnRow = try XCTUnwrap((try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.first(where: { $0["text"] as? String == queuedText }))
         let afterTurnRowID = try XCTUnwrap(afterTurnRow["id"] as? String)
         let afterTurnRowText = element("queued-message-text-\(afterTurnRowID)")
@@ -319,6 +331,7 @@ extension PlayhouseUITests {
         }, timeout: 20), "The queued message should dispatch once after the matching completed notification.")
         XCTAssertTrue(waitUntil({ !afterTurnRowText.exists }, timeout: 10), "The accepted after-turn follow-up should disappear from the visible queue.")
         XCTAssertTrue(transcriptMessage(queuedText).waitToExist(timeout: 10), "The accepted after-turn follow-up should appear in the conversation transcript.")
+        XCTAssertTrue(waitUntil({ !self.element("composer-queue-message-button").exists }, timeout: 10), "Queue should disappear when the turn settles.")
         // No turn is running now, so the composer would send; queue the row directly.
         let targetedText = "Retry this row as its own turn."
         let targetedRow = try XCTUnwrap(try runCLI(["conversation", "queue", taskID, "--message", targetedText])["result"] as? [String: Any])
@@ -369,7 +382,7 @@ extension PlayhouseUITests {
         let missedRowOverlapText = "Queue this missed row steer behind targeted dispatch."
         composer.click()
         composer.typeText(missedRowOverlapText)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         let missedRowOverlap = try XCTUnwrap((try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.first(where: { $0["text"] as? String == missedRowOverlapText }))
         let missedRowOverlapID = try XCTUnwrap(missedRowOverlap["id"] as? String)
         try "expected active turn id stale-turn but found fixture-turn\n".write(to: URL(fileURLWithPath: sharedFixture.path + ".reject-next-steer"), atomically: true, encoding: .utf8)
@@ -494,7 +507,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(remoteSteerInput[0], ["type": "text", "text": steeringText])
         XCTAssertEqual(remoteSteerInput[1]["type"], "image")
         XCTAssertTrue(remoteSteerInput[1]["url"]?.hasPrefix("data:image/png;base64,") == true)
-        XCTAssertEqual(steerRequests[1]["expectedTurnId"] as? String, activeTurnID, "Command-Return steering must include the current turn ID.")
+        XCTAssertEqual(steerRequests[1]["expectedTurnId"] as? String, activeTurnID, "Send-button steering must include the current turn ID.")
         let uiSteerInput = try XCTUnwrap(steerRequests[1]["input"] as? [[String: String]])
         XCTAssertEqual(uiSteerInput[0], ["type": "text", "text": uiSteeringText])
         XCTAssertEqual(uiSteerInput[1]["type"], "image")
@@ -1092,8 +1105,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: marker("resolve-ready")) }, timeout: 15), "The fixture should hold the first turn.")
         composer.click()
         composer.typeText(originalText)
-        composer.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(waitUntil({ queue().contains { $0["text"] as? String == originalText } }, timeout: 10), "Return should queue the follow-up.")
+        element("composer-queue-message-button").click()
+        XCTAssertTrue(waitUntil({ queue().contains { $0["text"] as? String == originalText } }, timeout: 10), "Queue should save the follow-up.")
         let queuedID = try XCTUnwrap(queue().first { $0["text"] as? String == originalText }?["id"] as? String)
         let laterID = try XCTUnwrap((try runCLI(["conversation", "queue", taskID, "--message", laterText])["result"] as? [String: Any])?["id"] as? String)
 

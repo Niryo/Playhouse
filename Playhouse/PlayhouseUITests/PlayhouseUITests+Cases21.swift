@@ -751,7 +751,7 @@ extension PlayhouseUITests {
         let composer = element("message-composer")
         composer.click()
         composer.typeText(followUp)
-        composer.typeKey(.return, modifierFlags: [])
+        element("composer-queue-message-button").click()
         let queued = try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]
         let queuedID = try XCTUnwrap(queued?.first(where: { $0["text"] as? String == followUp })?["id"] as? String)
         let steerButton = element("steer-queued-message-\(queuedID)")

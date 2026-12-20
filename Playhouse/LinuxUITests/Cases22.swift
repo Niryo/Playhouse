@@ -32,7 +32,7 @@ extension LinuxUIFixture {
         let stranded = "Then tell the story of the VM run."
         try click(waitFor("message-composer"))
         try type(stranded)
-        try keys("Return")
+        try click(waitFor("composer-queue-message-button"))
         let queuedID = try waitForQueuedMessage(taskID, text: stranded, "The follow-up should be queued behind the parked turn.")
         _ = try waitFor("queued-message-text-\(queuedID)", timeout: .seconds(10))
 

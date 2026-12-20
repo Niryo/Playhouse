@@ -2,7 +2,7 @@ import Foundation
 
 // Linux ports of the cases in PlayhouseUITests/PlayhouseUITests+Cases16.swift.
 extension LinuxUIFixture {
-    // case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Command-Return steers the active turn with attached text and images, then clears the accepted draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. Plain Return queues a follow-up; while the composer has a draft during the active turn, Send replaces Stop and queues the follow-up with its attached image like Return, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The obsolete footer Queue and Steer buttons are absent and the active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
+    // case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Send and Return steer the active turn. An accepted steer delivers its text and attached images, leaves the waiting queue intact, and clears the draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. In the UI, Queue appears only during an active turn with nonblank draft text. Send replaces Stop when there is a submittable draft, and Queue sits to the right of Send at a smaller size. Queue saves the follow-up with its attached image, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
     func test_conversation_steers_and_queues_active_turn() throws {
         let sharedFixture = fixture.root.appendingPathComponent("codex-fixture-steer-queue-serial-success-wait")
         let fixtureOwner = try String(contentsOf: fixture.root.appendingPathComponent(LinuxWorkspaceFixture.ownerMarker), encoding: .utf8)
@@ -48,6 +48,7 @@ extension LinuxUIFixture {
         try click(composer)
         try type(firstPrompt)
         try waitUntil(timeout: .seconds(5), "The first prompt must be present before starting the fixture turn.") { composerText() == firstPrompt }
+        try assert(try query("composer-queue-message-button") == nil, "Queue should be hidden before a turn begins.")
         let sendButton = try waitFor("send-message-button")
         try assert(sendButton.enabled, "The exact first prompt should enable Send before starting the fixture turn.")
         try click(sendButton)
@@ -55,12 +56,13 @@ extension LinuxUIFixture {
         let release = marker("resolve-continue")
         try waitUntil(timeout: .seconds(15), "The fixture should hold the current turn active.") { self.fileExists(ready) }
         try assert(try query("steer-current-turn-button") == nil, "The old footer Steer button should be absent.")
-        try assert(try query("queue-message-after-turn-button") == nil, "The old footer Queue button should be absent.")
+        try assert(try query("composer-queue-message-button") == nil, "Queue should be hidden for an empty composer.")
         let stop = try waitFor("pause-response-button", timeout: .seconds(10))
         try assert(stop.name == "Stop response", "The active-turn control should match the reference stop affordance: \(stop.name)")
         try waitUntil(timeout: .seconds(5), "The active composer should identify follow-up changes.") {
             self.accessibleLabelOrValue(of: try self.query("composer-placeholder")) == "Ask for follow-up changes"
         }
+        try attach("Active turn with an empty composer")
         let preservedDraft = "Keep this unsent draft while steering."
         try click(waitFor("message-composer"))
         try type(preservedDraft)
@@ -96,24 +98,27 @@ extension LinuxUIFixture {
         _ = try waitFor("pending-chat-images", timeout: .seconds(5))
         let steersReceived = marker("steers-received")
         try? FileManager.default.removeItem(atPath: steersReceived)
-        try keys("ctrl+Return")
-        try waitUntil(timeout: .seconds(2), "Ctrl-Return should show the steer in the transcript at once.") { try self.transcriptMessage(uiSteeringText) != nil }
-        try waitUntil(timeout: .seconds(10), "Ctrl-Return should steer the active turn with the composer text and image.") { self.fileExists(steersReceived) }
+        let queueBeforeSend = queue().compactMap { $0["id"] as? String }
+        try click(waitFor("send-message-button"))
+        try waitUntil(timeout: .seconds(2), "Send should show the steer in the transcript at once.") { try self.transcriptMessage(uiSteeringText) != nil }
+        try waitUntil(timeout: .seconds(10), "Send should steer the active turn with the composer text and image.") { self.fileExists(steersReceived) }
+        try assert(queue().compactMap { $0["id"] as? String } == queueBeforeSend, "Send should leave the waiting queue intact.")
         // The bubble's ID is looked up again on each poll: it changes when the saved message
         // replaces the one the window showed first.
         var uiSteerID = ""
-        try waitUntil(timeout: .seconds(10), "The Ctrl-Return steer should render as a user message with its image.") {
+        try waitUntil(timeout: .seconds(10), "The Send-button steer should render as a user message with its image.") {
             uiSteerID = userMessageID(uiSteeringText)
             return try !uiSteerID.isEmpty && self.query("chat-image-\(uiSteerID)-0") != nil
         }
-        try assert(try query("chat-image-\(uiSteerID)-1") == nil, "The Ctrl-Return steer should show its one image once.")
-        try assert(userBubbles(uiSteeringText).count == 1, "The Ctrl-Return steer should render once.")
+        try attach("Send steers the conversation during an active turn")
+        try assert(try query("chat-image-\(uiSteerID)-1") == nil, "The Send-button steer should show its one image once.")
+        try assert(userBubbles(uiSteeringText).count == 1, "The Send-button steer should render once.")
         try assert(transcriptImages().filter { !($0.id ?? "").hasPrefix("chat-image-\(cliSteerID)-") }.count == 1,
-                   "Only the Ctrl-Return steer's image should join the transcript.")
+                   "Only the Send-button steer's image should join the transcript.")
         try assert(try scrollTranscriptUntilExists("chat-image-\(cliSteerID)-0") != nil, "The earlier CLI/XPC steer should keep its image.")
         try assert(try query("chat-image-\(cliSteerID)-1") == nil, "The earlier CLI/XPC steer should keep exactly its one image.")
         try assert(try query("pending-chat-images") == nil, "An accepted steer should clear its image preview.")
-        try assert(composerText() == "", "An accepted Ctrl-Return steer should clear the draft.")
+        try assert(composerText() == "", "An accepted Send-button steer should clear the draft.")
         let missedUISteerText = "Queue this missed UI steer with its image."
         // A refusal that is not a missed turn is an error: the steer returns to the composer.
         let queueBeforeRefusal = queue().count
@@ -123,7 +128,7 @@ extension LinuxUIFixture {
         try type(missedUISteerText)
         try keys("ctrl+v")
         _ = try waitFor("pending-chat-images", timeout: .seconds(5))
-        try keys("ctrl+Return")
+        try keys("Return")
         let refusedSteerError = try waitFor("codex-chat-error", timeout: .seconds(10))
         try assert(accessibleLabelOrValue(of: refusedSteerError).lowercased().contains("refused this steer"), "The error should be the provider's: \(refusedSteerError)")
         try waitUntil(timeout: .seconds(5), "A refused steer's text should return to the composer.") { composerText() == missedUISteerText }
@@ -147,7 +152,7 @@ extension LinuxUIFixture {
         try assert(try query("pending-chat-images") == nil, "Queue acceptance should clear the attached image preview.")
         try click(waitFor("message-composer"))
         try type(missedRowSteerText)
-        try keys("Return")
+        try click(waitFor("composer-queue-message-button"))
         try waitUntil(timeout: .seconds(5), "Both the missed composer steer and the ordinary follow-up should be queued.") { queue().count == 2 }
         let queuedID = try unwrap(try queueItem(text: missedRowSteerText)["id"] as? String)
         let queuedRowText = try waitFor("queued-message-text-\(queuedID)", timeout: .seconds(10))
@@ -187,25 +192,30 @@ extension LinuxUIFixture {
         try assert(try waitFor("pause-response-button").name == "Stop response", "The fixture turn should still be active, showing Stop, before typing a second follow-up.")
         try assert(try query("send-message-button") == nil, "An empty composer during an active turn shows Stop, not Send.")
         try click(waitFor("message-composer"))
-        try type(rowSteeringText)
         try keys("ctrl+v")
         _ = try waitFor("pending-chat-images", timeout: .seconds(5))
-        try assert(composerText() == rowSteeringText, "The native composer should contain the second follow-up before Return.")
+        try assert(try query("composer-queue-message-button") == nil, "An attachment alone should leave Queue hidden.")
+        try type(rowSteeringText)
+        try assert(composerText() == rowSteeringText, "The native composer should contain the second follow-up before queueing.")
         // With a draft, Send takes Stop's place while the turn is still running.
         let activeTurnSend = try waitFor("send-message-button", timeout: .seconds(5))
         try assert(try query("pause-response-button") == nil, "Stop should give way to Send while the composer has a draft.")
         try assert(activeTurnSend.enabled, "Send should be enabled during the active turn when the composer has a draft.")
-        try attach("Send replaces Stop while a follow-up is typed")
-        try attach("The Send button during an active turn", elementID: "send-message-button")
-        try click(activeTurnSend)
-        try waitUntil(timeout: .seconds(5), "Send should queue the typed follow-up while the active turn is held.") { queue().contains { $0["text"] as? String == rowSteeringText } }
-        try waitUntil(timeout: .seconds(5), "Send should clear the queued draft.") { composerText() == "" }
+        let queueButton = try waitFor("composer-queue-message-button")
+        try assert(queueButton.enabled && queueButton.bounds[0] > activeTurnSend.bounds[0] + activeTurnSend.bounds[2], "Queue should be enabled to the right of Send.")
+        try assert(queueButton.bounds[2] < activeTurnSend.bounds[2] && queueButton.bounds[3] < activeTurnSend.bounds[3], "Queue should be smaller than Send.")
+        try attach("Send and Queue during an active turn")
+        try attach("Queue button during an active turn", elementID: "composer-queue-message-button")
+        try click(waitFor("composer-queue-message-button"))
+        try waitUntil(timeout: .seconds(5), "Queue should save the typed follow-up while the active turn is held.") { queue().contains { $0["text"] as? String == rowSteeringText } }
+        try waitUntil(timeout: .seconds(5), "Queue should clear the queued draft.") { composerText() == "" }
         let activeTurnControl = try waitFor("pause-response-button", timeout: .seconds(5))
+        try assert(try query("composer-queue-message-button") == nil, "Queue should disappear after the draft clears.")
         try assert(activeTurnControl.name == "Stop response", "Stop returns once the queued draft clears the composer.")
-        try assert(activeTurnControl.enabled, "Stop should still pause the running turn after Send queues a follow-up.")
+        try assert(activeTurnControl.enabled, "Stop should still pause the running turn after Queue saves a follow-up.")
         let acceptedQueueItem = try queueItem(text: rowSteeringText)
         let acceptedQueueID = try unwrap(acceptedQueueItem["id"] as? String)
-        let acceptedQueueImages = try unwrap(acceptedQueueItem["imageDataURLs"] as? [String], "Send should queue the attached image with the follow-up.")
+        let acceptedQueueImages = try unwrap(acceptedQueueItem["imageDataURLs"] as? [String], "Queue should save the attached image with the follow-up.")
         try assert(acceptedQueueImages.count == 1 && acceptedQueueImages[0].hasPrefix("data:image/png;base64,"), "The queued follow-up keeps its PNG.")
         try assert(try query("pending-chat-images") == nil, "Queueing a follow-up should clear its image preview.")
         let imagesLabel = try waitFor("queued-message-images-\(acceptedQueueID)", timeout: .seconds(5))
@@ -232,7 +242,7 @@ extension LinuxUIFixture {
         try attach("Steered queued follow-up shows its image")
         try click(waitFor("message-composer"))
         try type("Remove this queued row.")
-        try keys("Return")
+        try click(waitFor("composer-queue-message-button"))
         try waitUntil(timeout: .seconds(5), "The row to remove is queued.") { queue().contains { $0["text"] as? String == "Remove this queued row." } }
         let removableID = try unwrap(try queueItem(text: "Remove this queued row.")["id"] as? String)
         try click(waitFor("remove-queued-message-\(removableID)", timeout: .seconds(10)))
@@ -240,7 +250,7 @@ extension LinuxUIFixture {
         try waitForAbsence("queued-message-text-\(removableID)", timeout: .seconds(5))
         try click(waitFor("message-composer"))
         try type(queuedText)
-        try keys("Return")
+        try click(waitFor("composer-queue-message-button"))
         try waitUntil(timeout: .seconds(5), "The after-turn follow-up is queued.") { queue().contains { $0["text"] as? String == queuedText } }
         let afterTurnRowID = try unwrap(try queueItem(text: queuedText)["id"] as? String)
         _ = try waitFor("queued-message-text-\(afterTurnRowID)", timeout: .seconds(10))
@@ -249,6 +259,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(20), "The queued message should dispatch once after the matching completed notification.") { queue().isEmpty }
         try waitForAbsence("queued-message-text-\(afterTurnRowID)", timeout: .seconds(10))
         try waitUntil(timeout: .seconds(10), "The accepted after-turn follow-up should appear in the conversation transcript.") { try self.transcriptMessage(queuedText) != nil }
+        try waitForAbsence("composer-queue-message-button", timeout: .seconds(10))
         // No turn is running now, so the composer would send; queue the row directly.
         let targetedText = "Retry this row as its own turn."
         let targetedID = try unwrap(try cli(["conversation", "queue", taskID, "--message", targetedText])["id"] as? String)
@@ -279,13 +290,14 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(20), "The deferred full drain should deliver the overlapping missed steer after targeted dispatch.") { queue().isEmpty }
         let targetedRowText = "Retry another row as its own turn."
         let targetedRowID = try unwrap(try cli(["conversation", "queue", taskID, "--message", targetedRowText])["id"] as? String)
-        try writeMarker("hold-next-queued-turn", "hold targeted row delivery\n")
+        // Keep the fixture alive through accessibility queries, capture and app relaunch.
+        try writeMarker("hold-next-queued-turn", "120\n")
         try click(waitFor("steer-queued-message-\(targetedRowID)", timeout: .seconds(5)))
         try waitUntil(timeout: .seconds(10), "The targeted row turn should be held while a second row steer is submitted.") { self.fileExists(targetedReady) }
         let missedRowOverlapText = "Queue this missed row steer behind targeted dispatch."
         try click(waitFor("message-composer"))
         try type(missedRowOverlapText)
-        try keys("Return")
+        try click(waitFor("composer-queue-message-button"))
         try waitUntil(timeout: .seconds(5), "The row is queued behind targeted dispatch.") { queue().contains { $0["text"] as? String == missedRowOverlapText } }
         let missedRowOverlapID = try unwrap(try queueItem(text: missedRowOverlapText)["id"] as? String)
         try writeMarker("reject-next-steer", "expected active turn id stale-turn but found fixture-turn\n")
@@ -390,10 +402,10 @@ extension LinuxUIFixture {
         let remoteSteerInput = try unwrap(steerRequests[0]["input"] as? [[String: String]], "remote steer input")
         try assert(remoteSteerInput[0] == ["type": "text", "text": steeringText], "The CLI steer sends its text.")
         try assert(remoteSteerInput[1]["type"] == "image" && remoteSteerInput[1]["url"]?.hasPrefix("data:image/png;base64,") == true, "The CLI steer sends its image.")
-        try assert(steerRequests[1]["expectedTurnId"] as? String == activeTurnID, "Ctrl-Return steering must include the current turn ID.")
+        try assert(steerRequests[1]["expectedTurnId"] as? String == activeTurnID, "Send-button steering must include the current turn ID.")
         let uiSteerInput = try unwrap(steerRequests[1]["input"] as? [[String: String]], "UI steer input")
-        try assert(uiSteerInput[0] == ["type": "text", "text": uiSteeringText], "The Ctrl-Return steer sends its text.")
-        try assert(uiSteerInput[1]["type"] == "image" && uiSteerInput[1]["url"]?.hasPrefix("data:image/png;base64,") == true, "The Ctrl-Return steer sends its image.")
+        try assert(uiSteerInput[0] == ["type": "text", "text": uiSteeringText], "The Send-button steer sends its text.")
+        try assert(uiSteerInput[1]["type"] == "image" && uiSteerInput[1]["url"]?.hasPrefix("data:image/png;base64,") == true, "The Send-button steer sends its image.")
         try assert(steerRequests[2]["expectedTurnId"] as? String == activeTurnID, "Queued-row Steer must target the current turn.")
         try assert(steerRequests[2]["input"] as? [[String: String]] == [["type": "text", "text": rowSteeringText], ["type": "image", "url": acceptedQueueImages[0]]],
                    "Steering a queued row should deliver its image to the active turn, not only its text.")
@@ -868,8 +880,8 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(15), "The fixture should hold the first turn.") { self.fileExists(marker("resolve-ready")) }
         try click(waitFor("message-composer"))
         try type(originalText)
-        try keys("Return")
-        try waitUntil(timeout: .seconds(10), "Return should queue the follow-up.") { queue().contains { $0["text"] as? String == originalText } }
+        try click(waitFor("composer-queue-message-button"))
+        try waitUntil(timeout: .seconds(10), "Queue should save the follow-up.") { queue().contains { $0["text"] as? String == originalText } }
         let queuedID = try unwrap(queue().first { $0["text"] as? String == originalText }?["id"] as? String)
         let laterID = try unwrap(try cli(["conversation", "queue", taskID, "--message", laterText])["id"] as? String)
 

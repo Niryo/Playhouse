@@ -920,8 +920,8 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(2), "The steer should join the transcript at once.") { try self.transcriptMessage(steerText) != nil }
         try click(waitFor("message-composer"))
         try type(followUpText)
-        try keys("Return")
-        let followUpID = try waitForQueuedMessage(taskID, text: followUpText, "Return should queue a follow-up while Codex is still starting the conversation.")
+        try click(waitFor("composer-queue-message-button"))
+        let followUpID = try waitForQueuedMessage(taskID, text: followUpText, "Queue should save a follow-up while Codex is still starting the conversation.")
         _ = try waitFor("queued-message-text-\(followUpID)", timeout: .seconds(2))
         try attach("Codex launch: Stop is available while the thread starts")
         try attach("Codex launch: the Stop button while the thread starts", elementID: "pause-response-button")
@@ -1100,7 +1100,7 @@ extension LinuxUIFixture {
         try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == nil, "A user's stop leaves no failure reason.")
     }
 
-    // case-contract: test_codex_steer_during_turn_launch_reaches_started_turn | A steer sent while Codex is still starting the thread waits for the turn instead of missing it: once the turn has its ID the steer reaches that turn through turn/steer and is not queued for a turn of its own. A follow-up can be queued during the same launch, before Codex has named the conversation; steered, it reaches that turn the same way and leaves the queue. One left in the queue runs once as a turn of its own after that turn ends. In the window the steer's bubble joins the transcript and the composer clears at once, a follow-up typed with Return joins the queue at once without an error, and its row gives way to its bubble at once when steered, while Codex is still held and has not received either. When Codex sends the turn's first commentary ahead of its turn/start answer, and so takes both steers only after Playhouse recorded that commentary, both steers still stay above it: in recorded history, and in the window as the turn streams and after the task is reopened while the turn still runs.
+    // case-contract: test_codex_steer_during_turn_launch_reaches_started_turn | A steer sent while Codex is still starting the thread waits for the turn instead of missing it: once the turn has its ID the steer reaches that turn through turn/steer and is not queued for a turn of its own. A follow-up can be queued during the same launch, before Codex has named the conversation; steered, it reaches that turn the same way and leaves the queue. One left in the queue runs once as a turn of its own after that turn ends. In the window the steer's bubble joins the transcript and the composer clears at once, a follow-up submitted with the Queue button joins the queue at once without an error, and its row gives way to its bubble at once when steered, while Codex is still held and has not received either. When Codex sends the turn's first commentary ahead of its turn/start answer, and so takes both steers only after Playhouse recorded that commentary, both steers still stay above it: in recorded history, and in the window as the turn streams and after the task is reopened while the turn still runs.
     func test_codex_steer_during_turn_launch_reaches_started_turn() throws {
         let title = "Codex steer during launch"
         let steerText = "Steer the turn that is still starting."
@@ -1121,7 +1121,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(15), "Codex should be held while starting the thread.") { self.launchMarkerExists(executable, "thread-start-ready") }
         try click(waitFor("message-composer"))
         try type(steerText)
-        try keys("ctrl+Return")
+        try keys("Return")
         try waitUntil(timeout: .seconds(2), "The steer should join the transcript at once, while Codex is still held.") { try self.transcriptMessage(steerText) != nil }
         try waitUntil(timeout: .seconds(2), "The composer should clear as soon as the steer is sent.") { self.composerText().isEmpty }
         try assert(!launchMarkerExists(executable, "resolve-ready"), "Codex has not started the turn, so it cannot have the steer yet.")
@@ -1131,8 +1131,8 @@ extension LinuxUIFixture {
         // A queued follow-up steered during the same launch.
         try click(waitFor("message-composer"))
         try type(rowText)
-        try keys("Return")
-        let rowID = try waitForQueuedMessage(taskID, text: rowText, "Return should queue a follow-up while Codex is still starting the conversation.")
+        try click(waitFor("composer-queue-message-button"))
+        let rowID = try waitForQueuedMessage(taskID, text: rowText, "Queue should save a follow-up while Codex is still starting the conversation.")
         _ = try waitFor("queued-message-text-\(rowID)", timeout: .seconds(2))
         try waitUntil(timeout: .seconds(2), "The composer should clear as soon as the follow-up is queued.") { self.composerText().isEmpty }
         try assert(try query("codex-chat-error") == nil, "Queueing during the launch is not an error.")
@@ -1147,8 +1147,8 @@ extension LinuxUIFixture {
         // A follow-up queued during the launch and left in the queue.
         try click(waitFor("message-composer"))
         try type(laterText)
-        try keys("Return")
-        let laterID = try waitForQueuedMessage(taskID, text: laterText, "Return should queue a second follow-up while Codex is still starting the conversation.")
+        try click(waitFor("composer-queue-message-button"))
+        let laterID = try waitForQueuedMessage(taskID, text: laterText, "Queue should save a second follow-up while Codex is still starting the conversation.")
         _ = try waitFor("queued-message-text-\(laterID)", timeout: .seconds(2))
 
         try? FileManager.default.removeItem(atPath: executable + ".thread-start-pause")

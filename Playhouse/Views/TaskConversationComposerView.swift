@@ -6,8 +6,9 @@ import PlayhouseUI
 extension TaskConversationView {
     package var composerModel: ComposerModel {
         let reason = startImplementingUnavailableReason
+        let scheduleArmed = composerSchedule != nil && canSchedule
         let primary: ComposerModel.Primary
-        if composerSchedule != nil, canSchedule {
+        if scheduleArmed {
             let label = isExistingConversation ? "Schedule message" : "Schedule task"
             primary = .init(kind: "schedule", disabled: isScheduleSendDisabled, help: composerSchedule.map { "Schedule: \($0.summary())" } ?? label, label: label, value: composerSchedule?.summary() ?? "", testID: "send-message-button")
         // Stop works from the moment a message is sent: a turn that is still launching is
@@ -16,7 +17,7 @@ extension TaskConversationView {
         } else if !isPausingResponse, isDisplayingActiveResponse
             || (providerTurnIsActive && userInputRequest == nil && providerPendingUserInputRequest == nil) {
             if hasSubmittableDraft {
-                primary = .init(kind: "send", disabled: false, help: isResponding ? "Queue this follow-up for after the current turn" : "Send message", label: "Send message", value: "", testID: "send-message-button")
+                primary = .init(kind: "send", disabled: isReadOnly || isPreparingSubmittedMessage, help: hasActiveComposerTurn ? "Steer the current turn" : "Send message", label: "Send message", value: "", testID: "send-message-button")
             } else {
                 primary = .init(kind: "stop", disabled: false, help: "Pause \(provider.displayName) response", label: "Stop response", value: "", testID: "pause-response-button")
             }
@@ -24,10 +25,20 @@ extension TaskConversationView {
             // A paused Claude goal stopped its turn on purpose and resumes from its own row, and
             // a pause or clear still finishing has stopped it on purpose too.
             primary = .init(kind: "continue", disabled: isStopLandingOnOwnSend, help: "Continue \(provider.displayName) response", label: "Continue response", value: "", testID: "continue-response-button")
-        } else if composerSchedule != nil, canSchedule {
-            primary = .init(kind: "schedule", disabled: isScheduleSendDisabled, help: composerSchedule.map { "Schedule: \($0.summary())" } ?? "Schedule task", label: "Schedule task", value: composerSchedule?.summary() ?? "", testID: "send-message-button")
         } else {
             primary = .init(kind: "send", disabled: isSendDisabled, help: "Send message", label: "Send message", value: "", testID: "send-message-button")
+        }
+        let editorHelp: String
+        if isReadOnly {
+            editorHelp = "Archived conversation, read-only."
+        } else if isLoadingHistory {
+            editorHelp = "Composer unavailable while conversation history loads."
+        } else if scheduleArmed {
+            editorHelp = "Press Return to schedule this message."
+        } else if hasActiveComposerTurn {
+            editorHelp = "Press Return to steer the current turn. Use Queue message to send after the turn."
+        } else {
+            editorHelp = ""
         }
         return ComposerModel(
             prefix: "",
@@ -37,10 +48,7 @@ extension TaskConversationView {
             autofocus: isNewTask,
             focused: isComposerFocused,
             focusRequest: composerDraft.focusRequest,
-            editorHelp: isReadOnly
-                ? "Archived conversation, read-only."
-                : (isResponding ? "Press Return to queue this follow-up. Press Command-Return to steer the active turn, or use a queued row's Steer action."
-                    : (isLoadingHistory ? "Composer unavailable while conversation history loads." : "")),
+            editorHelp: editorHelp,
             skills: !hasTaskSidebar,
             attach: .init(disabled: isReadOnly || isPreparingSubmittedMessage, help: "Attach images"),
             plan: .init(on: conversationMode == .plan, help: conversationMode == .plan ? "Turn off Plan mode" : "Plan before making changes"),
@@ -73,6 +81,7 @@ extension TaskConversationView {
                 disabled: !hasSubmittableDraft || isPreparingSubmittedMessage || isEnteringGoal,
                 help: "Send in parallel: ask on a new page in a bubble beside the chat, while you keep chatting here"
             ) : nil,
+            queueDisabled: hasActiveComposerTurn && !isReadOnly && composerDraft.hasText ? isPreparingSubmittedMessage : nil,
             primary: primary
         )
     }
@@ -168,7 +177,7 @@ extension TaskConversationView {
             submit: submitDraft,
             steer: {
                 // A turn that is still launching takes the steer as soon as it starts.
-                if isResponding {
+                if hasActiveComposerTurn {
                     steerCurrentTurn()
                 }
             },
@@ -232,6 +241,7 @@ extension TaskConversationView {
             },
             dismissSchedule: { isSchedulePopoverPresented = false },
             sendInParallel: sendDraftInParallel,
+            queue: queueDraftForAfterTurn,
             primary: { kind in
                 let inputTime = phInputEventTime()
                 switch kind {
@@ -277,12 +287,17 @@ extension TaskConversationView {
         }
     }
 
-    /// Return and the Send button: a running turn queues the draft as a follow-up.
+    private var hasActiveComposerTurn: Bool {
+        !isPausingResponse && (isResponding || providerTurnIsActive)
+    }
+
+    /// Return and Send steer a running turn, including while it is launching.
     package func submitDraft() {
+        guard !isReadOnly, !isPreparingSubmittedMessage else { return }
         if composerSchedule != nil, canSchedule {
             confirmSchedule()
-        } else if isResponding {
-            queueDraftForAfterTurn()
+        } else if hasActiveComposerTurn {
+            steerCurrentTurn()
         } else {
             sendOrSchedule()
         }
