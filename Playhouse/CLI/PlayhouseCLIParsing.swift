@@ -1647,7 +1647,7 @@ extension PlayhouseCLI {
         guard let operation = arguments.first else { throw CLIError.usage("Missing monitor operation.") }
         var tail = Array(arguments.dropFirst())
         var values: [String: BridgeValue] = [:]
-        if operation != "list", operation != "create" {
+        if !["list", "create", "models"].contains(operation) {
             guard let id = tail.first, UUID(uuidString: id) != nil else {
                 throw CLIError.usage("A monitor ID is required.")
             }
@@ -1655,6 +1655,13 @@ extension PlayhouseCLI {
             tail.removeFirst()
         }
         switch operation {
+        case "models":
+            let flags = try parseFlags(tail, valueFlags: ["--provider", "--directory"])
+            guard let provider = flags["--provider"]?.first else {
+                throw CLIError.usage("Pass --provider <claude|codex|opencode>.")
+            }
+            values["provider"] = .string(provider)
+            values["workingDirectory"] = flags["--directory"]?.first.map(BridgeValue.string)
         case "create", "edit":
             guard tail.count == 2, tail[0] == "--config" else {
                 throw CLIError.usage("Pass --config <json-file|->.")
@@ -1666,6 +1673,12 @@ extension PlayhouseCLI {
             } catch {
                 throw CLIError.usage("The monitor configuration must contain valid JSON.")
             }
+        case "control":
+            guard tail.count == 1 else {
+                throw CLIError.usage("Pass stop, disable, or delete.")
+            }
+            values["disposition"] = .string(tail[0])
+            values["runToken"] = ProcessInfo.processInfo.environment["PLAYHOUSE_MONITOR_RUN_TOKEN"].map(BridgeValue.string)
         case "notify":
             guard tail.count == 2, tail[0] == "--message" else {
                 throw CLIError.usage("Pass --message <text>.")

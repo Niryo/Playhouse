@@ -112,7 +112,12 @@ while os.getppid() == int(sys.argv[1]):
   xauth nlist :0 | sed 's/^..../ffff/' | xauth -f run/auth nmerge -
   test -s run/auth
 fi
-timeout 5m cat > "$snapshot"
+echo "Receiving the Playhouse source snapshot." >&2
+timeout 15m cat > "$snapshot" || {
+  status=$?
+  echo "Playhouse runner could not receive the source snapshot (exit $status)." >&2
+  exit "$status"
+}
 snapshot_hash="$(sha256sum "$snapshot" | cut -d' ' -f1)"
 delete_directory "$root/slot/src"
 mkdir -m 755 slot/src

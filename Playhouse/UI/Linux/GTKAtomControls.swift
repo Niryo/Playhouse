@@ -286,19 +286,26 @@ package struct PHGtkMultilineInput: PHView {
     private let common: AtomCommon
     private let placeholder: String?
     private let lineLimit: Int
+    private let minimumLines: Int
     private let plain: Bool
 
-    package init(text: PHBinding<String>, common: AtomCommon, placeholder: String?, lineLimit: Int?, plain: Bool) {
+    package init(text: PHBinding<String>, common: AtomCommon, placeholder: String?, lineLimit: Int?, plain: Bool, minimumLines: Int? = nil) {
         self.text = text
         self.common = common
         self.placeholder = placeholder
         self.plain = plain
-        self.lineLimit = max(1, lineLimit ?? 3)
+        self.minimumLines = max(1, minimumLines ?? 1)
+        self.lineLimit = max(self.minimumLines, lineLimit ?? 3)
     }
 
     private var horizontalInset: Double { plain ? 0 : 6 }
     private var verticalInset: Double { plain ? 0 : 4 }
-    private var minimumHeight: Double { plain ? 0 : 24 }
+    private var minimumHeight: Double {
+        let baseHeight: Double = plain ? 0 : 24
+        guard minimumLines > 1 else { return baseHeight }
+        let lineHeight: Double = 17
+        return max(baseHeight, lineHeight) + Double(minimumLines - 1) * lineHeight
+    }
 
     package var body: some PHView {
         // The text's wrapped layout determines the field's height, up to its visible line limit.

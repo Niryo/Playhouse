@@ -337,7 +337,7 @@ package final class PlayhouseBridgeRuntime {
                 ))
             case "monitor.list", "monitor.get", "monitor.create", "monitor.edit", "monitor.enable",
                  "monitor.disable", "monitor.remove", "monitor.run-now", "monitor.history",
-                 "monitor.mark-read", "monitor.notify":
+                 "monitor.mark-read", "monitor.notify", "monitor.control":
                 result = try await MonitorManager.shared.perform(request, in: container, runner: MonitorStepRunner(request: request))
                 if ["monitor.create", "monitor.edit", "monitor.enable", "monitor.disable", "monitor.remove"].contains(request.command) {
                     await SchedulerAgent.sync(store: container)
@@ -362,7 +362,7 @@ package final class PlayhouseBridgeRuntime {
                         await conversations.followCutOffTurns(storeDirectory: URL(fileURLWithPath: storeDirectory, isDirectory: true))
                     }
                     do {
-                        try await MonitorManager.shared.tick(at: tickTime, in: container, runner: MonitorStepRunner(request: request))
+                        try await MonitorManager.shared.tick(at: tickTime, in: container, runner: MonitorStepRunner(request: request), armTimer: now == nil)
                     } catch {
                         PlayhouseDiagnostics.record("monitor.tick.failed", fields: PlayhouseDiagnostics.errorFields(error))
                     }
@@ -700,6 +700,15 @@ package final class PlayhouseBridgeRuntime {
                     path: request.requiredString("path"),
                     caption: request.arguments["caption"]?.string ?? ""
                 ))
+            case "monitor.models":
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings, preferences: preferences)
+                guard let provider = ConversationProvider(rawValue: try request.requiredString("provider")) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Unknown provider.")
+                }
+                let directory = request.arguments["workingDirectory"]?.string ?? ""
+                let roots = directory.isEmpty ? [] : [URL(fileURLWithPath: directory, isDirectory: true)]
+                let workspace = try ConversationWorkspaceContext(roots: roots)
+                result = try Self.value(await conversations.models(provider: provider, workspace: workspace))
             case "conversation.models":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings, preferences: preferences)
                 result = .object(["models": .array(try await conversations.models(taskID: request.requiredUUID("taskID")).map { try Self.value($0) })])
