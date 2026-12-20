@@ -154,8 +154,17 @@ extension PlayhouseUITests {
         environment["PLAYHOUSE_E2E_GH_DETECT_LOG"] = directory.appendingPathComponent("detect-calls").path
     }
     func activateOtherAppThenReturn() {
-        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        // Activated with no window open, Finder reopens one (Downloads), at times only after the
+        // app is in front again, where it covers the app and takes its clicks. That window is
+        // waited for before returning, so the app comes back in front of it; it stays open, so
+        // later calls (some run several times within a cooldown) reopen nothing and stay quick.
+        let reopensWindow = !finder.windows.firstMatch.exists
+        finder.activate()
+        _ = finder.wait(for: .runningForeground, timeout: 5)
+        if reopensWindow { _ = finder.windows.firstMatch.waitForExistence(timeout: 2) }
         app.activate()
+        _ = app.wait(for: .runningForeground, timeout: 5)
     }
     /// Stops this case's own fixture provider (its path is unique to the case) so the next send
     /// relaunches it and resumes the thread, as after a provider restart. Mirrors the CLI suite's
@@ -283,13 +292,25 @@ extension PlayhouseUITests {
     }
     /// Scrolls `scrollView` until `target` lies inside its visible area: a pointer sent to a row
     /// clipped at the edge lands on whatever is drawn there. True once it is fully visible.
+    /// A lazy transcript keeps rows far outside the viewport in the hierarchy, so the distance
+    /// is unbounded: scrolling goes on while it still moves the target, and stops after two
+    /// scrolls in a row that leave it where it was.
     func reveal(_ target: XCUIElement, in scrollView: XCUIElement) -> Bool {
         guard scrollView.exists else { return true }
-        for _ in 0..<8 {
+        var previousMinY: CGFloat?
+        var stillScrolls = 0
+        for _ in 0..<40 {
             guard target.exists else { return false }
             let viewport = scrollView.frame
             let frame = target.frame
             if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return true }
+            if let previousMinY, abs(previousMinY - frame.minY) < 1 {
+                stillScrolls += 1
+                if stillScrolls >= 2 { break }
+            } else {
+                stillScrolls = 0
+            }
+            previousMinY = frame.minY
             if frame.minY < viewport.minY {
                 scrollView.scroll(byDeltaX: 0, deltaY: min(200, viewport.minY - frame.minY + 24))
             } else {
@@ -814,13 +835,14 @@ extension PlayhouseUITests {
             XCTFail("Could not read the Playhouse logo screenshot.", file: file, line: line)
             return
         }
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.50, rgb: (71, 176, 235), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.80, normalizedY: 0.50, rgb: (148, 41, 121), accuracy: 30, file: file, line: line)
-        // The warm center sits in the stage's solid block; higher up it is a sliver that a 1x
-        // screen renders as a blend with the magenta curtain beside it.
-        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.66, rgb: (245, 179, 124), accuracy: 35, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (177, 54, 171), accuracy: 35, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.80, normalizedY: 0.80, rgb: (240, 82, 121), accuracy: 30, file: file, line: line)
+        // Each spot sits inside a solid band of the art at both 1x and 2x: the curtains' stripes
+        // are thin enough that a spot on their edge renders as a blend with the gap beside it.
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
+        // The orange stage between the curtains.
+        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.64, rgb: (245, 155, 35), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.82, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
     }
     /// The activity section renders open while a turn runs and collapses once it
     /// settles, so a test that needs the details open must expand only when the

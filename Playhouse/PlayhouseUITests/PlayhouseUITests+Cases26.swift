@@ -902,6 +902,8 @@ extension PlayhouseUITests {
         XCTAssertFalse(isRedDominant(idleCard, leftEdgeFraction: 0.06), "The idle Codex task's bar should stay empty, not inherit the busy task's load.")
         attachScreenshot(named: "Busy Codex task's bar reads hot beside the idle task's empty bar")
 
+        // The readings are in, so both commands can end now instead of running out their time.
+        try Data("Playhouse test owns this fixture marker.\n".utf8).write(to: URL(fileURLWithPath: executable.path + ".cpu-release"))
         _ = try finishCLIProcess(busy)
         _ = try finishCLIProcess(idle)
         XCTAssertTrue(waitUntil({ !busyBar.exists && !idleBar.exists }, timeout: 15), "Both bars should disappear once the turns complete.")

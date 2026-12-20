@@ -9,7 +9,8 @@ def run_cpu_attribution_server(runtime):
     turn whose message says "burn cpu for N seconds" or "idle cpu for N
     seconds" runs one real child process in the turn's own `cwd` (a busy
     loop or a sleep); the turn reports its outcome and completes when that
-    child exits. Other turns (titles, outcome nudges) complete immediately.
+    child exits, at the latest when `<fixture>.cpu-release` appears. Other
+    turns (titles, outcome nudges) complete immediately.
     """
     threads = {}
     running = {}
@@ -82,8 +83,20 @@ def run_cpu_attribution_server(runtime):
                       "open(path + '.tmp', 'w').write(json.dumps("
                       "{'pid': os.getpid(), 'parentPID': os.getppid(), 'workingDirectory': os.getcwd()}))\n"
                       "os.replace(path + '.tmp', path)\n")
-            code = record + (f"end = time.time() + {seconds}\nwhile time.time() < end:\n    pass\n"
-                             if match.group(1).lower() == "burn" else f"time.sleep({seconds})\n")
+            # The test ends both commands early by creating `<fixture>.cpu-release` once
+            # it has its readings; the burn loop checks for it every 0.1 s.
+            release = ("release = sys.argv[3] + '.cpu-release'\n"
+                       f"end = time.time() + {seconds}\n")
+            code = record + release + (
+                "check = 0\n"
+                "while time.time() < end:\n"
+                "    if time.time() >= check:\n"
+                "        if os.path.exists(release):\n"
+                "            break\n"
+                "        check = time.time() + 0.1\n"
+                if match.group(1).lower() == "burn" else
+                "while time.time() < end and not os.path.exists(release):\n"
+                "    time.sleep(0.1)\n")
             # The trailing arguments label the child and name its record file.
             child = runtime.subprocess.Popen(
                 [runtime.sys.executable, "-c", code, "playhouse-cpu-attribution", match.group(1).lower(), runtime.sys.argv[0]],

@@ -331,7 +331,9 @@ def visible(node):
     return node.has(VISIBLE) and node.has(SHOWING)
 
 
-def x11_windows(pid):
+def x11_windows(pid, frames=None):
+    """Each visible app window's content rectangle; `frames`, when given, gets each one's left
+    and top shadow margins."""
     environment = {**os.environ, "LC_ALL": "C"}
     listed = subprocess.run(
         ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
@@ -356,6 +358,8 @@ def x11_windows(pid):
             margins = [int(value) for value in re.findall(r"\d+", frame)]
             left, right, top, bottom = margins if len(margins) == 4 else (0, 0, 0, 0)
             windows[window_id] = [x + left, y + top, width - left - right, height - top - bottom]
+            if frames is not None:
+                frames[window_id] = (left, top)
     return windows
 
 
@@ -370,7 +374,8 @@ def bounds(tree, node, pid):
     # GTK provides window-relative accessibility coordinates. The X11
     # window manager supplies the origin for actual pointer input.
     rect = extents(tree, [node])[0] or (0, 0, 0, 0)
-    windows = x11_windows(pid)
+    frames = {}
+    windows = x11_windows(pid, frames)
     active = subprocess.run(
         ["xdotool", "getactivewindow"], check=False, capture_output=True, text=True,
     ).stdout.strip()
@@ -378,14 +383,14 @@ def bounds(tree, node, pid):
         return [0, 0, 0, 0]
     x, y, width, height = windows[active]
     popups = [(wx - x, wy - y, ww, wh) for window_id, (wx, wy, ww, wh) in windows.items() if window_id != active]
-    nested = nested_popover_origin(tree, node, popups, (width, height))
+    nested = nested_popover_origin(tree, node, popups, (width, height), frames[active])
     if nested is not None:
         return [x + nested[0] + rect[0], y + nested[1] + rect[1], rect[2], rect[3]]
     inset = popover_content_inset(tree, node, popups)
     return [x + rect[0] + inset, y + rect[1] + inset, rect[2], rect[3]]
 
 
-def nested_popover_origin(tree, node, popups, window_size):
+def nested_popover_origin(tree, node, popups, window_size, frame=(0, 0)):
     """For a node inside a popover opened from another popover (a menu in the Scheduled Tasks
     popover), GTK reports the inner popover and its content relative to the outer popover's
     surface, not the window. Its nearest ancestor the size of one of the app's popup windows,
@@ -394,7 +399,11 @@ def nested_popover_origin(tree, node, popups, window_size):
     window's place: without one, a widget in the window that happens to be the size of an open
     popup (a 57 by 17 Recall button below a label's tooltip) is no popover. An ancestor whose
     reported place lies outside the window (the title bar's update buttons, on a surface of their
-    own) can't be a widget of the window, so it needs no outer popover. Returns the
+    own) can't be a widget of the window, so it needs no outer popover. Under a compositor GTK
+    reports the window's own popovers from the window's X origin, its shadow frame (`frame`, the
+    left and top of _GTK_FRAME_EXTENTS) included, so an outer popover is at its place at either
+    origin: the Plugins menu read 14 by 12 pixels off its popup window, its submenu was taken for
+    none, and a press on a submenu row landed a thousand pixels to its left. Returns the
     window-relative offset to add to the node's rectangle, content inset included, or None
     outside a nested popover."""
     if not popups:
@@ -410,7 +419,8 @@ def nested_popover_origin(tree, node, popups, window_size):
         return rect[0] < 0 or rect[1] < 0 or rect[0] + rect[2] > window_size[0] + 1 or rect[1] + rect[3] > window_size[1] + 1
 
     def at_its_place(rect):
-        return any(abs(rect[2] - pw) <= 1 and abs(rect[3] - ph) <= 1 and abs(rect[1] - py) <= 1 and abs(rect[0] - px) <= 8
+        return any(abs(rect[2] - pw) <= 1 and abs(rect[3] - ph) <= 1
+                   and any(abs(rect[1] - py - dy) <= 1 and abs(rect[0] - px - dx) <= 8 for dx, dy in {(0, 0), frame})
                    for px, py, pw, ph in popups)
 
     for index, rect in enumerate(rects):

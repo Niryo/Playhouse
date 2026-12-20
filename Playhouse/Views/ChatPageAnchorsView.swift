@@ -263,6 +263,10 @@ package struct ChatPageAnchorsView: PHView {
     package final class OlderEdge {
         package var labelCountInView: Int?
         package var generation = 0
+        /// The label a read put back at the column's top, and the labels read with it, until the
+        /// column is seen to leave its top: a lazy stack may not have laid out the read labels when
+        /// that scroll runs. Only the marker that read placed uses it.
+        package var unsettledRead: (labelID: String, labelCount: Int)?
     }
 
     package var body: some PHView {
@@ -298,6 +302,7 @@ package struct ChatPageAnchorsView: PHView {
                                 // A marker leaving the stack no longer counts as in view, unless the
                                 // marker that replaced it already took its place.
                                 .onDisappear {
+                                    if olderEdge.unsettledRead?.labelCount == labelCount { olderEdge.unsettledRead = nil }
                                     if olderEdge.labelCountInView == labelCount { olderEdgeMoved(labelCountInView: nil, proxy) }
                                 }
                         }
@@ -354,6 +359,7 @@ package struct ChatPageAnchorsView: PHView {
         return marker
         #else
         return marker.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.scrollSpace)).maxY } action: { maxY in
+            if maxY <= 0 { olderEdge.unsettledRead = nil }
             olderEdgeMoved(labelCountInView: maxY > 0 ? labelCount : nil, proxy)
         }
         #endif
@@ -365,16 +371,31 @@ package struct ChatPageAnchorsView: PHView {
     /// marker counts as reached only while it is still in view 0.15 s later. The marker placed
     /// above newly read labels is a new arrival even when the one before it was still in view:
     /// a wheel scroll still under way can keep the column at its top, so the new marker never
-    /// leaves view, and without that it would never read on.
+    /// leaves view, and without that it would never read on. A read's labels can still be laying
+    /// out when the column is put back on the label the reader reached, leaving the column at its
+    /// top with no scroll at all; so a marker still in view while that scroll has not taken is
+    /// put back once more, and counts as reached only if it is still in view 0.15 s after that.
     private func olderEdgeMoved(labelCountInView: Int?, _ proxy: PHScrollViewProxy) {
         let edge = olderEdge
         guard labelCountInView != edge.labelCountInView else { return }
         edge.labelCountInView = labelCountInView
         edge.generation += 1
         guard labelCountInView != nil else { return }
-        let generation = edge.generation
+        awaitOlderEdge(edge.generation, proxy)
+    }
+
+    private func awaitOlderEdge(_ generation: Int, _ proxy: PHScrollViewProxy) {
+        let edge = olderEdge
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard edge.generation == generation else { return }
+            if let read = edge.unsettledRead {
+                edge.unsettledRead = nil
+                if read.labelCount == edge.labelCountInView {
+                    proxy.scrollTo(read.labelID, anchor: .top)
+                    awaitOlderEdge(generation, proxy)
+                    return
+                }
+            }
             loadOlder(proxy)
         }
     }
@@ -387,6 +408,7 @@ package struct ChatPageAnchorsView: PHView {
         #if os(Linux)
         proxy.scrollTo(firstID, anchor: .top, afterLayoutOf: newFirstID)
         #else
+        olderEdge.unsettledRead = (firstID, model.shownPages.count)
         DispatchQueue.main.async { proxy.scrollTo(firstID, anchor: .top) }
         #endif
     }

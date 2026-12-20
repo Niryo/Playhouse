@@ -52,6 +52,8 @@ class BridgeTestCases18:
             self.assertLess(busy_reading["cpuPercent"], (os.cpu_count() or 1) * 100 + 50, "One busy loop can't exceed every core.")
             self.assertLess(idle_reading["cpuPercent"], 5, "The other task's busy command must not leak into the idle task's reading.")
 
+            # The readings are in, so both commands can end now instead of running out their time.
+            Path(f"{executable}.cpu-release").write_text("Playhouse test owns this fixture marker.\n", encoding="utf-8")
             self.finish_cli(busy, ["conversation", "send", busy_id], timeout=45)
             self.finish_cli(idle, ["conversation", "send", idle_id], timeout=45)
         finally:

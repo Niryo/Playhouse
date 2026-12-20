@@ -2586,7 +2586,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(firstCounter.waitToExist(timeout: 15), "The task's reply shows its turn's tokens beneath it.")
         XCTAssertTrue(firstCounter.label.hasPrefix(description), "The counter's label names the turn's total, its parts and the slash: \(firstCounter.label)")
         // A macOS button folds its text into its own label, so the visible text is read off the screen.
-        XCTAssertTrue(waitUntil({ self.screenTextContains("1.6K tokens (input 1.1K / 300, output 200)") }, timeout: 5), "The counter reads the turn's total and its parts.")
+        XCTAssertTrue(waitUntil({ self.elementTextContains(firstCounter, "1.6K tokens (input 1.1K / 300, output 200)") }, timeout: 5), "The counter reads the turn's total and its parts.")
         XCTAssertEqual(counters.count, 1, "Only the turn's last reply shows tokens; the prompt shows none.")
         assertCounter(firstCounter, under: first.id)
         // Hovering the line explains its slash in its tooltip, which ends by offering Token Stats.
@@ -2781,7 +2781,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(chatLine.waitToExist(timeout: 15), "The chat's answer shows its turn's tokens.")
         let chatCallLine = assertCallLineBesideTime(of: chatTurn.answer, equals: "1.2K tokens (input 5 / 1.2K, output 8)")
         // The chat's column is narrow: the line wraps rather than cutting off its output, which the label alone wouldn't show.
-        XCTAssertTrue(waitUntil({ self.screenTextContains("output 8)") }, timeout: 5), "The chat's call line shows all its numbers.")
+        XCTAssertTrue(waitUntil({ self.elementTextContains(chatCallLine, "output 8)") }, timeout: 5), "The chat's call line shows all its numbers.")
         let chatAnswer = element("assistant-message-\(chatTurn.answer)")
         XCTAssertGreaterThanOrEqual(chatLine.frame.minY, chatAnswer.frame.maxY - 2, "The turn's line sits under the chat's answer.")
         XCTAssertLessThan(chatLine.frame.minY - chatAnswer.frame.maxY, 30, "The turn's line sits right under the chat's answer.")
@@ -2950,7 +2950,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(firstCounter.waitToExist(timeout: 15), "The reply shows its turn's tokens beneath it.")
         XCTAssertTrue(firstCounter.label.hasPrefix(description), "The counter's label names the turn's total, its parts and the slash: \(firstCounter.label)")
         // A macOS button folds its text into its own label, so the visible text is read off the screen.
-        XCTAssertTrue(waitUntil({ self.screenTextContains("1.6K tokens (input 1.1K / 300, output 200)") }, timeout: 5), "The counter reads the turn's total and its parts.")
+        XCTAssertTrue(waitUntil({ self.elementTextContains(firstCounter, "1.6K tokens (input 1.1K / 300, output 200)") }, timeout: 5), "The counter reads the turn's total and its parts.")
         XCTAssertEqual(counters.count, 1, "Only the turn's last reply shows tokens; the prompt shows none.")
         assertCounter(firstCounter, under: first.id)
 

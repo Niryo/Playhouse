@@ -834,29 +834,40 @@ extension PlayhouseUITests {
             return handleFrame.contains(pointer)
         }
 
-        offHandle.hover()
-        XCTAssertFalse(pointerIsOverHandle(), "Start the pass outside the handle.")
-        let briefHoverFinished = DispatchSemaphore(value: 0)
+        // XCTest checks for interruptions before each hover, which can hold the pointer on the
+        // handle for over a second. Such a pass is not a quick one and may rightly open the
+        // labels, so the pass is repeated, from folded labels, until one is quick.
         var briefHoverDuration: TimeInterval?
-        // Measure the pointer's actual time inside the handle, excluding XCTest's setup time.
-        DispatchQueue.global(qos: .userInitiated).async {
-            defer { briefHoverFinished.signal() }
-            let deadline = ProcessInfo.processInfo.systemUptime + 5
-            while !pointerIsOverHandle() {
-                guard ProcessInfo.processInfo.systemUptime < deadline else { return }
-                Thread.sleep(forTimeInterval: 0.002)
+        for _ in 0..<3 {
+            offHandle.hover()
+            XCTAssertTrue(waitUntil({ handle.value as? String == "folded" && !anchors.exists }, timeout: 5),
+                          "The labels fold again once the pointer leaves the handle.")
+            XCTAssertFalse(pointerIsOverHandle(), "Start the pass outside the handle.")
+            let briefHoverFinished = DispatchSemaphore(value: 0)
+            var passDuration: TimeInterval?
+            // Measure the pointer's actual time inside the handle, excluding XCTest's setup time.
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { briefHoverFinished.signal() }
+                let deadline = ProcessInfo.processInfo.systemUptime + 5
+                while !pointerIsOverHandle() {
+                    guard ProcessInfo.processInfo.systemUptime < deadline else { return }
+                    Thread.sleep(forTimeInterval: 0.002)
+                }
+                let entry = ProcessInfo.processInfo.systemUptime
+                while pointerIsOverHandle() {
+                    guard ProcessInfo.processInfo.systemUptime < deadline else { return }
+                    Thread.sleep(forTimeInterval: 0.002)
+                }
+                passDuration = ProcessInfo.processInfo.systemUptime - entry
             }
-            let entry = ProcessInfo.processInfo.systemUptime
-            while pointerIsOverHandle() {
-                guard ProcessInfo.processInfo.systemUptime < deadline else { return }
-                Thread.sleep(forTimeInterval: 0.002)
-            }
-            briefHoverDuration = ProcessInfo.processInfo.systemUptime - entry
+            handle.hover()
+            offHandle.hover()
+            XCTAssertEqual(briefHoverFinished.wait(timeout: .now() + 5), .success)
+            briefHoverDuration = passDuration
+            if let passDuration, passDuration < 0.35 { break }
         }
-        handle.hover()
-        offHandle.hover()
-        XCTAssertEqual(briefHoverFinished.wait(timeout: .now() + 5), .success)
-        XCTAssertLessThan(try XCTUnwrap(briefHoverDuration, "The pointer must enter and leave the handle."), 0.35)
+        XCTAssertLessThan(try XCTUnwrap(briefHoverDuration, "The pointer must enter and leave the handle."), 0.35,
+                          "One of three passes over the handle should be quick.")
         XCTAssertEqual(handle.value as? String, "folded", "A quick pass over the handle leaves the titles folded.")
         XCTAssertFalse(waitUntil({ anchors.exists }, timeout: 0.6), "Leaving the handle cancels the pending reveal.")
         attachScreenshot(named: "chat-page-anchors-folded-into-handle")
@@ -1426,8 +1437,32 @@ extension PlayhouseUITests {
                       "Reopening renders the newest page's latest turn.")
         XCTAssertFalse(element("assistant-message-item_long_history_commentary_60").exists, "The latest turn's commentary is folded.")
         XCTAssertTrue(goalRow(foldedGoal).waitToExist(timeout: 5), "A goal achievement after folded commentary is still shown.")
-        XCTAssertLessThanOrEqual(latestQuestion.frame.maxY, goalRow(foldedGoal).frame.minY, "It follows the latest question.")
-        XCTAssertLessThanOrEqual(goalRow(foldedGoal).frame.maxY, latestAnswer.frame.minY, "It sits above the answer, not after the newest message.")
+        // The opening buffers older turns above the pinned question in background batches and pins
+        // it again, so separate reads can see frames from two layouts. The rows are read together
+        // from one snapshot, once that snapshot has stopped changing.
+        func latestTurnFrames() -> [CGRect]? {
+            guard let snapshot = try? scrollView.snapshot() else { return nil }
+            var question: CGRect?, goal: CGRect?, answer: CGRect?
+            var pending = [snapshot]
+            while let node = pending.popLast() {
+                if node.identifier == "user-message-item_long_history_user_60" { question = node.frame }
+                if node.identifier == "assistant-message-item_long_history_assistant_60" { answer = node.frame }
+                if node.identifier == "goal-achieved-banner", node.label == foldedGoal || node.value as? String == foldedGoal { goal = node.frame }
+                pending += node.children
+            }
+            guard let question, let goal, let answer else { return nil }
+            return [question, goal, answer]
+        }
+        var settledFrames: [CGRect]?
+        var settledSince = Date()
+        XCTAssertTrue(waitUntil({
+            let frames = latestTurnFrames()
+            if frames != settledFrames { settledFrames = frames; settledSince = Date() }
+            return frames != nil && Date().timeIntervalSince(settledSince) >= 1
+        }, timeout: 10), "The latest turn settles once the older buffer lands.")
+        let latestFrames = try XCTUnwrap(settledFrames)
+        XCTAssertLessThanOrEqual(latestFrames[0].maxY, latestFrames[1].minY, "It follows the latest question.")
+        XCTAssertLessThanOrEqual(latestFrames[1].maxY, latestFrames[2].minY, "It sits above the answer, not after the newest message.")
         XCTAssertEqual(claudeDividers.count, 0, "A divider whose message is not loaded is not drawn.")
         XCTAssertFalse(goalRow(olderGoal).exists, "A goal achievement whose message is not loaded is not drawn.")
         attachScreenshot(named: "Newest page without rows from older messages")

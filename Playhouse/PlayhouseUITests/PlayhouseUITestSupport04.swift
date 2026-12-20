@@ -254,7 +254,11 @@ extension PlayhouseUITests {
     /// `screenshot` cropped to the union of the app's windows and popovers (such as the side chat
     /// bubble, which can reach past its window), with a small margin, or nil when it can't tell.
     func appWindowsImage(of screenshot: XCUIScreenshot) -> NSImage? {
-        regionImage(of: screenshot, frames: (app.windows.allElementsBoundByIndex + app.popovers.allElementsBoundByIndex).map(\.frame))
+        // A window or popover listed here can close before its frame is read (a sheet finishing
+        // its dismissal), and reading a missing element's frame fails the test, so each frame is
+        // read from a snapshot and a vanished one is left out.
+        let presentations = app.windows.allElementsBoundByIndex + app.popovers.allElementsBoundByIndex
+        return regionImage(of: screenshot, frames: presentations.compactMap { (try? $0.snapshot())?.frame })
     }
     /// Captures a window and the presentations visibly over it on one fixed canvas.
     func attachScreenshot(named name: String, within window: XCUIElement) {

@@ -1082,6 +1082,11 @@ extension PlayhouseUITests {
     func screenTextContains(_ expected: String) -> Bool {
         recognizedWords(in: XCUIScreen.main.screenshot()).contains(Self.words(expected))
     }
+    /// Reads `element`'s own pixels. Monospaced digits are read off the element's crop: read off the
+    /// whole screen, a dotted zero in a token line sometimes comes back as an 8.
+    func elementTextContains(_ element: XCUIElement, _ expected: String) -> Bool {
+        element.exists && recognizedWords(in: element.screenshot()).contains(Self.words(expected))
+    }
 
     /// The words read off `screenshot`, lowercased and without punctuation.
     func recognizedWords(in screenshot: XCUIScreenshot) -> String {
