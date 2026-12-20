@@ -121,7 +121,12 @@ fi
 # delta basis per account across runs, outside the disposable run directory.
 mkdir -p -m 700 state/upload
 printf '%s/state/upload\n' "${root##*/}"
-read -r -t 1800 expected || { echo 'Snapshot upload interrupted or timed out' >&2; exit 1; }
+echo "Receiving the Playhouse source snapshot." >&2
+read -r -t 1800 expected || {
+  status=$?
+  echo "Playhouse runner could not receive the source snapshot (upload interrupted or timed out, exit $status)." >&2
+  exit "$status"
+}
 [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
 flock -w 150 state/upload/upload.lock cp state/upload/source.tar.gz "$snapshot"
 snapshot_hash="$(sha256sum "$snapshot" | cut -d' ' -f1)"

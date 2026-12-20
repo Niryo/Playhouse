@@ -611,6 +611,7 @@ package struct ComposerModelPicker: PHView {
     package let dismiss: () -> Void
     package let selectModel: (String) -> Void
     package let selectEffort: (String) -> Void
+    private let customModel: PHBinding<String>?
 
     @PHViewBuilder
     package var body: some PHView {
@@ -639,19 +640,21 @@ package struct ComposerModelPicker: PHView {
             },
             content: {
                 AtomStack(props: StackProps(axis: "v", spacing: 0, align: "leading"), common: AtomCommon(padding: 13, paddingX: 5)) {
-                    PHForEach(picker.models, id: \.id) { option in
-                        AtomButton(
-                            common: AtomCommon(testID: prefix + option.testID, value: option.checked ? "Selected" : "Not selected", help: option.help, fillWidth: true),
-                            action: { selectModel(option.id) }
-                        ) {
-                            AtomStack(props: StackProps(axis: "h"), common: AtomCommon(minHeight: 32, fillWidth: true)) {
-                                AtomText(props: TextProps(text: option.title))
-                                AtomSpacer(props: SpacerProps())
-                                if option.checked {
-                                    AtomIcon(props: IconProps(name: PHIcon.checkmark.name, size: 12, weight: "semibold"), common: AtomCommon(testID: prefix + option.testID + "-checked"))
-                                }
+                    if let customModel {
+                        if picker.models.count > 5 {
+                            AtomScroll(props: ScrollProps(spacing: 0, maxHeight: 160), common: AtomCommon(height: 160, fillWidth: true)) {
+                                modelOptions(picker.models)
                             }
+                        } else {
+                            modelOptions(picker.models)
                         }
+                        AtomTextField(
+                            props: TextFieldProps(text: customModel.wrappedValue, placeholder: "Enter a custom model ID"),
+                            common: AtomCommon(testID: prefix + "custom-model", label: "Custom model ID", fillWidth: true),
+                            onChange: { customModel.wrappedValue = $0 }
+                        )
+                    } else {
+                        modelOptions(picker.models)
                     }
                     AtomDivider(common: AtomCommon(paddingY: 8))
                     AtomText(
@@ -668,13 +671,32 @@ package struct ComposerModelPicker: PHView {
         )
     }
 
+    private func modelOptions(_ options: [ComposerModel.Item]) -> some PHView {
+        PHForEach(options, id: \.id) { option in
+            AtomButton(
+                common: AtomCommon(testID: prefix + option.testID, value: option.checked ? "Selected" : "Not selected",
+                                   help: customModel == nil ? option.help : nil, fillWidth: true),
+                action: { selectModel(option.id) }
+            ) {
+                AtomStack(props: StackProps(axis: "h"), common: AtomCommon(minHeight: 32, fillWidth: true)) {
+                    AtomText(props: TextProps(text: option.title))
+                    AtomSpacer(props: SpacerProps())
+                    if option.checked {
+                        AtomIcon(props: IconProps(name: PHIcon.checkmark.name, size: 12, weight: "semibold"), common: AtomCommon(testID: prefix + option.testID + "-checked"))
+                    }
+                }
+            }
+        }
+    }
+
     private static func title(of value: String, in options: [ComposerModel.Option]) -> String {
         options.first { $0.value == value }?.label ?? value
     }
 
-    package init(picker: @autoclosure @escaping () -> ComposerModel.ModelPicker?, prefix: String = "", toggle: @escaping () -> Void, dismiss: @escaping () -> Void, selectModel: @escaping (String) -> Void, selectEffort: @escaping (String) -> Void) {
+    package init(picker: @autoclosure @escaping () -> ComposerModel.ModelPicker?, prefix: String = "", customModel: PHBinding<String>? = nil, toggle: @escaping () -> Void, dismiss: @escaping () -> Void, selectModel: @escaping (String) -> Void, selectEffort: @escaping (String) -> Void) {
         self.picker = picker
         self.prefix = prefix
+        self.customModel = customModel
         self.toggle = toggle
         self.dismiss = dismiss
         self.selectModel = selectModel

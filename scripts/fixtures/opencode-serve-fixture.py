@@ -330,6 +330,11 @@ class Turn:
                 error = {"type": "permissions", "message": "Monitor session did not get full local permissions."}
             elif "Return a JSON object with just the boolean key stop." in prompt:
                 self.text(json.dumps({"stop": "Finish monitoring" in prompt}))
+            elif "Publish progress with prompt settings" in prompt and (
+                self.record["model"] != "fixture/deep" or self.record["effort"] != "high"
+            ):
+                outcome = "failed"
+                error = {"type": "model", "message": "Monitor session did not receive its model and effort."}
             else:
                 result = subprocess.run([os.environ["PLAYHOUSE_CLI"], "monitor", "notify", monitor_id,
                                          "--message", "opencode action ran"], capture_output=True)

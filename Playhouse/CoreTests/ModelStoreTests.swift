@@ -26,7 +26,7 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (11, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (12, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
@@ -352,8 +352,7 @@ final class ModelStoreTests: XCTestCase {
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN dependencyIDsData")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN dependenciesMetAt")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN confirmedPullRequestMergesData")
-                try db.execute(sql: "DROP INDEX monitors_event")
-                try db.execute(sql: "ALTER TABLE monitors DROP COLUMN eventName")
+                try db.execute(sql: "DROP TABLE monitor_event_subscriptions")
                 try db.execute(sql: "PRAGMA user_version = \(ModelStoreSchema.version - 1)")
             }
         }
@@ -385,7 +384,7 @@ final class ModelStoreTests: XCTestCase {
         let upgraded = try XCTUnwrap(try again.fetch(ModelFetch<BoardTask>(.equals("title", "Older store"))).first)
         XCTAssertEqual(upgraded.dependencyIDs, [dependency.id])
         XCTAssertEqual(upgraded.confirmedPullRequestMergesData, older.confirmedPullRequestMergesData)
-        let monitorColumns = try container.pool.read { try $0.columns(in: "monitors").map(\.name) }
-        XCTAssertTrue(monitorColumns.contains("eventName"))
+        let subscriptionColumns = try container.pool.read { try $0.columns(in: "monitor_event_subscriptions").map(\.name) }
+        XCTAssertEqual(subscriptionColumns, ["monitorID", "eventName"])
     }
 }

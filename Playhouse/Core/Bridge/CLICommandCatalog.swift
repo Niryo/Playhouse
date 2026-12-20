@@ -189,14 +189,16 @@ package enum CLICommandCatalog {
                 "Run one pass of pull request autopilot: keep the task's pull requests green, and merge them with --merge.", task),
 
         command("monitor list", "", "List monitors with their next run and unread notifications.", board),
+        command("monitor models", "--provider <claude|codex|opencode> [--directory <path>]", "List the provider's models for a prompt action.", board),
         command("monitor get", "<monitor-id>", "Show a monitor and its configuration.", board),
-        command("monitor create", "--config <json-file|->", "Create an interval or event-triggered monitor from JSON.", board),
-        command("monitor edit", "<monitor-id> --config <json-file|->", "Replace the configuration of a monitor.", board),
+        command("monitor create", "--config <json-file|->", "Create a monitor from JSON with optional model and effort for prompt actions.", board),
+        command("monitor edit", "<monitor-id> --config <json-file|->", "Replace a monitor's JSON configuration, including prompt model and effort.", board),
         command("monitor enable|disable", "<monitor-id>", "Enable a monitor or disable it and cancel its current poll.", board),
         command("monitor remove", "<monitor-id>", "Permanently remove a monitor and its notification history.", board),
         command("monitor run-now", "<monitor-id>", "Start an enabled monitor poll immediately.", board),
         command("monitor history", "<monitor-id>", "Read a monitor's notifications, newest first.", board),
         command("monitor mark-read", "<monitor-id> --through <notification-id>", "Mark a monitor's notifications as read through the given ID.", board),
+        command("monitor control", "<monitor-id> <stop|disable|delete>", "Set the current monitor action's disposition on success.", board),
         command("monitor notify", "<monitor-id> --message <text>", "Publish a notification for a monitor.", board),
 
         command("schedule list", "", "List scheduled tasks and when each runs next.", board),

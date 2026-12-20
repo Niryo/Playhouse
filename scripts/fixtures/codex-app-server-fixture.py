@@ -572,6 +572,11 @@ def stall_first_socket_server():
 
 
 if __name__ == "__main__":
+    if Path(sys.argv[0]).name == "codex-monitor" and "exec" in sys.argv[1:]:
+        import runpy
+
+        runpy.run_path(str(Path(sys.argv[0]).with_name("codex-monitor-action")), run_name="__main__")
+        raise SystemExit(0)
     socket_path = listen_path()
     if "-single-server" in Path(sys.argv[0]).name:
         record_app_server_launch(socket_path)
