@@ -1393,11 +1393,11 @@
   },
   {
     "id": "test_monitor_configuration_and_history",
-    "expectation": "Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge."
+    "expectation": "Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge. The trigger can switch between interval and multiple app events, shows only the selected trigger inputs, rejects an empty event selection, keeps the wildcard exclusive, reopens with its saved selections, and retains notification history."
   },
   {
     "id": "test_monitor_poll_lifecycle",
-    "expectation": "The scheduler waits one interval before the first poll. A continuing stop check runs the action and publishes progress. A missed polling interval reports an error and schedules a later retry without running the action. A failed stop check skips the action and reports the error. A successful stop check keeps existing history by default, deletes the monitor if configured, and TTL removes a disabled monitor."
+    "expectation": "The scheduler waits one interval before the first poll. A continuing stop check runs the action and publishes progress. A missed polling interval reports an error and schedules a later retry without running the action. A failed stop check skips the action and reports the error. An action can complete the monitor and preserve its history, disable a one-second monitor on its first scheduled run, or delete a monitor. TTL removes a disabled monitor."
   },
   {
     "id": "test_monitor_resumes_task_on_done_event",
@@ -1405,7 +1405,7 @@
   },
   {
     "id": "test_monitor_subscribes_to_app_events",
-    "expectation": "Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields."
+    "expectation": "Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields. Legacy payload filters survive edits and can be cleared. A multi-event monitor receives each selected event and its payload, ignores an unselected event, and completes after its next successful action when switched to Run once."
   },
   {
     "id": "test_monitor_timeout_cancel_and_recover",
@@ -1413,15 +1413,15 @@
   },
   {
     "id": "test_monitor_claude_unattended_prompt",
-    "expectation": "A fresh unattended Claude stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action."
+    "expectation": "A fresh unattended Claude action prompt uses the provider catalog and saves its model and effort and uses them to publish progress without a stop check. A replacement configuration can clear both overrides. A legacy stop prompt can request input or finish the monitor without repeating the action."
   },
   {
     "id": "test_monitor_codex_unattended_prompt",
-    "expectation": "A fresh unattended Codex stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action."
+    "expectation": "A fresh unattended Codex action prompt uses the provider catalog and saves its model and effort and uses them to publish progress without a stop check. A replacement configuration can clear both overrides. A legacy stop prompt can request input or finish the monitor without repeating the action."
   },
   {
     "id": "test_monitor_opencode_unattended_prompt",
-    "expectation": "A fresh unattended OpenCode stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action."
+    "expectation": "An invalid OpenCode model ID prevents creation. A fresh unattended OpenCode action prompt uses the provider catalog and saves its model and effort and uses them to publish progress without a stop check. A replacement configuration can clear both overrides. A legacy stop prompt can request input or finish the monitor without repeating the action."
   },
   {
     "id": "test_conversation_artifact_previews",

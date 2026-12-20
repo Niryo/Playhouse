@@ -1,8 +1,8 @@
 # Monitor new GitHub issues
 
-Create a monitor from the **Monitors** sidebar or with `playhouse monitor create --config PATH`. Set the interval to 300 seconds, select Bash for both steps, and use an existing working directory. The example uses `gh` and `jq` on the monitor's PATH. Authenticate `gh` for the repository before enabling the monitor.
+Create a monitor from the **Monitors** sidebar or with `playhouse monitor create --config PATH`. Set the interval to 300 seconds, select Bash for the action, and use an existing working directory. The example uses `gh` and `jq` on the monitor's PATH. Authenticate `gh` for the repository before enabling the monitor.
 
-Use `exit 1` as the stop script to keep polling until you disable the monitor or it expires. Use this as the action, replacing `OWNER/REPO` with the repository to watch.
+Use this as the action, replacing `OWNER/REPO` with the repository to watch. The monitor polls until you disable it or it expires.
 
 ```bash
 set -euo pipefail
@@ -40,7 +40,6 @@ Create and edit accept the same object. Use `--config -` to read it from standar
   "name": "GitHub issues",
   "intervalSeconds": 300,
   "workingDirectory": "/absolute/path/to/an/existing/directory",
-  "stopCondition": { "kind": "script", "text": "exit 1" },
   "action": { "kind": "script", "text": "printf 'Replace with the poll script'" },
   "timeoutSeconds": 600,
   "ttlSeconds": null,
@@ -48,4 +47,4 @@ Create and edit accept the same object. Use `--config -` to read it from standar
 }
 ```
 
-For prompt steps, use `"kind": "prompt"` and select `"provider": "claude"`, `"codex"`, or `"opencode"`. A stop prompt returns a JSON boolean in the `stop` field. A stop script returns 0 to finish or 1 to run the action. An unsuccessful stop check skips the action until the next poll.
+For a prompt action, use `"kind": "prompt"` and select `"provider": "claude"`, `"codex"`, or `"opencode"`. See [the action lifecycle API](monitor-events.md#action-lifecycle) to complete, disable, or delete a monitor from its action.

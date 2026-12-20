@@ -1103,12 +1103,14 @@ package struct TextFieldProps: AtomProps {
 
     package var controlSize: String? = nil
     package var lineLimit: Int? = nil
+    package var minimumLines: Int? = nil
 
     package enum CodingKeys: String, CodingKey, CaseIterable { case text, placeholder, autoFocus, style, secure, multiline, size, design, focusRequest, horizontalArrows }
 
-    package init(text: String, placeholder: String? = nil, autoFocus: Bool? = nil, style: String? = nil, secure: Bool? = nil, multiline: Bool? = nil, size: Double? = nil, design: String? = nil, focusRequest: Int? = nil, horizontalArrows: Bool? = nil, controlSize: String? = nil, lineLimit: Int? = nil) {
+    package init(text: String, placeholder: String? = nil, autoFocus: Bool? = nil, style: String? = nil, secure: Bool? = nil, multiline: Bool? = nil, size: Double? = nil, design: String? = nil, focusRequest: Int? = nil, horizontalArrows: Bool? = nil, controlSize: String? = nil, lineLimit: Int? = nil, minimumLines: Int? = nil) {
         self.controlSize = controlSize
         self.lineLimit = lineLimit
+        self.minimumLines = minimumLines
         self.text = text
         self.placeholder = placeholder
         self.autoFocus = autoFocus

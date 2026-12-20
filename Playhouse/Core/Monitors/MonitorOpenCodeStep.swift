@@ -4,7 +4,8 @@ import Foundation
 /// session, with the same event and permission handling as an OpenCode turn.
 enum MonitorOpenCodeStep {
     static func run(process: AgentProcessIdentity, output: URL, scratch: URL, cwd: String,
-                    executable: String, password: String, prompt: String) async throws -> String {
+                    executable: String, password: String, prompt: String, model: String?,
+                    effort: ConversationEffort?) async throws -> String {
         let port = try await listeningPort(process: process, output: output)
         let server = OpenCodeSharedServer(runDirectory: scratch, keyHash: "monitor", serviceName: AgentRunService.name)
         let manifest = OpenCodeServerManifest(
@@ -12,7 +13,7 @@ enum MonitorOpenCodeStep {
             process: process, createdAt: .now, port: port, password: password,
             resolvedExecutablePath: executable
         )
-        return try await send(server: server, manifest: manifest, cwd: cwd, prompt: prompt)
+        return try await send(server: server, manifest: manifest, cwd: cwd, prompt: prompt, model: model, effort: effort)
     }
 
     private static func listeningPort(process: AgentProcessIdentity, output: URL) async throws -> Int {
@@ -28,7 +29,7 @@ enum MonitorOpenCodeStep {
 
     @MainActor
     private static func send(server: OpenCodeSharedServer, manifest: OpenCodeServerManifest,
-                             cwd: String, prompt: String) async throws -> String {
+                             cwd: String, prompt: String, model: String?, effort: ConversationEffort?) async throws -> String {
         let connection = OpenCodeServerConnection(server: server, manifest: manifest, ownership: nil)
         let session = try await connection.data("POST", "api/session", body: [
             "location": ["directory": cwd],
@@ -36,6 +37,24 @@ enum MonitorOpenCodeStep {
         ])
         guard let sessionID = session["id"] as? String, !sessionID.isEmpty else {
             throw MonitorStepRunner.Failure.step("OpenCode did not create the monitor session.")
+        }
+        let explicitModel = model == OpenCodeClient.defaultModelID ? nil : model
+        if explicitModel != nil || effort != nil {
+            let catalog = effort == nil ? nil : try await OpenCodeClient.readModelCatalog(connection: connection, cwd: cwd)
+            let model = explicitModel ?? catalog?.models.first(where: \.isDefault)?.id
+            guard let model, let slash = model.firstIndex(of: "/") else {
+                throw MonitorStepRunner.Failure.step("OpenCode did not resolve the monitor model.")
+            }
+            var reference: [String: Any] = [
+                "providerID": String(model[..<slash]), "id": String(model[model.index(after: slash)...])
+            ]
+            if let effort {
+                guard let variant = OpenCodeClient.variant(for: effort, among: catalog?.variants[model] ?? []) else {
+                    throw MonitorStepRunner.Failure.step("OpenCode model \(model) does not support \(effort.title) effort.")
+                }
+                reference["variant"] = variant
+            }
+            try await connection.request("POST", "api/session/\(sessionID)/model", body: ["model": reference])
         }
 
         var answer = ""

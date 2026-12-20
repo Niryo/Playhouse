@@ -2,9 +2,14 @@
 
 Create a monitor with `playhouse monitor create --config PATH`. With an
 `eventTrigger`, the monitor waits for events instead of scheduling interval polls.
-Set `name` to a Playhouse event or `"*"` to subscribe to the entire stream.
-Every entry in `fields` must match exactly. Omit `fields` to accept any
-payload. Use the task ID as reported by `playhouse task get`.
+Set `names` to one or more distinct Playhouse event names, for example
+`"eventTrigger": {"names": ["task.created", "task.updated"], "once": false}`.
+Use `["*"]` to subscribe to all app events. Each selected event can trigger the
+action, which can inspect the payload to decide what to do.
+
+The legacy configuration uses `name` for a single event or `"*"` and accepts
+optional `fields` that must all match exactly. The editor preserves a legacy
+filter until you change the event selection or choose **Use unfiltered events**.
 
 | Event | Fields |
 | --- | --- |
@@ -22,7 +27,7 @@ commits. Task edits cover changes such as renaming, labels, dependencies, and
 schedule settings. Status transitions have a dedicated event. `agent.finished` describes an agent launched by a plugin. App launch
 and focus events come from the window.
 
-During a triggered stop or action step, `PLAYHOUSE_MONITOR_EVENT_FILE` points
+During a triggered action, `PLAYHOUSE_MONITOR_EVENT_FILE` points
 to a JSON file containing `name`, `payload`, and `pluginID` when the event
 targets a plugin. Both scripts and prompt steps can read it while running.
 Interval and manual runs have no event file. Subscriptions receive live events
@@ -31,9 +36,17 @@ while enabled and idle.
 This example sends a follow-up to a Waiting Response task after its prerequisite
 moves to Done. Replace both UUIDs and set `workingDirectory` to an existing
 directory. With `once: true`, the first successful action completes the
-monitor. Without it, each match uses the same stop condition and action as an
-interval monitor. Events raised while a monitor is running do not start
+monitor. Without it, the action runs for every match while the monitor is idle. Events raised while a monitor is running do not start
 another run.
+
+For a prompt action, set the top-level `provider` to `claude`, `codex`, or
+`opencode`. The monitor editor and CLI JSON both support optional `model`
+and `effort` fields. Use a provider model ID for `model` (`provider/model`
+for OpenCode) and `low`, `medium`, `high`, or `xhigh` for `effort`.
+For example, a prompt configuration can include
+`"provider": "claude", "model": "sonnet", "effort": "high"`.
+Omit either field to use the provider default. OpenCode can use the closest
+supported effort at or below the requested level.
 
 ```json
 {
@@ -63,3 +76,27 @@ do not produce this event.
 Plugin services can subscribe to these events through their existing event API. A mounted
 task card gets status changes as its task props update and receives confirmed
 merge events for its own task.
+
+## Action lifecycle
+
+Interval monitors accept `intervalSeconds` of 1 or more. Each interval starts
+after the previous run settles. A short interval that comes due while the
+daemon is unavailable runs once when scheduling resumes.
+
+Bash and prompt actions can request a lifecycle change through the bundled CLI:
+
+```sh
+"$PLAYHOUSE_CLI" monitor control "$PLAYHOUSE_MONITOR_ID" stop
+```
+
+The CLI identifies the current action through its run environment. The last
+accepted request takes effect after a successful action.
+
+| Value | Result |
+| --- | --- |
+| `stop` | Mark the monitor complete. Keep its history unless **Delete when done** is enabled. |
+| `disable` | Pause future runs and keep the monitor and its history. |
+| `delete` | Remove the monitor and its history. |
+
+A saved legacy `stopCondition` continues to run until its configuration is
+replaced without that field using `playhouse monitor edit`.

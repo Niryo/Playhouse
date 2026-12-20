@@ -173,7 +173,8 @@ package struct AtomTextField: PHView {
                 .phInputField(props, common: common)
         } else if props.multiline == true {
             PHGtkMultilineInput(text: binding, common: common, placeholder: props.placeholder,
-                                    lineLimit: props.lineLimit, plain: props.style == "plain")
+                                    lineLimit: props.lineLimit, plain: props.style == "plain",
+                                    minimumLines: props.minimumLines)
         } else {
             PHTextField(props.placeholder ?? "", text: binding)
                 .phInputField(props, common: common)
@@ -185,7 +186,10 @@ package struct AtomTextField: PHView {
             PHSecureField(props.placeholder ?? "", text: binding)
         } else if props.multiline == true {
             PHTextField(props.placeholder ?? "", text: binding, axis: .vertical)
-                .modifier(Applied(when: props.lineLimit != nil) { $0.lineLimit(1...max(1, props.lineLimit ?? 1)) })
+                .modifier(Applied(when: props.lineLimit != nil || props.minimumLines != nil) {
+                    let minimum = max(1, props.minimumLines ?? 1)
+                    return $0.lineLimit(minimum...max(minimum, props.lineLimit ?? 3))
+                })
         } else {
             PHTextField(props.placeholder ?? "", text: binding)
         }

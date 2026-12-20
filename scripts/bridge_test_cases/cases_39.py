@@ -15,6 +15,8 @@ class BridgeTestCases39:
             "action": {"kind": "script", "text": '"$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" --message "Poll action ran"'},
         }
         config.update(options)
+        if config["stopCondition"] is None:
+            del config["stopCondition"]
         path = self.data_directory / "monitor.json"
         path.write_text(json.dumps(config), encoding="utf-8")
         return path
@@ -30,9 +32,9 @@ class BridgeTestCases39:
             return record if record.get("lastRun") and not record["running"] else None
         return self.wait_for(settled, "Monitor poll did not settle.")
 
-    # case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge.
+    # case-contract: test_monitor_configuration_and_history | Monitors can be created, validated, edited, disabled, enabled and removed. Hovering over the Monitors sidebar entry shows Set up recurring checks and jobs. The sidebar and monitor row count unread notifications without marking them as read, long messages open in full, opening history reads only the loaded messages, and removing the monitor deletes access to its history. While nothing changes, the window asks the bridge for the monitor list no more: for several seconds after the unread counts show, no monitor.list request of the window's reaches the bridge. The trigger can switch between interval and multiple app events, shows only the selected trigger inputs, rejects an empty event selection, keeps the wildcard exclusive, reopens with its saved selections, and retains notification history.
     def test_monitor_configuration_and_history(self):
-        invalid = self.call_cli("monitor", "create", "--config", self.monitor_config(intervalSeconds=59), expected_status=2)[0]
+        invalid = self.call_cli("monitor", "create", "--config", self.monitor_config(intervalSeconds=0), expected_status=2)[0]
         self.assertEqual(invalid["error"]["code"], "invalid_argument")
         self.assertEqual(self.monitor("list"), [])
         config = self.monitor_config().read_text(encoding="utf-8")
@@ -56,6 +58,28 @@ class BridgeTestCases39:
         self.assertEqual(self.monitor("get", monitor_id)["unreadCount"], 1)
         self.monitor("notify", monitor_id, "--message", "Second notification")
         self.assertEqual(self.monitor("get", monitor_id)["unreadCount"], 2)
+        legacy = {"name": "task.created", "fields": {"title": "Filtered"}, "once": True}
+        filtered = self.monitor("edit", monitor_id, "--config", self.monitor_config(eventTrigger=legacy))
+        self.assertEqual(filtered["configuration"]["eventTrigger"], legacy)
+        self.assertNotIn("nextRun", filtered)
+        multi = {"names": ["task.created", "task.updated"], "once": False}
+        for names in ([], ["task.unknown"], ["task.created", "task.created"], ["*", "task.created"]):
+            invalid = self.call_cli("monitor", "edit", monitor_id, "--config",
+                                    self.monitor_config(eventTrigger={"names": names}), expected_status=2)[0]
+            self.assertEqual(invalid["error"]["code"], "invalid_argument")
+        self.assertEqual(self.monitor("get", monitor_id)["configuration"]["eventTrigger"], legacy)
+        cleared = self.monitor("edit", monitor_id, "--config", self.monitor_config(
+            eventTrigger={"names": ["task.created"], "once": True}))
+        self.assertEqual(cleared["configuration"]["eventTrigger"], {"names": ["task.created"], "once": True})
+        self.monitor("edit", monitor_id, "--config", self.monitor_config(eventTrigger={"names": ["*"]}))
+        self.monitor("edit", monitor_id, "--config", self.monitor_config(eventTrigger=multi))
+        saved = self.monitor("get", monitor_id)
+        self.assertEqual(saved["configuration"]["eventTrigger"], multi)
+        self.assertNotIn("nextRun", saved)
+        polling = self.monitor("edit", monitor_id, "--config", self.monitor_config(intervalSeconds=120))
+        self.assertNotIn("eventTrigger", polling["configuration"])
+        self.assertIn("nextRun", polling)
+        self.assertEqual(polling["unreadCount"], 2)
         other_id = self.monitor("create", "--config", self.monitor_config(name="Other monitor"))["id"]
         self.monitor("notify", other_id, "--message", "Other monitor notification")
         self.monitor("mark-read", monitor_id, "--through", oldest["id"])
@@ -76,7 +100,7 @@ class BridgeTestCases39:
         with sqlite3.connect(f"file:{self.data_directory / 'Playhouse-v3.sqlite'}?mode=ro", uri=True) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM monitor_notifications").fetchone()[0], 0)
 
-    # case-contract: test_monitor_poll_lifecycle | The scheduler waits one interval before the first poll. A continuing stop check runs the action and publishes progress. A missed polling interval reports an error and schedules a later retry without running the action. A failed stop check skips the action and reports the error. A successful stop check keeps existing history by default, deletes the monitor if configured, and TTL removes a disabled monitor.
+    # case-contract: test_monitor_poll_lifecycle | The scheduler waits one interval before the first poll. A continuing stop check runs the action and publishes progress. A missed polling interval reports an error and schedules a later retry without running the action. A failed stop check skips the action and reports the error. An action can complete the monitor and preserve its history, disable a one-second monitor on its first scheduled run, or delete a monitor. TTL removes a disabled monitor.
     def test_monitor_poll_lifecycle(self):
         monitor = self.monitor("create", "--config", self.monitor_config())
         monitor_id = monitor["id"]
@@ -104,7 +128,8 @@ class BridgeTestCases39:
         self.assertIn("Stop check failed (exit 2)", self.wait_for_monitor_settlement(monitor_id)["error"])
         self.assertEqual(len(self.monitor("history", monitor_id)), 1)
 
-        self.monitor("edit", monitor_id, "--config", self.monitor_config(stopCondition={"kind": "script", "text": "exit 0"}))
+        self.monitor("edit", monitor_id, "--config", self.monitor_config(
+            stopCondition=None, action={"kind": "script", "text": '"$PLAYHOUSE_CLI" monitor control "$PLAYHOUSE_MONITOR_ID" stop'}))
         self.monitor("run-now", monitor_id)
         completed = self.wait_for_monitor_settlement(monitor_id)
         self.assertTrue(completed["completed"])
@@ -112,8 +137,25 @@ class BridgeTestCases39:
         self.assertNotIn("error", completed)
         self.assertEqual(len(self.monitor("history", monitor_id)), 1)
 
+        fast = self.monitor("create", "--config", self.monitor_config(
+            name="One-second check", stopCondition=None, action={"kind": "script", "text": "sleep 2"}))
+        self.monitor("run-now", fast["id"])
+        self.assertTrue(self.monitor("get", fast["id"])["running"])
+        self.monitor("edit", fast["id"], "--config", self.monitor_config(
+            name="One-second check", intervalSeconds=1, stopCondition=None,
+            action={"kind": "script", "text": '"$PLAYHOUSE_CLI" monitor control "$PLAYHOUSE_MONITOR_ID" disable'}))
+        self.wait_for(lambda: not self.monitor("get", fast["id"])["enabled"], "Short monitor did not disable itself.")
+        disabled = self.wait_for_monitor_settlement(fast["id"])
+        self.assertFalse(disabled["completed"])
+        self.assertNotIn("nextRun", disabled)
+        for disposition in ("disable", "invalid"):
+            rejected = self.call_cli("monitor", "control", fast["id"], disposition, expected_status=2)[0]
+            self.assertEqual(rejected["error"]["code"], "invalid_argument")
+        self.monitor("remove", fast["id"])
+
         disposable = self.monitor("create", "--config", self.monitor_config(
-            name="Delete on completion", deleteWhenDone=True, stopCondition={"kind": "script", "text": "exit 0"}))
+            name="Delete after action", stopCondition=None,
+            action={"kind": "script", "text": '"$PLAYHOUSE_CLI" monitor control "$PLAYHOUSE_MONITOR_ID" delete'}))
         self.monitor("notify", disposable["id"], "--message", "Delete this history, too")
         self.monitor("run-now", disposable["id"])
         self.wait_for(lambda: all(item["id"] != disposable["id"] for item in self.monitor("list")), "Finished monitor was retained.")
@@ -153,9 +195,9 @@ class BridgeTestCases39:
         history = self.assert_success(self.call_cli("conversation", "history", waiting)[0])
         self.assertEqual([entry["text"] for entry in history["messages"] if entry["role"] == "user"].count(message), 1)
 
-    # case-contract: test_monitor_subscribes_to_app_events | Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields.
+    # case-contract: test_monitor_subscribes_to_app_events | Named and wildcard monitors react to app launch, targeted plugin state changes and committed task creation, edits, status changes and deletion without interval polling. Payload filters ignore unrelated tasks, and actions receive the triggering event and its identifying fields. Legacy payload filters survive edits and can be cleared. A multi-event monitor receives each selected event and its payload, ignores an unselected event, and completes after its next successful action when switched to Run once.
     def test_monitor_subscribes_to_app_events(self):
-        def subscribe(event, expected_event, fields=None, payload_value=None):
+        def subscribe(event, expected_event, fields=None, payload_value=None, environment=None):
             trigger = {"name": event, "once": True}
             if fields is not None:
                 trigger["fields"] = fields
@@ -163,14 +205,29 @@ class BridgeTestCases39:
             if payload_value:
                 text += f'\ngrep -Fiq "{payload_value}" "$PLAYHOUSE_MONITOR_EVENT_FILE"'
             monitor = self.monitor("create", "--config", self.monitor_config(
-                eventTrigger=trigger, action={"kind": "script", "text": text}))
+                eventTrigger=trigger, action={"kind": "script", "text": text}), environment=environment)
             self.assertNotIn("nextRun", monitor)
             return monitor["id"]
 
-        launch = subscribe("app.launched", "app.launched")
-        self.assert_success(self.call_cli("plugin", "event", "app.launched")[0])
-        self.assertTrue(self.wait_for_monitor_settlement(launch)["completed"])
-        created = subscribe("task.created", "task.created", {"title": "Watched task"})
+        legacy_service = self.restart_service_environment("codex", "none")
+        launch = subscribe("app.launched", "app.launched", environment=legacy_service)
+        created = subscribe("task.created", "task.created", {"title": "Watched task"}, environment=legacy_service)
+        # Reopen the real store with the v11 single-event schema and saved legacy configurations.
+        self.kill_daemon(legacy_service)
+        with sqlite3.connect(self.data_directory / "Playhouse-v3.sqlite") as db:
+            db.executescript("""
+                BEGIN;
+                ALTER TABLE monitors ADD COLUMN eventName TEXT;
+                UPDATE monitors SET eventName = (
+                    SELECT eventName FROM monitor_event_subscriptions WHERE monitorID = monitors.id
+                );
+                CREATE INDEX monitors_event ON monitors(eventName) WHERE enabled = 1 AND completed = 0;
+                DROP TABLE monitor_event_subscriptions;
+                PRAGMA user_version = 11;
+                COMMIT;
+            """)
+        self.assert_success(self.call_cli("plugin", "event", "app.launched", extra_environment=legacy_service)[0])
+        self.assertTrue(self.wait_for_monitor_settlement(launch, legacy_service)["completed"])
         other = self.create_task("Other task", roots=[])["id"]
         self.monitor_tick(61)
         self.assertNotIn("lastRun", self.monitor("get", created))
@@ -191,6 +248,34 @@ class BridgeTestCases39:
         self.assert_success(self.call_cli("plugin", "state", "--id", "pull-request-mode", "--key", "monitor-fixture",
                                           "--value", json.dumps("value from plugin"))[0])
         self.assertTrue(self.wait_for_monitor_settlement(changed)["completed"])
+
+        action = {"kind": "script", "text": (
+            '"$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" '
+            '--message "$(cat "$PLAYHOUSE_MONITOR_EVENT_FILE")"'
+        )}
+        trigger = {"names": ["task.created", "task.updated"]}
+        monitor_id = self.monitor("create", "--config", self.monitor_config(eventTrigger=trigger, action=action))["id"]
+        unrelated = subscribe("app.launched", "app.launched")
+        self.assert_success(self.call_cli("plugin", "event", "app.launched")[0])
+        self.assertTrue(self.wait_for_monitor_settlement(unrelated)["completed"])
+        self.assertNotIn("lastRun", self.monitor("get", monitor_id))
+        task = self.create_task("Multi-event task", roots=[])["id"]
+        self.wait_for_monitor_settlement(monitor_id)
+        self.assert_success(self.call_cli("task", "rename", task, "--title", "Multi-event renamed")[0])
+        self.wait_for(lambda: len(self.monitor("history", monitor_id)) == 2, "Second event did not run.")
+        self.wait_for_monitor_settlement(monitor_id)
+        payloads = [json.loads(item["message"]) for item in self.monitor("history", monitor_id)]
+        self.assertEqual([item["name"] for item in payloads], ["task.updated", "task.created"])
+        self.assertEqual([item["payload"]["title"] for item in payloads], ["Multi-event renamed", "Multi-event task"])
+        self.assertTrue(all(item["payload"]["taskID"].lower() == task.lower() for item in payloads))
+        trigger["once"] = True
+        self.monitor("edit", monitor_id, "--config", self.monitor_config(eventTrigger=trigger, action=action))
+        self.assert_success(self.call_cli("task", "rename", task, "--title", "Multi-event final")[0])
+        self.wait_for(lambda: self.monitor("get", monitor_id)["completed"], "Run-once monitor did not complete.")
+        after_completion = subscribe("task.created", "task.created", {"title": "Ignored after completion"})
+        self.create_task("Ignored after completion", roots=[])
+        self.assertTrue(self.wait_for_monitor_settlement(after_completion)["completed"])
+        self.assertEqual(len(self.monitor("history", monitor_id)), 3)
 
     # case-contract: test_monitor_timeout_cancel_and_recover | A poll times out and reports an error, disabling a running monitor cancels it, and a daemon restart records an interrupted poll and waits until the next interval to retry.
     def test_monitor_timeout_cancel_and_recover(self):
@@ -243,18 +328,48 @@ class BridgeTestCases39:
     def assert_monitor_prompt_behavior(self, provider):
         fixture = self.install_provider_fixture(provider, f"{provider}-monitor")
         source = Path(__file__).resolve().parents[1] / "fixtures" / "monitor-provider-fixture.py"
-        if provider != "opencode":
+        if provider == "codex":
+            fixture.with_name("codex-monitor-action").write_bytes(source.read_bytes())
+        elif provider != "opencode":
             fixture.write_bytes(source.read_bytes())
         environment = {f"PLAYHOUSE_E2E_{provider.upper()}_EXECUTABLE": str(fixture)}
-        options = {"provider": provider, "action": {"kind": "prompt", "text": "Publish progress"},
-                   "stopCondition": {"kind": "prompt", "text": "Keep monitoring"}}
+        model, display_name = {
+            "opencode": ("fixture/deep", "Fixture Deep"),
+            "codex": ("gpt-6-sol", "GPT-6 Sol"),
+            "claude": ("monitor-test-model", "Claude Monitor Model"),
+        }[provider]
+        catalog = self.monitor("models", "--provider", provider, environment=environment)
+        self.assertEqual(next((option["name"] for option in catalog if option["id"] == model), None), display_name)
+        options = {
+            "provider": provider, "action": {"kind": "prompt", "text": "Publish progress with prompt settings"},
+            "stopCondition": None, "model": model, "effort": "high",
+        }
+        if provider == "opencode":
+            invalid_model = self.call_cli(
+                "monitor", "create", "--config", self.monitor_config(**{**options, "model": "malformed"}),
+                extra_environment=environment, expected_status=2,
+            )[0]
+            self.assertEqual(invalid_model["error"]["code"], "invalid_argument")
+            self.assertIn("provider/model", invalid_model["error"]["message"])
+            self.assertEqual(self.monitor("list", environment=environment), [])
         config = self.monitor_config(**options)
         monitor_id = self.monitor("create", "--config", config, environment=environment)["id"]
+        invalid = self.call_cli(
+            "monitor", "edit", monitor_id, "--config", self.monitor_config(**{**options, "effort": "unknown"}),
+            extra_environment=environment, expected_status=2,
+        )[0]
+        self.assertEqual(invalid["error"]["code"], "invalid_argument")
+        saved = self.monitor("get", monitor_id, environment=environment)["configuration"]
+        self.assertEqual((saved["model"], saved["effort"]), (model, "high"))
         self.monitor("run-now", monitor_id, environment=environment)
         self.assertIsNone(self.wait_for_monitor_settlement(monitor_id, environment).get("error"))
         self.assertEqual(self.monitor("history", monitor_id, environment=environment)[0]["message"], f"{provider} action ran")
-        options["stopCondition"]["text"] = "Request input"
-        self.monitor("edit", monitor_id, "--config", self.monitor_config(**options), environment=environment)
+        options.pop("model")
+        options.pop("effort")
+        options["stopCondition"] = {"kind": "prompt", "text": "Request input"}
+        edited = self.monitor("edit", monitor_id, "--config", self.monitor_config(**options), environment=environment)
+        self.assertNotIn("model", edited["configuration"])
+        self.assertNotIn("effort", edited["configuration"])
         self.monitor("run-now", monitor_id, environment=environment)
         self.assertIn("requested user input", self.wait_for_monitor_settlement(monitor_id, environment)["error"])
         self.assertEqual(len(self.monitor("history", monitor_id, environment=environment)), 1)
@@ -263,14 +378,14 @@ class BridgeTestCases39:
         self.monitor("run-now", monitor_id, environment=environment)
         self.assertTrue(self.wait_for_monitor_settlement(monitor_id, environment)["completed"])
 
-    # case-contract: test_monitor_claude_unattended_prompt | A fresh unattended Claude stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action.
+    # case-contract: test_monitor_claude_unattended_prompt | A fresh unattended Claude action prompt uses the provider catalog and saves its model and effort and uses them to publish progress without a stop check. A replacement configuration can clear both overrides. A legacy stop prompt can request input or finish the monitor without repeating the action.
     def test_monitor_claude_unattended_prompt(self):
         self.assert_monitor_prompt_behavior("claude")
 
-    # case-contract: test_monitor_codex_unattended_prompt | A fresh unattended Codex stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action.
+    # case-contract: test_monitor_codex_unattended_prompt | A fresh unattended Codex action prompt uses the provider catalog and saves its model and effort and uses them to publish progress without a stop check. A replacement configuration can clear both overrides. A legacy stop prompt can request input or finish the monitor without repeating the action.
     def test_monitor_codex_unattended_prompt(self):
         self.assert_monitor_prompt_behavior("codex")
 
-    # case-contract: test_monitor_opencode_unattended_prompt | A fresh unattended OpenCode stop prompt can continue to an action that publishes progress, fail when it requests user input, or finish the monitor without repeating the action.
+    # case-contract: test_monitor_opencode_unattended_prompt | An invalid OpenCode model ID prevents creation. A fresh unattended OpenCode action prompt uses the provider catalog and saves its model and effort and uses them to publish progress without a stop check. A replacement configuration can clear both overrides. A legacy stop prompt can request input or finish the monitor without repeating the action.
     def test_monitor_opencode_unattended_prompt(self):
         self.assert_monitor_prompt_behavior("opencode")

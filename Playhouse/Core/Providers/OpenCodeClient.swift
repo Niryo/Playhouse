@@ -301,7 +301,14 @@ package final class OpenCodeClient: ConversationProviderClient {
             return (cache.models, cache.variants)
         }
         let connection = try await connection(for: workspace)
-        let location = OpenCodeServerConnection.location(workspace.cwd.path)
+        let catalog = try await Self.readModelCatalog(connection: connection, cwd: key)
+        if !catalog.models.isEmpty { modelsCache = (Date(), key, catalog.models, catalog.variants) }
+        return catalog
+    }
+
+    static func readModelCatalog(connection: OpenCodeServerConnection, cwd: String) async throws
+        -> (models: [ConversationModelOption], variants: [String: [String]]) {
+        let location = OpenCodeServerConnection.location(cwd)
         // OpenCode loads a folder's catalog on its first request, which answers before it is
         // loaded with no models, and briefly with only its built-in providers before the
         // configured ones; the list is asked again until two reads half a second apart agree.
@@ -315,9 +322,7 @@ package final class OpenCodeClient: ConversationProviderClient {
             try await Task.sleep(for: .milliseconds(listed.isEmpty ? 250 : 500))
         } while ContinuousClock.now < deadline
         let fallback = try? await connection.data("GET", "api/model/default", query: location)
-        let catalog = Self.models(from: listed, default: fallback.flatMap(Self.modelID))
-        if !catalog.models.isEmpty { modelsCache = (Date(), key, catalog.models, catalog.variants) }
-        return catalog
+        return Self.models(from: listed, default: fallback.flatMap(Self.modelID))
     }
 
     package nonisolated static func modelID(_ model: [String: Any]) -> String? {

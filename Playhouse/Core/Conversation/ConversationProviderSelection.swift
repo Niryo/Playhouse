@@ -45,7 +45,7 @@ extension ConversationManager {
         let workspace = try ConversationWorkspaceContext(roots: task.workspaceRootPaths.map {
             URL(fileURLWithPath: $0, isDirectory: true)
         })
-        let models = try await client(for: task).availableModels(workspace: workspace).newestVersionPerFamily()
+        let models = try await self.models(provider: task.conversationProvider, workspace: workspace)
         if let data = try? JSONEncoder().encode(models) {
             preferences.set(data, forKey: modelCacheKey(for: task.conversationProvider))
         }
@@ -66,6 +66,10 @@ extension ConversationManager {
             "modelIDs": models.map(\.id).joined(separator: ",")
         ])
         return models
+    }
+
+    package func models(provider: ConversationProvider, workspace: ConversationWorkspaceContext) async throws -> [ConversationModelOption] {
+        try await clients.client(for: provider).availableModels(workspace: workspace).newestVersionPerFamily()
     }
 
     /// Older releases saved an empty ID for "the default model", which no send accepts. The
