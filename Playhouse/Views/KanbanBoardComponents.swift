@@ -202,7 +202,7 @@ package struct KanbanColumnView: PHView {
                     epicView(item)
                 }
                 if !tasks.isEmpty {
-                    AtomStack(props: StackProps(spacing: KanbanColumnModel.cardSpacing, align: "leading", lazy: true)) {
+                    AtomStack(props: StackProps(spacing: KanbanColumnModel.cardSpacing, align: "leading", lazy: KanbanColumnModel.lazyCards)) {
                         PHForEach(tasks) { task in
                             draggableTaskCard(task)
                         }

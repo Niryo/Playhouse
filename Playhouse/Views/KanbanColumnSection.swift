@@ -43,6 +43,15 @@ package struct KanbanColumnModel: Codable, Equatable {
     /// stands out on the board (the Waiting Response column's accent).
     package var tint: String?
     package static let cardSpacing: Double = 13
+    /// Whether a list of task cards (a column's, or an epic's) builds them lazily. GTK does, so a
+    /// screen switch stays within budget. macOS keeps them eager: a lazy stack there kept a card
+    /// that left a list as it returned alive beside its rebuilt self, and a popover task card
+    /// plugin opened from it never showed.
+    #if os(Linux)
+    package static let lazyCards = true
+    #else
+    package static let lazyCards = false
+    #endif
     package var empty: Empty?
 
     /// `hasEpics`: the Backlog holds epics, which aren't counted as tasks but keep it from being empty.

@@ -1888,8 +1888,10 @@ Playhouse.render(h(CardButton));
                       "The plugin hears its task move between columns: \(pluginText(log))")
         XCTAssertTrue(waitUntil({ self.pluginText(status) == "Review" }, timeout: 10))
         // An earlier move's probe may hold the 10-second cooldown; the move's call then runs when it ends.
-        XCTAssertTrue(waitUntil({ probeCount(probes) > probesBeforeMove }, timeout: 15), "The throttled probe ran: \(pluginText(probes))")
-        XCTAssertTrue(waitUntil({ self.pluginText(log).contains("Waiting Response to Review, probe move") }, timeout: 5), "\(pluginText(log))")
+        // That earlier probe can itself be a trailing call still due when the count was read, so the
+        // move's own probe is the one logged after it.
+        XCTAssertTrue(waitUntil({ self.pluginText(log).contains("Waiting Response to Review, probe move") }, timeout: 15), "\(pluginText(log))")
+        XCTAssertGreaterThan(probeCount(probes), probesBeforeMove, "The throttled probe ran: \(pluginText(probes))")
         attachElementScreenshot(card, named: "Task card plugin heard the move to Review")
         // Coming back to the front reaches the card's plugin as app.focus. Three focuses within the
         // throttle's 10-second cooldown probe at most twice: once at once (unless the move's probe
