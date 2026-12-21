@@ -12,7 +12,9 @@ extension TaskConversationView {
 
             let isCompact = maxWidth < 240
             let isShowing = artifactsPresented && !artifacts.isEmpty
-            AtomOverlay(props: OverlayProps(align: "trailing")) {
+            // No accessibility container around the conversation, like the transcript's own overlays:
+            // one kept a kept-alive chat's transcript out of accessibility after it updated while hidden.
+            AtomOverlay(props: OverlayProps(align: "trailing", group: false)) {
                 AtomStack(props: StackProps(axis: "h", spacing: 0), common: AtomCommon(fillWidth: true, fillHeight: true)) {
                     AtomStack(common: AtomCommon(fillWidth: true, fillHeight: true)) { conversationPanelBody }
                         .accessibilityHidden(isShowing && isCompact)

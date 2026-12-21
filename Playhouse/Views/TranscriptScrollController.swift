@@ -392,6 +392,10 @@ package final class TranscriptScrollController {
             if abs(anchor.width - geometry.width) > 0.5, anchor.rowHeight > 0, (0..<anchor.rowHeight).contains(anchor.depth) {
                 anchor.depth = (anchor.depth / anchor.rowHeight * row.height).rounded()
             }
+            // A reader in the padding above the first row was at the start of the loaded rows; once
+            // rows arrive above that row (an earlier page merged in), the row itself stays at the top
+            // instead of a sliver of the rows above it, which would also mark their page current.
+            if anchor.depth < 0, geometry.rows.first?.id != anchor.id { anchor.depth = 0 }
             anchor.rowHeight = row.height
             anchor.width = geometry.width
             intent = .reading(anchor)

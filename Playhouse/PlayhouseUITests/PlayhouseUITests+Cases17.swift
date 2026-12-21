@@ -142,13 +142,15 @@ extension PlayhouseUITests {
             let windowFrame = app.windows.firstMatch.frame
             var frames: [XCUIScreenshot] = []
             // XCTest spins the main run loop during the click. Capture there to sample
-            // rendered frames before the click returns with the layout settled.
+            // rendered frames before the click returns with the layout settled. The click
+            // can also return before the slide starts, so sampling continues briefly after it.
             let sampler = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
                 frames.append(XCUIScreen.main.screenshot())
-                if frames.count > 24 { frames.removeFirst() }
+                if frames.count > 48 { frames.removeFirst() }
             }
             RunLoop.main.add(sampler, forMode: .common)
             button.click()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
             sampler.invalidate()
             let sampledTabs = frames.compactMap { shot in
                 overviewTabPosition(in: shot).map { (shot: shot, position: $0) }
@@ -926,6 +928,9 @@ extension PlayhouseUITests {
     }
     // case-contract: test_conversation_loads_newest_messages_before_older_history | Reopening a 120-message conversation, whose turns Playhouse holds in its own store, immediately presents the latest user question, pinned to the top of the viewport with its answer below, which is taller than the viewport and runs on past its bottom. After the opening view is displayed, older messages render in small background batches up to a buffer of ten viewport heights above the pinned question. A short upward scroll uses the existing buffer, and scrolling farther replenishes it while preserving the reader's position and chronological order. A conversation that was empty when it opened establishes no window: when its sent turn streams 100 replies, each stored as its own message in order, it keeps the newest 40 of those 101 messages rendered once the turn settles. Reopened once that turn settles, its 100 replies, all the turn's own with none of them progress that collapses, make a newest turn far longer than what a conversation renders when it opens: it opens at its end on the newest reply, fills the viewport and buffers older replies in small batches, and scrolling up reveals the earlier replies and reaches that question. An in-place provider switch keeps the revealed history and the reader on the newest message, with the switch's divider below it; reopening the conversation after it opens on that same latest turn, pinned the same way, and keeps upward paging working: scrolling on to the top reveals every message, reading the stored page as needed, and reaches the first messages. CLI/XPC history remains complete and ordered across fresh reads and across an in-place provider switch, and a paged read returns only the newest 80 messages with the count of the 40 before them, while paging backward returns those earlier messages in order. While a single turn is held open past the newest history page, reopening during that turn fills the viewport from the newest replies and shows two later user messages in order without repeating the original prompt. The CLI page omits that stored prompt and returns no unrecorded stand-in while the task still marks the submission pending; the previous page preserves its original message ID and timestamp. An explicit submission check after the previous turn proves delivery even when the prompt is outside the page. An anchor at the prompt itself fails that check. The sending view also settles a turn longer than one page without appending its prompt as a new message. If the provider reports failure after writing a long turn, the latest replies remain visible and the delivered prompt stays out of the composer and saved draft.
     func test_conversation_loads_newest_messages_before_older_history() throws {
+        // Three live 100-reply turns, a relaunch and a 120-message history paged to its start:
+        // about 185 seconds of real work, past the suite's 180-second default.
+        executionTimeAllowance = 240
         let fixtureCopy = WorkspaceFixture.root.appendingPathComponent("codex-fixture-long-history-success")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixtureCopy.path), "The UI runner must prepare the long-history fixture before launch.")
         codexFixtureExecutable = fixtureCopy.path
@@ -1033,10 +1038,21 @@ extension PlayhouseUITests {
         XCTAssertEqual(heldSend.process.terminationStatus, 0, String(decoding: heldResult.suffix(512), as: UTF8.self))
         XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 60))
 
+        // The turn's 100 replies stream into a window that now holds over 200 messages, and every
+        // accessibility query walks all of them on the app's main thread: polling for the error
+        // while they arrived slowed the window's send several times over. The app records when
+        // that send has handled the whole turn, so wait for that record, then look for the error.
+        func failedWindowSends() -> Int {
+            ((try? diagnosticEvents()) ?? []).filter {
+                $0["event"] as? String == "app.command.failed" && $0["command"] as? String == "conversation.send"
+            }.count
+        }
+        let earlierFailedSends = failedWindowSends()
         composer.click()
         composer.typeText("Fail after a long turn.")
         element("send-message-button").click()
-        XCTAssertTrue(element("codex-chat-error").waitToExist(timeout: 60))
+        XCTAssertTrue(waitUntil({ failedWindowSends() > earlierFailedSends }, timeout: 60), "The window's send ends with the failed turn.")
+        XCTAssertTrue(element("codex-chat-error").waitToExist(timeout: 10))
         XCTAssertEqual(composer.value as? String, "", "The prompt reached the transcript before the failure.")
         XCTAssertTrue(transcriptMessage("Live long history reply 100.").exists)
         attachAppWindowScreenshot(named: "long-history-delivered-before-failure")

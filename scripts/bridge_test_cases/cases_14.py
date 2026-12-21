@@ -822,7 +822,7 @@ class BridgeTestCases14:
         env = {
             "PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(executable),
             "PLAYHOUSE_E2E_CLAUDE_WAKE_GRACE_SECONDS": "4",
-            "PLAYHOUSE_E2E_CLAUDE_WOKEN_SILENCE_GRACE_SECONDS": "24",
+            "PLAYHOUSE_E2E_CLAUDE_WOKEN_SILENCE_GRACE_SECONDS": "14",
             "PLAYHOUSE_E2E_CLAUDE_SLOW_WOKEN_SILENCE_SECONDS": "8",
         }
         created, _ = self.call_cli(

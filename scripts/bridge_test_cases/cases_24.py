@@ -337,6 +337,7 @@ Playhouse.render(h(Page));
         # The task and the chat stay separate records: the chat is still the one chat, off the board.
         self.assertEqual(self.assert_success(cli("chat", "open"))["id"], chat_id)
         after_task_ids = {task["id"] for task in self.assert_success(cli("task", "list"))["tasks"]}
+        self.assertEqual(after_task_ids, before_task_ids, "Navigating preserves board membership.")
         self.assertIn(board_task["id"], after_task_ids, "The covering task remains on the board.")
         self.assertNotIn(chat_id, after_task_ids)
 

@@ -876,8 +876,6 @@ package struct TaskConversationView: PHView {
             } else {
                 Task { try await readHistoryOnOpen() }
             }
-            // The queue is read after the history leaves, so the daemon starts on the history first.
-            if !isReadOnly { refreshQueuedMessages() }
             // The chat's pages are a quick local read, so the labels and the transcript's page
             // separators are ready for its first frame rather than waiting on the provider's
             // model list below, which can take seconds on a cold start.
@@ -891,6 +889,7 @@ package struct TaskConversationView: PHView {
                 historyRead.cancel()
             }
             if !isReadOnly {
+                // Read once after reconciliation, keeping synchronous store reads off the first frame.
                 refreshQueuedMessages()
                 await loadProviderInstallStatuses(adoptInstalledProvider: true)
                 await loadModels()

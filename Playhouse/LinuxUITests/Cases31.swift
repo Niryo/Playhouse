@@ -1607,8 +1607,10 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "The plugin hears its task move between columns: \(rowText("card-log"))") { rowText("card-log").contains("Waiting Response to Review") }
         try waitUntil(timeout: .seconds(10), "The card's plugin reads Review.") { rowText("card-status") == "Review" }
         // An earlier move's probe may hold the 10-second cooldown; the move's call then runs when it ends.
-        try waitUntil(timeout: .seconds(15), "The throttled probe ran: \(rowText("card-probes"))") { probeCount("card-probes") > probesBeforeMove }
-        try waitUntil(timeout: .seconds(5), rowText("card-log")) { rowText("card-log").contains("Waiting Response to Review, probe move") }
+        // That earlier probe can itself be a trailing call still due when the count was read, so the
+        // move's own probe is the one logged after it.
+        try waitUntil(timeout: .seconds(15), rowText("card-log")) { rowText("card-log").contains("Waiting Response to Review, probe move") }
+        try assert(probeCount("card-probes") > probesBeforeMove, "The throttled probe ran: \(rowText("card-probes"))")
         try attach("Task card plugin heard the move to Review", elementID: cardID)
         // Coming back to the front reaches the card's plugin as app.focus. Three focuses within the
         // throttle's 10-second cooldown probe at most twice: once at once (unless the move's probe
