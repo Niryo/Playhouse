@@ -48,6 +48,7 @@ package struct PluginRenderCommand: Sendable {
     package var mocks: [String: PluginValue] = [:]
     /// An installed plugin's placement, which decides what its host refuses.
     package var placement: PluginPlacement?
+    package var presentation: PluginPresentation?
     package var events: [Event] = []
     package var advance: Double = 0
     package var resources = PluginRuntime.bundledResources
@@ -129,7 +130,7 @@ package struct PluginRenderCommand: Sendable {
                 var entry: [String: PluginValue] = ["kind": .string(call.kind), "name": .string(call.name), "arguments": call.arguments]
                 let result: Result<PluginValue, PluginHostError>
                 let mock = call.kind == "bridge" ? Self.mock(for: call, in: mocks) : nil
-                if let refusal = PluginHostRules.refusal(kind: call.kind, name: call.name, placement: placement, arguments: call.arguments) {
+                if let refusal = PluginHostRules.refusal(kind: call.kind, name: call.name, placement: placement, presentation: presentation, arguments: call.arguments) {
                     result = .failure(refusal)
                 } else if let mock {
                     if let error = mock.object?["error"]?.object, mock.object?.count == 1 {

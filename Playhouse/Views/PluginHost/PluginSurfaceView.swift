@@ -19,6 +19,7 @@ package struct PluginSurfaceView: PHView {
     /// card's is when the task moves to another column: the new view takes
     /// over the same runtime and hands it the events of the change.
     package var keepAliveKey: String?
+    package let companion: PHAnyView?
     @PHState private var runtime: PluginRuntime?
     @PHState private var loadError: String?
     #if os(Linux)
@@ -39,8 +40,16 @@ package struct PluginSurfaceView: PHView {
                         idPrefix: "plugin-surface", onClose: actions.close
                     )
                 }
-                AtomScroll {
-                    content(AtomCommon(fillWidth: true, paddingX: inset, paddingTop: inset / 2, paddingBottom: inset))
+                if plugin.presentationKind == .page {
+                    AtomStack(props: StackProps(axis: "h", spacing: 0), common: AtomCommon(fillWidth: true, fillHeight: true)) {
+                        surfaceBody(inset: inset)
+                        if let companion {
+                            AtomDivider()
+                            companion
+                        }
+                    }
+                } else {
+                    surfaceBody(inset: inset)
                 }
             }
         }
@@ -103,6 +112,17 @@ package struct PluginSurfaceView: PHView {
         return events
     }
 
+    @PHViewBuilder
+    private func surfaceBody(inset: Double) -> some PHView {
+        if ownsPageScroll {
+            content(AtomCommon(fillWidth: true, fillHeight: true, paddingX: inset, paddingTop: inset / 2, paddingBottom: inset))
+        } else {
+            AtomScroll {
+                content(AtomCommon(fillWidth: true, paddingX: inset, paddingTop: inset / 2, paddingBottom: inset))
+            }
+        }
+    }
+
     private func content(_ common: AtomCommon) -> some PHView {
         AtomStack(props: StackProps(spacing: 12, align: "leading"), common: common) {
             if let runtime {
@@ -114,6 +134,13 @@ package struct PluginSurfaceView: PHView {
                 errors([loadError])
             }
         }
+    }
+
+    // A page with its own scroll areas needs the finite height below the header.
+    private var ownsPageScroll: Bool {
+        guard plugin.presentationKind == .page, let roots = runtime?.tree.root.children,
+              roots.count == 1 else { return false }
+        return roots[0].props.values["fillHeight"]?.bool == true
     }
 
     private var hasContent: Bool {
@@ -168,11 +195,12 @@ package struct PluginSurfaceView: PHView {
         }
     }
 
-    package init(plugin: PluginRecord, props: [String: PluginValue], actions: PluginUIActions, keepAliveKey: String? = nil) {
+    package init(plugin: PluginRecord, props: [String: PluginValue], actions: PluginUIActions, keepAliveKey: String? = nil, companion: PHAnyView? = nil) {
         self.plugin = plugin
         self.props = props
         self.actions = actions
         self.keepAliveKey = keepAliveKey
+        self.companion = companion
     }
 }
 

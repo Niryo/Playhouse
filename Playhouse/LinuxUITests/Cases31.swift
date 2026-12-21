@@ -316,7 +316,7 @@ extension LinuxUIFixture {
         }
     }
 
-    // case-contract: test_plugin_enable_disable_and_builtins | `plugin list` reports the built-in Changes plugin first (builtIn, valid and enabled, at the conversation sidebar with the inline presentation), then the task card's built-in Pull request mode and Pull requests plugins (inline at the taskItem placement), the board sidebar's built-in Agents info (a section at the mainSidebarBottom placement) and its built-in Scheduled Tasks (a popover at the mainSidebar placement), and the composer's built-in Built-in Commands (headless at the composerActions placement, with its / commands), before the installed plugins. A built-in can't be deleted, edited or rendered headlessly (invalid_argument), and an installed folder with a built-in's id is invalid. An inline plugin is valid only at the conversation sidebar or on the task card. `plugin disable --id` and `plugin enable --id` work on built-in and installed plugins, bump the plugins revision and persist across fresh CLI reads. A `plugin refresh` with nothing changed still bumps the revision and lists identical plugins, and in the window it leaves an open plugin submenu open. A disabled plugin is listed with enabled false, is not run when plugins are refreshed, and `plugin render` refuses it as unavailable until it is enabled again. An unknown id is not_found, a malformed or missing one invalid_argument, and a deleted plugin installed again starts enabled with no saved state. An inline conversation sidebar plugin receives `workspace` (its revision and the open diff) and `sidebar` (whether it is on the rail) props, and its Playhouse.ui.refreshWorkspace and openDiff calls are recorded headlessly, while the board's sidebar refuses them as unavailable. In the window, the Plugins menu has a Built-in Plugins section whose Changes submenu offers Disable but no Edit or Delete, and which labels Built-in Commands Headless (slash commands only), its submenu also offering Disable but no Edit or Delete. Disabling Changes removes the task sidebar's Changes section and labels it Disabled, and enabling it brings the section back. An installed plugin's submenu offers Disable beside Edit and Delete, and disabling it removes its button until it is enabled again. An installed inline plugin renders in place in the task sidebar with no entry button: its refreshWorkspace raises the workspace revision, its openDiff opens the window's diff view for a real change and the open diff reaches its props, and on the hidden sidebar's rail it reads that it is on the rail. Each plugin keeps its own saved values: `plugin state --id` reads them and `plugin state --id --key --value <json>` stores one (null removes it) and bumps the plugins revision; `plugin list` reports each plugin's `state`, which an installed plugin gets as `props.state` and stores with Playhouse.setState (recorded headlessly), and the built-in Changes keeps its state the same way. An unknown id is not_found, and an empty key, a missing value or a value that is not JSON is invalid_argument without bumping the revision. A fresh daemon reads the disabled ids and saved states back from settings, and authoring an inline plugin outside the conversation sidebar or the task card is invalid_argument. In the window, the inline plugin's Playhouse.setState comes back as its props.state, and collapsing the Changes section saves its collapsed state as its plugin state. After a relaunch a disabled Changes stays hidden and labeled Disabled while the plugin keeps its saved state, and enabled again, Changes comes back collapsed. An open page plugin receives its newly saved state, and disabling a plugin closes its open surface.
+    // case-contract: test_plugin_enable_disable_and_builtins | `plugin list` reports the built-in Changes plugin first (builtIn, valid and enabled, at the conversation sidebar with the inline presentation), then the task card's built-in Pull request mode and Pull requests plugins (inline at the taskItem placement), the board sidebar's built-in Agents info (a section at the mainSidebarBottom placement) and its built-in Scheduled Tasks (a popover at the mainSidebar placement), and the composer's built-in Built-in Commands (headless at the composerActions placement, with its / commands), before the installed plugins. A built-in can't be deleted, edited or rendered headlessly (invalid_argument), and an installed folder with a built-in's id is invalid. An inline plugin is valid only at the conversation sidebar or on the task card. `plugin disable --id` and `plugin enable --id` work on built-in and installed plugins, bump the plugins revision and persist across fresh CLI reads. A `plugin refresh` with nothing changed still bumps the revision and lists identical plugins, and in the window it leaves an open plugin submenu open. A disabled plugin is listed with enabled false, is not run when plugins are refreshed, and `plugin render` refuses it as unavailable until it is enabled again. An unknown id is not_found, a malformed or missing one invalid_argument, and a deleted plugin installed again starts enabled with no saved state. An inline conversation sidebar plugin receives `workspace` (its revision and the open diff) and `sidebar` (whether it is on the rail) props, and its Playhouse.ui.refreshWorkspace and openDiff calls are recorded headlessly, while the board's sidebar refuses them as unavailable. In the window, the Plugins menu has a Built-in Plugins section whose Changes submenu offers Disable but no Edit or Delete, and which labels Built-in Commands Headless (slash commands only), its submenu also offering Disable but no Edit or Delete. Disabling Changes removes the task sidebar's Changes section and labels it Disabled, and enabling it brings the section back. An installed plugin's submenu offers Disable beside Edit and Delete, and disabling it removes its button until it is enabled again. An installed inline plugin renders in place in the task sidebar with no entry button: its refreshWorkspace raises the workspace revision, its openDiff opens the window's diff view for a real change and the open diff reaches its props, and on the hidden sidebar's rail it reads that it is on the rail. Each plugin keeps its own saved values: `plugin state --id` reads them and `plugin state --id --key --value <json>` stores one (null removes it) and bumps the plugins revision; `plugin list` reports each plugin's `state`, which an installed plugin gets as `props.state` and stores with Playhouse.setState (recorded headlessly), and the built-in Changes keeps its state the same way. An unknown id is not_found, and an empty key, a missing value or a value that is not JSON is invalid_argument without bumping the revision. A fresh daemon reads the disabled ids and saved states back from settings, and authoring an inline plugin outside the conversation sidebar or the task card is invalid_argument. In the window, the inline plugin's Playhouse.setState comes back as its props.state, and collapsing the Changes section saves its collapsed state as its plugin state. After a relaunch a disabled Changes stays hidden and labeled Disabled while the plugin keeps its saved state, and enabled again, Changes comes back collapsed. An open page plugin receives its newly saved state, and disabling a plugin closes its open surface. A board page can toggle the native chat beside its content. The chat survives state updates and closes with the page. A conversation sidebar cannot toggle it. The native chat offers New chat and History. A Card can supply dragText for a drop into the unsent draft. A page with one full-height root owns its scroll areas. Both inputs stay inside the window beside a long list.
     func test_plugin_enable_disable_and_builtins() throws {
         func listed() throws -> [String: [String: Any]] {
             let plugins = try unwrap((try runCLI(["plugin", "list"])["result"] as? [String: Any])?["plugins"] as? [[String: Any]])
@@ -361,7 +361,7 @@ extension LinuxUIFixture {
         try cli(["task", "create", "--title", "Inline plugin task", "--prompt", Self.fixtureTaskPrompt, "--root", repository.path])
 
         let hello = #"Playhouse.render(h(Text, { testID: "hello" }, "Hello"));"#
-        let savedPage = #"function Saved() { var props = Playhouse.useProps(); return h(Text, { testID: "page-state" }, "page saved " + ((props.state || {}).clicks || 0)); } Playhouse.render(h(Saved));"#
+        let savedPage = #"function Saved() { var props = Playhouse.useProps(); return h(Stack, { fillHeight: true }, h(Card, { testID: "drag-card", label: "Task reference", dragText: "Task 41", onPress: function () {} }, h(Text, null, "Task reference")), h(Text, { testID: "page-state" }, "page saved " + ((props.state || {}).clicks || 0)), h(Button, { testID: "page-toggle", onPress: function () { return Playhouse.ui.toggleChat(); } }, h(Text, null, "Toggle chat")), h(Scroll, { fillHeight: true, testID: "page-list" }, Array.from({length: 100}, function (_, i) { return h(Text, {key: i, testID: "entry-" + i}, "Entry " + i); })), h(TextField, {testID: "page-draft", text: "", placeholder: "Message", onChange: function () {} })); } Playhouse.render(h(Saved));"#
         try writeInstalledPlugin("hello-board", source: savedPage, placement: "mainSidebar", presentation: "page", name: "Hello Board", icon: "hand.wave")
         try writeInstalledPlugin("workspace-probe", source: Self.pluginWorkspaceSource, placement: "conversationSidebar", presentation: "inline", name: "Workspace Probe", icon: "eye")
         try writeInstalledPlugin("inline-composer", source: hello, placement: "composerActions", presentation: "inline")
@@ -392,6 +392,8 @@ extension LinuxUIFixture {
         try attach("An installed inline plugin below the built-in Changes section")
         // A plugin's saved values come back as props.state.
         try assertText("probe-state", equals: "saved 0")
+        try click(waitFor("probe-chat"))
+        try waitUntil(timeout: .seconds(10), "The sidebar cannot open chat.") { text("probe-status") == "chat: unavailable" }
         try click(waitFor("probe-save"))
         try waitUntil(timeout: .seconds(10), "Playhouse.setState comes back as props.state.") { text("probe-state") == "saved 1" }
         try assert(text("probe-status") == "save: ok", "Saving answers ok.")
@@ -485,14 +487,67 @@ extension LinuxUIFixture {
         _ = try waitFor("workspace-change-unviewed-notes.txt", timeout: .seconds(10))
 
         try click(waitFor("back-to-board-button"))
+        let pageFixture = try installClaudeFixtureExecutable(named: "claude-fixture-page-chat")
+        claudeFixtureExecutable = pageFixture.path
+        _ = try runCLI(["settings", "set-default-provider", "claude"])
+        let pageChatID = try unwrap(try cli(["chat", "open"])["id"] as? String, "the chat ID")
+        _ = try runCLI(["conversation", "send", pageChatID, "--message", "anchor-page:Prior-chat:1"])
+        _ = try runCLI(["conversation", "send", pageChatID, "--message", "anchor-page:Latest-chat:2"])
         // An open surface closes when its plugin is disabled.
         try click(waitFor("plugin-entry-hello-board", timeout: .seconds(10)))
         _ = try waitFor("plugin-surface-hello-board", timeout: .seconds(10))
         try assertText("page-state", equals: "page saved 0")
+        try click(waitFor("page-toggle"))
+        _ = try waitInside("plugin-page-chat", "message-composer", timeout: .seconds(15))
+        try click(waitFor("page-toggle"))
+        try waitForAbsence("plugin-page-chat")
+        try click(waitFor("page-toggle"))
+        _ = try waitInside("plugin-page-chat", "message-composer", timeout: .seconds(15))
+        let pageComposer = try waitInside("plugin-page-chat", "message-composer")
+        try assert(try waitFor("page-state").right <= pageComposer.left, "The composer sits beside the page.")
+        let viewport = try windowBounds()
+        let pageClose = try waitFor("plugin-surface-close")
+        try assert(pageClose.midX > pageComposer.midX && viewport[0] + viewport[2] - pageClose.midX < 80,
+                   "The close button belongs at the trailing edge of the entire page.")
+        let draft = try waitFor("page-draft")
+        for field in [draft, pageComposer] {
+            try assert(field.top >= viewport[1] && field.bottom <= viewport[1] + viewport[3], "The input fits inside the window.")
+        }
+        let entries = try waitFor("page-list")
+        func lastEntryVisible() throws -> Bool {
+            guard let row = try query("entry-99") else { return false }
+            return row.bottom > row.top && row.top >= entries.top && row.bottom <= entries.bottom + 1
+        }
+        try assert(try !lastEntryVisible(), "The list starts at its first rows.")
+        try scroll(over: entries, clicks: 100)
+        try waitUntil(timeout: .seconds(8), "Last entry enters the list viewport") { try lastEntryVisible() }
+        let afterDraft = try waitFor("page-draft")
+        let afterInput = try waitInside("plugin-page-chat", "message-composer")
+        try assert(abs(afterDraft.top - draft.top) <= 2 && abs(afterInput.top - pageComposer.top) <= 2, "Both inputs stay in place.")
+        try attach("Page with long list and visible composers")
+        try click(waitFor("page-new-chat"))
+        _ = try waitFor("new-chat-page-separator")
+        try click(waitFor("page-chat-history"))
+        try click(openMenuItem("Prior chat"))
+        try waitForAbsence("new-chat-page-separator")
+        try click(waitFor("page-new-chat"))
+        _ = try waitFor("new-chat-page-separator")
+        let sourceCard = try waitFor("drag-card")
+        let destination = try waitFor("page-chat-drop")
+        try click(waitInside("plugin-page-chat", "message-composer"))
+        try type("Draft from the page")
+        try drag(from: (sourceCard.midX, sourceCard.midY), to: (destination.midX, destination.midY), press: 0.5, hold: 0.4)
+        try waitUntil(timeout: .seconds(8), "Drop adds a task to the draft") {
+            let draft = try self.waitInside("plugin-page-chat", "message-composer")
+            return (draft.text ?? draft.value ?? "").contains("Task 41")
+        }
         try cli(["plugin", "state", "--id", "hello-board", "--key", "clicks", "--value", "2"])
         try waitUntil(timeout: .seconds(10), "An open page receives its newly saved state.") { text("page-state") == "page saved 2" }
         try assert(try query("plugin-surface-hello-board") != nil, "Saving state keeps the page open.")
+        let savedComposer = try waitInside("plugin-page-chat", "message-composer")
+        try assert([savedComposer.text, savedComposer.value].compactMap { $0 }.contains { $0.contains("Draft from the page") && $0.contains("Task 41") }, "The draft survives the page update.")
         try cli(["plugin", "disable", "--id", "hello-board"])
+        try waitForAbsence("plugin-page-chat")
         try waitForAbsence("plugin-surface-hello-board", timeout: .seconds(10))
         try waitForAbsence("plugin-entry-hello-board", timeout: .seconds(10))
         try cli(["plugin", "enable", "--id", "hello-board"])

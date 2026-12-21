@@ -883,11 +883,11 @@ package struct PluginLibrary: Sendable {
 /// What a host refuses from a plugin, the same in the window and in
 /// `plugin render`, so the headless check matches what the user sees.
 package enum PluginHostRules {
-    package static let uiCalls: Set<String> = ["close", "openTask", "openDiff", "refreshWorkspace", "moveTask", "alert", "openURL", "confirm", "newTask", "openLoginItems", "composer.setDraft", "composer.insertText", "composer.replaceSelection", "composer.focus", "composer.setMode", "openSkills", "editPlugin"]
+    package static let uiCalls: Set<String> = ["close", "openTask", "openDiff", "refreshWorkspace", "moveTask", "alert", "openURL", "confirm", "newTask", "openLoginItems", "toggleChat", "composer.setDraft", "composer.insertText", "composer.replaceSelection", "composer.focus", "composer.setMode", "openSkills", "editPlugin"]
 
     /// Nil when the host should answer `call`. `placement` is nil for a plugin
     /// rendered from a file or a catalog page, which may call anything.
-    package static func refusal(kind: String, name: String, placement: PluginPlacement?, arguments: PluginValue = .null) -> PluginHostError? {
+    package static func refusal(kind: String, name: String, placement: PluginPlacement?, presentation: PluginPresentation? = nil, arguments: PluginValue = .null) -> PluginHostError? {
         switch kind {
         case "bridge":
             // Every other bridge command is the plugin's to call; rendering plugins would recurse,
@@ -922,6 +922,9 @@ package enum PluginHostRules {
             }
             if name == "editPlugin", (arguments.object?["pluginID"]?.string ?? "").isEmpty {
                 return PluginHostError(code: "invalid_argument", message: "editPlugin needs a pluginID.")
+            }
+            if name == "toggleChat", let placement, placement != .mainSidebar || presentation != .page {
+                return PluginHostError(code: "unavailable", message: "Chat requires a main sidebar page.")
             }
             // Only the board opens a new task or the Login Items setting.
             if ["newTask", "openLoginItems"].contains(name), let placement, !placement.isOnBoard {
