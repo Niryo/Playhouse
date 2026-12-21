@@ -219,6 +219,78 @@ public struct PHReusedWhileUnchanged<Key: Equatable, Content: View>: View {
     public var body: some View { content() }
 }
 
+/// Builds `content` once per `key`: an update from the caller whose `key` is equal leaves it as
+/// it was, so a view whose inputs are closures (which SwiftUI can't compare) isn't rebuilt with
+/// every update of its parent. `key` must hold every value `content` takes from the caller other
+/// than closures that act on live state; what `content` observes itself (a model, an environment
+/// value) still updates it. On GTK it is `PHReusedWhileUnchanged`.
+public struct PHSkippedWhileUnchanged<Key: Equatable, Content: View>: View {
+    private let key: Key
+    private let content: () -> Content
+
+    public init(key: Key, @ViewBuilder content: @escaping () -> Content) {
+        self.key = key
+        self.content = content
+    }
+
+    public var body: some View {
+        EquatableView(content: Keyed(key: key, content: content))
+    }
+
+    private struct Keyed: View, Equatable {
+        let key: Key
+        let content: () -> Content
+
+        nonisolated static func == (lhs: Keyed, rhs: Keyed) -> Bool { lhs.key == rhs.key }
+
+        var body: some View { content() }
+    }
+}
+
+/// Keeps `content` mounted and its state alive, but stops SwiftUI from rebuilding it while
+/// `isHidden`: every update whose new value is hidden, including the one that hides it, leaves
+/// the content as it was, so covering a large view costs nothing. The first update that shows
+/// it again rebuilds it once from current state. Views inside that observe a model or an
+/// environment value still update on their own, and so does any state `content` reads
+/// directly, so pass flags like `isHidden` in as captured values rather than reading them inside.
+public struct PHSuspendedWhileHidden<Content: View>: View {
+    private let isHidden: Bool
+    private let content: () -> Content
+
+    public init(isHidden: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.isHidden = isHidden
+        self.content = content
+    }
+
+    public var body: some View {
+        EquatableView(content: Suspended(isHidden: isHidden, order: SuspendedOrder.next(), content: content))
+    }
+
+    private struct Suspended: View, Equatable {
+        let isHidden: Bool
+        /// Which of two values SwiftUI compares is the newer one.
+        let order: UInt64
+        let content: () -> Content
+
+        /// Not a real equality (neither symmetric nor transitive): it only answers
+        /// `EquatableView`'s question of whether the newer value needs a new body.
+        nonisolated static func == (lhs: Suspended, rhs: Suspended) -> Bool {
+            (lhs.order > rhs.order ? lhs : rhs).isHidden
+        }
+
+        var body: some View { content() }
+    }
+}
+
+@MainActor private enum SuspendedOrder {
+    private static var last: UInt64 = 0
+
+    static func next() -> UInt64 {
+        last &+= 1
+        return last
+    }
+}
+
 
 package enum WorkspaceTheme {
     package static let windowBackground = adaptive(dark: (0x1E, 0x1E, 0x1E), light: .windowBackgroundColor)

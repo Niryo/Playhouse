@@ -783,7 +783,7 @@ extension LinuxUIFixture {
         return !((try? queryAll("chat-page-separator")) ?? []).contains { $0.top > earlierFrame.top && $0.top < frame.top }
     }
 
-    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
+    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. Opening the task doesn't rebuild the covered board as a whole, nor does a task added while it is covered (macOS records no board.built_while_covered), and the board's shortcuts are off as if it were gone: the Done archive's opens no archive, then or on going back; going back shows the added task's card, and fresh CLI task lists include it beside the covering task. Going back tears the task's conversation down once, after the board shows (its composer records disappeared once, and not before). A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
     func test_standalone_chat_stays_loaded_behind_open_task() throws {
         let claude = try installClaudeFixtureExecutable(named: "claude-fixture-chat-behind-task")
         claudeFixtureExecutable = claude.path
@@ -865,9 +865,35 @@ extension LinuxUIFixture {
         }
         try attach("Task open with the chat hidden behind it")
 
+        // The covered board isn't rebuilt while the task is open, even when its tasks change, and
+        // its shortcuts are off as if it were gone: the Done archive's doesn't open it, now or on going back.
+        // GTK's replacing page keeps the board its own way (macOS records board.built_while_covered
+        // should it rebuild the covered board); here the board catching up on going back is checked.
+        let addedWhileCovered = try unwrap(try cli(
+            ["task", "create", "--title", "Added behind the task", "--prompt", "Fixture task description.", "--repo", fixture.primary.path]
+        ), "the task added while covered")
+        let addedWhileCoveredID = try unwrap(addedWhileCovered["id"] as? String, "the added task's ID")
+        try keys("ctrl+shift+d")
+        Thread.sleep(forTimeInterval: 2)
+        try assert(try query("done-archive-panel") == nil, "The covered board's Done archive shortcut does nothing.")
+        try assert(try diagnosticEvents().filter { $0["event"] as? String == "board.built_while_covered" }.isEmpty,
+                   "Opening a task, and a task added meanwhile, never rebuild the covered board.")
+
+        func taskConversationTeardowns() throws -> Int {
+            try diagnosticEvents().filter {
+                $0["event"] as? String == "composer.draft" && $0["action"] as? String == "disappeared"
+                    && $0["origin"] as? String == "view" && ($0["taskID"] as? String)?.uppercased() == taskID.uppercased()
+            }.count
+        }
+        try assert(try taskConversationTeardowns() == 0, "The open task's conversation is still mounted.")
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("chat-sidebar", timeout: .seconds(5))
         _ = try waitFor("task-card-\(taskID.uppercased())", timeout: .seconds(5))
+        // The closing conversation is torn down once on going back.
+        try waitUntil(timeout: .seconds(5), "Going back tears the task's conversation down once.") { try taskConversationTeardowns() == 1 }
+        _ = try waitFor("task-card-\(addedWhileCoveredID.uppercased())", timeout: .seconds(5))
+        Thread.sleep(forTimeInterval: 1)
+        try assert(try query("done-archive-panel") == nil, "The shortcut pressed while covered didn't open the Done archive behind the task.")
         // Read at once: a rebuilt chat would be reading its history, then show only its newest window.
         try assert(try transcriptValue() == loadedValue, "The chat shows the same rendered messages, without loading again.")
         try assert(try transcriptValue() != "Loading conversation history", "No loading shows in the chat.")

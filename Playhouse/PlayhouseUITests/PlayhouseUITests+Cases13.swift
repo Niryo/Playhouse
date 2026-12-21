@@ -1176,7 +1176,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(anchors.exists)
     }
 
-    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
+    // case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. Opening the task doesn't rebuild the covered board as a whole, nor does a task added while it is covered (macOS records no board.built_while_covered), and the board's shortcuts are off as if it were gone: the Done archive's opens no archive, then or on going back; going back shows the added task's card, and fresh CLI task lists include it beside the covering task. Going back tears the task's conversation down once, after the board shows (its composer records disappeared once, and not before). A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
     func test_standalone_chat_stays_loaded_behind_open_task() throws {
         _ = try installClaudeFixtureExecutable(named: "claude-fixture-chat-behind-task")
         _ = try runCLI(["settings", "set-default-provider", "claude"])
@@ -1258,9 +1258,33 @@ extension PlayhouseUITests {
                       "Typing reaches the task's composer: \(String(describing: taskComposer.value))")
         attachAppWindowScreenshot(named: "Task open with the chat hidden behind it")
 
+        // The covered board isn't rebuilt while the task is open, even when its tasks change, and
+        // its shortcuts are off as if it were gone: the Done archive's doesn't open it, now or on going back.
+        let addedWhileCovered = try XCTUnwrap(try runCLI(
+            ["task", "create", "--title", "Added behind the task", "--prompt", "Fixture task description.", "--repo", fixture.primary.path]
+        )["result"] as? [String: Any])
+        let addedWhileCoveredID = try XCTUnwrap(addedWhileCovered["id"] as? String)
+        app.typeKey("d", modifierFlags: [.command, .shift])
+        XCTAssertFalse(element("done-archive-panel").waitToExist(timeout: 2), "The covered board's Done archive shortcut does nothing.")
+        XCTAssertEqual(try diagnosticEvents().filter { $0["event"] as? String == "board.built_while_covered" }.count, 0,
+                       "Opening a task, and a task added meanwhile, never rebuild the covered board.")
+
+        func taskConversationTeardowns() -> Int {
+            ((try? diagnosticEvents()) ?? []).filter {
+                $0["event"] as? String == "composer.draft" && $0["action"] as? String == "disappeared"
+                    && $0["origin"] as? String == "view" && ($0["taskID"] as? String)?.uppercased() == taskID.uppercased()
+            }.count
+        }
+        XCTAssertEqual(taskConversationTeardowns(), 0, "The open task's conversation is still mounted.")
         element("back-to-board-button").click()
         XCTAssertTrue(chatSidebar.waitToExist(timeout: 5), "Going back shows the chat again.")
         XCTAssertTrue(card.waitToExist(timeout: 5), "Going back shows the board's cards again.")
+        // The closing conversation outlives the board's first frame only briefly, then is torn down once.
+        XCTAssertTrue(waitUntil({ taskConversationTeardowns() == 1 }, timeout: 5),
+                      "Going back tears the task's conversation down once: \(taskConversationTeardowns())")
+        XCTAssertTrue(element("task-card-\(addedWhileCoveredID.uppercased())").waitToExist(timeout: 5),
+                      "Going back shows the task added while the board was covered.")
+        XCTAssertFalse(element("done-archive-panel").waitToExist(timeout: 1), "The shortcut pressed while covered didn't open the Done archive behind the task.")
         // Read at once: a rebuilt chat would be reading its history, then show only its newest window.
         XCTAssertEqual(transcriptValue(), loadedValue, "The chat shows the same rendered messages, without loading again.")
         XCTAssertEqual(chatSidebar.descendants(matching: .progressIndicator).count, 0, "No loading indicator shows in the chat.")
