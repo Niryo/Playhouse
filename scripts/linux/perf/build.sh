@@ -12,7 +12,7 @@ bin="$(swift build "${options[@]}" --show-bin-path)"
 mkdir "$destination"
 cp -a "$bin"/{playhouse,playhouse-cli,playhouse-daemon} "$bin"/GRDB_GRDB.* \
   Resources/PluginRuntime "$destination"/
-bash "$repo/scripts"/linux/stage-desktop-assets.sh "$PWD" "$destination"/Assets/{PlayhouseLogo,AppIcon}.png
+bash "$repo/scripts"/linux/stage-desktop-assets.sh "$PWD" "$destination"/Assets{,/AppIcon.png}
 source "$repo/scripts"/app-profile.sh
 playhouse_load_app_profile "$repo"
 playhouse_write_linux_build_identity "$destination" "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.linux"

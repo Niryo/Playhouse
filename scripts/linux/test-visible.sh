@@ -69,7 +69,7 @@ else
   binaries="$(swift build "${scratch[@]}" --show-bin-path)"
   ln -sfn "$PWD/Resources/PluginRuntime" "$binaries/PluginRuntime"
   bash "$source_root/scripts"/linux/stage-desktop-assets.sh "$PWD" \
-    "$binaries/Assets/PlayhouseLogo.png" "$binaries/Assets/AppIcon.png"
+    "$binaries/Assets" "$binaries/Assets/AppIcon.png"
   runner="${PLAYHOUSE_LINUX_UI_TEMP:-/tmp}/playhouse-linux-ui-runner"
   swiftc LinuxUITests/*.swift -o "$runner"
   # The app, CLI and daemon carry this worktree's test identity (scripts/app-profile.sh).

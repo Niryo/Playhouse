@@ -141,11 +141,12 @@ private final class KeySnapshotWindow: NSWindow {
 }
 
 /// The app's AppKit text views, so an Editor, Markdown prose or a StepSlider draws as in the app.
-/// The terminal, diff and Settings section are not atoms and draw nothing here.
+/// The terminal, artifact preview, diff and Settings section are not atoms and draw nothing here.
 @MainActor
 private struct SnapshotNativeViews: MacTextNativeViews {
     func makeTerminalSession() -> any NativeTerminalSession { NoTerminalSession() }
     func terminalPanel(_ panel: PHNativeTerminalPanel) -> AnyView { AnyView(EmptyView()) }
+    func artifactPreview(_ preview: PHNativeArtifactPreview) -> AnyView { AnyView(EmptyView()) }
     func diffEditor(_ editor: PHNativeDiffEditor) -> AnyView { AnyView(EmptyView()) }
     func resetDiffEditor() {}
     func settingsSection() -> AnyView { AnyView(EmptyView()) }

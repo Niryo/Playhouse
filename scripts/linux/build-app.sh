@@ -26,6 +26,6 @@ done
 binaries="$(swift build "${options[@]}" --show-bin-path)"
 ln -sfn "${source_copy}/Playhouse/Resources/PluginRuntime" "${binaries}/PluginRuntime"
 bash "${repository_root}/scripts/linux/stage-desktop-assets.sh" "${source_copy}/Playhouse" \
-  "${binaries}/Assets/PlayhouseLogo.png" "${binaries}/Assets/AppIcon.png"
+  "${binaries}/Assets" "${binaries}/Assets/AppIcon.png"
 playhouse_write_linux_build_identity "${binaries}"
 ln -sfn "${binaries}" "${PLAYHOUSE_PROFILE_APP_PATH}"
