@@ -8,8 +8,18 @@ typedef struct {
     int width;
     int height;
     int scale;
+    gboolean wait_for_images;
     unsigned int attempts;
 } Capture;
+
+// An asset icon is a GtkImage that stays empty until its picture decodes off the GTK thread.
+static gboolean has_empty_image(GtkWidget *widget) {
+    if (GTK_IS_IMAGE(widget) && gtk_image_get_storage_type(GTK_IMAGE(widget)) == GTK_IMAGE_EMPTY) return TRUE;
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child)) {
+        if (has_empty_image(child)) return TRUE;
+    }
+    return FALSE;
+}
 
 static gboolean capture_frame(gpointer data) {
     Capture *capture = data;
@@ -22,6 +32,11 @@ static gboolean capture_frame(gpointer data) {
         g_printerr("Timed out waiting for GTK capture %s: requested %dx%d, allocated %dx%d, mapped=%d\n",
                    capture->filename, capture->width, capture->height,
                    gtk_widget_get_width(widget), gtk_widget_get_height(widget), gtk_widget_get_mapped(widget));
+        exit(EXIT_FAILURE);
+    }
+    if (capture->wait_for_images && has_empty_image(widget)) {
+        if (++capture->attempts < 250) return G_SOURCE_CONTINUE;
+        g_printerr("Timed out waiting for GTK capture %s: an asset image never decoded\n", capture->filename);
         exit(EXIT_FAILURE);
     }
 
@@ -63,7 +78,7 @@ static gboolean capture_frame(gpointer data) {
     exit(saved ? EXIT_SUCCESS : EXIT_FAILURE);
 }
 
-int playhouse_capture_widget(void *widget, const char *filename, int width, int height, int scale) {
+int playhouse_capture_widget(void *widget, const char *filename, int width, int height, int scale, int wait_for_images) {
     if (!widget || !filename || width <= 0 || height <= 0 || scale <= 0) return 0;
     Capture *capture = g_new0(Capture, 1);
     capture->widget = g_object_ref(GTK_WIDGET(widget));
@@ -71,6 +86,7 @@ int playhouse_capture_widget(void *widget, const char *filename, int width, int 
     capture->width = width;
     capture->height = height;
     capture->scale = scale;
+    capture->wait_for_images = wait_for_images != 0;
     g_timeout_add(30, capture_frame, capture);
     return 1;
 }

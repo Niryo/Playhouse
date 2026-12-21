@@ -138,7 +138,7 @@ class BridgeTestCases03:
         )[0])["messages"]
         self.assertFalse(any(message["text"] == "Do not overtake Mars" for message in recovered_messages))
         self.assertIn("Another thought about Mars", [message["text"] for message in recovered_messages])
-    # case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
+    # case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, drawn from the catalog's vector SVG at the header's size, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
     def test_service_reports_bridge_version(self):
         response, _ = self.call_cli("status")
         status = self.assert_success(response)
@@ -146,12 +146,16 @@ class BridgeTestCases03:
         self.assertEqual(status, {"bridgeVersion": 1, "service": "Playhouse"})
         self.assertGreater(process_id, 0, "The bridge should report the daemon process that answered.")
         self.assertTrue(self.process_is_running(process_id))
+        repository_root = Path(__file__).resolve().parent.parent
+        source_logo = repository_root / "Playhouse/Assets.xcassets/PlayhouseLogo.imageset/PlayhouseLogo.svg"
         if sys.platform.startswith("linux"):
             assets = self.cli.parent / "Assets"
             app_icon = assets / "AppIcon.png"
-            header_logo = assets / "PlayhouseLogo.png"
+            header_logo = assets / "PlayhouseLogo.svg"
             self.assertTrue(app_icon.is_file(), "The Linux desktop build includes its application icon.")
             self.assertTrue(header_logo.is_file(), "The Linux desktop build includes the transparent header logo.")
+            self.assertEqual(header_logo.read_bytes(), source_logo.read_bytes(), "The Linux build stages the catalog's vector logo.")
+            self.assertFalse((assets / "PlayhouseLogo.png").exists(), "No bitmap logo is staged beside the vector one.")
         else:
             app_bundle = self.cli.parent.parent.parent
             assets_catalog = app_bundle / "Contents" / "Resources" / "Assets.car"
@@ -168,10 +172,23 @@ class BridgeTestCases03:
                 {"PlayhouseLogo", "AppIcon"}.issubset(bundled_assets),
                 f"The app bundle should contain PlayhouseLogo and AppIcon assets; found {bundled_assets}.",
             )
-            repository_root = Path(__file__).resolve().parent.parent
+            # The header logo keeps its vector rendition, which the app draws at the header's size.
+            logo_renditions = {asset.get("AssetType") for asset in assets if asset.get("Name") == "PlayhouseLogo"}
+            self.assertIn("Vector", logo_renditions, f"The bundled PlayhouseLogo should keep its vector data; found {logo_renditions}.")
             app_icon = repository_root / "Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-            header_logo = repository_root / "Playhouse/Assets.xcassets/PlayhouseLogo.imageset/PlayhouseLogo.png"
+            header_logo = source_logo
         def bitmap(path, output):
+            if sys.platform.startswith("linux") and path.suffix == ".svg":
+                # The loader the GTK app draws the staged logo with.
+                import gi
+
+                gi.require_version("GdkPixbuf", "2.0")
+                from gi.repository import GdkPixbuf
+
+                image = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 512, 512, True)
+                self.assertTrue(image.get_has_alpha(), "The vector logo should decode with transparency.")
+                data, stride, channels = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
+                return image.get_width(), image.get_height(), lambda x, y: tuple(data[y * stride + x * channels:y * stride + x * channels + 4])
             if sys.platform.startswith("linux"):
                 from PIL import Image
 

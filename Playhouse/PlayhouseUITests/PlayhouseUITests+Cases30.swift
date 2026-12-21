@@ -329,14 +329,13 @@ extension PlayhouseUITests {
         // The logo keeps its aspect ratio inside its 50-point frame, the board header's size.
         XCTAssertEqual(max(logo.frame.width, logo.frame.height), 50, accuracy: 1)
         XCTAssertEqual(logo.label, "Playhouse logo")
-        // The logo's own purple, teal and orange, which a template (single-tint) image can't show. Only its opaque
-        // spots are sampled: the catalog is light, and the board header's check assumes the dark board behind it.
+        // The logo's own cyan, purple and orange, which a template (single-tint) image can't show, at the
+        // opaque spots the board header's check samples.
+        attachScreenshot(named: "Icon atom original-color logo at its 50-point size", frame: logo.frame)
         let logoImage = logo.screenshot().image
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (96, 78, 242), accuracy: 30)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (18, 160, 196), accuracy: 30)
-        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.64, rgb: (245, 155, 35), accuracy: 30)
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (96, 78, 242), accuracy: 30)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.82, rgb: (18, 160, 196), accuracy: 30)
+        for point in Self.playhouseLogoSamples {
+            assertPixel(logoImage, normalizedX: point.x, normalizedY: point.y, rgb: point.rgb, accuracy: 30)
+        }
         attachScreenshot(named: "Icon atom with an original-color asset")
         // The gallery shows every PHIcon once, each labelled with its SF Symbol name, at the symbol's frame.
         let gallery = element("icon-gallery")

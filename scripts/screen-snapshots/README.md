@@ -80,7 +80,7 @@ guest display. The exporter normalized all 48 captures. The refresh includes
 the logo introduced in `1ee921d7`, which the previous references predated.
 The board's `BoardBranding` passes `PlayhouseLogo` to `AtomIcon`. macOS's
 `PHImage` resolves that asset from its catalog, and GTK's `PHGtkAssetIcon`
-loads the PNG staged from the same catalog entry. This was a stale reference
+loads the SVG staged from the same catalog entry. This was a stale reference
 (category e). It affected the board in both appearances, the busy board, and
 captures with the board visible behind a menu, popover, or sheet.
 

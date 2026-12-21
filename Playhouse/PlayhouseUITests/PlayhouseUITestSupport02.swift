@@ -830,20 +830,34 @@ extension PlayhouseUITests {
         XCTAssertGreaterThan(redPixels, 3, "The missing-folder warning should render red foreground pixels.", file: file, line: line)
     }
     func assertPlayhouseLogoArtwork(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        // The logo beside the title it brands, at native pixel density, so its curves can be judged.
+        attachScreenshot(named: "Board header logo beside the title", around: [element, self.element("board-title")])
         let logoImage = element.screenshot().image
         guard logoImage.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil else {
             XCTFail("Could not read the Playhouse logo screenshot.", file: file, line: line)
             return
         }
-        // Each spot sits inside a solid band of the art at both 1x and 2x: the curtains' stripes
-        // are thin enough that a spot on their edge renders as a blend with the gap beside it.
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
-        // The orange stage between the curtains.
-        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.64, rgb: (245, 155, 35), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.82, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
+        // Points that stay inside one fill at 1x and 2x: the outer cyan curtain, the cyan P's bowl,
+        // the outer purple curtain and the orange stage.
+        for point in Self.playhouseLogoSamples {
+            assertPixel(logoImage, normalizedX: point.x, normalizedY: point.y, rgb: point.rgb, accuracy: 30, file: file, line: line)
+        }
+        // Between the curtains below the stage the artwork is transparent, so the header behind it
+        // shows, as it does around the title beside the logo.
+        let title = self.element("board-title").screenshot().image
+        guard let titleImage = title.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let background = NSBitmapImageRep(cgImage: titleImage).colorAt(x: titleImage.width - 1, y: 0)?.usingColorSpace(.deviceRGB) else {
+            XCTFail("Could not read the header background beside the logo.", file: file, line: line)
+            return
+        }
+        let channel = { (value: CGFloat) in Int((value * 255).rounded()) }
+        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.88,
+                    rgb: (channel(background.redComponent), channel(background.greenComponent), channel(background.blueComponent)),
+                    accuracy: 12, file: file, line: line)
     }
+    static let playhouseLogoSamples: [(x: CGFloat, y: CGFloat, rgb: (Int, Int, Int))] = [
+        (0.08, 0.18, (0, 152, 188)), (0.45, 0.46, (0, 152, 188)), (0.88, 0.16, (104, 61, 238)), (0.50, 0.66, (249, 157, 33)),
+    ]
     /// The activity section renders open while a turn runs and collapses once it
     /// settles, so a test that needs the details open must expand only when the
     /// disclosure is actually collapsed; clicking blindly can close it instead.

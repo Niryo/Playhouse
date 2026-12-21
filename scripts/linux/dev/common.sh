@@ -90,7 +90,7 @@ else
   done
   b=$(swift build "${build[@]}" --show-bin-path)
   ln -sfn /work/Playhouse/Resources/PluginRuntime "$b/PluginRuntime"
-  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$b/Assets/PlayhouseLogo.png" "$b/Assets/AppIcon.png"
+  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$b/Assets" "$b/Assets/AppIcon.png"
   rm -rf "$app"; mkdir -p "$app"
   cp -a $b/playhouse $b/playhouse-cli $b/playhouse-daemon $b/Assets "$b"/GRDB_GRDB.* "$app/"
   cp -a /work/Playhouse/Resources/PluginRuntime "$app/PluginRuntime"

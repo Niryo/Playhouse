@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
+    // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, drawn from the catalog's vector SVG at the header's size, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
     func test_service_reports_bridge_version() throws {
         launchApp(defaultParent: fixture.parent.path)
         XCTAssertEqual(app.windows.count, 1, "Playhouse should open one board window on launch.")
@@ -55,8 +55,22 @@ extension PlayhouseUITests {
         XCTAssertEqual(backlogColumn.frame.minY - sidebarFrame.minY, 22, accuracy: 4, "The columns should start just below the header, not centered in the board's height: backlog=\(backlogColumn.frame), sidebar=\(sidebarFrame).")
         XCTAssertEqual(backlogColumn.frame.minX - sidebarFrame.maxX, 31, accuracy: 4, "In a board narrower than its columns, they should start just right of the sidebar: backlog=\(backlogColumn.frame), sidebar=\(sidebarFrame).")
         attachAppWindowScreenshot(named: "Board columns start just below the header, beside the sidebar")
-        let headerLogoURL = repositoryRoot.appendingPathComponent("Playhouse/Assets.xcassets/PlayhouseLogo.imageset/PlayhouseLogo.png")
-        let headerLogoBitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: headerLogoURL)), "The in-app logo image should load.")
+        // The header logo is vector artwork, which the catalog keeps (preserves-vector-representation)
+        // so the thin curtain curves are drawn at the header's size instead of resampled from a bitmap.
+        let headerLogoSet = repositoryRoot.appendingPathComponent("Playhouse/Assets.xcassets/PlayhouseLogo.imageset")
+        let headerLogoCatalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: headerLogoSet.appendingPathComponent("Contents.json"))) as? [String: Any])
+        XCTAssertEqual((headerLogoCatalog["images"] as? [[String: Any]])?.compactMap { $0["filename"] as? String }, ["PlayhouseLogo.svg"],
+                       "The in-app logo asset should be the SVG alone.")
+        XCTAssertEqual((headerLogoCatalog["properties"] as? [String: Any])?["preserves-vector-representation"] as? Bool, true,
+                       "The in-app logo asset should keep its vector data.")
+        let headerLogo = try XCTUnwrap(NSImage(contentsOf: headerLogoSet.appendingPathComponent("PlayhouseLogo.svg")), "The in-app logo SVG should load.")
+        XCTAssertFalse(headerLogo.representations.contains { $0 is NSBitmapImageRep }, "The in-app logo should be vector artwork: \(headerLogo.representations).")
+        let headerLogoBitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 100, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4,
+                                                              hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: headerLogoBitmap)
+        headerLogo.draw(in: NSRect(x: 0, y: 0, width: 100, height: 100))
+        NSGraphicsContext.restoreGraphicsState()
         let transparentCorner = try XCTUnwrap(headerLogoBitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB))
         XCTAssertLessThan(transparentCorner.alphaComponent, 0.05, "The in-app logo should retain transparency.")
         let appIconURL = repositoryRoot.appendingPathComponent("Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
@@ -70,12 +84,11 @@ extension PlayhouseUITests {
             XCTAssertEqual(pixel[1], expected.1, accuracy: accuracy, "AppIcon green at (\(x), \(y))")
             XCTAssertEqual(pixel[2], expected.2, accuracy: accuracy, "AppIcon blue at (\(x), \(y))")
         }
-        // The purple and teal curtains, the orange stage between them, and the dark ground.
-        assertIconPixel(0.22, 0.54, (97, 78, 245), accuracy: 20)
-        assertIconPixel(0.80, 0.54, (19, 160, 196), accuracy: 20)
-        assertIconPixel(0.49, 0.62, (245, 155, 35), accuracy: 20)
-        assertIconPixel(0.26, 0.82, (96, 77, 243), accuracy: 20)
-        assertIconPixel(0.76, 0.82, (17, 159, 195), accuracy: 20)
+        assertIconPixel(0.20, 0.25, (0, 152, 188), accuracy: 20)
+        assertIconPixel(0.82, 0.24, (104, 61, 238), accuracy: 20)
+        assertIconPixel(0.50, 0.62, (249, 157, 33), accuracy: 24)
+        // Below the stage, between the curtains, the background shows through the artwork.
+        assertIconPixel(0.50, 0.80, (44, 47, 54), accuracy: 5)
         assertIconPixel(0.02, 0.02, (44, 47, 54), accuracy: 5)
         XCTAssertEqual(app.windows.firstMatch.title, "Playhouse — Playhouse UI Test Worktree")
         // The window starts with its 32-point title bar and then the board's header: the app's
