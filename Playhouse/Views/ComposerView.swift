@@ -571,21 +571,33 @@ private struct ComposerToolbarLayout: PHLayout {
     var spacing: CGFloat
     var rowSpacing: CGFloat = 10
 
-    func sizeThatFits(proposal: PHProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    /// Each half's natural size, measured once per layout rather than on every proposal: the
+    /// toolbar is asked for its size many times as the conversation lays out, and measuring its
+    /// controls each time was a large share of opening a task.
+    struct Cache {
+        var natural: [CGSize]?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache.natural = nil }
+
+    func sizeThatFits(proposal: PHProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         guard subviews.count == 2 else { return .zero }
-        let oneRow = oneRowWidth(subviews)
+        let natural = naturalSizes(subviews, &cache)
+        let oneRow = oneRowWidth(natural)
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? oneRow
         if oneRow <= width {
-            return CGSize(width: width, height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
+            return CGSize(width: width, height: natural.map(\.height).max() ?? 0)
         }
         let row = PHProposedViewSize(width: width, height: nil)
         let rows = subviews.map { $0.sizeThatFits(row) }
         return CGSize(width: max(width, rows[0].width, rows[1].width), height: rows[0].height + rowSpacing + rows[1].height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: PHProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: PHProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count == 2 else { return }
-        if oneRowWidth(subviews) <= bounds.width {
+        if oneRowWidth(naturalSizes(subviews, &cache)) <= bounds.width {
             subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
             subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
         } else {
@@ -596,8 +608,15 @@ private struct ComposerToolbarLayout: PHLayout {
         }
     }
 
-    private func oneRowWidth(_ subviews: Subviews) -> CGFloat {
-        subviews[0].sizeThatFits(.unspecified).width + 2 * spacing + subviews[1].sizeThatFits(.unspecified).width
+    private func naturalSizes(_ subviews: Subviews, _ cache: inout Cache) -> [CGSize] {
+        if let natural = cache.natural { return natural }
+        let natural = subviews.map { $0.sizeThatFits(.unspecified) }
+        cache.natural = natural
+        return natural
+    }
+
+    private func oneRowWidth(_ natural: [CGSize]) -> CGFloat {
+        natural[0].width + 2 * spacing + natural[1].width
     }
 }
 

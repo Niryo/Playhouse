@@ -292,12 +292,16 @@ package struct KanbanColumnView: PHView {
     /// A task card; one in an epic carries the epic's tag, except inside the epic itself.
     ///
     /// The column's body runs again for every change on the board (another card's move, a
-    /// store save); on GTK the card keeps its layouts unless its own inputs changed (see "Layout
-    /// reuse" in docs/linux-ui-porting.md). The task's properties are observed by the card itself.
+    /// store save, the board shown again behind a closed task); the card is rebuilt only when its
+    /// own inputs changed (see "Layout reuse" in docs/linux-ui-porting.md), so a board of many
+    /// cards updates only the ones that did. The task's properties are observed by the card
+    /// itself; its actions read the board's live state when they run.
     private func draggableTaskCard(_ task: BoardTask, insideEpic: Bool = false) -> some PHView {
         let epicTag = insideEpic ? nil : task.epicID.flatMap { epicTags[$0] }
         let labels = task.labelIDs.compactMap { labelTags[$0] }
-        return PHReusedWhileUnchanged(key: TaskCardInputs(task: ObjectIdentifier(task), epicTag: epicTag, labelTags: labels)) {
+        let inputs = TaskCardInputs(task: ObjectIdentifier(task), epicTag: epicTag, labelTags: labels,
+                                    status: task.status, offersBacklogStart: task.offersBacklogStart)
+        return PHSkippedWhileUnchanged(key: inputs) {
             draggableTaskCard(task, epicTag: epicTag, labelTags: labels)
         }
     }
@@ -364,6 +368,9 @@ private struct TaskCardInputs: Equatable {
     let task: ObjectIdentifier
     let epicTag: TaskItemModel.EpicTag?
     let labelTags: [TaskItemModel.LabelTag]
+    /// Which actions the card offers (Start, Move to Done or Review) follow these.
+    let status: TaskStatus
+    let offersBacklogStart: Bool
 }
 
 private struct KanbanTaskDropDelegate: PHDropDelegate {

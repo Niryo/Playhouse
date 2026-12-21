@@ -535,6 +535,8 @@ enum TranscriptBenchmark {
             let started = CACurrentMediaTime()
             let startedCPU = TranscriptBenchmark.threadCPUms()
             let host = NSHostingView(rootView: AnyView(
+                // As the board opens it: its timings include the opening shell's frame and the
+                // short wait before the conversation mounts (a frame more than before the shell).
                 TaskConversationPanel(task: task, isNewTask: false, skillFixPrompt: nil, presentScheduleOnAppear: nil,
                                       onOpenTask: { _, _ in }, onBack: {})
                     .modelContainer(environment.container)

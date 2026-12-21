@@ -846,7 +846,7 @@ extension LinuxUIFixture {
 }
 
 extension LinuxUIFixture {
-    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
+    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. Clicking a task's card shows its conversation in that same frame: a light shell (its title, a back button and Loading conversation…) that the full conversation replaces right after, once (diagnostics record conversation.opening.shell_shown, then conversation.opening.mounted); a brand-new task, with nothing to load, mounts its conversation directly, never through the shell. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
     func test_conversation_open_reads_reconciled_history_and_shows_loading() throws {
         // The success fixture answers a turn without asking questions, so a CLI send returns.
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-success").path
@@ -858,9 +858,12 @@ extension LinuxUIFixture {
         try click(waitFor("new-task-button", timeout: .seconds(15)))
         _ = try waitFor("empty-conversation", timeout: .seconds(4))
         try assert(try query("conversation-history-loading") == nil, "A new task never shows the loading state.")
+        try assert(try query("conversation-opening") == nil, "A new task opens its conversation without the opening shell.")
         try attach("A new task shows its empty state at once, never the loading state")
         try click(waitFor("back-to-board-button"))
         _ = try waitFor("board-title", timeout: .seconds(10))
+        try assert(try diagnosticEvents().filter { $0["event"] as? String == "conversation.opening.shell_shown" }.isEmpty,
+                   "A new task mounts its conversation directly, never through the opening shell.")
 
         let title = "Opened history"
         try createTaskFixture(title: title, roots: [fixture.primary.path])
@@ -892,6 +895,17 @@ extension LinuxUIFixture {
         try open(taskID)
         try showsLoading("Task")
         try assert(try query("conversation-scroll-view")?.value == "Loading conversation history", "The transcript reads as loading.")
+        // The click's own frame shows the conversation's light shell; the full conversation replaces it after.
+        func openingEvents() throws -> [String] {
+            try diagnosticEvents().filter {
+                ($0["event"] as? String)?.hasPrefix("conversation.opening.") == true && ($0["taskID"] as? String)?.uppercased() == taskID.uppercased()
+            }.compactMap { $0["event"] as? String }
+        }
+        try waitUntil(timeout: .seconds(5), "Both opening events are written.") { try openingEvents().count >= 2 }
+        let opening = try openingEvents()
+        try assert(opening == ["conversation.opening.shell_shown", "conversation.opening.mounted"],
+                   "Opening shows the conversation's shell first, then mounts the full conversation once: \(opening)")
+        try assert(try query("conversation-opening") == nil, "The shell is gone once the conversation is built.")
         try waitUntil(timeout: .seconds(45), "The stored messages replace the loading state.") { try self.transcriptMessage(reply) != nil }
         try assert(try query("conversation-history-loading") == nil, "The loading state is gone once the messages are in.")
         try assert(try query("empty-conversation") == nil, "A conversation with messages is not empty.")

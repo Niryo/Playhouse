@@ -124,7 +124,9 @@ package struct AtomButton<Content: PHView>: PHView {
         styled
             .modifier(Applied(when: props.controlSize == "small") { $0.controlSize(.small) })
             .modifier(Applied(when: props.controlSize == "large") { $0.controlSize(.large) })
-            .keyboardShortcut(shortcut?.keyboardShortcut)
+            // Only a button with a shortcut reads whether it is kept alive hidden, so hiding a
+            // view full of buttons (the board behind an open task) updates just these.
+            .modifier(Applied(when: shortcut != nil) { $0.modifier(KeptAliveKeyboardShortcut(shortcut: shortcut?.keyboardShortcut)) })
             .padding(.horizontal, overhangs ? -CGFloat((props.emphasis ?? 0) + (common.paddingX ?? 0)) : 0)
             .padding(.vertical, overhangs ? -CGFloat(props.emphasis ?? 0) : 0)
             .disabled(props.disabled == true)
@@ -216,3 +218,16 @@ package struct AtomButton<Content: PHView>: PHView {
         self.content = content
     }
 }
+
+#if !os(Linux)
+/// A button's shortcut, off while the button is kept alive hidden (the board behind an open
+/// task), as it would be if the button were gone.
+private struct KeptAliveKeyboardShortcut: PHViewModifier {
+    @PHEnvironment(\.isKeptAliveHidden) private var isKeptAliveHidden
+    let shortcut: PHKeyboardShortcut?
+
+    func body(content: Content) -> some PHView {
+        content.keyboardShortcut(isKeptAliveHidden ? nil : shortcut)
+    }
+}
+#endif
