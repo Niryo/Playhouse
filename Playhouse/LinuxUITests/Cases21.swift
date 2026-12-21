@@ -166,6 +166,10 @@ extension LinuxUIFixture {
         try attach("Claude background agent window updated with its report")
         try click(waitFor("subagent-back-button"))
         try waitForAbsence("subagent-conversation-panel", timeout: .seconds(5))
+        // The suggestion chip held back under the agent's window shows once it closes, in the composer below the transcript.
+        _ = try waitFor("prompt-suggestion-chip", timeout: .seconds(10))
+        let transcriptBottom = try waitFor("conversation-scroll-view").bottom
+        try assert(try waitFor("chat-composer").top >= transcriptBottom - 1, "The composer, suggestion included, sits below the transcript.")
         // The fixture reports no outcome, so an outcome nudge turn follows at once; each turn
         // that settles folds Worked for closed again. Expand only after everything has settled.
         try waitForStatus(taskID, "Waiting Response")

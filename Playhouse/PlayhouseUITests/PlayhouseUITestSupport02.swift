@@ -335,6 +335,32 @@ extension PlayhouseUITests {
             return !frame.isEmpty && Date().timeIntervalSince(stableSince) >= 0.4
         }, timeout: timeout)
     }
+    /// The frames of the rows inside `container` that `matchers` pick, in their order, read
+    /// together from one snapshot once that snapshot has stopped changing for `settle` seconds.
+    /// A transcript that lays out again (older rows buffered above, a new reply appended) can
+    /// show separate reads frames from two layouts. Nil when a row is missing or never settles.
+    func settledFrames(in container: XCUIElement, timeout: TimeInterval = 10, settle: TimeInterval = 1,
+                       of matchers: [(XCUIElementSnapshot) -> Bool]) -> [CGRect]? {
+        func frames() -> [CGRect]? {
+            guard let snapshot = try? container.snapshot() else { return nil }
+            var found = [CGRect?](repeating: nil, count: matchers.count)
+            var pending = [snapshot]
+            while let node = pending.popLast() {
+                for (index, matches) in matchers.enumerated() where found[index] == nil && matches(node) { found[index] = node.frame }
+                pending += node.children
+            }
+            let rows = found.compactMap { $0 }
+            return rows.count == matchers.count ? rows : nil
+        }
+        var settled: [CGRect]?
+        var settledSince = Date()
+        let steady = waitUntil({
+            let current = frames()
+            if current != settled { settled = current; settledSince = Date() }
+            return current != nil && Date().timeIntervalSince(settledSince) >= settle
+        }, timeout: timeout)
+        return steady ? settled : nil
+    }
     /// Clicks a row of an open model popover once the popover has finished zooming in, and checks
     /// that this row is the one now checked. A row clicked while the popover still animates (which
     /// a busy main thread, such as a transcript reloading at a turn's end, stretches) takes the
@@ -837,12 +863,13 @@ extension PlayhouseUITests {
         }
         // Each spot sits inside a solid band of the art at both 1x and 2x: the curtains' stripes
         // are thin enough that a spot on their edge renders as a blend with the gap beside it.
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
+        // The teal curtain and the P's bowl on the left, the purple curtain on the right.
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (0, 153, 188), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (103, 60, 237), accuracy: 30, file: file, line: line)
         // The orange stage between the curtains.
-        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.64, rgb: (245, 155, 35), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.82, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.69, rgb: (249, 156, 35), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (0, 153, 188), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.93, normalizedY: 0.88, rgb: (103, 60, 237), accuracy: 30, file: file, line: line)
     }
     /// The activity section renders open while a turn runs and collapses once it
     /// settles, so a test that needs the details open must expand only when the

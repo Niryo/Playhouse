@@ -87,13 +87,13 @@ extension LinuxUIFixture {
         // GTK forbids the identified wrapper a name, so the image inside it carries the label.
         let labelled = try queryInside("icon-asset-original").first { $0.name == "Playhouse logo" }
         try assert(labelled.map { $0.bounds == logo.bounds } == true, "The logo has its accessibility label.")
-        // The logo's own purple, teal and orange, which a template (single-tint) image can't show.
+        // The logo's own teal, purple and orange, which a template (single-tint) image can't show.
         try attach("Icon atom with an original-color asset logo", elementID: "icon-asset-original")
         // GTK rasterizes the 50-point logo on a slightly different pixel grid, so each color is
         // looked for within 2 pixels of where macOS samples it.
-        let spots: [([Double], [Int], Int)] = [([0.20, 0.44], [96, 78, 242], 30), ([0.78, 0.44], [18, 160, 196], 30),
-                                               ([0.50, 0.64], [245, 155, 35], 30), ([0.20, 0.80], [96, 78, 242], 30),
-                                               ([0.78, 0.82], [18, 160, 196], 30)]
+        let spots: [([Double], [Int], Int)] = [([0.20, 0.44], [0, 153, 188], 30), ([0.78, 0.44], [103, 60, 237], 30),
+                                               ([0.50, 0.69], [249, 156, 35], 30), ([0.20, 0.80], [0, 153, 188], 30),
+                                               ([0.93, 0.88], [103, 60, 237], 30)]
         for (spot, expected, accuracy) in spots {
             let around = (-2...2).flatMap { dx in (-2...2).map { dy in [spot[0] + Double(dx) / 50, spot[1] + Double(dy) / 50] } }
             let nearest = try r30Pixels("Icon atom with an original-color asset logo", around).map { r30ColorDistance($0, expected) }.min() ?? .max

@@ -256,9 +256,13 @@ extension PlayhouseUITests {
         composer.click()
         composer.typeText("Create a long history.")
         element("send-message-button").click()
+        // The task waits in Backlog until the send reaches it, so "not In Progress" alone can pass
+        // before the turn starts; the turn has ended once it reaches Review or Waiting Response and
+        // its conversation, which the history is seeded into, is stored.
         XCTAssertTrue(waitUntil({
-            guard let record = try? self.taskRecord(named: "Sent prompt past history page") else { return false }
-            return record["status"] as? String != "In Progress" && (record["pendingSubmittedPrompt"] as? String) == nil
+            guard let record = try? self.taskRecord(named: "Sent prompt past history page"), let id = record["id"] as? String else { return false }
+            return ["Review", "Waiting Response"].contains(record["status"] as? String ?? "") && (record["pendingSubmittedPrompt"] as? String) == nil
+                && ((try? self.conversationState(id)) ?? nil) != nil
         }, timeout: 20), "The sent turn should settle before the conversation is reopened.")
         // The 120 messages that follow the sent prompt are seeded into Playhouse's own store,
         // which holds the transcript; the provider holds none of it.

@@ -70,7 +70,8 @@ class BridgeTestCases36:
         worktree = Path(record["worktreePath"])
         self.fill_dependencies(worktree)
         self.assertEqual(self.run_git(worktree, "status", "--porcelain").strip(), "", "The dependencies are ignored, so Done needs no confirmation.")
-        held = {"PLAYHOUSE_E2E_WORKTREE_DELETE_DELAY_SECONDS": "8"}
+        # The hold outlasts the move and the reads that follow it (about 2 seconds together).
+        held = {"PLAYHOUSE_E2E_WORKTREE_DELETE_DELAY_SECONDS": "5"}
 
         started = time.monotonic()
         done = self.assert_success(self.call_cli("task", "move", task["id"], "Done", extra_environment=held)[0])
