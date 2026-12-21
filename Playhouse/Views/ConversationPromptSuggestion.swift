@@ -6,10 +6,13 @@ import PlayhouseUI
 /// The suggested next prompt (`PromptSuggestions`): a chip above the composer that sends the
 /// suggestion in one click, shown while the conversation waits for the user's next message.
 extension TaskConversationView {
-    /// Shown between turns, whatever the composer holds; the next send clears it.
+    /// Shown between turns, whatever the composer holds; the next send clears it. An agent's
+    /// window covering the conversation holds it back until the window closes: the composer
+    /// is hidden from accessibility under the window, and a composer that grows while hidden
+    /// keeps its earlier accessibility frame when shown again, one that covers the transcript.
     package var visiblePromptSuggestion: PromptSuggestion? {
         guard let promptSuggestion = composerDraft.promptSuggestion, !isReadOnly, !isResponding, !providerTurnIsActive,
-              userInputRequest == nil else { return nil }
+              selectedSubagent == nil, userInputRequest == nil else { return nil }
         return promptSuggestion
     }
 

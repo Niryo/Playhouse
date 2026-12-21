@@ -82,7 +82,9 @@ extension PlayhouseUITests {
         XCTAssertTrue(automatic.waitToExist(timeout: 30), "The conversation shows the continue as an automatic message.")
         let messageID = String(automatic.identifier.dropFirst("playhouse-message-".count))
         let sender = element("playhouse-message-label-\(messageID)")
-        XCTAssertTrue(sender.waitToExist(timeout: 5) && accessibleLabelOrValue(of: sender).contains("Automatic message from Playhouse"),
+        // The row is drawn again as the transcript reloads around the new turn, so its label can
+        // leave the hierarchy for a moment right after it first appears; its text is waited for.
+        XCTAssertTrue(waitUntil({ sender.exists && self.accessibleLabelOrValue(of: sender).contains("Automatic message from Playhouse") }, timeout: 5),
                       "The continue's own bubble is labeled as sent by Playhouse.")
         XCTAssertTrue(waitUntil({ ["Review", "Waiting Response"].contains((try? self.taskRecord(id: taskID)?["status"] as? String) ?? "") }, timeout: 60),
                       "The continued turn finishes.")
@@ -1606,15 +1608,18 @@ extension PlayhouseUITests {
         // The last reply on screen once it holds still: a finished turn folds its earlier replies
         // a moment later, so a reply picked too soon can leave the transcript. The replies are read
         // in one snapshot, since one bound by index that is gone by the time it is read fails the test.
-        func lastReplyIdentifier() -> String? {
+        // The reply is found by its text: the reload after the turn ends replaces the streamed
+        // reply's identifier with the saved message's.
+        func lastReplyText() -> String? {
             guard let snapshot = try? transcript.snapshot() else { return nil }
             func descendants(of node: XCUIElementSnapshot) -> [XCUIElementSnapshot] { node.children.flatMap { [$0] + descendants(of: $0) } }
-            return descendants(of: snapshot).map(\.identifier).last { $0.hasPrefix("assistant-message-") }
+            return descendants(of: snapshot).last { $0.identifier.hasPrefix("assistant-message-") }?.label
         }
         var lastReply = firstReply
         XCTAssertTrue(waitUntil({
-            guard let identifier = lastReplyIdentifier() else { return false }
-            lastReply = self.element(identifier)
+            guard let text = lastReplyText() else { return false }
+            lastReply = transcript.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'assistant-message-' AND label == %@", text)).firstMatch
             return self.waitForStableFrame(lastReply, timeout: 2)
         }, timeout: 20), "The long turns' last reply settles.")
         XCTAssertTrue(waitForStableFrame(card))

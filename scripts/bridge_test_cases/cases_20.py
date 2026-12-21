@@ -424,7 +424,7 @@ class BridgeTestCases20:
         self.assertFalse(codex_after["codex-remote"]["needsSignIn"])
         self.assertTrue(codex_after["codex-other"]["needsSignIn"])
 
-        quick = {"PLAYHOUSE_E2E_MCP_LOGIN_TIMEOUT_SECONDS": "2"}
+        quick = {"PLAYHOUSE_E2E_MCP_LOGIN_TIMEOUT_SECONDS": "1"}
         self.assert_success(call("authenticate", "--provider", "claude", "--name", "claude-other", extra=quick))
         timed_out = self.assert_success(call("authenticate-wait", "--provider", "claude", "--name", "claude-other", extra=quick))
         self.assertFalse(timed_out["signedIn"], "A sign-in nobody finishes doesn't sign in.")
@@ -444,7 +444,8 @@ class BridgeTestCases20:
                          "PLAYHOUSE_BRIDGE_IDLE_GRACE_SECONDS": "3"}
             daemon_pid = self.assert_success(self.call_cli("status", extra_environment={**environment, **lifecycle})[0])["processID"]
             self.assert_success(call("authenticate", "--provider", provider, "--name", name, extra=lifecycle))
-            time.sleep(5.5)
+            # A second past the idle grace: an idle daemon would be gone by now.
+            time.sleep(4)
             self.assertTrue(self.process_is_running(daemon_pid), f"The bridge stays up while a {provider} sign-in waits for the browser.")
             with open(callback_path, "a", encoding="utf-8") as callback:
                 callback.write(name + "\n")

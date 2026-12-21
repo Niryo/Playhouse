@@ -1444,29 +1444,12 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("assistant-message-item_long_history_commentary_60").exists, "The latest turn's commentary is folded.")
         XCTAssertTrue(goalRow(foldedGoal).waitToExist(timeout: 5), "A goal achievement after folded commentary is still shown.")
         // The opening buffers older turns above the pinned question in background batches and pins
-        // it again, so separate reads can see frames from two layouts. The rows are read together
-        // from one snapshot, once that snapshot has stopped changing.
-        func latestTurnFrames() -> [CGRect]? {
-            guard let snapshot = try? scrollView.snapshot() else { return nil }
-            var question: CGRect?, goal: CGRect?, answer: CGRect?
-            var pending = [snapshot]
-            while let node = pending.popLast() {
-                if node.identifier == "user-message-item_long_history_user_60" { question = node.frame }
-                if node.identifier == "assistant-message-item_long_history_assistant_60" { answer = node.frame }
-                if node.identifier == "goal-achieved-banner", node.label == foldedGoal || node.value as? String == foldedGoal { goal = node.frame }
-                pending += node.children
-            }
-            guard let question, let goal, let answer else { return nil }
-            return [question, goal, answer]
-        }
-        var settledFrames: [CGRect]?
-        var settledSince = Date()
-        XCTAssertTrue(waitUntil({
-            let frames = latestTurnFrames()
-            if frames != settledFrames { settledFrames = frames; settledSince = Date() }
-            return frames != nil && Date().timeIntervalSince(settledSince) >= 1
-        }, timeout: 10), "The latest turn settles once the older buffer lands.")
-        let latestFrames = try XCTUnwrap(settledFrames)
+        // it again, so the rows are read together once the layout settles.
+        let latestFrames = try XCTUnwrap(settledFrames(in: scrollView, of: [
+            { $0.identifier == "user-message-item_long_history_user_60" },
+            { $0.identifier == "goal-achieved-banner" && ($0.label == foldedGoal || $0.value as? String == foldedGoal) },
+            { $0.identifier == "assistant-message-item_long_history_assistant_60" },
+        ]), "The latest turn settles once the older buffer lands.")
         XCTAssertLessThanOrEqual(latestFrames[0].maxY, latestFrames[1].minY, "It follows the latest question.")
         XCTAssertLessThanOrEqual(latestFrames[1].maxY, latestFrames[2].minY, "It sits above the answer, not after the newest message.")
         XCTAssertEqual(claudeDividers.count, 0, "A divider whose message is not loaded is not drawn.")

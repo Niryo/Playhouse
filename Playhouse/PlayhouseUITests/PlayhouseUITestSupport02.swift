@@ -335,6 +335,32 @@ extension PlayhouseUITests {
             return !frame.isEmpty && Date().timeIntervalSince(stableSince) >= 0.4
         }, timeout: timeout)
     }
+    /// The frames of the rows inside `container` that `matchers` pick, in their order, read
+    /// together from one snapshot once that snapshot has stopped changing for `settle` seconds.
+    /// A transcript that lays out again (older rows buffered above, a new reply appended) can
+    /// show separate reads frames from two layouts. Nil when a row is missing or never settles.
+    func settledFrames(in container: XCUIElement, timeout: TimeInterval = 10, settle: TimeInterval = 1,
+                       of matchers: [(XCUIElementSnapshot) -> Bool]) -> [CGRect]? {
+        func frames() -> [CGRect]? {
+            guard let snapshot = try? container.snapshot() else { return nil }
+            var found = [CGRect?](repeating: nil, count: matchers.count)
+            var pending = [snapshot]
+            while let node = pending.popLast() {
+                for (index, matches) in matchers.enumerated() where found[index] == nil && matches(node) { found[index] = node.frame }
+                pending += node.children
+            }
+            let rows = found.compactMap { $0 }
+            return rows.count == matchers.count ? rows : nil
+        }
+        var settled: [CGRect]?
+        var settledSince = Date()
+        let steady = waitUntil({
+            let current = frames()
+            if current != settled { settled = current; settledSince = Date() }
+            return current != nil && Date().timeIntervalSince(settledSince) >= settle
+        }, timeout: timeout)
+        return steady ? settled : nil
+    }
     /// Clicks a row of an open model popover once the popover has finished zooming in, and checks
     /// that this row is the one now checked. A row clicked while the popover still animates (which
     /// a busy main thread, such as a transcript reloading at a turn's end, stretches) takes the

@@ -212,6 +212,14 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Claude background agent window updated with its report")
         element("subagent-back-button").click()
         XCTAssertTrue(waitUntil({ !self.element("subagent-conversation-panel").exists }, timeout: 5))
+        // The suggestion chip that arrived under the agent's window doesn't leave the composer's
+        // accessibility frame over the transcript, where it would take every hit meant for it.
+        let transcriptScrollView = element("conversation-scroll-view")
+        XCTAssertTrue(element("prompt-suggestion-chip").waitToExist(timeout: 10), "The turn's suggested prompt shows once the window closes.")
+        XCTAssertTrue(waitUntil({ transcriptScrollView.exists && transcriptScrollView.isHittable }, timeout: 5),
+                      "The transcript takes pointer input again once the agent's window closes.")
+        XCTAssertGreaterThanOrEqual(element("chat-composer").frame.minY, transcriptScrollView.frame.maxY,
+                                    "The composer, suggestion included, sits below the transcript.")
         // The fixture reports no outcome, so an outcome nudge turn follows at once; each turn
         // that settles folds Worked for closed again. Expand only after everything has settled.
         XCTAssertTrue(waitForStatus(taskID, "Waiting Response"), "The turn and its outcome nudge should settle.")
@@ -677,12 +685,16 @@ extension PlayhouseUITests {
         XCTAssertNotNil(steer?["turnID"] as? String)
         XCTAssertEqual(steer?["turnID"] as? String, nudge?["turnID"] as? String,
                        "The steered message is recorded inside the nudge turn it joined, not as a turn of its own.")
-        let steerBubble = transcriptMessage("Also double check the docs.")
-        let finalBubble = transcriptMessage(finalReport)
-        XCTAssertTrue(steerBubble.waitToExist(timeout: 10) && element("codex-activity-disclosure").waitToExist(timeout: 10))
-        XCTAssertLessThanOrEqual(element("codex-activity-disclosure").frame.maxY, steerBubble.frame.minY,
-                                 "The turn's work stays above the message steered into it.")
-        XCTAssertLessThanOrEqual(steerBubble.frame.maxY, finalBubble.frame.minY, "The answer that followed the steer renders below it.")
+        XCTAssertTrue(transcriptMessage("Also double check the docs.").waitToExist(timeout: 10) && element("codex-activity-disclosure").waitToExist(timeout: 10))
+        // The final answer's arrival lays the transcript out again, so the rows are read together
+        // once the layout settles.
+        let rows = try XCTUnwrap(settledFrames(in: element("conversation-scroll-view"), of: [
+            { $0.identifier == "codex-activity-disclosure" },
+            { $0.identifier.hasPrefix("user-message-") && $0.label == "Also double check the docs." },
+            { $0.identifier.hasPrefix("assistant-message-") && $0.label == finalReport },
+        ]), "The disclosure, the steer and the final answer settle in the transcript.")
+        XCTAssertLessThanOrEqual(rows[0].maxY, rows[1].minY, "The turn's work stays above the message steered into it.")
+        XCTAssertLessThanOrEqual(rows[1].maxY, rows[2].minY, "The answer that followed the steer renders below it.")
         XCTAssertGreaterThan(assistant.count, 2, "The earlier answer should stay ahead of the nudged work.")
         XCTAssertEqual(Array(assistant[1...2]), [["commentary", commentary], ["final_answer", finalReport]],
                        "The nudged work should follow the earlier answer in order.")
