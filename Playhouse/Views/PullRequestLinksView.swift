@@ -81,22 +81,49 @@ extension PullRequestLinkModel {
 
 /// The task header's pull request links that no repository chip holds (linked
 /// by URL alone, or their repository left the task), composed only of plugin
-/// atoms: each looks like a repository chip, its repository's name and then
-/// its number colored by the state the task last recorded, opening the pull
-/// request on GitHub. With no worktree behind it the name opens no settings.
-/// Every other pull request is linked inside its repository chip.
+/// atoms: one chip per repository, like a repository chip, its repository's
+/// name and then each of its pull requests' numbers colored by the state the
+/// task last recorded, opening the pull request on GitHub. With no worktree
+/// behind it the name opens no settings. Every other pull request is linked
+/// inside its repository chip.
 package struct TaskHeaderPullRequestLinks: PHView {
+    /// A chip's repository name and its pull requests, in the order they were linked.
+    struct Group: Equatable {
+        var name: String
+        var links: [PullRequestLinkModel]
+
+        /// The name's help: each distinct repository its links name ("owner/name"
+        /// for a URL-linked one), so owners sharing a name are told apart.
+        var help: String {
+            links.map(\.repository).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")
+        }
+    }
+
     package let links: [PullRequestLinkModel]
+
+    /// The links grouped by repository name, each group where its first link was.
+    var groups: [Group] {
+        links.reduce(into: [Group]()) { groups, link in
+            let name = link.name ?? link.repository
+            if let index = groups.firstIndex(where: { $0.name == name }) {
+                groups[index].links.append(link)
+            } else {
+                groups.append(Group(name: name, links: [link]))
+            }
+        }
+    }
 
     package var body: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 10)) {
-            PHForEach(links, id: \.url) { link in
-                RepositoryChipCapsule(testID: "task-header-pr-chip-\(link.number)") {
+            PHForEach(groups, id: \.name) { group in
+                RepositoryChipCapsule(testID: "task-header-pr-chip-\(group.name)") {
                     RepositoryChipName(
-                        name: link.name ?? link.repository, accent: "themeAccent", textID: "task-header-pr-repository-\(link.number)",
-                        common: AtomCommon(help: link.repository, padding: 7, paddingX: 5.5)
+                        name: group.name, accent: "themeAccent", textID: "task-header-pr-repository-\(group.name)",
+                        common: AtomCommon(help: group.help, padding: 7, paddingX: 5.5)
                     )
-                    PullRequestLink(link: link, padding: PullRequestLink.chipPadding)
+                    PHForEach(group.links, id: \.url) { link in
+                        PullRequestLink(link: link, padding: PullRequestLink.chipPadding)
+                    }
                 }
             }
         }

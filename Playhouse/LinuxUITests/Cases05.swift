@@ -38,7 +38,7 @@ extension LinuxUIFixture {
         try runGit(fixture.secondary, "show-ref", "--verify", "--quiet", "refs/heads/\(dirtyBranch)")
         try attach("lifecycle-rollout-clears-tasks-and-reports-a-retained-dirty-worktree")
     }
-    // case-contract: test_merged_task_renew_opens_fresh_worktree_and_new_pr | `task repository renew` starts follow-up Git work after a pull request merged. It is rejected while the repository has no linked pull request, while the linked pull request is unmerged, and while the merged worktree has uncommitted changes, leaving the task unchanged. A merged PR status read persists that it merged, and the next turn is told the merged branch is finished and to renew before Git changes. Renewing from inside the agent's turn retires the record with its merged PR to the task's past repositories, keeps the merged branch, removes the old worktree once that turn ends, and creates a fresh worktree on a new suffixed branch based on the merge target as just fetched from the remote, so it holds the merged commits even when the local target is stale. A new pull request then opens from the fresh worktree, and the card shows the merged PR in purple beside the new one; the task header links both, merged first, inside the repository's chip right of its name, though the merged one's worktree was removed; once the task is Done, the archive row lists both, and a pull request status read of the Done task, whose worktree was removed, lists only its recorded pull requests, the retired one marked past, without probing instead of failing. A Done task renews too: a follow-up to it returns it to In Progress before its turn starts, and `task repository renew` on a Done task does the same, each with a fresh worktree for every repository whose worktree was removed (a past link only for records that had a pull request); that turn's completed outcome moves it to Review, keeping both merged PRs on fresh reads. Removing the repository then keeps both merged pull requests listed with the task's past ones, and the task header shows each in a chip like a repository chip, the repository folder's name `primary` as text before its #N link.
+    // case-contract: test_merged_task_renew_opens_fresh_worktree_and_new_pr | `task repository renew` starts follow-up Git work after a pull request merged. It is rejected while the repository has no linked pull request, while the linked pull request is unmerged, and while the merged worktree has uncommitted changes, leaving the task unchanged. A merged PR status read persists that it merged, and the next turn is told the merged branch is finished and to renew before Git changes. Renewing from inside the agent's turn retires the record with its merged PR to the task's past repositories, keeps the merged branch, removes the old worktree once that turn ends, and creates a fresh worktree on a new suffixed branch based on the merge target as just fetched from the remote, so it holds the merged commits even when the local target is stale. A new pull request then opens from the fresh worktree, and the card shows the merged PR in purple beside the new one; the task header links both, merged first, inside the repository's chip right of its name, though the merged one's worktree was removed; once the task is Done, the archive row lists both, and a pull request status read of the Done task, whose worktree was removed, lists only its recorded pull requests, the retired one marked past, without probing instead of failing. A Done task renews too: a follow-up to it returns it to In Progress before its turn starts, and `task repository renew` on a Done task does the same, each with a fresh worktree for every repository whose worktree was removed (a past link only for records that had a pull request); that turn's completed outcome moves it to Review, keeping both merged PRs on fresh reads. Removing the repository then keeps both merged pull requests listed with the task's past ones, and the task header shows both in one chip like a repository chip, the repository folder's name `primary` as text before their #N links.
     func test_merged_task_renew_opens_fresh_worktree_and_new_pr() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -204,21 +204,22 @@ extension LinuxUIFixture {
         let persisted = try unwrap(try taskRecord(id: taskID), "persisted task")
         try assert(persisted["status"] as? String == "Review", "The reopening turn's completed outcome moves the task to Review, not back to Done.")
         try assert((persisted["pastRepositoryWorktrees"] as? [[String: Any]])?.compactMap { $0["pullRequestNumber"] as? Int } == [123, 501], "Both merged PRs persist")
-        // With the repository removed, the header shows each merged pull request in a chip of
-        // its own, alike a repository chip, named by the repository folder.
+        // With the repository removed, the header shows both merged pull requests in one chip,
+        // alike a repository chip, named by the repository folder.
         let removed = try unwrap(try runCLI(["task", "repository", "remove", taskID, "--repo", fixture.primary.path])["result"] as? [String: Any], "removed repository")
         try assert((removed["repositoryWorktrees"] as? [Any])?.count == 0, "No worktree is left")
         try assert((removed["pastRepositoryWorktrees"] as? [[String: Any]])?.compactMap { $0["pullRequestNumber"] as? Int } == [123, 501], "Both merged PRs stay listed")
         try openTask(named: "Renew merged work UI")
-        for number in [123, 501] {
-            let unplacedChip = try waitFor("task-header-pr-chip-\(number)", timeout: .seconds(10))
-            let unplacedLink = try waitFor("task-header-pr-link-\(number)") { $0.value == "merged" }
-            let name = accessibleLabelOrValue(of: try waitFor("task-header-pr-repository-\(number)"))
-            try assert(name == "primary", "The chip names the repository folder: \(name)")
+        let unplacedChip = try waitFor("task-header-pr-chip-primary", timeout: .seconds(10))
+        let name = accessibleLabelOrValue(of: try waitFor("task-header-pr-repository-primary"))
+        try assert(name == "primary", "The chip names the repository folder: \(name)")
+        let unplacedLinks = try [123, 501].map { number in try waitFor("task-header-pr-link-\(number)") { $0.value == "merged" } }
+        for unplacedLink in unplacedLinks {
             try assert(unplacedLink.left >= unplacedChip.left - 1 && unplacedLink.right <= unplacedChip.right + 1
                        && unplacedLink.top >= unplacedChip.top - 1 && unplacedLink.bottom <= unplacedChip.bottom + 1,
-                       "The number sits in its chip: \(unplacedChip.bounds) \(unplacedLink.bounds)")
+                       "The repository's one chip holds both: \(unplacedChip.bounds) \(unplacedLink.bounds)")
         }
+        try assert(unplacedLinks[0].right <= unplacedLinks[1].left + 1, "Merged first.")
         try assert(try query("conversation-repository-chip-primary") == nil, "The repository left the task.")
         try attach("merged-prs-of-a-removed-repository-in-the-header", elementID: "conversation-header")
         try click(waitFor("back-to-board-button"))

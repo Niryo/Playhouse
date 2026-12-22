@@ -1083,7 +1083,7 @@ extension PlayhouseUITests {
         ((try taskRecord(id: taskID)?["linkedPullRequests"] as? [[String: Any]]) ?? []).compactMap { $0["number"] as? Int }
     }
 
-    // case-contract: test_task_pr_link_by_url_without_worktree | `task pr link <task-id> --url <pr-url>` with no `--worktree` or `--repo` links any GitHub pull request to the task by its URL alone, reading it from GitHub without a checkout, and `task get` lists it under linkedPullRequests with its repository (owner/name), number and head branch while no worktree holds it; a URL that isn't a GitHub pull request is rejected as invalid_argument and one GitHub can't find fails, each leaving the task unchanged, and linking the same URL again keeps one record. `task pr status` lists it as linkOnly with its checks and health read from GitHub by URL (red for failing checks), and one GitHub reports closed is listed closed; `task pr conflicts` names a conflicting one as owner/name#N. The task card shows it as a #N link valued by that health, and the task header shows it beside the repository chips in a chip like theirs that shows the GitHub repository's name without its owner, `linked`, as text before its #N link. `task repository add-worktree --existing-branch <branch>` checks out the branch origin already has, tracking it, with no new branch, and the link-only pull request of that repository and branch moves onto the new worktree so one record remains, after which the header links it inside that worktree's chip; linking a pull request whose repository and branch match a worktree the task already has attaches it to that worktree at once. `task pr unlink` removes a link-only pull request and refuses one a worktree holds. Moving the task to Done is refused while a link-only pull request is unmerged, naming it, and `--allow-unmerged` moves it to Done. A confirmed merge stays a single event when its linked record moves onto a worktree, and a closed unmerged link emits no merge event.
+    // case-contract: test_task_pr_link_by_url_without_worktree | `task pr link <task-id> --url <pr-url>` with no `--worktree` or `--repo` links any GitHub pull request to the task by its URL alone, reading it from GitHub without a checkout, and `task get` lists it under linkedPullRequests with its repository (owner/name), number and head branch while no worktree holds it; a URL that isn't a GitHub pull request is rejected as invalid_argument and one GitHub can't find fails, each leaving the task unchanged, and linking the same URL again keeps one record. `task pr status` lists it as linkOnly with its checks and health read from GitHub by URL (red for failing checks), and one GitHub reports closed is listed closed; `task pr conflicts` names a conflicting one as owner/name#N. The task card shows it as a #N link valued by that health, and the task header shows it beside the repository chips in a chip like theirs that shows the GitHub repository's name without its owner, `linked`, as text before its #N link, one chip per repository holding each of that repository's URL-linked pull requests. `task repository add-worktree --existing-branch <branch>` checks out the branch origin already has, tracking it, with no new branch, and the link-only pull request of that repository and branch moves onto the new worktree so one record remains, after which the header links it inside that worktree's chip; linking a pull request whose repository and branch match a worktree the task already has attaches it to that worktree at once. `task pr unlink` removes a link-only pull request and refuses one a worktree holds. Moving the task to Done is refused while a link-only pull request is unmerged, naming it, and `--allow-unmerged` moves it to Done. A confirmed merge stays a single event when its linked record moves onto a worktree, and a closed unmerged link emits no merge event.
     func test_task_pr_link_by_url_without_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -1150,22 +1150,25 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Link-only pull request on the card")
         attachElementScreenshot(element("task-card-\(taskID)"), named: "The card's link-only pull request, red for failing checks")
 
-        // The header shows it in a chip like a repository's, naming its GitHub
-        // repository before its number, since no worktree holds it.
+        // The header shows them in one chip like a repository's, naming their GitHub
+        // repository before their numbers, since no worktree holds them.
         openTask(named: "Link by URL UI")
         let headerLink = app.links["task-header-pr-link-731"]
         XCTAssertTrue(headerLink.waitToExist(timeout: 10), app.debugDescription)
         XCTAssertEqual(headerLink.value as? String, "open")
         XCTAssertEqual(headerLink.label, "Pull request #731")
         XCTAssertFalse(element("conversation-repository-chip-linked-local").exists, "No worktree holds it yet.")
-        let linkOnlyChip = element("task-header-pr-chip-731")
-        let linkOnlyName = element("task-header-pr-repository-731")
+        let linkOnlyChip = element("task-header-pr-chip-linked")
+        let linkOnlyName = element("task-header-pr-repository-linked")
         XCTAssertTrue(linkOnlyChip.waitToExist(timeout: 10), app.debugDescription)
         XCTAssertEqual(accessibleLabelOrValue(of: linkOnlyName), "linked", "The chip names the GitHub repository, without its owner.")
         XCTAssertTrue(linkOnlyChip.frame.insetBy(dx: -1, dy: -1).contains(headerLink.frame), "The number is linked inside the chip.")
         XCTAssertTrue(linkOnlyChip.frame.insetBy(dx: -1, dy: -1).contains(linkOnlyName.frame))
         XCTAssertLessThanOrEqual(linkOnlyName.frame.maxX, headerLink.frame.minX + 1, "The name comes before the number.")
-        XCTAssertEqual(accessibleLabelOrValue(of: element("task-header-pr-repository-732")), "linked", "Each URL-linked pull request has its own chip.")
+        let secondLink = app.links["task-header-pr-link-732"]
+        XCTAssertTrue(linkOnlyChip.frame.insetBy(dx: -1, dy: -1).contains(secondLink.frame), "Both of the repository's pull requests share its one chip.")
+        XCTAssertLessThanOrEqual(headerLink.frame.maxX, secondLink.frame.minX + 1, "In the order they were linked.")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "task-header-pr-repository-linked").count, 1, "One chip for the repository.")
         attachScreenshot(named: "Task header shows the link-only pull request in a repository chip")
         attachElementScreenshot(linkOnlyChip, named: "The header's link-only pull request chip")
 
@@ -1193,12 +1196,13 @@ extension PlayhouseUITests {
         XCTAssertTrue(chip.waitToExist(timeout: 10), app.debugDescription)
         XCTAssertTrue(waitUntil({ chip.frame.insetBy(dx: -1, dy: -1).contains(headerLink.frame) }, timeout: 10), "The header now links the pull request inside the worktree's chip.")
         XCTAssertEqual(app.links.matching(identifier: "task-header-pr-link-731").count, 1, "One record, one link.")
-        XCTAssertTrue(waitUntil({ !self.element("task-header-pr-chip-731").exists }, timeout: 10), "The attached pull request has no chip of its own.")
-        // The closed URL-linked pull request still has its chip, beside the worktree's and alike.
-        let closedChip = element("task-header-pr-chip-732")
+        // The closed URL-linked pull request keeps the repository's chip, beside the worktree's and alike.
+        let closedChip = element("task-header-pr-chip-linked")
+        XCTAssertTrue(waitUntil({ !closedChip.frame.insetBy(dx: -1, dy: -1).contains(headerLink.frame) }, timeout: 10), "The attached pull request left the URL-linked chip.")
         XCTAssertTrue(closedChip.waitToExist(timeout: 10), app.debugDescription)
-        XCTAssertEqual(accessibleLabelOrValue(of: element("task-header-pr-repository-732")), "linked")
+        XCTAssertEqual(accessibleLabelOrValue(of: element("task-header-pr-repository-linked")), "linked")
         XCTAssertEqual(app.links["task-header-pr-link-732"].value as? String, "closed")
+        XCTAssertTrue(closedChip.frame.insetBy(dx: -1, dy: -1).contains(app.links["task-header-pr-link-732"].frame))
         XCTAssertEqual(closedChip.frame.height, chip.frame.height, accuracy: 1, "Both kinds of chip have the same height.")
         XCTAssertEqual(closedChip.frame.midY, chip.frame.midY, accuracy: 1, "Both kinds of chip sit on one line.")
         attachScreenshot(named: "The attached pull request moves into the worktree's chip")
@@ -1352,10 +1356,10 @@ extension PlayhouseUITests {
         let headerLink = app.links["task-header-pr-link-741"]
         XCTAssertTrue(headerLink.waitToExist(timeout: 10))
         XCTAssertEqual(headerLink.label, "Pull request #741")
-        XCTAssertEqual(accessibleLabelOrValue(of: element("task-header-pr-repository-741")), "autopilot", "The header names the pull request's repository.")
-        XCTAssertTrue(element("task-header-pr-chip-741").frame.insetBy(dx: -1, dy: -1).contains(headerLink.frame))
+        XCTAssertEqual(accessibleLabelOrValue(of: element("task-header-pr-repository-autopilot")), "autopilot", "The header names the pull request's repository.")
+        XCTAssertTrue(element("task-header-pr-chip-autopilot").frame.insetBy(dx: -1, dy: -1).contains(headerLink.frame))
         attachScreenshot(named: "URL-linked pull request in the header")
-        attachElementScreenshot(element("task-header-pr-chip-741"), named: "URL-linked PR chip in the header")
+        attachElementScreenshot(element("task-header-pr-chip-autopilot"), named: "URL-linked PR chip in the header")
         element("back-to-board-button").click()
         let cardLink = app.links["task-pr-link-\(taskID)-741"]
         XCTAssertTrue(cardLink.waitToExist(timeout: 10))
@@ -1421,10 +1425,13 @@ extension PlayhouseUITests {
         _ = try runCLI(link + ["https://github.com/playhouse-test/autopilot/pull/745"], extraEnvironment: ghEnvironment)
         _ = try runCLI(["task", "pr", "status", taskID], extraEnvironment: ghEnvironment)
         // Beside the worktree's chip, each URL-linked pull request names its GitHub repository.
-        let existingName = element("task-header-pr-repository-744")
-        XCTAssertTrue(waitUntil({ existingName.exists && self.element("task-header-pr-repository-745").exists }, timeout: 10), app.debugDescription)
+        let existingName = element("task-header-pr-repository-existing")
+        XCTAssertTrue(waitUntil({ existingName.exists && self.element("task-header-pr-repository-autopilot").exists }, timeout: 10), app.debugDescription)
         XCTAssertEqual(accessibleLabelOrValue(of: existingName), "existing", "GitHub's name, not the local folder's.")
-        XCTAssertEqual(accessibleLabelOrValue(of: element("task-header-pr-repository-745")), "autopilot")
+        XCTAssertEqual(accessibleLabelOrValue(of: element("task-header-pr-repository-autopilot")), "autopilot")
+        for (repository, number) in [("existing", 744), ("autopilot", 745)] {
+            XCTAssertTrue(element("task-header-pr-chip-\(repository)").frame.insetBy(dx: -1, dy: -1).contains(app.links["task-header-pr-link-\(number)"].frame), "Each repository's chip holds its own pull request.")
+        }
         XCTAssertTrue(element("conversation-repository-chip-autopilot").exists)
         attachElementScreenshot(element("conversation-header"), named: "Header with a worktree chip and URL-linked PR chips")
         element("back-to-board-button").click()
