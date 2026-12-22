@@ -228,14 +228,12 @@ struct MonitorStepRunner: Sendable {
         if let openCodePrompt {
             let result: Result<Bool, Error>
             do {
-                let answer = try await withTaskCancellationHandler {
+                let answer = try await Self.cancellableStep(process) {
                     try await MonitorOpenCodeStep.run(process: process, output: stdout, scratch: scratch,
                                                       cwd: configuration.workingDirectory, executable: launch.executable,
                                                       password: openCodePrompt.password, prompt: openCodePrompt.text,
                                                       model: isStop ? nil : configuration.model,
                                                       effort: isStop ? nil : configuration.effort)
-                } onCancel: {
-                    Self.kill(process)
                 }
                 if isStop {
                     guard let decision = try? JSONDecoder().decode(Stop.self, from: Data(answer.utf8)) else {
@@ -253,10 +251,8 @@ struct MonitorStepRunner: Sendable {
             try await recordProcess(nil)
             return try result.get()
         }
-        let status = await withTaskCancellationHandler {
+        let status = await Self.cancellableStep(process) {
             await AgentRunHost.waitForChildExitCode(process.pid)
-        } onCancel: {
-            Self.kill(process)
         }
         try await recordProcess(nil)
         try Task.checkCancellation()
@@ -298,6 +294,14 @@ struct MonitorStepRunner: Sendable {
             throw Failure.invalidStop
         }
         return decision.stop
+    }
+
+    // Keep the cancellation handler in its own async frame. In the large run
+    // function the debug runtime can abort at swift_task_dealloc after the wait.
+    private static func cancellableStep<T: Sendable>(
+        _ process: AgentProcessIdentity, operation: @Sendable () async throws -> T
+    ) async rethrows -> T {
+        try await withTaskCancellationHandler(operation: operation, onCancel: { kill(process) }, isolation: nil)
     }
 
     static func kill(_ process: AgentProcessIdentity) {

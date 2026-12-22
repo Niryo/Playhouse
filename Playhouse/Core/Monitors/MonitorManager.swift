@@ -40,7 +40,7 @@ package actor MonitorManager {
     func perform(_ request: BridgeRequest, in container: PlayhouseModelContainer, runner: MonitorStepRunner) async throws -> BridgeValue {
         try recover(in: container)
         if request.command == "monitor.list" {
-            return try await BridgeValue.encoding(container.pool.read { db in
+            return try await BridgeValue.encoding(Self.read(in: container) { db in
                 try Row.fetchAll(db, sql: Self.records + " ORDER BY m.created DESC, m.id").map(MonitorRecord.init(row:))
             })
         }
@@ -70,7 +70,7 @@ package actor MonitorManager {
             let data = try JSONEncoder().encode(config)
             let now = Date().timeIntervalSince1970
             let due = config.eventTrigger == nil ? now + Double(config.intervalSeconds) : nil
-            try await container.pool.write { db in
+            try await Self.write(in: container) { db in
                 if isCreation {
                     try db.execute(sql: """
                         INSERT INTO monitors(id, configuration, created, interval, due, expires, deleteWhenDone)
@@ -126,7 +126,7 @@ package actor MonitorManager {
                 throw BridgeCommandError(code: "not_runnable", message: "This monitor is disabled, finished, expired, or already running.")
             }
         case "monitor.history":
-            return try await BridgeValue.encoding(container.pool.read { db in
+            return try await BridgeValue.encoding(Self.read(in: container) { db in
                 try Self.require(id, in: db)
                 return try Row.fetchAll(db, sql: """
                     SELECT id, created, message FROM monitor_notifications WHERE monitorID = ? ORDER BY id DESC
@@ -136,7 +136,7 @@ package actor MonitorManager {
             guard let through = try request.optionalInteger("through", in: 1...Int.max) else {
                 throw Self.invalid("Specify the ID of the latest notification you have read.")
             }
-            try await container.pool.write { db in
+            try await Self.write(in: container) { db in
                 try Self.require(id, in: db)
                 guard try Bool.fetchOne(db, sql: """
                     SELECT EXISTS(SELECT 1 FROM monitor_notifications WHERE monitorID = ? AND id = ?)
@@ -160,7 +160,7 @@ package actor MonitorManager {
             guard !message.isEmpty, message.utf8.count <= 65_536 else {
                 throw Self.invalid("Enter a notification between 1 and 65,536 bytes.")
             }
-            try await container.pool.write { db in
+            try await Self.write(in: container) { db in
                 try Self.require(id, in: db)
                 try db.execute(sql: "INSERT INTO monitor_notifications(monitorID, created, message) VALUES (?, ?, ?)",
                                arguments: [id.uuidString, Date().timeIntervalSince1970, message])
@@ -239,7 +239,7 @@ package actor MonitorManager {
         }
         // An overdue poll can still run within its interval. Once that entire
         // window has passed, report the miss and resume on the next cadence.
-        let missed = try await container.pool.write { db in
+        let missed = try await Self.write(in: container) { db in
             try db.execute(sql: """
                 UPDATE monitors SET due = ? + interval, error = 'Missed polling interval'
                 WHERE enabled = 1 AND completed = 0 AND removing = 0 AND claim IS NULL
@@ -249,7 +249,7 @@ package actor MonitorManager {
             return db.changesCount
         }
         if missed > 0 { MonitorChanges.signal(for: container.storeURL).post() }
-        let due = try await container.pool.read { db in
+        let due = try await Self.read(in: container) { db in
             try String.fetchAll(db, sql: """
                 SELECT id FROM monitors WHERE enabled = 1 AND completed = 0 AND claim IS NULL AND due <= ? ORDER BY due
                 """, arguments: [time])
@@ -290,6 +290,20 @@ package actor MonitorManager {
                 if intervalTimers[store] == nil { armShortIntervalTimer(in: container, runner: runner, retryDelay: 1) }
             }
         }
+    }
+
+    // Use the synchronous GRDB overloads on a worker thread. The asynchronous
+    // overloads can abort in swift_task_dealloc on the macOS debug runtime.
+    private static func read<T: Sendable>(in container: PlayhouseModelContainer,
+                                          _ query: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        return try await PlayhouseBackgroundOperation.run { try container.pool.read(query) }
+    }
+
+    private static func write<T: Sendable>(in container: PlayhouseModelContainer,
+                                           _ update: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        return try await PlayhouseBackgroundOperation.run { try container.pool.write(update) }
     }
 
     /// Capture the claim and its process without crossing a suspension point.
