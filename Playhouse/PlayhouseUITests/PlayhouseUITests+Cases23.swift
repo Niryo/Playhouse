@@ -127,8 +127,9 @@ extension PlayhouseUITests {
         composer.typeText("An unsent draft stays here.")
         XCTAssertTrue(waitUntil({
             FileManager.default.fileExists(atPath: WorkspaceFixture.root.appendingPathComponent("codex-fixture-async-question.goal-held").path)
-        }, timeout: 10))
-        XCTAssertTrue(element("submit-async-questions-item_playhouse_async_question").isEnabled)
+        }, timeout: 10), "The goal reply must still be pending.")
+        XCTAssertTrue(waitUntil({ self.element("submit-async-questions-item_playhouse_async_question").isEnabled }, timeout: 10),
+                      "Answers must be sendable before the goal reply.")
         element("submit-async-questions-item_playhouse_async_question").click()
 
         XCTAssertTrue(waitUntil({ self.transcriptContains("Additional detail: Keep the draft intact.") }, timeout: 10), "The full two-answer reply must be sent.")

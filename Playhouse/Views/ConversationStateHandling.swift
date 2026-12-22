@@ -372,6 +372,7 @@ extension TaskConversationView {
                 draft = objective ?? ""
                 enterGoal()
                 activeGoal = try? await conversationManager.goal(taskID: task.id)
+                goalStatusUpdatedAt = .now
             }
             return false
         }
