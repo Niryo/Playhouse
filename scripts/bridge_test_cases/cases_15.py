@@ -237,7 +237,7 @@ class BridgeTestCases15:
         reminders = [turn for turn in fixture_turns if "Playhouse internal outcome nudge:" in turn.get("userMessage", "")]
         self.assertEqual(len(reminders), 0, "A pending question still being resolved during the recovered turn must suppress private outcome reminders.")
         self.assertFalse(any(event.get("type") == "user_input" for event in events), "Questions from private reminders must not be emitted as user input.")
-    # case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
+    # case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. History and answers remain available before the goal reply. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
     def test_codex_async_questions_render_and_reply_as_followup(self):
         task_id = self.create_task("Async Codex question", roots=[self.primary])["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -254,6 +254,11 @@ class BridgeTestCases15:
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertTrue(ready.exists(), "The fixture must hold the first turn open for a real steer.")
+        goal = self.start_cli("conversation", "goal", task_id, "get", extra_environment=env)
+        held = ready.with_suffix(".goal-held")
+        while not held.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(held.exists())
         reloaded, _ = self.call_cli("conversation", "history", task_id, extra_environment=env)
         live_history = self.assert_success(reloaded)
         question = next(message for message in live_history["messages"] if message["id"] == "item_playhouse_async_question")
@@ -263,6 +268,8 @@ class BridgeTestCases15:
         reply = "Test and verify: Yes, update paired tests and run required verification\nAdditional detail: Keep the draft intact."
         answer, _ = self.call_cli("conversation", "answer-async", task_id, question["id"], "--answer", "Yes, update paired tests and run required verification", "--answer", "Keep the draft intact.", extra_environment=env)
         self.assertEqual(self.assert_success(answer), {"text": reply, "queued": False})
+        goal_result, _ = self.finish_cli(goal, "conversation goal")
+        self.assert_success(goal_result)
         first, events = self.finish_cli(process, "conversation send")
         history = self.assert_success(first)
         question = next(message for message in history["messages"] if message["id"] == question["id"])

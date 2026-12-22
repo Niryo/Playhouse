@@ -537,12 +537,28 @@ extension CodexAppServerClient {
         }
     }
 
+    // JSONSerialization returns an immutable tree with the default options.
+    private struct ServerMessage: @unchecked Sendable {
+        let fields: [String: Any]
+
+        nonisolated init?(_ data: Data) {
+            guard let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            self.fields = fields
+        }
+    }
+
     package func consume(line: Data, from source: AnyObject?) async {
         lastServerActivity = Date()
-        guard !line.isEmpty,
-              let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-            return
+        guard !line.isEmpty else { return }
+        // Keep small deltas cheap. The output pump awaits each decode in wire order.
+        let decoded: ServerMessage?
+        if line.count >= 64 * 1024 {
+            decoded = await Task.detached(priority: .userInitiated) { ServerMessage(line) }.value
+            if let source, source !== process, source !== socketConnection { return }
+        } else {
+            decoded = ServerMessage(line)
         }
+        guard let message = decoded?.fields else { return }
 
         if let method = message["method"] as? String {
             if let requestID = message["id"] {

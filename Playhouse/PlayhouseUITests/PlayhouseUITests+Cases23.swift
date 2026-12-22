@@ -80,7 +80,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("board-title").waitToExist(timeout: 5))
         assertTaskVisible("Non-blocking question", inColumn: "Waiting Response")
     }
-    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
+    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. History and answers remain available before the goal reply. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
     func test_codex_async_questions_render_and_reply_as_followup() throws {
         let created = try runCLI(["task", "create", "--title", "Async Codex question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         let taskID = try XCTUnwrap((created["result"] as? [String: Any])?["id"] as? String)
@@ -125,6 +125,10 @@ extension PlayhouseUITests {
         let composer = element("message-composer")
         composer.click()
         composer.typeText("An unsent draft stays here.")
+        XCTAssertTrue(waitUntil({
+            FileManager.default.fileExists(atPath: WorkspaceFixture.root.appendingPathComponent("codex-fixture-async-question.goal-held").path)
+        }, timeout: 10))
+        XCTAssertTrue(element("submit-async-questions-item_playhouse_async_question").isEnabled)
         element("submit-async-questions-item_playhouse_async_question").click()
 
         XCTAssertTrue(waitUntil({ self.transcriptContains("Additional detail: Keep the draft intact.") }, timeout: 10), "The full two-answer reply must be sent.")

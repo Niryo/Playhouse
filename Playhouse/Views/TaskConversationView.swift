@@ -184,6 +184,7 @@ package struct TaskConversationView: PHView {
     @PHState package var currentGoalObjective: String?
     @PHState package var currentGoalTimeBaselineSeconds: Double?
     @PHState package var isGoalExpanded = false
+    @PHState package var openingGoalRead: Task<Void, Never>?
     @PHState package var goalStatusUpdatedAt = Date.now
     /// Counts the goal reads a Claude turn's end starts, so a read its start began earlier, and
     /// that returns later, can't show the goal as still pursued after the end read found it met.
@@ -1100,6 +1101,7 @@ package struct TaskConversationView: PHView {
             await refreshWorkspaceChanges()
         }
         .onDisappear {
+            openingGoalRead?.cancel()
             recordDraftEvent("disappeared", origin: "view", fields: ["draftBytes": String(draft.utf8.count)])
             workspaceWatcher.replace(with: nil)
             subagentRefresh?.cancel()
