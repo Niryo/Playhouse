@@ -901,3 +901,18 @@ Scroll's end read to decide whether to take them, so a native tree sets
 false when the node has no handler for the event.
 
 For a page with independent scroll areas, set fillHeight on its single root. The host gives that root the space below the header. Put the transcript in a Scroll and the input beside it in the parent stack. Other pages retain the host scroll view.
+
+### Attention
+
+Use Plugins → Built-in Plugins → Attention → Enable. The switch controls
+the page, task count, linked items and background service. It starts off,
+including after an upgrade. The app uses the bundled scripts for
+`attention`, `attention-card` and `attention-linked`. It ignores older custom
+folders with those names and preserves their files and saved state.
+Disable any separate external schedules yourself. The switch controls only
+the app plugins.
+
+Set the Slack member ID, Gmail preference, Jira site and cloud ID in
+Attention settings. Refresh reads assigned Jira issues and configured
+messages. GitHub checks require confirmation. A fresh install checks
+linked pull requests. A separate manual monitor can supply a full snapshot.

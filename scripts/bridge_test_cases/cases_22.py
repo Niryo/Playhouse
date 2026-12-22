@@ -458,7 +458,7 @@ class BridgeTestCases22:
         waited, _ = self.finish_cli(read, "conversation history", timeout=30)
         assert_newest_page(self.assert_success(waited))
 
-    # case-contract: test_plugin_enable_disable_and_builtins | `plugin list` reports the built-in Changes plugin first (builtIn, valid and enabled, at the conversation sidebar with the inline presentation), then the task card's built-in Pull request mode and Pull requests plugins (inline at the taskItem placement), the board sidebar's built-in Agents info (a section at the mainSidebarBottom placement) and its built-in Scheduled Tasks (a popover at the mainSidebar placement), and the composer's built-in Built-in Commands (headless at the composerActions placement, with its / commands), before the installed plugins. A built-in can't be deleted, edited or rendered headlessly (invalid_argument), and an installed folder with a built-in's id is invalid. An inline plugin is valid only at the conversation sidebar or on the task card. `plugin disable --id` and `plugin enable --id` work on built-in and installed plugins, bump the plugins revision and persist across fresh CLI reads. A `plugin refresh` with nothing changed still bumps the revision and lists identical plugins, and in the window it leaves an open plugin submenu open. A disabled plugin is listed with enabled false, is not run when plugins are refreshed, and `plugin render` refuses it as unavailable until it is enabled again. An unknown id is not_found, a malformed or missing one invalid_argument, and a deleted plugin installed again starts enabled with no saved state. An inline conversation sidebar plugin receives `workspace` (its revision and the open diff) and `sidebar` (whether it is on the rail) props, and its Playhouse.ui.refreshWorkspace and openDiff calls are recorded headlessly, while the board's sidebar refuses them as unavailable. In the window, the Plugins menu has a Built-in Plugins section whose Changes submenu offers Disable but no Edit or Delete, and which labels Built-in Commands Headless (slash commands only), its submenu also offering Disable but no Edit or Delete. Disabling Changes removes the task sidebar's Changes section and labels it Disabled, and enabling it brings the section back. An installed plugin's submenu offers Disable beside Edit and Delete, and disabling it removes its button until it is enabled again. An installed inline plugin renders in place in the task sidebar with no entry button: its refreshWorkspace raises the workspace revision, its openDiff opens the window's diff view for a real change and the open diff reaches its props, and on the hidden sidebar's rail it reads that it is on the rail. Each plugin keeps its own saved values: `plugin state --id` reads them and `plugin state --id --key --value <json>` stores one (null removes it) and bumps the plugins revision; `plugin list` reports each plugin's `state`, which an installed plugin gets as `props.state` and stores with Playhouse.setState (recorded headlessly), and the built-in Changes keeps its state the same way. An unknown id is not_found, and an empty key, a missing value or a value that is not JSON is invalid_argument without bumping the revision. A fresh daemon reads the disabled ids and saved states back from settings, and authoring an inline plugin outside the conversation sidebar or the task card is invalid_argument. In the window, the inline plugin's Playhouse.setState comes back as its props.state, and collapsing the Changes section saves its collapsed state as its plugin state. After a relaunch a disabled Changes stays hidden and labeled Disabled while the plugin keeps its saved state, and enabled again, Changes comes back collapsed. An open page plugin receives its newly saved state, and disabling a plugin closes its open surface. A board page can toggle the native chat beside its content. The chat survives state updates and closes with the page. A conversation sidebar cannot toggle it. The native chat offers New chat and History. A Card can supply dragText for a drop into the unsent draft. A page with one full-height root owns its scroll areas. Both inputs stay inside the window beside a long list.
+    # case-contract: test_plugin_enable_disable_and_builtins | `plugin list` reports the built-in Changes plugin first (builtIn, valid and enabled, at the conversation sidebar with the inline presentation), then the task card's built-in Pull request mode and Pull requests plugins (inline at the taskItem placement), the board sidebar's built-in Agents info (a section at the mainSidebarBottom placement) and its built-in Scheduled Tasks (a popover at the mainSidebar placement), and the composer's built-in Built-in Commands (headless at the composerActions placement, with its / commands), before the installed plugins. A built-in can't be deleted, edited or rendered headlessly (invalid_argument), and an installed folder with a built-in's id is invalid. An inline plugin is valid only at the conversation sidebar or on the task card. `plugin disable --id` and `plugin enable --id` work on built-in and installed plugins, bump the plugins revision and persist across fresh CLI reads. A `plugin refresh` with nothing changed still bumps the revision and lists identical plugins, and in the window it leaves an open plugin submenu open. A disabled plugin is listed with enabled false, is not run when plugins are refreshed, and `plugin render` refuses it as unavailable until it is enabled again. An unknown id is not_found, a malformed or missing one invalid_argument, and a deleted plugin installed again starts enabled with no saved state. An inline conversation sidebar plugin receives `workspace` (its revision and the open diff) and `sidebar` (whether it is on the rail) props, and its Playhouse.ui.refreshWorkspace and openDiff calls are recorded headlessly, while the board's sidebar refuses them as unavailable. In the window, the Plugins menu has a Built-in Plugins section whose Changes submenu offers Disable but no Edit or Delete, and which labels Built-in Commands Headless (slash commands only), its submenu also offering Disable but no Edit or Delete. Disabling Changes removes the task sidebar's Changes section and labels it Disabled, and enabling it brings the section back. An installed plugin's submenu offers Disable beside Edit and Delete, and disabling it removes its button until it is enabled again. An installed inline plugin renders in place in the task sidebar with no entry button: its refreshWorkspace raises the workspace revision, its openDiff opens the window's diff view for a real change and the open diff reaches its props, and on the hidden sidebar's rail it reads that it is on the rail. Each plugin keeps its own saved values: `plugin state --id` reads them and `plugin state --id --key --value <json>` stores one (null removes it) and bumps the plugins revision; `plugin list` reports each plugin's `state`, which an installed plugin gets as `props.state` and stores with Playhouse.setState (recorded headlessly), and the built-in Changes keeps its state the same way. An unknown id is not_found, and an empty key, a missing value or a value that is not JSON is invalid_argument without bumping the revision. A fresh daemon reads the disabled ids and saved states back from settings, and authoring an inline plugin outside the conversation sidebar or the task card is invalid_argument. In the window, the inline plugin's Playhouse.setState comes back as its props.state, and collapsing the Changes section saves its collapsed state as its plugin state. After a relaunch a disabled Changes stays hidden and labeled Disabled while the plugin keeps its saved state, and enabled again, Changes comes back collapsed. An open page plugin receives its newly saved state, and disabling a plugin closes its open surface. A board page can toggle the native chat beside its content. The chat survives state updates and closes with the page. A conversation sidebar cannot toggle it. The native chat offers New chat and History. A Card can supply dragText for a drop into the unsent draft. A page with one full-height root owns its scroll areas. Both inputs stay inside the window beside a long list. Attention shows the proposed fields, imports a saved sidebar list after approval, retains the item on invalid data and removes the source on disconnect. Calendar starts off, shows a cached event after opt-in and removes it on disable. Details expands compact rows.
     def test_plugin_enable_disable_and_builtins(self):
         def listed():
             return self.assert_success(self.call_cli("plugin", "list")[0])
@@ -469,7 +469,23 @@ class BridgeTestCases22:
         changes = initial["plugins"][0]
         self.assertEqual((changes["id"], changes["name"], changes["placement"], changes["presentation"]), ("changes", "Changes", "conversationSidebar", "inline"))
         self.assertEqual((changes["builtIn"], changes["valid"], changes["enabled"], changes["errors"]), (True, True, True, []))
-        self.assertEqual([plugin["id"] for plugin in initial["plugins"]], ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands"], "Only the built-ins are listed before any plugin is installed.")
+        self.assertEqual([plugin["id"] for plugin in initial["plugins"]], ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "attention", "attention-card", "attention-linked"], "Only the built-ins are listed before any plugin is installed.")
+        family = ["attention", "attention-card", "attention-linked"]
+        legacy = self.plugins_folder() / "attention"
+        legacy.mkdir(parents=True, exist_ok=True)
+        marker = legacy / "index.js"
+        marker.write_text("throw new Error('legacy copy must not run')")
+        for action in ["save", "discard", "restore"]:
+            extra = ["--version", "1"] if action == "restore" else []
+            self.assert_failure(self.call_cli("plugin", action, "--id", "attention", *extra, expected_status=2)[0], "invalid_argument")
+        self.assertIn("legacy copy", marker.read_text())
+        for action, enabled in [(None, False), ("enable", True), ("disable", False)]:
+            if action:
+                self.assert_success(self.call_cli("plugin", action, "--id", "attention")[0])
+            records = by_id(listed())
+            for name in family:
+                record = records[name]
+                self.assertEqual((record["enabled"], record["builtIn"], record["valid"]), (enabled, True, True), record["errors"])
         # The task card's built-ins: the mode pill and the pull request controls.
         for card_plugin in initial["plugins"][1:3]:
             self.assertEqual((card_plugin["placement"], card_plugin["presentation"], card_plugin["builtIn"], card_plugin["valid"], card_plugin["enabled"]),
@@ -497,14 +513,14 @@ class BridgeTestCases22:
         self.write_installed_plugin("card-badge", hello, placement="taskItem", presentation="inline")
         refreshed = self.assert_success(self.call_cli("plugin", "refresh")[0])
         self.assertEqual([plugin["id"] for plugin in refreshed["plugins"]],
-                         ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "board-probe", "card-badge", "changes", "hello-board", "inline-composer", "workspace-probe"],
+                         ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "attention", "attention-card", "attention-linked", "board-probe", "card-badge", "changes", "hello-board", "inline-composer", "workspace-probe"],
                          "The built-ins come first, then the installed plugins by id.")
-        self.assertTrue(all(plugin["builtIn"] for plugin in refreshed["plugins"][:6]))
-        shadow = refreshed["plugins"][8]
+        self.assertTrue(all(plugin["builtIn"] for plugin in refreshed["plugins"][:9]))
+        shadow = refreshed["plugins"][11]
         self.assertFalse(shadow["builtIn"])
         self.assertFalse(shadow["valid"])
         self.assertTrue(any("is a built-in plugin's id" in error for error in shadow["errors"]), shadow["errors"])
-        plugins = {plugin["id"]: plugin for plugin in refreshed["plugins"][6:] if plugin is not shadow}
+        plugins = {plugin["id"]: plugin for plugin in refreshed["plugins"][9:] if plugin is not shadow}
         self.assertTrue(plugins["workspace-probe"]["valid"], plugins["workspace-probe"]["errors"])
         self.assertTrue(plugins["card-badge"]["valid"], "An inline plugin is valid on the task card too.")
         self.assertFalse(plugins["inline-composer"]["valid"])
@@ -593,6 +609,39 @@ class BridgeTestCases22:
             self.assertEqual(self.plugin_text(self.plugin_node(refused["tree"], "probe-status")), f"{label}: unavailable")
             self.assertEqual(refused["hostCalls"][-1]["error"]["code"], "unavailable")
 
+        self.assert_success(self.call_cli("plugin", "enable", "--id", "attention")[0])
+        def inbox(*args):
+            return self.assert_success(self.call_cli("plugin", *args)[0])
+        inbox("state", "--id", "hello-board", "--key", "rows", "--value", '[{"id":"one","title":"Review example","url":"https://example.org/tasks/1"}]')
+        inbox("state", "--id", "attention", "--key", "feedDraft", "--value", '{"plugin":"hello-board","name":"Tickets","list":"rows","id":"id","title":"title","url":"url"}')
+        def attention_state():
+            return inbox("state", "--id", "attention")["state"]
+        self.assertFalse(attention_state().get("inboxSources"))
+        inbox("render", "--plugin", "attention", "--event", "approve-feed:onPress")
+        self.assertEqual(attention_state()["inboxSources"][0]["plugin"], "hello-board")
+        def import_rows():
+            report = inbox("service", "--plugin", "attention", "--event", 'plugin.stateChanged:{"key":"inboxSources"}')
+            return next((w["value"] for w in report["stateWritten"] if w["key"] == "view"), attention_state().get("view"))
+        view = import_rows()
+        self.assertIn("feed-hello-board:one", [row["key"] for row in view["items"]])
+        inbox("state", "--id", "hello-board", "--key", "rows", "--value", '[{}]')
+        view = import_rows()
+        self.assertFalse(view["sources"]["feed-hello-board"]["ok"])
+        self.assertIn("feed-hello-board:one", [row["key"] for row in view["items"]])
+        inbox("render", "--plugin", "attention", "--event", "tab:onChange:integrations", "--event", "disconnect-hello-board:onPress")
+        self.assertFalse(attention_state()["inboxSources"])
+        self.assertNotIn("feed-hello-board", import_rows()["sources"])
+        self.assertFalse(attention_state().get("calendarEnabled"))
+        inbox("state", "--id", "attention", "--key", "calendar", "--value", '{"at":"2099-01-01T00:00:00Z","items":[{"id":"demo","title":"Design review","start":"2099-01-02","at":4070995200000,"end":4071081600000,"url":"https://calendar.google.com/calendar/"}]}')
+        def toggle_calendar():
+            inbox("render", "--plugin", "attention", "--event", "tab:onChange:integrations", "--event", "calendar-toggle:onPress")
+            return [row["key"] for row in import_rows()["items"]]
+        self.assertIn("calendar:demo", toggle_calendar())
+        self.assertNotIn("calendar:demo", toggle_calendar())
+        self.assertIn("show-details", str(inbox("render", "--plugin", "attention")))
+        self.assertIn("show-compact", str(inbox("render", "--plugin", "attention", "--event", "show-details:onPress")))
+        inbox("disable", "--id", "attention")
+
         # Disabling persists, hides nothing from the list, and stops the plugin from running.
         revision = listed()["revision"]
         disabled = self.assert_success(self.call_cli("plugin", "disable", "--id", "workspace-probe")[0])
@@ -653,7 +702,7 @@ class BridgeTestCases22:
     # case-contract: test_plugin_install_refresh_and_delete | Each plugin is a folder in the data directory's plugins folder holding plugin.json (id, name, icon, placement, presentation) and its script. `plugin list` reports only the built-in plugins at first; after plugins are written, `plugin refresh` validates every folder, bumps the plugins revision, and reports the valid plugin beside invalid ones with their errors (an unknown placement or presentation, a manifest id that does not match its folder, a missing manifest or script, and a script that throws or uses an unknown atom when rendered once with sample context), which a fresh `plugin list` reports the same way without bumping the revision. The CLI reports each plugin's name, icon, placement, validity and first validation errors, and deleting through `plugin delete --id` removes only that plugin's folder. In the window, each plugin has its own submenu labeled with its placement, containing Edit, Delete and a disabled Settings placeholder; an invalid plugin's first error is inside its submenu. The Plugins menu visibly lists each plugin with a submenu indicator and opens a submenu with Edit, Delete and disabled Settings actions; an invalid plugin's first error is visible in its submenu. After a refresh the window shows the valid plugin's button at its placement. Deleting a plugin from its submenu after confirming, or with `plugin delete --id`, removes its folder, its button and its menu entry; an unknown id is not_found and an id that is not a plugin folder name is invalid_argument.
     def test_plugin_install_refresh_and_delete(self):
         empty = self.assert_success(self.call_cli("plugin", "list")[0])
-        self.assertEqual([(plugin["id"], plugin["builtIn"]) for plugin in empty["plugins"]], [("changes", True), ("pull-request-mode", True), ("pull-requests", True), ("agents-info", True), ("scheduled-tasks", True), ("built-in-commands", True)], "Only the built-ins are listed at first.")
+        self.assertEqual([(plugin["id"], plugin["builtIn"]) for plugin in empty["plugins"]], [("changes", True), ("pull-request-mode", True), ("pull-requests", True), ("agents-info", True), ("scheduled-tasks", True), ("built-in-commands", True), ("attention", True), ("attention-card", True), ("attention-linked", True)], "Only the built-ins are listed at first.")
         self.assertSamePath(empty["directory"], self.plugins_folder())
         self.assertEqual(empty["revision"], 0)
 

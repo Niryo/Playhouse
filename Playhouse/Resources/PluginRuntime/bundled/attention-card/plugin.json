@@ -1,0 +1,8 @@
+{
+  "id": "attention-card",
+  "name": "Attention count",
+  "icon": "tray",
+  "placement": "taskItem",
+  "presentation": "inline",
+  "entry": "index.js"
+}

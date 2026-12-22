@@ -1,0 +1,8 @@
+{
+  "id": "attention-linked",
+  "name": "Linked items",
+  "icon": "tray",
+  "placement": "conversationSidebar",
+  "presentation": "inline",
+  "entry": "index.js"
+}

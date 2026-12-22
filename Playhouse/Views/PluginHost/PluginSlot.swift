@@ -93,7 +93,7 @@ private struct PluginEntryButton: PHView {
         .popover(isPresented: $isPopoverPresented, arrowEdge: placement == .composerActions ? .top : .trailing) {
             PluginPropsScope {
                 AtomStack(common: AtomCommon(width: Double(plugin.surfaceSize.width), height: Double(plugin.surfaceSize.height))) {
-                    if plugin.builtIn {
+                    if plugin.isNativePlugin {
                         // A built-in draws its own chrome; the container carries the
                         // surface's identifier, as an installed plugin's surface does.
                         BuiltInPluginView(plugin: plugin, props: props(plugin), actions: popoverActions)
@@ -218,7 +218,7 @@ package struct PluginPresentationModifier: PHViewModifier {
             .atomPage(PageProps(isPresented: isPresenting(.page)), common: surfaceCommon) {
                 AtomStack(props: StackProps(axis: "h", spacing: 0)) {
                     surface
-                    if plugin?.builtIn == true, let companion {
+                    if plugin?.isNativePlugin == true, let companion {
                         AtomDivider()
                         companion
                     }
@@ -240,7 +240,7 @@ package struct PluginPresentationModifier: PHViewModifier {
             var surfaceActions = actions
             let _ = surfaceActions.close = { self.plugin = nil }
             PluginPropsScope {
-                if plugin.builtIn {
+                if plugin.isNativePlugin {
                     BuiltInPluginView(plugin: plugin, props: props(plugin), actions: surfaceActions)
                 } else {
                     PluginSurfaceView(plugin: plugin, props: props(plugin), actions: surfaceActions, companion: companion)
@@ -278,7 +278,7 @@ package struct PluginInlineSlot: PHView {
     package var body: some PHView {
         PHForEach(registry.inlinePlugins(for: placement)) { plugin in
             PluginPropsScope {
-                if plugin.builtIn {
+                if plugin.isNativePlugin {
                     BuiltInPluginView(plugin: plugin, props: props(plugin), actions: actions)
                 } else {
                     PluginSurfaceView(plugin: plugin, props: props(plugin), actions: actions, keepAliveKey: keepAliveScope.map { "\(plugin.id):\($0)" })
@@ -372,7 +372,7 @@ private struct PluginSection: PHView {
             AtomStack(props: StackProps(clip: true), common: AtomCommon(opacity: hidden ? 0 : 1)) {
                 AtomStack(props: StackProps(collapsed: hidden), common: AtomCommon(paddingTop: 6)) {
                     PluginPropsScope {
-                        if plugin.builtIn {
+                        if plugin.isNativePlugin {
                             BuiltInPluginView(plugin: plugin, props: props(plugin), actions: actions)
                         } else {
                             PluginSurfaceView(plugin: plugin, props: props(plugin), actions: actions)
