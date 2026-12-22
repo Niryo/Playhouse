@@ -997,6 +997,16 @@ extension PlayhouseUITests {
         XCTAssertLessThanOrEqual(newestLiveReply.frame.maxY, reopenedLive.frame.maxY + 4,
                                  "The newest reply is fully in view, not cut off below it; reply=\(newestLiveReply.frame), viewport=\(reopenedLive.frame).")
         attachScreenshot(named: "long-history-1-long-turn-opens-at-end")
+        // Reopen again and scroll as soon as the tail appears, without waiting for the buffer.
+        openTask(named: "Long conversation history")
+        XCTAssertTrue(newestLiveReply.waitToExist(timeout: 15))
+        reopenedLive.scroll(byDeltaX: 0, deltaY: 300)
+        let earlier = transcriptMessage("Live long history reply 93.")
+        let following = transcriptMessage("Live long history reply 94.")
+        XCTAssertTrue(waitUntil({
+            earlier.exists && following.exists && earlier.frame.minY < following.frame.minY
+                && (!newestLiveReply.exists || newestLiveReply.frame.maxY > reopenedLive.frame.maxY)
+        }, timeout: 10), "Immediate scrolling reveals the replies before the opening six and keeps the reader above the end.")
         reopenedLive.scroll(byDeltaX: 0, deltaY: 1500)
         reopenedLive.scroll(byDeltaX: 0, deltaY: 40_000)
         for _ in 0..<40 {
