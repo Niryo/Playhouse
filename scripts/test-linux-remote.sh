@@ -43,8 +43,9 @@ cd "$(dirname "$0")/.."
 revision="$(git rev-parse HEAD)"
 worker_path=scripts/linux/remote-worker.sh
 account=playhouse-test
+# ui and screens run as playhouse-test on a private Xvfb screen in the container;
+# only the desktop-* aliases and home-perf drive the home account's physical seat.
 case "$mode" in
-  ui|screens) mode="home-$mode" ;;
   desktop-*) mode="home-${mode#desktop-}" ;;
 esac
 if [[ "$mode" == home-* ]]; then
