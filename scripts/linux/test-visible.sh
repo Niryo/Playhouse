@@ -146,7 +146,10 @@ for case in "${selected[@]}"; do
       PLAYHOUSE_SOURCE_CHECKOUT PLAYHOUSE_SOURCE_WORKTREE PLAYHOUSE_SOURCE_PRIMARY_WORKTREE; do
     if [[ "${!variable+x}" == x ]]; then as_user+=("$variable=${!variable}"); fi
   done
-  display_command=(xvfb-run -a -e "$results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24')
+  # The private virtual screen: 1920x1200, 24-bit, 96 DPI at scale 1, the size the macOS
+  # references are captured at and normalized to. Openbox manages it below; no compositor
+  # runs, and the GTK shims draw popups square on it (docs/linux-ui-porting.md).
+  display_command=(xvfb-run -a -e "$results/$pattern/xvfb.log" -s '-screen 0 1920x1200x24 -dpi 96' env GDK_SCALE=1)
   if [[ "${PLAYHOUSE_DESKTOP:-}" == 1 ]]; then
     source "$source_root/scripts/linux/verify-test-seat.sh"
     playhouse_verify_seat

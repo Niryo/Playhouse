@@ -74,6 +74,11 @@ case "$action" in
     for property in Name=home Type=x11 Active=yes LockedHint=no Display=:0; do
       loginctl show-session "$session" | grep -Fx "$property" >&2
     done
+    monitors=$(DISPLAY=:0 xrandr --listmonitors | sed -n 's/^Monitors: *//p') || monitors=0
+    if [[ "${monitors:-0}" == 0 ]]; then
+      echo 'No monitor is connected to the home seat (all outputs disconnected); turn on the screen or use the virtual-screen modes (ui, screens).' >&2
+      exit 1
+    fi
     DISPLAY=:0 glxinfo -B | grep 'Accelerated: yes' >&2
     seat=(--device=/dev/dri/renderD128 --device=/dev/dri/card0 -v /tmp/.X11-unix/X0:/tmp/.X11-unix/X0:ro
           -v "$root/run/auth:/seat-auth:ro" -e XAUTHORITY=/seat-auth -e DISPLAY=:0)
@@ -83,7 +88,7 @@ case "$action" in
       seat+=(-e PLAYHOUSE_CONTAINER_SEAT=1)
     fi
     ;;
-  core|bridge|atoms|perf) mode="$action" ;;
+  core|bridge|ui|screens|atoms|perf) mode="$action" ;;
   *) exit 2 ;;
 esac
 cleanup

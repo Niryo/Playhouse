@@ -1,7 +1,9 @@
 # Whole-screen pixel comparisons
 
-Run the focused GTK capture case on the dedicated X11 desktop and compare it
-with the checked-in Tart references:
+Run the focused GTK capture case on the remote runner's private virtual screen
+(Xvfb 1920 × 1200 at scale 1 with Openbox; see
+[the runner guide](../../docs/linux-remote-runner.md#virtual-screen-for-gtk-ui-and-screen-comparisons))
+and compare it with the checked-in Tart references:
 
 ```sh
 scripts/test-linux-remote.sh screens /tmp/playhouse-screen-comparison
@@ -93,9 +95,10 @@ As a control, the `6c382ea5` Tart references also pass all 43 gates against
 those saved Xvfb captures, with five advisory pairs and 4.36% visibly changed
 on the busy board.
 
-On `6c382ea5`, the remote screens runner uses the dedicated home X11 desktop.
-Its focused case captured the busy board with the shared logo and then stopped
-at the Plugins menu pixel assertion. The scan located the first ink of the
+On `6c382ea5` the remote screens runner moved to the dedicated home X11 desktop;
+it has since moved back to the virtual screen, and the real seat is reached with
+`desktop-screens`. On that desktop run, the focused case captured the busy board
+with the shared logo and then stopped at the Plugins menu pixel assertion. The scan located the first ink of the
 Pull requests icon at x=24 and the title at x=44 from the popup crop's left
 edge. The expected ranges are 12–22 and 32–44. That assertion measures from
 the GTK popup surface bounds and includes its shadow margin. The run stopped
