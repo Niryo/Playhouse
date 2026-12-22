@@ -201,7 +201,8 @@ package struct RepositoryPickerModel: Codable, Equatable {
     package var canReplace: Bool
     /// What the keyboard has highlighted in the highlighted row: nil until an
     /// arrow moves into the list, then `row`, `replace` or `add`. While it is
-    /// set the row shows its buttons and Left and Right step through them.
+    /// set the row shows its buttons. Left and Right step through them whenever
+    /// the list has rows, starting from the row (as nil) before any other arrow.
     package var keyboardTarget: String?
 
     package init(prefix: String, parentFolder: String? = nil, isChoosingParent: Bool, placeholder: String, search: String, listing: String, showsList: Bool, repositories: [Repository], listHeight: Double, highlighted: Int, focusesSearch: Bool, canSubmit: Bool, canReplace: Bool, keyboardTarget: String? = nil) {
@@ -286,7 +287,7 @@ package struct RepositoryChipsActions {
 }
 
 /// What the picker's controls do. `select` names the row's path; `arrow`
-/// is "up" or "down", or "left" or "right" once the keyboard is in the list.
+/// is "up" or "down", or "left" or "right" whenever the list has rows.
 /// `submit` is Return: it replaces with the highlighted row while its Replace
 /// button is highlighted, and adds it otherwise.
 package struct RepositoryPickerActions {
@@ -546,8 +547,9 @@ package struct RepositoryPickerView: PHView {
                 chooseParentButton("Choose suggestion folder…", help: "Choose a folder to find repository suggestions")
             }
             AtomTextField(
-                // Left and Right move the caret until an arrow moves the keyboard into the list.
-                props: TextFieldProps(text: model.search, placeholder: model.placeholder, autoFocus: model.focusesSearch, horizontalArrows: model.keyboardTarget != nil),
+                // The first row is highlighted as soon as the list shows, so Left and Right step
+                // through its buttons right away rather than moving the caret.
+                props: TextFieldProps(text: model.search, placeholder: model.placeholder, autoFocus: model.focusesSearch, horizontalArrows: !model.repositories.isEmpty),
                 common: AtomCommon(testID: "\(prefix)conversation-repository-search"),
                 onChange: actions.search,
                 onSubmit: model.canSubmit ? actions.submit : nil,

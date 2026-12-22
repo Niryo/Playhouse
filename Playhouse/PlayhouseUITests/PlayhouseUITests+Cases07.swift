@@ -433,7 +433,7 @@ extension PlayhouseUITests {
         XCTAssertGreaterThan(badgeAfterSend.frame.minX, title.frame.maxX, "Repository badges should remain beside the task title after a message is sent.")
         XCTAssertLessThan(abs(badgeAfterSend.frame.midY - headerMidY()), 4, "Repository badges should stay vertically centered in the fixed task header after the timeline scrolls.")
     }
-    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise.
+    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise. Right and Left reach the first row's buttons as soon as the picker lists rows, before any Up or Down.
     func test_conversation_repository_picker_add_and_replace_buttons() throws {
         launchApp(defaultParent: fixture.parent.path)
         let created = try runCLI(["task", "create", "--title", "Picker add and replace", "--prompt", "Fixture task description.", "--root", fixture.primary.path])["result"] as? [String: Any]
@@ -484,21 +484,20 @@ extension PlayhouseUITests {
         let primaryRow = element("conversation-repository-suggestion-primary")
         XCTAssertTrue(primaryRow.waitToExist(timeout: 10))
         XCTAssertFalse(element("conversation-repository-suggestion-primary-add").exists, "The row buttons show only while hovering it.")
-        // Before an arrow enters the list, Left and Right move the search's caret.
+        // Right reaches the first row's buttons right away, before any Up or Down. Without
+        // attached repositories there is no Replace, so Right goes from the row to Add.
         searchField.hover()
-        for _ in 0..<3 { searchField.typeKey(.leftArrow, modifierFlags: []) }
-        searchField.typeText("X")
-        XCTAssertEqual(searchField.value as? String, "primXary", "Left should move the caret before the keyboard enters the list.")
-        searchField.typeKey(.rightArrow, modifierFlags: [])
-        searchField.typeKey(.delete, modifierFlags: [])
-        searchField.typeKey(.delete, modifierFlags: [])
-        searchField.typeText("a")
-        XCTAssertEqual(searchField.value as? String, "primary", "Right should move the caret before the keyboard enters the list.")
-        XCTAssertTrue(primaryRow.waitToExist(timeout: 10))
-        XCTAssertFalse(element("conversation-repository-suggestion-primary-add").exists, "Editing the search leaves the row's buttons hidden.")
-        // Without attached repositories there is no Replace, so Right goes from the row to Add.
-        searchField.typeKey(.downArrow, modifierFlags: [])
         let primaryAddButton = element("conversation-repository-suggestion-primary-add")
+        searchField.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ primaryAddButton.exists && primaryAddButton.isSelected }, timeout: 5), "Right should highlight the first row's Add before any Up or Down.")
+        attachElementScreenshot(element("conversation-repository-picker"), named: "Right highlights the first row's Add right after searching")
+        XCTAssertEqual(searchField.value as? String, "primary", "Right should not edit the search.")
+        // Editing the search hides the row's buttons again.
+        searchField.typeKey(.delete, modifierFlags: [])
+        searchField.typeText("y")
+        XCTAssertTrue(primaryRow.waitToExist(timeout: 10))
+        XCTAssertTrue(waitUntil({ !primaryAddButton.exists }, timeout: 5), "Editing the search leaves the row's buttons hidden.")
+        searchField.typeKey(.downArrow, modifierFlags: [])
         XCTAssertTrue(primaryAddButton.waitToExist(timeout: 5), "Down should show the row's buttons without hovering it.")
         XCTAssertFalse(primaryAddButton.isSelected, "Down highlights the row itself.")
         searchField.typeKey(.rightArrow, modifierFlags: [])
@@ -632,6 +631,14 @@ extension PlayhouseUITests {
         let alternateSearch = element("conversation-repository-search")
         alternateSearch.hover()
         XCTAssertFalse(alternateReplace.exists, "The row buttons stay hidden until the keyboard or the pointer reaches the row.")
+        // Right reaches Replace as soon as the picker opens, before any Up or Down.
+        alternateSearch.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ alternateReplace.exists && alternateReplace.isSelected && !alternateAdd.isSelected }, timeout: 5),
+                      "Right should highlight the first row's Replace before any Up or Down.")
+        attachScreenshot(named: "Right highlights Replace right after the picker opens")
+        attachElementScreenshot(element("conversation-repository-picker"), named: "Picker with Replace highlighted right after opening")
+        alternateSearch.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !alternateReplace.isSelected && !alternateAdd.isSelected }, timeout: 5), "Left should step back to the row.")
         alternateSearch.typeKey(.downArrow, modifierFlags: [])
         XCTAssertTrue(alternateReplace.waitToExist(timeout: 5) && alternateAdd.exists, "Down should show the highlighted row's buttons without hovering it.")
         XCTAssertTrue(alternateReplace.isHittable && alternateAdd.isHittable)
