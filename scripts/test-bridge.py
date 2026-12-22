@@ -632,7 +632,7 @@ function Probe() {
       report(Playhouse.ui.openDiff(entry), "openDiff");
     });
   }
-  return h(Stack, { spacing: 4, align: "leading", group: true, testID: "probe" },
+  return h(Stack, { spacing: 4, align: "leading", group: true, fillHeight: true, testID: "probe" },
     h(Text, { testID: "probe-revision" }, workspace.revision === undefined ? "no workspace" : "revision " + workspace.revision),
     h(Text, { testID: "probe-open" }, workspace.openDiff ? "open " + workspace.openDiff.path : "no diff"),
     h(Text, { testID: "probe-rail" }, props.sidebar ? (props.sidebar.collapsed ? "rail" : "expanded") : "no sidebar"),
@@ -640,6 +640,8 @@ function Probe() {
     h(Text, { testID: "probe-state" }, "saved " + ((props.state || {}).clicks || 0)),
     h(Button, { testID: "probe-refresh", onPress: function () { report(Playhouse.ui.refreshWorkspace(), "refresh"); } }, h(Text, null, "Refresh")),
     h(Button, { testID: "probe-open-diff", onPress: openFirst }, h(Text, null, "Open first diff")),
+    h(Card, { testID: "drag-card", label: "Task reference", dragText: "Task 41", onPress: function () {} }, h(Text, null, "Task reference")),
+    h(Button, { testID: "probe-chat", onPress: function () { report(Playhouse.ui.toggleChat(), "chat"); } }, h(Text, null, "Chat")),
     h(Button, { testID: "probe-save", onPress: function () { report(Playhouse.setState("clicks", ((props.state || {}).clicks || 0) + 1), "save"); } }, h(Text, null, "Save")));
 }
 Playhouse.render(h(Probe));

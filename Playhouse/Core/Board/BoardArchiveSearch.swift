@@ -66,14 +66,12 @@ extension BoardTaskManager {
             }
             if !remaining.isEmpty {
                 let cancellation = ArchiveSearchCancellation()
-                let content = try await withTaskCancellationHandler {
+                let content = try await cancellation.run {
                     try await PlayhouseBackgroundOperation.run(priority: .userInitiated) {
                         try cancellation.check()
                         let result = try store.matches(Set(remaining), query: query, checkCancellation: cancellation.check)
                         return (remaining.filter { result.matches.contains($0) }, result.pending)
                     }
-                } onCancel: {
-                    cancellation.cancel()
                 }
                 ids.append(contentsOf: content.0)
                 if !content.1.isEmpty {
@@ -208,7 +206,12 @@ private final class ArchiveSearchCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
-    func cancel() {
+    // Keep the cancellation scope off the main actor across the thread hop.
+    func run<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
+        try await withTaskCancellationHandler(operation: operation, onCancel: cancel, isolation: nil)
+    }
+
+    private func cancel() {
         lock.withLock { cancelled = true }
     }
 

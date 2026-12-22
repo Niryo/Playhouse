@@ -123,19 +123,20 @@ private struct ChatSidebarClip: PHShape {
 package struct StandaloneChatPanel: PHView, Equatable {
     package let chat: StandaloneChat
     private let covered: Bool
+    package var embedded = false
     /// A new plugin editor's starting prompt.
     package var initialDraft: String? = nil
     package let onOpenTask: (UUID, String) -> Void
     package let onClose: () -> Void
 
     package static func == (lhs: StandaloneChatPanel, rhs: StandaloneChatPanel) -> Bool {
-        lhs.chat === rhs.chat && lhs.initialDraft == rhs.initialDraft && lhs.covered == rhs.covered
+        lhs.chat === rhs.chat && lhs.initialDraft == rhs.initialDraft && lhs.covered == rhs.covered && lhs.embedded == rhs.embedded
     }
 
     package var body: some PHView {
         TaskConversationView(
             task: chat, isNewTask: false,
-            initialDraft: initialDraft,
+            initialDraft: initialDraft, isPluginPageChat: embedded,
             onOpenTask: onOpenTask,
             onBack: onClose
         )
@@ -144,7 +145,8 @@ package struct StandaloneChatPanel: PHView, Equatable {
         .disabled(covered)
     }
 
-    package init(chat: StandaloneChat, covered: Bool = false, initialDraft: String? = nil, onOpenTask: @escaping (UUID, String) -> Void, onClose: @escaping () -> Void) {
+    package init(chat: StandaloneChat, embedded: Bool = false, covered: Bool = false, initialDraft: String? = nil, onOpenTask: @escaping (UUID, String) -> Void, onClose: @escaping () -> Void) {
+        self.embedded = embedded
         self.chat = chat
         self.covered = covered
         self.initialDraft = initialDraft
@@ -349,6 +351,7 @@ package struct KanbanBoardView: PHView {
     /// Where the board's sidebar and columns start, below the header and its divider.
     @PHState package var boardBodyTop: CGFloat = 0
     /// A modal, sidebar or page plugin opened from the board's sidebar.
+    @PHState private var chatPageID: String?
     @PHState package var openBoardPlugin: PluginRecord?
     @PHState package var pluginSetupPlacement: PluginPlacement?
     @PHState package var isStartingPluginTask = false
@@ -360,7 +363,7 @@ package struct KanbanBoardView: PHView {
     }
 
     package var isChatOverlayVisible: Bool {
-        isShowingChatSidebar && selectedTask == nil && chatTask != nil
+        isShowingChatSidebar && !hasPageChat && selectedTask == nil && chatTask != nil
     }
 
     package var body: some PHView {
@@ -878,8 +881,48 @@ package struct KanbanBoardView: PHView {
         .pluginPresentation(
             boardOnly($openBoardPlugin),
             props: mainSidebarPluginProps,
-            actions: boardPluginActions
+            actions: pageActions,
+            companion: pageChat
         )
+        .onChange(of: openBoardPlugin?.id) { _, _ in chatPageID = nil }
+    }
+
+    private var pageActions: PluginUIActions {
+        var actions = boardPluginActions
+        actions.toggleChat = {
+            guard let page = openBoardPlugin, page.presentationKind == .page else { return }
+            chatPageID = chatPageID == page.id ? nil : page.id
+        }
+        return actions
+    }
+
+    private var hasPageChat: Bool {
+        chatPageID != nil && openBoardPlugin?.id == chatPageID && openBoardPlugin?.presentationKind == .page
+    }
+
+    private var pageChat: PHAnyView? {
+        guard hasPageChat, selectedTask == nil else { return nil }
+        return PHAnyView(AtomOverlay(props: OverlayProps(align: "trailing"), common: AtomCommon(testID: "plugin-page-chat", fillWidth: true, fillHeight: true)) {
+            if let chatTask {
+                StandaloneChatPanel(chat: chatTask, embedded: true, onOpenTask: openTask(_:sending:)) {
+                    self.chatPageID = nil
+                }
+                .equatable()
+                .id(chatTask.id)
+            } else {
+                AtomSpinner()
+            }
+        } overlay: { PHEmptyView() }.task {
+            guard chatTask == nil else { return }
+            do {
+                let chat = try await loadStandaloneChat()
+                if !Task.isCancelled { chatTask = chat }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.chatPageID = nil
+                saveError = error.localizedDescription
+            }
+        })
     }
 
     /// The board's header, sidebar and columns.
@@ -1000,7 +1043,7 @@ package struct KanbanBoardView: PHView {
     package var standaloneChatOverlay: some PHView {
         PHGroup {
             // Keep the sidebar mounted so its scroll position and streaming reply survive opening a task.
-            if isShowingChatSidebar, let chatTask {
+            if isShowingChatSidebar, !hasPageChat, let chatTask {
                 // The Overlay is the accessibility container the identifier needs: without one,
                 // it replaces the conversation controls' own.
                 AtomOverlay(

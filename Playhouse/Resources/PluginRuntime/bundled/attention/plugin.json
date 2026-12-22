@@ -1,0 +1,23 @@
+{
+  "id": "attention",
+  "name": "Attention",
+  "icon": "tray",
+  "placement": "mainSidebar",
+  "presentation": "page",
+  "entry": "index.js",
+  "events": [
+    "app.launched",
+    "app.focus",
+    "task.statusChanged",
+    "plugin.stateChanged",
+    "agent.finished"
+  ],
+  "mcpTools": [
+    "mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql",
+    "mcp__claude_ai_Slack__slack_search_public_and_private",
+    "mcp__claude_ai_Slack__slack_read_thread",
+    "mcp__claude_ai_Gmail__search_threads",
+    "mcp__claude_ai_Gmail__get_thread",
+    "mcp__claude_ai_Google_Calendar__list_events"
+  ]
+}

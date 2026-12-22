@@ -1029,7 +1029,7 @@ extension PlayhouseUITests {
                 // Add Plugin Mode and Plugin Catalog read from one inset.
                 // Every built-in plugin's row leads with its icon, then its title.
                 let plugins = ["Changes — Conversation sidebar", "Pull request mode — Task card", "Pull requests — Task card",
-                               "Agents info — Main sidebar bottom", "Scheduled Tasks — Main sidebar", "Built-in Commands — Headless (slash commands only)"]
+                               "Agents info — Main sidebar bottom", "Scheduled Tasks — Main sidebar", "Built-in Commands — Headless (slash commands only)", "Attention — Main sidebar (Disabled)"]
                 let rows = (["Add Plugin Mode", "Plugin Catalog"] + plugins).map { item.menuItems[$0].frame }
                 let pixels = popupPixels(menuFrame, bands: rows.map { ($0.minY, $0.maxY) })
                 assertNoBlackCorners(pixels.corners, "The Plugins menu")

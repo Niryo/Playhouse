@@ -2,6 +2,21 @@ import Foundation
 import PlayhouseCore
 import PlayhouseUI
 
+extension PHView {
+    @PHViewBuilder
+    func cardDragText(_ text: String?) -> some PHView {
+        if let text, !text.isEmpty {
+            self.onDrag {
+                PHControlDiagnostic(control: "card.drag").activate(source: "drag_drop") {
+                    NSItemProvider(object: text as NSString)
+                }
+            }
+        } else {
+            self
+        }
+    }
+}
+
 package struct AtomPillPicker: PHView {
     @PHEnvironment(\.diagnosticTaskID) private var diagnosticTaskID
     package var props: PillPickerProps
@@ -124,6 +139,10 @@ package struct AtomCard<Content: PHView>: PHView {
     @PHViewBuilder package var content: () -> Content
 
     package var body: some PHView {
+        card.cardDragText(props.dragText)
+    }
+
+    private var card: some PHView {
         content()
             .padding(CGFloat(common.padding ?? CardProps.defaultPadding))
             .frame(maxWidth: common.fillWidth == true ? .infinity : nil, alignment: .leading)

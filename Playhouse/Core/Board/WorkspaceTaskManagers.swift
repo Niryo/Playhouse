@@ -60,9 +60,21 @@ package final class WorkspaceSettingsManager {
     package var pluginsRevision: Int { defaults.integer(forKey: WorkspaceSettings.pluginsRevisionKey) }
 
     /// The plugins the user disabled: listed, but neither shown nor run.
-    package var disabledPluginIDs: Set<String> { Set(defaults.stringArray(forKey: WorkspaceSettings.disabledPluginIDsKey) ?? []) }
+    package var disabledPluginIDs: Set<String> {
+        var ids = Set(defaults.stringArray(forKey: WorkspaceSettings.disabledPluginIDsKey) ?? [])
+        if defaults.bool(forKey: "attentionEnabled") {
+            ids.subtract(BuiltInPlugins.attentionIDs)
+        } else {
+            ids.formUnion(BuiltInPlugins.attentionIDs)
+        }
+        return ids
+    }
 
     package func setPluginEnabled(_ id: String, _ enabled: Bool) {
+        if BuiltInPlugins.attentionIDs.contains(id) {
+            defaults.set(enabled, forKey: "attentionEnabled")
+            return
+        }
         var disabled = disabledPluginIDs
         if enabled { disabled.remove(id) } else { disabled.insert(id) }
         defaults.set(disabled.sorted(), forKey: WorkspaceSettings.disabledPluginIDsKey)

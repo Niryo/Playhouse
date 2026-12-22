@@ -485,7 +485,7 @@ package struct TaskItemPluginRow: PHView {
     @PHAppStorage(WorkspaceSettings.appearanceKey, store: WorkspaceSettings.preferencesStore) private var appearance = "dark"
 
     private var hasInstalledPlugins: Bool {
-        (registry.plugins(for: .taskItem) + registry.inlinePlugins(for: .taskItem)).contains { !$0.builtIn }
+        (registry.plugins(for: .taskItem) + registry.inlinePlugins(for: .taskItem)).contains { !$0.isNativePlugin }
     }
 
     package var body: some PHView {

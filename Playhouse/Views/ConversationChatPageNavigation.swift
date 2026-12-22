@@ -343,7 +343,7 @@ extension TaskConversationView {
     /// line, which it redraws on both sides of the plus, it takes no height of its own.
     @PHViewBuilder
     package var newChatPageRuleButton: some PHView {
-        if showsNewChatPageButton {
+        if showsNewChatPageButton && !isPluginPageChat {
             // Fixed gaps rather than stack spacing: SwiftCrossUI shares a stack's free room between
             // its flexible children before taking out the spacing still to come, which put the
             // plus 8 points left of the rule's middle on Linux.
@@ -358,6 +358,48 @@ extension TaskConversationView {
                 AtomStack(common: AtomCommon(width: 8, height: 1)) {}
                 transcriptRule(opacity: Self.conversationDividerOpacity)
             }
+        }
+    }
+
+    package var pageChatToolbar: some PHView {
+        var items = chatPageAnchors.pages.reversed().map {
+            MenuProps.Item(id: $0.id, title: $0.title, testID: "chat-history-" + $0.id)
+        }
+        if chatPageAnchors.hasOlderPages { items.append(.init(id: "older", title: "Load older chats")) }
+        if items.isEmpty { items.append(.init(id: "empty", title: "No chats yet", disabled: true)) }
+        return AtomStack(props: StackProps(axis: "h", spacing: 10), common: AtomCommon(paddingY: 6)) {
+            AtomButton(props: ButtonProps(style: "bordered", disabled: isResponding || sendsNewChatPage || startsNewChatPage),
+                       common: AtomCommon(testID: "page-new-chat", help: "Start the next message without previous context"),
+                       action: {
+                           recalledChatPages.removeAll()
+                           startsNewChatPage = true
+                           returnToLatestMessages()
+                           isComposerFocused = true
+                       }) {
+                AtomText(props: TextProps(text: "New chat", size: 13))
+            }
+            AtomMenu(props: MenuProps(text: "History", indicator: true, items: [items], style: "automatic"),
+                     common: AtomCommon(testID: "page-chat-history")) { id in
+                if id == "older" { chatPageAnchors.loadOlder(); return }
+                guard let page = chatPageAnchors.pages.first(where: { $0.id == id }) else { return }
+                startsNewChatPage = false
+                jumpToChatPage(page)
+            }
+            AtomSpacer(props: SpacerProps(minLength: 0))
+            AtomText(props: TextProps(text: "Drop a task here", size: 12, color: "secondary"),
+                     common: AtomCommon(testID: "page-chat-drop", padding: 8))
+                .onDrop(of: [.plainText], isTargeted: nil) { providers in
+                    guard let provider = providers.first else { return false }
+                    _ = provider.loadObject(ofClass: NSString.self) { value, _ in
+                        guard let text = value as? String, !text.isEmpty else { return }
+                        DispatchQueue.main.async {
+                            PHControlDiagnostic(control: "chat.reference.drop").activate(source: "drag_drop") {
+                                applyPluginComposerEdit(.insertText(" " + text + " "))
+                            }
+                        }
+                    }
+                    return true
+                }
         }
     }
 

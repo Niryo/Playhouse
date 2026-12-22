@@ -529,6 +529,7 @@
           return hostCall("ui", "newTask", { schedule: options.schedule == null ? null : String(options.schedule) });
         },
         // Opens Login Items in System Settings, where the user allows scheduled runs. Only on the board.
+        toggleChat: function () { return hostCall("ui", "toggleChat", {}); },
         openLoginItems: function () { return hostCall("ui", "openLoginItems", {}); },
         composer: {
           setDraft: function (text) { return hostCall("ui", "composer.setDraft", { text: String(text) }); },
