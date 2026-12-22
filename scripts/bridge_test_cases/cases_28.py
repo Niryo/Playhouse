@@ -559,6 +559,27 @@ class BridgeTestCases28:
         self.assertIn("assistant", [message["role"] for message in chat["messages"]])
         self.assertEqual(chat["task"]["id"], chat_id, "A chat's opening read returns the chat beside its messages.")
 
+        image = self.data_directory / "reopen.png"
+        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082"))
+        for subject, history in ((task_id, opened), (chat_id, chat)):
+            self.assert_success(self.call_cli("task", "draft", subject, "--text", "Return to conversation")[0])
+            latest = self.assert_success(self.call_cli(
+                "conversation", "history", subject, "--limit", "1", "--include-task", extra_environment=env
+            )[0])
+            self.assertEqual([(m["role"], m["text"]) for m in latest["messages"]],
+                             [("assistant", history["messages"][-1]["text"])])
+            self.assertEqual(latest["task"]["id"], subject)
+            self.assertEqual(latest["task"]["savedPrompt"], "Return to conversation")
+            self.assert_success(self.call_cli("task", "draft", subject, "--text", "Resumed")[0])
+            self.assertEqual(self.assert_success(self.call_cli(
+                "conversation", "history", subject, "--include-task", extra_environment=env
+            )[0])["task"]["savedPrompt"], "Resumed")
+            self.assert_success(self.call_cli("task", "draft", subject, "--text", "External", "--image", image)[0])
+            for _ in range(2):
+                again = self.assert_success(self.call_cli("conversation", "history", subject, "--include-task", extra_environment=env)[0])
+                self.assertEqual(again["task"]["savedPrompt"], "External")
+                self.assertEqual(len(again["task"]["draftImageDataURLs"]), 1)
+
         # A submitted prompt whose turn never started is reconciled by the same read.
         never_started = self.create_task(title="Opened never-started prompt")["id"]
         submitted = "Submitted before Playhouse restarted."

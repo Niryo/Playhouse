@@ -302,6 +302,7 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
     package var mentions = ChatEditorMentions()
     /// The Skills, Plan mode and stop buttons' keyboard shortcuts; the catalog's copy takes none.
     package var keyboardShortcuts = false
+    package var showsToolbar = true
 
     package var body: some PHView {
         AtomPanel(
@@ -322,7 +323,11 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
                     onSelectionChange: actions.selectionChange, mentions: mentions
                 )
             }
-            toolbar
+            if showsToolbar {
+                toolbar
+            } else {
+                AtomStack(common: AtomCommon(height: 28, fillWidth: true)) {}
+            }
         }
     }
 
@@ -550,7 +555,7 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
     private let liveModelPicker: (() -> ComposerModel.ModelPicker?)?
     private let liveDraft: (() -> String)?
 
-    package init(model: ComposerModel, actions: ComposerActions = ComposerActions(), @PHViewBuilder header: @escaping () -> Header, @PHViewBuilder scheduleContent: @escaping () -> ScheduleContent, pluginActions: PHAnyView? = nil, mentions: ChatEditorMentions = ChatEditorMentions(), keyboardShortcuts: Bool = false, liveModelPicker: (() -> ComposerModel.ModelPicker?)? = nil, liveDraft: (() -> String)? = nil) {
+    package init(model: ComposerModel, actions: ComposerActions = ComposerActions(), @PHViewBuilder header: @escaping () -> Header, @PHViewBuilder scheduleContent: @escaping () -> ScheduleContent, pluginActions: PHAnyView? = nil, mentions: ChatEditorMentions = ChatEditorMentions(), keyboardShortcuts: Bool = false, showsToolbar: Bool = true, liveModelPicker: (() -> ComposerModel.ModelPicker?)? = nil, liveDraft: (() -> String)? = nil) {
         self.model = model
         self.actions = actions
         self.header = header
@@ -558,6 +563,7 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
         self.pluginActions = pluginActions
         self.mentions = mentions
         self.keyboardShortcuts = keyboardShortcuts
+        self.showsToolbar = showsToolbar
         self.liveModelPicker = liveModelPicker
         self.liveDraft = liveDraft
     }

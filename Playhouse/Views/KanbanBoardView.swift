@@ -122,14 +122,13 @@ private struct ChatSidebarClip: PHShape {
 /// board's state storage, so an older copy of them stays valid.
 package struct StandaloneChatPanel: PHView, Equatable {
     package let chat: StandaloneChat
-    private let covered: Bool
     /// A new plugin editor's starting prompt.
     package var initialDraft: String? = nil
     package let onOpenTask: (UUID, String) -> Void
     package let onClose: () -> Void
 
     package static func == (lhs: StandaloneChatPanel, rhs: StandaloneChatPanel) -> Bool {
-        lhs.chat === rhs.chat && lhs.initialDraft == rhs.initialDraft && lhs.covered == rhs.covered
+        lhs.chat === rhs.chat && lhs.initialDraft == rhs.initialDraft
     }
 
     package var body: some PHView {
@@ -139,14 +138,10 @@ package struct StandaloneChatPanel: PHView, Equatable {
             onOpenTask: onOpenTask,
             onBack: onClose
         )
-        .environment(\.isKeptAliveHidden, covered)
-        .accessibilityHidden(covered)
-        .disabled(covered)
     }
 
-    package init(chat: StandaloneChat, covered: Bool = false, initialDraft: String? = nil, onOpenTask: @escaping (UUID, String) -> Void, onClose: @escaping () -> Void) {
+    package init(chat: StandaloneChat, initialDraft: String? = nil, onOpenTask: @escaping (UUID, String) -> Void, onClose: @escaping () -> Void) {
         self.chat = chat
-        self.covered = covered
         self.initialDraft = initialDraft
         self.onOpenTask = onOpenTask
         self.onClose = onClose
@@ -300,8 +295,16 @@ package struct KanbanBoardView: PHView {
     @PHState package var lifecycleResetNotice: String?
     @PHState package var draggedTaskID: UUID?
     @PHState package var selectedTask: BoardTask?
-    /// The task whose conversation just closed, kept mounted and hidden until the board's frame
-    /// is on screen, so going back shows the board first and tears the conversation down after.
+    /// At most one recent task and one chat. The expiry tasks live on the
+    /// board so re-opening cancels eviction and a different task replaces it.
+    private var retainRecentPanels: Bool {
+        #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+        ProcessInfo.processInfo.environment["PLAYHOUSE_BENCHMARK_REMOUNT"] != "1"
+        #else
+        true
+        #endif
+    }
+    @PHState private var keepingChat = false
     @PHState private var closingTask: BoardTask?
     @PHState package var isSelectedTaskNew = false
     @PHState package var taskBeingRenamed: BoardTask?
@@ -365,6 +368,9 @@ package struct KanbanBoardView: PHView {
 
     package var body: some PHView {
         mainContent
+        #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+            .onAppear { TranscriptBenchmarkHooks.board = self }
+        #endif
     }
 
     package func conversationView(for selectedTask: BoardTask) -> some PHView {
@@ -376,15 +382,7 @@ package struct KanbanBoardView: PHView {
         ) {
             self.skillFixPrompts[selectedTask.id] = nil
             #if os(macOS)
-            // The board's update and frame run when this turn of the run loop goes idle; a
-            // queued block could still run before them, a short wait can't. For that wait the
-            // hidden conversation keeps its keyboard focus: telling it it is hidden would
-            // rebuild it, the very cost this defers.
-            self.closingTask = selectedTask
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(50))
-                if self.closingTask?.id == selectedTask.id { self.closingTask = nil }
-            }
+            self.closingTask = self.isSelectedTaskNew || !retainRecentPanels ? nil : selectedTask
             #endif
             self.selectedTask = nil
             self.isSelectedTaskNew = false
@@ -802,8 +800,7 @@ package struct KanbanBoardView: PHView {
                     .accessibilityHidden(isBoardCovered)
                     .environment(\.isKeptAliveHidden, isBoardCovered)
 
-                    // A closing conversation stays where it was (its identity unchanged), hidden,
-                    // for the frame that shows the board, and is removed on the next turn.
+                    // The hidden editor must relinquish input as the board becomes visible.
                     if let shownTask = selectedTask ?? closingTask {
                         AtomStack(props: StackProps(axis: "z"), common: AtomCommon(
                             fillWidth: true, fillHeight: true, opacity: selectedTask == nil ? 0 : 1,
@@ -812,6 +809,15 @@ package struct KanbanBoardView: PHView {
                             conversationView(for: shownTask)
                         }
                         .accessibilityHidden(selectedTask == nil)
+                        .environment(\.isKeptAliveHidden, selectedTask == nil)
+                        .task(id: selectedTask?.id) {
+                            if selectedTask != nil {
+                                closingTask = nil
+                                return
+                            }
+                            try? await Task.sleep(for: .seconds(10))
+                            if !Task.isCancelled { closingTask = nil }
+                        }
                     }
                     #else
                     // GTK's replacing page already retains the board.
@@ -852,7 +858,6 @@ package struct KanbanBoardView: PHView {
             }
             .zIndex(2)
         }
-        .animation(.easeInOut(duration: 0.22), value: isShowingChatSidebar)
         .task(id: draggedTaskID) {
             // SwiftUI reports no end for a drag that lands outside every drop target (for
             // example a card dropped back in place), and the drag session consumes the
@@ -998,15 +1003,16 @@ package struct KanbanBoardView: PHView {
     }
 
     package var standaloneChatOverlay: some PHView {
-        PHGroup {
+        let hidden = selectedTask != nil || !isShowingChatSidebar
+        return PHGroup {
             // Keep the sidebar mounted so its scroll position and streaming reply survive opening a task.
-            if isShowingChatSidebar, let chatTask {
+            if isShowingChatSidebar || keepingChat, let chatTask {
                 // The Overlay is the accessibility container the identifier needs: without one,
                 // it replaces the conversation controls' own.
                 AtomOverlay(
                     props: OverlayProps(align: "trailing"),
-                    common: AtomCommon(testID: "chat-sidebar", opacity: selectedTask == nil ? 1 : 0,
-                                       passThrough: selectedTask != nil)
+                    common: AtomCommon(testID: "chat-sidebar", opacity: hidden ? 0 : 1,
+                                       passThrough: hidden)
                 ) {
                     AtomStack(props: StackProps(align: "leading"), common: AtomCommon(fillHeight: true, frameAlign: "topLeading")) {
                         // While the edge moves, the chat keeps the width it was last laid out at, and the panel
@@ -1032,14 +1038,23 @@ package struct KanbanBoardView: PHView {
                 }
                 .transition(.move(edge: .leading).combined(with: .opacity))
                 .id(chatTask.id)
-                .accessibilityHidden(selectedTask != nil)
-                .disabled(selectedTask != nil)
+                .accessibilityHidden(hidden)
+                .environment(\.isKeptAliveHidden, hidden)
+                #if os(macOS)
+                .task(id: isShowingChatSidebar) {
+                    guard retainRecentPanels else { return }
+                    keepingChat = true
+                    guard !isShowingChatSidebar else { return }
+                    try? await Task.sleep(for: .seconds(10))
+                    if !Task.isCancelled { keepingChat = false }
+                }
+                #endif
             }
         }
     }
 
     private func standaloneChatPanel(_ chatTask: StandaloneChat) -> some PHView {
-        StandaloneChatPanel(chat: chatTask, covered: selectedTask != nil, onOpenTask: openTask(_:sending:)) {
+        StandaloneChatPanel(chat: chatTask, onOpenTask: openTask(_:sending:)) {
             setChatSidebarVisible(false)
         }
         .equatable()

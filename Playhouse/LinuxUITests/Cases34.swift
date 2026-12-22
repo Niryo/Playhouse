@@ -909,7 +909,47 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(45), "The stored messages replace the loading state.") { try self.transcriptMessage(reply) != nil }
         try assert(try query("conversation-history-loading") == nil, "The loading state is gone once the messages are in.")
         try assert(try query("empty-conversation") == nil, "A conversation with messages is not empty.")
+        _ = try waitFor("message-composer")
+        _ = try waitFor("composer-attach-button")
+        try waitUntil(timeout: .seconds(10), "Task sidebar appears") {
+            try self.query("task-sidebar") != nil || self.query("task-sidebar-collapsed") != nil
+        }
         try attach("The stored messages replace the loading state")
+        try replaceComposerText(with: "Return to task")
+        try click(waitFor("back-to-board-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        try open(taskID)
+        try waitUntil(timeout: .seconds(65), "The task reply survives reopening.") {
+            try self.transcriptMessage(reply) != nil || self.transcriptContains(reply)
+        }
+        _ = try waitFor("message-composer") { $0.text == "Return to task" || $0.value == "Return to task" }
+        try replaceComposerText(with: "Resumed task")
+        _ = try waitFor("composer-attach-button")
+        try waitUntil(timeout: .seconds(10), "Task sidebar appears") {
+            try self.query("task-sidebar") != nil || self.query("task-sidebar-collapsed") != nil
+        }
+        try attach("Reopened task accepts input alongside the latest reply")
+        try click(waitFor("back-to-board-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        let externalImage = fixture.root.appendingPathComponent("reopen.png")
+        try Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=")?.write(to: externalImage)
+        _ = try cli(["task", "draft", taskID, "--text", "External task", "--image", externalImage.path])
+        try open(taskID)
+        try waitUntil(timeout: .seconds(65), "Newer task draft is restored") {
+            let field = try self.query("message-composer")
+            return field?.value == "External task" || field?.text == "External task"
+        }
+        try click(waitFor("pending-chat-image-*"))
+        _ = try waitFor("chat-image-full-size")
+        try attach("Externally restored attachment opens from the composer")
+        try click(waitFor("close-chat-image-viewer"))
+        try waitForAbsence("chat-image-full-size", timeout: .seconds(10))
+        try click(waitFor("back-to-board-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        let externalTask = try cli(["conversation", "history", taskID, "--include-task"])
+        try assert((externalTask["task"] as? [String: Any])?["savedPrompt"] as? String == "External task", "Closing preserves the newer task draft.")
+        try assert(((externalTask["task"] as? [String: Any])?["draftImageDataURLs"] as? [String])?.count == 1, "Back preserves the attachment.")
+        try open(taskID)
 
         // A task with no messages loads too, and shows its empty state only once it has.
         let neverStarted = "Opened never-started prompt"
@@ -968,7 +1008,35 @@ extension LinuxUIFixture {
         }
         try assert(try query("conversation-history-loading") == nil, "The loading state is gone once the chat's messages are in.")
         try assert(try query("empty-conversation") == nil, "A chat with messages never shows its empty state.")
+        _ = try waitFor("message-composer")
+        _ = try waitFor("composer-attach-button")
         try attach("The standalone chat's messages replace the loading state")
+        try replaceComposerText(with: "Return to chat")
+        try click(waitFor("chat-sidebar-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        try click(waitFor("chat-sidebar-button"))
+        try waitUntil(timeout: .seconds(65), "The chat reply survives reopening.") {
+            try self.transcriptMessage(chatReply) != nil || self.transcriptContains(chatReply)
+        }
+        _ = try waitFor("message-composer") { $0.text == "Return to chat" || $0.value == "Return to chat" }
+        try replaceComposerText(with: "Resumed chat")
+        _ = try waitFor("composer-attach-button")
+        try attach("Reopened chat accepts input alongside the latest reply")
+        try replaceComposerText(with: "Resumed chatx")
+        try replaceComposerText(with: "Resumed chat")
+        try click(waitFor("chat-sidebar-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        _ = try cli(["task", "draft", chatID, "--text", "External chat", "--image", externalImage.path])
+        try click(waitFor("chat-sidebar-button"))
+        try waitUntil(timeout: .seconds(65), "Newer chat draft is restored") {
+            let field = try self.query("message-composer")
+            return field?.value == "External chat" || field?.text == "External chat"
+        }
+        try click(waitFor("chat-sidebar-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        let externalChat = try cli(["conversation", "history", chatID, "--include-task"])
+        try assert((externalChat["task"] as? [String: Any])?["savedPrompt"] as? String == "External chat", "Closing preserves the newer chat draft.")
+        try assert(((externalChat["task"] as? [String: Any])?["draftImageDataURLs"] as? [String])?.count == 1, "Back preserves the attachment.")
     }
 }
 

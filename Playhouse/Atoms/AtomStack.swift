@@ -23,30 +23,35 @@ package struct AtomStack<Content: PHView>: PHView {
                 .atomCommon(gtkLayout, atom: atom)
         }
         #else
-        PHGroup {
-            if !props.hasSurface {
-                stack
-                    .atomCommon(common, atom: atom, group: props.group == true, combine: props.combine == true, summary: props.summary == true)
-            } else if props.topCorners == true {
-                let radius = CGFloat(props.cornerRadius ?? 0)
-                surfaced(PHUnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius))
-            } else if props.capsule == true {
-                surfaced(PHCapsule())
-            } else {
-                surfaced(PHRoundedRectangle.phContinuous(cornerRadius: CGFloat(props.cornerRadius ?? 0)))
-            }
-        }
-        .modifier(Applied(when: props.collapsed != nil) {
-            $0.frame(height: props.collapsed == true ? 0 : nil, alignment: .top)
-        })
-        .atomFont(AtomFont.font(size: props.textSize, weight: nil))
-        .atomForeground(props.textColor)
-        .modifier(Applied(when: pointerChanged != nil || props.hitSurface == true) { $0.contentShape(PHRectangle()) })
-        .modifier(Applied(when: pointerChanged != nil) { $0.phOnHover { pointerChanged?($0) } })
-        // A place an enclosing Scroll's `scrollTo` reaches.
-        .modifier(Applied(when: props.scrollID != nil) { $0.id(props.scrollID ?? "") })
+        macStack
         #endif
     }
+
+    #if os(macOS)
+    private var macStack: PHAnyView {
+        var view: PHAnyView
+        if !props.hasSurface {
+            view = PHAnyView(stack.atomCommon(common, atom: atom, group: props.group == true, combine: props.combine == true, summary: props.summary == true))
+        } else if props.topCorners == true {
+            let radius = CGFloat(props.cornerRadius ?? 0)
+            view = PHAnyView(surfaced(PHUnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)))
+        } else if props.capsule == true {
+            view = PHAnyView(surfaced(PHCapsule()))
+        } else {
+            view = PHAnyView(surfaced(PHRoundedRectangle.phContinuous(cornerRadius: CGFloat(props.cornerRadius ?? 0))))
+        }
+        if let collapsed = props.collapsed {
+            view = PHAnyView(view.frame(height: collapsed ? 0 : nil, alignment: .top))
+        }
+        if let font = AtomFont.font(size: props.textSize, weight: nil) { view = PHAnyView(view.font(font)) }
+        if let color = AtomColor.style(props.textColor) { view = PHAnyView(view.foregroundStyle(color)) }
+        if pointerChanged != nil || props.hitSurface == true { view = PHAnyView(view.contentShape(PHRectangle())) }
+        if let pointerChanged { view = PHAnyView(view.phOnHover { pointerChanged($0) }) }
+        if let id = props.scrollID { view = PHAnyView(view.id(id)) }
+        return view
+    }
+    #endif
+
 
     #if os(Linux)
     /// A leading-aligned column with a fixed width may contain a wider row. Keep the row's leading

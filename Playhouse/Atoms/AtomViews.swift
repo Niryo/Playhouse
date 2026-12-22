@@ -143,6 +143,15 @@ package struct AtomCommonModifier: PHViewModifier {
     package var frame = true
 
     package func body(content: Content) -> some PHView {
+        #if os(macOS)
+        var view = PHAnyView(content)
+        if frame { view = PHAnyView(view.atomFrame(common)) }
+        if let help = common.help { view = PHAnyView(view.nativeHelp(help)) }
+        view = PHAnyView(view.allowsHitTesting(common.passThrough != true))
+        view = PHAnyView(view.modifier(AtomAccessibility(common: common, group: group, combine: combine, summary: summary)))
+        if let priority = common.layoutPriority { return PHAnyView(view.atomHighlight(atom).layoutPriority(priority)) }
+        return PHAnyView(view.atomHighlight(atom))
+        #else
         content
             .modifier(Applied(when: frame) { $0.atomFrame(common) })
             .modifier(OptionalHelp(text: common.help))
@@ -150,6 +159,7 @@ package struct AtomCommonModifier: PHViewModifier {
             .modifier(AtomAccessibility(common: common, group: group, combine: combine, summary: summary))
             .atomHighlight(atom)
             .modifier(Applied(when: common.layoutPriority != nil) { $0.layoutPriority(common.layoutPriority ?? 0) })
+        #endif
     }
 
     package init(common: AtomCommon, atom: AtomType, group: Bool = false, combine: Bool = false, summary: Bool = false, frame: Bool = true) {
@@ -183,6 +193,34 @@ package struct AtomAccessibility: PHViewModifier {
     package var summary = false
 
     package func body(content: Content) -> some PHView {
+        #if os(macOS)
+        var view = PHAnyView(content)
+        if group && !combine && !summary {
+            view = PHAnyView(view.accessibilityElement(children: .contain))
+        }
+        if combine && !summary {
+            view = PHAnyView(view.accessibilityElement(children: .combine))
+        }
+        if summary {
+            view = PHAnyView(view.accessibilityElement(children: .ignore))
+        }
+        if common.label != nil {
+            view = PHAnyView(view.accessibilityLabel(common.label ?? ""))
+        }
+        if common.value != nil {
+            view = PHAnyView(view.accessibilityValue(common.value ?? ""))
+        }
+        if common.hint != nil {
+            view = PHAnyView(view.accessibilityHint(common.hint ?? ""))
+        }
+        if common.testID != nil {
+            view = PHAnyView(view.accessibilityIdentifier(common.testID ?? ""))
+        }
+        if common.decorative == true {
+            view = PHAnyView(view.accessibilityHidden(true))
+        }
+        return view
+        #else
         content
             .modifier(Applied(when: group && !combine && !summary) { $0.accessibilityElement(children: .contain) })
             .modifier(Applied(when: combine && !summary) { $0.accessibilityElement(children: .combine) })
@@ -192,6 +230,7 @@ package struct AtomAccessibility: PHViewModifier {
             .modifier(Applied(when: common.hint != nil) { $0.accessibilityHint(common.hint ?? "") })
             .modifier(Applied(when: common.testID != nil) { $0.accessibilityIdentifier(common.testID ?? "") })
             .modifier(Applied(when: common.decorative == true) { $0.accessibilityHidden(true) })
+        #endif
     }
 
     package init(common: AtomCommon, group: Bool, combine: Bool, summary: Bool = false) {
@@ -230,6 +269,55 @@ extension PHView {
     /// `maxWidth` or `maxHeight` frame when `frameAlign` is unset (a surfaced
     /// Stack passes where its children sit).
     package func atomFrame(_ common: AtomCommon, stretchAlignment: PHAlignment? = nil) -> some PHView {
+        #if os(macOS)
+        let named = AtomAlignment.alignment(common.frameAlign)
+        let stretches = common.fillWidth == true || common.fillHeight == true || common.maxWidth != nil || common.maxHeight != nil
+        // Each conditional ViewModifier creates a SwiftUI node even when
+        // inactive. Preserve the ordering, building only the requested layers.
+        var view = PHAnyView(self)
+        if common.paddingX != nil {
+            view = PHAnyView(view.padding(.horizontal, CGFloat(common.paddingX ?? 0)))
+        }
+        if common.paddingY != nil {
+            view = PHAnyView(view.padding(.vertical, CGFloat(common.paddingY ?? 0)))
+        }
+        if common.hasEdgePadding {
+            view = PHAnyView(view.padding(PHEdgeInsets(
+                    top: CGFloat(common.paddingTop ?? 0), leading: CGFloat(common.paddingLeading ?? 0),
+                    bottom: CGFloat(common.paddingBottom ?? 0), trailing: CGFloat(common.paddingTrailing ?? 0)
+                )))
+        }
+        if common.width != nil || common.height != nil {
+            view = PHAnyView(view.frame(width: common.width.map { CGFloat($0) }, height: common.height.map { CGFloat($0) }, alignment: named ?? .center))
+        }
+        if common.minWidth != nil || common.minHeight != nil {
+            let child = view
+            view = PHAnyView(AtomMinSize(minWidth: common.minWidth.map { CGFloat($0) }, minHeight: common.minHeight.map { CGFloat($0) }) { child })
+        }
+        if stretches {
+            view = PHAnyView(view.frame(
+                    maxWidth: common.maxWidth.map { CGFloat($0) } ?? (common.fillWidth == true ? .infinity : nil),
+                    maxHeight: common.maxHeight.map { CGFloat($0) } ?? (common.fillHeight == true ? .infinity : nil),
+                    alignment: named ?? stretchAlignment ?? PHAlignment(horizontal: common.fillWidth == true ? .leading : .center, vertical: .center)
+                ))
+        }
+        if common.padding != nil {
+            view = PHAnyView(view.padding(CGFloat(common.padding ?? 0)))
+        }
+        if common.opacity != nil {
+            view = PHAnyView(view.opacity(common.opacity ?? 1))
+        }
+        if common.fixedHeight == true {
+            view = PHAnyView(view.fixedSize(horizontal: false, vertical: true))
+        }
+        if common.scale != nil {
+            view = PHAnyView(view.scaleEffect(CGFloat(common.scale ?? 1)))
+        }
+        if common.fixedSize == true {
+            view = PHAnyView(view.fixedSize())
+        }
+        return view
+        #else
         let named = AtomAlignment.alignment(common.frameAlign)
         let stretches = common.fillWidth == true || common.fillHeight == true || common.maxWidth != nil || common.maxHeight != nil
         let padded = self
@@ -261,6 +349,7 @@ extension PHView {
             .modifier(Applied(when: common.fixedHeight == true) { $0.fixedSize(horizontal: false, vertical: true) })
             .modifier(Applied(when: common.scale != nil) { $0.scaleEffect(CGFloat(common.scale ?? 1)) })
             .modifier(Applied(when: common.fixedSize == true) { $0.fixedSize() })
+        #endif
     }
 
     @PHViewBuilder

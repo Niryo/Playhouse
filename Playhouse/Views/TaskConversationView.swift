@@ -12,14 +12,13 @@ import PlayhouseUI
 /// the width its text was just laid out for, and drawing reuses that layout.
 
 package struct TaskConversationView: PHView {
-    @PHEnvironment(\.isKeptAliveHidden) package var isKeptAliveHidden
 
     package struct PendingImage: Identifiable {
         package let id = UUID()
         package let dataURL: String
-        package let image: PHPlatformImage
+        package var image: PHPlatformImage?
 
-        package init(dataURL: String, image: PHPlatformImage) {
+        package init(dataURL: String, image: PHPlatformImage? = nil) {
             self.dataURL = dataURL
             self.image = image
         }
@@ -750,6 +749,17 @@ package struct TaskConversationView: PHView {
         GoalGenerationStore.timeBaselineKey(taskID: task.id)
     }
 
+    /// Leave the transcript and native editor mounted from the first frame.
+    /// The inspector and toolbar take their usual space while history arrives.
+    @PHState private var didShowHistory = false
+    package var showConversationControls: Bool {
+        #if os(macOS)
+        didShowHistory || isNewTask || isReadOnly || presentScheduleOnAppear != nil || isPluginAddModeOn
+        #else
+        true
+        #endif
+    }
+
     /// The first part of `body`'s modifier chain, split off so the type checker handles each part in time.
     private var conversationBase: some PHView {
         AtomStack(props: StackProps(fill: "window")) {
@@ -763,7 +773,11 @@ package struct TaskConversationView: PHView {
                     // its width, so opening it never reflows the transcript or the composer.
                     AtomOverlay(props: OverlayProps(align: "trailing")) {
                         AtomStack(props: StackProps(axis: "h", spacing: 0)) {
-                            taskSidebar
+                            if showConversationControls {
+                                taskSidebar
+                            } else {
+                                AtomStack(common: AtomCommon(width: Double(isTaskSidebarShownCollapsed ? Self.collapsedSidebarWidth : Self.expandedSidebarWidth), fillHeight: true)) {}
+                            }
 
                             AtomStack(props: StackProps(fill: "primary", fillOpacity: 0.08), common: AtomCommon(width: 1, fillHeight: true)) {}
 
@@ -994,6 +1008,11 @@ package struct TaskConversationView: PHView {
                 isResponding = false
             }
         }
+        .onChange(of: task.draftEditedAt) { previous, revision in
+            guard let revision, revision > (previous ?? .distantPast),
+                  revision > (composerDraft.lastSavedDraftEdit ?? .distantPast) else { return }
+            reconcileRetainedDraft()
+        }
         .onChange(of: task.hasUnsentDraft) { wasUnsent, isUnsent in
             // A scheduled message waits in the composer as its draft. When the scheduler sends
             // it, the saved draft becomes the sent prompt, and the composer still showing that
@@ -1083,22 +1102,40 @@ package struct TaskConversationView: PHView {
             // follows the newest message then.
             Task { @MainActor in await refreshGoalAfterTurn(completedTurnID: nil, skipsWithoutGoal: true) }
         }
+        #if os(macOS)
+        .task(id: hasLoadedConversation) {
+            guard !showConversationControls else { return }
+            // Don't hold controls indefinitely behind a slow history read.
+            try? await Task.sleep(for: .milliseconds(hasLoadedConversation ? 17 : 250))
+            if !Task.isCancelled { didShowHistory = true }
+        }
+        #endif
         .task(id: hasLoadedConversation ? modelContext.changeRevision : nil) {
             guard hasLoadedConversation else { return }
             refreshArtifacts()
         }
-        .task(id: WorkspaceWatchKey(roots: task.workspaceRootPaths, isWatched: !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty)) {
-            guard !Task.isCancelled else { return }
-            workspaceWatcher.replace(with: nil)
-            // Only a sidebar plugin reads the folders.
-            guard !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty else { return }
-            let watchPaths = await WorkspaceChangeWatcher.watchPaths(workspaceRoots: task.workspaceRootPaths)
-            guard !Task.isCancelled else { return }
-            workspaceWatcher.replace(with: WorkspaceChangeWatcher(paths: watchPaths) {
-                Task { await refreshWorkspaceChanges() }
-            })
-            await refreshWorkspaceChanges()
-        }
+        .modifier(ConversationVisibility(
+            roots: task.workspaceRootPaths,
+            watchesWorkspace: !pluginRegistry.inlinePlugins(for: .conversationSidebar).isEmpty,
+            watcher: workspaceWatcher,
+            refresh: { await refreshWorkspaceChanges() },
+            visibilityChanged: { hidden in
+                transcriptScroll.setKeptAliveHidden(hidden)
+                if !hidden { reconcileRetainedDraft() }
+                #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
+                if !hidden && hasLoadedConversation {
+                    TranscriptBenchmarkHooks.install(self)
+                    TranscriptBenchmarkHooks.historyApplied?(storedConversationMessageCount)
+                }
+                #endif
+                guard hidden else { return }
+                isComposerFocused = false
+                resetChatPageAnchorsHover()
+                if !isReadOnly && isDraftUnsaved {
+                    persistDraft(reportingErrors: false, origin: "view_hidden")
+                }
+            }
+        ))
         .onDisappear {
             recordDraftEvent("disappeared", origin: "view", fields: ["draftBytes": String(draft.utf8.count)])
             workspaceWatcher.replace(with: nil)
@@ -1349,5 +1386,30 @@ private struct ConversationImageViewer: PHView {
                 #endif
             }
         )
+    }
+}
+
+/// Keep the visibility dependency outside the large conversation body.
+private struct ConversationVisibility: PHViewModifier {
+    @PHEnvironment(\.isKeptAliveHidden) private var hidden
+    let roots: [String]
+    let watchesWorkspace: Bool
+    let watcher: WorkspaceWatchLifetime
+    let refresh: @MainActor () async -> Void
+    let visibilityChanged: @MainActor (Bool) -> Void
+
+    func body(content: Content) -> some PHView {
+        content
+            .onAppear { if hidden { visibilityChanged(true) } }
+            .onChange(of: hidden) { _, value in visibilityChanged(value) }
+            .task(id: WorkspaceWatchKey(roots: roots, isWatched: !hidden && watchesWorkspace)) {
+                guard !Task.isCancelled else { return }
+                watcher.replace(with: nil)
+                guard !hidden && watchesWorkspace else { return }
+                let paths = await WorkspaceChangeWatcher.watchPaths(workspaceRoots: roots)
+                guard !Task.isCancelled else { return }
+                watcher.replace(with: WorkspaceChangeWatcher(paths: paths) { [refresh] in Task { await refresh() } })
+                await refresh()
+            }
     }
 }

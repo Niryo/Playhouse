@@ -250,7 +250,7 @@ enum TranscriptBenchmark {
         let sorted = values.sorted()
         func percentile(_ p: Double) -> Double { sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * p).rounded()))] }
         return ["count": Double(values.count), "mean": values.reduce(0, +) / Double(values.count),
-                "median": percentile(0.5), "p95": percentile(0.95), "max": sorted.last ?? 0]
+                "median": percentile(0.5), "p95": percentile(0.95), "p99": percentile(0.99), "max": sorted.last ?? 0]
     }
 
     @MainActor
@@ -258,6 +258,10 @@ enum TranscriptBenchmark {
         static var current: Runner?
         let outputPath: String
         var results: [String: Any] = [:]
+        // A non-frontmost benchmark process otherwise enters App Nap after
+        // about 30 seconds, coalescing timers and throttling the UI thread.
+        private let activity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "Measure interactive transcript latency")
         let meter = BusyMeter()
         var window: NSWindow?
         var frameTimer: Timer?
@@ -338,6 +342,10 @@ enum TranscriptBenchmark {
             // streaming, longer, for profiling it.
             if ProcessInfo.processInfo.environment["PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY"] == "real-streaming" {
                 Task { await realTranscript(streamingOnly: true) }
+                return
+            }
+            if ["task", "chat"].contains(ProcessInfo.processInfo.environment["PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY"] ?? "") {
+                Task { await realTranscript() }
                 return
             }
             let baseline = footprintMB()
@@ -488,9 +496,9 @@ enum TranscriptBenchmark {
             var lines: [String] = []
             for message in fixture(turns: turns, idPrefix: "real") {
                 let line: [String: Any] = message.isUser
-                    ? ["type": "user", "sessionId": sessionID, "cwd": NSTemporaryDirectory(),
+                    ? ["type": "user", "sessionId": sessionID, "cwd": directory.path,
                        "message": ["role": "user", "content": message.text]]
-                    : ["type": "assistant", "sessionId": sessionID, "cwd": NSTemporaryDirectory(),
+                    : ["type": "assistant", "sessionId": sessionID, "cwd": directory.path,
                        "message": ["id": "msg-\(message.id)", "role": "assistant", "model": "claude-benchmark",
                                    "content": [["type": "text", "text": message.text]]]]
                 lines.append(String(decoding: try JSONSerialization.data(withJSONObject: line), as: UTF8.self))
@@ -500,9 +508,14 @@ enum TranscriptBenchmark {
             return url
         }
 
-        /// The app's own conversation view, on a 200-turn conversation imported into the store:
-        /// opening it, scrolling up through all of its history as the reader reveals it,
-        /// scrolling back down, and streaming a reply into it through the provider's path.
+        private func composer(in view: NSView) -> ChatEditorTextView? {
+            if let editor = view as? ChatEditorTextView { return editor }
+            for child in view.subviews {
+                if let editor = composer(in: child) { return editor }
+            }
+            return nil
+        }
+
         func realTranscript(streamingOnly: Bool = false) async {
             guard let environment = TranscriptBenchmark.appEnvironment else {
                 results["real"] = ["error": "no app environment"]
@@ -511,41 +524,81 @@ enum TranscriptBenchmark {
             }
             log("real: importing")
             var real: [String: Any] = [:]
-            let task: BoardTask
+            let mode = ProcessInfo.processInfo.environment["PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY"]
+            var target: BoardTask?
+            let turns = ProcessInfo.processInfo.environment["PLAYHOUSE_BENCHMARK_TURNS"] == "20" ? 20 : 200
             do {
-                let url = try writeSession(turns: 200)
-                _ = try await DebugConversationImporter.importConversation(at: url, container: environment.container)
                 let context = environment.container.mainContext
-                let tasks = try context.fetch(ModelFetch<BoardTask>(), refreshing: true)
-                guard let imported = tasks.first(where: { $0.title.contains(url.deletingPathExtension().lastPathComponent) }) else {
-                    throw DebugConversationImporter.ImportError("The imported task is missing.")
+                if mode == "chat" {
+                    guard let key = ProcessInfo.processInfo.environment["PLAYHOUSE_BENCHMARK_PROFILE_KEY"],
+                          PlayhouseAppIdentity.worktreeKey == key else {
+                        throw DebugConversationImporter.ImportError("Use the dedicated benchmark build.")
+                    }
+                    let chat = StandaloneChat(provider: .claude)
+                    context.insert(chat)
+                    let board = BoardTaskManager(modelContext: context)
+                    try await board.saveTaskContext(taskID: chat.id)
+                    let pages = try board.standaloneChatManager(for: chat.id)
+                    let page = try pages.createPage(title: "Benchmark", provider: "claude")
+                    let session = UUID().uuidString
+                    try pages.setProviderSession(pageID: page.id, sessionID: session)
+                    _ = try await board.persistConversationID(chat.id, provider: .claude, id: session)
+                    let manager = ConversationManager(tasks: board, clients: ConversationClients(
+                        codex: CodexAppServerClient(), claude: ClaudeCodeClient(), opencode: OpenCodeClient()))
+                    guard let segment = try await manager.debugImportPrepareSegmentID(taskID: chat.id) else {
+                        throw DebugConversationImporter.ImportError("Missing chat segment")
+                    }
+                    let store = try board.conversationTranscriptStore()
+                    let messages = fixture(turns: turns)
+                    for index in stride(from: 0, to: messages.count, by: 2) {
+                        let id = UUID().uuidString
+                        let pair = messages[index...index + 1]
+                        for message in pair {
+                            try pages.appendMessage(pageID: page.id, turnID: id,
+                                role: message.isUser ? "user" : "assistant", text: message.text)
+                        }
+                        let records = pair.map { message in
+                            ConversationMessage(id: message.id, role: message.isUser ? .user : .assistant,
+                                text: message.text, turnID: id, provider: .claude)
+                        }
+                        try store.mutate(chat.id, turns: .none) { transcript in
+                            transcript.turns.append(.init(id: id, segmentID: segment, messages: records))
+                        }
+                    }
+                    TranscriptBenchmarkHooks.board?.chatTask = chat
+                } else {
+                    let url = try writeSession(turns: turns)
+                    _ = try await DebugConversationImporter.importConversation(at: url, container: environment.container)
+                    let tasks = try context.fetch(ModelFetch<BoardTask>(), refreshing: true)
+                    guard let task = tasks.first(where: { $0.title.contains(url.deletingPathExtension().lastPathComponent) }) else {
+                        throw DebugConversationImporter.ImportError("The imported task is missing.")
+                    }
+                    target = task
                 }
-                task = imported
             } catch {
                 results["real"] = ["error": "\(error)"]
                 finish()
                 return
             }
-            let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 760, height: 900),
-                                  styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.title = "Real transcript benchmark"
+            guard let board = TranscriptBenchmarkHooks.board,
+                  let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
+                  let host = window.contentView else {
+                results["real"] = ["error": "Missing board"]
+                finish()
+                return
+            }
+            window.makeKeyAndOrderFront(nil)
+            window.setContentSize(NSSize(width: 1300, height: 900))
+            try? await Task.sleep(for: .milliseconds(500))
             var historyCount: Int?
             TranscriptBenchmarkHooks.historyApplied = { historyCount = $0 }
+            func openTarget() {
+                if let target { board.selectedTask = target }
+                else { board.openChatSidebar() }
+            }
             let started = CACurrentMediaTime()
             let startedCPU = TranscriptBenchmark.threadCPUms()
-            let host = NSHostingView(rootView: AnyView(
-                // As the board opens it: its timings include the opening shell's frame and the
-                // short wait before the conversation mounts (a frame more than before the shell).
-                TaskConversationPanel(task: task, isNewTask: false, skillFixPrompt: nil, presentScheduleOnAppear: nil,
-                                      onOpenTask: { _, _ in }, onBack: {})
-                    .modelContainer(environment.container)
-                    .environment(environment.runtime)
-                    .environment(environment.plugins)
-            ))
-            window.contentView = host
-            window.makeKeyAndOrderFront(nil)
-            self.window = window
+            openTarget()
             _ = renderNow(host)
             // Until the history is shown and drawn.
             while historyCount == nil, CACurrentMediaTime() - started < 60 {
@@ -560,6 +613,96 @@ enum TranscriptBenchmark {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard let scroll = transcriptScrollView(in: host) else {
                 results["real"] = real.merging(["error": "no transcript scroll view"]) { $1 }
+                finish()
+                return
+            }
+            if mode == "task" || mode == "chat" {
+                real["surface"] = mode
+                var entries = [Double]()
+                var exits = [Double]()
+                for cycle in 0..<20 {
+                    log("board return \(cycle + 1)/20")
+                    guard let before = composer(in: host), before.isEditable, window.makeFirstResponder(before) else {
+                        real["error"] = "Composer not interactive before exit"
+                        break
+                    }
+                    // Let the focus transaction finish before timing the next action.
+                    try? await Task.sleep(for: .milliseconds(100))
+                    _ = renderNow(host)
+                    let exitStart = CACurrentMediaTime()
+                    if target == nil { board.setChatSidebarVisible(false) }
+                    else { TranscriptBenchmarkHooks.back?() }
+                    TranscriptBenchmarkHooks.back = nil
+                    TranscriptBenchmarkHooks.streamText = nil
+                    repeat {
+                        try? await Task.sleep(for: .milliseconds(1))
+                        _ = renderNow(host)
+                    } while (board.selectedTask != nil || board.isShowingChatSidebar || window.firstResponder === before) && CACurrentMediaTime() - exitStart < 5
+                    guard board.selectedTask == nil, !board.isShowingChatSidebar,
+                          window.firstResponder !== before, host.hitTest(NSPoint(x: 100, y: 200)) != nil else {
+                        real["error"] = "Board did not regain input"
+                        break
+                    }
+                    exits.append((CACurrentMediaTime() - exitStart) * 1000)
+                    try? await Task.sleep(for: .milliseconds(400))
+                    historyCount = nil
+                    let enter = CACurrentMediaTime()
+                    openTarget()
+                    repeat {
+                        try? await Task.sleep(for: .milliseconds(2))
+                        _ = renderNow(host)
+                    } while historyCount == nil && CACurrentMediaTime() - enter < 5
+                    guard historyCount == turns * 2, composer(in: host)?.isEditable == true else {
+                        real["error"] = "Reopen failed"
+                        break
+                    }
+                    entries.append((CACurrentMediaTime() - enter) * 1000)
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+                real["warmOpen"] = TranscriptBenchmark.summary(entries)
+                real["warmSamples"] = entries
+                real["exit"] = TranscriptBenchmark.summary(exits)
+                real["exitSamples"] = exits
+                guard historyCount == turns * 2, let scroll = transcriptScrollView(in: host), let editor = composer(in: host),
+                      window.makeFirstResponder(editor), let stream = TranscriptBenchmarkHooks.streamText else {
+                    real["error"] = "Missing history, composer or stream"
+                    results["real"] = real
+                    finish()
+                    return
+                }
+                if ProcessInfo.processInfo.environment["PLAYHOUSE_BENCHMARK_SCROLL"] == "1" {
+                    log("real: scrolling up")
+                    real["scrollUp"] = await scrollReal(host: host, scroll: scroll, up: true)
+                    log("real: scrolling down")
+                    real["scrollDown"] = await scrollReal(host: host, scroll: scroll, up: false)
+                }
+                window.makeFirstResponder(editor)
+                editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+                for streaming in [false, true] {
+                    let height = scroll.documentView?.frame.height
+                    let messageID = UUID().uuidString
+                    var samples = [Double]()
+                    let start = CACurrentMediaTime()
+                    for index in 0..<200 {
+                        let due = start + Double(index) * 0.05
+                        try? await Task.sleep(for: .seconds(max(0, due - CACurrentMediaTime())))
+                        if streaming { stream(" **word** line \(index)\n\n", messageID) }
+                        let before = editor.string.utf16.count
+                        guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                            context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)
+                        else { break }
+                        window.sendEvent(key)
+                        _ = renderNow(host)
+                        guard editor.string.utf16.count == before + 1 else { break }
+                        samples.append((CACurrentMediaTime() - due) * 1000)
+                    }
+                    let phase = streaming ? "streamTyping" : "typing"
+                    real[phase] = TranscriptBenchmark.summary(samples)
+                    real[phase + "Samples"] = samples
+                    if streaming { real["streamChanged"] = scroll.documentView?.frame.height != height }
+                }
+                results["real"] = real
                 finish()
                 return
             }
@@ -581,14 +724,12 @@ enum TranscriptBenchmark {
             real["streaming"] = await streamReal(host: host, scroll: scroll)
             log("real: done")
             results["real"] = real
-            window.close()
-            self.window = nil
             finish()
         }
 
         static let realScrollLimit: Double = 150
 
-        /// The tallest scroll view: the transcript, rather than the composer's.
+        /// Match the view the transcript controller actually drives, even with a tall board.
         func transcriptScrollView(in view: NSView) -> NSScrollView? {
             var found: [NSScrollView] = []
             func collect(_ view: NSView) {
@@ -596,7 +737,7 @@ enum TranscriptBenchmark {
                 view.subviews.forEach(collect)
             }
             collect(view)
-            return found.max { $0.frame.height < $1.frame.height }
+            return found.first { TranscriptBenchmarkHooks.scroll?.surface?.isSurface(of: $0) == true }
         }
 
         /// Scrolls 90 points a frame to the top (revealing and loading older messages as a reader
@@ -626,10 +767,11 @@ enum TranscriptBenchmark {
                 if settledFrames >= 60 { break }
                 lastHeight = height
                 let next = min(maxY, max(0, target))
-                distance += abs(next - current)
                 clip.scroll(to: NSPoint(x: 0, y: next))
                 scroll.reflectScrolledClipView(clip)
                 _ = renderNow(host)
+                let actual = clip.bounds.origin.y - current
+                if actual * (up ? towardTop : -towardTop) > 0 { distance += abs(actual) }
                 frameWork.append((CACurrentMediaTime() - frameStart) * 1000)
                 // The next frame, a 60 Hz beat after this one started.
                 let wait = max(0, 1.0 / 60 - (CACurrentMediaTime() - frameStart))
@@ -695,6 +837,7 @@ enum TranscriptBenchmark {
             if let data = try? JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys]) {
                 FileManager.default.createFile(atPath: outputPath, contents: data)
             }
+            ProcessInfo.processInfo.endActivity(activity)
             exit(0)
         }
     }

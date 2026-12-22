@@ -136,12 +136,7 @@ extension TaskConversationView {
                 persistDraft(origin: "history_reload")
             }
             if !isPreparingSubmittedMessage, restoresDraftImages, pendingImages.isEmpty {
-                pendingImages = (reconciled?.draftImageDataURLs ?? task.draftImageDataURLs).compactMap { dataURL in
-                    guard let comma = dataURL.firstIndex(of: ","),
-                          let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
-                          let image = PHPlatformImage(data: data) else { return nil }
-                    return PendingImage(dataURL: dataURL, image: image)
-                }
+                pendingImages = decodedDraftImages(reconciled?.draftImageDataURLs ?? task.draftImageDataURLs)
             }
             isResponding = (sendsInFlight > 0 && !isPausingResponse) || (hasPendingSubmittedPrompt
                 && (status == .inProgress || status == .waitingResponse)) || providerTurnIsActive
@@ -200,6 +195,43 @@ extension TaskConversationView {
                 showUserInputRequest(request)
             }
         }
+    }
+
+    private func decodedDraftImages(_ urls: [String]) -> [PendingImage] {
+        urls.compactMap { dataURL in
+            guard let comma = dataURL.firstIndex(of: ","),
+                  let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
+                  let image = PHPlatformImage(data: data) else { return nil }
+            return PendingImage(dataURL: dataURL, image: image)
+        }
+    }
+
+    /// A retained editor doesn't pass through loadConversation again. Adopt a
+    /// newer stored revision only after this editor's own edits have settled.
+    package func reconcileRetainedDraft() {
+        guard hasLoadedConversation, !isReadOnly, !isPreparingSubmittedMessage,
+              !isDraftUnsaved, draftAutosaveTask == nil else { return }
+        let revision = task.hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt) : nil
+        guard revision != composerDraft.lastSavedDraftEdit else { return }
+        if let revision, let local = composerDraft.lastSavedDraftEdit, revision < local { return }
+        let text = task.hasUnsentDraft ? (task.savedPrompt ?? "") : ""
+        composerDraft.lastSavedDraftEdit = revision
+        composerDraft.settledText = text
+        replaceDraft(text, origin: "retained_history")
+        let urls = task.hasUnsentDraft ? task.draftImageDataURLs : []
+        guard urls != pendingImages.map(\.dataURL) else { return }
+        // Save/send always use the URLs, even before the previews are ready.
+        pendingImages = urls.map { PendingImage(dataURL: $0) }
+    }
+
+    package func loadDraftPreview(id: UUID, url: String) async {
+        let decoded = await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let comma = url.firstIndex(of: ",") else { return nil }
+            return Data(base64Encoded: String(url[url.index(after: comma)...]))
+        }.value
+        guard !Task.isCancelled, let decoded,
+              let index = pendingImages.firstIndex(where: { $0.id == id }) else { return }
+        pendingImages[index].image = PHPlatformImage(data: decoded)
     }
 
     package func loadSideChats() {
@@ -739,6 +771,7 @@ extension TaskConversationView {
 
     package func saveAndBack() {
         draftAutosaveTask?.cancel()
+        draftAutosaveTask = nil
         if userInputRequest != nil {
             userInputRequest = nil
             Task { @MainActor in
@@ -774,6 +807,15 @@ extension TaskConversationView {
                     errorMessage = error.localizedDescription
                 }
             }
+            return
+        }
+        // A clean existing conversation has nothing to write on Back. A
+        // newer draft can already be in the store before the model observes it.
+        if !isNewTask, !isDraftUnsaved, draftAutosaveTask == nil,
+           task.title != "Generating title…", task.title != "Untitled task",
+           (composerDraft.lastSavedDraftEdit != task.draftEditedAt ||
+            pendingImages.map(\.dataURL) == task.draftImageDataURLs) {
+            onBack()
             return
         }
         if isDraftUnsaved, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -935,6 +977,7 @@ extension TaskConversationView {
     /// match the settled text and are skipped.
     package func scheduleDraftAutosave(_ value: String) {
         draftAutosaveTask?.cancel()
+        draftAutosaveTask = nil
         guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else {
             if value.isEmpty || isLoadingHistory {
                 recordDraftEvent("debounce_skipped", origin: "autosave", fields: [
