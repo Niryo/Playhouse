@@ -8,6 +8,8 @@
 # `<number>.checks=<success|failure|pending|none|rerun-success|rerun-failure|workflows|workflows-failing|statuses|untimed>` line (default success), and
 # `gh api graphql` review-thread reads answer from `<number>.threads=<count>`
 # unresolved threads (default 0), logging `threads <number>` to the call log.
+# A `<number>.hide-folder=<path>` line makes the next full review probe move that folder to
+# `<path>.hidden` and drop the line, as if it were deleted by hand while the probe ran.
 # `gh repo view --json ...MergeAllowed` allows every merge method, or only those
 # in a `repo.methods=<squash,merge,rebase>` line, and `gh pr merge <number>
 # --<method> ...` logs `merged<TAB><number><TAB>--<method>` to the create log and
@@ -240,6 +242,13 @@ elif [ "$5" = mergedAt,mergeable,headRefOid,statusCheckRollup,state,url,baseRefN
     head=$(git --git-dir "$PLAYHOUSE_E2E_GH_REMOTE_REPOSITORY" rev-parse "refs/heads/pr-$3")
   else
     head=$(git rev-parse HEAD)
+  fi
+  # A folder deleted by hand while this probe runs: moved aside once, after its head was read.
+  hide=$(state_value "$3.hide-folder")
+  if [ -n "$hide" ] && [ -d "$hide" ]; then
+    mv "$hide" "$hide.hidden"
+    awk -F= -v key="$3.hide-folder" '$1 != key { print }' "$PLAYHOUSE_E2E_GH_STATE_PATH" > "$PLAYHOUSE_E2E_GH_STATE_PATH.tmp"
+    mv "$PLAYHOUSE_E2E_GH_STATE_PATH.tmp" "$PLAYHOUSE_E2E_GH_STATE_PATH"
   fi
   checks=$(awk -F= -v key="$3.checks" '$1 == key { print $2 }' "$PLAYHOUSE_E2E_GH_STATE_PATH")
   case "${checks:-success}" in

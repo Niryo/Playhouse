@@ -223,7 +223,9 @@ public struct PHReusedWhileUnchanged<Key: Equatable, Content: View>: View {
 /// it was, so a view whose inputs are closures (which SwiftUI can't compare) isn't rebuilt with
 /// every update of its parent. `key` must hold every value `content` takes from the caller other
 /// than closures that act on live state; what `content` observes itself (a model, an environment
-/// value) still updates it. On GTK it is `PHReusedWhileUnchanged`.
+/// value) still updates it. Apply a drag source (`.onDrag`) outside it: one that isn't updated
+/// hands the next drag the item it gave the last one without calling its closure again.
+/// On GTK it is `PHReusedWhileUnchanged`.
 public struct PHSkippedWhileUnchanged<Key: Equatable, Content: View>: View {
     private let key: Key
     private let content: () -> Content

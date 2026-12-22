@@ -186,7 +186,7 @@ class BridgeTestCases36:
         self.assertFalse(deleted_worktree.exists())
         self.wait_for(lambda: self.pending_deletions() == [], "The orphaned folder of the deleted task is deleted.", timeout=self.BACKGROUND_DELETION_TIMEOUT)
 
-    # case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree Git lost track of, and later whose worktree folder was deleted by hand, still reads its pull request: `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link while the folder is missing and no pull request alert appears; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
+    # case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree folder vanishes while a probe reads from it, whose worktree Git later lost track of, and whose worktree folder was then deleted by hand, still reads its pull request: a probe that loses its folder midway is retried once from the repository, `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link and no pull request alert appears when the folder vanishes during a probe or is missing; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
     def test_task_pr_status_survives_missing_worktree(self):
         gh_state, gh_environment = self.install_removal_gh_fixture()
         task = self.create_repo_task("Missing worktree PR", [str(self.primary)], materialize=True)
@@ -199,6 +199,20 @@ class BridgeTestCases36:
         def status():
             states = self.assert_success(self.call_cli("task", "pr", "status", task["id"], extra_environment=gh_environment)[0])
             return [(item["number"], item["worktreePath"], item["url"]) for item in states]
+
+        calls = Path(gh_environment["PLAYHOUSE_E2E_GH_CALL_LOG"])
+
+        def probes():
+            return calls.read_text(encoding="utf-8").splitlines().count("641") if calls.exists() else 0
+
+        # The folder vanishes while a probe reads from it: the probe started in the worktree.
+        before = probes()
+        gh_state.write_text(f"head.{record['branch']}=641\n641.hide-folder={worktree}\n", encoding="utf-8")
+        self.assertEqual(status(), [(641, str(worktree), url)], "A worktree folder that vanishes during the probe doesn't fail the pull request read.")
+        self.assertFalse(worktree.exists(), "The folder vanished while the probe ran.")
+        self.assertEqual(probes() - before, 2, "The probe that lost its folder is retried once from the repository.")
+        Path(f"{worktree}.hidden").rename(worktree)
+        gh_state.write_text(f"head.{record['branch']}=641\n", encoding="utf-8")
 
         # Git loses track of the worktree: its admin entry is gone.
         shutil.rmtree(self.run_git(worktree, "rev-parse", "--git-dir").strip())
