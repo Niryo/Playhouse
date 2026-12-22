@@ -423,24 +423,16 @@ package struct RepositoryChipsView<PickerContent: PHView, Settings: PHView>: PHV
         return AtomOverlay(props: OverlayProps(align: "topTrailing", offsetX: 6, offsetY: -6)) {
             // The chip's capsule holds its settings button and, right of the name, a
             // link per pull request; the links stay usable when the chip is read-only.
-            AtomPanel(
-                props: PanelProps(fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14),
-                common: AtomCommon(testID: "\(prefix)conversation-repository-chip-\(name)", padding: 0)
-            ) {
-                AtomStack(props: StackProps(axis: "h", spacing: 0)) {
-                    AtomButton(
-                        props: ButtonProps(disabled: model.readOnly),
-                        common: AtomCommon(testID: "\(prefix)conversation-repository-badge-\(name)", help: "Edit repository settings for \(name)", padding: 7, paddingX: 5.5),
-                        action: { actions.edit(chip.id) }
-                    ) {
-                        AtomStack(props: StackProps(axis: "h", spacing: 6)) {
-                            AtomIcon(props: IconProps(name: PHIcon.arrowTriangleBranch.name, size: 11, weight: "semibold", color: model.accent))
-                            AtomText(props: TextProps(text: name, size: 13, weight: "semibold", color: "primary", lineLimit: 1))
-                        }
-                    }
-                    PHForEach(chip.pullRequests, id: \.url) { link in
-                        PullRequestLink(link: link, prefix: prefix, padding: AtomCommon(paddingY: 7, paddingLeading: 1, paddingTrailing: 7))
-                    }
+            RepositoryChipCapsule(testID: "\(prefix)conversation-repository-chip-\(name)") {
+                AtomButton(
+                    props: ButtonProps(disabled: model.readOnly),
+                    common: AtomCommon(testID: "\(prefix)conversation-repository-badge-\(name)", help: "Edit repository settings for \(name)", padding: 7, paddingX: 5.5),
+                    action: { actions.edit(chip.id) }
+                ) {
+                    RepositoryChipName(name: name, accent: model.accent)
+                }
+                PHForEach(chip.pullRequests, id: \.url) { link in
+                    PullRequestLink(link: link, prefix: prefix, padding: PullRequestLink.chipPadding)
                 }
             }
         } overlay: {
@@ -480,6 +472,51 @@ extension RepositoryChipsView where PickerContent == PHEmptyView, Settings == PH
     /// Passed by name rather than as a closure, so no view builder wraps the empty view.
     private static func noSettings(_ chip: RepositoryChipsModel.Chip) -> PHEmptyView {
         PHEmptyView()
+    }
+}
+
+/// A repository chip's capsule, its content in a row: the header's repository
+/// chips and its chips for pull requests no worktree holds share it, so a pull
+/// request looks the same wherever it is linked from.
+package struct RepositoryChipCapsule<Content: PHView>: PHView {
+    package let testID: String
+    @PHViewBuilder package var content: () -> Content
+
+    package var body: some PHView {
+        AtomPanel(
+            props: PanelProps(fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14),
+            common: AtomCommon(testID: testID, padding: 0)
+        ) {
+            AtomStack(props: StackProps(axis: "h", spacing: 0), content: content)
+        }
+    }
+
+    package init(testID: String, @PHViewBuilder content: @escaping () -> Content) {
+        self.testID = testID
+        self.content = content
+    }
+}
+
+/// A repository chip's name after its branch icon, in the workspace accent.
+/// `textID` identifies the name's text; `common` pads the pair.
+package struct RepositoryChipName: PHView {
+    package let name: String
+    package let accent: String
+    package var textID: String? = nil
+    package var common = AtomCommon()
+
+    package var body: some PHView {
+        AtomStack(props: StackProps(axis: "h", spacing: 6), common: common) {
+            AtomIcon(props: IconProps(name: PHIcon.arrowTriangleBranch.name, size: 11, weight: "semibold", color: accent))
+            AtomText(props: TextProps(text: name, size: 13, weight: "semibold", color: "primary", lineLimit: 1), common: AtomCommon(testID: textID))
+        }
+    }
+
+    package init(name: String, accent: String, textID: String? = nil, common: AtomCommon = AtomCommon()) {
+        self.name = name
+        self.accent = accent
+        self.textID = textID
+        self.common = common
     }
 }
 
