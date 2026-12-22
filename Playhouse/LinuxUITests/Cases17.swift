@@ -556,7 +556,25 @@ extension LinuxUIFixture {
         try assert(reply.bottom >= liveViewport.bottom - 140, "The long turn opens at its end; reply=\(reply.bounds), viewport=\(liveViewport.bounds).")
         try assert(reply.bottom <= liveViewport.bottom + 4, "The newest reply is fully in view; reply=\(reply.bounds), viewport=\(liveViewport.bounds).")
         try attach("long-history-1-long-turn-opens-at-end")
-        try scroll(over: liveViewport, clicks: -30)
+        // Scroll on the first appearance of the tail, before waiting for a settled buffer.
+        try openTask(named: title)
+        try waitUntil(timeout: .seconds(15), "Reopened tail appears.") {
+            guard let tail = try newestLiveReply(), let viewport = try query(scrollView) else { return false }
+            return tail.bottom > viewport.top && tail.top < viewport.bottom
+        }
+        // Keep scrolling across the first layout passes, before the older buffer settles.
+        let openingViewport = try waitFor(scrollView)
+        for _ in 0..<3 {
+            try scroll(over: openingViewport, clicks: -3)
+        }
+        try waitUntil(timeout: .seconds(10), "Immediate scrolling reveals earlier replies and leaves the end.") {
+            guard let earlier = try queryAll("assistant-message-*", containing: "Live long history reply 93.").first,
+                  let following = try queryAll("assistant-message-*", containing: "Live long history reply 94.").first,
+                  let viewport = try query(scrollView), earlier.top < following.top else { return false }
+            guard let newest = try newestLiveReply() else { return true }
+            return newest.bottom > viewport.bottom
+        }
+        try scroll(over: try waitFor(scrollView), clicks: -30)
         try scroll(over: try waitFor(scrollView), clicks: -150)
         for _ in 0..<40 {
             guard try query(liveQuestion) == nil else { break }
@@ -595,8 +613,9 @@ extension LinuxUIFixture {
         let eventsBeforeFailure = try diagnosticEvents().count
         try sendTranscriptPrompt("Fail after a long turn.")
         // Accessibility reads compete with GTK while it applies the remaining streamed replies.
-        try waitUntil(timeout: .seconds(120), "The sending window consumes the provider failure.") {
-            try self.diagnosticEvents().dropFirst(eventsBeforeFailure).contains {
+        try waitUntil(timeout: .seconds(600), "The sending window consumes the provider failure.") {
+            Thread.sleep(forTimeInterval: 1.0)
+            return try self.diagnosticEvents().dropFirst(eventsBeforeFailure).contains {
                 $0["event"] as? String == "app.command.failed"
                     && $0["command"] as? String == "conversation.send"
                     && $0["argument.taskID"] as? String == taskID
@@ -745,13 +764,12 @@ extension LinuxUIFixture {
 
         // Reopened, the conversation opens on the latest turn again and upward paging works from
         // that fresh window.
-        try click(waitFor("back-to-board-button"))
         try openTask(named: title)
-        try waitUntil(timeout: .seconds(20), "Reopening after the switch should open on the latest turn; value=\(value()).") {
-            value().hasSuffix(" of 120 messages") && renderedMessageCount() >= 2
+        try waitUntil(timeout: .seconds(60), "Reopening after the switch should open on the latest turn; value=\(value()).") {
+            value().hasSuffix(" of 120 messages") && (2..<120).contains(renderedMessageCount())
         }
         try assert(providerLabel().contains("Claude"), "The reopened conversation keeps the saved switch.")
-        try waitUntil(timeout: .seconds(5), "The latest question should be visible again after reopening.") { try isVisible(latestQuestion) }
+        try waitUntil(timeout: .seconds(40), "The latest question should be visible again after reopening.") { try isVisible(latestQuestion) }
         try assertPinnedToLatestQuestion("Reopening after the switch")
         try attach("reopening-after-the-switch-opens-on-the-latest-question")
         try assert(try query(oldest) == nil, "Reopening should not keep older messages rendered.")

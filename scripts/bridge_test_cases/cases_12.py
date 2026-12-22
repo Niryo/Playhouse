@@ -262,6 +262,14 @@ class BridgeTestCases12:
         self.assertEqual({message.get("turnID") for message in live[1:]}, {live[0].get("turnID")})
         self.assertNotIn(None, {message.get("turnID") for message in live})
         self.assertEqual({message.get("phase") for message in live[1:]}, {"final_answer"})
+        # The opening six replies and the first upward reveal must join without a gap.
+        opening_tail = self.assert_success(self.call_cli(
+            "conversation", "history", task_id, "--limit", "6", extra_environment=env
+        )[0])["messages"]
+        preceding = self.assert_success(self.call_cli(
+            "conversation", "history", task_id, "--limit", "2", "--before", opening_tail[0]["id"], extra_environment=env
+        )[0])["messages"]
+        self.assertEqual(preceding + opening_tail, live[-8:])
         prompt = "Keep this long turn running."
         later_prompts = ["Status check one.", "Status check two."]
         held = self.start_background_cli("conversation", "send", task_id, "--message", prompt, environment=env)

@@ -105,6 +105,7 @@ package final class TranscriptScrollController {
     private var isNewerRevealPending = false
     private var openingWindowStartID: String?
     private var isFillingOlderBuffer = false
+    private var lastReaderScroll: ContinuousClock.Instant?
     private var olderBufferWork: Task<Void, Never>?
     /// The message whose row is at the top of the viewport, as last reported.
     package private(set) var topRowID: String?
@@ -172,6 +173,7 @@ package final class TranscriptScrollController {
     /// surface has yet to lay out, reportViewport schedules the first batch.
     package func bufferOlderRowsAfterOpening(startingAt firstMessageID: String) {
         cancelOlderBufferWork()
+        lastReaderScroll = nil
         openingWindowStartID = firstMessageID
         isFillingOlderBuffer = true
         bufferOlderRowsIfNeeded()
@@ -201,6 +203,15 @@ package final class TranscriptScrollController {
             guard !isKeptAliveHidden, canBufferOlderRows, surface?.isRunningFrameUpdates != true,
                   let metrics = self.metrics() else { return }
             guard openingID == nil || openingID == geometry.rows.first?.id else { return }
+            // Each prepend lays out the transcript on the UI thread. While the reader
+            // is moving, keep one screen in reserve and defer the rest until input
+            // settles. Recheck at the next batch so a stopped gesture resumes filling
+            // even when there are no more bounds notifications.
+            if let lastReaderScroll, lastReaderScroll.duration(to: .now) < .milliseconds(120),
+               distanceAboveViewport(metrics) > metrics.visibleHeight {
+                bufferOlderRowsIfNeeded()
+                return
+            }
             openingWindowStartID = nil
             guard distanceAboveViewport(metrics) < metrics.visibleHeight * pages else {
                 isFillingOlderBuffer = false
@@ -306,6 +317,7 @@ package final class TranscriptScrollController {
             applyIntent()
             return
         }
+        lastReaderScroll = .now
         stopAnimation()
         setIntent(rendersTranscriptEnd && isAtBottom(metrics) ? .following : .reading(anchor(at: metrics)))
         self.last = metrics
