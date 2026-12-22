@@ -13,6 +13,8 @@ private struct CaptureArguments {
     var fixture: AtomSnapshotInputs.Fixture
     var output: String
     var catalog: (runtime: PluginRuntime, nodes: [PluginNode])?
+    /// Whether the page draws an asset icon, whose image decodes after the tree mounts.
+    var drawsAssets = false
 }
 
 private struct AtomCapture: App {
@@ -37,8 +39,11 @@ private struct AtomCapture: App {
             .background(dark ? PHColor(white: 0.1) : PHColor.white)
             .colorScheme(dark ? .dark : .light)
             .inspect { widget in
+                // Asset icons decode off the GTK thread once the tree mounts, so a page that draws
+                // one is captured after its images are set rather than while they are still empty.
                 precondition(playhouse_capture_widget(
-                    widget.widgetPointer, arguments.output, fixture.width, fixture.height, fixture.scale
+                    widget.widgetPointer, arguments.output, fixture.width, fixture.height, fixture.scale,
+                    arguments.drawsAssets ? 1 : 0
                 ) != 0)
             }
         }
@@ -82,8 +87,15 @@ enum LinuxAtomSnapshots {
         NativeViews.factory = LinuxNativeViews()
         // The app's bundled fonts, so text has the app's metrics.
         PHBundledFonts.install()
-        configuration = CaptureArguments(fixture: fixture, output: arguments[3], catalog: catalog)
+        configuration = CaptureArguments(fixture: fixture, output: arguments[3], catalog: catalog,
+                                         drawsAssets: catalog.map { drawsAssets($0.nodes) } ?? false)
         AtomCapture.main()
+    }
+
+    private static func drawsAssets(_ nodes: [PluginNode]) -> Bool {
+        nodes.contains { node in
+            ((try? node.resolved.get())?.atom as? IconProps)?.asset != nil || drawsAssets(node.children)
+        }
     }
 
     @MainActor

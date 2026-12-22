@@ -235,23 +235,28 @@ Playhouse.render(h(DMs));
         self.assertEqual(self.plugin_text(self.plugin_node(rendered["tree"], "call-result")), "run run-ui")
 
         # The daemon wakes only the plugins an event is for.
-        environment = {"PLAYHOUSE_E2E_PLUGIN_SERVICE_COOLDOWN_SECONDS": "15"}
+        # Its own daemon idles out after 3 seconds, so a 5-second cooldown outlasts the grace.
+        environment = {
+            "PLAYHOUSE_BRIDGE_SERVICE_NAME": f"{arguments.service_name}.services-{uuid.uuid4().hex[:8]}",
+            "PLAYHOUSE_BRIDGE_IDLE_GRACE_SECONDS": "3",
+            "PLAYHOUSE_E2E_PLUGIN_SERVICE_COOLDOWN_SECONDS": "5",
+        }
         self.write_installed_plugin("focus-service", self.SERVICE_PLUGIN_SOURCE, placement="mainSidebar", presentation="popover",
                                     manifest={"events": ["app.focus", "plugin.stateChanged"]})
         self.write_installed_plugin("other-service", self.QUIET_PLUGIN_SOURCE, placement="mainSidebar", presentation="popover",
                                     manifest={"events": ["plugin.stateChanged", "task.statusChanged"]})
         self.write_installed_plugin("focus-control", self.SERVICE_PLUGIN_SOURCE, placement="mainSidebar", presentation="popover",
                                     manifest={"events": ["app.focus"]})
-        services = self.assert_success(self.call_cli("plugin", "services")[0])["services"]
+        services = self.assert_success(self.call_cli("plugin", "services", extra_environment=environment)[0])["services"]
         self.assertEqual({entry["pluginID"]: entry["events"] for entry in services}, {
             "focus-service": ["app.focus", "plugin.stateChanged"], "other-service": ["plugin.stateChanged", "task.statusChanged"],
             "focus-control": ["app.focus"],
             "headless-service": ["task.statusChanged", "agent.finished"],
         }, "Only valid, enabled plugins with events have a background half.")
         self.assert_success(self.call_cli("plugin", "event", "app.focus", extra_environment=environment)[0])
-        self.wait_for(lambda: self.plugin_state("focus-service").get("focused") == 1, "The focus service saves its state.")
-        self.assertNotIn("focused", self.plugin_state("other-service"), "A plugin whose manifest doesn't list app.focus isn't woken by it.")
-        self.assertNotIn("focused", self.plugin_state("headless-service"))
+        self.wait_for(lambda: self.plugin_state("focus-service", environment).get("focused") == 1, "The focus service saves its state.")
+        self.assertNotIn("focused", self.plugin_state("other-service", environment), "A plugin whose manifest doesn't list app.focus isn't woken by it.")
+        self.assertNotIn("focused", self.plugin_state("headless-service", environment))
         # Quick repeats queue one trailing run. Observe it without client requests
         # while the cooldown outlasts the daemon's idle grace.
         def focus_deliveries():
@@ -262,40 +267,44 @@ Playhouse.render(h(DMs));
         self.assert_success(self.call_cli("plugin", "event", "app.focus", extra_environment=environment)[0])
         self.assert_success(self.call_cli("plugin", "event", "app.focus", extra_environment=environment)[0])
         self.wait_for(lambda: focus_deliveries() >= 2, "The trailing focus runs without a client.", timeout=30)
-        self.assertEqual(self.plugin_state("focus-service")["focused"], 2, "Two focus events in one cooldown run once.")
+        self.assertEqual(self.plugin_state("focus-service", environment)["focused"], 2, "Two focus events in one cooldown run once.")
         # A state change is targeted at its plugin.
-        self.assert_success(self.call_cli("plugin", "state", "--id", "focus-service", "--key", "note", "--value", '"hello"')[0])
-        self.wait_for(lambda: self.plugin_state("focus-service").get("heard") == ["focus-service:note"], "Its own service hears its state change.")
+        self.assert_success(self.call_cli("plugin", "state", "--id", "focus-service", "--key", "note", "--value", '"hello"', extra_environment=environment)[0])
+        self.wait_for(lambda: self.plugin_state("focus-service", environment).get("heard") == ["focus-service:note"], "Its own service hears its state change.")
         time.sleep(1)
-        self.assertEqual(self.plugin_state("focus-service")["heard"], ["focus-service:note"], "A service never hears its own writes, so it doesn't loop.")
-        self.assertNotIn("heard", self.plugin_state("other-service"), "Another plugin's state change doesn't wake this service.")
+        self.assertEqual(self.plugin_state("focus-service", environment)["heard"], ["focus-service:note"], "A service never hears its own writes, so it doesn't loop.")
+        self.assertNotIn("heard", self.plugin_state("other-service", environment), "Another plugin's state change doesn't wake this service.")
         # Two services that keep waking each other stop once their chain of events is long enough.
         for pinger in ("ping-service", "pong-service"):
             self.write_installed_plugin(pinger, self.PING_PONG_SOURCE, placement="composerActions", presentation="headless",
                                         manifest={"events": ["plugin.stateChanged"]})
-        self.assert_success(self.call_cli("plugin", "state", "--id", "ping-service", "--key", "ball", "--value", "0")[0])
-        hits = lambda: (self.plugin_state("ping-service").get("hits"), self.plugin_state("pong-service").get("hits"))
+        self.assert_success(self.call_cli("plugin", "state", "--id", "ping-service", "--key", "ball", "--value", "0", extra_environment=environment)[0])
+        hits = lambda: (self.plugin_state("ping-service", environment).get("hits"), self.plugin_state("pong-service", environment).get("hits"))
         self.wait_for(lambda: hits() == (4, 4), "Each service runs four times in the chain.", timeout=30)
         time.sleep(2)
         self.assertEqual(hits(), (4, 4), "The chain ends rather than looping for as long as the daemon lives.")
-        rendered = self.assert_success(self.call_cli("plugin", "render", "--plugin", "focus-service")[0])
+        rendered = self.assert_success(self.call_cli("plugin", "render", "--plugin", "focus-service", extra_environment=environment)[0])
         self.assertEqual(self.plugin_text(self.plugin_node(rendered["tree"], "service-focused")), "focused 2", "The popover shows what its service saved.")
         self.assertEqual(self.plugin_text(self.plugin_node(rendered["tree"], "service-active")), "service false")
         # A move reaches the plugins that list it, as each one's own event.
-        self.assert_success(self.call_cli("plugin", "event", "task.statusChanged", "--payload", json.dumps({"taskID": "t-1", "from": "Backlog", "to": "Review"}))[0])
-        self.wait_for(lambda: self.plugin_state("other-service").get("moved") == "Review", "A listed event reaches the service.")
-        self.wait_for(lambda: self.plugin_state("headless-service").get("moved") == "Review", "A headless plugin's service hears its events too.")
+        self.assert_success(self.call_cli("plugin", "event", "task.statusChanged", "--payload", json.dumps({"taskID": "t-1", "from": "Backlog", "to": "Review"}), extra_environment=environment)[0])
+        self.wait_for(lambda: self.plugin_state("other-service", environment).get("moved") == "Review", "A listed event reaches the service.")
+        self.wait_for(lambda: self.plugin_state("headless-service", environment).get("moved") == "Review", "A headless plugin's service hears its events too.")
         # Disabled, a plugin's service isn't woken.
-        self.assert_success(self.call_cli("plugin", "disable", "--id", "focus-service")[0])
-        self.assertNotIn("focus-service", [entry["pluginID"] for entry in self.assert_success(self.call_cli("plugin", "services")[0])["services"]])
-        control = self.plugin_state("focus-control").get("focused", 0)
-        time.sleep(5.5)
-        self.assert_success(self.call_cli("plugin", "event", "app.focus",
-                                         extra_environment={"PLAYHOUSE_E2E_PLUGIN_SERVICE_COOLDOWN_SECONDS": "5"})[0])
-        self.wait_for(lambda: self.plugin_state("focus-control").get("focused", 0) > control, "The same focus reaches an enabled plugin.", timeout=15)
+        self.assert_success(self.call_cli("plugin", "disable", "--id", "focus-service", extra_environment=environment)[0])
+        self.assertNotIn("focus-service", [entry["pluginID"] for entry in self.assert_success(self.call_cli("plugin", "services", extra_environment=environment)[0])["services"]])
+        control = self.plugin_state("focus-control", environment).get("focused", 0)
+        # Let focus-control's cooldown pass. The reads keep this daemon, and the count its
+        # service holds, alive past the idle grace.
+        deadline = time.monotonic() + 5.5
+        while time.monotonic() < deadline:
+            self.plugin_state("focus-control", environment)
+            time.sleep(1)
+        self.assert_success(self.call_cli("plugin", "event", "app.focus", extra_environment=environment)[0])
+        self.wait_for(lambda: self.plugin_state("focus-control", environment).get("focused", 0) > control, "The same focus reaches an enabled plugin.", timeout=15)
         time.sleep(1)
-        self.assertEqual(self.plugin_state("focus-service")["focused"], 2, "A disabled plugin's service isn't woken.")
-        daemon_pid = self.assert_success(self.call_cli("status")[0])["processID"]
+        self.assertEqual(self.plugin_state("focus-service", environment)["focused"], 2, "A disabled plugin's service isn't woken.")
+        daemon_pid = self.assert_success(self.call_cli("status", extra_environment=environment)[0])["processID"]
         self.assertTrue(self.wait_until_process_exits(daemon_pid, timeout=25), "The focus work finishes and lets the daemon exit.")
 
     # case-contract: test_plugin_mcp_call_warm_session_and_allowlist | mcp.call (CLI mcp call, Playhouse.mcp.call) calls a fully qualified MCP tool through Claude Code's mcp_call control request with result_not_for_model and no model turn, answering the tool's {content, structuredContent, isError}; a burst of calls reuses one warm Claude Code session, which shuts down once idle, so the next call starts another. A tool Claude Code can't reach fails as tool_failed with its message, a tool slower than the call's timeout as timeout, a name that isn't mcp__<server>__<tool> is invalid_argument, a Claude Code that doesn't advertise mcp_call_result_not_for_model_v1 or no Claude Code at all is unavailable, and a plugin whose manifest lists mcpTools is refused any other tool as permission_denied, both from the CLI and from its own Playhouse.mcp.call, which sends its plugin id. An installed plugin's background half calls mcp.call on app.focus in the daemon and saves the result in its state, which its popover shows. A task move doesn't wait for a script handler stuck on a slow tool, which still finishes; a handler past the service timeout is given up on with its runtime and reported in diagnostics.

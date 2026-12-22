@@ -53,7 +53,7 @@ if [[ "$mode" == atoms ]]; then
   swift build "${scratch[@]}" --product playhouse-linux-atom-snapshots
   snapshot="$(swift build "${scratch[@]}" --show-bin-path)/playhouse-linux-atom-snapshots"
   assets="$(dirname "$snapshot")/Assets"
-  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$assets/PlayhouseLogo.png" "$assets/AppIcon.png"
+  bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" "$assets" "$assets/AppIcon.png"
   manifest=/src/scripts/atom-snapshots/catalog-fixtures.json
   mkdir -p /atom-results/linux
   fixtures="$(python3 /src/scripts/atom-snapshots/compare.py --manifest "$manifest" --list-linux)"
@@ -111,7 +111,7 @@ if [[ "$mode" == bridge ]]; then
   chmod 755 "$output"
 
   bash /src/scripts/linux/stage-desktop-assets.sh "$PWD" \
-    "$binary_directory/Assets/PlayhouseLogo.png" "$binary_directory/Assets/AppIcon.png"
+    "$binary_directory/Assets" "$binary_directory/Assets/AppIcon.png"
   clang /src/scripts/linux/test-read-only.c -o "$binary_directory/playhouse-read-only"
   swift build "${scratch[@]}" --product playhouse-codex-question-probe
   setpriv --reuid=ubuntu --regid=ubuntu --init-groups --reset-env env \

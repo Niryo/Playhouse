@@ -72,6 +72,7 @@ package struct AtomTextField: PHView {
             .atomFont(AtomFont.font(size: props.size, weight: nil, design: props.design))
             .modifier(Applied(when: props.controlSize == "large") { $0.controlSize(.large) })
             .modifier(Applied(when: props.controlSize == "small") { $0.controlSize(.small) })
+            .modifier(KeptAliveTextInput())
             .onKeyPress { press in
                 switch press.key {
                 case .downArrow, .upArrow:
@@ -213,4 +214,17 @@ package struct AtomTextField: PHView {
 #if os(Linux)
 /// How a number field formats its value; Linux shows the plain number.
 package enum AtomNumberFormat { case number }
+#endif
+
+#if !os(Linux)
+/// A field kept alive hidden (on the board behind an open task) gives up the keyboard and
+/// can't take it back, by Tab or otherwise, as if it were gone. Only text fields read the flag,
+/// so hiding a view full of other controls doesn't update them.
+private struct KeptAliveTextInput: PHViewModifier {
+    @PHEnvironment(\.isKeptAliveHidden) private var isKeptAliveHidden
+
+    func body(content: Content) -> some PHView {
+        content.disabled(isKeptAliveHidden)
+    }
+}
 #endif

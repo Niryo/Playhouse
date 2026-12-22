@@ -165,6 +165,8 @@ package struct TaskConversationPanel: PHView, Equatable {
     package let presentScheduleOnAppear: TaskScheduleKind?
     package let onOpenTask: (UUID, String) -> Void
     package let onBack: () -> Void
+    /// Whether the full conversation has replaced the light shell the click first shows.
+    @PHState private var isConversationMounted: Bool
 
     package static func == (lhs: TaskConversationPanel, rhs: TaskConversationPanel) -> Bool {
         lhs.task === rhs.task && lhs.isNewTask == rhs.isNewTask
@@ -172,23 +174,71 @@ package struct TaskConversationPanel: PHView, Equatable {
             && lhs.presentScheduleOnAppear == rhs.presentScheduleOnAppear
     }
 
+    /// The click that opens a task shows its conversation at once: that frame draws a light
+    /// shell (the task's title, a working back button and the loading state), and the full
+    /// conversation, much slower to build and lay out, replaces it on the next turn of the run
+    /// loop, so the wait happens inside the conversation rather than on the board. Its history
+    /// read leaves a frame later than it would otherwise, which building the conversation (much
+    /// longer than the read) hides. A brand-new task has nothing to load, and its composer takes
+    /// typing at once, so it mounts its conversation directly.
     package var body: some PHView {
-        TaskConversationView(
-            task: task, isNewTask: isNewTask,
-            skillFixPrompt: skillFixPrompt,
-            onOpenTask: onOpenTask,
-            presentScheduleOnAppear: presentScheduleOnAppear,
-            onBack: onBack
-        )
+        if isConversationMounted {
+            TaskConversationView(
+                task: task, isNewTask: isNewTask,
+                skillFixPrompt: skillFixPrompt,
+                onOpenTask: onOpenTask,
+                presentScheduleOnAppear: presentScheduleOnAppear,
+                onBack: onBack
+            )
+        } else {
+            ConversationOpeningShell(title: task.title, onBack: onBack)
+                .task {
+                    PlayhouseDiagnostics.record("conversation.opening.shell_shown", fields: ["taskID": task.id.uuidString])
+                    // A wait, not a queued block, so the shell's frame is on screen first.
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard !Task.isCancelled else { return }
+                    PlayhouseDiagnostics.record("conversation.opening.mounted", fields: ["taskID": task.id.uuidString])
+                    isConversationMounted = true
+                }
+        }
     }
 
     package init(task: BoardTask, isNewTask: Bool, skillFixPrompt: String?, presentScheduleOnAppear: TaskScheduleKind?, onOpenTask: @escaping (UUID, String) -> Void, onBack: @escaping () -> Void) {
+        _isConversationMounted = PHState(initialValue: isNewTask)
         self.task = task
         self.isNewTask = isNewTask
         self.skillFixPrompt = skillFixPrompt
         self.presentScheduleOnAppear = presentScheduleOnAppear
         self.onOpenTask = onOpenTask
         self.onBack = onBack
+    }
+}
+
+/// What an opening task shows for the frame before its conversation is built: the task's title
+/// with a back button, over the conversation's background, and the loading state.
+private struct ConversationOpeningShell: PHView {
+    let title: String
+    let onBack: () -> Void
+
+    var body: some PHView {
+        AtomStack(props: StackProps(spacing: 0, fill: "window"), common: AtomCommon(testID: "conversation-opening", fillWidth: true, fillHeight: true, frameAlign: "top")) {
+            AtomStack(props: StackProps(axis: "h", spacing: 12), common: AtomCommon(fillWidth: true, paddingX: 26, paddingY: 15)) {
+                AtomButton(
+                    common: AtomCommon(testID: "conversation-opening-back", label: "Back to Kanban board", help: "Back to Kanban", width: 28, height: 28),
+                    action: onBack
+                ) {
+                    AtomIcon(props: IconProps(name: PHIcon.chevronBackward.name, size: 13, weight: "semibold"))
+                }
+                AtomText(props: TextProps(text: title, size: 15, weight: "semibold", lineLimit: 1))
+                AtomSpacer(props: SpacerProps(minLength: 0))
+            }
+            AtomStack(common: AtomCommon(fillWidth: true, fillHeight: true)) {
+                AtomStack(props: StackProps(axis: "h", spacing: 8)) {
+                    AtomSpinner(props: SpinnerProps(size: "small"))
+                    AtomText(props: TextProps(text: "Loading conversation…", size: 13, weight: "medium", color: "secondary"))
+                }
+            }
+        }
     }
 }
 
@@ -250,6 +300,9 @@ package struct KanbanBoardView: PHView {
     @PHState package var lifecycleResetNotice: String?
     @PHState package var draggedTaskID: UUID?
     @PHState package var selectedTask: BoardTask?
+    /// The task whose conversation just closed, kept mounted and hidden until the board's frame
+    /// is on screen, so going back shows the board first and tears the conversation down after.
+    @PHState private var closingTask: BoardTask?
     @PHState package var isSelectedTaskNew = false
     @PHState package var taskBeingRenamed: BoardTask?
     @PHState package var taskShowingTokenStats: TokenStatsTarget?
@@ -322,6 +375,17 @@ package struct KanbanBoardView: PHView {
             onOpenTask: openTask(_:sending:)
         ) {
             self.skillFixPrompts[selectedTask.id] = nil
+            #if os(macOS)
+            // The board's update and frame run when this turn of the run loop goes idle; a
+            // queued block could still run before them, a short wait can't. For that wait the
+            // hidden conversation keeps its keyboard focus: telling it it is hidden would
+            // rebuild it, the very cost this defers.
+            self.closingTask = selectedTask
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(50))
+                if self.closingTask?.id == selectedTask.id { self.closingTask = nil }
+            }
+            #endif
             self.selectedTask = nil
             self.isSelectedTaskNew = false
             self.presentScheduleOnOpen = nil
@@ -712,20 +776,42 @@ package struct KanbanBoardView: PHView {
                     }
 
                     #if os(macOS)
-                    // Keep one board and its scroll position alive across task switches.
-                    // Only the foreground conversation owns input and accessibility.
+                    // Keep one board and its scroll position alive across task switches, so going
+                    // back only shows it again. Only the foreground conversation owns input and
+                    // accessibility. While covered the board is not rebuilt at all, so opening a
+                    // task costs only the conversation: nothing here may change a value every card
+                    // inherits (`.disabled` would re-render each card's controls). Clicks stop at
+                    // `passThrough`, and the few views that act differently while covered (a
+                    // button's shortcut, a popover) read `isKeptAliveHidden` themselves.
+                    // The board reads no `selectedTask` (a read there would make it rebuild as a
+                    // task opens), so the flag is captured here rather than read inside.
+                    let isBoardCovered = selectedTask != nil
                     AtomStack(common: AtomCommon(
-                        fillWidth: true, fillHeight: true, opacity: selectedTask == nil ? 1 : 0,
-                        passThrough: selectedTask != nil
+                        fillWidth: true, fillHeight: true, opacity: isBoardCovered ? 0 : 1,
+                        passThrough: isBoardCovered
                     )) {
-                        boardBody
+                        PHSuspendedWhileHidden(isHidden: isBoardCovered) {
+                            // Only a board first built behind an open task gets here while covered;
+                            // tests count it to catch a covered board rebuilding.
+                            if isBoardCovered {
+                                let _ = PlayhouseDiagnostics.record("board.built_while_covered", fields: [:])
+                            }
+                            boardBody
+                        }
                     }
-                    .disabled(selectedTask != nil)
-                    .accessibilityHidden(selectedTask != nil)
-                    .environment(\.isKeptAliveHidden, selectedTask != nil)
+                    .accessibilityHidden(isBoardCovered)
+                    .environment(\.isKeptAliveHidden, isBoardCovered)
 
-                    if let selectedTask {
-                        conversationView(for: selectedTask)
+                    // A closing conversation stays where it was (its identity unchanged), hidden,
+                    // for the frame that shows the board, and is removed on the next turn.
+                    if let shownTask = selectedTask ?? closingTask {
+                        AtomStack(props: StackProps(axis: "z"), common: AtomCommon(
+                            fillWidth: true, fillHeight: true, opacity: selectedTask == nil ? 0 : 1,
+                            passThrough: selectedTask == nil
+                        )) {
+                            conversationView(for: shownTask)
+                        }
+                        .accessibilityHidden(selectedTask == nil)
                     }
                     #else
                     // GTK's replacing page already retains the board.
@@ -895,18 +981,20 @@ package struct KanbanBoardView: PHView {
 
     /// The board sidebar's Chat entry, drawn like the plugin entries below it: it shows the
     /// standalone chat beside the sidebar, and shows as selected while the chat is open, when
-    /// pressing it again hides the chat.
+    /// pressing it again hides the chat. It shows only with the board, so it reads no
+    /// `selectedTask`: a read would rebuild the covered board as a task opens.
     package var chatSidebarEntry: some PHView {
-        AtomButton(
+        let isChatShown = isShowingChatSidebar && chatTask != nil
+        return AtomButton(
             props: ButtonProps(disabled: isOpeningChatSidebar, shortcut: AppShortcut.chat),
-            common: AtomCommon(testID: "chat-sidebar-button", label: "Chat", help: isChatOverlayVisible ? "Hide the standalone chat" : "Open the standalone chat", fillWidth: true),
+            common: AtomCommon(testID: "chat-sidebar-button", label: "Chat", help: isChatShown ? "Hide the standalone chat" : "Open the standalone chat", fillWidth: true),
             action: openChatSidebar
         ) {
-            AtomStack(props: StackProps(align: "leading", fill: "accent", fillOpacity: isChatOverlayVisible ? 0.14 : 0, cornerRadius: 8), common: AtomCommon(fillWidth: true, paddingX: 12, paddingY: 9)) {
+            AtomStack(props: StackProps(align: "leading", fill: "accent", fillOpacity: isChatShown ? 0.14 : 0, cornerRadius: 8), common: AtomCommon(fillWidth: true, paddingX: 12, paddingY: 9)) {
                 AtomLabel(props: LabelProps(text: "Chat", icon: PHIcon.bubbleLeftAndBubbleRight.name, size: 12, weight: "medium"))
             }
         }
-        .accessibilityValue(isChatOverlayVisible ? "Shown" : "Hidden")
+        .accessibilityValue(isChatShown ? "Shown" : "Hidden")
     }
 
     package var standaloneChatOverlay: some PHView {

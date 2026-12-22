@@ -673,9 +673,7 @@ extension PlayhouseUITests {
         assertDoneDrawerResting("after a card is dropped back in place")
         XCTAssertEqual(try taskRecord(named: "Dirty done UI")?["status"] as? String, "Review", "Dropping a card in place must not move the task.")
         attachScreenshot(named: "Done drawer closes again after a drop in place")
-        let openDrawerCapture = startDelayedScreenCapture(afterSeconds: 2, region: app.windows.firstMatch.frame)
         dragTaskToDone(card)
-        attachScreenCapture(openDrawerCapture, named: "Done drawer slides open while a card is dragged")
         // Scoped to the dialog sheet: a bare "Cancel" button also matches a Touch Bar element.
         let discardButton = app.sheets.buttons["Discard Changes and Mark Done"].firstMatch
         let keepButton = app.sheets.buttons["Cancel"].firstMatch

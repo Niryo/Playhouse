@@ -411,4 +411,6 @@ package enum HoverRevealScrollers {
 /// or laying it out has changed (the fork's `StateReadBoundary`). `key` must hold every value
 /// `content` takes from the caller's body other than states.
 public typealias PHReusedWhileUnchanged<Key: Equatable, Content: SwiftCrossUI.View> = SwiftCrossUI.StateReadBoundary<Key, Content>
+/// On macOS a card-sized `EquatableView` keyed the same way; here the same boundary.
+public typealias PHSkippedWhileUnchanged<Key: Equatable, Content: SwiftCrossUI.View> = SwiftCrossUI.StateReadBoundary<Key, Content>
 #endif
