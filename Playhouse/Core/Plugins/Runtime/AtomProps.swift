@@ -850,14 +850,16 @@ package struct CardProps: AtomProps {
         }
     }
 
+    package var dragText: String?
     package var menu: [MenuItem]?
     package var meter: Double?
     package var meterLabel: String?
     package var meterTestID: String?
 
-    package enum CodingKeys: String, CodingKey, CaseIterable { case menu, meter, meterLabel, meterTestID }
+    package enum CodingKeys: String, CodingKey, CaseIterable { case dragText, menu, meter, meterLabel, meterTestID }
 
-    package init(menu: [MenuItem]? = nil, meter: Double? = nil, meterLabel: String? = nil, meterTestID: String? = nil) {
+    package init(dragText: String? = nil, menu: [MenuItem]? = nil, meter: Double? = nil, meterLabel: String? = nil, meterTestID: String? = nil) {
+        self.dragText = dragText
         self.menu = menu
         self.meter = meter
         self.meterLabel = meterLabel

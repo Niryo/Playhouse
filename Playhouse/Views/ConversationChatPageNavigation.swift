@@ -343,21 +343,64 @@ extension TaskConversationView {
     /// line, which it redraws on both sides of the plus, it takes no height of its own.
     @PHViewBuilder
     package var newChatPageRuleButton: some PHView {
-        if showsNewChatPageButton {
+        if showsNewChatPageButton && !isPluginPageChat {
             // Fixed gaps rather than stack spacing: SwiftCrossUI shares a stack's free room between
             // its flexible children before taking out the spacing still to come, which put the
             // plus 8 points left of the rule's middle on Linux.
             AtomStack(props: StackProps(axis: "h", spacing: 0, group: true), common: AtomCommon(testID: "new-chat-page-rule", height: 22)) {
                 transcriptRule(opacity: Self.conversationDividerOpacity)
                 AtomStack(common: AtomCommon(width: 8, height: 1)) {}
-                NewChatPageButton {
-                    startsNewChatPage = true
-                    returnToLatestMessages()
-                    isComposerFocused = true
-                }
+                NewChatPageButton { startNewChatPage() }
                 AtomStack(common: AtomCommon(width: 8, height: 1)) {}
                 transcriptRule(opacity: Self.conversationDividerOpacity)
             }
+        }
+    }
+
+    /// Starts the next message on a new page, from the rule's plus or the page chat's New chat.
+    package func startNewChatPage() {
+        startsNewChatPage = true
+        returnToLatestMessages()
+        isComposerFocused = true
+    }
+
+    /// The standalone chat's controls beside a plugin page (`Playhouse.ui.toggleChat`), which has
+    /// no page labels: New chat, a History menu of its pages, and a drop target that adds dragged
+    /// plain text (a Card's `dragText`) to the draft.
+    package var pageChatToolbar: some PHView {
+        var items = chatPageAnchors.pages.reversed().map {
+            MenuProps.Item(id: $0.id, title: $0.title, testID: "chat-history-" + $0.id)
+        }
+        if chatPageAnchors.hasOlderPages { items.append(.init(id: "older", title: "Load older chats")) }
+        if items.isEmpty { items.append(.init(id: "empty", title: "No chats yet", disabled: true)) }
+        return AtomStack(props: StackProps(axis: "h", spacing: 10), common: AtomCommon(paddingY: 6)) {
+            AtomButton(props: ButtonProps(style: "bordered", disabled: isResponding || sendsNewChatPage || startsNewChatPage),
+                       common: AtomCommon(testID: "page-new-chat", help: "Start the next message without previous context"),
+                       action: { startNewChatPage() }) {
+                AtomText(props: TextProps(text: "New chat", size: 13))
+            }
+            AtomMenu(props: MenuProps(text: "History", indicator: true, items: [items], style: "automatic"),
+                     common: AtomCommon(testID: "page-chat-history")) { id in
+                if id == "older" { chatPageAnchors.loadOlder(); return }
+                guard let page = chatPageAnchors.pages.first(where: { $0.id == id }) else { return }
+                startsNewChatPage = false
+                jumpToChatPage(page)
+            }
+            AtomSpacer(props: SpacerProps(minLength: 0))
+            AtomText(props: TextProps(text: "Drop here to add to the draft", size: 12, color: "secondary"),
+                     common: AtomCommon(testID: "page-chat-drop", padding: 8))
+                .onDrop(of: [.plainText], isTargeted: nil) { providers in
+                    guard let provider = providers.first else { return false }
+                    _ = provider.loadObject(ofClass: NSString.self) { value, _ in
+                        guard let text = value as? String, !text.isEmpty else { return }
+                        DispatchQueue.main.async {
+                            PHControlDiagnostic(control: "chat.reference.drop").activate(source: "drag_drop") {
+                                applyPluginComposerEdit(.insertText(" " + text + " "))
+                            }
+                        }
+                    }
+                    return true
+                }
         }
     }
 

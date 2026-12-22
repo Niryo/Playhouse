@@ -134,6 +134,9 @@ It uses these globals:
     `composerActions`; elsewhere it rejects with `unavailable`.
   - `openURL(url)` opens an `http` or `https` link in the browser, from any
     placement; any other URL rejects with `invalid_argument`.
+  - `toggleChat()` opens or hides the native standalone chat beside a
+    `mainSidebar` page. It sends no message and returns no chat data.
+    Set `dragText` on a `Card` to let the user drop its plain text into the draft.
   - `newTask({schedule})` opens a new task; with `schedule` `"recurring"` or
     `"once"` its schedule picker is already up. `openLoginItems()` opens Login
     Items in System Settings, where the user allows scheduled runs. Both work
