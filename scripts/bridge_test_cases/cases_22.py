@@ -469,7 +469,23 @@ class BridgeTestCases22:
         changes = initial["plugins"][0]
         self.assertEqual((changes["id"], changes["name"], changes["placement"], changes["presentation"]), ("changes", "Changes", "conversationSidebar", "inline"))
         self.assertEqual((changes["builtIn"], changes["valid"], changes["enabled"], changes["errors"]), (True, True, True, []))
-        self.assertEqual([plugin["id"] for plugin in initial["plugins"]], ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands"], "Only the built-ins are listed before any plugin is installed.")
+        self.assertEqual([plugin["id"] for plugin in initial["plugins"]], ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "attention", "attention-card", "attention-linked"], "Only the built-ins are listed before any plugin is installed.")
+        family = ["attention", "attention-card", "attention-linked"]
+        legacy = self.plugins_folder() / "attention"
+        legacy.mkdir(parents=True, exist_ok=True)
+        marker = legacy / "index.js"
+        marker.write_text("throw new Error('legacy copy must not run')")
+        for action in ["save", "discard", "restore"]:
+            extra = ["--version", "1"] if action == "restore" else []
+            self.assert_failure(self.call_cli("plugin", action, "--id", "attention", *extra, expected_status=2)[0], "invalid_argument")
+        self.assertIn("legacy copy", marker.read_text())
+        for action, enabled in [(None, False), ("enable", True), ("disable", False)]:
+            if action:
+                self.assert_success(self.call_cli("plugin", action, "--id", "attention")[0])
+            records = by_id(listed())
+            for name in family:
+                record = records[name]
+                self.assertEqual((record["enabled"], record["builtIn"], record["valid"]), (enabled, True, True), record["errors"])
         # The task card's built-ins: the mode pill and the pull request controls.
         for card_plugin in initial["plugins"][1:3]:
             self.assertEqual((card_plugin["placement"], card_plugin["presentation"], card_plugin["builtIn"], card_plugin["valid"], card_plugin["enabled"]),
@@ -497,14 +513,14 @@ class BridgeTestCases22:
         self.write_installed_plugin("card-badge", hello, placement="taskItem", presentation="inline")
         refreshed = self.assert_success(self.call_cli("plugin", "refresh")[0])
         self.assertEqual([plugin["id"] for plugin in refreshed["plugins"]],
-                         ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "board-probe", "card-badge", "changes", "hello-board", "inline-composer", "workspace-probe"],
+                         ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "attention", "attention-card", "attention-linked", "board-probe", "card-badge", "changes", "hello-board", "inline-composer", "workspace-probe"],
                          "The built-ins come first, then the installed plugins by id.")
-        self.assertTrue(all(plugin["builtIn"] for plugin in refreshed["plugins"][:6]))
-        shadow = refreshed["plugins"][8]
+        self.assertTrue(all(plugin["builtIn"] for plugin in refreshed["plugins"][:9]))
+        shadow = refreshed["plugins"][11]
         self.assertFalse(shadow["builtIn"])
         self.assertFalse(shadow["valid"])
         self.assertTrue(any("is a built-in plugin's id" in error for error in shadow["errors"]), shadow["errors"])
-        plugins = {plugin["id"]: plugin for plugin in refreshed["plugins"][6:] if plugin is not shadow}
+        plugins = {plugin["id"]: plugin for plugin in refreshed["plugins"][9:] if plugin is not shadow}
         self.assertTrue(plugins["workspace-probe"]["valid"], plugins["workspace-probe"]["errors"])
         self.assertTrue(plugins["card-badge"]["valid"], "An inline plugin is valid on the task card too.")
         self.assertFalse(plugins["inline-composer"]["valid"])
@@ -653,7 +669,7 @@ class BridgeTestCases22:
     # case-contract: test_plugin_install_refresh_and_delete | Each plugin is a folder in the data directory's plugins folder holding plugin.json (id, name, icon, placement, presentation) and its script. `plugin list` reports only the built-in plugins at first; after plugins are written, `plugin refresh` validates every folder, bumps the plugins revision, and reports the valid plugin beside invalid ones with their errors (an unknown placement or presentation, a manifest id that does not match its folder, a missing manifest or script, and a script that throws or uses an unknown atom when rendered once with sample context), which a fresh `plugin list` reports the same way without bumping the revision. The CLI reports each plugin's name, icon, placement, validity and first validation errors, and deleting through `plugin delete --id` removes only that plugin's folder. In the window, each plugin has its own submenu labeled with its placement, containing Edit, Delete and a disabled Settings placeholder; an invalid plugin's first error is inside its submenu. The Plugins menu visibly lists each plugin with a submenu indicator and opens a submenu with Edit, Delete and disabled Settings actions; an invalid plugin's first error is visible in its submenu. After a refresh the window shows the valid plugin's button at its placement. Deleting a plugin from its submenu after confirming, or with `plugin delete --id`, removes its folder, its button and its menu entry; an unknown id is not_found and an id that is not a plugin folder name is invalid_argument.
     def test_plugin_install_refresh_and_delete(self):
         empty = self.assert_success(self.call_cli("plugin", "list")[0])
-        self.assertEqual([(plugin["id"], plugin["builtIn"]) for plugin in empty["plugins"]], [("changes", True), ("pull-request-mode", True), ("pull-requests", True), ("agents-info", True), ("scheduled-tasks", True), ("built-in-commands", True)], "Only the built-ins are listed at first.")
+        self.assertEqual([(plugin["id"], plugin["builtIn"]) for plugin in empty["plugins"]], [("changes", True), ("pull-request-mode", True), ("pull-requests", True), ("agents-info", True), ("scheduled-tasks", True), ("built-in-commands", True), ("attention", True), ("attention-card", True), ("attention-linked", True)], "Only the built-ins are listed at first.")
         self.assertSamePath(empty["directory"], self.plugins_folder())
         self.assertEqual(empty["revision"], 0)
 

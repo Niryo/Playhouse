@@ -1090,7 +1090,8 @@ extension PlayhouseUITests {
             return Dictionary(plugins.compactMap { plugin in (plugin["id"] as? String).map { ($0, plugin) } }, uniquingKeysWith: { first, _ in first })
         }
         let initial = try XCTUnwrap((try runCLI(["plugin", "list"])["result"] as? [String: Any])?["plugins"] as? [[String: Any]])
-        XCTAssertEqual(initial.map { $0["id"] as? String }, ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands"], "Only the built-ins are listed before any plugin is installed.")
+        XCTAssertEqual(initial.map { $0["id"] as? String }, ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "attention", "attention-card", "attention-linked"], "Only the built-ins are listed before any plugin is installed.")
+        XCTAssertTrue(initial.suffix(3).allSatisfy { $0["builtIn"] as? Bool == true && $0["enabled"] as? Bool == false }, "Attention requires opt-in.")
         // The board sidebar's Scheduled Tasks popover.
         XCTAssertEqual(initial[4]["name"] as? String, "Scheduled Tasks")
         XCTAssertEqual(initial[4]["placement"] as? String, "mainSidebar")
@@ -1275,6 +1276,21 @@ extension PlayhouseUITests {
         element("back-to-board-button").click()
         let boardEntry = element("plugin-entry-hello-board")
         XCTAssertTrue(boardEntry.waitToExist(timeout: 10))
+        let attentionEntry = element("plugin-entry-attention")
+        XCTAssertFalse(attentionEntry.exists)
+        clickInstalledPluginAction("Enable", pluginRow: "Attention — Main sidebar (Disabled)")
+        XCTAssertTrue(attentionEntry.waitToExist(timeout: 10))
+        attentionEntry.click()
+        XCTAssertTrue(element("attention-page").waitToExist(timeout: 10))
+        let activeFamily = try listed()
+        clickInstalledPluginAction("Disable", pluginRow: "Attention — Main sidebar")
+        XCTAssertTrue(waitForDisappearance(attentionEntry, timeout: 10))
+        XCTAssertTrue(waitForDisappearance(element("plugin-surface-attention"), timeout: 10))
+        let inactiveFamily = try listed()
+        for id in ["attention", "attention-card", "attention-linked"] {
+            XCTAssertEqual(activeFamily[id]?["enabled"] as? Bool, true)
+            XCTAssertEqual(inactiveFamily[id]?["enabled"] as? Bool, false)
+        }
         let pageFixture = try installClaudeFixtureExecutable(named: "claude-fixture-page-chat")
         claudeFixtureExecutable = pageFixture.path
         _ = try runCLI(["settings", "set-default-provider", "claude"])

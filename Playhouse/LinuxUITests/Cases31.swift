@@ -334,8 +334,9 @@ extension LinuxUIFixture {
             }
         }
         let initial = try unwrap((try runCLI(["plugin", "list"])["result"] as? [String: Any])?["plugins"] as? [[String: Any]])
-        try assert(initial.map { $0["id"] as? String } == ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands"],
+        try assert(initial.map { $0["id"] as? String } == ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "attention", "attention-card", "attention-linked"],
                    "Only the built-ins are listed before any plugin is installed.")
+        try assert(initial.suffix(3).allSatisfy { $0["builtIn"] as? Bool == true && $0["enabled"] as? Bool == false }, "Attention requires opt-in.")
         try assert(initial[4]["name"] as? String == "Scheduled Tasks" && initial[4]["placement"] as? String == "mainSidebar"
                    && initial[4]["presentation"] as? String == "popover" && initial[4]["builtIn"] as? Bool == true, "The board sidebar's Scheduled Tasks popover.")
         try assert(initial[3]["placement"] as? String == "mainSidebarBottom" && initial[3]["presentation"] as? String == "section"
@@ -487,6 +488,18 @@ extension LinuxUIFixture {
         _ = try waitFor("workspace-change-unviewed-notes.txt", timeout: .seconds(10))
 
         try click(waitFor("back-to-board-button"))
+        try waitForAbsence("plugin-entry-attention")
+        try clickInstalledPluginAction("Enable", pluginRow: "Attention — Main sidebar (Disabled)")
+        try click(waitFor("plugin-entry-attention", timeout: .seconds(10)))
+        _ = try waitFor("attention-page", timeout: .seconds(10))
+        let activeFamily = try listed()
+        try clickInstalledPluginAction("Disable", pluginRow: "Attention — Main sidebar")
+        try waitForAbsence("plugin-entry-attention")
+        try waitForAbsence("plugin-surface-attention")
+        let inactiveFamily = try listed()
+        for id in ["attention", "attention-card", "attention-linked"] {
+            try assert(activeFamily[id]?["enabled"] as? Bool == true && inactiveFamily[id]?["enabled"] as? Bool == false, id)
+        }
         let pageFixture = try installClaudeFixtureExecutable(named: "claude-fixture-page-chat")
         claudeFixtureExecutable = pageFixture.path
         _ = try runCLI(["settings", "set-default-provider", "claude"])

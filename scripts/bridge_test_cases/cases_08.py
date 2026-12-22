@@ -261,6 +261,7 @@ class BridgeTestCases08:
         self.assertEqual(icons, {
             "changes": "plusminus", "pull-request-mode": "arrow.triangle.branch", "pull-requests": "arrow.triangle.pull",
             "agents-info": "gauge.with.dots.needle.33percent", "scheduled-tasks": "clock", "built-in-commands": "command",
+            "attention": "tray", "attention-card": "tray", "attention-linked": "tray",
         })
         self.assertTrue(all(plugin["valid"] for plugin in plugins if plugin["builtIn"]), "Each built-in plugin's row shows its own icon.")
         # Each is a Playhouse icon, which Linux bundles a glyph for (any other name draws a stand-in there).

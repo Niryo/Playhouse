@@ -1104,7 +1104,7 @@ extension LinuxUIFixture {
                 // Add Plugin Mode and Plugin Catalog read from one inset, as on macOS.
                 // Every built-in plugin's row leads with its icon, then its title: the plugins name SF
                 // Symbols, each one the app bundles a glyph for.
-                let plugins = ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands"]
+                let plugins = ["changes", "pull-request-mode", "pull-requests", "agents-info", "scheduled-tasks", "built-in-commands", "attention"]
                 let rows = try (["plugins-menu-add-mode", "open-plugin-catalog"] + plugins.map { "plugins-menu-plugin-\($0)" }).map { try waitFor($0) }
                 let pixels = try popupPixels(menu, bands: rows.map { ($0.top, $0.bottom) })
                 try assertNoBlackCorners(pixels.corners, "The Plugins menu")

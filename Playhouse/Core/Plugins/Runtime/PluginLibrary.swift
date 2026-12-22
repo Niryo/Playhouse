@@ -186,6 +186,7 @@ package struct PluginRecord: Codable, Equatable, Sendable, Identifiable {
     package let errors: [String]
     /// Compiled into the app (`BuiltInPlugins`): it has no folder or script,
     /// can't be edited or deleted, and only be disabled.
+    package var isNativePlugin: Bool { builtIn && entryPath.isEmpty }
     package var builtIn = false
     /// A disabled plugin is listed but neither shown nor run.
     package var enabled = true
@@ -292,6 +293,8 @@ package enum BuiltInPlugins {
             presentation: PluginPresentation.headless.rawValue, commands: builtInCommands
         )
     ]
+
+    package static let attentionIDs = ["attention", "attention-card", "attention-linked"]
 
     package static func isBuiltIn(_ id: String) -> Bool { manifests.contains { $0.id == id } }
 
@@ -618,7 +621,15 @@ package struct PluginLibrary: Sendable {
     /// never rendered to validate them.
     package func list(validate: Bool = true, disabled: Set<String> = []) -> [PluginRecord] {
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return entries.sorted().compactMap { entry in
+        let bundled = BuiltInPlugins.attentionIDs.compactMap { id -> PluginRecord? in
+            guard let folder = bundledFolder(id) else { return nil }
+            var plugin = record(folder: folder, validate: validate && !disabled.contains(id))
+            plugin.enabled = !disabled.contains(id)
+            plugin.builtIn = true
+            return plugin
+        }
+        return bundled + entries.sorted().compactMap { entry in
+            guard !BuiltInPlugins.attentionIDs.contains(entry) else { return nil }
             guard !entry.hasPrefix(".") else { return nil }
             let folder = directory.appendingPathComponent(entry, isDirectory: true)
             var isDirectory: ObjCBool = false
@@ -629,13 +640,20 @@ package struct PluginLibrary: Sendable {
         }
     }
 
+    private func bundledFolder(_ id: String) -> URL? {
+        guard BuiltInPlugins.attentionIDs.contains(id) else { return nil }
+        return resources?.appendingPathComponent("bundled").appendingPathComponent(id)
+    }
+
     package func plugin(id: String, validate: Bool = true) throws -> PluginRecord {
         guard Self.isValidID(id) else { throw PluginTreeError(message: "\"\(id)\" is not a plugin id.") }
-        let folder = directory.appendingPathComponent(id, isDirectory: true)
+        let folder = bundledFolder(id) ?? directory.appendingPathComponent(id, isDirectory: true)
         guard FileManager.default.fileExists(atPath: folder.path) else {
             throw PluginLibraryError.notFound(id)
         }
-        return record(folder: folder, validate: validate)
+        var plugin = record(folder: folder, validate: validate)
+        plugin.builtIn = bundledFolder(id) != nil
+        return plugin
     }
 
     /// Whether the plugin has ever been saved, so its folder is installed.

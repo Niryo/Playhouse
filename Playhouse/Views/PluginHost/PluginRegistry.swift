@@ -83,7 +83,7 @@ package final class PluginRegistry {
     }
 
     /// The compiled-in plugins, and the installed ones, as the Plugins menu lists them.
-    package var builtInPlugins: [PluginRecord] { plugins.filter(\.builtIn) }
+    package var builtInPlugins: [PluginRecord] { plugins.filter { $0.builtIn && !BuiltInPlugins.attentionIDs.dropFirst().contains($0.id) } }
     package var installedPlugins: [PluginRecord] { plugins.filter { !$0.builtIn } }
 
     /// Enables or disables a plugin, shared with the CLI's `plugin enable` and `plugin disable`.

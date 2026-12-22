@@ -899,7 +899,7 @@ package final class PlayhouseBridgeRuntime {
                 result = .object(["sessions": try Self.value(taskManager.pluginConversations())])
             case "plugin.edit":
                 let id = try request.requiredString("pluginID")
-                if BuiltInPlugins.isBuiltIn(id) {
+                if BuiltInPlugins.isBuiltIn(id) || BuiltInPlugins.attentionIDs.contains(id) {
                     throw BridgeCommandError(code: "invalid_argument", message: "\"\(id)\" is a built-in plugin; it is compiled into Playhouse and can't be edited.")
                 }
                 let editor = try await taskManager.withPluginOperationLock(id) {
@@ -928,6 +928,9 @@ package final class PlayhouseBridgeRuntime {
             case "plugin.save", "plugin.discard", "plugin.restore":
                 let library = try pluginLibrary()
                 let id = try request.requiredString("pluginID")
+                guard !BuiltInPlugins.attentionIDs.contains(id) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Bundled plugins cannot be modified.")
+                }
                 result = try await taskManager.withPluginOperationLock(id) {
                   // A plugin that was never saved has no saved version to reset to:
                   // discarding it removes its draft and editor conversations, as deleting does.
@@ -963,7 +966,7 @@ package final class PlayhouseBridgeRuntime {
             case "plugin.delete":
                 let library = try pluginLibrary()
                 let id = try request.requiredString("pluginID")
-                if BuiltInPlugins.isBuiltIn(id) {
+                if BuiltInPlugins.isBuiltIn(id) || BuiltInPlugins.attentionIDs.contains(id) {
                     throw BridgeCommandError(code: "invalid_argument", message: "\"\(id)\" is a built-in plugin; it can be disabled but not removed.")
                 }
                 do {
