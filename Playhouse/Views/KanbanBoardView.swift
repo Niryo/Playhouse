@@ -160,8 +160,10 @@ package struct TaskConversationPanel: PHView, Equatable {
     package let presentScheduleOnAppear: TaskScheduleKind?
     package let onOpenTask: (UUID, String) -> Void
     package let onBack: () -> Void
+    #if !os(macOS)
     /// Whether the full conversation has replaced the light shell the click first shows.
     @PHState private var isConversationMounted: Bool
+    #endif
 
     package static func == (lhs: TaskConversationPanel, rhs: TaskConversationPanel) -> Bool {
         lhs.task === rhs.task && lhs.isNewTask == rhs.isNewTask
@@ -169,22 +171,23 @@ package struct TaskConversationPanel: PHView, Equatable {
             && lhs.presentScheduleOnAppear == rhs.presentScheduleOnAppear
     }
 
-    /// The click that opens a task shows its conversation at once: that frame draws a light
-    /// shell (the task's title, a working back button and the loading state), and the full
-    /// conversation, much slower to build and lay out, replaces it on the next turn of the run
-    /// loop, so the wait happens inside the conversation rather than on the board. Its history
-    /// read leaves a frame later than it would otherwise, which building the conversation (much
-    /// longer than the read) hides. A brand-new task has nothing to load, and its composer takes
-    /// typing at once, so it mounts its conversation directly.
+    private var mountedConversation: some PHView {
+        TaskConversationView(
+            task: task, isNewTask: isNewTask,
+            skillFixPrompt: skillFixPrompt,
+            onOpenTask: onOpenTask,
+            presentScheduleOnAppear: presentScheduleOnAppear,
+            onBack: onBack
+        )
+    }
+
     package var body: some PHView {
+        #if os(macOS)
+        // Start the history read and mount the editor without a separate shell pass.
+        mountedConversation
+        #else
         if isConversationMounted {
-            TaskConversationView(
-                task: task, isNewTask: isNewTask,
-                skillFixPrompt: skillFixPrompt,
-                onOpenTask: onOpenTask,
-                presentScheduleOnAppear: presentScheduleOnAppear,
-                onBack: onBack
-            )
+            mountedConversation
         } else {
             ConversationOpeningShell(title: task.title, onBack: onBack)
                 .task {
@@ -196,10 +199,13 @@ package struct TaskConversationPanel: PHView, Equatable {
                     isConversationMounted = true
                 }
         }
+        #endif
     }
 
     package init(task: BoardTask, isNewTask: Bool, skillFixPrompt: String?, presentScheduleOnAppear: TaskScheduleKind?, onOpenTask: @escaping (UUID, String) -> Void, onBack: @escaping () -> Void) {
+        #if !os(macOS)
         _isConversationMounted = PHState(initialValue: isNewTask)
+        #endif
         self.task = task
         self.isNewTask = isNewTask
         self.skillFixPrompt = skillFixPrompt

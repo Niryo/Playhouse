@@ -1273,7 +1273,7 @@ private struct TextInk {
 }
 
 extension PlayhouseUITests {
-    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. Clicking a task's card shows its conversation in that same frame: a light shell (its title, a back button and Loading conversation…) that the full conversation replaces right after, once (diagnostics record conversation.opening.shell_shown, then conversation.opening.mounted); a brand-new task, with nothing to load, mounts its conversation directly, never through the shell. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
+    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. On macOS a task card opens directly into the conversation with its title, usable Back button and visible composer while loading, accepting text after history arrives, without a shell or shell diagnostics. Linux first shows a light shell with title, Back and loading state, then mounts the full conversation once (conversation.opening.shell_shown followed by conversation.opening.mounted). New tasks mount directly on both platforms. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
     func test_conversation_open_reads_reconciled_history_and_shows_loading() throws {
         // The success fixture answers a turn without asking questions, so a CLI send returns.
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-success").path
@@ -1324,16 +1324,13 @@ extension PlayhouseUITests {
         open(title)
         showsLoading("Task")
         XCTAssertEqual(element("conversation-scroll-view").value as? String, "Loading conversation history")
-        // The click's own frame shows the conversation's light shell; the full conversation replaces it after.
-        func openingEvents() -> [String] {
-            ((try? diagnosticEvents()) ?? []).filter {
-                ($0["event"] as? String)?.hasPrefix("conversation.opening.") == true && ($0["taskID"] as? String)?.uppercased() == taskID.uppercased()
-            }.compactMap { $0["event"] as? String }
-        }
-        XCTAssertTrue(waitUntil({ openingEvents().count >= 2 }, timeout: 5), "Both opening events are written: \(openingEvents())")
-        XCTAssertEqual(openingEvents(), ["conversation.opening.shell_shown", "conversation.opening.mounted"],
-                       "Opening shows the conversation's shell first, then mounts the full conversation once.")
-        XCTAssertFalse(element("conversation-opening").exists, "The shell is gone once the conversation is built.")
+        XCTAssertTrue(element("back-to-board-button").isHittable)
+        XCTAssertTrue(element("message-composer").exists)
+        XCTAssertTrue(loading.exists)
+        XCTAssertFalse(element("conversation-opening").exists)
+        XCTAssertTrue(try diagnosticEvents().filter {
+            ($0["event"] as? String)?.hasPrefix("conversation.opening.") == true && ($0["taskID"] as? String)?.uppercased() == taskID.uppercased()
+        }.isEmpty, "An existing task mounts directly without a shell.")
         let replyRow = transcriptMessage(reply)
         XCTAssertTrue(replyRow.waitToExist(timeout: 20), "The stored messages replace the loading state.")
         XCTAssertFalse(loading.exists, "The loading state is gone once the messages are in.")
@@ -1343,6 +1340,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ self.element("task-sidebar").exists || self.element("task-sidebar-collapsed").exists }, timeout: 5))
         attachScreenshot(named: "The stored messages replace the loading state")
         replaceComposerText(with: "Return to task")
+        XCTAssertTrue(waitUntil({ self.element("message-composer").value as? String == "Return to task" }, timeout: 4))
         element("back-to-board-button").click()
         XCTAssertTrue(waitUntil({ !self.element("message-composer").exists }, timeout: 5))
         open(title)
