@@ -8,7 +8,14 @@ extension LinuxUIFixture {
     // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, drawn from the catalog's vector SVG at the header's size, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
     func test_service_reports_bridge_version() throws {
         try launchBoardWhileDecodingLogo()
-        try assert(try appWindowIDs().count == 1, "Playhouse should open one board window on launch.")
+        // A popup the launch shows for a moment (a help tag under the pointer) is a window of the app
+        // too, so the count is read once it holds one window; one that stays is named in the failure.
+        var windows: [String] = []
+        let oneWindow = (try? waitUntil(timeout: .seconds(5), "Playhouse shows one window.") {
+            windows = try self.appWindowIDs()
+            return windows.count == 1
+        }) != nil
+        try assert(oneWindow, "Playhouse should open one board window on launch: \(windows.map { ($0, (try? xWindowFrame($0)) ?? []) }).")
         _ = try waitFor("board-title", timeout: .seconds(15))
         _ = try waitFor("name:Playhouse logo", timeout: .seconds(5))
         let sidebarElement = try waitFor("name:Kanban sidebar", timeout: .seconds(5))

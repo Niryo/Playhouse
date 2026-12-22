@@ -518,8 +518,8 @@ extension LinuxUIFixture {
 
     /// Shrinks the window's height to the minimum GTK allows, as the macOS `shortenWindowToMinimumHeight`.
     func shortenWindowToMinimumHeight26S() throws {
-        let window = try windowBounds()
-        try command("/usr/bin/xdotool", ["windowsize", "--sync", try mainWindowID(), String(window[2]), "200"], status: nil)
+        let window = try windowBounds(), id = try mainWindowID()
+        try command("/usr/bin/xdotool", ["windowsize", "--sync", id, String(try xWindowSize(id)[0]), "200"], status: nil)
         var previous = try windowBounds()
         try waitUntil(timeout: .seconds(5), "The shortened window settles") {
             Thread.sleep(forTimeInterval: 0.3)

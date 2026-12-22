@@ -121,9 +121,12 @@ extension PlayhouseUITests {
         XCTAssertTrue(scrollFullyIntoView(thirdScript, in: scrollView))
         attachScreenshot(named: "Expanded tool call group loads its remaining call")
         attachElementScreenshot(thirdScript, named: "Third tool call loaded")
-        scrollTranscript(by: -5000, until: { !group.exists }, limit: 40)
+        // Toward the older messages: the transcript keeps rows rendered up to ten viewports above
+        // the viewport (TranscriptScrollController.olderViewportPages), which the group never leaves
+        // on the way to the bottom of this history, but only two and a half below it.
+        scrollTranscript(by: 5000, until: { !group.exists }, limit: 40)
         XCTAssertFalse(group.exists)
-        scrollTranscript(by: 900, until: { thirdScript.exists }, limit: 40, settle: 0.2)
+        scrollTranscript(by: -900, until: { thirdScript.exists }, limit: 40, settle: 0.2)
         XCTAssertTrue(thirdScript.exists, "A rebuilt expanded group keeps its loaded pages.")
 
         // The earlier turn's command renders inline after its question; expanding it shows every line.

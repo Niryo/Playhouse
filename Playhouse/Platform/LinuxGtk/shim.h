@@ -1803,6 +1803,21 @@ static void playhouse_tooltip_pointer_left(GtkEventControllerMotion *motion, gpo
     if (text && *text && !g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-suppressed")) gtk_widget_set_has_tooltip(widget, TRUE);
 }
 
+/// Refuses a help tag while a context menu is open over the widget. Turning the subtree's tags
+/// off when the menu opens misses one a press had already hidden: the right-click that opened
+/// the menu over a card's token badge hid its tag, so it wasn't marked suppressed, and the
+/// pointer leaving the badge for the menu turned it back on over the menu's items.
+static gboolean playhouse_tooltip_query(GtkWidget *widget, int x, int y, gboolean keyboard, GtkTooltip *tooltip,
+                                        gpointer data) {
+    for (GtkWidget *ancestor = widget; ancestor; ancestor = gtk_widget_get_parent(ancestor)) {
+        if (g_object_get_data(G_OBJECT(ancestor), "playhouse-menu-open")) {
+            g_signal_stop_emission_by_name(widget, "query-tooltip");
+            return FALSE;
+        }
+    }
+    return FALSE;
+}
+
 /// Sets `widget`'s help tag. As AppKit's: a press hides it, and it stays hidden until the
 /// pointer leaves the widget. GTK showed it again at once when the press changed its text under
 /// the pointer (an epic's "Show the epic's tasks" became "Hide…" over the counts it uncovered).
@@ -1820,6 +1835,7 @@ static inline void playhouse_set_tooltip_text(GtkWidget *widget, const char *tex
         GtkEventController *motion = gtk_event_controller_motion_new();
         g_signal_connect(motion, "leave", G_CALLBACK(playhouse_tooltip_pointer_left), NULL);
         gtk_widget_add_controller(widget, motion);
+        g_signal_connect(widget, "query-tooltip", G_CALLBACK(playhouse_tooltip_query), NULL);
     }
     if (g_object_get_data(G_OBJECT(widget), "playhouse-tooltip-pressed")) {
         gtk_widget_set_has_tooltip(widget, FALSE);
