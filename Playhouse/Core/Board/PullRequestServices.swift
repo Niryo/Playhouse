@@ -120,7 +120,12 @@ package enum GitHubPullRequestManager {
         guard let number = record.pullRequestNumber else {
             throw BridgeCommandError(code: "invalid_transition", message: "This repository has no linked pull request.")
         }
-        let directory = ghDirectory(for: record)
+        return try inGhDirectory(for: record) { directory in
+            try reviewState(record, number: number, directory: directory, executable: executable, includeReviewThreads: includeReviewThreads)
+        }
+    }
+
+    private static func reviewState(_ record: RepositoryWorktreeRecord, number: Int, directory: String, executable: String, includeReviewThreads: Bool) throws -> PullRequestReviewState {
         let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt,mergeable,headRefOid,statusCheckRollup,state,url,baseRefName"], directory: directory)
         let response = try JSONDecoder().decode(PullRequestReviewResponse.self, from: Data(result.utf8))
         let localHead: String?
@@ -275,7 +280,9 @@ package enum GitHubPullRequestManager {
     }
 
     package static func findOpen(_ record: RepositoryWorktreeRecord, executable: String) throws -> PullRequest? {
-        let result = try run(executable, ["pr", "list", "--head", record.branch, "--state", "open", "--json", "number,url,baseRefName", "--limit", "1"], directory: ghDirectory(for: record))
+        let result = try inGhDirectory(for: record) { directory in
+            try run(executable, ["pr", "list", "--head", record.branch, "--state", "open", "--json", "number,url,baseRefName", "--limit", "1"], directory: directory)
+        }
         guard let pullRequest = try JSONDecoder().decode([PullRequest].self, from: Data(result.utf8)).first else {
             return nil
         }
@@ -299,7 +306,9 @@ package enum GitHubPullRequestManager {
     /// The pull request GitHub has for `branch` in any state: an open one first, then a
     /// merged one, then the most recent closed one. Nil when the branch has none.
     package static func find(branch: String, record: RepositoryWorktreeRecord, executable: String) throws -> PullRequestDetails? {
-        let result = try run(executable, ["pr", "list", "--head", branch, "--state", "all", "--json", "number,url,state,headRefName,baseRefName", "--limit", "20"], directory: ghDirectory(for: record))
+        let result = try inGhDirectory(for: record) { directory in
+            try run(executable, ["pr", "list", "--head", branch, "--state", "all", "--json", "number,url,state,headRefName,baseRefName", "--limit", "20"], directory: directory)
+        }
         let pullRequests = try JSONDecoder().decode([PullRequestDetails].self, from: Data(result.utf8))
         return pullRequests.first { $0.state.uppercased() == "OPEN" }
             ?? pullRequests.first(where: \.isMerged)
@@ -308,7 +317,9 @@ package enum GitHubPullRequestManager {
 
     /// The pull request at `url`, read in the worktree's repository.
     package static func view(url: String, record: RepositoryWorktreeRecord, executable: String) throws -> PullRequestDetails {
-        let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName,baseRefName"], directory: ghDirectory(for: record))
+        let result = try inGhDirectory(for: record) { directory in
+            try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName,baseRefName"], directory: directory)
+        }
         return try JSONDecoder().decode(PullRequestDetails.self, from: Data(result.utf8))
     }
 
@@ -368,8 +379,9 @@ package enum GitHubPullRequestManager {
 
     static func confirmedMerge(_ record: RepositoryWorktreeRecord, executable: String) throws -> ConfirmedPullRequestMerge? {
         guard let number = record.pullRequestNumber else { return nil }
-        let directory = ghDirectory(for: record)
-        let result = try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt,url,baseRefName"], directory: directory)
+        let result = try inGhDirectory(for: record) { directory in
+            try run(executable, ["pr", "view", selector(number, record: record, directory: directory), "--json", "mergedAt,url,baseRefName"], directory: directory)
+        }
         let state = try JSONDecoder().decode(PullRequestState.self, from: Data(result.utf8))
         guard state.mergedAt != nil else { return nil }
         return ConfirmedPullRequestMerge(url: state.url ?? record.pullRequestURL, number: number,
@@ -383,6 +395,22 @@ package enum GitHubPullRequestManager {
         if PlayhouseWorktreeManager.hasWorkingGitLink(record.worktreePath) { return record.worktreePath }
         if PlayhouseWorktreeManager.hasWorkingGitLink(record.repositoryPath) { return record.repositoryPath }
         return checkoutFreeDirectory
+    }
+
+    /// Runs the read `body` in the directory `gh` uses for the worktree's pull request. A worktree
+    /// folder deleted (or unlinked from Git) after that choice fails whatever then starts in it, so
+    /// a failed read is retried once from the directory chosen again when that choice changed, as
+    /// if the folder had been missing from the start.
+    /// Creating and merging aren't retried: a second attempt could act twice.
+    private static func inGhDirectory<T>(for record: RepositoryWorktreeRecord, _ body: (String) throws -> T) throws -> T {
+        let directory = ghDirectory(for: record)
+        do {
+            return try body(directory)
+        } catch {
+            let again = ghDirectory(for: record)
+            guard again != directory else { throw error }
+            return try body(again)
+        }
     }
 
     /// The pull request as `gh` names it from `directory`: its number in a checkout, its URL outside one.

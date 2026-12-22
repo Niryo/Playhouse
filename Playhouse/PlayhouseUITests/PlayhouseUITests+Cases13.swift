@@ -1355,12 +1355,18 @@ extension PlayhouseUITests {
         XCTAssertFalse(search.exists, "The search folds away with the labels.")
         handle.hover()
         XCTAssertTrue(waitUntil({ anchors.exists && search.exists }, timeout: 5), "Hovering the handle shows the labels and their search.")
-        XCTAssertLessThanOrEqual(search.frame.maxY, anchors.frame.minY + 1, "The search sits above the labels.")
-        XCTAssertGreaterThan(search.frame.maxY, anchors.frame.minY - 12, "The search sits just above the labels.")
+        // Read both frames from one settled snapshot: the labels re-render as they slide out, and
+        // a separate read can catch the field between renders.
+        let frames = try XCTUnwrap(settledFrames(in: app.windows.firstMatch, of: [
+            { $0.identifier == "chat-page-anchors-search" }, { $0.identifier == "chat-page-anchors" }
+        ]), "The search and the labels settle.")
+        let (searchFrame, anchorsFrame) = (frames[0], frames[1])
+        XCTAssertLessThanOrEqual(searchFrame.maxY, anchorsFrame.minY + 1, "The search sits above the labels.")
+        XCTAssertGreaterThan(searchFrame.maxY, anchorsFrame.minY - 12, "The search sits just above the labels.")
         // The field's text starts after the magnifying glass at the labels' leading edge.
-        XCTAssertGreaterThanOrEqual(search.frame.minX, anchors.frame.minX - 1, "The search starts within the labels' column.")
-        XCTAssertLessThanOrEqual(search.frame.minX, anchors.frame.minX + 20, "The search starts at the labels' leading edge.")
-        XCTAssertLessThanOrEqual(search.frame.maxX, anchors.frame.maxX + 1, "The search is no wider than the labels.")
+        XCTAssertGreaterThanOrEqual(searchFrame.minX, anchorsFrame.minX - 1, "The search starts within the labels' column.")
+        XCTAssertLessThanOrEqual(searchFrame.minX, anchorsFrame.minX + 20, "The search starts at the labels' leading edge.")
+        XCTAssertLessThanOrEqual(searchFrame.maxX, anchorsFrame.maxX + 1, "The search is no wider than the labels.")
         XCTAssertFalse(label("Kyoto temples").exists, "The oldest page is not among the labels read first.")
         XCTAssertTrue(label("Harbor").exists)
         // The search is inside the labels' hovered area: resting on it keeps unlocked labels out.

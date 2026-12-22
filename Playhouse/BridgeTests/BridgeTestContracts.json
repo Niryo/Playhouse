@@ -1381,7 +1381,7 @@
   },
   {
     "id": "test_task_pr_status_survives_missing_worktree",
-    "expectation": "A task in Review whose linked pull request's worktree Git lost track of, and later whose worktree folder was deleted by hand, still reads its pull request: `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link while the folder is missing and no pull request alert appears; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again."
+    "expectation": "A task in Review whose linked pull request's worktree folder vanishes while a probe reads from it, whose worktree Git later lost track of, and whose worktree folder was then deleted by hand, still reads its pull request: a probe that loses its folder midway is retried once from the repository, `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link and no pull request alert appears when the folder vanishes during a probe or is missing; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again."
   },
   {
     "id": "test_codex_self_started_goal_turn_runs_as_the_tasks_turn",

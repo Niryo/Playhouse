@@ -187,7 +187,7 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(40), "The orphaned folder of the deleted task is deleted.") { pendingDeletionsRemoval().isEmpty }
     }
 
-    // case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree Git lost track of, and later whose worktree folder was deleted by hand, still reads its pull request: `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link while the folder is missing and no pull request alert appears; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
+    // case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree folder vanishes while a probe reads from it, whose worktree Git later lost track of, and whose worktree folder was then deleted by hand, still reads its pull request: a probe that loses its folder midway is retried once from the repository, `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link and no pull request alert appears when the folder vanishes during a probe or is missing; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
     func test_task_pr_status_survives_missing_worktree() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let ghEnvironment = try makeGitHubStateFixture(expectedNumbers: [])
@@ -209,16 +209,25 @@ extension LinuxUIFixture {
         _ = try runCLI(["task", "pr", "link", taskID, "--worktree", worktree.path, "--url", url], extraEnvironment: ghEnvironment)
         let linkID = "task-pr-link-\(taskID)-641"
         _ = try waitFor(linkID, timeout: .seconds(20))
-
-        // Git loses track of the worktree, then its folder is deleted by hand.
-        try orphanWorktreeRemoval(worktree)
-        try FileManager.default.removeItem(at: worktree)
         func probeAgain(_ message: String) throws {
             let before = callCount()
             Thread.sleep(forTimeInterval: Self.prCheckCooldown + 0.2)
             try activateOtherAppThenReturn()
             try waitUntil(timeout: .seconds(20), message) { callCount() > before }
         }
+
+        // The folder vanishes while a probe reads from it.
+        try "head.\(branch)=641\n641.hide-folder=\(worktree.path)\n".write(to: stateURL, atomically: true, encoding: .utf8)
+        try probeAgain("Regaining focus probes the pull request while its folder vanishes.")
+        try waitUntil(timeout: .seconds(10), "The folder vanished during the probe.") { !FileManager.default.fileExists(atPath: worktree.path) }
+        try assert(staysFalse(for: 3) { try query("alert") != nil }, "A worktree folder that vanishes during the probe doesn't fail it.")
+        try assert(try query(linkID) != nil, "The card keeps its pull request link.")
+        try FileManager.default.moveItem(at: URL(fileURLWithPath: worktree.path + ".hidden"), to: worktree)
+        try "head.\(branch)=641\n".write(to: stateURL, atomically: true, encoding: .utf8)
+
+        // Git loses track of the worktree, then its folder is deleted by hand.
+        try orphanWorktreeRemoval(worktree)
+        try FileManager.default.removeItem(at: worktree)
         try probeAgain("Regaining focus probes the pull request of the missing worktree.")
         try assert(staysFalse(for: 3) { try query("alert") != nil }, "A missing worktree folder doesn't fail the pull request probe.")
         try waitUntil(timeout: .seconds(10), "The probe still reads the pull request's checks.") { try query(linkID)?.value == "green" }

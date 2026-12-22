@@ -376,10 +376,16 @@ extension PlayhouseUITests {
     /// and waits for it to finish sliding in, so the next click lands on a
     /// control that has stopped moving. One click must be enough, including
     /// right after another panel closed: a closed panel's overlay must not catch
-    /// clicks, even while its scrim is still fading out.
+    /// clicks, even while its scrim is still fading out. While the closed panel still slides
+    /// away, XCTest's accessibility hit test lands on it and refuses to click `control`, so the
+    /// click then goes to `control`'s centre as a plain mouse click, which the overlay must let through.
     func openPanel(_ identifier: String, with control: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let panel = element(identifier)
-        control.click()
+        if control.isHittable {
+            control.click()
+        } else {
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        }
         return panel.waitToExist(timeout: timeout) && waitForStableFrame(panel)
     }
     /// The composer saves the task (which shows its chips) before it writes the remembered
@@ -702,35 +708,6 @@ extension PlayhouseUITests {
         // in from the board scroller's lane, which is about 16 points wide at the window edge.
         let doneTarget = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -48, dy: 0))
         source.press(forDuration: 0.5, thenDragTo: doneTarget, withVelocity: .default, thenHoldForDuration: 1.5)
-    }
-    /// Starts a capture that fires while a following blocking gesture is still
-    /// in progress, so a mid-drag state can be attached once the gesture returns.
-    func startDelayedScreenCapture(afterSeconds delay: Int, region: CGRect? = nil) -> (process: Process, file: URL)? {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("playhouse-capture-\(UUID().uuidString).png")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        var arguments = ["-x", "-T", "\(delay)"]
-        if let region {
-            let bounds = region.integral
-            arguments.append("-R\(Int(bounds.minX)),\(Int(bounds.minY)),\(Int(bounds.width)),\(Int(bounds.height))")
-        }
-        process.arguments = arguments + [file.path]
-        do {
-            try process.run()
-            return (process, file)
-        } catch {
-            return nil
-        }
-    }
-    func attachScreenCapture(_ capture: (process: Process, file: URL)?, named name: String) {
-        guard let capture else { return }
-        capture.process.waitUntilExit()
-        defer { try? FileManager.default.removeItem(at: capture.file) }
-        guard FileManager.default.fileExists(atPath: capture.file.path) else { return }
-        let attachment = XCTAttachment(contentsOfFile: capture.file)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
     /// The Done drawer shows only a thin sliver beside the columns while nothing is dragged,
     /// just left of the board's vertical scroller, which keeps the window edge.
