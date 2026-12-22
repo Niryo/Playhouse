@@ -192,6 +192,9 @@ package struct PluginPresentationModifier: PHViewModifier {
     package let actions: PluginUIActions
     @PHEnvironment(PluginRegistry.self) private var registry
 
+    /// Shown beside an open installed page plugin's content: the board's page chat.
+    package var companion: PHAnyView?
+
     private func isPresenting(_ kind: PluginPresentation) -> Bool {
         plugin?.presentationKind == kind
     }
@@ -233,13 +236,14 @@ package struct PluginPresentationModifier: PHViewModifier {
                 if plugin.builtIn {
                     BuiltInPluginView(plugin: plugin, props: props(plugin), actions: surfaceActions)
                 } else {
-                    PluginSurfaceView(plugin: plugin, props: props(plugin), actions: surfaceActions)
+                    PluginSurfaceView(plugin: plugin, props: props(plugin), actions: surfaceActions, companion: companion)
                 }
             }
         }
     }
 
-    package init(plugin: PHBinding<PluginRecord?>, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions) {
+    package init(plugin: PHBinding<PluginRecord?>, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions, companion: PHAnyView? = nil) {
+        self.companion = companion
         _plugin = plugin
         self.props = props
         self.actions = actions
@@ -247,8 +251,8 @@ package struct PluginPresentationModifier: PHViewModifier {
 }
 
 extension PHView {
-    package func pluginPresentation(_ plugin: PHBinding<PluginRecord?>, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions) -> some PHView {
-        modifier(PluginPresentationModifier(plugin: plugin, props: props, actions: actions))
+    package func pluginPresentation(_ plugin: PHBinding<PluginRecord?>, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions, companion: PHAnyView? = nil) -> some PHView {
+        modifier(PluginPresentationModifier(plugin: plugin, props: props, actions: actions, companion: companion))
     }
 }
 

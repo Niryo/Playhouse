@@ -1,6 +1,7 @@
 // Card: the task item's surface. Clicking it calls onPress; right-click shows `menu` and calls onMenu
 // with the item's id; `meter` (0...1) fills the leading edge; onHover is told as the pointer enters and
-// leaves the whole card, without taking the clicks that press it.
+// leaves the whole card, without taking the clicks that press it. With `dragText` the card can be
+// dragged, carrying that plain text (into the native chat's draft beside a page, for example).
 function Demo() {
   var pressed = React.useState(0);
   var menu = React.useState("none");

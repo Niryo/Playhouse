@@ -33,7 +33,7 @@ package struct AtomCard<Content: PHView>: PHView {
     package var body: some PHView {
         // The atom's own outline for Debug ▸ Highlight Native Atoms: it is composed of other
         // atoms, which outline only themselves.
-        unhighlighted.atomHighlight(.card)
+        unhighlighted.atomHighlight(.card).cardDragText(props.dragText)
     }
 
     @PHViewBuilder

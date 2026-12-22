@@ -735,6 +735,7 @@ extension TaskConversationView {
             if !waitingFollowUps.isEmpty {
                 queuedFollowUpList
             }
+            if isPluginPageChat { pageChatToolbar }
             newChatPageControl
             ComposerDraftScope { promptSuggestionChip }
 

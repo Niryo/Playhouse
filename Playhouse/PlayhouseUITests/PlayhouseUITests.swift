@@ -314,6 +314,7 @@ final class PlayhouseUITests: XCTestCase {
         h(Text, { testID: "probe-state" }, "saved " + ((props.state || {}).clicks || 0)),
         h(Button, { testID: "probe-refresh", onPress: function () { report(Playhouse.ui.refreshWorkspace(), "refresh"); } }, h(Text, null, "Refresh")),
         h(Button, { testID: "probe-open-diff", onPress: openFirst }, h(Text, null, "Open first diff")),
+        h(Button, { testID: "probe-chat", onPress: function () { report(Playhouse.ui.toggleChat(), "chat"); } }, h(Text, null, "Chat")),
         h(Button, { testID: "probe-save", onPress: function () { report(Playhouse.setState("clicks", ((props.state || {}).clicks || 0) + 1), "save"); } }, h(Text, null, "Save")));
     }
     Playhouse.render(h(Probe));

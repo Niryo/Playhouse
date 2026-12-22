@@ -1040,6 +1040,7 @@ package final class PlayhouseBridgeRuntime {
                         stated.state = settings.pluginState(plugin.id)
                         command.file = plugin.entryPath
                         command.placement = PluginPlacement(rawValue: plugin.placement)
+                        command.presentation = PluginPresentation(rawValue: plugin.presentation)
                         // The board's agents: the last-known usage and each provider's running tasks.
                         var agents: PluginAgentsContext?
                         if command.placement == .mainSidebarBottom {
