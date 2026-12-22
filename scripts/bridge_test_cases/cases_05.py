@@ -60,8 +60,8 @@ class BridgeTestCases05:
                              f"{title} imports as the plugin's state; a mode already chosen in the plugin wins, and a legacy PR task keeps PR.")
         self.assertEqual(imported_state.get(task["id"]), "pr", "A task saved while PR was the default keeps PR as its own mode.")
         self.assertNotIn("pullRequestMode", self.assert_success(self.call_cli("task", "get", legacy_ids["Legacy PR merge"])[0]))
-        self.assertTrue(self.default_exists("legacyPullRequestModesImported"), "The import is recorded so it runs once.")
-        self.assertTrue(self.default_exists("existingTaskPullRequestModesPinned"), "Keeping PR for existing tasks is recorded so it runs once.")
+        self.assertIn(self.read_default("legacyPullRequestModesImported")[0].lower(), ("1", "true"), "The import is recorded so it runs once.")
+        self.assertIn(self.read_default("existingTaskPullRequestModesPinned")[0].lower(), ("1", "true"), "Keeping PR for existing tasks is recorded so it runs once.")
         imports = [event for event in self.diagnostic_events() if event.get("event") == "plugin.pull_request_mode.imported" and event.get("count") == "3"]
         self.assertEqual(len(imports), 1, "Three legacy modes were imported, in one pass; PR imports nothing.")
         pinned = [event for event in self.diagnostic_events() if event.get("event") == "plugin.pull_request_mode.pinned" and event.get("count") == "2"]
