@@ -8,7 +8,14 @@ extension LinuxUIFixture {
     // case-contract: test_service_reports_bridge_version | Playhouse opens one main board window titled with its worktree label; its 32-point title bar shows that title, the board's header starts right below it with no row between them, and the app's own commands (Plugins, Debug and Settings) sit in the macOS menu bar or, on Linux, in that title bar beside the desktop's window buttons, with no window-manager frame around the window. It displays the transparent theater logo in the board header, keeps a fixed standard-width (216-point) Kanban sidebar, 8% wider than its previous 200-point width and left of the columns while they scroll, and places its Scheduled Tasks button inside the sidebar below the full logo header. The board's columns start at its top, just below the header instead of centering in a board taller than they are; they center across a board wider than they are and start just right of the sidebar in a narrower one. The Dock AppIcon uses the same foreground artwork on a solid #2C2F36 background, and the bridge reports API version 1.
     func test_service_reports_bridge_version() throws {
         try launchBoardWhileDecodingLogo()
-        try assert(try appWindowIDs().count == 1, "Playhouse should open one board window on launch.")
+        // A popup the launch shows for a moment (a help tag under the pointer) is a window of the app
+        // too, so the count is read once it holds one window; one that stays is named in the failure.
+        var windows: [String] = []
+        let oneWindow = (try? waitUntil(timeout: .seconds(5), "Playhouse shows one window.") {
+            windows = try self.appWindowIDs()
+            return windows.count == 1
+        }) != nil
+        try assert(oneWindow, "Playhouse should open one board window on launch: \(windows.map { ($0, (try? xWindowFrame($0)) ?? []) }).")
         _ = try waitFor("board-title", timeout: .seconds(15))
         _ = try waitFor("name:Playhouse logo", timeout: .seconds(5))
         let sidebarElement = try waitFor("name:Kanban sidebar", timeout: .seconds(5))
@@ -17,7 +24,7 @@ extension LinuxUIFixture {
         try assert(scheduledTasksButton.enabled, "The Scheduled Tasks button should be hittable.")
         try assert(contains(sidebarElement, scheduledTasksButton), "The Scheduled Tasks button should be inside the sidebar.")
         try assert(sidebarElement.top >= (try waitFor("name:Kanban header")).bottom, "The sidebar should begin below the full logo header.")
-        let sidebar = sidebarElement.bounds
+        let sidebar = sidebarElement.bounds, wideWindow = try windowBounds()
         let backlog = try waitFor("column-backlog")
         try assert(sidebarElement.right < backlog.left, "The sidebar should stay left of the board columns.")
         // The window opens wider than the columns on the test screen, so they center across it.
@@ -32,7 +39,9 @@ extension LinuxUIFixture {
             abs((try waitFor("column-backlog")).left - (sidebar[0] + sidebar[2]) - 31) <= 4
         }
         let narrowedBacklog = try waitFor("column-backlog")
-        try assert(try waitFor("name:Kanban sidebar").bounds == sidebar, "Narrowing the window should not move or resize the sidebar.")
+        let narrowedSidebar = try waitFor("name:Kanban sidebar").bounds
+        try assert(narrowedSidebar == sidebar,
+                   "Narrowing the window should not move or resize the sidebar: \(sidebar) in \(wideWindow), then \(narrowedSidebar) in \(try windowBounds()).")
         let backlogColumnStartX = narrowedBacklog.left
         let viewport = try waitFor("board-columns-scroll-view")
         // A horizontal wheel scroll, as XCUITest's swipeLeft moves the columns left.
@@ -63,8 +72,8 @@ extension LinuxUIFixture {
         let corner = try imagePixels(assets.appendingPathComponent("PlayhouseLogo.png"), [[0, 0]])[0]
         try assert(corner[3] < 13, "The in-app logo should retain transparency: \(corner)")
         let iconPoints: [([Double], [Int], Int)] = [
-            ([0.22, 0.54], [97, 78, 245], 20), ([0.80, 0.54], [19, 160, 196], 20), ([0.49, 0.62], [245, 155, 35], 20),
-            ([0.26, 0.82], [96, 77, 243], 20), ([0.76, 0.82], [17, 159, 195], 20), ([0.02, 0.02], [44, 47, 54], 5),
+            ([0.24, 0.54], [0, 152, 188], 20), ([0.75, 0.54], [104, 61, 238], 20), ([0.49, 0.62], [249, 157, 33], 20),
+            ([0.28, 0.82], [0, 152, 187], 20), ([0.71, 0.82], [103, 60, 238], 20), ([0.02, 0.02], [44, 47, 54], 5),
         ]
         let iconPixels = try imagePixels(assets.appendingPathComponent("AppIcon.png"), iconPoints.map(\.0))
         for (point, pixel) in zip(iconPoints, iconPixels) {
@@ -865,8 +874,8 @@ extension LinuxUIFixture {
 
     /// Shrinks the window's width to the minimum GTK allows, as the macOS helper drags its edge.
     fileprivate func narrowWindowToMinimumWidth() throws {
-        let window = try windowBounds()
-        try command("/usr/bin/xdotool", ["windowsize", "--sync", try mainWindowID(), "200", String(window[3])], status: nil)
+        let window = try windowBounds(), id = try mainWindowID()
+        try command("/usr/bin/xdotool", ["windowsize", "--sync", id, "200", String(try xWindowSize(id)[1])], status: nil)
         var previous = try windowBounds()
         try waitUntil(timeout: .seconds(5), "The narrowed window settles") {
             Thread.sleep(forTimeInterval: 0.3)
@@ -965,10 +974,10 @@ extension LinuxUIFixture {
     fileprivate func assertPlayhouseLogoArtwork() throws {
         try attach("playhouse-logo", elementID: "name:Playhouse logo")
         let expected: [([Double], [Int], Int)] = [
-            ([0.20, 0.44], [96, 78, 242], 30), ([0.78, 0.44], [18, 160, 196], 30), ([0.50, 0.64], [245, 155, 35], 30),
-            ([0.20, 0.80], [96, 78, 242], 30), ([0.78, 0.82], [18, 160, 196], 30),
+            ([0.20, 0.44], [0, 153, 187], 30), ([0.78, 0.44], [103, 60, 237], 30), ([0.50, 0.64], [248, 157, 33], 30),
+            ([0.20, 0.80], [0, 153, 187], 30), ([0.78, 0.82], [103, 60, 237], 30),
         ]
-        // GTK draws the 1769x1743 artwork at about 50x49 pixels centered in its 50-point frame, so a sample point
+        // GTK draws the 1130x1204 artwork at about 47x50 pixels centered in its 50-point frame, so a sample point
         // that macOS's own resampling puts just inside a color can land on its antialiased edge here: each
         // color must show within two pixels of its point.
         let capture = artifacts.appendingPathComponent("playhouse-logo.png")

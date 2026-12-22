@@ -70,12 +70,12 @@ extension PlayhouseUITests {
             XCTAssertEqual(pixel[1], expected.1, accuracy: accuracy, "AppIcon green at (\(x), \(y))")
             XCTAssertEqual(pixel[2], expected.2, accuracy: accuracy, "AppIcon blue at (\(x), \(y))")
         }
-        // The purple and teal curtains, the orange stage between them, and the dark ground.
-        assertIconPixel(0.22, 0.54, (97, 78, 245), accuracy: 20)
-        assertIconPixel(0.80, 0.54, (19, 160, 196), accuracy: 20)
-        assertIconPixel(0.49, 0.62, (245, 155, 35), accuracy: 20)
-        assertIconPixel(0.26, 0.82, (96, 77, 243), accuracy: 20)
-        assertIconPixel(0.76, 0.82, (17, 159, 195), accuracy: 20)
+        // The teal and purple curtains, the orange stage between them, and the dark ground.
+        assertIconPixel(0.24, 0.54, (0, 152, 188), accuracy: 20)
+        assertIconPixel(0.75, 0.54, (104, 61, 238), accuracy: 20)
+        assertIconPixel(0.49, 0.62, (249, 157, 33), accuracy: 20)
+        assertIconPixel(0.28, 0.82, (0, 152, 187), accuracy: 20)
+        assertIconPixel(0.71, 0.82, (103, 60, 238), accuracy: 20)
         assertIconPixel(0.02, 0.02, (44, 47, 54), accuracy: 5)
         XCTAssertEqual(app.windows.firstMatch.title, "Playhouse — Playhouse UI Test Worktree")
         // The window starts with its 32-point title bar and then the board's header: the app's

@@ -88,6 +88,46 @@ package enum PHBundledIcons {
         paintable(icon).flatMap { gtk_image_new_from_paintable($0) }
     }
 
+    /// A new GtkPicture of the icon's glyph fitted into a `side`-pixel square at its own aspect,
+    /// leading-aligned, as an NSMenu item draws its image at its own width from the leading edge.
+    /// A GtkImage would center a narrow glyph (arrow.triangle.pull) in its square. The glyph's SVG
+    /// declares the fitted size, so the picture asks for no more than that.
+    @MainActor
+    package static func fittedPicture(_ icon: PHIcon, side: Double) -> UnsafeMutablePointer<GtkWidget>? {
+        guard let glyph = glyph(icon), let name = bundled(icon)?.sfSymbolName else { return nil }
+        // Whole pixels: a picture measures its width from its height, and a fractional size would
+        // round up a pixel wider than the slot's.
+        let scale = side / max(glyph.width, glyph.height)
+        let size = (width: max(1, (glyph.width * scale).rounded()), height: max(1, (glyph.height * scale).rounded()))
+        let key = "\(name)@\(size.width)x\(size.height)"
+        if fitted[key] == nil, let data = resized(glyph.data, width: size.width, height: size.height) {
+            fitted[key] = data.withUnsafeBytes { buffer in
+                playhouse_icon_svg_new(buffer.baseAddress, buffer.count, gtkWeight(.regular))
+            }
+        }
+        guard let paintable = fitted[key], let picture = gtk_picture_new_for_paintable(paintable) else { return nil }
+        gtk_picture_set_content_fit(OpaquePointer(picture), GTK_CONTENT_FIT_CONTAIN)
+        gtk_widget_set_halign(picture, GTK_ALIGN_START)
+        gtk_widget_set_valign(picture, GTK_ALIGN_CENTER)
+        return picture
+    }
+
+    @MainActor private static var fitted: [String: OpaquePointer] = [:]
+
+    /// `svg` with its root element's width and height replaced.
+    private static func resized(_ svg: Data, width: Double, height: Double) -> Data? {
+        guard var text = String(data: svg, encoding: .utf8), let root = text.range(of: "<svg"),
+              let rootEnd = text.range(of: ">", range: root.upperBound..<text.endIndex) else { return nil }
+        var tag = String(text[root.lowerBound..<rootEnd.upperBound])
+        for (name, value) in [("width", width), ("height", height)] {
+            guard let start = tag.range(of: " \(name)=\""),
+                  let end = tag.range(of: "\"", range: start.upperBound..<tag.endIndex) else { return nil }
+            tag.replaceSubrange(start.upperBound..<end.lowerBound, with: String(Int(value)))
+        }
+        text.replaceSubrange(root.lowerBound..<rootEnd.upperBound, with: tag)
+        return Data(text.utf8)
+    }
+
     /// The `GtkSvg` weight that gives a glyph SF Symbols' stroke at `weight`. GtkSvg draws the
     /// authored stroke (SF's regular) at 400 and thickens it more slowly than SF Symbols above
     /// that; these were measured against SF's `circle` stroke at each weight (scripts/linux/icons).

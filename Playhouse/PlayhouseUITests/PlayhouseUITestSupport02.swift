@@ -837,12 +837,12 @@ extension PlayhouseUITests {
         }
         // Each spot sits inside a solid band of the art at both 1x and 2x: the curtains' stripes
         // are thin enough that a spot on their edge renders as a blend with the gap beside it.
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.44, rgb: (0, 153, 187), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.44, rgb: (103, 60, 237), accuracy: 30, file: file, line: line)
         // The orange stage between the curtains.
-        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.64, rgb: (245, 155, 35), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (96, 78, 242), accuracy: 30, file: file, line: line)
-        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.82, rgb: (18, 160, 196), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.50, normalizedY: 0.64, rgb: (248, 157, 33), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.20, normalizedY: 0.80, rgb: (0, 153, 187), accuracy: 30, file: file, line: line)
+        assertPixel(logoImage, normalizedX: 0.78, normalizedY: 0.82, rgb: (103, 60, 237), accuracy: 30, file: file, line: line)
     }
     /// The activity section renders open while a turn runs and collapses once it
     /// settles, so a test that needs the details open must expand only when the

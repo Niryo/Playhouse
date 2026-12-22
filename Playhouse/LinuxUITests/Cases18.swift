@@ -124,9 +124,12 @@ extension LinuxUIFixture {
         try assert(try scrollFullyIntoView(more, in: scrollView), "The next page button is reachable.")
         try click(waitFor(more))
         _ = try waitFor(thirdScript)
-        try scrollTranscript(clicks: 30, until: { try query(group) == nil })
+        // Toward the older messages: the transcript keeps rows rendered up to ten viewports above
+        // the viewport (TranscriptScrollController.olderViewportPages), which the group never leaves
+        // on the way to the bottom of this history, but only two and a half below it.
+        try scrollTranscript(clicks: -30, until: { try query(group) == nil })
         try assert(try query(group) == nil, "The expanded group scrolls out of the rendered window.")
-        try scrollTranscript(clicks: -18, until: { try query(thirdScript) != nil }, settle: .milliseconds(200))
+        try scrollTranscript(clicks: 18, until: { try query(thirdScript) != nil }, settle: .milliseconds(200))
         _ = try waitFor(thirdScript)
 
         // The earlier turn's command renders inline after its question; expanding it shows every line.

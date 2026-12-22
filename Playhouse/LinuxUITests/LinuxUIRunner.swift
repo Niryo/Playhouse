@@ -612,6 +612,18 @@ final class LinuxUIFixture {
         return try ids.map { ($0, try xWindowFrame($0)) }
     }
 
+    /// The X window `id`'s own width and height, which `xdotool windowsize` sets. Unlike
+    /// `xWindowFrame` it includes the shadow margin in _GTK_FRAME_EXTENTS, so resizing one side
+    /// keeps the other only when it passes this size rather than the frame's.
+    func xWindowSize(_ id: String) throws -> [Int] {
+        var size: [String: Int] = [:]
+        for line in String(decoding: try command("/usr/bin/xdotool", ["getwindowgeometry", "--shell", id]), as: UTF8.self).split(separator: "\n") {
+            let parts = line.split(separator: "=")
+            if parts.count == 2 { size[String(parts[0])] = Int(parts[1]) }
+        }
+        return [try unwrap(size["WIDTH"], "window \(id)'s width"), try unwrap(size["HEIGHT"], "window \(id)'s height")]
+    }
+
     /// The X window `id` on screen as a person sees it: x, y, width, height. Under a compositor
     /// (GNOME's mutter) GTK draws a window's shadow inside its X window and names that margin
     /// (left, right, top, bottom) in _GTK_FRAME_EXTENTS, so the window's content starts inside

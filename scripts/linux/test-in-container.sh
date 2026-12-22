@@ -13,6 +13,25 @@ tar -C /src --exclude='Playhouse/.build' --exclude='Playhouse/.swiftpm' -cf - Pl
 cd /work/Playhouse
 cp /src/scripts/linux/Package.resolved Package.resolved
 
+# A cached build misses changes to the C shims (Platform/*/shim.h): their module maps are
+# [system] modules, whose headers Swift's incremental build doesn't track, so a shim-only change
+# kept running the old GTK code. When they change, this package's targets and the clang module
+# cache are rebuilt; the dependencies' build is kept. A cache without the stamp is rebuilt too,
+# since nothing records which headers it was compiled from.
+headers="$(find Platform -type f \( -name '*.h' -o -name module.modulemap \) -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+build="${scratch[1]}"
+stamp="$build/.platform-headers"
+if [[ "$(cat "$stamp" 2>/dev/null || true)" != "$headers" ]]; then
+  echo "The C shim headers changed; rebuilding the targets that import them." >&2
+  targets="$(swift package dump-package | python3 -c 'import json, sys; print("\n".join(t["name"] for t in json.load(sys.stdin)["targets"]))')"
+  for target in $targets; do
+    rm -rf "$build"/*/debug/"$target".build "$build"/*/debug/Modules/"$target".* "$build"/*/release/"$target".build
+  done
+  rm -rf "$build"/*/debug/ModuleCache "$build"/*/release/ModuleCache
+fi
+mkdir -p "$build"
+printf '%s\n' "$headers" >"$stamp"
+
 if [[ "$mode" == perf ]]; then
   exec bash /src/scripts/linux/perf/remote.sh "$@"
 fi
