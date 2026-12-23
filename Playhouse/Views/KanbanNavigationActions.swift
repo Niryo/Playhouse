@@ -81,6 +81,17 @@ extension KanbanBoardView {
         )
     }
 
+    package func loadStandaloneChat() async throws -> StandaloneChat {
+        let manager = BoardTaskManager(modelContext: modelContext)
+        let record = try await manager.getOrCreateStandaloneChat(
+            provider: WorkspaceSettingsManager().defaultConversationProvider
+        )
+        guard let chat = try manager.standaloneChatModel(record.id) else {
+            throw BridgeCommandError(code: "operation_failed", message: "The standalone chat could not be opened.")
+        }
+        return chat
+    }
+
     package func openChatSidebar() {
         if isShowingChatSidebar {
             setChatSidebarVisible(false)
@@ -95,14 +106,7 @@ extension KanbanBoardView {
         Task { @MainActor in
             defer { isOpeningChatSidebar = false }
             do {
-                let manager = BoardTaskManager(modelContext: modelContext)
-                let record = try await manager.getOrCreateStandaloneChat(
-                    provider: WorkspaceSettingsManager().defaultConversationProvider
-                )
-                guard let chat = try manager.standaloneChatModel(record.id) else {
-                    throw BridgeCommandError(code: "operation_failed", message: "The standalone chat could not be opened.")
-                }
-                chatTask = chat
+                chatTask = try await loadStandaloneChat()
                 setChatSidebarVisible(true)
             } catch {
                 saveError = error.localizedDescription

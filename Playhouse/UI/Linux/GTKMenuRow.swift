@@ -22,11 +22,17 @@ package enum PHGtkMenuRow {
         gtk_widget_add_css_class(row.widgetPointer, "model")
         guard let content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0) else { return row }
         let box = UnsafeMutableRawPointer(content).assumingMemoryBound(to: GtkBox.self)
-        if let leading = checked ? .checkmark : icon,
-           // A row whose icon has no bundled glyph keeps its place, so its title lines up.
-           let image = PHBundledIcons.image(leading) ?? gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0) {
-            gtk_widget_add_css_class(image, "ph-menu-row-leading")
-            gtk_box_append(box, image)
+        // The leading slot keeps its width whatever the glyph, so the titles line up: a row whose
+        // icon has no bundled glyph leaves it empty, and a narrow glyph sits at its leading edge.
+        // The slot is a column centered in the row, so the picture is measured at its own height:
+        // given the row's, a GtkPicture widens to keep its aspect.
+        if let leading = checked ? .checkmark : icon, let slot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0) {
+            gtk_widget_add_css_class(slot, "ph-menu-row-leading")
+            gtk_widget_set_valign(slot, GTK_ALIGN_CENTER)
+            if let picture = PHBundledIcons.fittedPicture(leading, side: 16) ?? PHBundledIcons.image(leading) {
+                gtk_box_append(UnsafeMutableRawPointer(slot).assumingMemoryBound(to: GtkBox.self), picture)
+            }
+            gtk_box_append(box, slot)
         }
         let label = gtk_label_new(title)
         gtk_widget_set_hexpand(label, 1)

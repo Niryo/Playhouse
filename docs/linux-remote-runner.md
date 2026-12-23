@@ -33,8 +33,40 @@ up to one hour (exit 75 on contention), including clean. Status reports busy
 immediately. Four CPUs, 7.5 GiB RAM, swap pressure and one writable SwiftPM
 tree favor one job and one Swift build worker. GTK cases run sequentially.
 The lock covers source replacement, build, test, result transfer and teardown.
-Tests run in a disposable container with a read-only source mount and use the live
-home display for GTK UI and screen comparisons. Logs stream to stderr. Artifacts return even on test failure.
+Tests run in a disposable container with a read-only source mount. GTK UI cases
+and screen comparisons run there on a private virtual screen (see below), so they
+need no monitor, desktop login or home account. Logs stream to stderr. Artifacts return even on test failure.
+
+## Virtual screen for GTK UI and screen comparisons
+
+`ui` and `screens` run as playhouse-test, under the same shared lock as `core`,
+`bridge` and `atoms`. `scripts/linux/test-visible.sh` gives every case its own
+display and session:
+
+| Setting | Value |
+| --- | --- |
+| X server | Xvfb, one per case (`xvfb-run -a`) |
+| Screen | 1920 × 1200, 24-bit color, 96 DPI |
+| GTK scale | 1 (`GDK_SCALE=1`), X11 backend, Cairo renderer |
+| Window manager | Openbox (as the CI-like `perf` baseline) |
+| Compositor | none |
+| Session bus | a private `dbus-run-session` per case |
+
+1920 × 1200 at scale 1 matches the guest display the macOS screen references are
+captured at in Tart, and the exporter normalizes those references to one pixel per
+point, so the 1680 × 900 app window is compared pixel for pixel. Openbox gives the
+window manager behavior the cases rely on (focus, stacking, `_NET_*` hints). No
+compositor runs: the GTK shims already draw popups square and arrowless with
+their windows filled on a display without one (see
+[Linux UI porting](linux-ui-porting.md)), and earlier isolated `screens` runs
+passed every gated comparison on this setup
+([screen comparisons](../scripts/screen-snapshots/README.md)). A compositor adds
+window shadows and `_GTK_FRAME_EXTENTS` margins to captures, which shrank the
+window crops below 1680 × 900 on the real seat; the real-seat modes cover it.
+
+The virtual screen can't be turned off, takes no human input and is not shared
+with other applications. It does not exercise GPU rendering, a real compositor,
+vsync or 4K/200% scaling; use the real-seat modes below for those.
 
 The worker reaps the named test container and run directory before tests
 and on exit. After a hard kill use clean or the next run. The container has
@@ -64,11 +96,25 @@ snapshot and starts a private 1920×1200 Xvfb display with Openbox and Cairo per
 size. Cairo builds use per-file release optimization within the runner’s 5 GiB
 container limit. The native build uses SwiftPM’s default release optimization. The budget is three hours per container, including the build. Preserve
 each fresh output directory, including `conditions.txt`, raw metrics and logs.
-On 100.127.106.16, always run GTK UI cases and screen comparisons through the graphical home account. Use scripts/test-linux-remote.sh ui OUTPUT --case ID, screens OUTPUT or home-perf OUTPUT. The desktop-* aliases use the same home X11 seat in rootless Podman. Reserve the display for trusted tests. Both SSH accounts are required for the shared lock. Never choose playhouse-test for graphical work or fall back to Xvfb. Core, bridge, atom snapshots and the explicit CI-like perf baseline remain isolated.
+GTK UI cases and screen comparisons use the virtual screen above by default. The
+real home X11 seat on 100.127.106.16 is only for explicit real-desktop and
+performance checks: `desktop-ui OUTPUT --case ID`, `desktop-screens OUTPUT`,
+`desktop-perf OUTPUT` and `home-perf OUTPUT`. These run in rootless Podman on
+that seat. Reserve the display for trusted tests. Both SSH accounts are required
+for the shared lock. Core, bridge, atom snapshots and the explicit CI-like perf
+baseline remain isolated.
+
+Before using the seat, the worker checks that home owns the active, unlocked X11
+session on seat0 and :0, that `xrandr --listmonitors` on :0 reports at least one
+monitor, and that GL is accelerated. With every output disconnected (the screen
+turned off, on another input or unplugged) it stops at once with "No monitor is
+connected to the home seat (all outputs disconnected); turn on the screen or use
+the virtual-screen modes (ui, screens)." Report the real-desktop check as blocked
+then; a virtual-screen run is not real-desktop evidence.
 
 ### Unattended desktop preflight
 
-Use SSH with BatchMode to check both accounts. On home, check loginctl list-sessions, podman info and DISPLAY=:0 glxinfo -B. Verify the local home X11 session on seat0 and :0. Never switch during another job. Activation and unlock of that existing session are authorized on this runner. Set sid to its current ID in the home shell.
+Use SSH with BatchMode to check both accounts. This preflight applies only to the real-seat modes. On home, check loginctl list-sessions, podman info, DISPLAY=:0 xrandr --listmonitors (at least one monitor) and DISPLAY=:0 glxinfo -B. Verify the local home X11 session on seat0 and :0. Never switch during another job. Activation and unlock of that existing session are authorized on this runner. Set sid to its current ID in the home shell.
 
 ```sh
 (
@@ -130,7 +176,7 @@ shipping package. The supported arm64 procedure is documented in
 requirements remain arm64. Collect the equivalent launcher and workflow
 evidence there and record the exact package build and commit.
 
-### Graphical tests and benchmark on the home seat
+### Real-desktop tests and benchmark on the home seat
 
 Reserve the entire desktop for trusted test code. X11 gives the container access
 to the live display and input. The container isolates stores and dependencies,
@@ -138,7 +184,8 @@ but other applications on this display can affect or receive input. Close them
 before testing. On 100.127.106.16 use SSH keys for both accounts. Verify home
 owns the active unlocked X11 seat on :0 and has rootless Podman and GPU access.
 Run `scripts/test-linux-remote.sh home-perf OUTPUT --sizes small` or replace
-small with large. Omit --sizes for both. The wrapper links the shared lock into
+small with large. Omit --sizes for both. `desktop-ui` and `desktop-screens` run
+the GTK cases and screen comparisons on the same seat. The wrapper links the shared lock into
 a temporary directory, uses ~/playhouse-seat-runner under home for its separate
 cache, and passes a temporary X cookie and render node to the container.
 These results measure container GTK on the host compositor. They do not verify

@@ -528,6 +528,8 @@
           options = options || {};
           return hostCall("ui", "newTask", { schedule: options.schedule == null ? null : String(options.schedule) });
         },
+        // Opens or hides the native standalone chat beside a mainSidebar page.
+        toggleChat: function () { return hostCall("ui", "toggleChat", {}); },
         // Opens Login Items in System Settings, where the user allows scheduled runs. Only on the board.
         openLoginItems: function () { return hostCall("ui", "openLoginItems", {}); },
         composer: {

@@ -9,16 +9,21 @@ package struct PullRequestLinkModel: Codable, Equatable, Sendable {
     package var number: Int
     package var url: String
     /// The repository's folder name, with the worktree's branch when the
-    /// task has several worktrees of it; the chip's help.
+    /// task has several worktrees of it, or "owner/name" for a pull request
+    /// linked by URL alone; the chip's help.
     package var repository: String
     /// "open", "merged" or "closed", the chip's value and the end of its help.
     package var state: String
+    /// The repository's short name, which the task header's chip shows: the
+    /// folder's name, or the GitHub repository's name without its owner.
+    package var name: String?
 
-    package init(number: Int, url: String, repository: String, state: String) {
+    package init(number: Int, url: String, repository: String, state: String, name: String? = nil) {
         self.number = number
         self.url = url
         self.repository = repository
         self.state = state
+        self.name = name
     }
 }
 
@@ -31,7 +36,12 @@ extension PullRequestLinkModel {
 
     /// Pull requests linked by URL alone, named by their GitHub repository; no chip holds them.
     package static func links(linkOnly records: [LinkedPullRequestRecord]) -> [PullRequestLinkModel] {
-        records.map { PullRequestLinkModel(number: $0.number, url: $0.url, repository: $0.repository, state: $0.pullRequestState) }
+        records.map {
+            PullRequestLinkModel(
+                number: $0.number, url: $0.url, repository: $0.repository, state: $0.pullRequestState,
+                name: $0.repository.split(separator: "/").last.map(String.init) ?? $0.repository
+            )
+        }
     }
 
     package static func links(current: [RepositoryWorktreeRecord], past: [RepositoryWorktreeRecord]) -> [PullRequestLinkModel] {
@@ -52,7 +62,8 @@ extension PullRequestLinkModel {
             return (record, PullRequestLinkModel(
                 number: number, url: url,
                 repository: (worktreesPerRepository[record.repositoryPath] ?? 0) > 1 ? "\(name) (\(record.branch))" : name,
-                state: record.pullRequestState ?? "open"
+                state: record.pullRequestState ?? "open",
+                name: name
             ))
         }.reversed())
     }
@@ -68,22 +79,51 @@ extension PullRequestLinkModel {
     }
 }
 
-/// The task header's pull request links that no repository chip holds (their
-/// repository left the task), composed only of plugin atoms: a capsule per
-/// linked pull request, its number colored by the state the task last
-/// recorded, opening the pull request on GitHub. Every other pull request is
-/// linked inside its repository chip.
+/// The task header's pull request links that no repository chip holds (linked
+/// by URL alone, or their repository left the task), composed only of plugin
+/// atoms: one chip per repository, like a repository chip, its repository's
+/// name and then each of its pull requests' numbers colored by the state the
+/// task last recorded, opening the pull request on GitHub. With no worktree
+/// behind it the name opens no settings. Every other pull request is linked
+/// inside its repository chip.
 package struct TaskHeaderPullRequestLinks: PHView {
+    /// A chip's repository name and its pull requests, in the order they were linked.
+    struct Group: Equatable {
+        var name: String
+        var links: [PullRequestLinkModel]
+
+        /// The name's help: each distinct repository its links name ("owner/name"
+        /// for a URL-linked one), so owners sharing a name are told apart.
+        var help: String {
+            links.map(\.repository).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")
+        }
+    }
+
     package let links: [PullRequestLinkModel]
 
+    /// The links grouped by repository name, each group where its first link was.
+    var groups: [Group] {
+        links.reduce(into: [Group]()) { groups, link in
+            let name = link.name ?? link.repository
+            if let index = groups.firstIndex(where: { $0.name == name }) {
+                groups[index].links.append(link)
+            } else {
+                groups.append(Group(name: name, links: [link]))
+            }
+        }
+    }
+
     package var body: some PHView {
-        AtomStack(props: StackProps(axis: "h", spacing: 8)) {
-            PHForEach(links, id: \.url) { link in
-                AtomPanel(
-                    props: PanelProps(fill: "primary", fillOpacity: 0.08, capsule: true, stroke: "primary", strokeOpacity: 0.14),
-                    common: AtomCommon(padding: 0)
-                ) {
-                    PullRequestLink(link: link, padding: AtomCommon(padding: 7, paddingX: 10))
+        AtomStack(props: StackProps(axis: "h", spacing: 10)) {
+            PHForEach(groups, id: \.name) { group in
+                RepositoryChipCapsule(testID: "task-header-pr-chip-\(group.name)") {
+                    RepositoryChipName(
+                        name: group.name, accent: "themeAccent", textID: "task-header-pr-repository-\(group.name)",
+                        common: AtomCommon(help: group.help, padding: 7, paddingX: 5.5)
+                    )
+                    PHForEach(group.links, id: \.url) { link in
+                        PullRequestLink(link: link, padding: PullRequestLink.chipPadding)
+                    }
                 }
             }
         }
@@ -98,6 +138,9 @@ package struct TaskHeaderPullRequestLinks: PHView {
 /// number in the task card's style, colored by the recorded state, opening the pull
 /// request on GitHub. `padding` pads its content, so the padding is clickable.
 package struct PullRequestLink: PHView {
+    /// What pads a pull request's link right of a repository chip's name.
+    package static var chipPadding: AtomCommon { AtomCommon(paddingY: 7, paddingLeading: 1, paddingTrailing: 7) }
+
     package let link: PullRequestLinkModel
     package var prefix = ""
     package var padding = AtomCommon()

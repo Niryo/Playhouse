@@ -1100,6 +1100,8 @@ extension LinuxUIFixture {
             let window = try windowBounds(), titleBottom = try waitFor(button).bottom
             try assert(menu[0] >= window[0] && menu[0] + menu[2] <= window[0] + window[2] && menu[1] >= titleBottom - 2,
                        "The \(title) menu \(menu) should open below its title inside the window \(window).")
+            // Captured before the row checks below, so a failing row leaves the menu's picture.
+            try captureBounds("\(title)-menu", menu)
             if title == "plugins" {
                 // Add Plugin Mode and Plugin Catalog read from one inset, as on macOS.
                 // Every built-in plugin's row leads with its icon, then its title: the plugins name SF
@@ -1117,7 +1119,6 @@ extension LinuxUIFixture {
                                "The \(id) plugin row should show its icon 12–22 points in, then its title 32–44 points in: \(plugin)")
                 }
             }
-            try captureBounds("\(title)-menu", menu)
             try keys("Escape")
             try waitForAbsence(row, timeout: .seconds(5))
         }

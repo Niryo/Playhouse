@@ -560,6 +560,10 @@ extension LinuxUIFixture {
         let history = try cli(["conversation", "history", taskID, "--limit", "10"])
         let messages = history["messages"] as? [[String: Any]] ?? []
         try assert(messages.contains { ($0["text"] as? String) == lastReplyText }, "The final fixture reply is persisted.")
+        // The window shows the turn's last reply before the scroll is measured, as the macOS case waits
+        // for it to settle: a window still drawing the streamed replies holds still for the pixel
+        // check below without having scrolled.
+        _ = try waitFor("assistant-message-*", containing: lastReplyText, timeout: .seconds(60))
         let cardBounds = try waitFor("conversation-todos", subtree: todoPath).bounds
         // Read the painted replies away from the todo card, composer and scrollbar.
         let transcriptPoints = stride(from: 0.2, through: 0.7, by: 0.025).flatMap { y in

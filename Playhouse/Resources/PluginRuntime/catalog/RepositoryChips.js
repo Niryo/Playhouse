@@ -124,8 +124,9 @@ function Picker(props) {
     testID: prefix + "conversation-repository-search", onChange: on.search,
     onSubmit: model.canSubmit ? on.submit : undefined,
     onArrow: model.repositories.length > 0 ? on.arrow : undefined,
-    // Left and Right move the caret until an arrow moves the keyboard into the list.
-    horizontalArrows: model.keyboardTarget != null
+    // The first row is highlighted as soon as the list shows, so Left and Right step
+    // through its buttons right away rather than moving the caret.
+    horizontalArrows: model.repositories.length > 0
   }));
   if (model.listing === "recent") {
     children.push(h(Text, { size: 10, weight: "semibold", color: "secondary", testID: prefix + "conversation-repository-recent-header" }, "Recent"));

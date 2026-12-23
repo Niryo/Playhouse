@@ -756,7 +756,7 @@ class BridgeTestCases07:
         self.assert_failure(invalid, "operation_failed")
         fresh, _ = self.call_cli("task", "get", task_id)
         self.assertEqual(self.assert_success(fresh)["repositoryWorktrees"], replaced["repositoryWorktrees"])
-    # case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise.
+    # case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise. Right and Left reach the first row's buttons as soon as the picker lists rows, before any Up or Down.
     def test_conversation_repository_picker_add_and_replace_buttons(self):
         # The catalog exercises the same Overlay atom used by the native picker.
         # Pointer tracking itself is presentation state, checked by the paired UI case.
@@ -772,7 +772,7 @@ class BridgeTestCases07:
             button = self.plugin_node(row, f"conversation-repository-recent-mre-{action}")
             self.assertIsNotNone(button)
             self.assertEqual(button["props"].get("emphasis"), 4, f"The {action} button should show the hover highlight.")
-        self.assertFalse(self.plugin_node(tree, "conversation-repository-search")["props"].get("horizontalArrows"), "Left and Right move the caret before an arrow enters the list.")
+        self.assertTrue(self.plugin_node(tree, "conversation-repository-search")["props"].get("horizontalArrows"), "Left and Right reach the first row as soon as the picker lists rows.")
 
         # The keyboard: Down highlights a row and reveals its buttons, Right steps to Replace
         # then Add, Left steps back, and Return replaces while Replace is highlighted.
@@ -793,6 +793,12 @@ class BridgeTestCases07:
         def selected(row, name):
             return tuple(bool(self.plugin_node(row, f"conversation-repository-recent-{name}-{action}")["props"].get("selected")) for action in ("replace", "add"))
 
+        # Right reaches the first row's buttons right away, before any Up or Down.
+        _, rows = picker("onArrow:right")
+        self.assertFalse(rows["mre"]["props"]["revealOnHover"], "Right shows the first row's buttons without the pointer.")
+        self.assertEqual(selected(rows["mre"], "mre"), (True, False), "Right highlights the first row's Replace before any Up or Down.")
+        _, rows = picker("onArrow:right", "onArrow:left")
+        self.assertEqual(selected(rows["mre"], "mre"), (False, False), "Left steps back to the first row.")
         keyboard, rows = picker("onArrow:down")
         self.assertFalse(rows["mobile-app"]["props"]["revealOnHover"], "The keyboard's row shows its buttons without the pointer.")
         self.assertTrue(rows["mre"]["props"]["revealOnHover"], "Other rows still reveal their buttons only on hover.")

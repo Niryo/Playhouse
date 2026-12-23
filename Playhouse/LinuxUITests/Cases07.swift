@@ -363,7 +363,7 @@ extension LinuxUIFixture {
         try attach("repository-picker-after-send")
     }
 
-    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise.
+    // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise. Right and Left reach the first row's buttons as soon as the picker lists rows, before any Up or Down.
     func test_conversation_repository_picker_add_and_replace_buttons() throws {
         try launchApp(defaultParent: fixture.parent.path)
         let created = try runCLI(["task", "create", "--title", "Picker add and replace", "--prompt", "Fixture task description.", "--root", fixture.primary.path])["result"] as? [String: Any]
@@ -381,16 +381,23 @@ extension LinuxUIFixture {
         try search("primary")
         let primaryRow = try waitFor("conversation-repository-suggestion-primary", timeout: .seconds(10))
         try assert(try query("conversation-repository-suggestion-primary-add") == nil, "The row buttons show only while hovering it.")
-        // Before an arrow enters the list, Left and Right move the search's caret.
+        // Right reaches the first row's buttons right away, before any Up or Down. Without
+        // attached repositories there is no Replace, so Right goes from the row to Add.
         try hover(waitFor("conversation-repository-search"))
-        try keys("Left", "Left", "Left")
-        try type("X")
-        _ = try waitFor("conversation-repository-search", timeout: .seconds(5)) { $0.text == "primXary" }
-        try keys("Right", "BackSpace", "BackSpace")
-        try type("a")
+        try keys("Right")
+        try waitUntil(timeout: .seconds(5), "Right should highlight the first row's Add before any Up or Down.") {
+            try query("conversation-repository-suggestion-primary-add")?.selected == true
+        }
+        try attach("right-highlights-add-right-after-searching", elementID: "conversation-repository-picker")
+        _ = try waitFor("conversation-repository-search") { $0.text == "primary" }
+        // Editing the search hides the row's buttons again.
+        try keys("BackSpace")
+        try type("y")
         _ = try waitFor("conversation-repository-search", timeout: .seconds(5)) { $0.text == "primary" }
         _ = try waitFor("conversation-repository-suggestion-primary", timeout: .seconds(10))
-        try assert(try query("conversation-repository-suggestion-primary-add") == nil, "Editing the search leaves the row's buttons hidden.")
+        try waitUntil(timeout: .seconds(5), "Editing the search leaves the row's buttons hidden.") {
+            try query("conversation-repository-suggestion-primary-add") == nil
+        }
         // Without attached repositories there is no Replace, so Right goes from the row to Add.
         try keys("Down")
         _ = try waitFor("conversation-repository-suggestion-primary-add", timeout: .seconds(5))
@@ -481,6 +488,18 @@ extension LinuxUIFixture {
         let alternateRow = try waitFor("conversation-repository-suggestion-alternate", timeout: .seconds(10))
         try hover(waitFor("conversation-repository-search"))
         try assert(try query("conversation-repository-suggestion-alternate-replace") == nil, "The row buttons stay hidden until the keyboard or the pointer reaches the row.")
+        // Right reaches Replace as soon as the picker opens, before any Up or Down.
+        try keys("Right")
+        try waitUntil(timeout: .seconds(5), "Right should highlight the first row's Replace before any Up or Down.") {
+            let replace = try query("conversation-repository-suggestion-alternate-replace")?.selected == true
+            let add = try query("conversation-repository-suggestion-alternate-add")?.selected == true
+            return replace && !add
+        }
+        try attach("right-highlights-replace-right-after-opening", elementID: "conversation-repository-picker")
+        try keys("Left")
+        try waitUntil(timeout: .seconds(5), "Left should step back to the row.") {
+            try query("conversation-repository-suggestion-alternate-replace")?.selected != true
+        }
         try keys("Down")
         let alternateReplace = try waitFor("conversation-repository-suggestion-alternate-replace", timeout: .seconds(5))
         _ = try waitFor("conversation-repository-suggestion-alternate-add")
