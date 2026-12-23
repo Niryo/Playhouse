@@ -196,6 +196,11 @@ extension PlayhouseUITests {
         openTask(named: "Model versions")
 
         let taskID = try taskID(named: "Model versions")
+        XCTAssertTrue(waitUntil({
+            let cached = try? self.runCLI(["conversation", "models", taskID, "--cached"])
+            let list = (cached?["result"] as? [String: Any])?["models"] as? [[String: Any]]
+            return list?.contains { $0["id"] as? String == "gpt-6-luna" } == true
+        }, timeout: 15), "Startup warms Codex models")
         let modelResult = try runCLI(["conversation", "models", taskID])["result"] as? [String: Any]
         let cliModelIDs = try XCTUnwrap(modelResult?["models"] as? [[String: Any]]).compactMap { $0["id"] as? String }
         XCTAssertFalse(cliModelIDs.contains("gpt-5.6-luna"), "The CLI model list should omit the superseded GPT-5.6 Luna model.")
@@ -238,9 +243,11 @@ extension PlayhouseUITests {
         openTask(named: "Model versions")
         XCTAssertTrue(waitUntil({ modelPicker.label.contains("GPT-6 Sol") }, timeout: 5),
             "The cached catalog should first advance the superseded selection to GPT-6 Sol.")
+        modelPicker.click()
         try FileManager.default.removeItem(at: liveModelsDelay)
         XCTAssertTrue(waitUntil({ modelPicker.label.contains("GPT-7 Sol") }, timeout: 10),
             "The composer should follow the live catalog from cached GPT-6 Sol to newer GPT-7 Sol.")
+        modelPicker.click()
         attachElementScreenshot(modelPicker, named: "Composer advances from cached GPT-6 Sol to live GPT-7 Sol")
         attachScreenshot(named: "Composer follows the live catalog to GPT-7 Sol")
         XCTAssertEqual(
@@ -642,7 +649,7 @@ extension PlayhouseUITests {
 
 
     }
-    // case-contract: test_conversation_models_cache_and_refresh | Codex and Claude filtered model lists persist across fresh CLI/XPC requests; an unavailable workspace fails refresh without clearing the previous cache. The visible Claude picker shows the seeded cached option before replacing it with the filtered versioned provider list, and, when the installed provider executable fails to launch, stays on Claude and retains the cached option.
+    // case-contract: test_conversation_models_cache_and_refresh | Startup warms the Claude cache, unchanged navigation avoids discovery, binary replacement refreshes it and the picker requests live models. Codex and Claude filtered model lists persist across fresh CLI/XPC requests; an unavailable workspace fails refresh without clearing the previous cache. The visible Claude picker shows the seeded cached option before replacing it with the filtered versioned provider list, and, when the installed provider executable fails to launch, stays on Claude and retains the cached option.
     func test_conversation_models_cache_and_refresh() throws {
         let claudeSource = WorkspaceFixture.root.appendingPathComponent("claude-fixture-ui")
         let claudeExecutable = dataDirectory.appendingPathComponent("claude-fixture-model-cache")
@@ -657,6 +664,11 @@ extension PlayhouseUITests {
             "task", "create", "--title", "Claude cached models", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude"
         ])["result"] as? [String: Any])
         let claudeTaskID = try XCTUnwrap(claudeTask["id"] as? String)
+        func cachedFirstID() -> String? {
+            let result = try? self.runCLI(["conversation", "models", claudeTaskID, "--cached"])
+            return ((result?["result"] as? [String: Any])?["models"] as? [[String: Any]])?.first?["id"] as? String
+        }
+        XCTAssertTrue(waitUntil({ cachedFirstID() == "claude-opus-5-5" }, timeout: 15), "Startup should populate the Claude cache")
         let seededClaudeModels = try XCTUnwrap((try runCLI(["conversation", "models", claudeTaskID])["result"] as? [String: Any])?["models"] as? [[String: Any]])
         XCTAssertEqual(seededClaudeModels.compactMap { $0["id"] as? String }, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-6"])
         XCTAssertFalse(seededClaudeModels.contains { $0["id"] as? String == "default" })
@@ -673,9 +685,12 @@ extension PlayhouseUITests {
         try Data().write(to: modelsDelay)
         let persistedClaudeModels = try XCTUnwrap((try runCLI(["conversation", "models", claudeTaskID, "--cached"])["result"] as? [String: Any])?["models"] as? [[String: Any]])
         XCTAssertEqual(persistedClaudeModels.first?["name"] as? String, "Cached Claude Model", "A fresh XPC request should read the seeded real preferences cache.")
+        try Data().write(to: URL(fileURLWithPath: claudeExecutable.path + ".track-models"))
         openTask(named: "Claude cached models")
         let claudePicker = element("model-picker-menu")
         XCTAssertTrue(claudePicker.waitToExist(timeout: 5))
+        let probe = claudeExecutable.path + ".models-requested"
+        XCTAssertFalse(FileManager.default.fileExists(atPath: probe), "Navigation requested Claude discovery")
         claudePicker.click()
         XCTAssertTrue(app.buttons["model-option-cached-model"].waitToExist(timeout: 5), "The distinct cached Claude option should render before server discovery completes.")
         try? FileManager.default.removeItem(at: modelsDelay)
@@ -689,8 +704,14 @@ extension PlayhouseUITests {
         let refreshedClaudeCache = try XCTUnwrap((try runCLI(["conversation", "models", claudeTaskID, "--cached"])["result"] as? [String: Any])?["models"] as? [[String: Any]])
         XCTAssertEqual(refreshedClaudeCache.compactMap { $0["id"] as? String }, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-6"], "The real provider refresh should replace the stale persisted cache.")
 
-        try seedClaudeModelCache([["value": "offline-cached-model", "displayName": "Offline Cached Claude"]])
         XCTAssertEqual(try String(contentsOf: claudeOwnerMarker, encoding: .utf8), claudeOwnerValue, "Only replace the test-owned executable after verifying its ownership marker.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: probe), "Picker should request discovery")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1700000000)], ofItemAtPath: claudeExecutable.path)
+        try JSONSerialization.data(withJSONObject: [["value": "upgraded-model", "displayName": "Upgraded Claude"]]).write(to: modelsOverride)
+        _ = try runCLI(["task", "create", "--title", "Claude upgraded", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude"])
+        openTask(named: "Claude upgraded")
+        XCTAssertTrue(waitUntil({ cachedFirstID() == "upgraded-model" }, timeout: 15), "Binary replacement should refresh the cache")
+        try seedClaudeModelCache([["value": "offline-cached-model", "displayName": "Offline Cached Claude"]])
         // Claude stays installed but can't start: a missing executable would instead move the
         // unstarted conversation to an installed provider.
         try Data("#!/bin/sh\nexit 1\n".utf8).write(to: claudeExecutable)

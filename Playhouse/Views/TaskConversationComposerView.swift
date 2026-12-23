@@ -218,6 +218,7 @@ extension TaskConversationView {
                     modelSelection.pickerModelID = modelSelection.selectedModelID
                     modelSelection.pickerEffort = modelSelection.selectedEffort
                     modelSelection.isModelPickerPresented = true
+                    Task { await loadModels() }
                 }
             },
             dismissModelPicker: {

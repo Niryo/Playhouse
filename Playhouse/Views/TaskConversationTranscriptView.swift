@@ -131,7 +131,6 @@ extension TaskConversationView {
                                 layoutTop: Self.conversationVerticalPadding,
                                 latestTurnMargin: Self.latestTurnTopMargin,
                                 rendersTranscriptEnd: !isBrowsingEarlier,
-                                isKeptAliveHidden: isKeptAliveHidden,
                                 handlers: transcriptScrollHandlers
                             )
                         }
@@ -696,6 +695,52 @@ extension TaskConversationView {
         }
     }
 
+    private var composerMenus: some PHView {
+        ComposerDraftScope {
+            // Zero-height anchor sends the menus up over the transcript.
+            AtomOverlay(props: OverlayProps(align: "bottomLeading", group: false)) {
+                AtomStack(common: AtomCommon(height: 0, fillWidth: true)) {}
+            } overlay: {
+                mentionMenu
+                slashMenu
+            }
+            .onChange(of: typedMention?.location) { _, location in
+                if location != dismissedMentionLocation { dismissedMentionLocation = nil }
+            }
+            .onChange(of: activeMention?.location) { _, location in
+                mentionSelection = 0
+                refreshMentionSuggestions()
+                // Each new mention reads the catalog again, so it shows the latest recent mentions.
+                if location != nil { Task { await loadMentions() } }
+            }
+            .onChange(of: activeMention?.query) { _, _ in
+                mentionSelection = 0
+                refreshMentionSuggestions()
+            }
+            .onChange(of: typedSlash?.location) { _, location in
+                if location != dismissedSlashLocation { dismissedSlashLocation = nil }
+                // Each new `/` reads the commands again, so they follow the plugins and the task's agent.
+                if location != nil { Task { await loadSlashEntries() } }
+            }
+            .onChange(of: activeSlash?.query) { _, _ in slashSelection = 0 }
+            .onChange(of: activeSlashCommand?.name) { _, name in
+                // Each opening reads the list again, so it shows the latest servers, skills and plugins.
+                if name != nil, let command = activeSlashCommand { Task { await loadSlashItems(command) } }
+            }
+            .onChange(of: pluginRegistry.plugins) { _, _ in
+                if composerDraft.slashEntries != nil { Task { await loadSlashEntries() } }
+            }
+            // Read once the conversation is shown: the daemon builds both lists from the
+            // skill, MCP and agent folders, and they would otherwise compete with the history.
+            .task(id: hasLoadedConversation ? task.id : nil) {
+                guard hasLoadedConversation else { return }
+                await loadMentions()
+                await loadSlashEntries()
+            }
+            .onChange(of: draft) { _, newValue in scheduleDraftAutosave(newValue) }
+        }
+    }
+
     package var composer: some PHView {
         AtomStack(props: StackProps(axis: "v", spacing: 8, align: "leading"), common: AtomCommon(maxWidth: 820, fillWidth: true, paddingX: 28, paddingTop: 14, paddingBottom: 22)) {
             if !pendingImages.isEmpty {
@@ -710,10 +755,15 @@ extension TaskConversationView {
                                     ),
                                     action: { selectedChatImage = attachment.image }
                                 ) {
-                                    AtomImage(
-                                        platformImage: attachment.image, contentMode: "fill", cornerRadius: 8,
-                                        common: AtomCommon(width: 64, height: 52)
-                                    )
+                                    if let preview = attachment.image {
+                                        AtomImage(platformImage: preview, contentMode: "fill", cornerRadius: 8,
+                                                  common: AtomCommon(width: 64, height: 52))
+                                    } else {
+                                        AtomStack(common: AtomCommon(width: 64, height: 52)) {
+                                            AtomSpinner(props: SpinnerProps(size: "small"))
+                                        }
+                                        .task { await loadDraftPreview(id: attachment.id, url: attachment.dataURL) }
+                                    }
                                 }
 
                                 AtomButton(props: ButtonProps(style: "plain"), common: AtomCommon(help: "Remove image"), action: {
@@ -777,51 +827,9 @@ extension TaskConversationView {
                 ), mentions: ChatEditorMentions(
                     handles: composerDraft.mentionHandles, edit: mentionEdit, onKey: handleComposerKey,
                     onEditingChange: { isComposerEditing = $0 }
-                ), keyboardShortcuts: true, liveModelPicker: isAwaitingProviderInstall ? nil : { composerModelPicker }, liveDraft: { draft })
+                ), keyboardShortcuts: true, showsToolbar: showConversationControls, liveModelPicker: isAwaitingProviderInstall ? nil : { composerModelPicker }, liveDraft: { draft })
             } overlay: {
-                ComposerDraftScope {
-                    // Zero-height anchor sends the menus up over the transcript.
-                    AtomOverlay(props: OverlayProps(align: "bottomLeading", group: false)) {
-                        AtomStack(common: AtomCommon(height: 0, fillWidth: true)) {}
-                    } overlay: {
-                        mentionMenu
-                        slashMenu
-                    }
-                    .onChange(of: typedMention?.location) { _, location in
-                        if location != dismissedMentionLocation { dismissedMentionLocation = nil }
-                    }
-                    .onChange(of: activeMention?.location) { _, location in
-                        mentionSelection = 0
-                        refreshMentionSuggestions()
-                        // Each new mention reads the catalog again, so it shows the latest recent mentions.
-                        if location != nil { Task { await loadMentions() } }
-                    }
-                    .onChange(of: activeMention?.query) { _, _ in
-                        mentionSelection = 0
-                        refreshMentionSuggestions()
-                    }
-                    .onChange(of: typedSlash?.location) { _, location in
-                        if location != dismissedSlashLocation { dismissedSlashLocation = nil }
-                        // Each new `/` reads the commands again, so they follow the plugins and the task's agent.
-                        if location != nil { Task { await loadSlashEntries() } }
-                    }
-                    .onChange(of: activeSlash?.query) { _, _ in slashSelection = 0 }
-                    .onChange(of: activeSlashCommand?.name) { _, name in
-                        // Each opening reads the list again, so it shows the latest servers, skills and plugins.
-                        if name != nil, let command = activeSlashCommand { Task { await loadSlashItems(command) } }
-                    }
-                    .onChange(of: pluginRegistry.plugins) { _, _ in
-                        if composerDraft.slashEntries != nil { Task { await loadSlashEntries() } }
-                    }
-                    // Read once the conversation is shown: the daemon builds both lists from the
-                    // skill, MCP and agent folders, and they would otherwise compete with the history.
-                    .task(id: hasLoadedConversation ? task.id : nil) {
-                        guard hasLoadedConversation else { return }
-                        await loadMentions()
-                        await loadSlashEntries()
-                    }
-                    .onChange(of: draft) { _, newValue in scheduleDraftAutosave(newValue) }
-                }
+                composerMenus
             }
         }
         .accessibilityElement(children: .contain)
@@ -890,10 +898,15 @@ private struct ConversationHistoryLoadingIndicator: PHView {
 /// only into that benchmark build.
 @MainActor
 package enum TranscriptBenchmarkHooks {
+    package static weak var scroll: TranscriptScrollController?
+    package static var board: KanbanBoardView?
+    package static var back: (() -> Void)?
     package static var historyApplied: ((Int) -> Void)?
     package static var streamText: ((_ delta: String, _ messageID: String) -> Void)?
 
     static func install(_ view: TaskConversationView) {
+        scroll = view.transcriptScroll
+        back = view.saveAndBack
         streamText = { delta, messageID in
             view.applyStreamedUpdate(ConversationUpdate(type: "text_delta", text: delta), assistantMessageID: messageID)
         }

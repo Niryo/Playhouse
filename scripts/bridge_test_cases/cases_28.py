@@ -533,7 +533,7 @@ class BridgeTestCases28:
                          "Turning optimized context off in one task turns it off in every task.")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id, extra_environment=private)[0])["conversationContextMode"], "full")
 
-    # case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. Clicking a task's card shows its conversation in that same frame: a light shell (its title, a back button and Loading conversation…) that the full conversation replaces right after, once (diagnostics record conversation.opening.shell_shown, then conversation.opening.mounted); a brand-new task, with nothing to load, mounts its conversation directly, never through the shell. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
+    # case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. On macOS a task card opens directly into the conversation with its title, usable Back button and visible composer while loading, accepting text after history arrives, without a shell or shell diagnostics. Linux first shows a light shell with title, Back and loading state, then mounts the full conversation once (conversation.opening.shell_shown followed by conversation.opening.mounted). New tasks mount directly on both platforms. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
     def test_conversation_open_reads_reconciled_history_and_shows_loading(self):
         env = self.install_codex_fixture("codex-fixture-open-history-success")
         task_id = self.create_task(title="Opened history", roots=[self.primary])["id"]
@@ -558,6 +558,27 @@ class BridgeTestCases28:
         self.assertIn("Say hello in the chat.", [message["text"] for message in chat["messages"]])
         self.assertIn("assistant", [message["role"] for message in chat["messages"]])
         self.assertEqual(chat["task"]["id"], chat_id, "A chat's opening read returns the chat beside its messages.")
+
+        image = self.data_directory / "reopen.png"
+        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082"))
+        for subject, history in ((task_id, opened), (chat_id, chat)):
+            self.assert_success(self.call_cli("task", "draft", subject, "--text", "Return to conversation")[0])
+            latest = self.assert_success(self.call_cli(
+                "conversation", "history", subject, "--limit", "1", "--include-task", extra_environment=env
+            )[0])
+            self.assertEqual([(m["role"], m["text"]) for m in latest["messages"]],
+                             [("assistant", history["messages"][-1]["text"])])
+            self.assertEqual(latest["task"]["id"], subject)
+            self.assertEqual(latest["task"]["savedPrompt"], "Return to conversation")
+            self.assert_success(self.call_cli("task", "draft", subject, "--text", "Resumed")[0])
+            self.assertEqual(self.assert_success(self.call_cli(
+                "conversation", "history", subject, "--include-task", extra_environment=env
+            )[0])["task"]["savedPrompt"], "Resumed")
+            self.assert_success(self.call_cli("task", "draft", subject, "--text", "External", "--image", image)[0])
+            for _ in range(2):
+                again = self.assert_success(self.call_cli("conversation", "history", subject, "--include-task", extra_environment=env)[0])
+                self.assertEqual(again["task"]["savedPrompt"], "External")
+                self.assertEqual(len(again["task"]["draftImageDataURLs"]), 1)
 
         # A submitted prompt whose turn never started is reconciled by the same read.
         never_started = self.create_task(title="Opened never-started prompt")["id"]

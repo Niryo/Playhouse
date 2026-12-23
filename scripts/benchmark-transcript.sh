@@ -17,6 +17,13 @@ repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${repository_root}/scripts/app-profile.sh"
 playhouse_load_app_profile "${repository_root}"
 
+# Release builds derive their data location from the bundle identity. Keep the
+# imported tasks and standalone pages out of the developer's profile.
+benchmark_key="$(playhouse_transcript_benchmark_key)"
+if [[ "${1:-}" != --under-lock ]]; then
+  exec python3 "$repository_root/scripts/with-file-lock.py" "$TMPDIR/playhouse-$benchmark_key.lock" "$0" --under-lock "$@"
+fi
+shift
 runs=3
 output_directory=""
 skip_build=0
@@ -45,7 +52,7 @@ if [[ "${skip_build}" == 0 ]]; then
     CODE_SIGN_IDENTITY=- \
     ARCHS="${architecture}" \
     ONLY_ACTIVE_ARCH=YES \
-    PLAYHOUSE_APP_BUNDLE_IDENTIFIER="${PLAYHOUSE_PROFILE_BUNDLE_ID}" \
+    PLAYHOUSE_APP_BUNDLE_IDENTIFIER="com.playhouse.app.worktree.${benchmark_key}" \
     SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) PLAYHOUSE_TRANSCRIPT_BENCHMARK'
 fi
 [[ -n "${app_override}" ]] && app_bundle="${app_override}"
@@ -57,12 +64,25 @@ fi
 mkdir -p "${output_directory}"
 playhouse_clear_inherited_bridge_overrides
 
+profile="$PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY/Worktrees/$benchmark_key"
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_bundle/Contents/Info.plist")"
+if [[ "$bundle_id" != "com.playhouse.app.worktree.$benchmark_key" ]]; then
+  echo "Expected a benchmark-only build of this worktree" >&2
+  exit 1
+fi
 for ((run = 1; run <= runs; run++)); do
+  if [[ -e "$profile" ]]; then
+    echo "Benchmark profile already present at $profile; refusing to mix fixtures." >&2
+    exit 1
+  fi
+  mkdir -p "$profile"
+  printf '%s\n' "$benchmark_key" > "$profile/.benchmark-owner"
   result="${output_directory}/run-${run}.json"
   rm -f "${result}" "${result}.log"
   printf 'Run %d of %d…\n' "${run}" "${runs}" >&2
   # The app opens its own profile's data directory; it refuses any other.
   env -u PLAYHOUSE_DATA_DIRECTORY \
+    PLAYHOUSE_BENCHMARK_PROFILE_KEY="${benchmark_key}" \
     PLAYHOUSE_MUTE_SOUNDS=1 \
     PLAYHOUSE_TRANSCRIPT_BENCHMARK="${result}" \
     "${app_executable}" >/dev/null 2>&1 &
@@ -78,13 +98,34 @@ for ((run = 1; run <= runs; run++)); do
   fi
   wait "${app_pid}" || true
   [[ -s "${result}" ]] || { printf 'Run %d wrote no results.\n' "${run}" >&2; exit 1; }
+  daemon="$app_bundle/Contents/MacOS/playhouse-daemon"
+  for pid in $(pgrep -x playhouse-daemon || true); do
+    [[ "$(ps -p "$pid" -o comm=)" == "$daemon" ]] || continue
+    kill "$pid" || true
+    for ((tick = 0; tick < 100; tick++)); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then exit 1; fi
+  done
+  [[ ! -L "$profile" && "$(cat "$profile/.benchmark-owner")" == "$benchmark_key" ]]
+  mv "$profile" "$(mktemp -d "$output_directory/profile-$run.XXXXXX")/store"
 done
-pkill -f "${app_bundle}/Contents/MacOS/playhouse-daemon" 2>/dev/null || true
 
 python3 - "${output_directory}" "${runs}" <<'PY'
-import json, statistics, sys
+import json, os, statistics, sys
 directory, runs = sys.argv[1], int(sys.argv[2])
 results = [json.load(open(f"{directory}/run-{run}.json")) for run in range(1, runs + 1)]
+
+mode = os.environ.get("PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY")
+if mode in ("task", "chat"):
+    for result in results:
+        real = result.get("real", {})
+        if real.get("surface") != mode or "error" in real:
+            sys.exit(f"Invalid {mode} fixture: {real}")
+        for phase in ("typing", "streamTyping"):
+            if real.get(phase, {}).get("count") != 200:
+                sys.exit(f"Incomplete input in {mode} {phase}")
 
 def flatten(value, prefix=""):
     if isinstance(value, dict):

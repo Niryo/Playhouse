@@ -55,6 +55,7 @@ package struct ConversationMessage: Codable, Identifiable, Equatable {
         let leadingTurnID = mayContinueFirstTurn ? messages.first?.turnID : nil
         let latestStart = messages.indices.last { index in
             let message = messages[index]
+            guard message.role == .user else { return false }
             if let leadingTurnID, message.turnID == leadingTurnID, index != messages.startIndex {
                 return false
             }

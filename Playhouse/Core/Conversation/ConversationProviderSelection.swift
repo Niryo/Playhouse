@@ -2,6 +2,27 @@ import Foundation
 import GRDBSQLite
 
 extension ConversationManager {
+    private static var latestDiscovery: [String: UUID] = [:]
+
+    package func discoverModels(provider: ConversationProvider, workspace: ConversationWorkspaceContext,
+                                client: ConversationProviderClient, key: String) async throws -> [ConversationModelOption] {
+        let token = UUID()
+        Self.latestDiscovery[key] = token
+        let version = await (client as? OpenCodeClient)?.catalogIdentity()
+        let models = try await client.availableModels(workspace: workspace).newestVersionPerFamily()
+        if Self.latestDiscovery[key] == token, !models.isEmpty, let data = try? JSONEncoder().encode(models) {
+            if let version, key == modelCacheKey(for: .opencode) {
+                preferences.set(version, forKey: "opencode.catalog.version")
+            }
+            preferences.set(data, forKey: key)
+        }
+        return models
+    }
+
+    private func workspaceCatalogKey(_ root: String) -> String {
+        modelCacheKey(for: .opencode) + "." + (preferences.string(forKey: "opencode.catalog.version") ?? "") + "." + root
+    }
+
     package func modelCacheKey(for provider: ConversationProvider) -> String {
         "conversation.models.cache.\(provider.rawValue)"
     }
@@ -12,11 +33,16 @@ extension ConversationManager {
 
     package func cachedModels(taskID: UUID) throws -> [ConversationModelOption] {
         let task = try tasks.conversationSubject(taskID)
-        return try cachedModels(provider: task.conversationProvider)
+        return try cachedModels(taskID: taskID, provider: task.conversationProvider)
     }
 
     package func cachedModels(taskID: UUID, provider: ConversationProvider) throws -> [ConversationModelOption] {
-        _ = try tasks.conversationSubject(taskID)
+        let task = try tasks.conversationSubject(taskID)
+        if provider == .opencode, let root = task.workspaceRootPaths.first,
+           let data = preferences.data(forKey: workspaceCatalogKey(root)),
+           let options = try? JSONDecoder().decode([ConversationModelOption].self, from: data), !options.isEmpty {
+            return options
+        }
         return try cachedModels(provider: provider)
     }
 
@@ -27,12 +53,12 @@ extension ConversationManager {
         return models.newestVersionPerFamily()
     }
 
-    package func models(taskID: UUID) async throws -> [ConversationModelOption] {
+    package func models(taskID: UUID, cachedOnly: Bool = false) async throws -> [ConversationModelOption] {
         PlayhouseDiagnostics.record("conversation.models.read.started", fields: ["taskID": taskID.uuidString])
         let task = try tasks.conversationSubject(taskID)
         var selectionToReconcile = task.conversationModelID
         if let selectedModelID = task.conversationModelID,
-           let replacement = try cachedModels(provider: task.conversationProvider)
+           let replacement = try cachedModels(taskID: taskID, provider: task.conversationProvider)
                 .supersedingModel(forSelectedID: selectedModelID) {
             let replaced = try await tasks.replaceConversationModelID(
                 taskID,
@@ -42,13 +68,18 @@ extension ConversationManager {
             )
             selectionToReconcile = replaced ? replacement.id : nil
         }
+        if cachedOnly {
+            try await repairInvalidModelID(taskID: taskID)
+            return try cachedModels(taskID: taskID)
+        }
         let workspace = try ConversationWorkspaceContext(roots: task.workspaceRootPaths.map {
             URL(fileURLWithPath: $0, isDirectory: true)
         })
-        let models = try await self.models(provider: task.conversationProvider, workspace: workspace)
-        if let data = try? JSONEncoder().encode(models) {
-            preferences.set(data, forKey: modelCacheKey(for: task.conversationProvider))
-        }
+        let provider = task.conversationProvider
+        var key = modelCacheKey(for: provider)
+        if provider == .opencode, let root = task.workspaceRootPaths.first { key = workspaceCatalogKey(root) }
+        let models = try await discoverModels(provider: provider, workspace: workspace,
+                                               client: clients.client(for: provider), key: key)
         if let selectedModelID = selectionToReconcile,
            let replacement = models.supersedingModel(forSelectedID: selectedModelID) {
             _ = try await tasks.replaceConversationModelID(
@@ -107,25 +138,25 @@ extension ConversationManager {
         let task = try tasks.conversationSubject(taskID)
         let key = selectedModelKey(for: provider)
         if let conversationModelID = task.conversationModelID(for: provider), Self.isValidModelID(conversationModelID) {
-            return supersededSelection(conversationModelID, provider: provider, key: nil)
+            return supersededSelection(conversationModelID, taskID: taskID, provider: provider, key: nil)
         }
         if let historicalModelID = latestTranscriptModelID(taskID: taskID, provider: provider), Self.isValidModelID(historicalModelID) {
-            return supersededSelection(historicalModelID, provider: provider, key: nil)
+            return supersededSelection(historicalModelID, taskID: taskID, provider: provider, key: nil)
         }
         if let selectedModelID = preferences.string(forKey: key) {
             if Self.isValidModelID(selectedModelID) {
-                return supersededSelection(selectedModelID, provider: provider, key: key)
+                return supersededSelection(selectedModelID, taskID: taskID, provider: provider, key: key)
             }
             preferences.removeObject(forKey: key)
             PlayhouseDiagnostics.record("conversation.model.selection.repaired", fields: ["provider": provider.rawValue, "source": "preference"])
         }
-        return defaultModelID(provider: provider)
+        return defaultModelID(provider: provider, taskID: taskID)
     }
 
     /// The provider's default model as a concrete ID: the one its cached list marks default,
     /// or the one Playhouse names for it before any list has been read.
-    package func defaultModelID(provider: ConversationProvider) -> String {
-        let models = (try? cachedModels(provider: provider)) ?? []
+    package func defaultModelID(provider: ConversationProvider, taskID: UUID? = nil) -> String {
+        let models = (try? taskID.map { try cachedModels(taskID: $0, provider: provider) } ?? cachedModels(provider: provider)) ?? []
         return (models.first(where: \.isDefault) ?? models.first)?.id ?? provider.defaultModelID
     }
 
@@ -152,8 +183,8 @@ extension ConversationManager {
     /// update a send issued before the first `models(taskID:)` fetch lands still uses
     /// the remembered ID. That window closes on the next read and never clobbers a
     /// selection, which is why an empty cache deliberately supersedes nothing.
-    package func supersededSelection(_ selectedModelID: String, provider: ConversationProvider, key: String?) -> String {
-        guard let models = try? cachedModels(provider: provider),
+    package func supersededSelection(_ selectedModelID: String, taskID: UUID, provider: ConversationProvider, key: String?) -> String {
+        guard let models = try? cachedModels(taskID: taskID, provider: provider),
               let replacement = models.supersedingModel(forSelectedID: selectedModelID) else { return selectedModelID }
         if let key { preferences.set(replacement.id, forKey: key) }
         PlayhouseDiagnostics.record("conversation.model.selection.superseded", fields: [

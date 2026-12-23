@@ -708,7 +708,24 @@ package final class PlayhouseBridgeRuntime {
                 let directory = request.arguments["workingDirectory"]?.string ?? ""
                 let roots = directory.isEmpty ? [] : [URL(fileURLWithPath: directory, isDirectory: true)]
                 let workspace = try ConversationWorkspaceContext(roots: roots)
-                result = try Self.value(await conversations.models(provider: provider, workspace: workspace))
+                if directory.isEmpty {
+                    let client: ConversationProviderClient
+                    switch provider {
+                    case .codex:
+                        client = CodexAppServerClient(codexExecutableOverride: codexExecutable, codexHomeOverride: callerCodexHome, dataDirectory: dataDirectory)
+                    case .opencode:
+                        let probe = OpenCodeClient(executableOverride: openCodeExecutable, dataDirectory: dataDirectory,
+                            runsDirectory: storeDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) })
+                        client = probe
+                    case .claude:
+                        client = conversations.clients.client(for: provider)
+                    }
+                    defer { (client as? CodexAppServerClient)?.shutdown() }
+                    result = try Self.value(await conversations.discoverModels(provider: provider, workspace: workspace,
+                        client: client, key: conversations.modelCacheKey(for: provider)))
+                } else {
+                    result = try Self.value(await conversations.models(provider: provider, workspace: workspace))
+                }
             case "conversation.models":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings, preferences: preferences)
                 result = .object(["models": .array(try await conversations.models(taskID: request.requiredUUID("taskID")).map { try Self.value($0) })])
@@ -771,7 +788,7 @@ package final class PlayhouseBridgeRuntime {
                 result = .object(["modelID": .string(modelID)])
             case "conversation.models.cached":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings, preferences: preferences)
-                result = .object(["models": .array(try conversations.cachedModels(taskID: request.requiredUUID("taskID")).map { try Self.value($0) })])
+                result = .object(["models": .array(try await conversations.models(taskID: request.requiredUUID("taskID"), cachedOnly: true).map { try Self.value($0) })])
             case "conversation.stop":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 do {

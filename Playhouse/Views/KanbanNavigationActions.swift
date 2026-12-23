@@ -98,11 +98,8 @@ extension KanbanBoardView {
             return
         }
         guard !isOpeningChatSidebar else { return }
-        if let chatTask {
-            phWithAnimation(.easeInOut(duration: 0.22)) {
-                self.chatTask = chatTask
-                isShowingChatSidebar = true
-            }
+        if chatTask != nil {
+            setChatSidebarVisible(true)
             return
         }
         isOpeningChatSidebar = true
@@ -118,7 +115,7 @@ extension KanbanBoardView {
     }
 
     package func setChatSidebarVisible(_ visible: Bool) {
-        phWithAnimation(.easeInOut(duration: 0.22)) { isShowingChatSidebar = visible }
+        isShowingChatSidebar = visible
     }
     package func startPluginTask(_ placement: PluginPlacement) {
         PluginRegistry.setAddMode(false)

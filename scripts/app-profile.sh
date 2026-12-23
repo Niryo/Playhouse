@@ -121,7 +121,17 @@ staged.replace(target)
 PY
 }
 
+playhouse_transcript_benchmark_key() {
+  printf 'transcript-benchmark:%s' "${PLAYHOUSE_PROFILE_ROOT}" | shasum -a 256 | cut -c1-16 | sed 's/^/w/'
+}
+
 playhouse_verify_build_identity() {
+  # The Release benchmark imports real fixture data. Its profile must remain
+  # distinct even in the primary checkout.
+  if [[ " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " == *" PLAYHOUSE_TRANSCRIPT_BENCHMARK "* &&
+        "$1" == "com.playhouse.app.worktree.$(playhouse_transcript_benchmark_key)" ]]; then
+    return 0
+  fi
   local bundle_id="${1:?Expected the app bundle identifier}"
   if [[ "${bundle_id}" == "${PLAYHOUSE_PROFILE_BUNDLE_ID}" ||
         "${bundle_id}" == "${PLAYHOUSE_PROFILE_BUNDLE_ID}".e2e.* ]]; then

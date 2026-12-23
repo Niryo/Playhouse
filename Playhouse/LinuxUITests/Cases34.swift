@@ -846,7 +846,7 @@ extension LinuxUIFixture {
 }
 
 extension LinuxUIFixture {
-    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. Clicking a task's card shows its conversation in that same frame: a light shell (its title, a back button and Loading conversation…) that the full conversation replaces right after, once (diagnostics record conversation.opening.shell_shown, then conversation.opening.mounted); a brand-new task, with nothing to load, mounts its conversation directly, never through the shell. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
+    // case-contract: test_conversation_open_reads_reconciled_history_and_shows_loading | Opening a task reads its newest history page and the task as that read reconciled it in one request: conversation history --include-task returns the task record beside the messages, which a plain read leaves out, so a submitted prompt whose turn never started comes back from that read as Waiting Response with the prompt in its saved draft, while a task that doesn't exist fails as not found with no record. On macOS a task card opens directly into the conversation with its title, usable Back button and visible composer while loading, accepting text after history arrives, without a shell or shell diagnostics. Linux first shows a light shell with title, Back and loading state, then mounts the full conversation once (conversation.opening.shell_shown followed by conversation.opening.mounted). New tasks mount directly on both platforms. While the opening read hasn't answered (held by PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS), the transcript shows Loading conversation… and never the empty conversation prompt; once it answers the stored messages replace the loading state, and a task with no messages shows its empty conversation prompt only then. A brand-new task shows its empty state at once, never the loading state, and the standalone chat opens through the same read: its opening read returns the chat beside its messages, and the chat shows the loading state until they arrive. Opening is shared presentation over one daemon read, so one representative provider (Codex) covers it. Diagnostics record the draft recovery reason and the old and new task statuses.
     func test_conversation_open_reads_reconciled_history_and_shows_loading() throws {
         // The success fixture answers a turn without asking questions, so a CLI send returns.
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-success").path
@@ -909,7 +909,47 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(45), "The stored messages replace the loading state.") { try self.transcriptMessage(reply) != nil }
         try assert(try query("conversation-history-loading") == nil, "The loading state is gone once the messages are in.")
         try assert(try query("empty-conversation") == nil, "A conversation with messages is not empty.")
+        _ = try waitFor("message-composer")
+        _ = try waitFor("composer-attach-button")
+        try waitUntil(timeout: .seconds(10), "Task sidebar appears") {
+            try self.query("task-sidebar") != nil || self.query("task-sidebar-collapsed") != nil
+        }
         try attach("The stored messages replace the loading state")
+        try replaceComposerText(with: "Return to task")
+        try click(waitFor("back-to-board-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        try open(taskID)
+        try waitUntil(timeout: .seconds(65), "The task reply survives reopening.") {
+            try self.transcriptMessage(reply) != nil || self.transcriptContains(reply)
+        }
+        _ = try waitFor("message-composer") { $0.text == "Return to task" || $0.value == "Return to task" }
+        try replaceComposerText(with: "Resumed task")
+        _ = try waitFor("composer-attach-button")
+        try waitUntil(timeout: .seconds(10), "Task sidebar appears") {
+            try self.query("task-sidebar") != nil || self.query("task-sidebar-collapsed") != nil
+        }
+        try attach("Reopened task accepts input alongside the latest reply")
+        try click(waitFor("back-to-board-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        let externalImage = fixture.root.appendingPathComponent("reopen.png")
+        try Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=")?.write(to: externalImage)
+        _ = try cli(["task", "draft", taskID, "--text", "External task", "--image", externalImage.path])
+        try open(taskID)
+        try waitUntil(timeout: .seconds(65), "Newer task draft is restored") {
+            let field = try self.query("message-composer")
+            return field?.value == "External task" || field?.text == "External task"
+        }
+        try click(waitFor("pending-chat-image-*"))
+        _ = try waitFor("chat-image-full-size")
+        try attach("Externally restored attachment opens from the composer")
+        try click(waitFor("close-chat-image-viewer"))
+        try waitForAbsence("chat-image-full-size", timeout: .seconds(10))
+        try click(waitFor("back-to-board-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        let externalTask = try cli(["conversation", "history", taskID, "--include-task"])
+        try assert((externalTask["task"] as? [String: Any])?["savedPrompt"] as? String == "External task", "Closing preserves the newer task draft.")
+        try assert(((externalTask["task"] as? [String: Any])?["draftImageDataURLs"] as? [String])?.count == 1, "Back preserves the attachment.")
+        try open(taskID)
 
         // A task with no messages loads too, and shows its empty state only once it has.
         let neverStarted = "Opened never-started prompt"
@@ -968,7 +1008,35 @@ extension LinuxUIFixture {
         }
         try assert(try query("conversation-history-loading") == nil, "The loading state is gone once the chat's messages are in.")
         try assert(try query("empty-conversation") == nil, "A chat with messages never shows its empty state.")
+        _ = try waitFor("message-composer")
+        _ = try waitFor("composer-attach-button")
         try attach("The standalone chat's messages replace the loading state")
+        try replaceComposerText(with: "Return to chat")
+        try click(waitFor("chat-sidebar-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        try click(waitFor("chat-sidebar-button"))
+        try waitUntil(timeout: .seconds(65), "The chat reply survives reopening.") {
+            try self.transcriptMessage(chatReply) != nil || self.transcriptContains(chatReply)
+        }
+        _ = try waitFor("message-composer") { $0.text == "Return to chat" || $0.value == "Return to chat" }
+        try replaceComposerText(with: "Resumed chat")
+        _ = try waitFor("composer-attach-button")
+        try attach("Reopened chat accepts input alongside the latest reply")
+        try replaceComposerText(with: "Resumed chatx")
+        try replaceComposerText(with: "Resumed chat")
+        try click(waitFor("chat-sidebar-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        _ = try cli(["task", "draft", chatID, "--text", "External chat", "--image", externalImage.path])
+        try click(waitFor("chat-sidebar-button"))
+        try waitUntil(timeout: .seconds(65), "Newer chat draft is restored") {
+            let field = try self.query("message-composer")
+            return field?.value == "External chat" || field?.text == "External chat"
+        }
+        try click(waitFor("chat-sidebar-button"))
+        try waitForAbsence("message-composer", timeout: .seconds(10))
+        let externalChat = try cli(["conversation", "history", chatID, "--include-task"])
+        try assert((externalChat["task"] as? [String: Any])?["savedPrompt"] as? String == "External chat", "Closing preserves the newer chat draft.")
+        try assert(((externalChat["task"] as? [String: Any])?["draftImageDataURLs"] as? [String])?.count == 1, "Back preserves the attachment.")
     }
 }
 

@@ -158,6 +158,11 @@ Playhouse.render(h(DMs));
         touch(transient)
         try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
         let taskID = try createOpenCodeTask(title: "OpenCode tools", roots: [fixture.primary.path, fixture.secondary.path])
+        try waitUntil(timeout: .seconds(15), "Startup warms OpenCode models") {
+            let cached = try? self.runCLI(["conversation", "models", taskID, "--cached"])
+            let list = (cached?["result"] as? [String: Any])?["models"] as? [[String: Any]]
+            return list?.contains { $0["id"] as? String == "fixture/fast" } == true
+        }
         try openTask(named: "OpenCode tools")
         let providerMenu = try waitFor("conversation-provider-menu", timeout: .seconds(10)) { $0.label.contains("OpenCode") || $0.name.contains("OpenCode") }
         try click(providerMenu)

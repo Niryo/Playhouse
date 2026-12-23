@@ -63,7 +63,7 @@ extension CodexAppServerClient {
             if let stoppedProcess = process {
                 processDidTerminate(stoppedProcess)
             }
-            try launchProcess(workspaceURL: workspace.cwd)
+            try await launchProcess(workspaceURL: workspace.cwd)
         }
 
         _ = try await request(
@@ -81,7 +81,7 @@ extension CodexAppServerClient {
         initialized = true
     }
 
-    package func launchProcess(workspaceURL: URL) throws {
+    package func launchProcess(workspaceURL: URL) async throws {
         guard let executablePath = Self.findCodexExecutable(override: codexExecutableOverride) else {
             throw ClientError.cliNotFound
         }
@@ -167,7 +167,7 @@ extension CodexAppServerClient {
         }
 
         do {
-            try child.run()
+            try await Task.detached(priority: .utility) { try child.run() }.value
             PlayhouseDiagnostics.record("codex.app_server.started", fields: diagnosticFields([
                 "executable": executablePath,
                 "workingDirectory": workspaceURL.path,

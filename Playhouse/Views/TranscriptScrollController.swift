@@ -94,7 +94,7 @@ package final class TranscriptScrollController {
     static let olderViewportPages: CGFloat = 10
     private static let olderViewportRefillPages: CGFloat = 6
 
-    private var surface: PHScrollSurface?
+    package private(set) var surface: PHScrollSurface?
     private var intent = Intent.reading(nil)
     private var last: Metrics?
     private var isApplying = false
@@ -245,7 +245,7 @@ package final class TranscriptScrollController {
         if wasFollowing != isFollowing { handlerBox?.handlers?.onFollowingChange(isFollowing) }
     }
 
-    fileprivate func setKeptAliveHidden(_ hidden: Bool) {
+    package func setKeptAliveHidden(_ hidden: Bool) {
         guard hidden != isKeptAliveHidden else { return }
         isKeptAliveHidden = hidden
         if hidden { cancelOlderBufferWork() }
@@ -483,7 +483,6 @@ extension PHView {
         layoutTop: CGFloat,
         latestTurnMargin: CGFloat,
         rendersTranscriptEnd: Bool = true,
-        isKeptAliveHidden: Bool,
         handlers: TranscriptScrollController.Handlers
     ) -> some PHView {
         let box = TranscriptScrollController.HandlerBox(handlers: handlers)
@@ -494,7 +493,6 @@ extension PHView {
                 controller.layoutTop = layoutTop
                 controller.latestTurnMargin = latestTurnMargin
                 controller.rendersTranscriptEnd = rendersTranscriptEnd
-                controller.setKeptAliveHidden(isKeptAliveHidden)
             },
             attach: { controller.attach(to: $0) },
             detach: { controller.detach() }

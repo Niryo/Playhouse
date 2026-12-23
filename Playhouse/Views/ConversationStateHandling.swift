@@ -136,12 +136,7 @@ extension TaskConversationView {
                 persistDraft(origin: "history_reload")
             }
             if !isPreparingSubmittedMessage, restoresDraftImages, pendingImages.isEmpty {
-                pendingImages = (reconciled?.draftImageDataURLs ?? task.draftImageDataURLs).compactMap { dataURL in
-                    guard let comma = dataURL.firstIndex(of: ","),
-                          let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
-                          let image = PHPlatformImage(data: data) else { return nil }
-                    return PendingImage(dataURL: dataURL, image: image)
-                }
+                pendingImages = decodedDraftImages(reconciled?.draftImageDataURLs ?? task.draftImageDataURLs)
             }
             isResponding = (sendsInFlight > 0 && !isPausingResponse) || (hasPendingSubmittedPrompt
                 && (status == .inProgress || status == .waitingResponse)) || providerTurnIsActive
@@ -202,6 +197,43 @@ extension TaskConversationView {
         }
     }
 
+    private func decodedDraftImages(_ urls: [String]) -> [PendingImage] {
+        urls.compactMap { dataURL in
+            guard let comma = dataURL.firstIndex(of: ","),
+                  let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
+                  let image = PHPlatformImage(data: data) else { return nil }
+            return PendingImage(dataURL: dataURL, image: image)
+        }
+    }
+
+    /// A retained editor doesn't pass through loadConversation again. Adopt a
+    /// newer stored revision only after this editor's own edits have settled.
+    package func reconcileRetainedDraft() {
+        guard hasLoadedConversation, !isReadOnly, !isPreparingSubmittedMessage,
+              !isDraftUnsaved, draftAutosaveTask == nil else { return }
+        let revision = task.hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt) : nil
+        guard revision != composerDraft.lastSavedDraftEdit else { return }
+        if let revision, let local = composerDraft.lastSavedDraftEdit, revision < local { return }
+        let text = task.hasUnsentDraft ? (task.savedPrompt ?? "") : ""
+        composerDraft.lastSavedDraftEdit = revision
+        composerDraft.settledText = text
+        replaceDraft(text, origin: "retained_history")
+        let urls = task.hasUnsentDraft ? task.draftImageDataURLs : []
+        guard urls != pendingImages.map(\.dataURL) else { return }
+        // Save/send always use the URLs, even before the previews are ready.
+        pendingImages = urls.map { PendingImage(dataURL: $0) }
+    }
+
+    package func loadDraftPreview(id: UUID, url: String) async {
+        let decoded = await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let comma = url.firstIndex(of: ",") else { return nil }
+            return Data(base64Encoded: String(url[url.index(after: comma)...]))
+        }.value
+        guard !Task.isCancelled, let decoded,
+              let index = pendingImages.firstIndex(where: { $0.id == id }) else { return }
+        pendingImages[index].image = PHPlatformImage(data: decoded)
+    }
+
     package func loadSideChats() {
         SideChatStore.shared.load(taskID: task.id, using: conversationManager)
     }
@@ -256,22 +288,26 @@ extension TaskConversationView {
         }
     }
 
-    package func loadModels() async {
-        primeModelOptionsFromCache()
+    package func loadModels(cachedOnly: Bool = false) async {
+        if cachedOnly { primeModelOptionsFromCache() }
         // The daemon lists the saved provider's models; a switch still saving loads them once saved.
         guard !isSwitchingProvider else { return }
         let refreshedProvider = provider
         let selectionAtRefreshStart = modelSelection.selectedModelID
         do {
-            let models = try await conversationManager.models(taskID: task.id)
+            let models = try await conversationManager.models(taskID: task.id, cachedProvider: cachedOnly ? refreshedProvider : nil)
             // A switch while the list loaded shows the other provider's models instead.
-            guard provider == refreshedProvider else { return }
+            guard provider == refreshedProvider, !models.isEmpty else { return }
+            let untouchedModel = modelSelection.pickerModelID == modelSelection.selectedModelID
+            let untouchedEffort = modelSelection.pickerEffort == modelSelection.selectedEffort
             modelSelection.modelOptions = models
             if modelSelection.selectedModelID == selectionAtRefreshStart {
                 modelSelection.selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? modelSelection.selectedModelID
             }
+            if untouchedModel { modelSelection.pickerModelID = modelSelection.selectedModelID }
             if !currentEffortChoices.contains(modelSelection.selectedEffort) {
                 modelSelection.selectedEffort = currentEffortChoices.contains(.medium) ? .medium : currentEffortChoices[0]
+                if untouchedEffort { modelSelection.pickerEffort = modelSelection.selectedEffort }
                 // Persist the clamp so the CLI and sends read the same effort the composer shows.
                 _ = try? await conversationManager.setEffort(taskID: task.id, effort: modelSelection.selectedEffort)
             }
@@ -739,6 +775,7 @@ extension TaskConversationView {
 
     package func saveAndBack() {
         draftAutosaveTask?.cancel()
+        draftAutosaveTask = nil
         if userInputRequest != nil {
             userInputRequest = nil
             Task { @MainActor in
@@ -774,6 +811,15 @@ extension TaskConversationView {
                     errorMessage = error.localizedDescription
                 }
             }
+            return
+        }
+        // A clean existing conversation has nothing to write on Back. A
+        // newer draft can already be in the store before the model observes it.
+        if !isNewTask, !isDraftUnsaved, draftAutosaveTask == nil,
+           task.title != "Generating title…", task.title != "Untitled task",
+           (composerDraft.lastSavedDraftEdit != task.draftEditedAt ||
+            pendingImages.map(\.dataURL) == task.draftImageDataURLs) {
+            onBack()
             return
         }
         if isDraftUnsaved, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -935,6 +981,7 @@ extension TaskConversationView {
     /// match the settled text and are skipped.
     package func scheduleDraftAutosave(_ value: String) {
         draftAutosaveTask?.cancel()
+        draftAutosaveTask = nil
         guard !isReadOnly, !isLoadingHistory, value != composerDraft.settledText else {
             if value.isEmpty || isLoadingHistory {
                 recordDraftEvent("debounce_skipped", origin: "autosave", fields: [
@@ -1130,7 +1177,7 @@ extension TaskConversationView {
                     if !isSwitchingProvider, switchedProvider == newProvider { switchedProvider = nil }
                 }
             }
-            Task { await loadModels() }
+            Task { await loadModels(cachedOnly: !remembersDefault) }
             Task { await loadProviderNotice() }
             // A goal belongs to the provider's own thread or session, so it follows the provider too.
             Task { @MainActor in

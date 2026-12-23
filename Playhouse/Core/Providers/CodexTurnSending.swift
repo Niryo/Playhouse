@@ -122,6 +122,10 @@ extension CodexAppServerClient {
             ])
             return
         }
+        DispatchQueue.global(qos: .utility).async { Self.reap(process) }
+    }
+
+    private nonisolated static func reap(_ process: Process) {
         let processID = process.processIdentifier
         process.terminate()
         let gracefulDeadline = Date().addingTimeInterval(0.5)
@@ -135,10 +139,12 @@ extension CodexAppServerClient {
                 Thread.sleep(forTimeInterval: 0.02)
             }
         }
-        PlayhouseDiagnostics.record("codex.app_server.shutdown.finished", fields: [
-            "processID": String(processID),
-            "terminationStatus": process.isRunning ? "still_running" : String(process.terminationStatus)
-        ])
+        let status = process.isRunning ? "still_running" : String(process.terminationStatus)
+        Task { @MainActor in
+            PlayhouseDiagnostics.record("codex.app_server.shutdown.finished", fields: [
+                "processID": String(processID), "terminationStatus": status
+            ])
+        }
     }
 
     package func prepareForApplicationTermination() async {

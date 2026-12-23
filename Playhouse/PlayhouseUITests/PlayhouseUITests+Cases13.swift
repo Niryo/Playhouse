@@ -1278,13 +1278,6 @@ extension PlayhouseUITests {
         XCTAssertEqual(taskConversationTeardowns(), 0, "The open task's conversation is still mounted.")
         element("back-to-board-button").click()
         XCTAssertTrue(chatSidebar.waitToExist(timeout: 5), "Going back shows the chat again.")
-        XCTAssertTrue(card.waitToExist(timeout: 5), "Going back shows the board's cards again.")
-        // The closing conversation outlives the board's first frame only briefly, then is torn down once.
-        XCTAssertTrue(waitUntil({ taskConversationTeardowns() == 1 }, timeout: 5),
-                      "Going back tears the task's conversation down once: \(taskConversationTeardowns())")
-        XCTAssertTrue(element("task-card-\(addedWhileCoveredID.uppercased())").waitToExist(timeout: 5),
-                      "Going back shows the task added while the board was covered.")
-        XCTAssertFalse(element("done-archive-panel").waitToExist(timeout: 1), "The shortcut pressed while covered didn't open the Done archive behind the task.")
         // Read at once: a rebuilt chat would be reading its history, then show only its newest window.
         XCTAssertEqual(transcriptValue(), loadedValue, "The chat shows the same rendered messages, without loading again.")
         XCTAssertEqual(chatSidebar.descendants(matching: .progressIndicator).count, 0, "No loading indicator shows in the chat.")
@@ -1293,6 +1286,13 @@ extension PlayhouseUITests {
         XCTAssertEqual(restoredReplyOffset, earlyReplyOffset, accuracy: 2, "The chat keeps its scroll position within its viewport.")
         let chatDraft = chatComposer.value as? String ?? ""
         XCTAssertFalse(chatDraft.contains("Typed into the task."), "No typing reached the hidden chat: \(chatDraft)")
+        XCTAssertTrue(card.waitToExist(timeout: 5), "Going back shows the board's cards again.")
+        XCTAssertTrue(element("task-card-\(addedWhileCoveredID.uppercased())").waitToExist(timeout: 5),
+                      "Going back shows the task added while the board was covered.")
+        XCTAssertFalse(element("done-archive-panel").waitToExist(timeout: 1), "The shortcut pressed while covered didn't open the Done archive behind the task.")
+        // Allow for the ten-second quick-return window and scheduling in the VM.
+        XCTAssertTrue(waitUntil({ taskConversationTeardowns() == 1 }, timeout: 15),
+                      "Going back tears the task's conversation down once: \(taskConversationTeardowns())")
         XCTAssertEqual(try chatHistoryReads().count, historyBeforeOpeningTask.count, "Switching to a task and back issues no chat history request.")
         XCTAssert(try boardAppearances() == initialAppearances, "Back should reveal the mounted board without rebuilding its columns.")
         attachAppWindowScreenshot(named: "Back on the board, the chat as it was left")
