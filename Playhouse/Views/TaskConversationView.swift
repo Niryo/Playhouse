@@ -1123,6 +1123,16 @@ package struct TaskConversationView: PHView {
             visibilityChanged: { hidden in
                 transcriptScroll.setKeptAliveHidden(hidden)
                 if !hidden {
+                    // Reopen on the latest turn even if the retained task had paged up.
+                    if hasLoadedConversation, !isLoadingHistory, !task.isStandaloneChat {
+                        presentLatestConversationTurn()
+                    }
+                    // A watched turn can receive CLI steers between the history read
+                    // and attachment to the stream while the board covers this view.
+                    if isWatchingRunningTurn {
+                        unstreamedHistoryIsStale = true
+                        followHistory()
+                    }
                     reconcileRetainedDraft()
                     // Retained panels skip the initial task when reopened. External selections
                     // and provider upgrades can change while the board covers this panel.
