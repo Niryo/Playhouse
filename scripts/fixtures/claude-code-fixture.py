@@ -1119,6 +1119,8 @@ def main():
                     # A release that reports bare aliases with no resolved model at all.
                     models = [{"value": model["value"], "displayName": model["displayName"].split(" ")[0]}
                               for model in models if "-" not in model["value"]]
+                if Path(str(sys.argv[0]) + ".track-models").exists():
+                    Path(str(sys.argv[0]) + ".models-requested").touch()
                 # Tests seed Playhouse's model cache through a real discovery of this list.
                 models_override = Path(str(sys.argv[0]) + ".models-override")
                 if models_override.exists():

@@ -44,6 +44,9 @@ Playhouse.service.on("agent.finished", async function (e) {
         # settles: a list it answers while it loads isn't taken.
         transient = Path(f"{executable}.transient-models")
         transient.touch()
+        self.assert_success(self.call_cli("monitor", "models", "--provider", "opencode", extra_environment=environment)[0])
+        cached = self.assert_success(self.call_cli("conversation", "models", task["id"], "--cached")[0])
+        self.assertEqual([model["id"] for model in cached["models"]], ["fixture/fast", "fixture/deep"])
         models = self.assert_success(self.call_cli("conversation", "models", task["id"], extra_environment=environment)[0])
         self.assertFalse(transient.exists(), "OpenCode answered once with only its built-in models.")
         model_ids = [model["id"] for model in models["models"]] if isinstance(models, dict) else [model["id"] for model in models]

@@ -288,22 +288,26 @@ extension TaskConversationView {
         }
     }
 
-    package func loadModels() async {
-        primeModelOptionsFromCache()
+    package func loadModels(cachedOnly: Bool = false) async {
+        if cachedOnly { primeModelOptionsFromCache() }
         // The daemon lists the saved provider's models; a switch still saving loads them once saved.
         guard !isSwitchingProvider else { return }
         let refreshedProvider = provider
         let selectionAtRefreshStart = modelSelection.selectedModelID
         do {
-            let models = try await conversationManager.models(taskID: task.id)
+            let models = try await conversationManager.models(taskID: task.id, cachedProvider: cachedOnly ? refreshedProvider : nil)
             // A switch while the list loaded shows the other provider's models instead.
-            guard provider == refreshedProvider else { return }
+            guard provider == refreshedProvider, !models.isEmpty else { return }
+            let untouchedModel = modelSelection.pickerModelID == modelSelection.selectedModelID
+            let untouchedEffort = modelSelection.pickerEffort == modelSelection.selectedEffort
             modelSelection.modelOptions = models
             if modelSelection.selectedModelID == selectionAtRefreshStart {
                 modelSelection.selectedModelID = (try? conversationManager.modelID(taskID: task.id, provider: provider)) ?? modelSelection.selectedModelID
             }
+            if untouchedModel { modelSelection.pickerModelID = modelSelection.selectedModelID }
             if !currentEffortChoices.contains(modelSelection.selectedEffort) {
                 modelSelection.selectedEffort = currentEffortChoices.contains(.medium) ? .medium : currentEffortChoices[0]
+                if untouchedEffort { modelSelection.pickerEffort = modelSelection.selectedEffort }
                 // Persist the clamp so the CLI and sends read the same effort the composer shows.
                 _ = try? await conversationManager.setEffort(taskID: task.id, effort: modelSelection.selectedEffort)
             }
@@ -1173,7 +1177,7 @@ extension TaskConversationView {
                     if !isSwitchingProvider, switchedProvider == newProvider { switchedProvider = nil }
                 }
             }
-            Task { await loadModels() }
+            Task { await loadModels(cachedOnly: !remembersDefault) }
             Task { await loadProviderNotice() }
             // A goal belongs to the provider's own thread or session, so it follows the provider too.
             Task { @MainActor in

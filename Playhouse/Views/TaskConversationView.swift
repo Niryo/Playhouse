@@ -907,7 +907,7 @@ package struct TaskConversationView: PHView {
                 // Read once after reconciliation, keeping synchronous store reads off the first frame.
                 refreshQueuedMessages()
                 await loadProviderInstallStatuses(adoptInstalledProvider: true)
-                await loadModels()
+                Task { await loadModels(cachedOnly: true) }
             }
             if isNewTask {
                 await Task.yield()
@@ -1122,7 +1122,12 @@ package struct TaskConversationView: PHView {
             refresh: { await refreshWorkspaceChanges() },
             visibilityChanged: { hidden in
                 transcriptScroll.setKeptAliveHidden(hidden)
-                if !hidden { reconcileRetainedDraft() }
+                if !hidden {
+                    reconcileRetainedDraft()
+                    // Retained panels skip the initial task when reopened. External selections
+                    // and provider upgrades can change while the board covers this panel.
+                    if !isReadOnly { Task { await loadModels(cachedOnly: true) } }
+                }
                 #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
                 if !hidden && hasLoadedConversation {
                     TranscriptBenchmarkHooks.install(self)

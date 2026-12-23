@@ -160,7 +160,7 @@ extension ClaudeSessionRunner {
             pump.push(.exit(terminated))
         }
         do {
-            try child.run()
+            try await Task.detached(priority: .utility) { try child.run() }.value
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil

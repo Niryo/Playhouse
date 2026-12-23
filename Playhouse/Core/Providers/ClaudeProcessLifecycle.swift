@@ -49,6 +49,12 @@ extension ClaudeSessionRunner {
         if turnWaiter != nil { finishTurn(.failure(stopped)) }
         try? inputPipe?.fileHandleForWriting.close()
         inputPipe = nil
+        DispatchQueue.global(qos: .utility).async {
+            Self.reap(process)
+        }
+    }
+
+    private nonisolated static func reap(_ process: Process) {
         let deadline = Date().addingTimeInterval(1.0)
         while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         if process.isRunning {

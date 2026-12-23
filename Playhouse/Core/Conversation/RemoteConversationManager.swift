@@ -333,8 +333,9 @@ package struct RemoteConversationManager {
         return result.object?["interrupted"]?.bool ?? false
     }
 
-    package func models(taskID: UUID) async throws -> [ConversationModelOption] {
-        let result = try await daemon.call("conversation.models", ["taskID": id(taskID)])
+    package func models(taskID: UUID, cachedProvider: ConversationProvider? = nil) async throws -> [ConversationModelOption] {
+        if let cachedProvider { await daemon.checkModelCatalog(cachedProvider) }
+        let result = try await daemon.call(cachedProvider == nil ? "conversation.models" : "conversation.models.cached", ["taskID": id(taskID)])
         return try result.object?["models"].map { try $0.decoded([ConversationModelOption].self) } ?? []
     }
 

@@ -133,7 +133,7 @@ class BridgeTestCases13:
         claude_turn = next(turn for turn in reversed(claude_history["turns"]) if turn.get("userText") == "Run Claude on the shown model.")
         arguments = claude_turn["arguments"]
         self.assertEqual(arguments[arguments.index("--model") + 1], "claude-sonnet-5-5", "Claude runs the model the conversation shows.")
-    # case-contract: test_conversation_models_cache_and_refresh | Codex and Claude filtered model lists persist across fresh CLI/XPC requests; an unavailable workspace fails refresh without clearing the previous cache. The visible Claude picker shows the seeded cached option before replacing it with the filtered versioned provider list, and, when the installed provider executable fails to launch, stays on Claude and retains the cached option.
+    # case-contract: test_conversation_models_cache_and_refresh | Startup warms the Claude cache, unchanged navigation avoids discovery, binary replacement refreshes it and the picker requests live models. Codex and Claude filtered model lists persist across fresh CLI/XPC requests; an unavailable workspace fails refresh without clearing the previous cache. The visible Claude picker shows the seeded cached option before replacing it with the filtered versioned provider list, and, when the installed provider executable fails to launch, stays on Claude and retains the cached option.
     def test_conversation_models_cache_and_refresh(self):
         codex_fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
         codex_executable = self.data_directory / "codex-fixture-model-cache"
@@ -144,6 +144,9 @@ class BridgeTestCases13:
         )
         codex_environment = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(codex_executable)}
         task_id = self.create_task(title="Codex model cache")["id"]
+        self.assert_success(self.call_cli("monitor", "models", "--provider", "codex", extra_environment=codex_environment)[0])
+        warm = self.assert_success(self.call_cli("conversation", "models", task_id, "--cached")[0])
+        self.assertIn("gpt-6-luna", [item["id"] for item in warm["models"]])
         response, _ = self.call_cli("conversation", "models", task_id, extra_environment=codex_environment)
         models = self.assert_success(response)["models"]
         cached, _ = self.call_cli("conversation", "models", task_id, "--cached")
@@ -158,13 +161,25 @@ class BridgeTestCases13:
         claude_environment = {"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(claude)}
         claude_task, _ = self.call_cli("task", "create", "--title", "Claude model cache", "--prompt", "Fixture task description.", "--root", self.primary, "--provider", "claude")
         claude_task_id = self.assert_success(claude_task)["id"]
+        override = Path(str(claude) + ".models-override")
+        override.write_text(json.dumps([{"value": "old-model", "displayName": "Old"}]))
+        self.assert_success(self.call_cli("monitor", "models", "--provider", "claude", extra_environment=claude_environment)[0])
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "models", claude_task_id, "--cached")[0])["models"][0]["id"], "old-model")
+        override.unlink()
+        claude.touch()
+        self.assert_success(self.call_cli("monitor", "models", "--provider", "claude", extra_environment=claude_environment)[0])
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "models", claude_task_id, "--cached")[0])["models"][0]["id"], "claude-opus-5-5")
         first_claude_models, _ = self.call_cli("conversation", "models", claude_task_id, extra_environment=claude_environment)
         first_claude_models = self.assert_success(first_claude_models)["models"]
         self.assertEqual([model["id"] for model in first_claude_models], ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-6"])
         self.assertNotIn("default", [model["id"] for model in first_claude_models])
-        cached_claude_models, _ = self.call_cli("conversation", "models", claude_task_id, "--cached")
+        Path(str(claude) + ".track-models").touch()
+        probe = Path(str(claude) + ".models-requested")
+        cached_claude_models, _ = self.call_cli("conversation", "models", claude_task_id, "--cached", extra_environment=claude_environment)
+        self.assertFalse(probe.exists())
         self.assertEqual(self.assert_success(cached_claude_models)["models"], first_claude_models)
         refreshed_claude_models, _ = self.call_cli("conversation", "models", claude_task_id, extra_environment=claude_environment)
+        self.assertTrue(probe.exists())
         refreshed_claude_models = self.assert_success(refreshed_claude_models)["models"]
         self.assertEqual([model["id"] for model in refreshed_claude_models], ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-6"])
         persisted_claude_models, _ = self.call_cli("conversation", "models", claude_task_id, "--cached")

@@ -165,8 +165,8 @@ package final class OpenCodeClient: ConversationProviderClient {
     package func connection(for workspace: ConversationWorkspaceContext) async throws -> OpenCodeServerConnection {
         guard let executable = executablePath else { throw ClientError.cliNotFound }
         let environment = OpenCodeLaunch.serverEnvironment(dataDirectoryOverride: dataDirectoryOverride)
-        let resolved = URL(fileURLWithPath: executable).resolvingSymlinksInPath().path
-        let keyHash = OpenCodeSharedServer.keyHash(parts: [resolved, dataDirectoryOverride ?? ""], serviceName: AgentRunService.name)
+        let (resolved, version) = await executableIdentity(executable)
+        let keyHash = OpenCodeSharedServer.keyHash(parts: [resolved, dataDirectoryOverride ?? "", version], serviceName: AgentRunService.name)
         let server = OpenCodeSharedServer(runDirectory: runsDirectory, keyHash: keyHash, serviceName: AgentRunService.name)
         let key = OpenCodeServerConnection.key(server)
         if let existing = OpenCodeServerConnection.connections[key], existing.isAlive { return existing }
@@ -295,13 +295,26 @@ package final class OpenCodeClient: ConversationProviderClient {
         try await modelCatalog(workspace: workspace).models
     }
 
+    private func executableIdentity(_ path: String) async -> (String, String) {
+        await Task.detached(priority: .utility) {
+            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            let info = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            return (url.path, "\(info?.contentModificationDate?.timeIntervalSince1970 ?? 0)-\(info?.fileSize ?? 0)")
+        }.value
+    }
+
+    package func catalogIdentity() async -> String {
+        let (path, version) = await executableIdentity(executablePath ?? "")
+        return path + version
+    }
+
     package func modelCatalog(workspace: ConversationWorkspaceContext) async throws -> (models: [ConversationModelOption], variants: [String: [String]]) {
-        let key = workspace.cwd.path
+        let key = await catalogIdentity() + workspace.cwd.path
         if let cache = modelsCache, cache.key == key, Date().timeIntervalSince(cache.readAt) < Self.modelsCacheLifetime {
             return (cache.models, cache.variants)
         }
         let connection = try await connection(for: workspace)
-        let catalog = try await Self.readModelCatalog(connection: connection, cwd: key)
+        let catalog = try await Self.readModelCatalog(connection: connection, cwd: workspace.cwd.path)
         if !catalog.models.isEmpty { modelsCache = (Date(), key, catalog.models, catalog.variants) }
         return catalog
     }

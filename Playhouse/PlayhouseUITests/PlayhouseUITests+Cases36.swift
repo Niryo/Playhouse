@@ -31,6 +31,11 @@ extension PlayhouseUITests {
         touch(transient)
         launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
         let taskID = try createOpenCodeTask(title: "OpenCode tools", roots: [fixture.primary.path, fixture.secondary.path])
+        XCTAssertTrue(waitUntil({
+            let cached = try? self.runCLI(["conversation", "models", taskID, "--cached"])
+            let list = (cached?["result"] as? [String: Any])?["models"] as? [[String: Any]]
+            return list?.contains { $0["id"] as? String == "fixture/fast" } == true
+        }, timeout: 15), "Startup warms OpenCode models")
         openTask(named: "OpenCode tools")
         let providerMenu = element("conversation-provider-menu")
         XCTAssertTrue(waitUntil({ providerMenu.exists && providerMenu.label.contains("OpenCode") }, timeout: 10),

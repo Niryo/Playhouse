@@ -87,6 +87,41 @@ package final class DaemonClient: @unchecked Sendable {
 
     package let configuration: Configuration
 
+    // The application owns one client for the lifetime of its conversation runtime.
+    @MainActor private var observedVersions: [ConversationProvider: String] = [:]
+    @MainActor private var probes: [ConversationProvider: Task<Void, Never>] = [:]
+
+    @MainActor package func warmModelCatalogs() {
+        for provider in ConversationProvider.allCases {
+            Task(priority: .utility) { await checkModelCatalog(provider, launching: true) }
+        }
+    }
+
+    @MainActor package func checkModelCatalog(_ provider: ConversationProvider, launching: Bool = false) async {
+        if let probe = probes[provider] { return await probe.value }
+        let probe = Task(priority: .utility) { [configuration] in
+            defer { probes[provider] = nil }
+            let version = await Task.detached(priority: .utility) { () -> String? in
+                let path: String?
+                switch provider {
+                case .codex: path = CodexAppServerClient.findCodexExecutable(override: configuration.codexExecutable)
+                case .claude: path = configuration.claudeExecutable ?? ClaudeCodeClient.findExecutable()
+                case .opencode: path = configuration.openCodeExecutable ?? OpenCodeClient.findExecutable()
+                }
+                guard let path, FileManager.default.isExecutableFile(atPath: path) else { return nil }
+                let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+                guard let info = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { return nil }
+                return "\(url.path):\(info.contentModificationDate?.timeIntervalSince1970 ?? 0):\(info.fileSize ?? 0)"
+            }.value
+            guard let version else { return }
+            let previous = observedVersions.updateValue(version, forKey: provider)
+            guard launching || (previous != nil && previous != version) else { return }
+            _ = try? await call("monitor.models", ["provider": .string(provider.rawValue)])
+        }
+        probes[provider] = probe
+        await probe.value
+    }
+
     package init(configuration: Configuration = .fromEnvironment()) {
         self.configuration = configuration
     }
@@ -283,6 +318,7 @@ package final class ConversationRuntimeModel {
     /// snapshot is cleared whenever the connection drops.
     package func start() {
         guard subscription == nil else { return }
+        client.warmModelCatalogs()
         subscription = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
