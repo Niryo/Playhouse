@@ -70,6 +70,7 @@ package struct TaskConversationView: PHView {
     package var skillFixPrompt: String? = nil
     /// Text prefilled into the composer without starting a turn.
     package var initialDraft: String? = nil
+    package var isPluginPageChat = false
     /// Shows another task's conversation, sending it the prompt once it opens.
     package var onOpenTask: (UUID, String) -> Void = { _, _ in }
     /// Opens with the schedule hint showing, set to this kind (the Scheduled Tasks popover's New Task).

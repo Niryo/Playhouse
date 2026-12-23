@@ -149,11 +149,13 @@ INPUT_CONSTRUCTORS = {
 INPUT_MODIFIER_LIMITS = {
     "App/PlayhouseApp.swift": 1,
     "Atoms/AtomButton.swift": 1,
+    "Atoms/AtomCardDrag.swift": 1,
     "Atoms/AtomInputViews.swift": 2,
     "Atoms/AtomTextField.swift": 2,
     "Atoms/ComposerControls.swift": 3,
     "UI/Linux/GTKInputs.swift": 1,
     "Views/ConversationCommentPopover.swift": 1,
+    "Views/ConversationChatPageNavigation.swift": 1,
     "Views/KanbanBoardComponents.swift": 4,
     "Views/TaskConversationPanels.swift": 1,
 }

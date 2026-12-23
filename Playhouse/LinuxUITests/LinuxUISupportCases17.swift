@@ -435,8 +435,8 @@ extension LinuxUIFixture {
 
     /// Narrows the main window to its minimum width, as the macOS `narrowWindowToMinimumWidth`.
     func narrowMainWindowToMinimumWidth() throws {
-        let window = try windowBounds()
-        try command("/usr/bin/xdotool", ["windowsize", "--sync", try mainWindowID(), "200", String(window[3])], status: nil)
+        let window = try windowBounds(), id = try mainWindowID()
+        try command("/usr/bin/xdotool", ["windowsize", "--sync", id, "200", String(try xWindowSize(id)[1])], status: nil)
         var previous = try windowBounds()
         try waitUntil(timeout: .seconds(5), "The narrowed window settles") {
             Thread.sleep(forTimeInterval: 0.3)

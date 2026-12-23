@@ -14,6 +14,7 @@ package enum PluginComposerEdit {
 
 /// What a mounted plugin's `Playhouse.ui` calls do in the window showing it.
 package struct PluginUIActions {
+    package var toggleChat: (() -> Void)?
     package var close: () -> Void = {}
     package var openTask: (UUID) -> Void = { _ in }
     /// Nil where there is no composer (the board's sidebar).
@@ -110,7 +111,7 @@ package struct PluginHost {
 
     package func answer(kind: String, name: String, arguments: PluginValue) async -> Result<PluginValue, PluginHostError> {
         let text = arguments.object?["text"]?.string ?? ""
-        if let refusal = PluginHostRules.refusal(kind: kind, name: name, placement: PluginPlacement(rawValue: plugin.placement), arguments: arguments) {
+        if let refusal = PluginHostRules.refusal(kind: kind, name: name, placement: PluginPlacement(rawValue: plugin.placement), presentation: plugin.presentationKind, arguments: arguments) {
             return .failure(refusal)
         }
         switch (kind, name) {
@@ -186,6 +187,11 @@ package struct PluginHost {
             }
             // `PluginHostRules` has already refused any other schedule.
             newTask(arguments.object?["schedule"]?.string.flatMap(TaskScheduleKind.init(rawValue:)))
+        case ("ui", "toggleChat"):
+            guard let toggleChat = actions.toggleChat else {
+                return .failure(PluginHostError(code: "unavailable", message: "Chat requires a main sidebar page."))
+            }
+            toggleChat()
         case ("ui", "openLoginItems"):
             guard let openLoginItems = actions.openLoginItems else {
                 return .failure(PluginHostError(code: "unavailable", message: "This window can't open Login Items."))

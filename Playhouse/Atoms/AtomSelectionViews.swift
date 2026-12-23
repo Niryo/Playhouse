@@ -124,6 +124,10 @@ package struct AtomCard<Content: PHView>: PHView {
     @PHViewBuilder package var content: () -> Content
 
     package var body: some PHView {
+        card.cardDragText(props.dragText)
+    }
+
+    private var card: some PHView {
         content()
             .padding(CGFloat(common.padding ?? CardProps.defaultPadding))
             .frame(maxWidth: common.fillWidth == true ? .infinity : nil, alignment: .leading)

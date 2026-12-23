@@ -965,10 +965,10 @@ class BridgeTestCases21:
         self.assertEqual((row_fill(moved["tree"], "mre"), row_fill(moved["tree"], "mobile-app"), row_fill(moved["tree"], "Website")), (0, 0.16, 0),
                          "Down, Down, Up highlights the second row.")
         down = next(commit for commit in moved["commits"] if commit["step"] == "conversation-repository-search:onArrow")
-        self.assertEqual(sorted(down["ops"]), ["text", "update", "update", "update", "update"])
+        self.assertEqual(sorted(down["ops"]), ["text", "update", "update", "update"])
         touched = sorted(node["type"] for node in self.plugin_nodes(moved["tree"]) if node.get("id") in down["touchedNodes"])
-        self.assertEqual(touched, ["#text", "Overlay", "Panel", "Panel", "TextField"],
-                         "The first Down updates only two rows' panels, the new row's always-shown buttons, the field's Left/Right capture and the readout.")
+        self.assertEqual(touched, ["#text", "Overlay", "Panel", "Panel"],
+                         "The first Down updates only two rows' panels, the new row's always-shown buttons and the readout; the field already hands Left/Right to the list.")
 
         submitted = self.assert_success(self.call_cli(
             "plugin", "render", "--page", "RepositoryChips", "--event", "conversation-repository-search:onArrow:down",
