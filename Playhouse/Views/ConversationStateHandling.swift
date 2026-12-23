@@ -57,11 +57,7 @@ extension TaskConversationView {
             refreshPromptSuggestion()
         }
 
-        // Read alongside the history rather than after it: awaiting it once the messages are
-        // in place let a frame render them before the finished turn's progress collapsed,
-        // which drew every progress message of a long turn on the first open.
-        let goalRead = Task { @MainActor in try? await conversationManager.goal(taskID: task.id) }
-        defer { goalRead.cancel() }
+        openingGoalRead?.cancel()
 
         do {
             // Standalone chat rotates one session per page, so the transcript asks for the
@@ -170,20 +166,28 @@ extension TaskConversationView {
             // Open on the newest turn. Progress-message collapsing above changes
             // which rows the transcript renders, so resolve the window start here.
             oldestRenderedMessageID = openingWindowStartID
-            activeGoal = await goalRead.value
-            if let activeGoal {
-                goalStatusUpdatedAt = .now
-                reconcileGoalGeneration(with: activeGoal)
-                if activeGoal.status == "complete",
-                   let generationID = currentGoalGenerationID,
-                   !goalAchievementTimelineEntries.contains(where: { $0.id == generationID }) {
-                    let anchorID = fallbackGoalCompletionAnchorID(in: history.messages, objective: activeGoal.objective)
-                    goalAchievementTimelineEntries.append(GoalAchievementTimelineEntry(
-                        id: generationID,
-                        summary: goalAchievementSummary(activeGoal),
-                        afterMessageID: anchorID
-                    ))
-                    persistGoalAchievementTimeline()
+            let threadID = task.activeConversationID
+            let lastUpdate = goalStatusUpdatedAt
+            openingGoalRead = Task { @MainActor in
+                guard !Task.isCancelled else { return }
+                let goal = try? await conversationManager.goal(taskID: task.id)
+                guard !Task.isCancelled, task.activeConversationID == threadID,
+                      goalStatusUpdatedAt == lastUpdate else { return }
+                activeGoal = goal
+                if let activeGoal {
+                    goalStatusUpdatedAt = .now
+                    reconcileGoalGeneration(with: activeGoal)
+                    if activeGoal.status == "complete",
+                       let generationID = currentGoalGenerationID,
+                       !goalAchievementTimelineEntries.contains(where: { $0.id == generationID }) {
+                        let anchorID = fallbackGoalCompletionAnchorID(in: history.messages, objective: activeGoal.objective)
+                        goalAchievementTimelineEntries.append(GoalAchievementTimelineEntry(
+                            id: generationID,
+                            summary: goalAchievementSummary(activeGoal),
+                            afterMessageID: anchorID
+                        ))
+                        persistGoalAchievementTimeline()
+                    }
                 }
             }
         } catch {
@@ -404,6 +408,7 @@ extension TaskConversationView {
                 draft = objective ?? ""
                 enterGoal()
                 activeGoal = try? await conversationManager.goal(taskID: task.id)
+                goalStatusUpdatedAt = .now
             }
             return false
         }

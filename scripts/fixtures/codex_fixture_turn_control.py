@@ -299,6 +299,7 @@ def async_question(runtime, _session_state, message):
         _session_state.hold_seconds = runtime.Path(str(runtime.sys.argv[0]) + ".question-hold-seconds")
         _session_state.deadline = runtime.time.monotonic() + (
             float(_session_state.hold_seconds.read_text().strip()) if _session_state.hold_seconds.exists() else 120)
+        held_goals = []
         _session_state.steered_answer = None
         while _session_state.steered_answer is None and runtime.time.monotonic() < _session_state.deadline:
             _session_state.readable, _session_state._, _session_state._ = runtime.stdin_select(0.02)
@@ -321,7 +322,11 @@ def async_question(runtime, _session_state, message):
                                 "phase": "final_answer", "text": "I can continue while you decide.",
                             }},
                         ])
-                runtime.write({"jsonrpc": "2.0", "id": _session_state.incoming["id"], "result": {"data": _session_state.entries, "nextCursor": None}})
+                runtime.write({"jsonrpc": "2.0", "id": _session_state.incoming["id"], "result": {"data": _session_state.entries, "nextCursor": None, "padding": "x" * 70000}})
+            elif (_session_state.incoming.get("method") == "thread/goal/get"
+                  and _session_state.mode.endswith("-async-question")):
+                held_goals.append(_session_state.incoming["id"])
+                _session_state.ready.with_suffix(".goal-held").touch()
             elif _session_state.incoming.get("method") == "turn/steer":
                 _session_state.params = _session_state.incoming.get("params", {})
                 if _session_state.params.get("threadId") != runtime.THREAD_ID or _session_state.params.get("expectedTurnId") != runtime.TURN_ID:
@@ -331,6 +336,8 @@ def async_question(runtime, _session_state, message):
                 runtime.write({"jsonrpc": "2.0", "id": _session_state.incoming["id"], "result": {"turnId": runtime.TURN_ID}})
             else:
                 _session_state.answer_read_while_held(_session_state.incoming)
+        for request_id in held_goals:
+            runtime.write({"jsonrpc": "2.0", "id": request_id, "result": {"goal": None}})
         if _session_state.steered_answer is None:
             runtime.os._exit(3)
         _session_state.ready.unlink(missing_ok=True)
