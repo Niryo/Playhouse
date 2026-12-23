@@ -313,8 +313,65 @@ package struct KanbanBoardView: PHView {
         isShowingChatSidebar && !hasPageChat && selectedTask == nil && chatTask != nil
     }
 
+    @PHState private var attentionToast: String?
+
+    private var attentionPage: PluginRecord? {
+        pluginRegistry.plugins(for: .mainSidebar).first { $0.id == "attention" && $0.builtIn }
+    }
+
+    private func followAttentionAlert(_ route: String) {
+        guard let page = attentionPage else { return }
+        attentionToast = nil
+        setChatSidebarVisible(false)
+        if let id = UUID(uuidString: String(route.split(separator: "|").last ?? "")),
+           let target = try? BoardTaskManager(modelContext: modelContext).taskModel(id) {
+            openBoardPlugin = nil
+            isSelectedTaskNew = false
+            selectedTask = target
+        } else {
+            selectedTask = nil
+            openBoardPlugin = page
+        }
+    }
+
     package var body: some PHView {
-        mainContent
+        let page = attentionPage
+        let alerts = page.map { $0.state["desktopAlerts"]?.bool ?? false }
+        let route = page.map { $0.state["attentionAlert"]?.string ?? "" }
+        let destination = AttentionDestination.shared
+        return AtomOverlay(props: OverlayProps(align: "topTrailing", group: false)) {
+            mainContent
+        } overlay: {
+            if let attentionToast, page != nil {
+                AtomButton(props: ButtonProps(style: "prominent"),
+                           common: AtomCommon(testID: "attention-toast", label: "Review Attention updates", paddingX: 16, paddingY: 12),
+                           action: { followAttentionAlert(attentionToast) }) {
+                    AtomText(props: TextProps(text: "Attention · Review updates"))
+                }
+            }
+        }
+        .onChange(of: alerts) { old, new in
+            if old == false && new == true {
+                Task { await Platform.services.requestAttentionAlerts() }
+            }
+        }
+        .onChange(of: route) { old, new in
+            guard old != nil, let new, !new.isEmpty else { attentionToast = nil; return }
+            attentionToast = new
+            if alerts == true {
+                Task { await Platform.services.deliverAttentionAlert(new) }
+            }
+        }
+        .task(id: attentionToast) {
+            guard let current = attentionToast else { return }
+            try? await Task.sleep(for: .seconds(10))
+            if !Task.isCancelled && current == attentionToast { attentionToast = nil }
+        }
+        .task(id: page == nil ? nil : destination.pending) {
+            guard page != nil, let route = destination.pending else { return }
+            destination.pending = nil
+            followAttentionAlert(route)
+        }
     }
 
     package func conversationView(for selectedTask: BoardTask) -> some PHView {
@@ -1241,7 +1298,11 @@ package struct KanbanBoardView: PHView {
             tasks: (try? BridgeValue.encoding(records)).map(PluginValue.init(bridge:))?.array ?? [],
             needsLoginItemsApproval: SchedulerAgent.requiresApproval
         )
-        return PluginContext.props(plugin: plugin, appearance: appearance, task: nil, composer: nil, schedules: schedules)
+        var props = PluginContext.props(plugin: plugin, appearance: appearance, task: nil, composer: nil, schedules: schedules)
+        #if os(macOS)
+        props["supportsDesktopAlerts"] = .bool(true)
+        #endif
+        return props
     }
 
     package var boardPluginActions: PluginUIActions {

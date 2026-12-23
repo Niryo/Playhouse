@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import SwiftUI
 import PlayhouseCore
 import PlayhouseViews
@@ -135,7 +136,26 @@ struct PlayhouseApp: App {
 
 
 @MainActor
-private final class PlayhouseApplicationDelegate: NSObject, NSApplicationDelegate {
+private final class PlayhouseApplicationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse, withCompletionHandler complete: @escaping () -> Void) {
+        defer { complete() }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let route = response.notification.request.content.userInfo["attentionRoute"] as? String else { return }
+        Task { @MainActor in
+            AttentionDestination.shared.pending = route
+            Platform.services.activateApp()
+            let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain })
+            window?.deminiaturize(nil)
+            window?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification, withCompletionHandler complete: @escaping (UNNotificationPresentationOptions) -> Void) {
+        complete([.banner])
+    }
+
     static var terminationHandler: (() async -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -143,6 +163,7 @@ private final class PlayhouseApplicationDelegate: NSObject, NSApplicationDelegat
         // Only with PLAYHOUSE_PERF_LOG set (scripts/perf/run-macos-tart.sh).
         PerfHarnessLog.installIfRequested()
         #endif
+        UNUserNotificationCenter.current().delegate = self
         PHInputOrigin.install()
         // Monaco loads once per session, so the first diff opens into a warm editor.
         MonacoDiffWebViewHost.shared.prewarm()

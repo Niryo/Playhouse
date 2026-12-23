@@ -1,4 +1,10 @@
 import Foundation
+import Observation
+
+@MainActor @Observable package final class AttentionDestination {
+    package static let shared = AttentionDestination()
+    package var pending: String?
+}
 
 /// The operating system services Playhouse uses beyond Foundation: the clipboard, opening files
 /// and URLs, sounds, the pointer, windows, and the login item that runs scheduled tasks.
@@ -68,6 +74,8 @@ package protocol PlatformServices: AnyObject {
     func attachmentImage(from data: Data) -> AttachmentImage?
     /// Brings Playhouse to the front.
     func activateApp()
+    @MainActor func requestAttentionAlerts() async
+    @MainActor func deliverAttentionAlert(_ route: String) async
     /// Quits Playhouse.
     func terminateApp()
 
@@ -84,6 +92,8 @@ package protocol PlatformServices: AnyObject {
 }
 
 package extension PlatformServices {
+    @MainActor func requestAttentionAlerts() async {}
+    @MainActor func deliverAttentionAlert(_ route: String) async {}
     func growActiveWindow(toMinimumWidth width: CGFloat) {}
 }
 

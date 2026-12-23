@@ -894,7 +894,7 @@ var Engine = (function () {
     var fresh = urgent.filter(function (it) { return prev.seen[it.key] !== (it.sig || it.reason); });
     if (fresh.length && !quiet) {
       var first = fresh[0];
-      messages.push({ kind: "urgent", text: fresh.length === 1
+      messages.push({ kind: "urgent", mission: fresh.length === 1 ? first.mission : null, text: fresh.length === 1
         ? (first.reasonText || REASONS[first.reason]) + ": " + truncate(first.title, 90)
         : fresh.length + " new items need you. First: " + (first.reasonText || REASONS[first.reason]) + ": " + truncate(first.title, 70) });
     } else if (fresh.length) {
@@ -1337,6 +1337,8 @@ if (typeof Playhouse !== "undefined") {
     if (!withNotify) return;
     var plan = Engine.notifications(presented, state.notify || null, now, cfg);
     if (plan.messages.length) {
+      const target = plan.messages.length === 1 ? plan.messages[0].mission : null;
+      await Playhouse.setState("attentionAlert", String(now) + "|" + (target || ""));
       try {
         var list = await Playhouse.bridge("monitor.list", {});
         var monitors = Array.isArray(list) ? list : [];
@@ -1350,7 +1352,6 @@ if (typeof Playhouse !== "undefined") {
         }
       } catch (e) {
         console.warn("attention: the notification was not sent: " + (e && e.message));
-        return;
       }
     }
     if (stable(plan.next) !== stable(state.notify || null)) await Playhouse.setState("notify", plan.next);
@@ -2136,6 +2137,9 @@ if (typeof Playhouse !== "undefined") {
             h(Text,{testID:"status-"+x.plugin+"-"+(props.sources["feed-"+x.plugin]?.ok ? props.sources["feed-"+x.plugin].count : props.sources["feed-"+x.plugin]?.error ? "stale" : "pending")},x.name+" · "+feedStatus(props.sources["feed-"+x.plugin])+firstTitle(x)),
             h(Button,{testID:"disconnect-"+x.plugin,onPress:function(){return Playhouse.setState("inboxSources",feeds.filter(y=>y.plugin!==x.plugin));}},h(Text,null,"Disconnect")))))),
       h(AddConnector, {key:JSON.stringify(props.draft || null), draft:props.draft, refresh:function () { setTick(tick + 1); }}),
+      props.supportsDesktopAlerts ? h(Button,{testID:"desktop-alerts",onPress:function(){
+        return Playhouse.setState("desktopAlerts", !props.desktopAlerts);
+      }},h(Text,null,props.desktopAlerts ? "Disable macOS notifications" : "Enable macOS notifications")) : null,
       h(Button, {testID:"calendar-toggle", style:"bordered", onPress:function () {
         return Playhouse.setState("calendarEnabled", !calendarEnabled);
       }}, h(Text, null, calendarEnabled ? "Remove Calendar from My turn" : "Show Calendar in My turn")),
@@ -2371,7 +2375,7 @@ if (typeof Playhouse !== "undefined") {
     var queue = _queue[0], setQueue = _queue[1];
     var columns;
     if (tab === "integrations") {
-      columns = h(IntegrationsView, { showItems:function(){setTab("items");}, imported:(view && view.items)||[], inboxSources:state.inboxSources, feedDraft:state.feedDraft, draft:state.connectorDraft, sources: (view && view.sources) || {}, now: now,
+      columns = h(IntegrationsView, { supportsDesktopAlerts:props.supportsDesktopAlerts, desktopAlerts:state.desktopAlerts, showItems:function(){setTab("items");}, imported:(view && view.items)||[], inboxSources:state.inboxSources, feedDraft:state.feedDraft, draft:state.connectorDraft, sources: (view && view.sources) || {}, now: now,
         view: view, slackUnits: (state.slack && state.slack.units) || null, slackSample: state.slackSample, slackMarks: state.slackMarks || null });
     } else if (tab === "items") {
       var entries = queue === "mine" ? fix.concat(act) : queue === "theirs" ? theirs : later;

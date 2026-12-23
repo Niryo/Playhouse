@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import ImageIO
 import PlayhouseCore
 import ServiceManagement
@@ -195,6 +196,28 @@ final class MacPlatformServices: PlatformServices {
             height = max(1, Int(Double(height) * 0.85))
         }
         return nil
+    }
+
+    @MainActor func requestAttentionAlerts() async {
+        do {
+            _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+        } catch {
+            PlayhouseDiagnostics.record("attention.authorization.failed", fields: ["error": error.localizedDescription])
+        }
+    }
+
+    @MainActor func deliverAttentionAlert(_ route: String) async {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Playhouse · Attention"
+        content.body = "Open Playhouse to review your updates."
+        content.userInfo = ["attentionRoute": route]
+        do {
+            try await center.add(UNNotificationRequest(identifier: "attention-" + route, content: content, trigger: nil))
+        } catch {
+            PlayhouseDiagnostics.record("attention.delivery.failed", fields: ["error": error.localizedDescription])
+        }
     }
 
     func activateApp() {
