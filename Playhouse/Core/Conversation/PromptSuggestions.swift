@@ -7,7 +7,7 @@ package struct PromptSuggestion: Codable, Equatable, Sendable {
     package enum Source: String, Codable, Sendable {
         /// The provider's own prediction (Claude Code's `prompt_suggestion` event).
         case native
-        /// The tag the agent was told to end its final answer with.
+        /// A legacy tag in the final answer.
         case inline
         /// Playhouse's minimal one-shot call on the provider's cheapest model.
         case generated
@@ -31,7 +31,6 @@ package struct PromptSuggestion: Codable, Equatable, Sendable {
 /// that has a capability; an unsupported one gets no suggestion at all.
 package enum PromptSuggestionCapability: Equatable {
     case native
-    case inline
     case unsupported
 }
 
@@ -43,8 +42,7 @@ package enum PromptSuggestions {
     /// out for now rather than given a rule or a fallback that suits some of them.
     package static func capability(for provider: ConversationProvider) -> PromptSuggestionCapability {
         switch provider {
-        case .claude: .native
-        case .codex: .inline
+        case .claude, .codex: .native
         case .opencode: .unsupported
         }
     }
@@ -58,13 +56,6 @@ package enum PromptSuggestions {
 
     package static let openTag = "<next-prompt>"
     package static let closeTag = "</next-prompt>"
-
-    /// The rule a provider without a native suggestion follows: its final answer ends with the
-    /// tagged prediction, which Playhouse removes before the answer is shown.
-    package static func instructionRule(for provider: ConversationProvider?, enabled: Bool = isEnabled()) -> String? {
-        guard enabled, let provider, capability(for: provider) == .inline else { return nil }
-        return "After your final reply in every turn, on its own last line, predict the user's most likely next short message to you and write it as \(openTag)<message>\(closeTag). Write it in the user's voice, at most 12 words, with nothing after the closing tag. Playhouse removes the line and offers it to the user as a one-click reply; omit it when no follow-up makes sense."
-    }
 
     /// Whether a turn's launch asks its provider for native suggestions. Set on the turn's own
     /// workspace, so helper turns, side chats and plugin runs never ask for one.
@@ -155,7 +146,7 @@ package enum PromptSuggestions {
     /// Native suggestions by provider conversation, as the provider reported them. Claude Code
     /// reports one shortly after its turn's result, so it can arrive after the turn ended.
     @MainActor
-    private static var native: [String: (text: String, receivedAt: Date)] = [:]
+    private static var native: [String: (text: String, launchedAt: Date)] = [:]
     /// The inline suggestion of each task's latest final answer.
     @MainActor
     private static var inline: [UUID: String] = [:]
@@ -171,9 +162,10 @@ package enum PromptSuggestions {
     private static var turnStarts: [UUID: Date] = [:]
 
     @MainActor
-    package static func reportNative(threadID: String, text: String) {
-        guard let suggestion = normalized(text) else { return }
-        native[threadID] = (suggestion, .now)
+    package static func reportNative(threadID: String, launchedAt: Date, text: String) {
+        guard let suggestion = normalized(text),
+              (native[threadID]?.launchedAt ?? .distantPast) < launchedAt else { return }
+        native[threadID] = (suggestion, launchedAt)
         PlayhouseDiagnostics.record("prompt_suggestion.native_received", fields: ["threadID": threadID])
     }
 
@@ -214,7 +206,9 @@ package enum PromptSuggestions {
     /// `timeout` for one that hasn't arrived yet.
     @MainActor
     static func nativeSuggestion(threadID: String, taskID: UUID, timeout: Duration) async -> String? {
+        let current = generation(taskID)
         let found = await waitForNative(threadID: threadID, since: turnStarts[taskID] ?? .distantPast, timeout: timeout)
+        guard current == generation(taskID) else { return nil }
         // Taken once resolved, so the mailbox holds only suggestions still to be read.
         native[threadID] = nil
         turnStarts[taskID] = nil
@@ -226,8 +220,8 @@ package enum PromptSuggestions {
     package static func waitForNative(threadID: String, since: Date, timeout: Duration) async -> String? {
         let deadline = ContinuousClock.now + timeout
         while true {
-            if let found = native[threadID], found.receivedAt >= since { return found.text }
-            guard ContinuousClock.now < deadline else { return nil }
+            if let found = native[threadID], found.launchedAt >= since { return found.text }
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -303,7 +297,7 @@ extension ConversationManager {
     /// Resolves the suggestion that follows a task's finished turn, in the background: the
     /// provider's own, else the inline tag, else Playhouse's minimal fallback call. A turn that
     /// starts meanwhile makes the result stale, and it is dropped.
-    package func resolvePromptSuggestion(taskID: UUID) {
+    package func resolvePromptSuggestion(taskID: UUID, completedClient: ConversationProviderClient? = nil) {
         let generation = PromptSuggestions.generation(taskID)
         let inline = PromptSuggestions.takeInline(taskID)
         let notedAnswer = PromptSuggestions.takeAnswer(taskID)
@@ -313,7 +307,7 @@ extension ConversationManager {
         let provider = task.conversationProvider
         let capability = PromptSuggestions.capability(for: provider)
         guard capability != .unsupported, let threadID = task.activeConversationID else { return }
-        let client = client(for: task)
+        let client = completedClient ?? client(for: task)
         guard !client.wasLastTurnInterrupted(threadID: threadID),
               (try? transcripts.readState(taskID).pendingUserInputRequest) == nil,
               let (turnID, answer) = notedAnswer ?? latestAnswer(taskID: taskID) else { return }
@@ -323,21 +317,24 @@ extension ConversationManager {
         let requestContext = PlayhouseRequestContext.capture()
         Task { @MainActor in await requestContext.run {
             var resolved: PromptSuggestion?
-            switch capability {
-            case .native:
-                if let text = await PromptSuggestions.nativeSuggestion(threadID: threadID, taskID: taskID, timeout: nativeWait) {
-                    resolved = PromptSuggestion(text: text, source: .native, turnID: turnID)
-                }
-            case .inline:
-                if let inline { resolved = PromptSuggestion(text: inline, source: .inline, turnID: turnID) }
-            case .unsupported:
-                return
+            guard PromptSuggestions.generation(taskID) == generation, settingsManager.promptSuggestionsEnabled else { return }
+            let native: String?
+            if let codex = client as? CodexAppServerClient {
+                native = await codex.predictNextPrompt(threadID: threadID, timeout: nativeWait)
+            } else {
+                native = await PromptSuggestions.nativeSuggestion(threadID: threadID, taskID: taskID, timeout: nativeWait)
             }
-            guard PromptSuggestions.generation(taskID) == generation else { return }
+            if let native {
+                resolved = PromptSuggestion(text: native, source: .native, turnID: turnID)
+            } else if let inline {
+                resolved = PromptSuggestion(text: inline, source: .inline, turnID: turnID)
+            }
+            guard PromptSuggestions.generation(taskID) == generation, settingsManager.promptSuggestionsEnabled else { return }
             if resolved == nil {
                 resolved = await generatePromptSuggestion(taskID: taskID, provider: provider, helper: helper, answer: answer, turnID: turnID)
             }
             guard let resolved, PromptSuggestions.generation(taskID) == generation,
+                  task.activeConversationID == threadID, task.conversationProvider == provider,
                   !ConversationTurnEvents.isActive(taskID), settingsManager.promptSuggestionsEnabled else { return }
             do {
                 try transcripts.mutate(taskID, turns: .none) { $0.promptSuggestion = resolved }

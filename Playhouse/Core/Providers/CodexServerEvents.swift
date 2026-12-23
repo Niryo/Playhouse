@@ -45,7 +45,22 @@ extension CodexAppServerClient {
             goalStateThreadID = threadID
             goalStateRevision += 1
             noteGoalEvent()
+        case "thread/prediction/updated":
+            guard let threadID = params["threadId"] as? String,
+                  var prediction = predictions[threadID], !prediction.finished,
+                  params["sourceTurnId"] as? String == prediction.sourceTurnID,
+                  let result = params["result"] as? [String: Any],
+                  let type = result["type"] as? String, type == "completed" || type == "failed" else { return }
+            prediction.finished = true
+            if type == "completed", let text = result["text"] as? String {
+                prediction.text = PromptSuggestions.normalized(text)
+            }
+            predictions[threadID] = prediction
         case "turn/started":
+            if let threadID = params["threadId"] as? String {
+                predictionSources[threadID] = nil
+                predictions[threadID] = nil
+            }
             // Server notifications use params {threadId, turn:{id,status,...}}.
             // A subagent's thread reports through its parent's turn instead.
             guard let threadID = params["threadId"] as? String,
@@ -282,6 +297,10 @@ extension CodexAppServerClient {
 
             let isMatchingActiveTurn = activeThreadID == threadID && activeTurnID == turnID
             let isContextlessTurn = contextlessTurnIDs[threadID] == turnID
+            if (isMatchingActiveTurn || isContextlessTurn || context?.turnID == turnID),
+               turn["status"] as? String == "completed" {
+                predictionSources[threadID] = turnID
+            }
             if isMatchingActiveTurn {
                 activeTurnID = nil
                 isTurnActive = false

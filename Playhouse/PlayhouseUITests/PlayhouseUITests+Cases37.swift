@@ -365,7 +365,67 @@ extension PlayhouseUITests {
                       "The typed send sends the comment.")
     }
 
-    // case-contract: test_prompt_suggestion_codex_inline | A Codex task's instructions ask the agent to end its final answer with a <next-prompt> tag; the tag is removed from the answer the transcript stores and shows and is held back from the streamed text, and its text becomes the task's suggestion with source inline, without any fallback call. In the visible UI the answer shows without the tag and the suggestion shows as a chip above the empty composer.
+    // case-contract: test_prompt_suggestion_codex_missing_updates | A Codex update after dismissal leaves no chip. Failed, null and absent updates each yield one generated suggestion for the new turn.
+    func test_prompt_suggestion_codex_missing_updates() throws {
+        let environment = try installCodexFixture(named: "codex-fixture-ui-missing-updates-unique-turns-success")
+        let executable = try XCTUnwrap(environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"])
+        let base = executable
+        let control = base + ".prediction-mode"
+        try "hold".write(toFile: control, atomically: true, encoding: .utf8)
+        launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend(title: "Missing updates", provider: "codex", message: "Check hold")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: base + ".held") }, timeout: 30))
+        _ = try runCLI(["conversation", "suggestion", taskID, "--dismiss"])
+        try FileManager.default.removeItem(atPath: control)
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: base + ".released") }, timeout: 10))
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertNil(storedPromptSuggestion(taskID))
+        XCTAssertFalse(element("prompt-suggestion-chip").exists)
+        attachAppWindowScreenshot(named: "Late prediction dismissed")
+        var turns = Set<String>()
+        for mode in ["failed", "null", "absent"] {
+            try mode.write(toFile: control, atomically: true, encoding: .utf8)
+            sendFromComposer("Check " + mode)
+            XCTAssertTrue(waitUntil({
+                guard let current = self.storedPromptSuggestion(taskID), current["source"] as? String == "generated",
+                      let turn = current["turnID"] as? String else { return false }
+                return turns.insert(turn).inserted
+            }, timeout: 30))
+            _ = waitForPromptSuggestionChip(Self.generatedPromptSuggestion)
+        }
+        attachAppWindowScreenshot(named: "Generated after absent prediction")
+        let calls = try String(contentsOfFile: base + ".minimal-calls", encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(calls.count, 3)
+    }
+
+    // case-contract: test_prompt_suggestion_codex_native | Codex receives one prediction request for the completed thread and turn without an inline rule. Only the first matching update becomes a native suggestion. The chip waits for a click before it sends the suggested text.
+    func test_prompt_suggestion_codex_native() throws {
+        let environment = try installCodexFixture(named: "codex-fixture-ui-native-suggestion-unique-turns-success")
+        let executable = try XCTUnwrap(environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"])
+        launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend(title: "Codex suggestion", provider: "codex", message: "Summarize the workspace.")
+        let chip = waitForPromptSuggestionChip(Self.nativePromptSuggestion)
+        XCTAssertEqual(try XCTUnwrap(storedPromptSuggestion(taskID))["source"] as? String, "native")
+        XCTAssertFalse(try historyTexts(taskID: taskID).contains(Self.nativePromptSuggestion))
+        let methods = try String(contentsOfFile: executable + ".methods", encoding: .utf8).split(separator: "\n")
+        let data = try Data(contentsOf: URL(fileURLWithPath: executable + ".history"))
+        let history = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let instructions = history?["threadStartDeveloperInstructions"] as? String ?? ""
+        XCTAssertEqual(methods.filter { $0 == "thread/prediction/request" }.count, 1)
+        XCTAssertFalse(instructions.contains("<next-prompt>"))
+        attachElementScreenshot(chip, named: "Native prediction")
+        attachAppWindowScreenshot(named: "Codex native suggestion")
+        chip.click()
+        XCTAssertTrue(waitUntil({ (try? self.historyTexts(taskID: taskID))?.contains(Self.nativePromptSuggestion) == true }, timeout: 30))
+        let sent = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "user-message-", Self.nativePromptSuggestion)
+        ).firstMatch
+        XCTAssertTrue(sent.waitToExist(timeout: 15))
+        attachElementScreenshot(sent, named: "Sent prediction")
+        attachAppWindowScreenshot(named: "Codex suggestion sent")
+    }
+
+    // case-contract: test_prompt_suggestion_codex_inline | A legacy Codex answer carries a <next-prompt> tag without an instruction. When the server rejects prediction requests, Playhouse hides the tag from the stream and transcript and shows its text as an inline suggestion above the composer.
     func test_prompt_suggestion_codex_inline() throws {
         _ = try installCodexFixture(named: "codex-fixture-ui-inline-suggestion-unique-turns-success")
         launchApp(defaultParent: fixture.parent.path)
