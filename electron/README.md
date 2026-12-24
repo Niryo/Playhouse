@@ -13,11 +13,38 @@ pnpm start
 pnpm test
 ```
 
-File → New Window (Cmd/Ctrl+N) opens another view of the same board.
-The shell displays tasks and saves new standalone Backlog drafts.
-Opening an existing card shows its saved prompt read-only. Conversation
-execution, repository choice and the rest of the native board are outside
-this shell.
+File → New Window opens another view of the same board. New Task opens
+the new pending task's conversation, and an existing card opens its
+task's. The conversation shows the saved prompt in its composer; Back saves
+the draft. Conversation execution, repository choice and the rest of the
+native board belong to later ports.
+
+## Window chrome and navigation
+
+`src/main/window.ts` gives board windows the native main window's chrome: titled by
+`PLAYHOUSE_WINDOW_TITLE`, else `Playhouse — <PLAYHOUSE_WORKTREE_LABEL>`, else Playhouse, 1280 × 820
+by default and at least 980 × 640, with no system title bar. The renderer draws the 32-point
+title bar (`shell/TitleBar.svelte`). On macOS it sits under the traffic lights, and the menu bar
+carries Settings… (Cmd-,), Plugins and Debug. On Linux the window has no window-manager frame,
+and the bar holds the title, Debug, Plugins, Settings (Ctrl-,) and the Minimize and Close buttons.
+The first window reopens at the frame it closed with (`windowFrame` in `electron-preferences.json`)
+when that frame still lands on a display. Command-N is New Task, as natively, so File → New Window
+has no shortcut.
+
+`shell/navigation.svelte.ts` holds what a window shows; there is no router or URL. The board
+(`shell/Board.svelte`: header, 216-point sidebar, columns, standalone chat overlay, Done archive)
+stays mounted and live. A task conversation (`shell/TaskView.svelte`) or the Settings page covers
+it. While covered, the board is inert, hidden from assistive technology, and its shortcuts are
+off. Back (Cmd-[) shows it again with its scroll positions, the open chat and focus on the control
+that opened the task. New Task creates the pending Untitled task through the shared manager
+(`task new`). Back saves the composer's draft as the task's unsent prompt, discards a new task
+nobody added work to (`task delete --if-empty`), and returns.
+
+`shell/shortcuts.ts` mirrors `AppShortcut`. Every shell button with a shortcut names it in its
+hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" on Linux). The
+conversation, composer, Skills page, Settings and standalone chat show only their frames here;
+their ports fill them in. The Plugin Catalog stays a window on both platforms; the Linux
+app's catalog page over the board is left to the plugins port.
 
 ## Design system and atoms
 
@@ -75,7 +102,7 @@ real store and daemon; select cases with `pnpm test:ui --grep <case-id>`.
 The Electron portion of
 `test_worktree_app_profiles_isolate_identity_and_store` runs two
 concurrent temporary profiles and checks sandbox settings, independent
-selection, draft persistence, CLI changes, daemon replacement and
+navigation, draft persistence, CLI changes, daemon replacement and
 diagnostics. The original CLI case covers the native launcher and
 primary/linked checkout rules. The native suites remain the reference;
 `parity/README.md` describes the parity matrix, the shared screen

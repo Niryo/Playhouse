@@ -29,21 +29,22 @@ async function isolatedProfile(playhouse: Playhouse, name: string) {
   const second = await next
   const create = (title: string) => playhouse.cli('task', 'create', '--title', title, '--prompt', title)
   const card = (page: typeof first) => page.getByRole('button', { name, exact: true })
-  const title = 'Worktree profile'
+  // New Task opens the new pending task; Back saves its composer draft as the task's unsent prompt.
+  const title = 'Untitled task'
   const draft = 'Keep this draft after restart.'
   await first.getByRole('button', { name: /New Task/ }).click()
-  await first.getByLabel('Title').fill(title)
-  await first.getByLabel('Prompt').fill(draft)
-  await first.getByText('Save to Backlog').click()
+  await first.getByTestId('message-composer').fill(draft)
+  await first.getByTestId('back-to-board-button').click()
   await second.getByText(title).waitFor({ timeout: 6000 })
   expect(playhouse.tasks().find(task => task.title === title)?.status).toBe('Backlog')
   create(name)
   await card(first).click({ timeout: 6000 })
   await card(second).waitFor({ timeout: 6000 })
-  expect(await card(second).getAttribute('aria-pressed')).toBe('false')
-  expect(await card(first).getAttribute('aria-pressed')).toBe('true')
+  // Each window navigates on its own: the first shows the task, the second still shows the board.
+  await expect(second.getByTestId('back-to-board-button')).toBeHidden()
+  await expect(first.getByTestId('conversation-title')).toHaveText(name)
   expect(existsSync(join(playhouse.dataDirectory, 'Playhouse-v3.sqlite'))).toBe(true)
-  await first.getByText('Close', { exact: true }).click()
+  await first.getByTestId('back-to-board-button').click()
   process.kill(pid, 'SIGKILL')
   // No CLI call here: only Electron may have relaunched the daemon.
   await first.waitForFunction(async () => {

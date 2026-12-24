@@ -13,9 +13,7 @@ package enum NewBoardTaskCreation {
         }
         do {
             let manager = BoardTaskManager(modelContext: context)
-            let created = try await manager.create(
-                title: BoardTaskManager.pendingTaskTitle, repositories: [], contextFolders: [], provider: provider, id: id
-            )
+            let created = try await manager.createPendingTask(provider: provider, id: id)
             let task = try manager.taskModel(created.id)
             PlayhouseDiagnostics.record("ui.new_task.succeeded", fields: [
                 "attemptID": attemptID, "taskID": task.id.uuidString, "durationMilliseconds": elapsedMilliseconds(),

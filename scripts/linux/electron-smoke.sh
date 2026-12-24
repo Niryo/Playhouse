@@ -23,10 +23,12 @@ pnpm test:wire
 # only electron/. Pass Playwright arguments (such as --grep) through this script.
 # With --atoms (PLAYHOUSE_ELECTRON_ATOMS=1) it also captures every atom snapshot fixture, at scales 1
 # and 2, for the same comparison; --atoms without --case captures only the atoms.
+# The windows open under a window manager (with-window-manager.sh), Openbox as on the GTK runner.
+window_manager="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/with-window-manager.sh"
 status=0
 if [[ "${PLAYHOUSE_ELECTRON_ATOMS:-0}" != 1 || "${PLAYHOUSE_ELECTRON_CASES:-0}" != 0 ]]; then
   PLAYHOUSE_REPOSITORY=/src PLAYHOUSE_ELECTRON_ARTIFACTS="$PLAYHOUSE_ELECTRON_ARTIFACTS" \
-    xvfb-run -a -s "-screen 0 1920x1200x24" dbus-run-session -- pnpm test:ui "$@" || status=$?
+    xvfb-run -a -s "-screen 0 1920x1200x24" dbus-run-session -- bash "$window_manager" pnpm test:ui "$@" || status=$?
 fi
 if [[ "${PLAYHOUSE_ELECTRON_ATOMS:-0}" == 1 ]]; then
   pnpm build

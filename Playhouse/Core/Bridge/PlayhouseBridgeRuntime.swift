@@ -316,6 +316,10 @@ package final class PlayhouseBridgeRuntime {
                     title: title, repositories: repositories, contextFolders: roots, provider: provider,
                     prompt: prompt
                 ))
+            case "task.new":
+                // New Task's empty pending task, as the native window creates it.
+                let provider = try request.arguments["provider"]?.string.map(ConversationProvider.parse) ?? settings.defaultConversationProvider
+                result = try Self.value(await taskManager.createPendingTask(provider: provider))
             case "schedule.list":
                 result = try Self.value(["tasks": taskManager.scheduledTasks()])
             case "schedule.set":

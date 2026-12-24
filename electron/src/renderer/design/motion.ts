@@ -4,7 +4,7 @@
  * transition finishes at once instead of moving.
  */
 import { cubicInOut } from 'svelte/easing'
-import { fade, slide, type FadeParams, type SlideParams } from 'svelte/transition'
+import { fade, fly, slide, type FadeParams, type FlyParams, type SlideParams } from 'svelte/transition'
 
 export type Duration = 'instant' | 'fast' | 'base' | 'slow'
 
@@ -23,4 +23,9 @@ export function phFade(node: Element, params: FadeParams & { speed?: Duration } 
 /** Svelte's slide with the shared timing, as a Disclosure opens and closes. */
 export function phSlide(node: Element, params: SlideParams & { speed?: Duration } = {}) {
   return slide(node, { easing: cubicInOut, ...params, duration: duration(params.speed ?? 'base') })
+}
+
+/** Svelte's fly with the shared timing, as a side panel or page slides in from an edge. */
+export function phFly(node: Element, params: FlyParams & { speed?: Duration } = {}) {
+  return fly(node, { easing: cubicInOut, ...params, duration: duration(params.speed ?? 'base') })
 }

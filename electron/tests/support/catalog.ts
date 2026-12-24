@@ -2,8 +2,27 @@ import AxeBuilder from '@axe-core/playwright'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { expect } from './playhouse'
 
-/** Clicks an application menu item by its ID, as a person picks it from the menu bar. */
+/**
+ * The Linux title bar's path to each menu bar command: Linux has no menu bar, so a person opens
+ * the title bar's menu and picks the item there (or presses Settings).
+ */
+const titleBarPaths: Record<string, string[]> = {
+  'plugin-catalog': ['plugins-menu', 'open-plugin-catalog'],
+  'highlight-native-atoms': ['debug-menu', 'debug-highlight-native-atoms'],
+  settings: ['open-workspace-settings']
+}
+
+/**
+ * Picks a menu bar command by its menu item ID, as a person does: from the macOS menu bar, or
+ * from the board window's title bar on Linux.
+ */
 export async function clickMenuItem(app: ElectronApplication, id: string) {
+  if (process.platform === 'linux') {
+    const board = app.windows().find(window => !window.url().endsWith('#catalog'))
+    if (!board || !titleBarPaths[id]) throw Error(`No title bar path to ${id}`)
+    for (const testID of titleBarPaths[id]) await board.getByTestId(testID).click()
+    return
+  }
   await app.evaluate(({ BrowserWindow, Menu }, itemID) => {
     const item = Menu.getApplicationMenu()?.getMenuItemById(itemID)
     if (!item) throw Error(`No menu item ${itemID}`)
