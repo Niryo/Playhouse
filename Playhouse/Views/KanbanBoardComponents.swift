@@ -409,6 +409,8 @@ private struct TaskCardView: PHView {
     @PHAppStorage(WorkspaceSettings.cpuUsageColorMaxKey, store: WorkspaceSettings.preferencesStore)
     private var cpuUsageColorMax = WorkspaceSettings.defaultCPUUsageColorMax
     @PHEnvironment(TaskCPUUsageModel.self) private var cpuUsageModel
+    @PHEnvironment(PluginRegistry.self) private var registry
+    @PHAppStorage(WorkspaceSettings.pluginAddModeKey, store: WorkspaceSettings.preferencesStore) private var isAddModeOn = false
     let task: BoardTask
     let epicTag: TaskItemModel.EpicTag?
     let labelTags: [TaskItemModel.LabelTag]
@@ -444,7 +446,7 @@ private struct TaskCardView: PHView {
             showTokenStats: onShowTokenStats,
             start: { onStart?() }
         ), pluginRow: PHAnyView(TaskItemPluginRow(
-            task: task, hasBuiltInControls: model.hasPluginRow, actions: pluginActions, open: onOpenPlugin, add: onAddPlugin
+            task: task, hasBuiltInControls: model.hasPluginRow, inline: model.pluginsInline, actions: pluginActions, open: onOpenPlugin, add: onAddPlugin
         )))
         .environment(\.diagnosticTaskID, task.id)
     }
@@ -461,6 +463,7 @@ private struct TaskCardView: PHView {
             canMoveToReview: onMoveToReview != nil
         )
         model.canStart = onStart != nil
+        model.pluginsInline = model.canStart && model.hasPluginRow && !isAddModeOn && !TaskItemPluginRow.hasInstalledPlugins(in: registry)
         model.canMoveToEpic = true
         model.canEditLabels = true
         model.epic = epicTag
@@ -473,10 +476,13 @@ private struct TaskCardView: PHView {
 /// right-aligned. The built-in ones (the mode pill and the pull request
 /// controls) render inline once the task has started in a repository;
 /// installed ones show on every card, inline or as entry buttons, beside
-/// Add Plugin mode's "Add here" placeholder.
+/// Add Plugin mode's "Add here" placeholder. `inline` lays the plugins out to
+/// sit in a Backlog card's time row, before its Send arrow, rather than on a
+/// row of their own (`TaskItemModel.pluginsInline`: only built-ins show).
 package struct TaskItemPluginRow: PHView {
     package let task: BoardTask
     package let hasBuiltInControls: Bool
+    package var inline = false
     package let actions: PluginUIActions
     package let open: (PluginRecord) -> Void
     package let add: (PluginPlacement) -> Void
@@ -484,14 +490,19 @@ package struct TaskItemPluginRow: PHView {
     @PHAppStorage(WorkspaceSettings.pluginAddModeKey, store: WorkspaceSettings.preferencesStore) private var isAddModeOn = false
     @PHAppStorage(WorkspaceSettings.appearanceKey, store: WorkspaceSettings.preferencesStore) private var appearance = "dark"
 
-    private var hasInstalledPlugins: Bool {
+    private var hasInstalledPlugins: Bool { Self.hasInstalledPlugins(in: registry) }
+
+    /// Whether any plugin the user installed (not a built-in) shows on task cards.
+    package static func hasInstalledPlugins(in registry: PluginRegistry) -> Bool {
         (registry.plugins(for: .taskItem) + registry.inlinePlugins(for: .taskItem)).contains { !$0.builtIn }
     }
 
     package var body: some PHView {
         if hasBuiltInControls || hasInstalledPlugins || isAddModeOn {
-            AtomStack(props: StackProps(axis: "h", spacing: 8), common: AtomCommon(minHeight: 30)) {
-                AtomSpacer(props: SpacerProps(minLength: 8))
+            AtomStack(props: StackProps(axis: "h", spacing: 8), common: AtomCommon(minHeight: inline ? nil : 30)) {
+                if !inline {
+                    AtomSpacer(props: SpacerProps(minLength: 8))
+                }
                 AtomStack(props: StackProps(axis: "h", spacing: 5)) {
                     PluginSlot(placement: .taskItem, props: props, actions: actions, open: open, add: add)
                     // A card is rebuilt in its new column when its task
@@ -510,9 +521,10 @@ package struct TaskItemPluginRow: PHView {
         PluginContext.props(plugin: plugin, appearance: appearance, task: PluginTaskContext(task: task), composer: nil)
     }
 
-    package init(task: BoardTask, hasBuiltInControls: Bool, actions: PluginUIActions, open: @escaping (PluginRecord) -> Void, add: @escaping (PluginPlacement) -> Void) {
+    package init(task: BoardTask, hasBuiltInControls: Bool, inline: Bool = false, actions: PluginUIActions, open: @escaping (PluginRecord) -> Void, add: @escaping (PluginPlacement) -> Void) {
         self.task = task
         self.hasBuiltInControls = hasBuiltInControls
+        self.inline = inline
         self.actions = actions
         self.open = open
         self.add = add

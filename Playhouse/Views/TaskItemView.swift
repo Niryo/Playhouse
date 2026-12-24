@@ -64,6 +64,10 @@ package struct TaskItemModel: Codable, Equatable {
     package var canMoveToReview: Bool
     /// Shows the Send arrow that starts a Backlog task with its saved description.
     package var canStart = false
+    /// Lays the task card plugins on the time row, before the Send arrow, instead of on a row of
+    /// their own: set on a Backlog card that can start when only built-in plugins (the mode pill)
+    /// would show, so an installed plugin or Add Plugin mode's placeholder keeps its room.
+    package var pluginsInline = false
     /// Shows Add to Epic in the card's menu.
     package var canMoveToEpic = false
     /// The epic the task belongs to, tagged on the card in the epic's color wherever the card is.
@@ -202,7 +206,8 @@ package struct TaskItemActions {
 /// plugin building the same item from the same atoms looks identical.
 /// Rows, top to bottom: the tags (the epic's, then the task's labels), the title, the live progress report, the schedule,
 /// the status message, the time with the token counter (and, on a Backlog card
-/// that hasn't started, its Send arrow on the right while the pointer is over the card), then the row of
+/// that hasn't started, its Send arrow on the right while the pointer is over the card, after
+/// the mode pill when only built-in plugins show there, `pluginsInline`), then the row of
 /// task card plugins (`PluginPlacement.taskItem`) on the right, among them
 /// the built-in pull request controls and mode pill.
 package struct TaskItemView: PHView {
@@ -266,7 +271,8 @@ package struct TaskItemView: PHView {
 
                 timeRow
 
-                if let pluginRow {
+                // A Backlog card with only the mode pill keeps it on the time row, beside the Send arrow.
+                if !model.pluginsInline, let pluginRow {
                     pluginRow
                 }
             }
@@ -318,7 +324,16 @@ package struct TaskItemView: PHView {
             }
             if model.canStart {
                 AtomSpacer(props: SpacerProps(minLength: 8))
-                sendButton
+                if model.pluginsInline, let pluginRow {
+                    // The Send arrow's target overhangs its 10 pt arrow by 8 points on each side, so
+                    // the plugins keep 12 points from the arrow to stay clear of its hover capsule.
+                    AtomStack(props: StackProps(axis: "h", spacing: 12)) {
+                        pluginRow
+                        sendButton
+                    }
+                } else {
+                    sendButton
+                }
             }
         }
     }

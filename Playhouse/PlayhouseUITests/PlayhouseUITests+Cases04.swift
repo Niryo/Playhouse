@@ -343,7 +343,7 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Choosing Merge in Review merged the green pull request")
         attachElementScreenshot(element("task-card-\(taskID)"), named: "Choosing Merge in Review merged the green pull request (card)")
     }
-    // case-contract: test_pull_request_mode_preset_in_backlog_merges_after_start | A Backlog card in a repository shows the pull-request-mode pill, closed on Manual and with no manual PR button, so a mode can be preset before the task starts; a Backlog card with no repository shows none. Choosing Merge on the Backlog card saves it in the plugin's state and does nothing else while the task waits: it opens and follows no pull request. `task pr mode <task-id>` prints the task's mode by the name the CLI takes (manual, pr, green or merge) with its label, and `task pr mode <task-id> set <mode>` saves what the pill saves: green is Green (stored as autopilot), manual removes the saved mode, and every other choice is kept across fresh reads; the board's pill follows each CLI change live. `task create --pr-mode merge` creates the task with Merge preset. An unknown task is not_found, and an unknown mode, for set or for task create --pr-mode (which then creates no task), is invalid_argument. The chat and task agents' help lists task pr mode and task create --pr-mode. Started with Merge preset, the task keeps its mode through In Progress, and on reaching Review the plugin opens its pull request exactly once and merges it once green with no other command, leaving the task in Review. A Backlog task preset to Merge that depends on it starts by itself once that pull request has merged and keeps its Merge mode.
+    // case-contract: test_pull_request_mode_preset_in_backlog_merges_after_start | A Backlog card in a repository shows the pull-request-mode pill, closed on Manual and with no manual PR button, so a mode can be preset before the task starts; a Backlog card with no repository shows none. On a Backlog card that shows no installed task card plugin the pill sits on the card's time row, just before the Send arrow; once the task has started, the card has no Send arrow and its pill is on a row of its own below the time. Choosing Merge on the Backlog card saves it in the plugin's state and does nothing else while the task waits: it opens and follows no pull request. `task pr mode <task-id>` prints the task's mode by the name the CLI takes (manual, pr, green or merge) with its label, and `task pr mode <task-id> set <mode>` saves what the pill saves: green is Green (stored as autopilot), manual removes the saved mode, and every other choice is kept across fresh reads; the board's pill follows each CLI change live. `task create --pr-mode merge` creates the task with Merge preset. An unknown task is not_found, and an unknown mode, for set or for task create --pr-mode (which then creates no task), is invalid_argument. The chat and task agents' help lists task pr mode and task create --pr-mode. Started with Merge preset, the task keeps its mode through In Progress, and on reaching Review the plugin opens its pull request exactly once and merges it once green with no other command, leaving the task in Review. A Backlog task preset to Merge that depends on it starts by itself once that pull request has merged and keeps its Merge mode.
     func test_pull_request_mode_preset_in_backlog_merges_after_start() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let gh = try makeGitHubStateFixture(expectedNumbers: [])
@@ -410,6 +410,12 @@ extension PlayhouseUITests {
             !(events("plugin.pull_request_mode.chosen", taskID) + events("plugin.pull_request_mode.follow", taskID) + events("task.review.auto_pr.failed", taskID)).isEmpty
         }, timeout: 3), "A mode preset in Backlog opens and follows nothing.")
         XCTAssertEqual(createdNumbers(), [])
+        // On a Backlog card the pill sits on the time row, just before the Send arrow.
+        card.hover()
+        let send = element("task-start-button-\(taskID)")
+        XCTAssertTrue(send.waitToExist(timeout: 5), "Hovering the Backlog card shows its Send arrow.")
+        XCTAssertLessThan(abs(pill.frame.midY - send.frame.midY), 4, "A Backlog card's pill shares the Send arrow's row.")
+        XCTAssertLessThanOrEqual(pill.frame.maxX, send.frame.minX, "The pill sits before the Send arrow.")
         attachElementScreenshot(card, named: "Backlog card preset to Merge")
         attachAppWindowScreenshot(named: "Board with a Backlog task preset to Merge")
 
@@ -460,6 +466,12 @@ extension PlayhouseUITests {
             XCTAssertEqual(try self.taskRecord(id: taskID)?["status"] as? String, "In Progress")
             XCTAssertTrue(self.waitUntil({ (pill.value as? String) == "merge" }, timeout: 10), "The preset mode survives the start.")
             self.revealOnBoard(card)
+            // Once started, the card has no Send arrow and its pill is back on a row of its own, below the time.
+            XCTAssertFalse(self.element("task-start-button-\(taskID)").exists, "A started card has no Send arrow.")
+            let working = self.element("task-working-duration-\(taskID)")
+            let timeText = working.exists ? working : self.element("task-created-time-\(taskID)")
+            XCTAssertTrue(timeText.waitToExist(timeout: 5), "The started card shows its time.")
+            XCTAssertGreaterThanOrEqual(pill.frame.minY, timeText.frame.maxY, "A started card's pill sits on its own row below the time.")
             self.attachElementScreenshot(card, named: "Started task keeps its preset Merge mode")
             let record = try XCTUnwrap((self.taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])?.first)
             let worktree = URL(fileURLWithPath: try XCTUnwrap(record["worktreePath"] as? String), isDirectory: true)
