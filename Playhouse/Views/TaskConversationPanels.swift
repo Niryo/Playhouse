@@ -19,7 +19,9 @@ extension TaskConversationView {
             }
 
             // Inline sidebar plugins (the built-in Changes) show their rail form here.
-            PluginInlineSlot(placement: .conversationSidebar, props: pluginProps, actions: pluginActions)
+            if !isPreparingPanel {
+                PluginInlineSlot(placement: .conversationSidebar, props: pluginProps, actions: pluginActions)
+            }
             AtomSpacer(props: SpacerProps(minLength: 0))
             // The command row's Skills button stays reachable while the sidebar is collapsed.
             AtomStack(common: AtomCommon(paddingBottom: 6)) { sidebarSkillsButton }
@@ -51,7 +53,9 @@ extension TaskConversationView {
             }
 
             // Inline plugins (the built-in Changes) render their own sections in the column.
-            PluginInlineSlot(placement: .conversationSidebar, props: pluginProps, actions: pluginActions)
+            if !isPreparingPanel {
+                PluginInlineSlot(placement: .conversationSidebar, props: pluginProps, actions: pluginActions)
+            }
 
             AtomSpacer(props: SpacerProps(minLength: 0))
 

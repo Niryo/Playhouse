@@ -628,6 +628,7 @@ class BridgeTestCases08:
         self.assertNotIn("Generated fixture title", serialized_title_events)
 
         # A send that fails before any turn starts has not delivered its prompt, so the prompt
+        prior = self.assert_success(self.call_cli("task", "get", task_id)[0])
         # returns to the composer as the unsent draft instead of staying as the last sent prompt.
         gone_root = self.fixture / "failed-send-root"
         gone_root.mkdir()
@@ -643,6 +644,9 @@ class BridgeTestCases08:
         returned = self.assert_success(self.call_cli("task", "get", failed_task_id)[0])
         self.assertTrue(returned["hasUnsentDraft"], f"A send that never started a turn returns its prompt as the draft. error={failed_send.get('error')} record={ {k: returned.get(k) for k in ('status', 'savedPrompt', 'pendingSubmittedPrompt', 'hasUnsentDraft')} }")
         self.assertEqual(returned["savedPrompt"], failed_prompt)
+        reopened = self.assert_success(self.call_cli("task", "get", task_id)[0])
+        self.assertEqual(reopened.get("savedPrompt"), prior.get("savedPrompt"))
+        self.assertNotEqual(reopened.get("savedPrompt"), failed_prompt)
         self.assertIsNone(returned.get("pendingSubmittedPrompt"))
         self.assertNotEqual(returned["status"], "In Progress")
     # case-contract: test_composer_draft_autosaves_during_active_turn | Composer text typed while the agent responds is autosaved as an unsent draft together with its attached image, without ending the turn's submitted prompt or changing its status, and malformed draft images fail validation without changing the draft. A follow-up queued from elsewhere and dispatched after the turn does not replace the draft, which stays saved after the turn ends and is restored to the composer with its image after navigating away and after an app restart. Text steered or queued from the composer leaves the saved draft and does not reappear after the turn, and sending the draft clears it, its images leaving once the turn starts. A submitted prompt whose turn never started returns to the composer with its images, together with the draft typed after it. Draft clears record previous and stored byte counts without draft content, and revision-guarded composer clears correlate the queue handoff with the store write.

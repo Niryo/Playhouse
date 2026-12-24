@@ -1321,7 +1321,21 @@ extension PlayhouseUITests {
             attachElementScreenshot(loading, named: "\(context): the loading state")
             XCTAssertTrue(loading.exists, "\(context): the screenshots were taken while the read was still held.")
         }
+        func preparedCount() throws -> Int {
+            try diagnosticEvents().filter { $0["event"] as? String == "conversation.panel.prepared" }.count
+        }
+        let previousMounts = try preparedCount()
+        XCTAssertTrue(terminateAppAndWait(app))
+        launchAppWithOpen(environmentOverrides: ["PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS": "8"])
+        waitForBoardOrAbortSuite()
+        XCTAssertTrue(waitUntil({ (try? preparedCount()) ?? 0 > previousMounts }, timeout: 10))
+        XCTAssertFalse(element("message-composer").exists)
         open(title)
+        XCTAssertTrue(element("task-sidebar").exists || element("task-sidebar-collapsed").exists)
+        XCTAssertTrue(element("composer-attach-button").exists)
+        XCTAssertTrue(try diagnosticEvents().contains {
+            $0["event"] as? String == "conversation.panel.reused" && $0["taskID"] as? String == taskID
+        })
         showsLoading("Task")
         XCTAssertEqual(element("conversation-scroll-view").value as? String, "Loading conversation history")
         XCTAssertTrue(element("back-to-board-button").isHittable)

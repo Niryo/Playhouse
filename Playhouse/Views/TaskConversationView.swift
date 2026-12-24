@@ -753,10 +753,17 @@ package struct TaskConversationView: PHView {
 
     /// Leave the transcript and native editor mounted from the first frame.
     /// The inspector and toolbar take their usual space while history arrives.
+    package var isPreparingPanel: Bool {
+        #if os(macOS)
+        task.id == TaskConversationPanel.placeholder.id
+        #else
+        false
+        #endif
+    }
     @PHState private var didShowHistory = false
     package var showConversationControls: Bool {
         #if os(macOS)
-        didShowHistory || isNewTask || isReadOnly || presentScheduleOnAppear != nil || isPluginAddModeOn
+        isPreparingPanel || didShowHistory || isNewTask || isReadOnly || presentScheduleOnAppear != nil || isPluginAddModeOn
         #else
         true
         #endif
@@ -823,11 +830,13 @@ package struct TaskConversationView: PHView {
         }
         .pluginPresentation($openConversationPlugin, props: pluginProps, actions: pluginActions)
         .onChange(of: task.id, initial: true) {
+            guard !isPreparingPanel else { return }
             runtimeSlice.observe(runtimeModel, taskID: task.id.uuidString) { [task] in
                 task.allConversationIDs
             }
         }
-        .onAppear {
+        .onChange(of: task.id, initial: true) {
+            guard !isPreparingPanel else { return }
             if !isReadOnly,
                let savedMode = WorkspaceSettings.preferencesStore.string(forKey: conversationModeDefaultsKey),
                let mode = ConversationMode(rawValue: savedMode) {
@@ -877,7 +886,13 @@ package struct TaskConversationView: PHView {
                 }
             }
         }
-        .task {
+        .task(id: task.id) {
+            guard !isPreparingPanel else { return }
+            #if os(macOS)
+            if didShowHistory && !hasLoadedConversation {
+                PlayhouseDiagnostics.record("conversation.panel.reused", fields: ["taskID": task.id.uuidString])
+            }
+            #endif
             // Synchronous, so the picker shows the cached model name on the
             // first frame instead of "Default" while the conversation and a
             // fresh model list are still round-tripping through the bridge.
@@ -1106,6 +1121,11 @@ package struct TaskConversationView: PHView {
         }
         #if os(macOS)
         .task(id: hasLoadedConversation) {
+            if isPreparingPanel {
+                didShowHistory = true
+                PlayhouseDiagnostics.record("conversation.panel.prepared", fields: [:])
+                return
+            }
             guard !showConversationControls else { return }
             // Don't hold controls indefinitely behind a slow history read.
             try? await Task.sleep(for: .milliseconds(hasLoadedConversation ? 17 : 250))
@@ -1123,7 +1143,7 @@ package struct TaskConversationView: PHView {
             refresh: { await refreshWorkspaceChanges() },
             visibilityChanged: { hidden in
                 transcriptScroll.setKeptAliveHidden(hidden)
-                if !hidden {
+                if !hidden && hasLoadedConversation {
                     // Reopen on the latest turn even if the retained task had paged up.
                     if hasLoadedConversation, !isLoadingHistory, !task.isStandaloneChat {
                         presentLatestConversationTurn()
