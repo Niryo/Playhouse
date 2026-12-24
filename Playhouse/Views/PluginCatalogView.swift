@@ -750,7 +750,6 @@ private struct NativeComposerDemo: PHView {
             },
             toggleGoal: {
                 mode = mode == "goal" ? "default" : "goal"
-                if mode == "goal" { draft = "" }
                 lastAction = mode == "goal" ? "goal on" : "goal off"
             },
             startImplementing: { mode = "default"; lastAction = "start implementing" },

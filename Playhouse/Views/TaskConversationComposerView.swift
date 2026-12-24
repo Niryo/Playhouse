@@ -193,13 +193,10 @@ extension TaskConversationView {
                 if conversationMode == .plan { setConversationMode(.code) } else { enterPlanMode() }
             },
             toggleOptimizedContext: { if !isReadOnly { toggleOptimizedContext() } },
+            // Goal entry keeps whatever the composer holds: typed text becomes the goal's
+            // objective when it is sent, and turning goal entry off leaves it as a message.
             toggleGoal: {
-                if isEnteringGoal {
-                    isEnteringGoal = false
-                } else {
-                    enterGoal()
-                    replaceDraft("", origin: "enter_goal")
-                }
+                if isEnteringGoal { isEnteringGoal = false } else { enterGoal() }
             },
             startImplementing: startImplementingPlan,
             showRepositoryPicker: showRepositoryPicker,

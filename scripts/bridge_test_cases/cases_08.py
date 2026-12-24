@@ -789,3 +789,55 @@ class BridgeTestCases08:
         self.assertEqual(recovered_image["savedPrompt"], submitted)
         self.assertEqual(len(recovered_image["draftImageDataURLs"]), 1, "A never-started prompt should return with its image.")
         self.assertTrue(recovered_image["hasUnsentDraft"])
+
+    # case-contract: test_entering_goal_mode_keeps_composer_draft | Entering and leaving Goal mode never discards the composer draft, on both providers that support goals (Codex and Claude). Through the CLI, a saved draft with its image stays the task's unsent draft after /goal runs through slash-commands, whose only effect is turning goal mode on and removing the typed command, and after reading the task's goal, and setting a goal from the kept draft makes it the objective (Codex reads it back; Claude receives it as its /goal command). In the window, a typed draft stays in the composer with its exact text and stays the saved task draft while the Goal button turns goal entry on, after it turns goal entry off again, after typing /goal after the draft, which removes only the typed command, when plan mode takes over from goal entry, and after reopening the task; sending it from goal entry makes it the goal's objective and clears the composer and the saved draft.
+    def test_entering_goal_mode_keeps_composer_draft(self):
+        image = self.data_directory / "goal-draft-tiny.png"
+        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"))
+        environment = {**self.install_claude_fixture("claude-fixture-goal-draft"), **self.install_codex_fixture("codex-fixture-goal-draft"),
+                       "CLAUDE_CONFIG_DIR": str(self.data_directory / "claude-config"), "CODEX_HOME": str(self.data_directory / "codex-home")}
+        (self.data_directory / "codex-home").mkdir()
+        claude_history = Path(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] + ".history")
+
+        def claude_goal_commands():
+            turns = json.loads(claude_history.read_text(encoding="utf-8"))["turns"] if claude_history.exists() else []
+            return [turn["goalCommand"] for turn in turns if "goalCommand" in turn]
+        draft = "Keep this unsent draft: refactor the parser and cover its edge cases."
+        for provider in ("codex", "claude"):
+            with self.subTest(provider=provider):
+                task_id = self.create_task(title=f"{provider} goal draft", provider=provider)["id"]
+                provider_info = self.assert_success(self.call_cli("conversation", "provider", task_id, extra_environment=environment)[0])
+                self.assertTrue(provider_info["supportsGoals"], f"{provider} runs goal mode.")
+                saved = self.assert_success(self.call_cli("task", "draft", task_id, "--text", draft, "--image", image,
+                                                          extra_environment=environment)[0])
+                self.assertEqual(saved["savedPrompt"], draft)
+                self.assertTrue(saved["hasUnsentDraft"])
+                self.assertEqual(len(saved["draftImageDataURLs"]), 1)
+
+                def assert_draft_kept(step):
+                    record = self.assert_success(self.call_cli("task", "get", task_id, extra_environment=environment)[0])
+                    self.assertEqual(record["savedPrompt"], draft, f"{step} keeps the draft's text.")
+                    self.assertTrue(record["hasUnsentDraft"], f"{step} keeps the draft unsent.")
+                    self.assertEqual(record["draftImageDataURLs"], saved["draftImageDataURLs"], f"{step} keeps the draft's image.")
+
+                # /goal typed after the draft turns goal mode on and removes only the typed command:
+                # no host call edits the draft and the outcome inserts nothing in its place.
+                ran = self.assert_success(self.call_cli("slash-commands", "run", "--task", task_id, "--command", "goal",
+                                                        "--draft", draft + " /goal", extra_environment=environment)[0])
+                self.assertEqual([(call["name"], call["arguments"]) for call in ran["hostCalls"] if call["kind"] == "ui"],
+                                 [("composer.setMode", {"mode": "goal"})], "/goal only turns goal mode on.")
+                self.assertFalse([call for call in ran["hostCalls"] if str(call.get("name", "")).startswith("composer.set")
+                                  and call["name"] != "composer.setMode"], "/goal never replaces the draft.")
+                self.assertEqual(ran["outcome"], {}, "The outcome removes the typed command and inserts nothing.")
+                assert_draft_kept("Running /goal")
+                goal = self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=environment)[0])
+                self.assertIsNone(goal, "Entering goal mode sets no goal until the draft is sent.")
+                assert_draft_kept("Reading the goal")
+                # The kept draft is what goal entry sends as the objective; it round-trips on both providers.
+                kept = self.assert_success(self.call_cli("task", "get", task_id, extra_environment=environment)[0])["savedPrompt"]
+                self.assert_success(self.call_cli("conversation", "goal", task_id, "set", "--text", kept, extra_environment=environment)[0])
+                if provider == "codex":
+                    goal = self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=environment)[0])
+                    self.assertEqual(goal["objective"], draft, "Codex: the kept draft is the goal's objective.")
+                else:
+                    self.assertIn(draft, claude_goal_commands(), "Claude: the kept draft is sent as /goal with it as the objective.")
