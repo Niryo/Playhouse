@@ -543,7 +543,9 @@ extension LinuxUIFixture {
         let destination = try waitFor("page-chat-drop")
         try click(waitInside("plugin-page-chat", "message-composer"))
         try type("Draft from the page")
-        try drag(from: (sourceCard.midX, sourceCard.midY), to: (destination.midX, destination.midY), press: 0.5, hold: 0.4)
+        // Hold over the target as the board's Done drag does: GTK's X11 drop is accepted only once
+        // the target has answered the drag's position, which a busy app can take a while to do.
+        try drag(from: (sourceCard.midX, sourceCard.midY), to: (destination.midX, destination.midY), press: 0.5, hold: 1.5)
         try waitUntil(timeout: .seconds(8), "Drop adds a task to the draft") {
             let draft = try self.waitInside("plugin-page-chat", "message-composer")
             return (draft.text ?? draft.value ?? "").contains("Task 41")

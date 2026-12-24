@@ -243,6 +243,7 @@ for case in "${selected[@]}"; do
       test_mcp_catalog_lists_repo_global_and_managed_servers|\
       test_task_todos_float_beside_the_conversation|\
       test_conversation_loads_newest_messages_before_older_history|\
+      test_conversation_composer_rejects_blank_and_supports_live_turn_controls|\
       test_whole_screen_appearance) limit=1800s ;;
       *) limit=900s ;;
     esac

@@ -186,13 +186,16 @@ def skill_roots(runtime, _session_state, message):
 
 
 def wait_for_release(runtime, name, description):
-    """Pauses at a protocol point when the test created `<fixture>.<name>-pause`."""
+    """Pauses at a protocol point when the test created `<fixture>.<name>-pause`. The pause
+    marker can specify seconds to wait (60 otherwise), as the Claude Code fixture's does."""
     base = str(runtime.sys.argv[0])
-    if not runtime.Path(base + f".{name}-pause").exists():
+    try:
+        wait_seconds = runtime.Path(base + f".{name}-pause").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
         return
     runtime.Path(base + f".{name}-ready").write_text(f"{description}\n", encoding="utf-8")
     release = runtime.Path(base + f".{name}-release")
-    deadline = runtime.time.monotonic() + 60
+    deadline = runtime.time.monotonic() + (int(wait_seconds) if wait_seconds.isdecimal() else 60)
     while not release.exists() and runtime.time.monotonic() < deadline:
         runtime.time.sleep(0.02)
     if not release.exists():

@@ -233,7 +233,7 @@ extension LinuxUIFixture {
         /// Runs one autopilot pass whose fix turn the fixture holds, checks the task while it
         /// runs, then completes the turn and returns the pass's result.
         func heldAutopilotPass(fromPill: Bool = false, whileHeld: () throws -> Void) throws {
-            try Data().write(to: holdRelease, options: .atomic)
+            try Data(Self.linuxFixtureHoldSeconds.utf8).write(to: holdRelease, options: .atomic)
             defer { try? FileManager.default.removeItem(at: holdRelease) }
             if fromPill {
                 try click(waitFor("back-to-board-button"))
