@@ -13,8 +13,11 @@ extension LinuxUIFixture {
         ])["result"] as? [String: Any], "the created task")
         let taskID = try unwrap(created["id"] as? String, "the task id")
         _ = try waitFor("task-card-\(taskID)", timeout: .seconds(5))
-        try assert(try query("task-pr-mode-\(taskID)") == nil, "A Backlog task has no working-state PR controls yet.")
         let pillID = "task-pr-mode-\(taskID)"
+        // A Backlog task in a repository shows the pill while hovered, so its mode can be preset; no create button yet.
+        try hover(waitFor("task-card-\(taskID)"))
+        _ = try waitFor(pillID, timeout: .seconds(5)) { $0.value == "manual" }
+        try assert(try query("task-create-pr-\(taskID)") == nil, "A Backlog task has no manual PR button yet.")
 
         try openTask(named: "Auto PR toggle UI")
         try completeCurrentTaskWithFixtureAnswers(taskTitle: "Auto PR toggle UI", whileTurnHeld: {
@@ -310,6 +313,161 @@ extension LinuxUIFixture {
         try revealOnBoard("task-card-\(taskID)")
         try attach("Choosing Merge in Review merged the green pull request")
         try attach("Choosing Merge in Review merged the green pull request (card)", elementID: "task-card-\(taskID)")
+    }
+    // case-contract: test_pull_request_mode_preset_in_backlog_merges_after_start | A Backlog card in a repository shows the pull-request-mode pill, closed on Manual and with no manual PR button, so a mode can be preset before the task starts; a Backlog card with no repository shows none. On a Backlog card that shows no installed task card plugin the pill sits on the card's time row, just before the Send arrow, and like the arrow shows only while the pointer is over the card; once the task has started, the card has no Send arrow and its pill is on a row of its own below the time. Choosing Merge on the Backlog card saves it in the plugin's state and does nothing else while the task waits: it opens and follows no pull request. `task pr mode <task-id>` prints the task's mode by the name the CLI takes (manual, pr, green or merge) with its label, and `task pr mode <task-id> set <mode>` saves what the pill saves: green is Green (stored as autopilot), manual removes the saved mode, and every other choice is kept across fresh reads; the board's pill follows each CLI change live. `task create --pr-mode merge` creates the task with Merge preset. An unknown task is not_found, and an unknown mode, for set or for task create --pr-mode (which then creates no task), is invalid_argument. The chat and task agents' help lists task pr mode and task create --pr-mode. Started with Merge preset, the task keeps its mode through In Progress, and on reaching Review the plugin opens its pull request exactly once and merges it once green with no other command, leaving the task in Review. A Backlog task preset to Merge that depends on it starts by itself once that pull request has merged and keeps its Merge mode.
+    func test_pull_request_mode_preset_in_backlog_merges_after_start() throws {
+        codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
+        let gh = try makeGitHubStateFixture(expectedNumbers: [])
+        var environment = gh.merging(try installClaudeFixture(named: "claude-fixture-ui-preset-mode")) { $1 }.merging(Self.prCheckCooldownEnvironment) { $1 }
+        environment["PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS"] = "2"
+        // The dependent's own turn, which the merge starts, completes by itself.
+        environment["PLAYHOUSE_E2E_CLAUDE_FIXTURE_REPORT_OUTCOME"] = "1"
+        // The pull request the task will open is green from the start.
+        try "501=unmerged\n501.checks=success\n501.threads=0\n".write(
+            to: URL(fileURLWithPath: try unwrap(gh["PLAYHOUSE_E2E_GH_STATE_PATH"], "gh state")), atomically: true, encoding: .utf8)
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let createLogURL = URL(fileURLWithPath: try unwrap(gh["PLAYHOUSE_E2E_GH_CREATE_LOG"], "gh create log"))
+        let createLog = { (try? String(contentsOf: createLogURL, encoding: .utf8)) ?? "" }
+        let createdNumbers = { createLog().split(separator: "\n").filter { $0.hasPrefix("created\t") }.compactMap { $0.split(separator: "\t").last.map(String.init) } }
+        func events(_ name: String, _ taskID: String, _ fields: [String: String] = [:]) -> [[String: Any]] {
+            ((try? self.diagnosticEvents()) ?? []).filter { event in
+                event["event"] as? String == name && event["taskID"] as? String == taskID && fields.allSatisfy { event[$0.key] as? String == $0.value }
+            }
+        }
+        func cliMode(_ taskID: String) throws -> String? {
+            (try runCLI(["task", "pr", "mode", taskID])["result"] as? [String: Any])?["mode"] as? String
+        }
+        func error(_ response: [String: Any]) -> String? { (response["error"] as? [String: Any])?["code"] as? String }
+
+        try assert(error(try runCLI(["task", "pr", "mode", "00000000-0000-0000-0000-000000000000"], expectedStatus: 3)) == "not_found", "An unknown task is not_found")
+        try assert(error(try runCLI([
+            "task", "create", "--title", "Unknown preset mode UI", "--prompt", Self.fixtureTaskPrompt, "--repo", fixture.primary.path, "--pr-mode", "sometimes",
+        ], expectedStatus: 2)) == "invalid_argument", "An unknown --pr-mode is invalid_argument")
+        try assert(!(try tasksFromBoardList().contains { $0["title"] as? String == "Unknown preset mode UI" }), "A create with an unknown mode creates no task.")
+
+        let taskID = try unwrap((try runCLI([
+            "task", "create", "--title", "Preset PR mode UI", "--prompt", Self.fixtureTaskPrompt, "--repo", fixture.primary.path,
+            "--merge-target", "\(fixture.primary.path)=main",
+        ])["result"] as? [String: Any])?["id"] as? String, "the task id")
+        let noRepositoryID = try unwrap((try runCLI([
+            "task", "create", "--title", "Preset PR mode no repository UI", "--prompt", Self.fixtureTaskPrompt, "--root", fixture.primary.path,
+        ])["result"] as? [String: Any])?["id"] as? String, "the task id")
+        let cardID = "task-card-\(taskID)", pillID = "task-pr-mode-\(taskID)"
+        _ = try waitFor(cardID, timeout: .seconds(10))
+        _ = try waitFor("task-card-\(noRepositoryID)", timeout: .seconds(10))
+        try revealOnBoard(cardID)
+        // Like the Send arrow, the Backlog card's pill shows only while the pointer is over the card.
+        try hover(waitFor(cardID))
+        _ = try waitFor(pillID, timeout: .seconds(10))
+        try hover(waitFor("task-card-\(noRepositoryID)"))
+        try waitForAbsence(pillID, timeout: .seconds(5))
+        try assert(try query("task-start-button-\(taskID)") == nil, "A Backlog card's Send arrow is hidden while the pointer is off the card.")
+        try attach("Backlog card hides the mode pill until hovered", elementID: cardID)
+        try hover(waitFor(cardID))
+        _ = try waitFor(pillID, timeout: .seconds(10)) { $0.value == "manual" }
+        try assert(try query("task-create-pr-\(taskID)") == nil, "A Backlog card has no manual PR button.")
+        try assert(try query("task-pr-mode-\(noRepositoryID)") == nil, "A Backlog card with no repository shows no mode pill.")
+        try assert(try query("task-pr-mode-merge-\(taskID)") == nil, "The Backlog card's pill starts closed.")
+        try assert(try cliMode(taskID) == "manual", "A new task is in Manual mode")
+        try attach("Hovered Backlog card shows the mode pill on Manual", elementID: cardID)
+
+        // Chosen on the Backlog card, Merge is only saved: nothing opens or follows a pull request yet.
+        try click(waitFor(pillID))
+        for mode in ["manual", "pr", "autopilot", "merge"] {
+            _ = try waitFor("task-pr-mode-\(mode)-\(taskID)", timeout: .seconds(5))
+        }
+        let merge = try settledPillOption("merge", taskID: taskID)
+        try attach("Backlog card's open pill offers Manual, PR, Green and Merge", elementID: cardID)
+        try click(merge)
+        try waitUntil(timeout: .seconds(5), "Choosing Merge folds the pill onto it.") {
+            try query(pillID)?.value == "merge" && query("task-pr-mode-manual-\(taskID)") == nil
+        }
+        try waitForSavedPullRequestMode("merge", taskID: taskID, "Merge is saved in the plugin's state.")
+        try assert(try cliMode(taskID) == "merge", "task pr mode reads Merge")
+        try assert(try taskRecord(id: taskID)?["status"] as? String == "Backlog", "The task stays in Backlog")
+        try assert(staysFalse(for: 3) {
+            !(events("plugin.pull_request_mode.chosen", taskID) + events("plugin.pull_request_mode.follow", taskID) + events("task.review.auto_pr.failed", taskID)).isEmpty
+        }, "A mode preset in Backlog opens and follows nothing.")
+        try assert(createdNumbers() == [], "No pull request was created: \(createdNumbers())")
+        // On a Backlog card the pill sits on the time row, just before the Send arrow.
+        try hover(waitFor(cardID))
+        let send = try waitFor("task-start-button-\(taskID)", timeout: .seconds(5))
+        let presetPill = try waitFor(pillID)
+        try assert(abs(presetPill.midY - send.midY) < 4, "A Backlog card's pill shares the Send arrow's row: pill \(presetPill.bounds), send \(send.bounds)")
+        try assert(presetPill.right <= send.left, "The pill sits before the Send arrow: pill \(presetPill.bounds), send \(send.bounds)")
+        try attach("Backlog card preset to Merge", elementID: cardID)
+
+        // The CLI saves what the pill saves, and the pill follows it live.
+        try assert(error(try runCLI(["task", "pr", "mode", taskID, "set", "sometimes"], expectedStatus: 2)) == "invalid_argument", "An unknown mode is invalid_argument")
+        for (name, stored, shown, label) in [("green", "autopilot", "autopilot", "Green"), ("pr", "pr", "pr", "PR"), ("manual", nil, "manual", "Manual"), ("merge", "merge", "merge", "Merge")] as [(String, String?, String, String)] {
+            let chosen = try unwrap(try runCLI(["task", "pr", "mode", taskID, "set", name])["result"] as? [String: Any], "the chosen mode")
+            try assert(chosen["mode"] as? String == name && chosen["label"] as? String == label, "set \(name) reports \(name), labelled \(label): \(chosen)")
+            try assert(try pullRequestMode(taskID: taskID) == stored, "set \(name) saves what the card's pill saves.")
+            try waitUntil(timeout: .seconds(10), "The Backlog card's pill follows set \(name) live.") { try query(pillID)?.value == shown }
+            try assert(try cliMode(taskID) == name, "A fresh read reports \(name)")
+        }
+        try attach("Backlog card follows task pr mode set merge", elementID: cardID)
+
+        // task create --pr-mode presets the mode; this task waits for the first one.
+        let dependent = try unwrap((try runCLI([
+            "task", "create", "--title", "Preset PR mode dependent UI", "--prompt", "Start the next step.", "--root", fixture.primary.path,
+            "--provider", "claude", "--pr-mode", "merge",
+        ])["result"] as? [String: Any])?["id"] as? String, "the dependent id")
+        try assert(try pullRequestMode(taskID: dependent) == "merge", "task create --pr-mode merge presets Merge.")
+        try assert(try cliMode(dependent) == "merge", "task pr mode reads the preset Merge")
+        _ = try runCLI(["task", "dependency", "add", dependent, "--on", taskID])
+
+        // The agents can preset modes: their help lists the commands.
+        for audience in ["chat", "task"] {
+            let help = String(decoding: try command(cliPath, ["help", "--for", audience], environment: baseEnvironment()), as: UTF8.self)
+            for line in ["playhouse task pr mode <task-id>", "playhouse task pr mode <task-id> set <manual|pr|green|merge>", "[--pr-mode <manual|pr|green|merge>]"] {
+                try assert(help.contains(line), "The \(audience) agent's help lists \(line).")
+            }
+        }
+
+        try openTask(named: "Preset PR mode UI")
+        try completeCurrentTaskWithFixtureAnswers(taskTitle: "Preset PR mode UI", whileTurnHeld: {
+            try self.click(self.waitFor("back-to-board-button"))
+            try self.assert(try self.taskRecord(id: taskID)?["status"] as? String == "In Progress", "The task is In Progress")
+            _ = try self.waitFor(pillID, timeout: .seconds(10)) { $0.value == "merge" }
+            try self.revealOnBoard(cardID)
+            // Once started, the card has no Send arrow and its pill is back on a row of its own, below the time.
+            try self.assert(try self.query("task-start-button-\(taskID)") == nil, "A started card has no Send arrow.")
+            let timeText = try self.unwrap(try self.query("task-working-duration-\(taskID)") ?? self.query("task-created-time-\(taskID)"), "the started card's time")
+            let startedPill = try self.waitFor(pillID)
+            try self.assert(startedPill.top >= timeText.bottom, "A started card's pill sits on its own row below the time: pill \(startedPill.bounds), time \(timeText.bounds)")
+            try self.attach("Started task keeps its preset Merge mode", elementID: cardID)
+            let record = try self.unwrap((try self.taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])?.first, "the repository")
+            let worktree = URL(fileURLWithPath: try self.unwrap(record["worktreePath"] as? String, "the worktree"), isDirectory: true)
+            let remoteRoot = self.dataDirectory.appendingPathComponent("preset-mode-remotes", isDirectory: true)
+            try FileManager.default.createDirectory(at: remoteRoot, withIntermediateDirectories: true)
+            try LinuxWorkspaceFixture.ownerContents.write(to: remoteRoot.appendingPathComponent(LinuxWorkspaceFixture.ownerMarker), atomically: true, encoding: .utf8)
+            let remote = remoteRoot.appendingPathComponent("repository-0.git", isDirectory: true)
+            try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
+            try self.runGit(remote, "init", "--bare")
+            try self.runGit(worktree, "remote", "add", "origin", remote.path)
+            try self.runGit(worktree, "push", "origin", "main")
+            // GitHub rejects a pull request whose branch has no commits.
+            try "Preset mode change.\n".write(to: worktree.appendingPathComponent("task-change.txt"), atomically: true, encoding: .utf8)
+            try self.openTask(named: "Preset PR mode UI")
+        })
+        try click(waitFor("back-to-board-button"))
+        try waitUntil(timeout: .seconds(15), "The task reaches Review in the Merge mode preset in Backlog.") {
+            !events("plugin.pull_request_mode.review", taskID, ["mode": "merge"]).isEmpty
+        }
+        _ = try waitFor("task-complete-merged-pr-\(taskID)", timeout: .seconds(60))
+        try assert(createLog().contains("merged\t501\t--squash"), "The green pull request was merged: \(createLog())")
+        try assert(createdNumbers() == ["501"], "The pull request is opened exactly once: \(createdNumbers())")
+        try assert(try taskRecord(id: taskID)?["status"] as? String == "Review", "Merging leaves the task in Review.")
+        try revealOnBoard(cardID)
+        try attach("Preset Merge task merged its pull request in Review", elementID: cardID)
+
+        try waitUntil(timeout: .seconds(60), "The dependent starts by itself once the pull request merged.") {
+            ["Review", "Waiting Response"].contains(try taskRecord(id: dependent)?["status"] as? String ?? "")
+        }
+        try assert(try taskRecord(id: dependent)?["dependenciesMetAt"] as? String != nil, "The dependent records when its dependencies were met")
+        try assert(try cliMode(dependent) == "merge", "The dependent keeps its preset mode once started.")
+        try attach("Preset Merge task merged and its dependent started")
     }
     // case-contract: test_task_pr_autopilot_fixes_red_pull_request_until_green | `task pr status` reports each linked PR's check state, failing check names, and a green, red, or pending health, and reads unresolved review threads only when asked (`--review-threads`, as every autopilot pass does), so a PR-mode card's probe never reads them; the board colours each linked PR number green, red, or blue by that health and keeps the mode pill beside linked PRs. `task pr autopilot` is one pass of the pull-request-mode plugin's Green mode, which the plugin runs for its Green tasks when they reach Review, when Green is chosen for a task in Review, and on focus; a pass leaves a task inactive unless it sits in Review with a linked pull request. With checks still running it sends no turn, and the plugin re-probes only those Green PRs on a slow poll until they settle. When checks fail or review threads are unresolved it sends one visible Playhouse autopilot fix turn through the task's provider that names the failing checks and unresolved threads, asks the model to judge every comment critically and to reply to and resolve each thread whether or not it changes code, states outside the editable Green prompt that an unresolved review thread keeps the pull request red until it is resolved on GitHub (a pull request without threads gets no such line), and allows waiting-response for blockers it cannot fix (such as a GitHub outage or a Jira ticket the user must add); the task is In Progress during that turn and returns to Review when it reports completed. Once the PR is green autopilot sends nothing, never merges it, and resets its loop guard, so the same red state returning later (picked up by the focus probe) is fixed again. A fix turn that reports waiting-response stops the loop until the user sends the task back to Review, after which autopilot may try the red PR once more; a red state unchanged since the last fix moves the task to Waiting Response with a reason instead of being sent again, and the CLI case also drives the five-attempt cap to its Waiting Response stop after a fresh set of attempts (`--reset-attempts`, as choosing the mode again passes). A check rerun counts only by its latest run, as on GitHub: a failure followed by a newer success reads green with no failing checks, a success followed by a newer failure reads red naming the check, and same-named checks from different workflows stay separate (one failing workflow still reads red, failing names listed once), as do commit status contexts by context and untimed entries by rollup order. The pull-request-mode plugin's service runs these passes itself and records each follow: when Green is chosen for a task in Review, when a Green task reaches Review, on the slow poll while checks run, and on focus through its throttle (the CLI case counts three focus events within the cooldown as one follow at once and one when it ends); each pass records its result, and a pass skipped because the turn that moved the task to Review still holds it is looked at again on the poll. A pass the plugin started (`--confirm-with pull-request-mode`) asks it again right before merging or sending a fix turn, so a Green task's `--merge` pass merges nothing and reports inactive, and `--confirm-with` with no plugin id is invalid_argument. A shared status probe (`task pr status --shared`, as the card's plugins probe) shares a probe already running, so two at once ask GitHub once, and reuses its answer for a few seconds, while an explicit read always asks GitHub and leaves the shared answer alone; creating a task's pull requests or running a pass forgets the shared answer, and a failed probe is not kept.
     func test_task_pr_autopilot_fixes_red_pull_request_until_green() throws {
@@ -1159,6 +1317,7 @@ extension LinuxUIFixture {
         "test_green_mode_fixes_pull_request_conflicts_with_custom_prompts": { try $0.test_green_mode_fixes_pull_request_conflicts_with_custom_prompts() },
         "test_task_pr_autopilot_fixes_red_pull_request_until_green": { try $0.test_task_pr_autopilot_fixes_red_pull_request_until_green() },
         "test_pull_request_mode_chosen_in_review_opens_pull_request": { try $0.test_pull_request_mode_chosen_in_review_opens_pull_request() },
+        "test_pull_request_mode_preset_in_backlog_merges_after_start": { try $0.test_pull_request_mode_preset_in_backlog_merges_after_start() },
         "test_task_auto_pr_toggle_creates_pull_request_on_review": { try $0.test_task_auto_pr_toggle_creates_pull_request_on_review() },
     ]
 }

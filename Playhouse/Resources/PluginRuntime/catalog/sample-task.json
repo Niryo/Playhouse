@@ -19,6 +19,7 @@
     "canMoveToEpic": false,
     "canEditLabels": false,
     "canStart": false,
+    "pluginsInline": false,
     "labels": []
   },
   "blockedStatusMessage": "Blocked: 2 checks failing"
