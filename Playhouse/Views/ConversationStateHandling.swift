@@ -778,7 +778,36 @@ extension TaskConversationView {
         return image
     }
 
+    /// Only a conversation with nothing streaming into it and no question shown can be kept
+    /// hidden and shown again; a reopen of any other must be a fresh view. A history read
+    /// still in flight is kept: it lands while hidden, and the hidden view follows revisions.
+    private var isRetainableOnBack: Bool {
+        !isNewTask && !isReadOnly && hasLoadedConversation
+            && userInputRequest == nil && !isResponding && !providerTurnIsActive
+            && sendsInFlight == 0 && followedTurnStreams == 0
+    }
+
+    /// A kept conversation shown again opens as a fresh one would: per-open presentation
+    /// resets and the newest page is read from the store, which can have changed while the
+    /// board covered this view. The read also lands the transcript on the latest turn.
+    package func reopenRetainedConversation() {
+        resetPerOpenPresentation()
+        Task { await loadConversation() }
+    }
+
+    /// What a reader expanded or collapsed in the transcript lasts for one opening of the
+    /// conversation. Panels and sheets the reader opened (Goal, agent, diff, artifacts, skills,
+    /// plugin, image viewer, repository row) are not reset here: a reopen within the board's
+    /// short keep window returns to them. New transcript expansion state belongs in this list.
+    package func resetPerOpenPresentation() {
+        activityExpansionOverride = nil
+        expandedActivityIDs = []
+        expandedAutomaticMessageTexts = []
+        toolCallExpansion = ToolCallExpansionState()
+    }
+
     package func saveAndBack() {
+        onBackRetainable(isRetainableOnBack)
         draftAutosaveTask?.cancel()
         draftAutosaveTask = nil
         if userInputRequest != nil {
