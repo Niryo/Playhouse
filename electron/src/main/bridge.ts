@@ -4,9 +4,12 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Settings, Task } from '../api'
+import type { CatalogRender, Settings, Task } from '../api'
 
 import type { profile } from '../../profile.mjs'
+
+/** The most interactions a catalog page replays (CatalogPage resets past it). */
+export const maxCatalogEvents = 2000
 
 export function bridge(bin: string, { request: fields, env, socket }: ReturnType<typeof profile>) {
   let startup: Promise<unknown> | undefined
@@ -76,6 +79,21 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       const result = await request('settings.get') as { appearance?: unknown }
       if (result?.appearance !== 'dark' && result?.appearance !== 'light') throw Error('Invalid settings')
       return { appearance: result.appearance }
+    },
+    /** A catalog page rendered headlessly by the daemon's plugin runtime, with `events` replayed. */
+    async renderCatalog(page: string, events: string[]): Promise<CatalogRender> {
+      if (typeof page !== 'string' || !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(page)) throw Error('Invalid catalog page')
+      // The catalog replays a page's whole interaction history on each render (its plugin state lives
+      // only in the headless runtime), bounded so a long session can't send the daemon unbounded work.
+      if (!Array.isArray(events) || events.length > maxCatalogEvents ||
+        !events.every(event => typeof event === 'string' && event.length <= 4096)) throw Error('Invalid catalog events')
+      await startup
+      const result = await request('plugin.render', undefined, { page, events }) as CatalogRender
+      if (!result || typeof result !== 'object' || !Array.isArray(result.atoms) || !result.tree) throw Error('Invalid catalog render')
+      return {
+        atoms: result.atoms, containerAtoms: result.containerAtoms ?? [], tree: result.tree,
+        errors: result.errors ?? [], commits: result.commits ?? [], log: result.log ?? []
+      }
     },
     async watch(changed: () => void) {
       let wait = 200

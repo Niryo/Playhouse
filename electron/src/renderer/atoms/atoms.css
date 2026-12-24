@@ -1,0 +1,5 @@
+/* Shared atom rules. Every atom's root carries .ph-atom and data-atom="<type>". */
+.ph-atom { box-sizing: border-box; min-width: 0; }
+/* The highlight's outline sits inside the atom's root, which positions it without moving anything:
+   an atom that positions itself (absolute or fixed) keeps that, which also contains the outline. */
+:where(:root[data-highlight-atoms]) :where(.ph-atom) { position: relative; }

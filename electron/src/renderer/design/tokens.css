@@ -1,0 +1,142 @@
+/*
+ * Playhouse design tokens: the semantic colors, typography, spacing, radii, focus and motion the
+ * Electron atoms draw with. The values are the native app's (AtomColor, WorkspaceTheme and
+ * AppKit's system colors on macOS; GTKAtomAppearance, which matches them, on Linux), so a
+ * catalog page drawn here compares with the native atom snapshots.
+ *
+ * The theme follows the system unless the document root names one: theme.ts sets
+ * data-theme="light" | "dark" and color-scheme on <html>, and every color below is a
+ * light-dark() pair that resolves against that color-scheme.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Workspace surfaces (WorkspaceTheme). */
+  --ph-color-window: light-dark(#ffffff, #1e1e1e);
+  --ph-color-panel: light-dark(#ffffff, #252526);
+  --ph-color-control: light-dark(#ffffff, #252526);
+  --ph-color-input: light-dark(#ffffff, #3c3c3c);
+  --ph-color-text: light-dark(#1a1a1a, #c5c5c5);
+  --ph-color-theme-accent: #007acc;
+
+  /* AppKit's label colors: hierarchical foregrounds that blend over any surface. */
+  --ph-color-primary: light-dark(rgb(0 0 0 / 0.85), rgb(255 255 255 / 0.85));
+  --ph-color-secondary: light-dark(rgb(0 0 0 / 0.5), rgb(255 255 255 / 0.55));
+  --ph-color-tertiary: light-dark(rgb(0 0 0 / 0.3), rgb(255 255 255 / 0.33));
+  --ph-color-quaternary: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  --ph-color-separator: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  /* controlAccentColor for the default blue accent. */
+  --ph-color-accent: light-dark(#007aff, #0a84ff);
+  --ph-color-on-accent: #ffffff;
+  --ph-color-selection: light-dark(rgb(0 122 255 / 0.2), rgb(10 132 255 / 0.35));
+
+  /* System colors (NSColor.system*), and GitHub's merged purple. */
+  --ph-color-red: light-dark(#ff3b30, #ff453a);
+  --ph-color-green: light-dark(#28cd41, #32d74b);
+  --ph-color-orange: light-dark(#ff9500, #ff9f0a);
+  --ph-color-yellow: light-dark(#ffcc00, #ffd60a);
+  --ph-color-blue: var(--ph-color-accent);
+  --ph-color-gray: light-dark(#8e8e93, #98989d);
+  --ph-color-purple: rgb(163 112 247);
+  --ph-color-white: #ffffff;
+  --ph-color-black: #000000;
+  --ph-color-clear: transparent;
+
+  /* Controls (AppKit bezels). */
+  /* AppKit's control accent stays #007aff in dark mode too (the native prominent bezel, on switch
+     and chosen segment measure 0,122,255 in both themes); bezels are an 8% wash of the label
+     color with no border or shadow (macOS 26). */
+  --ph-control-accent: #007aff;
+  --ph-control-accent-pressed: #0064d2;
+  --ph-control-fill: light-dark(rgb(0 0 0 / 0.078), rgb(255 255 255 / 0.078));
+  --ph-control-fill-hover: light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.12));
+  --ph-control-fill-pressed: light-dark(rgb(0 0 0 / 0.19), rgb(255 255 255 / 0.19));
+  --ph-control-label: light-dark(rgb(0 0 0 / 0.85), rgb(255 255 255 / 0.85));
+  --ph-control-field: light-dark(#ffffff, rgb(255 255 255 / 0.02));
+  --ph-control-field-border: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.04));
+  --ph-control-link: light-dark(#0068da, #3c8ce3);
+  --ph-control-red: light-dark(#ff3b30, #ff453a);
+  /* Measured from the native switch track and the step slider's groove. */
+  --ph-control-track: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  --ph-slider-track: light-dark(rgb(0 0 0 / 0.17), rgb(255 255 255 / 0.17));
+  /* Links in Markdown text (NSColor.linkColor). */
+  --ph-markdown-link: light-dark(#0068da, #419cff);
+  --ph-menu-fill: light-dark(rgb(246 246 246 / 0.98), rgb(40 40 40 / 0.98));
+  --ph-popover-fill: light-dark(#ffffff, #2c2c2e);
+  --ph-modal-backdrop: rgb(0 0 0 / 0.35);
+  --ph-hover-fill: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.08));
+
+  /* Typography: SF Pro and SF Mono on macOS; Linux swaps in Inter and JetBrains Mono (fonts.css). */
+  --ph-font-system: -apple-system, system-ui, 'Inter Variable', sans-serif;
+  --ph-font-monospaced: ui-monospace, 'SF Mono', 'JetBrains Mono', monospace;
+  --ph-font-rounded: ui-rounded, -apple-system, system-ui, sans-serif;
+  /* NSFont.systemFontSize. Text styles and weights live in typography.ts (AtomFont), the one source atoms read. */
+  --ph-text-size: 13px;
+  /* SwiftUI's line height: the font's ascent and descent (1.193 em for SF Pro), rounded up to a pixel.
+     Text atoms set it on themselves, so it resolves against their own size. */
+  --ph-line-height: round(up, 1.193em, 1px);
+
+  /* Spacing: SwiftUI's default stack spacing is 8 points. */
+  --ph-space-0: 0;
+  --ph-space-1: 4px;
+  --ph-space-2: 8px;
+  --ph-space-3: 12px;
+  --ph-space-4: 16px;
+  --ph-space-5: 20px;
+  --ph-space-6: 24px;
+  --ph-stack-spacing: var(--ph-space-2);
+
+  /* Radii. */
+  --ph-radius-small: 4px;
+  --ph-radius-control: 5px;
+  --ph-radius-medium: 8px;
+  --ph-radius-card: 10px;
+  --ph-radius-large: 12px;
+
+  /* Focus: AppKit's keyboard focus ring, drawn only for keyboard focus. */
+  --ph-focus-ring-color: color-mix(in srgb, var(--ph-color-accent) 50%, transparent);
+  --ph-focus-ring-width: 3px;
+  --ph-focus-ring-offset: 0px;
+
+  /* Motion, shared with Svelte transitions through motion.ts. */
+  --ph-duration-instant: 0ms;
+  --ph-duration-fast: 120ms;
+  --ph-duration-base: 200ms;
+  --ph-duration-slow: 350ms;
+  /* A Card meter's fill sweep (the native 1.2 s animation). */
+  --ph-duration-meter: 1.2s;
+  --ph-ease-standard: cubic-bezier(0.42, 0, 0.58, 1);
+  --ph-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ph-spinner-period: 1s;
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+/* Reduced motion: every token duration collapses, so CSS and Svelte transitions finish at once. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ph-duration-fast: 0ms;
+    --ph-duration-base: 0ms;
+    --ph-duration-slow: 0ms;
+    --ph-duration-meter: 0ms;
+    --ph-spinner-period: 2.4s;
+  }
+}
+
+:root {
+  font-family: var(--ph-font-system);
+  font-size: var(--ph-text-size);
+  line-height: 1.193;
+  color: var(--ph-color-primary);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Keyboard focus shows AppKit's ring; pointer focus shows nothing. */
+:where(:focus-visible) {
+  outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color);
+  outline-offset: var(--ph-focus-ring-offset);
+}
+:where(:focus:not(:focus-visible)) { outline: none; }

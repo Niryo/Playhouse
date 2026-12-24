@@ -19,6 +19,28 @@ Opening an existing card shows its saved prompt read-only. Conversation
 execution, repository choice and the rest of the native board are outside
 this shell.
 
+## Design system and atoms
+
+`src/renderer/design` holds the shared look: `tokens.css` (semantic colors with `light-dark()`
+pairs taken from the native appearance, text styles, spacing, radii, the focus ring and motion
+durations), `theme.ts` (System, Light and Dark set `data-theme` and `color-scheme`; the saved
+appearance comes from the settings manager), `fonts.css` and `typography.ts` (SF on macOS; Inter
+and JetBrains Mono with the native tracking on Linux), `icons.ts` and `PHIcon.svelte` (a
+`PHIcon` name is an SF Symbol: macOS draws the system symbol through the main process, Linux
+the bundled `Playhouse/Resources/LinuxIcons` glyph at the native frame), `motion.ts` (every
+animation honors Reduce Motion) and `selection.ts` (Select All scoped like AppKit).
+
+`src/renderer/atoms` draws every plugin atom (`Atom<Type>.svelte`, found by `registry.ts`) from
+the tree the daemon's plugin runtime renders; overlays and controls build on Bits UI. Plugins ▸
+Plugin Catalog opens the atom pages (the native catalog's JavaScript pages, rendered by
+`plugin render`), and Debug ▸ Highlight Native Atoms outlines each atom as a container (orange)
+or a leaf (green), persisted in the profile's `electron-preferences.json`.
+
+`capture-atoms.mjs <output>` captures every fixture of `scripts/atom-snapshots/catalog-fixtures.json`
+on the native snapshot canvas (`#snapshot`); the runners call it with `--atoms`
+(`scripts/test-ui-tart.sh --electron --atoms`, `scripts/test-linux-remote.sh electron <output> --atoms`)
+and `parity/compare.py` compares the captures with the macOS references.
+
 ## Isolation
 
 Development creates a DEBUG test identity per profile. It uses a

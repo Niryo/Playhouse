@@ -2,6 +2,7 @@
   import icon from './icon.png'
   import { QueryClient, createQuery } from '@tanstack/svelte-query'
   import { onMount } from 'svelte'
+  import { applyTheme } from './design/theme'
 
   const client = new QueryClient()
   const queryKey = ['tasks']
@@ -21,7 +22,7 @@
   }), () => client)
   $effect(() => {
     const appearance = settings.data?.appearance
-    if (appearance) document.documentElement.style.colorScheme = appearance
+    if (appearance) applyTheme(appearance)
   })
   let selected = $state('')
   onMount(() => {
@@ -94,7 +95,6 @@
   </form>
 </dialog>
 <style>
-  :global(:root) { color-scheme:light dark }
   :global(body) { margin:0; background:light-dark(#fafafa,#1e1e1e); color:light-dark(#222,#eee); font:13px system-ui }
   header { display:flex; align-items:center; gap:10px; padding:20px 28px; border-bottom:1px solid #8883 }
   strong { font-size:18px }
