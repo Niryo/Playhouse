@@ -741,6 +741,9 @@ extension LinuxUIFixture {
         _ = try waitFor("message-composer") { $0.label == failedPrompt }
         try attach("Prompt from a send that never started is back in the composer")
         try click(waitFor("back-to-board-button"))
+        try openTask(named: "Stable draft title")
+        _ = try waitFor("message-composer") { $0.label == "Written by the CLI." }
+        try attach("First draft after switching conversations")
     }
 }
 

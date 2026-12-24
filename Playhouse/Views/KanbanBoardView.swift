@@ -156,6 +156,9 @@ package struct StandaloneChatPanel: PHView, Equatable {
 /// input added here that can change must also be compared in `==`. The closures only reach the
 /// board's state storage, so an older copy of them stays valid.
 package struct TaskConversationPanel: PHView, Equatable {
+    #if os(macOS)
+    @MainActor static let placeholder = BoardTask(title: "")
+    #endif
     package let task: BoardTask
     package let isNewTask: Bool
     package let skillFixPrompt: String?
@@ -318,6 +321,23 @@ package struct KanbanBoardView: PHView {
     }
     @PHState private var keepingChat = false
     @PHState private var closingTask: BoardTask?
+    #if os(macOS)
+    // One blank panel per board. Only its first task can inherit the mounted
+    // editor. All subsequent tasks have their usual independent identities.
+    @PHState private var preparedTask: BoardTask?
+    @PHState private var preparedOwner: UUID?
+    @PHState private var attemptedPreparation = false
+
+    private var canPreparePanel: Bool {
+        !attemptedPreparation && selectedTask == nil && closingTask == nil &&
+            draggedTaskID == nil && !isShowingBoardSearch && !isChatOverlayVisible && retainRecentPanels
+    }
+
+    private func panelID(_ task: BoardTask) -> UUID {
+        guard let preparedTask, preparedOwner == nil || preparedOwner == task.id else { return task.id }
+        return preparedTask.id
+    }
+    #endif
     /// Whether the conversation going back reported itself idle. A busy one (a send or watched
     /// turn streaming into it, or a question it shows) is torn down, so reopening reads it anew.
     @PHState private var closingTaskIsRetainable = false
@@ -385,6 +405,20 @@ package struct KanbanBoardView: PHView {
 
     package var body: some PHView {
         mainContent
+        #if os(macOS)
+            .task(id: canPreparePanel) {
+                guard canPreparePanel else { return }
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, canPreparePanel else { return }
+                attemptedPreparation = true
+                preparedTask = TaskConversationPanel.placeholder
+            }
+            .onChange(of: selectedTask?.id) { _, id in
+                guard let id else { return }
+                attemptedPreparation = true
+                if preparedTask != nil, preparedOwner == nil { preparedOwner = id }
+            }
+        #endif
         #if PLAYHOUSE_TRANSCRIPT_BENCHMARK
             .onAppear { TranscriptBenchmarkHooks.board = self }
         #endif
@@ -410,7 +444,11 @@ package struct KanbanBoardView: PHView {
         }
         .equatable()
         .environment(\.showTokenStats, ShowTokenStatsAction { taskShowingTokenStats = $0 })
+        #if os(macOS)
+        .id(panelID(selectedTask))
+        #else
         .id(selectedTask.id)
+        #endif
     }
 
     private var boardMinimumWidth: CGFloat {
@@ -821,7 +859,7 @@ package struct KanbanBoardView: PHView {
                     .environment(\.isKeptAliveHidden, isBoardCovered)
 
                     // The hidden editor must relinquish input as the board becomes visible.
-                    if let shownTask = selectedTask ?? closingTask {
+                    if let shownTask = selectedTask ?? closingTask ?? (preparedOwner == nil ? preparedTask : nil) {
                         AtomStack(props: StackProps(axis: "z"), common: AtomCommon(
                             fillWidth: true, fillHeight: true, opacity: selectedTask == nil ? 0 : 1,
                             passThrough: selectedTask == nil

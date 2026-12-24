@@ -798,5 +798,8 @@ extension PlayhouseUITests {
         }, timeout: 10), "A prompt whose send never started a turn should be back in the composer.")
         attachScreenshot(named: "Prompt from a send that never started is back in the composer")
         element("back-to-board-button").click()
+        openTask(named: "Stable draft title")
+        XCTAssertTrue(waitUntil({ (composer.value as? String) == "Written by the CLI." }, timeout: 10))
+        attachScreenshot(named: "First draft after switching conversations")
     }
 }
