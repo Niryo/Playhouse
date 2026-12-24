@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Task } from '../api'
+import type { Settings, Task } from '../api'
 
 import type { profile } from '../../profile.mjs'
 
@@ -70,6 +70,12 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         if (![id, title, status].every(field => typeof field === 'string')) throw Error('Invalid task')
         return { id, title, status, savedPrompt: typeof savedPrompt === 'string' ? savedPrompt : undefined }
       })
+    },
+    async settings(): Promise<Settings> {
+      await startup
+      const result = await request('settings.get') as { appearance?: unknown }
+      if (result?.appearance !== 'dark' && result?.appearance !== 'light') throw Error('Invalid settings')
+      return { appearance: result.appearance }
     },
     async watch(changed: () => void) {
       let wait = 200

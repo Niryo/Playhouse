@@ -31,6 +31,7 @@ usage() {
 	cat <<'USAGE'
 Usage: scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] [--show-vm] [--live-provider <claude|codex>] [--case <case-id>]...
        scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --atom-references
+       scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --electron [--case <case-id>]...
        scripts/test-ui-tart.sh [--vm <tart-vm>] --perf-reference <sizes>:<runs>:<soak minutes>:<idle seconds>
 
 Runs visible UI tests in a persistent Tart macOS VM. It snapshots the checkout
@@ -39,6 +40,11 @@ Pass --show-vm to open the VM display through Screen Sharing.
 The VM remains running for subsequent focused runs by default.
 Pass --atom-references to render the macOS atom snapshot references in the VM
 instead of running UI tests, replacing scripts/atom-snapshots/macos.
+Pass --electron to run the Electron Playwright parity suite in the VM instead of
+XCTest: it builds the app-bundled CLI and daemon, runs the ported cases (only the
+named ones with --case) against isolated real stores, then compares their screen
+captures with scripts/screen-snapshots/macos on the host (electron/parity/compare.py).
+Pass PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200 for captures.
 Pass --perf-reference to drive the Linux performance harness's scenarios on macOS
 instead of running UI tests; scripts/perf/run-macos-tart.sh runs it and reads the results.
 Pass --stop-vm-after-run to stop it after this invocation.
@@ -67,6 +73,7 @@ live_provider=""
 keep_vm=1
 reset_vm_state=0
 atom_references=0
+electron=0
 perf_reference=""
 while (($#)); do
 	case "$1" in
@@ -111,6 +118,10 @@ while (($#)); do
 			atom_references=1
 			shift
 			;;
+		--electron)
+			electron=1
+			shift
+			;;
 		--live-codex)
 			live_provider=codex
 			shift
@@ -143,6 +154,12 @@ if (( atom_references == 1 )); then
 		exit 2
 	fi
 	ui_cases=(--atom-references)
+elif (( electron == 1 )); then
+	if [[ -n "$live_provider" || -n "$perf_reference" ]]; then
+		printf 'Use --electron without --live-provider or --perf-reference.\n' >&2
+		exit 2
+	fi
+	ui_cases=(--electron ${ui_cases[@]+"${ui_cases[@]}"})
 elif [[ -n "$perf_reference" ]]; then
 	if ((${#ui_cases[@]} > 0)) || [[ -n "$live_provider" ]]; then
 		printf 'Use --perf-reference without --case or --live-provider.\n' >&2
@@ -611,6 +628,43 @@ fi
 if (( reset_failed == 1 )); then
 	printf 'Guest reset did not finish: an existing Playhouse or Xcode test process is still running.\n' | tee "$guest_log"
 	test_status=74
+elif [[ "${1:-}" == "--electron" ]]; then
+	# The Electron parity suite: Playwright drives the Electron app against the same app-bundled
+	# CLI and daemon the CLI suite builds, each case in its own isolated real store.
+	shift
+	electron_cases=()
+	while (($#)); do
+		[[ "$1" == --case && -n "${2:-}" ]] || { printf 'Unexpected Electron argument: %s\n' "$1" >&2; exit 2; }
+		electron_cases+=("$2")
+		shift 2
+	done
+	set +e
+	(
+		set -e
+		export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:${PATH}"
+		source "${source_snapshot_root}/scripts/app-profile.sh"
+		playhouse_load_app_profile "${source_snapshot_root}"
+		build_info="$(python3 "${source_snapshot_root}/scripts/prepare-e2e-build.py" --root "${source_snapshot_root}" \
+			--profile-bundle-id "${PLAYHOUSE_PROFILE_BUNDLE_ID}" --architecture "$(uname -m)")"
+		derived_data="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["derivedData"])' "$build_info")"
+		cd "${source_snapshot_root}/electron"
+		pnpm install --frozen-lockfile
+		# Fetch Electron's binary once, before parallel Playwright workers would each start the
+		# package's lazy download into the same folder.
+		node node_modules/electron/install.js
+		pnpm check
+		pnpm test:wire
+		grep=()
+		if ((${#electron_cases[@]})); then
+			pattern="$(IFS='|'; printf '%s' "${electron_cases[*]}")"
+			grep=(--grep "\\b(${pattern})\$")
+		fi
+		PLAYHOUSE_BIN="${derived_data}/Build/Products/Debug/Playhouse.app/Contents/MacOS" \
+			PLAYHOUSE_ELECTRON_ARTIFACTS="${guest_artifacts}/electron" TMPDIR="$guest_tmp" \
+			pnpm test:ui ${grep[@]+"${grep[@]}"}
+	) 2>&1 | tee "$guest_log"
+	test_status=${PIPESTATUS[0]}
+	set -e
 elif [[ "${1:-}" == "--atom-references" ]]; then
 	# The references are the macOS source of truth for the Linux atom comparison. UTC and
 	# en_US match the Docker image, so dates and number formats render the same text.
@@ -690,6 +744,17 @@ if (( test_status == 0 )) && [[ -s "${run_artifacts}/exit-status.txt" ]]; then
 	test_status="${test_status:-1}"
 fi
 
+if (( electron == 1 )) && [[ -d "${run_artifacts}/electron" ]]; then
+	# Pixel diffs need Pillow, which the host has and the guest does not.
+	set +e
+	python3 "${repository_root}/electron/parity/compare.py" "${run_artifacts}/electron"
+	compare_status=$?
+	set -e
+	if (( test_status == 0 && compare_status != 0 )); then
+		test_status=$compare_status
+	fi
+	printf 'Electron comparison: %s\n' "${run_artifacts}/electron/comparison/report.html"
+fi
 if (( atom_references == 1 && test_status == 0 )); then
 	references="${repository_root}/scripts/atom-snapshots/macos"
 	find "$references" -maxdepth 1 -name '*.png' -delete

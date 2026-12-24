@@ -16,4 +16,15 @@ curl --retry 3 -fLsS --max-time 300 "https://github.com/electron/electron/releas
 echo "$checksum  $archive" | sha256sum -c -
 export ELECTRON_OVERRIDE_DIST_PATH="$PWD/tools/runtime"
 unzip -q "$archive" -d "$ELECTRON_OVERRIDE_DIST_PATH"
-xvfb-run -a dbus-run-session -- pnpm test
+pnpm test:wire
+# The Playwright parity suite on a reference-sized screen (scripts/screen-snapshots/fixtures.json
+# captures a 1680 x 900 window at scale 1), then Electron's captures against the macOS references.
+# PLAYHOUSE_REPOSITORY names the checkout for the seeders and fixtures, since this copy holds
+# only electron/. Pass Playwright arguments (such as --grep) through this script.
+status=0
+PLAYHOUSE_REPOSITORY=/src PLAYHOUSE_ELECTRON_ARTIFACTS="$PLAYHOUSE_ELECTRON_ARTIFACTS" \
+  xvfb-run -a -s "-screen 0 1920x1200x24" dbus-run-session -- pnpm test:ui "$@" || status=$?
+compare=0
+python3 /src/electron/parity/compare.py "$PLAYHOUSE_ELECTRON_ARTIFACTS" || compare=$?
+(( status )) || status=$compare
+exit "$status"

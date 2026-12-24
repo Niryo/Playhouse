@@ -46,6 +46,10 @@ app.whenReady().then(() => {
     authorize(event)
     return daemon.tasks()
   })
+  ipcMain.handle('settings', event => {
+    authorize(event)
+    return daemon.settings()
+  })
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
     { label: 'File', submenu: [

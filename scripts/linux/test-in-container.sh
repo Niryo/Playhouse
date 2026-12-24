@@ -95,6 +95,17 @@ binary_directory="$(swift build "${scratch[@]}" --show-bin-path)"
 ln -sfn /work/Playhouse/Resources/PluginRuntime "${binary_directory}/PluginRuntime"
 cli="${binary_directory}/playhouse-cli"
 if [[ "$mode" == electron ]]; then
+  # --case IDs select Playwright tests by their shared contract ID; none runs every port.
+  electron_args=()
+  electron_cases=()
+  while (( $# )); do
+    [[ "$1" == --case && "${2:-}" =~ ^test_[A-Za-z0-9_]+$ ]] || { echo "Unexpected Electron argument: $1" >&2; exit 2; }
+    electron_cases+=("$2")
+    shift 2
+  done
+  if (( ${#electron_cases[@]} )); then
+    electron_args=(--grep "\\b($(IFS='|'; printf '%s' "${electron_cases[*]}"))\$")
+  fi
   source /src/scripts/app-profile.sh
   playhouse_load_app_profile /src
   mkdir /tmp/electron-bin
@@ -105,8 +116,11 @@ if [[ "$mode" == electron ]]; then
   cp -R /src/electron /tmp/electron
   chown -R ubuntu:ubuntu /tmp/electron
   cd /tmp/electron
-  runuser -u ubuntu -- env PLAYHOUSE_BIN=/tmp/electron-bin bash /src/scripts/linux/electron-smoke.sh
-  cp Alpha.png Beta.png /ui-results/
+  mkdir -p /ui-results/electron
+  chown ubuntu:ubuntu /ui-results/electron
+  # The task-status seeder compiles with swiftc as the ubuntu user.
+  runuser -u ubuntu -- env PATH="$PATH" PLAYHOUSE_BIN=/tmp/electron-bin PLAYHOUSE_ELECTRON_ARTIFACTS=/ui-results/electron \
+    bash /src/scripts/linux/electron-smoke.sh "${electron_args[@]}"
   exit 0
 fi
 if [[ "$mode" == bridge ]]; then

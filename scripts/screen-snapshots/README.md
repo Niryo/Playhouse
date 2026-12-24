@@ -39,6 +39,10 @@ transcript's pending question and, once it is answered, the transcript from its
 first message (a markdown answer with inline tool calls), a running turn with its Stop button, and the Skills page's
 Rules and MCP tabs.
 
+`board-fixture.json` records that shared board (titles, statuses, labels, the epic and the
+schedules, in seeding order) for the Electron port, which seeds it from there;
+`scripts/check-electron-parity.py` fails when a string in it is missing from either native case.
+
 ## Window and element crops
 
 A fixture's `crop` says what its image holds:

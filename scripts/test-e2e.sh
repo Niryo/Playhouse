@@ -62,6 +62,7 @@ python3 "${repository_root}/scripts/prune-test-artifacts.py" \
   --keep "$(basename "${test_output_dir}")"
 architecture="$(uname -m)"
 python3 "${repository_root}/scripts/check-test-parity.py"
+python3 "${repository_root}/scripts/check-electron-parity.py"
 python3 "${repository_root}/scripts/check-module-boundaries.py"
 python3 "${repository_root}/scripts/check-atom-composites.py"
 python3 "${repository_root}/scripts/check-icon-glyphs.py"
