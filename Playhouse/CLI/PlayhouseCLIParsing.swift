@@ -218,6 +218,11 @@ extension PlayhouseCLI {
                 if let mode = flags["--pr-mode"]?.last { createArguments["pullRequestMode"] = .string(mode) }
                 createArguments["prompt"] = .string(try requiredFlag("--prompt", flags: flags).first!)
                 return BridgeRequest(command: "task.create", arguments: createArguments)
+            case "new":
+                let flags = try parseFlags(tail, valueFlags: ["--provider"])
+                var arguments: [String: BridgeValue] = [:]
+                if let provider = flags["--provider"]?.first { arguments["provider"] = .string(provider) }
+                return BridgeRequest(command: "task.new", arguments: arguments)
             case "get", "show":
                 let id = try firstPositional(tail)
                 return BridgeRequest(command: "task.get", arguments: ["taskID": .string(id)])

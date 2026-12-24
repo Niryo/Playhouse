@@ -1,0 +1,166 @@
+<!--
+  A task's conversation over the board (TaskConversationView's frame): the 232-point task sidebar,
+  which Control-Command-S folds into a 38-point rail; the header with Back to Kanban (Command-[),
+  the title and the status; the conversation; and the composer. A new task focuses its composer.
+  Back saves the composer's draft as the task's unsent prompt and silently discards a new task
+  nobody added work to, as the native saveAndBack does, then shows the board again. Skills,
+  Rules & MCP (Shift-Command-K) opens over the conversation and returns focus to the composer
+  when it closes. The history, the composer's controls and the sidebar's panels belong to the
+  conversation ports; `active` is false while a page covers the view, which turns its shortcuts off.
+-->
+<script lang="ts">
+  import { onMount, tick } from 'svelte'
+  import type { Task } from '../../api'
+  import PHIcon from '../design/PHIcon.svelte'
+  import type { Navigation } from './navigation.svelte'
+  import { AppShortcut, hint, useAppShortcut } from './shortcuts'
+  import SkillsPage from './SkillsPage.svelte'
+
+  let { nav, task, isNew, active, refresh }:
+    { nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void } = $props()
+
+  const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
+  const provider = $derived(providers[task?.provider ?? ''] ?? 'the agent')
+  // The draft starts from the task's saved prompt, read once as the view opens.
+  // svelte-ignore state_referenced_locally
+  const saved = task?.savedPrompt ?? ''
+  let draft = $state(saved)
+  let composer: HTMLTextAreaElement | undefined = $state()
+  let skillsShown = $state(false)
+  let leaving = $state(false)
+  let failure = $state('')
+
+  onMount(() => {
+    if (isNew) composer?.focus()
+  })
+
+  async function back() {
+    if (leaving || !task) return
+    leaving = true
+    failure = ''
+    try {
+      if (draft !== saved) await window.playhouse.saveDraft(task.id, draft)
+      if (isNew) await window.playhouse.discardIfEmpty(task.id)
+      refresh()
+      await nav.back()
+    } catch {
+      failure = "Couldn't save the draft. Try again."
+      leaving = false
+    }
+  }
+
+  async function closeSkills() {
+    skillsShown = false
+    await tick()
+    composer?.focus()
+  }
+
+  const usable = () => active && !skillsShown
+  useAppShortcut(AppShortcut.back, usable, () => void back())
+  useAppShortcut(AppShortcut.sidebar, usable, () => { nav.taskSidebarHidden = !nav.taskSidebarHidden })
+  useAppShortcut(AppShortcut.skills, () => active, () => { skillsShown ? void closeSkills() : (skillsShown = true) })
+</script>
+
+<div class="task" data-testid="task-conversation">
+  {#if nav.taskSidebarHidden}
+    <aside class="rail" data-testid="task-sidebar-collapsed" aria-label="Task sidebar">
+      <button type="button" class="tool" data-testid="show-task-sidebar-button" aria-label="Show sidebar"
+        title={hint('Show sidebar', AppShortcut.sidebar)} onclick={() => { nav.taskSidebarHidden = false }}>
+        <PHIcon name="sidebar.left" size={14} />
+      </button>
+      <span class="grow"></span>
+      {@render skillsButton()}
+    </aside>
+  {:else}
+    <aside class="sidebar" data-testid="task-sidebar" aria-label="Task sidebar">
+      <div class="sidebar-top">
+        <button type="button" class="tool" data-testid="hide-task-sidebar-button" aria-label="Hide sidebar"
+          title={hint('Hide sidebar', AppShortcut.sidebar)} onclick={() => { nav.taskSidebarHidden = true }}>
+          <PHIcon name="sidebar.left" size={14} />
+        </button>
+      </div>
+      <span class="grow"></span>
+      <div class="sidebar-bottom">{@render skillsButton()}</div>
+    </aside>
+  {/if}
+  <div class="main">
+    <header class="conversation-header" data-testid="conversation-header">
+      <button type="button" class="back" data-testid="back-to-board-button" aria-label="Back to Kanban board"
+        title={hint('Back to Kanban', AppShortcut.back)} disabled={leaving} onclick={() => void back()}>
+        <PHIcon name="chevron.left" size={13} />
+      </button>
+      <div class="titles">
+        <h1 data-testid="conversation-title">{task?.title ?? ''}</h1>
+        {#if task}<span class="status" data-testid="conversation-status"><i></i>{task.status}</span>{/if}
+      </div>
+      {#if failure}<span class="failure" role="alert">{failure}</span>{/if}
+    </header>
+    <div class="history" data-testid="conversation-history">
+      <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" />
+      <span>Send a message to {provider}.</span>
+    </div>
+    <div class="composer-row">
+      <div class="composer">
+        <textarea bind:this={composer} bind:value={draft} id="message-composer" data-testid="message-composer"
+          aria-label="Message" placeholder="Message..." rows="2"></textarea>
+      </div>
+    </div>
+  </div>
+  {#if skillsShown}<SkillsPage close={() => void closeSkills()} />{/if}
+</div>
+
+{#snippet skillsButton()}
+  <button type="button" class="tool" class:active={skillsShown} data-testid="open-skills-button" aria-label="Skills"
+    title={hint('Skills, Rules & MCP', AppShortcut.skills)} onclick={() => { skillsShown = true }}>
+    <PHIcon name="sparkles" size={13} />
+  </button>
+{/snippet}
+
+<style>
+  .task { position: absolute; inset: 0; display: flex; background: var(--ph-color-window); }
+  .sidebar, .rail {
+    box-sizing: border-box; flex-shrink: 0; display: flex; flex-direction: column;
+    background: color-mix(in srgb, var(--ph-color-panel) 62%, transparent);
+    box-shadow: 1px 0 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); margin-right: 1px;
+  }
+  .sidebar { width: 232px; }
+  .rail { width: 38px; align-items: center; padding: 10px 0; }
+  .sidebar-top { display: flex; padding: 12px 10px; box-shadow: 0 1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
+  .sidebar-bottom { display: flex; justify-content: flex-end; padding: 10px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
+  .grow { flex: 1 1 auto; }
+  .tool {
+    display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: none; border-radius: 6px;
+    background: none; color: var(--ph-color-secondary); cursor: default;
+  }
+  .tool:hover { background: var(--ph-hover-fill); }
+  .tool.active { color: var(--ph-color-theme-accent); background: color-mix(in srgb, var(--ph-color-theme-accent) 12%, transparent); }
+  .main { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .conversation-header {
+    display: flex; align-items: center; gap: 12px; padding: 15px 26px; flex-shrink: 0;
+    background: color-mix(in srgb, var(--ph-color-window) 96%, transparent);
+    box-shadow: 0 1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07));
+  }
+  .back {
+    display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: none; border-radius: 6px;
+    background: none; color: var(--ph-color-primary); cursor: default;
+  }
+  .back:hover { background: var(--ph-hover-fill); }
+  .titles { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+  h1 { margin: 0; font: 600 15px var(--ph-font-system); color: var(--ph-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: var(--ph-color-secondary); }
+  .status i { width: 5px; height: 5px; border-radius: 50%; background: var(--ph-color-gray); }
+  .failure { font-size: 12px; color: var(--ph-control-red); }
+  .history { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
+  .composer-row { display: flex; justify-content: center; padding: 16px 26px 22px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
+  .composer {
+    box-sizing: border-box; width: min(764px, 100%); padding: 12px 16px; border-radius: 16px;
+    background: var(--ph-color-panel); box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  }
+  textarea {
+    box-sizing: border-box; width: 100%; min-height: 44px; max-height: 240px; resize: none; border: none; outline: none; padding: 0;
+    background: transparent; color: var(--ph-color-primary); font: 14px var(--ph-font-system); line-height: 20px; field-sizing: content;
+  }
+  textarea::placeholder { color: var(--ph-color-tertiary); }
+  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
+</style>

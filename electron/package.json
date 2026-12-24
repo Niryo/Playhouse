@@ -6,7 +6,7 @@
     "build": "electron-vite build",
     "check": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json && svelte-check --tsconfig ./tsconfig.json",
     "start": "pnpm build && node start.mjs",
-    "test:wire": "tsc --noEmit false --outDir out/wire --module commonjs --moduleResolution node --skipLibCheck --strict --target es2022 --allowJs src/main/bridge.ts && node --test bridge.test.mjs",
+    "test:wire": "tsc --noEmit false --outDir out/wire --module commonjs --moduleResolution node --skipLibCheck --strict --target es2022 --allowJs src/main/bridge.ts src/main/window.ts && node --test bridge.test.mjs window.test.mjs",
     "test": "pnpm test:wire && pnpm test:ui",
     "pack": "pnpm build && electron-builder --config electron-builder.cjs --dir",
     "test:ui": "pnpm build && playwright test"

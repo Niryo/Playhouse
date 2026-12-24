@@ -11,6 +11,19 @@ import type { profile } from '../../profile.mjs'
 /** The most interactions a catalog page replays (CatalogPage resets past it). */
 export const maxCatalogEvents = 2000
 
+const isID = (value: unknown) => typeof value === 'string' && /^[0-9A-Fa-f-]{36}$/.test(value)
+
+/** A task record as the renderer sees it: the fields the board and the conversation shell read. */
+function task(value: unknown): Task {
+  const { id, title, status, savedPrompt, conversationProvider } = (value ?? {}) as Record<string, unknown>
+  if (!isID(id) || typeof title !== 'string' || typeof status !== 'string') throw Error('Invalid task')
+  return {
+    id: id as string, title, status,
+    savedPrompt: typeof savedPrompt === 'string' ? savedPrompt : undefined,
+    provider: typeof conversationProvider === 'string' ? conversationProvider : undefined
+  }
+}
+
 export function bridge(bin: string, { request: fields, env, socket }: ReturnType<typeof profile>) {
   let startup: Promise<unknown> | undefined
   function request(command: string, changed?: () => void, args: Record<string, unknown> = {}): Promise<unknown> {
@@ -60,19 +73,29 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
   }
 
   return {
-    async create(title: string, prompt: string) {
-      if (typeof title !== 'string' || !title.trim() || typeof prompt !== 'string' || !prompt.trim())
-        throw Error('Title and prompt are required')
-      await request('task.create', undefined, { title, prompt, roots: [], repositories: [] })
-    },
     async tasks(): Promise<Task[]> {
       await startup
       const result = await request('task.list') as { tasks: Task[] }
       if (!Array.isArray(result?.tasks)) throw Error('Invalid task list')
-      return result.tasks.map(({ id, title, status, savedPrompt }) => {
-        if (![id, title, status].every(field => typeof field === 'string')) throw Error('Invalid task')
-        return { id, title, status, savedPrompt: typeof savedPrompt === 'string' ? savedPrompt : undefined }
-      })
+      return result.tasks.map(task)
+    },
+    /** New Task (Command-N): the shared manager's empty pending Untitled task, as the native window opens it. */
+    async newTask(): Promise<Task> {
+      await startup
+      return task(await request('task.new'))
+    },
+    /** The composer's draft (the task's saved prompt while unsent), as the native Back saves it. */
+    async saveDraft(taskID: string, prompt: string): Promise<Task> {
+      if (!isID(taskID) || typeof prompt !== 'string' || prompt.length > 1_000_000) throw Error('Invalid draft')
+      await startup
+      return task(await request('task.draft.save', undefined, { taskID, prompt }))
+    },
+    /** Back from a new task: the manager discards it only while nobody has added work to it. */
+    async discardIfEmpty(taskID: string): Promise<boolean> {
+      if (!isID(taskID)) throw Error('Invalid task')
+      await startup
+      const result = await request('task.delete', undefined, { taskID, ifEmpty: true }) as { deleted?: unknown }
+      return result?.deleted === true
     },
     async settings(): Promise<Settings> {
       await startup

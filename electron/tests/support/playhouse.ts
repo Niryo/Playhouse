@@ -21,6 +21,9 @@ const OWNER = '.playhouse-electron-fixture'
 const OWNER_CONTENTS = 'Playhouse Electron Playwright tests own this profile (v1).\n'
 /** Native fixture tasks carry this prompt, then clear it (PlayhouseUITests.fixtureTaskPrompt). */
 export const fixtureTaskPrompt = 'Fixture task description.'
+/** The worktree label the native UI cases launch with, which titles the window. */
+export const windowLabel = 'Playhouse UI Test Worktree'
+export const windowTitle = `Playhouse — ${windowLabel}`
 
 export type CLIFailure = { status: number | null; code?: string; message?: string }
 export type Task = { id: string; title: string; status: string; [key: string]: unknown }
@@ -57,6 +60,15 @@ export class Playhouse {
     expect(result.status, `CLI ${args.join(' ')} exited unexpectedly: ${result.stdout} ${result.stderr}`).toBe(0)
     expect(response.version).toBe(1)
     return response.result as T
+  }
+
+  /** Runs a CLI command that prints plain text (help), returning its output. */
+  cliText(...args: string[]): string {
+    this.daemonUsed = true
+    const result = spawnSync(join(this.bin, 'playhouse-cli'), args, { env: this.env, encoding: 'utf8', timeout: 60_000 })
+    const text = result.stdout + result.stderr
+    expect(result.status, `CLI ${args.join(' ')} exited unexpectedly: ${text}`).toBe(0)
+    return text
   }
 
   /** Runs a CLI command that must fail, returning its error. */
@@ -166,7 +178,11 @@ export async function openProfile(): Promise<Playhouse> {
   // profile() also creates the data directory, which Swift needs to exist before the first CLI call.
   const { env: base, request, socket } = profile(root, false, undefined, tools)
   // A system-wide TZ would change the dates the captures show.
-  const env: NodeJS.ProcessEnv = { ...base, CODEX_HOME: join(request.dataDirectory, 'codex-home'), TZ: process.env.TZ || 'UTC' }
+  // The window is titled with the worktree label the native UI cases launch with.
+  const env: NodeJS.ProcessEnv = {
+    ...base, CODEX_HOME: join(request.dataDirectory, 'codex-home'), TZ: process.env.TZ || 'UTC',
+    PLAYHOUSE_WORKTREE_LABEL: windowLabel, PLAYHOUSE_WINDOW_TITLE: ''
+  }
   return new Playhouse(root, tools.PLAYHOUSE_BIN, env, request.dataDirectory, socket, tools.PLAYHOUSE_ELECTRON_ID,
     request.worktreeDirectory!)
 }
