@@ -176,8 +176,10 @@ extension TaskItemModel {
         self.canMoveToDone = canMoveToDone
         self.canMoveToReview = canMoveToReview
 
-        // A pull request linked by URL alone shows on the card whatever its repositories.
-        hasPluginRow = (task.status != .backlog && !task.repositoryWorktrees.isEmpty) || task.linkedPullRequestsData != nil
+        // A task in a repository has the mode pill, a Backlog one too so its
+        // mode can be chosen before it starts. A pull request linked by URL
+        // alone shows on the card whatever its repositories.
+        hasPluginRow = !task.repositoryWorktrees.isEmpty || task.linkedPullRequestsData != nil
     }
 }
 

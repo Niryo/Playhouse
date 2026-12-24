@@ -1122,7 +1122,7 @@ class BridgeTestCases22:
         self.assertIn("Claude Code wasn't found", failed["statusMessage"], "The message names why the run couldn't start.")
         self.assertEqual(failed["savedPrompt"], "Tell me a story.")
         self.assertTrue(failed["hasUnsentDraft"], "The prompt waits as the draft for a retry.")
-    # case-contract: test_schedule_recurring_template_hidden_and_spawns_runs | A recurring schedule needs a title, and a weekday when it repeats weekly; once confirmed, its template is absent from the board and task list but listed by schedule list and in the Scheduled Tasks popover. A due tick creates a new board task with the schedule's title and context folders, linked by scheduleSourceTaskID, sends the prompt, records the run on the template and advances its next run by one day. The popover reflects pause and resume while the store write is blocked, and separate CLI reads see the new state after each save. A paused schedule doesn't fire, Run now starts a run immediately, and clearing the schedule turns the template into an ordinary Backlog task. A run saves no pull request mode of its own: it takes the one the pull-request-mode plugin keeps for its schedule (a Manual schedule's run reaches Review in Manual mode), and once that is changed to PR a later run reaches Review in PR mode. Saving PR for the tasks saved while PR was the default (once, at a first launch since Manual became the default) leaves such a run with no mode of its own, still inheriting its schedule's, while a run whose schedule was deleted gets PR saved as its own. The template's last run is the latest run, and the Scheduled Tasks popover's Open Last Run closes the popover and opens that run, so going back from it returns to the board.
+    # case-contract: test_schedule_recurring_template_hidden_and_spawns_runs | A recurring schedule needs a title, and a weekday when it repeats weekly; once confirmed, its template is absent from the board and task list but listed by schedule list and in the Scheduled Tasks popover. A due tick creates a new board task with the schedule's title and context folders, linked by scheduleSourceTaskID, sends the prompt, records the run on the template and advances its next run by one day. The popover reflects pause and resume while the store write is blocked, and separate CLI reads see the new state after each save. A paused schedule doesn't fire, Run now starts a run immediately, and clearing the schedule turns the template into an ordinary Backlog task. A run saves no pull request mode of its own: it takes the one the pull-request-mode plugin keeps for its schedule (a Manual schedule's run reaches Review in Manual mode), and once that is changed to PR a later run reaches Review in PR mode. Saving PR for the tasks saved while PR was the default (once, at a first launch since Manual became the default) leaves such a run with no mode of its own, still inheriting its schedule's, while a run whose schedule was deleted gets PR saved as its own. `task pr mode` reads a run with no mode of its own through its schedule's (a schedule set to green reads green on its run), and `task pr mode <run> set manual` saves Manual as the run's own, overriding its schedule's. The template's last run is the latest run, and the Scheduled Tasks popover's Open Last Run closes the popover and opens that run, so going back from it returns to the board.
     def test_schedule_recurring_template_hidden_and_spawns_runs(self):
         environment = self.install_claude_fixture("claude-fixture-schedule-recurring")
         executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
@@ -1169,6 +1169,18 @@ class BridgeTestCases22:
         self.assertIsNone(self.pull_request_mode(run_id), "A run whose schedule exists keeps no mode of its own.")
         self.assertEqual(self.pull_request_mode(template_id), "manual", "A schedule's chosen mode is kept.")
         self.assertTrue(self.default_exists("existingTaskPullRequestModesPinned"))
+        # task pr mode reads a run's mode through its schedule's, and saves a choice for the run, Manual
+        # included, as the run's own, so it overrides its schedule's.
+        def cli_mode(task_id):
+            return self.assert_success(self.call_cli("task", "pr", "mode", task_id)[0])["mode"]
+        self.assertEqual(cli_mode(run_id), "manual")
+        self.assert_success(self.call_cli("task", "pr", "mode", template_id, "set", "green")[0])
+        self.assertEqual(cli_mode(run_id), "green", "A run with no mode of its own reads its schedule's.")
+        self.assert_success(self.call_cli("task", "pr", "mode", run_id, "set", "manual")[0])
+        self.assertEqual(self.pull_request_mode(run_id), "manual", "A run keeps Manual as its own, overriding its schedule's.")
+        self.assertEqual(cli_mode(run_id), "manual")
+        self.set_pull_request_mode(run_id, None)
+        self.set_pull_request_mode(template_id, "manual")
         self.assertIn(run_id, [task["id"] for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]], "A run is followed on the board.")
         after = self.assert_success(self.call_cli("task", "get", template_id)[0])
         self.assertEqual(after["schedule"]["lastRunTaskID"], run_id)

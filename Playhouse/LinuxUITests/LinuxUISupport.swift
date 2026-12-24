@@ -389,8 +389,10 @@ extension LinuxUIFixture {
         try? FileManager.default.removeItem(at: active)
         try? FileManager.default.removeItem(at: release)
         // The fixture waits this long for the release; the steps a case takes while the turn is
-        // held read GTK's accessibility tree, slower than XCUITest's 30-second budget allows.
-        try Data("180".utf8).write(to: hold, options: .atomic)
+        // held read GTK's accessibility tree, slower than XCUITest's 30-second budget allows, and
+        // the auto-PR case's held steps took over 180 seconds on a loaded runner. A release ends
+        // the hold at once, so the limit only bounds a case that never releases.
+        try Data("360".utf8).write(to: hold, options: .atomic)
         defer {
             try? "Release the answered fixture turn.\n".write(to: release, atomically: true, encoding: .utf8)
             _ = try? waitUntil { !FileManager.default.fileExists(atPath: active.path) }
