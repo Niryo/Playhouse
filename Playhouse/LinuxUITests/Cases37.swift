@@ -458,7 +458,7 @@ extension LinuxUIFixture {
         return target
     }
 
-    // case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn).
+    // case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn). Reopening an unanswered conversation recovers a missing suggestion as generated without a send. Recovery respects dismissal and the off switch.
     func test_prompt_suggestion_disabled_dismiss_and_failures() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-suggestions-off")
         try launchApp(defaultParent: fixture.parent.path)
@@ -473,6 +473,12 @@ extension LinuxUIFixture {
         try waitForAbsence("prompt-suggestion-chip", timeout: .seconds(10))
         try waitUntil(timeout: .seconds(10), "Dismissing clears the stored suggestion.") { storedPromptSuggestion37(taskID) == nil }
         try assertCLIError(try runCLI(["conversation", "suggestion", taskID, "--send"], expectedStatus: 1), code: "no_suggestion")
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Dismissed suggestion")
+        try waitForConversationLoad()
+        Thread.sleep(forTimeInterval: 3)
+        try assert(!exists("prompt-suggestion-chip") && storedPromptSuggestion37(taskID) == nil, "Dismissal survives reopen")
+        try attach("Dismissed suggestion stays hidden after reopen")
 
         try click(waitFor("open-workspace-settings"))
         let toggle = try settingsControl37("prompt-suggestions-toggle")
@@ -503,6 +509,12 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "The toggle turns suggestions back on in the settings the CLI reads.") { storedSetting() == true }
         try attach("Suggested next prompt toggle turned back on", elementID: "prompt-suggestions-toggle")
         try click(waitFor("close-workspace-settings"))
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Dismissed suggestion")
+        try waitForPromptSuggestionChip37(Self.generatedPromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "generated", "Recovered fallback")
+        try assert(!historyTexts37(taskID).contains(Self.generatedPromptSuggestion), "Recovery never sends")
+        try attach("Recovered suggestion after reopen", elementID: "prompt-suggestion-chip")
         try sendFromComposer("One more story.")
         try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
         try attach("The chip returns after turning suggestions back on", elementID: "prompt-suggestion-chip")

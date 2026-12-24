@@ -466,7 +466,7 @@ extension PlayhouseUITests {
         attachElementScreenshot(chip, named: "Generated suggestion chip")
     }
 
-    // case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn).
+    // case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn). Reopening an unanswered conversation recovers a missing suggestion as generated without a send. Recovery respects dismissal and the off switch.
     func test_prompt_suggestion_disabled_dismiss_and_failures() throws {
         _ = try installClaudeFixture(named: "claude-fixture-ui-suggestions-off")
         launchApp(defaultParent: fixture.parent.path)
@@ -486,6 +486,12 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ !chip.exists }, timeout: 10), "A CLI dismiss removes the shown chip.")
         XCTAssertTrue(waitUntil({ self.storedPromptSuggestion(taskID) == nil }, timeout: 10), "Dismissing clears the stored suggestion.")
         assertCLIError(try runCLI(["conversation", "suggestion", taskID, "--send"], expectedStatus: 1), code: "no_suggestion")
+        element("back-to-board-button").click()
+        openTask(named: "Dismissed suggestion")
+        waitForConversationLoad()
+        XCTAssertFalse(element("prompt-suggestion-chip").waitForExistence(timeout: 3))
+        XCTAssertNil(storedPromptSuggestion(taskID))
+        attachScreenshot(named: "Dismissed suggestion stays hidden after reopen")
 
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(settingsWindow.waitToExist(timeout: 10), "Workspace Settings did not open.")
@@ -522,6 +528,13 @@ extension PlayhouseUITests {
         let reopenedWindow = settingsWindow
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(waitUntil({ !reopenedWindow.exists }, timeout: 5))
+        element("back-to-board-button").click()
+        openTask(named: "Dismissed suggestion")
+        let recovered = waitForPromptSuggestionChip(Self.generatedPromptSuggestion)
+        XCTAssertEqual(storedPromptSuggestion(taskID)?["source"] as? String, "generated")
+        XCTAssertFalse(try historyTexts(taskID: taskID).contains(Self.generatedPromptSuggestion))
+        attachScreenshot(named: "Conversation with recovered suggestion")
+        attachElementScreenshot(recovered, named: "Recovered suggestion after reopen")
         sendFromComposer("One more story.")
         let returned = waitForPromptSuggestionChip(Self.nativePromptSuggestion)
         attachElementScreenshot(returned, named: "The chip returns after turning suggestions back on")

@@ -51,6 +51,9 @@ package struct RemoteConversationManager {
     package func savedUserInputRequest(taskID: UUID) throws -> ConversationUserInputRequest? { try store.savedUserInputRequest(taskID: taskID) }
     package func answeredAsyncQuestionIDs(taskID: UUID) throws -> [String] { try store.answeredAsyncQuestionIDs(taskID: taskID) }
     package func promptSuggestion(taskID: UUID) async -> PromptSuggestion? { await store.promptSuggestionInBackground(taskID: taskID) }
+    package func recoverPromptSuggestion(taskID: UUID) async throws {
+        _ = try await daemon.call("conversation.suggestion.recover", ["taskID": id(taskID)])
+    }
     package func sendWaitingReply(taskID: UUID, turnID: String) async throws {
         _ = try await daemon.call("conversation.suggestion.send", [
             "taskID": id(taskID), "expectedWaitTurnID": .string(turnID)

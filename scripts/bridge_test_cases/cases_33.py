@@ -207,7 +207,7 @@ class BridgeTestCases33:
         self.kill_daemon(claude_environment)
         self.assertEqual(self.suggestion(claude_task["id"], claude_environment), generated, "The suggestion survives a daemon restart.")
 
-    # case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn).
+    # case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn). Reopening an unanswered conversation recovers a missing suggestion as generated without a send. Recovery respects dismissal and the off switch.
     def test_prompt_suggestion_disabled_dismiss_and_failures(self):
         self.assertTrue(self.assert_success(self.call_cli("settings", "get")[0])["promptSuggestions"], "Suggestions are on by default.")
         self.assertFalse(self.assert_success(self.call_cli("settings", "set-prompt-suggestions", "off")[0])["promptSuggestions"])
@@ -233,6 +233,12 @@ class BridgeTestCases33:
         self.assertIsNone(self.suggestion(codex_task["id"], codex_environment))
         self.assertEqual((self.minimal_calls(claude), self.minimal_calls(codex)), ([], []), "No fallback call runs while off.")
 
+        def recover():
+            result = self.assert_success(self.call_cli("conversation", "suggestion", task["id"], "--recover",
+                                                       extra_environment=environment)[0])
+            return result["started"]
+
+        self.assertFalse(recover(), "Disabled suggestions cannot recover.")
         # On again: the next turn gets one, which the user can dismiss.
         self.assertTrue(self.assert_success(self.call_cli("settings", "set-prompt-suggestions", "on")[0])["promptSuggestions"])
         self.assert_success(self.call_cli("conversation", "send", task["id"], "--message", "Another short story.",
@@ -240,6 +246,7 @@ class BridgeTestCases33:
         self.assertEqual(self.wait_for_suggestion(task["id"], environment)["text"], self.NATIVE_SUGGESTION)
         dismissed = self.assert_success(self.call_cli("conversation", "suggestion", task["id"], "--dismiss", extra_environment=environment)[0])
         self.assertTrue(dismissed["dismissed"])
+        self.assertFalse(recover(), "Recovery must respect dismissal.")
         self.assertIsNone(self.suggestion(task["id"], environment), "A dismissed suggestion is gone.")
         self.assert_failure(self.call_cli("conversation", "suggestion", task["id"], "--send", expected_status=1,
                                           extra_environment=environment)[0], "no_suggestion")
@@ -255,6 +262,14 @@ class BridgeTestCases33:
         self.wait_for(lambda: any(event.get("event") == "prompt_suggestion.fallback_failed" for event in self.diagnostic_events()),
                       "A failed fallback call is recorded.")
         self.assertIsNone(self.suggestion(task["id"], environment), "A failed fallback leaves no suggestion.")
+        Path(claude + ".suggestion-fail").unlink()
+        before = self.claude_turns(environment)
+        self.assertTrue(recover())
+        self.assertFalse(recover(), "An active or stored reply cannot be requested twice.")
+        recovered = self.wait_for_suggestion(task["id"], environment)
+        self.assertEqual((recovered["text"], recovered["source"]), (self.GENERATED_SUGGESTION, "generated"))
+        self.assertEqual(self.claude_turns(environment), before)
+        self.assertEqual(len(self.minimal_calls(claude)), 2)
         # Codex reports a failed call as a failed turn, which leaves nothing behind either.
         Path(codex + ".no-inline").touch()
         Path(codex + ".suggestion-fail").touch()
@@ -265,6 +280,10 @@ class BridgeTestCases33:
                                   for event in self.diagnostic_events()), "A failed Codex fallback call is recorded.")
         self.assertIsNone(self.suggestion(codex_task["id"], codex_environment), "A failed Codex fallback leaves no suggestion.")
 
+        Path(codex + ".suggestion-fail").unlink()
+        self.assertTrue(self.assert_success(self.call_cli("conversation", "suggestion", codex_task["id"], "--recover",
+                                                         extra_environment=codex_environment)[0])["started"])
+        self.assertEqual(self.wait_for_suggestion(codex_task["id"], codex_environment)["source"], "generated")
         # OpenCode routes to many models, so it gets no rule, no fallback and no suggestion.
         opencode = self.install_provider_fixture("opencode", "opencode-fixture-suggestions")
         opencode_environment = {"PLAYHOUSE_E2E_OPENCODE_EXECUTABLE": str(opencode)}

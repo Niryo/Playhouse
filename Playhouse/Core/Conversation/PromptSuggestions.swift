@@ -143,6 +143,9 @@ package enum PromptSuggestions {
 
     // MARK: - What a turn reported
 
+    @MainActor
+    static var resolving: [UUID: Int] = [:]
+
     /// Native suggestions by provider conversation, as the provider reported them. Claude Code
     /// reports one shortly after its turn's result, so it can arrive after the turn ended.
     @MainActor
@@ -202,6 +205,7 @@ package enum PromptSuggestions {
     /// follows the conversation.
     @MainActor
     package static func invalidate(_ taskID: UUID, turnStarting: Bool) {
+        resolving[taskID] = nil
         waitingReplyTurns[taskID.uuidString] = nil
         generations[taskID, default: 0] += 1
         inline[taskID] = nil
@@ -277,9 +281,11 @@ extension ConversationManager {
     }
 
     /// Clears a task's suggestion: a turn is starting (`turnStarting`), or the user dismissed it.
-    package func clearPromptSuggestion(taskID: UUID, turnStarting: Bool) {
+    package func clearPromptSuggestion(taskID: UUID, turnStarting: Bool, dismissed: Bool = false) {
         PromptSuggestions.invalidate(taskID, turnStarting: turnStarting)
         let hadSuggestion = (try? transcripts.mutate(taskID, turns: .none) { transcript -> Bool in
+            if turnStarting { transcript.promptSuggestionDismissed = nil }
+            if dismissed { transcript.promptSuggestionDismissed = true }
             defer { transcript.promptSuggestion = nil }
             return transcript.promptSuggestion != nil
         }) ?? false
@@ -313,13 +319,39 @@ extension ConversationManager {
         return try await send(taskID: taskID, text: suggestion.text, onUpdate: onUpdate)
     }
 
+    /// Reopening an older answer cannot replay the provider event. Use the same minimal fallback.
+    package func recoverPromptSuggestion(taskID: UUID) async throws -> Bool {
+        let task = try tasks.conversationSubject(taskID)
+        let generation = PromptSuggestions.generation(taskID)
+        guard task.status == .waitingResponse, settingsManager.promptSuggestionsEnabled,
+              PromptSuggestions.appliesTo(task), let threadID = task.activeConversationID,
+              PromptSuggestions.capability(for: task.conversationProvider) != .unsupported,
+              !ConversationTurnEvents.isActive(taskID), PromptSuggestions.resolving[taskID] == nil else { return false }
+        let provider = task.conversationProvider
+        let directory = try transcripts.databaseURL.deletingLastPathComponent()
+        let answer: (String, String)? = try await PlayhouseBackgroundOperation.run {
+            let store = try ConversationTranscriptStore.open(directory: directory)
+            let state = try store.readState(taskID)
+            guard state.promptSuggestion == nil, state.promptSuggestionDismissed != true,
+                  state.pendingUserInputRequest == nil else { return nil }
+            guard let segment = state.segments.last, segment.provider == provider else { return nil }
+            return try store.latestReplyAnswer(taskID, segmentID: segment.id)
+        }
+        guard let answer, generation == PromptSuggestions.generation(taskID),
+              task.activeConversationID == threadID, task.conversationProvider == provider, task.status == .waitingResponse,
+              !ConversationTurnEvents.isActive(taskID), PromptSuggestions.resolving[taskID] == nil,
+              try promptSuggestion(taskID: taskID) == nil else { return false }
+        resolvePromptSuggestion(taskID: taskID, recoveredAnswer: answer)
+        return PromptSuggestions.resolving[taskID] == generation
+    }
+
     /// Resolves the suggestion that follows a task's finished turn, in the background: the
     /// provider's own, else the inline tag, else Playhouse's minimal fallback call. A turn that
     /// starts meanwhile makes the result stale, and it is dropped.
-    package func resolvePromptSuggestion(taskID: UUID, completedClient: ConversationProviderClient? = nil, duringWait: Bool = false) {
+    package func resolvePromptSuggestion(taskID: UUID, completedClient: ConversationProviderClient? = nil, duringWait: Bool = false, recoveredAnswer: (String, String)? = nil) {
         let generation = PromptSuggestions.generation(taskID)
         let inline = PromptSuggestions.takeInline(taskID)
-        let notedAnswer = PromptSuggestions.takeAnswer(taskID)
+        let notedAnswer = recoveredAnswer ?? PromptSuggestions.takeAnswer(taskID)
         guard settingsManager.promptSuggestionsEnabled,
               let task = try? tasks.conversationSubject(taskID),
               PromptSuggestions.appliesTo(task) else { return }
@@ -334,11 +366,17 @@ extension ConversationManager {
         let nativeWait = PromptSuggestions.nativeWait
         // The fallback call runs with this request's environment and diagnostics routing.
         let requestContext = PlayhouseRequestContext.capture()
+        PromptSuggestions.resolving[taskID] = generation
         Task { @MainActor in await requestContext.run {
+            defer {
+                if PromptSuggestions.resolving[taskID] == generation { PromptSuggestions.resolving[taskID] = nil }
+            }
             var resolved: PromptSuggestion?
             guard PromptSuggestions.generation(taskID) == generation, settingsManager.promptSuggestionsEnabled else { return }
             let native: String?
-            if let codex = client as? CodexAppServerClient {
+            if recoveredAnswer != nil {
+                native = nil
+            } else if let codex = client as? CodexAppServerClient {
                 native = await codex.predictNextPrompt(threadID: threadID, timeout: nativeWait)
             } else {
                 native = await PromptSuggestions.nativeSuggestion(threadID: threadID, taskID: taskID, timeout: nativeWait)
@@ -352,6 +390,7 @@ extension ConversationManager {
             if resolved == nil {
                 resolved = await generatePromptSuggestion(taskID: taskID, provider: provider, helper: helper, answer: answer, turnID: turnID)
             }
+            guard recoveredAnswer == nil || task.status == .waitingResponse else { return }
             guard let resolved, PromptSuggestions.generation(taskID) == generation,
                   task.activeConversationID == threadID, task.conversationProvider == provider,
                   duringWait || !ConversationTurnEvents.isActive(taskID), settingsManager.promptSuggestionsEnabled else { return }

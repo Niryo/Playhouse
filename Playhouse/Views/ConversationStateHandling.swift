@@ -54,7 +54,7 @@ extension TaskConversationView {
             isLoadingHistory = false
             hasLoadedConversation = true
             // Once the conversation is shown.
-            refreshPromptSuggestion()
+            refreshPromptSuggestion(recover: true)
         }
 
         // Read alongside the history rather than after it: awaiting it once the messages are
@@ -628,7 +628,7 @@ extension TaskConversationView {
     }
 
     /// Skip progress revisions unless the daemon has a reply for a completed answer.
-    package func refreshPromptSuggestion() {
+    package func refreshPromptSuggestion(recover: Bool = false) {
         guard !isReadOnly else { return }
         let waitingTurn = waitingReplyTurnID
         guard !providerTurnIsActive || waitingTurn != nil else {
@@ -639,9 +639,11 @@ extension TaskConversationView {
         Task { @MainActor in
             let suggestion = await conversationManager.promptSuggestion(taskID: taskID)
             guard task.id == taskID, waitingTurn == waitingReplyTurnID,
-                  !providerTurnIsActive || waitingTurn != nil,
-                  suggestion != composerDraft.promptSuggestion else { return }
-            composerDraft.promptSuggestion = suggestion
+                  !providerTurnIsActive || waitingTurn != nil else { return }
+            if suggestion != composerDraft.promptSuggestion { composerDraft.promptSuggestion = suggestion }
+            if recover, suggestion == nil, !providerTurnIsActive, task.status == .waitingResponse {
+                try? await conversationManager.recoverPromptSuggestion(taskID: taskID)
+            }
         }
     }
 

@@ -755,11 +755,15 @@ package final class PlayhouseBridgeRuntime {
                 let taskID = try request.requiredUUID("taskID")
                 _ = try taskManager.conversationSubject(taskID)
                 result = try conversations.promptSuggestion(taskID: taskID).map { try Self.value($0) } ?? .null
+            case "conversation.suggestion.recover":
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                let started = try await conversations.recoverPromptSuggestion(taskID: request.requiredUUID("taskID"))
+                result = .object(["started": .boolean(started)])
             case "conversation.suggestion.dismiss":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 let taskID = try request.requiredUUID("taskID")
                 _ = try taskManager.conversationSubject(taskID)
-                conversations.clearPromptSuggestion(taskID: taskID, turnStarting: false)
+                conversations.clearPromptSuggestion(taskID: taskID, turnStarting: false, dismissed: true)
                 result = .object(["dismissed": .boolean(true)])
             case "conversation.outline":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
