@@ -162,6 +162,8 @@ package struct TaskConversationPanel: PHView, Equatable {
     package let presentScheduleOnAppear: TaskScheduleKind?
     package let onOpenTask: (UUID, String) -> Void
     package let onBack: () -> Void
+    /// Told, as Back starts, whether the conversation is idle enough for the board to keep it.
+    package let reportRetainable: (Bool) -> Void
     #if !os(macOS)
     /// Whether the full conversation has replaced the light shell the click first shows.
     @PHState private var isConversationMounted: Bool
@@ -179,7 +181,8 @@ package struct TaskConversationPanel: PHView, Equatable {
             skillFixPrompt: skillFixPrompt,
             onOpenTask: onOpenTask,
             presentScheduleOnAppear: presentScheduleOnAppear,
-            onBack: onBack
+            onBack: onBack,
+            onBackRetainable: reportRetainable
         )
     }
 
@@ -204,7 +207,8 @@ package struct TaskConversationPanel: PHView, Equatable {
         #endif
     }
 
-    package init(task: BoardTask, isNewTask: Bool, skillFixPrompt: String?, presentScheduleOnAppear: TaskScheduleKind?, onOpenTask: @escaping (UUID, String) -> Void, onBack: @escaping () -> Void) {
+    package init(task: BoardTask, isNewTask: Bool, skillFixPrompt: String?, presentScheduleOnAppear: TaskScheduleKind?, onOpenTask: @escaping (UUID, String) -> Void, reportRetainable: @escaping (Bool) -> Void = { _ in }, onBack: @escaping () -> Void) {
+        self.reportRetainable = reportRetainable
         #if !os(macOS)
         _isConversationMounted = PHState(initialValue: isNewTask)
         #endif
@@ -314,6 +318,9 @@ package struct KanbanBoardView: PHView {
     }
     @PHState private var keepingChat = false
     @PHState private var closingTask: BoardTask?
+    /// Whether the conversation going back reported itself idle. A busy one (a send or watched
+    /// turn streaming into it, or a question it shows) is torn down, so reopening reads it anew.
+    @PHState private var closingTaskIsRetainable = false
     @PHState package var isSelectedTaskNew = false
     @PHState package var taskBeingRenamed: BoardTask?
     @PHState package var taskShowingTokenStats: TokenStatsTarget?
@@ -388,11 +395,14 @@ package struct KanbanBoardView: PHView {
             task: selectedTask, isNewTask: isSelectedTaskNew,
             skillFixPrompt: skillFixPrompts[selectedTask.id],
             presentScheduleOnAppear: presentScheduleOnOpen,
-            onOpenTask: openTask(_:sending:)
+            onOpenTask: openTask(_:sending:),
+            reportRetainable: { self.closingTaskIsRetainable = $0 }
         ) {
             self.skillFixPrompts[selectedTask.id] = nil
             #if os(macOS)
-            self.closingTask = self.isSelectedTaskNew || !retainRecentPanels ? nil : selectedTask
+            let retains = !self.isSelectedTaskNew && retainRecentPanels && self.closingTaskIsRetainable
+            self.closingTaskIsRetainable = false
+            self.closingTask = retains ? selectedTask : nil
             #endif
             self.selectedTask = nil
             self.isSelectedTaskNew = false

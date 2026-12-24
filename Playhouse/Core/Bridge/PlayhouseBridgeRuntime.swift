@@ -709,18 +709,10 @@ package final class PlayhouseBridgeRuntime {
                 let roots = directory.isEmpty ? [] : [URL(fileURLWithPath: directory, isDirectory: true)]
                 let workspace = try ConversationWorkspaceContext(roots: roots)
                 if directory.isEmpty {
-                    let client: ConversationProviderClient
-                    switch provider {
-                    case .codex:
-                        client = CodexAppServerClient(codexExecutableOverride: codexExecutable, codexHomeOverride: callerCodexHome, dataDirectory: dataDirectory)
-                    case .opencode:
-                        let probe = OpenCodeClient(executableOverride: openCodeExecutable, dataDirectory: dataDirectory,
-                            runsDirectory: storeDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) })
-                        client = probe
-                    case .claude:
-                        client = conversations.clients.client(for: provider)
-                    }
-                    defer { (client as? CodexAppServerClient)?.shutdown() }
+                    // The shared client: Codex runs one app-server per Codex home and OpenCode one
+                    // server per data folder, shared by the window and the CLI, and a private
+                    // client here would start a second one beside it.
+                    let client = conversations.clients.client(for: provider)
                     result = try Self.value(await conversations.discoverModels(provider: provider, workspace: workspace,
                         client: client, key: conversations.modelCacheKey(for: provider)))
                 } else {
