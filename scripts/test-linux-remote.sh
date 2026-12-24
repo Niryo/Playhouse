@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-  echo "Usage: $0 core | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | desktop-ui OUTPUT --case ID ... | desktop-screens OUTPUT | home-perf OUTPUT [benchmark options] | desktop-perf OUTPUT [benchmark options] | perf OUTPUT [--sizes small,large] [--runs N] [--soak-minutes N] [--idle-seconds N] [--only LIST] | status | clean" >&2
+  echo "Usage: $0 core | electron OUTPUT | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | desktop-ui OUTPUT --case ID ... | desktop-screens OUTPUT | home-perf OUTPUT [benchmark options] | desktop-perf OUTPUT [benchmark options] | perf OUTPUT [--sizes small,large] [--runs N] [--soak-minutes N] [--idle-seconds N] [--only LIST] | status | clean" >&2
   exit 2
 }
 mode="${1:-}"
@@ -11,7 +11,7 @@ output=
 case "$mode" in
   core|status|clean) (( $# == 0 )) || usage ;;
   bridge) (( $# )) || usage ;;
-  ui|screens|atoms|desktop-ui|desktop-screens|home-perf|desktop-perf|perf)
+  electron|ui|screens|atoms|desktop-ui|desktop-screens|home-perf|desktop-perf|perf)
     output="${1:-}"
     [[ -n "$output" && ! -e "$output" && ! -L "$output" ]] || usage
     [[ "$output" == /* ]] || output="$PWD/$output"
