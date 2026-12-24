@@ -31,7 +31,7 @@ usage() {
 	cat <<'USAGE'
 Usage: scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] [--show-vm] [--live-provider <claude|codex>] [--case <case-id>]...
        scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --atom-references
-       scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --electron [--case <case-id>]...
+       scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --electron [--atoms] [--case <case-id>]...
        scripts/test-ui-tart.sh [--vm <tart-vm>] --perf-reference <sizes>:<runs>:<soak minutes>:<idle seconds>
 
 Runs visible UI tests in a persistent Tart macOS VM. It snapshots the checkout
@@ -45,6 +45,9 @@ XCTest: it builds the app-bundled CLI and daemon, runs the ported cases (only th
 named ones with --case) against isolated real stores, then compares their screen
 captures with scripts/screen-snapshots/macos on the host (electron/parity/compare.py).
 Pass PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200 for captures.
+Add --atoms to --electron to also capture the Electron atom snapshots
+(scripts/atom-snapshots/catalog-fixtures.json) and compare them with
+scripts/atom-snapshots/macos; --atoms without --case captures only the atoms.
 Pass --perf-reference to drive the Linux performance harness's scenarios on macOS
 instead of running UI tests; scripts/perf/run-macos-tart.sh runs it and reads the results.
 Pass --stop-vm-after-run to stop it after this invocation.
@@ -74,6 +77,7 @@ keep_vm=1
 reset_vm_state=0
 atom_references=0
 electron=0
+electron_atoms_requested=0
 perf_reference=""
 while (($#)); do
 	case "$1" in
@@ -122,6 +126,10 @@ while (($#)); do
 			electron=1
 			shift
 			;;
+		--atoms)
+			electron_atoms_requested=1
+			shift
+			;;
 		--live-codex)
 			live_provider=codex
 			shift
@@ -154,12 +162,17 @@ if (( atom_references == 1 )); then
 		exit 2
 	fi
 	ui_cases=(--atom-references)
+elif (( electron_atoms_requested == 1 && electron == 0 )); then
+	printf 'Use --atoms with --electron.\n' >&2
+	exit 2
 elif (( electron == 1 )); then
 	if [[ -n "$live_provider" || -n "$perf_reference" ]]; then
 		printf 'Use --electron without --live-provider or --perf-reference.\n' >&2
 		exit 2
 	fi
-	ui_cases=(--electron ${ui_cases[@]+"${ui_cases[@]}"})
+	atoms_flag=()
+	(( electron_atoms_requested == 1 )) && atoms_flag=(--atoms)
+	ui_cases=(--electron ${atoms_flag[@]+"${atoms_flag[@]}"} ${ui_cases[@]+"${ui_cases[@]}"})
 elif [[ -n "$perf_reference" ]]; then
 	if ((${#ui_cases[@]} > 0)) || [[ -n "$live_provider" ]]; then
 		printf 'Use --perf-reference without --case or --live-provider.\n' >&2
@@ -633,7 +646,9 @@ elif [[ "${1:-}" == "--electron" ]]; then
 	# CLI and daemon the CLI suite builds, each case in its own isolated real store.
 	shift
 	electron_cases=()
+	electron_atoms=0
 	while (($#)); do
+		if [[ "$1" == --atoms ]]; then electron_atoms=1; shift; continue; fi
 		[[ "$1" == --case && -n "${2:-}" ]] || { printf 'Unexpected Electron argument: %s\n' "$1" >&2; exit 2; }
 		electron_cases+=("$2")
 		shift 2
@@ -659,9 +674,17 @@ elif [[ "${1:-}" == "--electron" ]]; then
 			pattern="$(IFS='|'; printf '%s' "${electron_cases[*]}")"
 			grep=(--grep "\\b(${pattern})\$")
 		fi
-		PLAYHOUSE_BIN="${derived_data}/Build/Products/Debug/Playhouse.app/Contents/MacOS" \
-			PLAYHOUSE_ELECTRON_ARTIFACTS="${guest_artifacts}/electron" TMPDIR="$guest_tmp" \
-			pnpm test:ui ${grep[@]+"${grep[@]}"}
+		bin="${derived_data}/Build/Products/Debug/Playhouse.app/Contents/MacOS"
+		# --atoms alone captures only the atom snapshots; with --case (or neither) the cases run.
+		if (( electron_atoms == 0 || ${#electron_cases[@]} > 0 )); then
+			PLAYHOUSE_BIN="$bin" PLAYHOUSE_ELECTRON_ARTIFACTS="${guest_artifacts}/electron" TMPDIR="$guest_tmp" \
+				pnpm test:ui ${grep[@]+"${grep[@]}"}
+		fi
+		if (( electron_atoms == 1 )); then
+			pnpm build
+			PLAYHOUSE_BIN="$bin" TMPDIR="$guest_tmp" TZ=UTC LANG=en_US.UTF-8 \
+				node capture-atoms.mjs "${guest_artifacts}/electron/atom_snapshots"
+		fi
 	) 2>&1 | tee "$guest_log"
 	test_status=${PIPESTATUS[0]}
 	set -e

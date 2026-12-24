@@ -95,3 +95,7 @@ macOS references in `scripts/screen-snapshots/macos`, through the shared compara
 Electron capture "Linux"). Both runners call it: the Tart runner on the host after the VM run,
 the Linux runner in its container. New fixtures start `advisory`; tighten each to a measured
 `tolerance` once its screen matches.
+
+Atom fixtures (`atom:<id>`) compare the captures `capture-atoms.mjs` writes with `--atoms` under
+`<artifacts>/atom_snapshots` against `scripts/atom-snapshots/macos`, into `comparison-atoms`,
+with the same gates.
