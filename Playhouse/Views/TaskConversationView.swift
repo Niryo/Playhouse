@@ -75,6 +75,8 @@ package struct TaskConversationView: PHView {
     /// Opens with the schedule hint showing, set to this kind (the Scheduled Tasks popover's New Task).
     package var presentScheduleOnAppear: TaskScheduleKind? = nil
     package let onBack: () -> Void
+    /// Told, as Back starts, whether this conversation is idle enough to be kept for a reopen.
+    package var onBackRetainable: (Bool) -> Void = { _ in }
 
     /// The draft lives in an observable model, so a keystroke re-renders only views that read it
     /// (the composer inside `ComposerDraftScope`), not the whole transcript. Read `draft` (or
@@ -1143,10 +1145,18 @@ package struct TaskConversationView: PHView {
             refresh: { await refreshWorkspaceChanges() },
             visibilityChanged: { hidden in
                 transcriptScroll.setKeptAliveHidden(hidden)
+                // The first reveal of a prepared panel starts its own history read.
                 if !hidden && hasLoadedConversation {
-                    // Reopen on the latest turn even if the retained task had paged up.
-                    if hasLoadedConversation, !isLoadingHistory, !task.isStandaloneChat {
-                        presentLatestConversationTurn()
+                    if !task.isStandaloneChat {
+                        if !isLoadingHistory, !isWatchingRunningTurn {
+                            reopenRetainedConversation()
+                        } else {
+                            // A read in flight lands on its own, and a turn that started while
+                            // hidden is followed below: a reload would replace the messages its
+                            // stream is writing into.
+                            resetPerOpenPresentation()
+                            if !isLoadingHistory { presentLatestConversationTurn() }
+                        }
                     }
                     // A watched turn can receive CLI steers between the history read
                     // and attachment to the stream while the board covers this view.
