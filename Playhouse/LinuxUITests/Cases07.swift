@@ -118,7 +118,9 @@ extension LinuxUIFixture {
         try openTask(named: "Progress question")
         _ = try waitFor("conversation-user-input-request", timeout: .seconds(5))
         try selectQuestionOption("Continue")
-        try "Hold final turn completion for answer status verification.\n".write(to: outcomeHold, atomically: true, encoding: .utf8)
+        // The board round trip below reads the accessibility tree several times, which can take
+        // longer than the fixture's default 30-second hold on GTK.
+        try Data(Self.linuxFixtureHoldSeconds.utf8).write(to: outcomeHold, options: .atomic)
         try click(waitFor("submit-ai-answers-button") { $0.enabled })
         try waitUntil(timeout: .seconds(10), "The fixture should acknowledge the answer and hold final completion.") {
             FileManager.default.fileExists(atPath: outcomeActive.path)
@@ -727,6 +729,10 @@ extension LinuxUIFixture {
         try assert(accessibleLabelOrValue(of: reopenedBranchFrom) == "branch-source", "The reopened branch-from should be saved")
         try assert(accessibleLabelOrValue(of: reopenedMergeTarget) == "branch-source", "The reopened merge target should be saved")
         try assert(try repositoryRecord(taskID: taskID, repositoryPath: path)?["isPending"] as? Bool == true, "The repository is still pending")
+        // Close the popover first: on a virtual screen the prompt typed right after the click that
+        // dismisses it can reach the closing popover instead of the composer.
+        try click(waitFor("task-view-title"))
+        try waitForAbsence("conversation-repository-branch-value", timeout: .seconds(10))
 
         try completeCurrentTaskWithFixtureAnswers(taskTitle: title)
         try click(waitFor("conversation-repository-badge-primary"))
