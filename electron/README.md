@@ -46,15 +46,24 @@ with bounded backoff. The event stream has no replay cursor. Each window
 invalidates its TanStack Query snapshot on events and reconnect, with
 15-second refresh for missed events. Writes are never automatically replayed.
 
-`pnpm test` runs the Electron portion of
-`test_worktree_app_profiles_isolate_identity_and_store` on two concurrent
-temporary profiles. It checks sandbox settings, independent selection,
-draft persistence, CLI changes, daemon replacement and diagnostics.
-Alpha.png and Beta.png capture the boards after recovery. The original
-CLI case covers the native launcher and primary/linked checkout rules.
-The native suites remain available for reference, including the GTK
-D-Bus registration and repository picker checks.
+`pnpm test` runs the wire tests and the Playwright parity suite
+(`pnpm test:ui`, `tests/*.spec.ts`). Each Playwright test is named with
+its shared contract case ID and opens its own isolated profile with a
+real store and daemon; select cases with `pnpm test:ui --grep <case-id>`.
+The Electron portion of
+`test_worktree_app_profiles_isolate_identity_and_store` runs two
+concurrent temporary profiles and checks sandbox settings, independent
+selection, draft persistence, CLI changes, daemon replacement and
+diagnostics. The original CLI case covers the native launcher and
+primary/linked checkout rules. The native suites remain the reference;
+`parity/README.md` describes the parity matrix, the shared screen
+fixtures and the pixel comparison with the native references.
 
-From the checkout root run
-`scripts/test-linux-remote.sh electron /tmp/electron-results` with a fresh
-output directory to use the shared Linux runner and Xvfb.
+Run the suite in Tart on macOS and on the shared Linux runner with
+fresh output directories:
+
+```sh
+PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200 \
+  scripts/test-ui-tart.sh --electron [--case ID]
+scripts/test-linux-remote.sh electron /tmp/electron-results [--case ID]
+```

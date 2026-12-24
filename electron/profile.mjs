@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 
 export function profile(directory, packaged, appData, overrides = process.env) {
@@ -25,6 +25,10 @@ export function profile(directory, packaged, appData, overrides = process.env) {
   delete env.PLAYHOUSE_E2E_DEFAULTS_SUITE
   delete env.PLAYHOUSE_E2E_WORKTREE_DIRECTORY
   if (!packaged) {
+    // Swift accepts a development identity's data directory only under the temporary directory,
+    // and on macOS it tells /private/var from /var only once the folder exists, so create it
+    // before the daemon or the CLI first opens the store.
+    mkdirSync(dataDirectory, { recursive: true, mode: 0o700 })
     env.PLAYHOUSE_E2E_DEFAULTS_SUITE = request.defaultsSuite
     env.PLAYHOUSE_E2E_WORKTREE_DIRECTORY = request.worktreeDirectory
   }

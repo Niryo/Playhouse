@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-  echo "Usage: $0 core | electron OUTPUT | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | desktop-ui OUTPUT --case ID ... | desktop-screens OUTPUT | home-perf OUTPUT [benchmark options] | desktop-perf OUTPUT [benchmark options] | perf OUTPUT [--sizes small,large] [--runs N] [--soak-minutes N] [--idle-seconds N] [--only LIST] | status | clean" >&2
+  echo "Usage: $0 core | electron OUTPUT [--case ID ...] | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | desktop-ui OUTPUT --case ID ... | desktop-screens OUTPUT | home-perf OUTPUT [benchmark options] | desktop-perf OUTPUT [benchmark options] | perf OUTPUT [--sizes small,large] [--runs N] [--soak-minutes N] [--idle-seconds N] [--only LIST] | status | clean" >&2
   exit 2
 }
 mode="${1:-}"
@@ -17,7 +17,7 @@ case "$mode" in
     [[ "$output" == /* ]] || output="$PWD/$output"
     shift
     if [[ "$mode" == *ui ]]; then (( $# )) || usage
-    elif [[ "$mode" != *perf ]]; then (( $# == 0 )) || usage; fi ;;
+    elif [[ "$mode" != *perf && "$mode" != electron ]]; then (( $# == 0 )) || usage; fi ;;
   installed) echo 'Installed tests require ARM64. Remote desktop is x86_64. No local fallback.' >&2; exit 2 ;;
   *) usage ;;
 esac
