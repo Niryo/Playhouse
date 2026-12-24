@@ -271,6 +271,8 @@ extension LinuxUIFixture {
         try waitForAbsence("plugin-add-here-mainSidebar")
         try waitForAbsence("plugin-add-here-taskItem")
         try assert(try !pluginMode(), "Close turns the mode off.")
+        // Back on the time row, the pill shows only while the pointer is over its card.
+        try hover(waitFor("task-card-\(repoTaskID)"))
         try waitUntil(timeout: .seconds(5), "Out of the mode, the repository card's pill returns to its time row.") {
             guard let pill = try self.query(repoPillID), let time = try self.query(repoTimeID) else { return false }
             return abs(pill.midY - time.midY) < 6

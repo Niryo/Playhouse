@@ -14,7 +14,8 @@ extension LinuxUIFixture {
         let taskID = try unwrap(created["id"] as? String, "the task id")
         _ = try waitFor("task-card-\(taskID)", timeout: .seconds(5))
         let pillID = "task-pr-mode-\(taskID)"
-        // A Backlog task in a repository shows the pill, so its mode can be preset; no create button yet.
+        // A Backlog task in a repository shows the pill while hovered, so its mode can be preset; no create button yet.
+        try hover(waitFor("task-card-\(taskID)"))
         _ = try waitFor(pillID, timeout: .seconds(5)) { $0.value == "manual" }
         try assert(try query("task-create-pr-\(taskID)") == nil, "A Backlog task has no manual PR button yet.")
 
@@ -313,7 +314,7 @@ extension LinuxUIFixture {
         try attach("Choosing Merge in Review merged the green pull request")
         try attach("Choosing Merge in Review merged the green pull request (card)", elementID: "task-card-\(taskID)")
     }
-    // case-contract: test_pull_request_mode_preset_in_backlog_merges_after_start | A Backlog card in a repository shows the pull-request-mode pill, closed on Manual and with no manual PR button, so a mode can be preset before the task starts; a Backlog card with no repository shows none. On a Backlog card that shows no installed task card plugin the pill sits on the card's time row, just before the Send arrow; once the task has started, the card has no Send arrow and its pill is on a row of its own below the time. Choosing Merge on the Backlog card saves it in the plugin's state and does nothing else while the task waits: it opens and follows no pull request. `task pr mode <task-id>` prints the task's mode by the name the CLI takes (manual, pr, green or merge) with its label, and `task pr mode <task-id> set <mode>` saves what the pill saves: green is Green (stored as autopilot), manual removes the saved mode, and every other choice is kept across fresh reads; the board's pill follows each CLI change live. `task create --pr-mode merge` creates the task with Merge preset. An unknown task is not_found, and an unknown mode, for set or for task create --pr-mode (which then creates no task), is invalid_argument. The chat and task agents' help lists task pr mode and task create --pr-mode. Started with Merge preset, the task keeps its mode through In Progress, and on reaching Review the plugin opens its pull request exactly once and merges it once green with no other command, leaving the task in Review. A Backlog task preset to Merge that depends on it starts by itself once that pull request has merged and keeps its Merge mode.
+    // case-contract: test_pull_request_mode_preset_in_backlog_merges_after_start | A Backlog card in a repository shows the pull-request-mode pill, closed on Manual and with no manual PR button, so a mode can be preset before the task starts; a Backlog card with no repository shows none. On a Backlog card that shows no installed task card plugin the pill sits on the card's time row, just before the Send arrow, and like the arrow shows only while the pointer is over the card; once the task has started, the card has no Send arrow and its pill is on a row of its own below the time. Choosing Merge on the Backlog card saves it in the plugin's state and does nothing else while the task waits: it opens and follows no pull request. `task pr mode <task-id>` prints the task's mode by the name the CLI takes (manual, pr, green or merge) with its label, and `task pr mode <task-id> set <mode>` saves what the pill saves: green is Green (stored as autopilot), manual removes the saved mode, and every other choice is kept across fresh reads; the board's pill follows each CLI change live. `task create --pr-mode merge` creates the task with Merge preset. An unknown task is not_found, and an unknown mode, for set or for task create --pr-mode (which then creates no task), is invalid_argument. The chat and task agents' help lists task pr mode and task create --pr-mode. Started with Merge preset, the task keeps its mode through In Progress, and on reaching Review the plugin opens its pull request exactly once and merges it once green with no other command, leaving the task in Review. A Backlog task preset to Merge that depends on it starts by itself once that pull request has merged and keeps its Merge mode.
     func test_pull_request_mode_preset_in_backlog_merges_after_start() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         let gh = try makeGitHubStateFixture(expectedNumbers: [])
@@ -354,13 +355,21 @@ extension LinuxUIFixture {
         let cardID = "task-card-\(taskID)", pillID = "task-pr-mode-\(taskID)"
         _ = try waitFor(cardID, timeout: .seconds(10))
         _ = try waitFor("task-card-\(noRepositoryID)", timeout: .seconds(10))
+        try revealOnBoard(cardID)
+        // Like the Send arrow, the Backlog card's pill shows only while the pointer is over the card.
+        try hover(waitFor(cardID))
+        _ = try waitFor(pillID, timeout: .seconds(10))
+        try hover(waitFor("task-card-\(noRepositoryID)"))
+        try waitForAbsence(pillID, timeout: .seconds(5))
+        try assert(try query("task-start-button-\(taskID)") == nil, "A Backlog card's Send arrow is hidden while the pointer is off the card.")
+        try attach("Backlog card hides the mode pill until hovered", elementID: cardID)
+        try hover(waitFor(cardID))
         _ = try waitFor(pillID, timeout: .seconds(10)) { $0.value == "manual" }
         try assert(try query("task-create-pr-\(taskID)") == nil, "A Backlog card has no manual PR button.")
         try assert(try query("task-pr-mode-\(noRepositoryID)") == nil, "A Backlog card with no repository shows no mode pill.")
         try assert(try query("task-pr-mode-merge-\(taskID)") == nil, "The Backlog card's pill starts closed.")
         try assert(try cliMode(taskID) == "manual", "A new task is in Manual mode")
-        try revealOnBoard(cardID)
-        try attach("Backlog card shows the mode pill on Manual", elementID: cardID)
+        try attach("Hovered Backlog card shows the mode pill on Manual", elementID: cardID)
 
         // Chosen on the Backlog card, Merge is only saved: nothing opens or follows a pull request yet.
         try click(waitFor(pillID))
