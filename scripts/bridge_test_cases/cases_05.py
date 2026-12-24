@@ -319,6 +319,121 @@ class BridgeTestCases05:
         self.assertEqual(events("plugin.pull_request_mode.follow", trigger="mode")[-1]["mode"], "merge")
         self.assertEqual(created_numbers(), ["901"], "The pull request is opened exactly once.")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["status"], "Review", "Merging leaves the task in Review.")
+    # case-contract: test_pull_request_mode_preset_in_backlog_merges_after_start | A Backlog card in a repository shows the pull-request-mode pill, closed on Manual and with no manual PR button, so a mode can be preset before the task starts; a Backlog card with no repository shows none. On a Backlog card that shows no installed task card plugin the pill sits on the card's time row, just before the Send arrow; once the task has started, the card has no Send arrow and its pill is on a row of its own below the time. Choosing Merge on the Backlog card saves it in the plugin's state and does nothing else while the task waits: it opens and follows no pull request. `task pr mode <task-id>` prints the task's mode by the name the CLI takes (manual, pr, green or merge) with its label, and `task pr mode <task-id> set <mode>` saves what the pill saves: green is Green (stored as autopilot), manual removes the saved mode, and every other choice is kept across fresh reads; the board's pill follows each CLI change live. `task create --pr-mode merge` creates the task with Merge preset. An unknown task is not_found, and an unknown mode, for set or for task create --pr-mode (which then creates no task), is invalid_argument. The chat and task agents' help lists task pr mode and task create --pr-mode. Started with Merge preset, the task keeps its mode through In Progress, and on reaching Review the plugin opens its pull request exactly once and merges it once green with no other command, leaving the task in Review. A Backlog task preset to Merge that depends on it starts by itself once that pull request has merged and keeps its Merge mode.
+    def test_pull_request_mode_preset_in_backlog_merges_after_start(self):
+        def mode(task_id):
+            return self.assert_success(self.call_cli("task", "pr", "mode", task_id)[0])
+
+        missing, _ = self.call_cli("task", "pr", "mode", str(uuid.uuid4()), expected_status=3)
+        self.assert_failure(missing, "not_found")
+        refused, _ = self.call_cli("task", "create", "--title", "Unknown preset mode", "--prompt", "Fixture task description.",
+                                   "--repo", self.primary, "--pr-mode", "sometimes", expected_status=2)
+        self.assert_failure(refused, "invalid_argument")
+        self.assertNotIn("Unknown preset mode", [task["title"] for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]],
+                         "A create with an unknown mode creates no task.")
+
+        # The CLI's names: manual, pr, green or merge; green is stored as autopilot and manual as no entry.
+        task = self.create_repo_task("Preset PR mode", [self.primary], merge_targets={self.primary: "main"})
+        self.assertEqual(task["status"], "Backlog")
+        self.assertEqual(mode(task["id"])["mode"], "manual", "A new task is in Manual mode.")
+        refused, _ = self.call_cli("task", "pr", "mode", task["id"], "set", "sometimes", expected_status=2)
+        self.assert_failure(refused, "invalid_argument")
+        self.assertIsNone(self.pull_request_mode(task["id"]), "An unknown mode saves nothing.")
+        for name, stored, label in (("green", "autopilot", "Green"), ("pr", "pr", "PR"), ("manual", None, "Manual"), ("merge", "merge", "Merge")):
+            chosen = self.assert_success(self.call_cli("task", "pr", "mode", task["id"], "set", name)[0])
+            self.assertEqual((chosen["mode"], chosen["label"]), (name, label))
+            self.assertEqual(self.pull_request_mode(task["id"]), stored, f"set {name} saves what the card's pill saves.")
+            self.assertEqual(mode(task["id"])["mode"], name, "A fresh read reports the saved mode.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["status"], "Backlog")
+
+        # Chosen in Backlog, a mode does nothing until the task reaches Review.
+        # The plugin hears each choice asynchronously, so watch for a few seconds.
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            self.assertEqual([event for event in self.diagnostic_events()
+                              if event.get("event") in ("plugin.pull_request_mode.chosen", "plugin.pull_request_mode.follow", "task.review.auto_pr.failed")
+                              and event.get("taskID") == task["id"]], [], "A mode preset in Backlog opens and follows nothing.")
+            time.sleep(0.25)
+        self.assertTrue([event for event in self.diagnostic_events() if event.get("event") == "plugin.pull_request_mode.saved"
+                         and event.get("taskID") == task["id"] and event.get("status") == "Backlog"])
+
+        # task create --pr-mode presets the mode; a task that waits for this one starts by itself
+        # once its pull request merges, and keeps the Merge mode it was given in Backlog.
+        claude = self.install_claude_fixture("claude-fixture-preset-mode")
+        dependent = self.assert_success(self.call_cli(
+            "task", "create", "--title", "Preset PR mode dependent", "--prompt", "Fixture task description.",
+            "--root", self.primary, "--provider", "claude", "--pr-mode", "merge",
+        )[0])["id"]
+        self.assertEqual(self.pull_request_mode(dependent), "merge", "task create --pr-mode merge presets Merge.")
+        self.assertEqual(mode(dependent)["mode"], "merge")
+        self.assert_success(self.call_cli("task", "dependency", "add", dependent, "--on", task["id"])[0])
+
+        # The agents can preset modes: their help lists the commands.
+        help_environment = {**os.environ, "PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory), "PLAYHOUSE_BRIDGE_SERVICE_NAME": arguments.service_name}
+        for audience in ("chat", "task"):
+            help_text = subprocess.run([str(self.cli), "help", "--for", audience], capture_output=True, text=True, timeout=30, env=help_environment).stdout
+            for line in ("playhouse task pr mode <task-id>", "playhouse task pr mode <task-id> set <manual|pr|green|merge>", "[--pr-mode <manual|pr|green|merge>]"):
+                self.assertIn(line, help_text, f"The {audience} agent's help lists {line}.")
+
+        gh_directory = self.data_directory / "preset-mode-gh-fixture"
+        gh_directory.mkdir()
+        gh = gh_directory / "gh"
+        copy_file(Path(__file__).resolve().parent / "fixtures" / "gh-fixture.sh", gh)
+        gh.chmod(0o755)
+        gh_state = gh_directory / "state"
+        # The pull request the task will open is green from the start.
+        gh_state.write_text("951=unmerged\n951.checks=success\n951.threads=0\n", encoding="utf-8")
+        create_log = gh_directory / "create-calls"
+        environment = {
+            "PATH": f"{gh_directory}:{os.environ.get('PATH', '')}",
+            "PLAYHOUSE_E2E_GH_STATE_PATH": str(gh_state),
+            "PLAYHOUSE_E2E_GH_CALL_LOG": str(gh_directory / "view-calls"),
+            "PLAYHOUSE_E2E_GH_CREATE_LOG": str(create_log),
+            "PLAYHOUSE_E2E_GH_CREATE_FIRST_NUMBER": "951",
+            "PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS": "2",
+            # The dependent's own turn, which the merge starts, completes by itself.
+            **claude, "PLAYHOUSE_E2E_CLAUDE_FIXTURE_REPORT_OUTCOME": "1",
+        }
+        remote_root = self.data_directory / "preset-mode-remotes"
+        remote_root.mkdir()
+        (remote_root / ".playhouse-test-owner").write_text("Playhouse bridge test owns these PR remotes.\n", encoding="utf-8")
+        remote = remote_root / "preset-mode.git"
+        subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True, text=True)
+
+        def remove_fixture_origin():
+            # A worktree shares its source repository's git config; remove the remote only if it is still this case's.
+            current = subprocess.run(["git", "-C", str(self.primary), "remote", "get-url", "origin"], check=False, capture_output=True, text=True)
+            if current.returncode == 0 and current.stdout.strip() == str(remote):
+                self.run_git(self.primary, "remote", "remove", "origin")
+        self.addCleanup(remove_fixture_origin)
+
+        def while_turn_held():
+            started = self.assert_success(self.call_cli("task", "get", task["id"])[0])
+            self.assertEqual(started["status"], "In Progress")
+            self.assertEqual(mode(task["id"])["mode"], "merge", "The preset mode survives the start.")
+            worktree = Path(started["repositoryWorktrees"][0]["worktreePath"])
+            self.run_git(worktree, "remote", "add", "origin", str(remote))
+            self.run_git(worktree, "push", "origin", "main")
+            # GitHub rejects a pull request whose branch has no commits.
+            (worktree / "task-change.txt").write_text("Preset mode change.\n", encoding="utf-8")
+            # The pull request description turn reuses this fixture; it answers without holding.
+            Path(str(self.data_directory / "codex-fixture-preset-mode") + ".hold-release").unlink(missing_ok=True)
+
+        self.complete_fixture_turn(task["id"], executable_name="codex-fixture-preset-mode", extra_environment=environment, while_turn_held=while_turn_held)
+        self.wait_for(lambda: [event for event in self.diagnostic_events() if event.get("event") == "plugin.pull_request_mode.review"
+                               and event.get("taskID") == task["id"] and event.get("mode") == "merge"],
+                      "The task reaches Review in the Merge mode preset in Backlog.")
+        self.wait_for(lambda: "merged\t951\t--squash" in (create_log.read_text(encoding="utf-8").splitlines() if create_log.exists() else []),
+                      "Reaching Review in Merge mode opens the pull request and merges it once green.", timeout=60)
+        created = [line for line in create_log.read_text(encoding="utf-8").splitlines() if line.startswith("created\t")]
+        self.assertEqual(len(created), 1, "The pull request is opened exactly once.")
+        reviewed = self.assert_success(self.call_cli("task", "get", task["id"])[0])
+        self.assertEqual(reviewed["status"], "Review", "Merging leaves the task in Review.")
+        self.assertEqual(reviewed["repositoryWorktrees"][0]["pullRequestNumber"], 951)
+
+        started = self.wait_for_task_status(dependent, {"Review", "Waiting Response"})
+        self.assertIsNotNone(started.get("dependenciesMetAt"), "The dependent started by itself once the pull request merged.")
+        self.assertEqual(mode(dependent)["mode"], "merge", "The dependent keeps its preset mode once started.")
     # case-contract: test_task_pr_autopilot_fixes_red_pull_request_until_green | `task pr status` reports each linked PR's check state, failing check names, and a green, red, or pending health, and reads unresolved review threads only when asked (`--review-threads`, as every autopilot pass does), so a PR-mode card's probe never reads them; the board colours each linked PR number green, red, or blue by that health and keeps the mode pill beside linked PRs. `task pr autopilot` is one pass of the pull-request-mode plugin's Green mode, which the plugin runs for its Green tasks when they reach Review, when Green is chosen for a task in Review, and on focus; a pass leaves a task inactive unless it sits in Review with a linked pull request. With checks still running it sends no turn, and the plugin re-probes only those Green PRs on a slow poll until they settle. When checks fail or review threads are unresolved it sends one visible Playhouse autopilot fix turn through the task's provider that names the failing checks and unresolved threads, asks the model to judge every comment critically and to reply to and resolve each thread whether or not it changes code, states outside the editable Green prompt that an unresolved review thread keeps the pull request red until it is resolved on GitHub (a pull request without threads gets no such line), and allows waiting-response for blockers it cannot fix (such as a GitHub outage or a Jira ticket the user must add); the task is In Progress during that turn and returns to Review when it reports completed. Once the PR is green autopilot sends nothing, never merges it, and resets its loop guard, so the same red state returning later (picked up by the focus probe) is fixed again. A fix turn that reports waiting-response stops the loop until the user sends the task back to Review, after which autopilot may try the red PR once more; a red state unchanged since the last fix moves the task to Waiting Response with a reason instead of being sent again, and the CLI case also drives the five-attempt cap to its Waiting Response stop after a fresh set of attempts (`--reset-attempts`, as choosing the mode again passes). A check rerun counts only by its latest run, as on GitHub: a failure followed by a newer success reads green with no failing checks, a success followed by a newer failure reads red naming the check, and same-named checks from different workflows stay separate (one failing workflow still reads red, failing names listed once), as do commit status contexts by context and untimed entries by rollup order. The pull-request-mode plugin's service runs these passes itself and records each follow: when Green is chosen for a task in Review, when a Green task reaches Review, on the slow poll while checks run, and on focus through its throttle (the CLI case counts three focus events within the cooldown as one follow at once and one when it ends); each pass records its result, and a pass skipped because the turn that moved the task to Review still holds it is looked at again on the poll. A pass the plugin started (`--confirm-with pull-request-mode`) asks it again right before merging or sending a fix turn, so a Green task's `--merge` pass merges nothing and reports inactive, and `--confirm-with` with no plugin id is invalid_argument. A shared status probe (`task pr status --shared`, as the card's plugins probe) shares a probe already running, so two at once ask GitHub once, and reuses its answer for a few seconds, while an explicit read always asks GitHub and leaves the shared answer alone; creating a task's pull requests or running a pass forgets the shared answer, and a failed probe is not kept.
     def test_task_pr_autopilot_fixes_red_pull_request_until_green(self):
         missing, _ = self.call_cli("task", "pr", "autopilot", str(uuid.uuid4()), expected_status=3)

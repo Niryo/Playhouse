@@ -36,6 +36,32 @@ package enum PullRequestMode: String, CaseIterable, Codable, Sendable {
     /// Autopilot and merge keep following the task's pull requests in Review.
     package var followsPullRequests: Bool { self == .autopilot || self == .merge }
 
+    /// The names a person types for a mode (the CLI's `manual|pr|green|merge`):
+    /// its stored name, or its label, so Green reads as autopilot. Case is ignored.
+    package init?(name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let mode = PullRequestMode(rawValue: name) {
+            self = mode
+        } else if let mode = PullRequestMode.allCases.first(where: { $0.label.lowercased() == name }) {
+            self = mode
+        } else {
+            return nil
+        }
+    }
+
+    /// The names `init(name:)` documents, as the CLI shows them.
+    package static let names = "manual, pr, green or merge"
+
+    /// The name the CLI shows for a mode: its label, lowercased (`green` for autopilot).
+    package var name: String { label.lowercased() }
+
+    /// What the plugin's state keeps for a chosen mode. The default is no
+    /// entry, so the state stays small; a schedule's run keeps every choice,
+    /// the default included, so it overrides the mode its schedule was given.
+    package func storedValue(scheduleSourceTaskID: String?) -> PluginValue {
+        self == Self.defaultMode && scheduleSourceTaskID == nil ? .null : .string(rawValue)
+    }
+
     /// A task's mode in the plugin's state: its own, else the one its
     /// recurring schedule was given (each run inherits it), else the default.
     package static func resolve(state: [String: PluginValue], taskID: String, scheduleSourceTaskID: String?) -> PullRequestMode {

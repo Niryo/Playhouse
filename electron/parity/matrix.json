@@ -202,6 +202,7 @@
     "test_task_pr_create_reports_real_gh_failure": {"owner": "07", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_task_auto_pr_toggle_creates_pull_request_on_review": {"owner": "07", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_pull_request_mode_chosen_in_review_opens_pull_request": {"owner": "07", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
+    "test_pull_request_mode_preset_in_backlog_merges_after_start": {"owner": "07", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_task_pr_autopilot_fixes_red_pull_request_until_green": {"owner": "07", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_green_mode_fixes_pull_request_conflicts_with_custom_prompts": {"owner": "07", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_task_pr_merge_mode_merges_green_pull_request": {"owner": "07", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},

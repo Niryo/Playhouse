@@ -32,11 +32,13 @@ package struct PullRequestModePlugin: PHView {
 
     private var mode: PullRequestMode { pendingMode ?? savedMode }
 
-    /// Shown once the task has started in a repository: while it's worked on,
-    /// beside the create button of a task in Review or Done with no pull
-    /// request, and beside its linked pull requests until they have all merged.
+    /// Shown on a Backlog task in a repository, so its mode can be chosen
+    /// before it starts (the service does nothing with it until the task
+    /// reaches Review); once started, while it's worked on, beside the create
+    /// button of a task in Review or Done with no pull request, and beside its
+    /// linked pull requests until they have all merged.
     private var isVisible: Bool {
-        guard status != TaskStatus.backlog.rawValue else { return false }
+        guard status != TaskStatus.backlog.rawValue else { return !repositories.isEmpty }
         let pullRequests = linked
         if pullRequests.isEmpty { return !repositories.isEmpty }
         return pullRequests.contains { $0["merged"] != .bool(true) }
@@ -66,12 +68,10 @@ package struct PullRequestModePlugin: PHView {
         pendingMode = chosen
         Task {
             do {
-                // The default mode is no entry, so the state stays small; a
-                // schedule's run keeps every choice, the default included, so
-                // it overrides the mode its schedule was given.
+                // The same value `task pr mode set` saves.
                 try await host.call("bridge", "plugin.state.set", [
                     "pluginID": .string(BuiltInPlugins.pullRequestModeID), "key": .string(taskID),
-                    "value": chosen == PullRequestMode.defaultMode && task["scheduleSourceTaskID"]?.string == nil ? .null : .string(chosen.rawValue)
+                    "value": chosen.storedValue(scheduleSourceTaskID: task["scheduleSourceTaskID"]?.string)
                 ])
             } catch {
                 pendingMode = nil

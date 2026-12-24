@@ -312,10 +312,16 @@ package final class PlayhouseBridgeRuntime {
                 let repositories = try request.repositorySpecs("repositories")
                 let provider = try request.arguments["provider"]?.string.map(ConversationProvider.parse) ?? settings.defaultConversationProvider
                 let prompt = try request.requiredString("prompt")
-                result = try Self.value(await taskManager.create(
+                // A mode preset at creation, checked before the task exists.
+                let pullRequestMode = try request.arguments["pullRequestMode"]?.string.map(Self.pullRequestMode(named:))
+                let created = try await taskManager.create(
                     title: title, repositories: repositories, contextFolders: roots, provider: provider,
                     prompt: prompt
-                ))
+                )
+                if let pullRequestMode {
+                    Self.savePullRequestMode(pullRequestMode, of: try taskManager.taskModel(created.id), settings: settings)
+                }
+                result = try Self.value(created)
             case "schedule.list":
                 result = try Self.value(["tasks": taskManager.scheduledTasks()])
             case "schedule.set":
@@ -449,7 +455,8 @@ package final class PlayhouseBridgeRuntime {
                     _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies()
                 }
             case "task.pr.autopilot", "task.pr.create", "task.pr.link", "task.pr.unlink",
-                 "task.pr.conflicts", "task.pr.status", "task.pr.resolve", "task.pr.sync":
+                 "task.pr.conflicts", "task.pr.status", "task.pr.resolve", "task.pr.sync",
+                 "task.pr.mode.get", "task.pr.mode.set":
                 result = try await pullRequestOperation(
                     request, taskManager: taskManager, settings: settings,
                     conversationClients: conversationClients, eventHandler: eventHandler
@@ -854,15 +861,11 @@ package final class PlayhouseBridgeRuntime {
                 guard let value = request.arguments["value"] else {
                     throw BridgeCommandError(code: "invalid_argument", message: "plugin.state.set needs a value; null removes the key.")
                 }
-                let state = settings.setPluginState(id, key: key, value: PluginValue(bridge: value))
-                // The plugin's service hears the change, as the pull request
-                // mode starts following a task switched to Green in Review.
-                PluginServiceHost.publish(.stateChanged(pluginID: id, key: key, value: PluginValue(bridge: value)))
+                let saved = Self.savePluginState(id, key: key, value: PluginValue(bridge: value), settings: settings)
                 result = .object([
                     "pluginID": .string(id),
-                    "state": .object(state.mapValues(BridgeValue.init(plugin:))),
-                    // Windows reload their plugins, so every mounted copy gets the new props.state.
-                    "revision": .integer(settings.bumpPluginsRevision())
+                    "state": .object(saved.state.mapValues(BridgeValue.init(plugin:))),
+                    "revision": .integer(saved.revision)
                 ])
             // Disabling hides a plugin's entry (or inline section) and stops it from
             // running; enabling restores it. The state is kept across launches.

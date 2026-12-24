@@ -274,10 +274,12 @@ extension PlayhouseUITests {
         XCTAssertEqual(pluginText(native("native-last-action")), "Last: section overhead", "The native modal keeps its own state.")
         attachScreenshot(named: "Token Stats: the counter reopened the JavaScript modal")
     }
-    // case-contract: test_plugin_add_mode_toggles_and_shows_placeholders | Add Plugin mode is off by default; the Plugins menu's Add Plugin Mode item and `plugin mode --on` turn it on, `plugin mode` reports the saved state to a fresh CLI process, `--off` turns it off, and any other option is refused as invalid_argument. While it is on, a bar across the top of the window explains the mode and its Close button turns it off; the board's sidebar shows a labeled Add here button below Scheduled Tasks and each task card's bottom row shows an Add here icon, which Close removes; an open task shows its sidebar expanded even when the sidebar was collapsed, with a labeled Add here button as the sidebar's first section, above Changes, an Add here icon before the sidebar's Skills and Terminal buttons and an Add here icon at the start of the composer's toolbar, which has no Skills button in a task; and the standalone chat shows only the composer's Add here icon. Turning the mode off from the CLI removes every placeholder live and returns the sidebar to its saved collapsed state.
+    // case-contract: test_plugin_add_mode_toggles_and_shows_placeholders | Add Plugin mode is off by default; the Plugins menu's Add Plugin Mode item and `plugin mode --on` turn it on, `plugin mode` reports the saved state to a fresh CLI process, `--off` turns it off, and any other option is refused as invalid_argument. While it is on, a bar across the top of the window explains the mode and its Close button turns it off; the board's sidebar shows a labeled Add here button below Scheduled Tasks and each task card's bottom row shows an Add here icon (on a Backlog card in a repository, on a row of its own below the time with the mode pill, which returns to the time row once the mode is off), which Close removes; an open task shows its sidebar expanded even when the sidebar was collapsed, with a labeled Add here button as the sidebar's first section, above Changes, an Add here icon before the sidebar's Skills and Terminal buttons and an Add here icon at the start of the composer's toolbar, which has no Skills button in a task; and the standalone chat shows only the composer's Add here icon. Turning the mode off from the CLI removes every placeholder live and returns the sidebar to its saved collapsed state.
     func test_plugin_add_mode_toggles_and_shows_placeholders() throws {
         launchApp(defaultParent: fixture.parent.path)
         _ = try runCLI(["task", "create", "--title", "Plugin mode task", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
+        // In a repository, so its Backlog card shows the mode pill, which goes on the time row while the mode is off.
+        _ = try runCLI(["task", "create", "--title", "Repository card in add mode", "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
         let scheduled = element("plugin-entry-scheduled-tasks")
         XCTAssertTrue(scheduled.waitToExist(timeout: 15))
         XCTAssertFalse(try pluginMode(), "Add Plugin mode starts off.")
@@ -299,6 +301,15 @@ extension PlayhouseUITests {
         XCTAssertTrue(cardPlaceholder.waitToExist(timeout: 5), "Each task card's bottom row shows its placeholder.")
         XCTAssertEqual(cardPlaceholder.label, "Add here")
         XCTAssertLessThan(cardPlaceholder.frame.width, 40, "The task card placeholder is only an icon.")
+        // On a Backlog card in a repository, the placeholder and the mode pill keep a row of their own below the time.
+        let repoTaskID = try taskID(named: "Repository card in add mode")
+        let repoRow = element("task-card-plugins-\(repoTaskID)")
+        let repoPlaceholder = repoRow.descendants(matching: .any)["plugin-add-here-taskItem"]
+        let repoPill = repoRow.descendants(matching: .any)["task-pr-mode-\(repoTaskID)"]
+        let repoTime = element("task-created-time-\(repoTaskID)")
+        XCTAssertTrue(repoPlaceholder.waitToExist(timeout: 5) && repoPill.waitToExist(timeout: 5) && repoTime.waitToExist(timeout: 5), "The repository card shows its placeholder, pill and time.")
+        XCTAssertGreaterThanOrEqual(repoPlaceholder.frame.minY, repoTime.frame.maxY, "On a Backlog card the placeholder keeps a row of its own below the time.")
+        XCTAssertGreaterThanOrEqual(repoPill.frame.minY, repoTime.frame.maxY, "In Add Plugin mode the Backlog card's pill stays on the placeholder's row, below the time.")
         attachScreenshot(named: "Add Plugin mode on the board: the bar and the sidebar's Add here")
         attachElementScreenshot(element("task-card-\(modeTaskID)"), named: "Add Plugin mode: the task card's Add here")
 
@@ -307,6 +318,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitForDisappearance(boardPlaceholder))
         XCTAssertTrue(waitForDisappearance(cardPlaceholder), "Leaving the mode removes the task card's placeholder.")
         XCTAssertFalse(try pluginMode())
+        XCTAssertTrue(waitUntil({ abs(repoPill.frame.midY - repoTime.frame.midY) < 6 }, timeout: 5),
+                      "Out of the mode, the repository card's pill returns to its time row: \(repoPill.frame) vs \(repoTime.frame)")
 
         // A collapsed task sidebar shows expanded while the mode is on, without changing the saved state.
         openTask(named: "Plugin mode task")
@@ -1857,7 +1870,7 @@ function CardButton() {
 }
 Playhouse.render(h(CardButton));
 """#
-    // case-contract: test_plugin_task_card_placement_events_and_throttle | A plugin installed at the taskItem placement (inline or as a button) is valid and runs with its card's task as `props.task`. Playhouse.on delivers app events to a plugin's listeners: task.statusChanged with {taskID, from, to} when its task moves between columns, app.focus when the app comes to the front, and plugin.stateChanged with {pluginID, key, value} when a saved value changes; `plugin render --event @<name>[:json]` reports how many listeners heard each, and the function Playhouse.on returns stops listening. Playhouse.throttle(fn, seconds) runs the first call at once and collapses the calls made within its cooldown into one trailing call with the latest arguments when the cooldown ends. `plugin event <name> [--payload <json>]` hands an app event to the built-in plugins' services; an unknown name is invalid_argument and a payload that is not a JSON object is a usage error. In the window, an installed task card plugin renders on every card, a Backlog card included (which has no built-in pull request controls yet), in the bottom row beside the built-in mode pill once the task has started, shows its task's status, hears the task move to Review and probes through its throttle, and probes through it again when the app comes back to the front (the window's app.focus), repeated focuses within its cooldown collapsing into at most two probes; a task card plugin with a button opens a popover showing its card's task. Only a task card's plugin may call ui.moveTask (which moves its task as dragging the card does) and ui.alert (which shows the board's alert); from the conversation sidebar or the board's sidebar they are unavailable, and so is the composer from a task card, the same in `plugin render`, which records each call in hostCalls, and in the window. The Plugins menu lists the card's built-ins, and disabling the built-in Pull request mode removes the card's mode pill while installed task card plugins stay, until it is enabled again. A turn's move of its task, on Codex and on Claude, is published to the services from the provider's own callbacks, and no move is dropped. Plugins have no ui.resolveConflicts any more (Green mode fixes pull request conflicts): `typeof Playhouse.ui.resolveConflicts` is undefined in `plugin render` and in the window.
+    // case-contract: test_plugin_task_card_placement_events_and_throttle | A plugin installed at the taskItem placement (inline or as a button) is valid and runs with its card's task as `props.task`. Playhouse.on delivers app events to a plugin's listeners: task.statusChanged with {taskID, from, to} when its task moves between columns, app.focus when the app comes to the front, and plugin.stateChanged with {pluginID, key, value} when a saved value changes; `plugin render --event @<name>[:json]` reports how many listeners heard each, and the function Playhouse.on returns stops listening. Playhouse.throttle(fn, seconds) runs the first call at once and collapses the calls made within its cooldown into one trailing call with the latest arguments when the cooldown ends. `plugin event <name> [--payload <json>]` hands an app event to the built-in plugins' services; an unknown name is invalid_argument and a payload that is not a JSON object is a usage error. In the window, an installed task card plugin renders on every card, a Backlog card included, in the bottom row beside the built-in mode pill, which a Backlog card in a repository shows too so its mode can be preset (with no other pull request controls yet; with an installed plugin showing, the Backlog card keeps that row below its time), shows its task's status, hears the task move to Review and probes through its throttle, and probes through it again when the app comes back to the front (the window's app.focus), repeated focuses within its cooldown collapsing into at most two probes; a task card plugin with a button opens a popover showing its card's task. Only a task card's plugin may call ui.moveTask (which moves its task as dragging the card does) and ui.alert (which shows the board's alert); from the conversation sidebar or the board's sidebar they are unavailable, and so is the composer from a task card, the same in `plugin render`, which records each call in hostCalls, and in the window. The Plugins menu lists the card's built-ins, and disabling the built-in Pull request mode removes the card's mode pill while installed task card plugins stay, until it is enabled again. A turn's move of its task, on Codex and on Claude, is published to the services from the provider's own callbacks, and no move is dropped. Plugins have no ui.resolveConflicts any more (Green mode fixes pull request conflicts): `typeof Playhouse.ui.resolveConflicts` is undefined in `plugin render` and in the window.
     func test_plugin_task_card_placement_events_and_throttle() throws {
         codexFixtureExecutable = try makeCodexFixture(emptyQuestions: false).path
         try writeInstalledPlugin("card-probe", source: Self.taskCardPluginSource, placement: "taskItem", presentation: "inline", name: "Card Probe", icon: "eye")
@@ -1884,7 +1897,13 @@ Playhouse.render(h(CardButton));
         let status = cardRow.descendants(matching: .any)["card-status"]
         XCTAssertTrue(surface.waitToExist(timeout: 10), "An installed task card plugin shows on every card, a Backlog one too.")
         XCTAssertTrue(waitUntil({ self.pluginText(status) == "Backlog" }, timeout: 10), "The Backlog card's plugin gets its task: \(pluginText(status))")
-        XCTAssertFalse(element("task-pr-mode-\(taskID)").exists, "A Backlog card has no built-in pull request controls yet.")
+        XCTAssertTrue(cardRow.descendants(matching: .any)["task-pr-mode-\(taskID)"].waitToExist(timeout: 10),
+                      "A Backlog card in a repository shows the mode pill beside the plugin, so its mode can be preset.")
+        XCTAssertFalse(element("task-create-pr-\(taskID)").exists, "A Backlog card has no other built-in pull request controls yet.")
+        // With an installed plugin showing, a Backlog card keeps its plugins on their own row below the time.
+        let backlogTime = element("task-created-time-\(taskID)")
+        XCTAssertTrue(backlogTime.waitToExist(timeout: 5), "The Backlog card shows its time.")
+        XCTAssertGreaterThanOrEqual(surface.frame.minY, backlogTime.frame.maxY, "A Backlog card with an installed plugin keeps its plugins below the time.")
         attachElementScreenshot(card, named: "Task card plugin on a Backlog card")
         // Manual mode: the move to Review below opens no pull request.
         _ = try runCLI(["plugin", "state", "--id", "pull-request-mode", "--key", taskID, "--value", #""manual""#])
@@ -1934,7 +1953,8 @@ Playhouse.render(h(CardButton));
         XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "value == %@", "Raised from the task card.")).firstMatch.exists)
         attachScreenshot(named: "A task card plugin's ui.alert")
         alert.buttons["OK"].click()
-        XCTAssertTrue(waitForDisappearance(alert))
+        // The sheet's dismissal animation can take several seconds on a loaded host.
+        XCTAssertTrue(waitForDisappearance(alert, timeout: 15), "OK closes the card plugin's alert.")
         // The board's alert can close the popover behind it; reopened, the plugin renders afresh.
         let popoverStayed = buttonTask.exists
         if !popoverStayed { entry.click() }

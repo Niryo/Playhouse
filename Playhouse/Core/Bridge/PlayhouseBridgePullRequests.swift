@@ -94,9 +94,68 @@ extension PlayhouseBridgeRuntime {
                 "records": try .encoding(records),
                 "status": .string(try taskManager.taskModel(taskID).status.rawValue)
             ])
+        // The task's mode as its card's pill shows it, and choosing one as the
+        // pill does. A task in any column takes a mode, so a Backlog one can
+        // be preset; the plugin's service acts on it only in Review.
+        case "task.pr.mode.get", "task.pr.mode.set":
+            let task = try taskManager.taskModel(request.requiredUUID("taskID"))
+            if request.command == "task.pr.mode.set" {
+                let mode = try Self.pullRequestMode(named: request.requiredString("mode"))
+                Self.savePullRequestMode(mode, of: task, settings: settings)
+            }
+            return Self.pullRequestModeValue(of: task, settings: settings)
         default:
             throw BridgeCommandError(code: "unsupported_command", message: "Unsupported pull request command: \(request.command).")
         }
+    }
+
+    /// A mode by the name a person gives it (`green` for autopilot), or invalid_argument.
+    package static func pullRequestMode(named name: String) throws -> PullRequestMode {
+        guard let mode = PullRequestMode(name: name) else {
+            throw BridgeCommandError(code: "invalid_argument", message: "Unknown pull request mode \"\(name)\". Use \(PullRequestMode.names).")
+        }
+        return mode
+    }
+
+    /// Saves a task's mode in the `pull-request-mode` plugin's state, the same
+    /// value its card's pill saves, so its service hears it as it hears the pill.
+    package static func savePullRequestMode(_ mode: PullRequestMode, of task: BoardTask, settings: WorkspaceSettingsManager) {
+        let scheduleSourceTaskID = task.scheduleSourceTaskID?.uuidString
+        savePluginState(
+            BuiltInPlugins.pullRequestModeID, key: task.id.uuidString,
+            value: mode.storedValue(scheduleSourceTaskID: scheduleSourceTaskID), settings: settings
+        )
+        PlayhouseDiagnostics.record("plugin.pull_request_mode.saved", fields: [
+            "taskID": task.id.uuidString, "mode": mode.rawValue, "status": task.status.rawValue
+        ])
+    }
+
+    /// The task's resolved mode: its own, else its schedule's, else Manual.
+    package static func pullRequestModeValue(of task: BoardTask, settings: WorkspaceSettingsManager) -> BridgeValue {
+        let state = settings.pluginState(BuiltInPlugins.pullRequestModeID)
+        let mode = PullRequestMode.resolve(state: state, taskID: task.id.uuidString, scheduleSourceTaskID: task.scheduleSourceTaskID?.uuidString)
+        return .object([
+            "taskID": .string(task.id.uuidString),
+            "mode": .string(mode.name),
+            "label": .string(mode.label),
+            "description": .string(mode.helpText),
+            // Whether the plugin runs: a disabled one keeps the mode but acts on nothing.
+            "enabled": .boolean(!settings.disabledPluginIDs.contains(BuiltInPlugins.pullRequestModeID))
+        ])
+    }
+
+    /// Stores one of a plugin's values (null removes it), as `plugin.state.set`
+    /// does: the plugin's service hears the change (the pull request mode
+    /// starts following a task switched to Green in Review), and windows
+    /// reload their plugins at the new revision, so every mounted copy gets
+    /// the new `props.state`.
+    @discardableResult
+    package static func savePluginState(
+        _ id: String, key: String, value: PluginValue, settings: WorkspaceSettingsManager
+    ) -> (state: [String: PluginValue], revision: Int) {
+        let state = settings.setPluginState(id, key: key, value: value)
+        PluginServiceHost.publish(.stateChanged(pluginID: id, key: key, value: value))
+        return (state, settings.bumpPluginsRevision())
     }
 }
 
