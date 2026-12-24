@@ -207,7 +207,7 @@ package struct TaskItemActions {
 /// Rows, top to bottom: the tags (the epic's, then the task's labels), the title, the live progress report, the schedule,
 /// the status message, the time with the token counter (and, on a Backlog card
 /// that hasn't started, its Send arrow on the right while the pointer is over the card, after
-/// the mode pill when only built-in plugins show there, `pluginsInline`), then the row of
+/// the mode pill, also shown only then, when only built-in plugins show there, `pluginsInline`), then the row of
 /// task card plugins (`PluginPlacement.taskItem`) on the right, among them
 /// the built-in pull request controls and mode pill.
 package struct TaskItemView: PHView {
@@ -328,7 +328,11 @@ package struct TaskItemView: PHView {
                     // The Send arrow's target overhangs its 10 pt arrow by 8 points on each side, so
                     // the plugins keep 12 points from the arrow to stay clear of its hover capsule.
                     AtomStack(props: StackProps(axis: "h", spacing: 12)) {
-                        pluginRow
+                        // Like the Send arrow, the mode pill shows only while the pointer is over the
+                        // card; it keeps its place hidden, taking no clicks and not announced.
+                        AtomStack(props: StackProps(axis: "h"), common: AtomCommon(opacity: hovering ? 1 : 0, passThrough: !hovering, decorative: !hovering)) {
+                            pluginRow
+                        }
                         sendButton
                     }
                 } else {

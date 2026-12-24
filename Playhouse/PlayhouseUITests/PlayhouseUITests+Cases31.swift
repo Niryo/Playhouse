@@ -318,6 +318,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitForDisappearance(boardPlaceholder))
         XCTAssertTrue(waitForDisappearance(cardPlaceholder), "Leaving the mode removes the task card's placeholder.")
         XCTAssertFalse(try pluginMode())
+        // Back on the time row, the pill shows only while the pointer is over its card.
+        element("task-card-\(repoTaskID)").hover()
         XCTAssertTrue(waitUntil({ abs(repoPill.frame.midY - repoTime.frame.midY) < 6 }, timeout: 5),
                       "Out of the mode, the repository card's pill returns to its time row: \(repoPill.frame) vs \(repoTime.frame)")
 
