@@ -94,6 +94,21 @@ swift build "${scratch[@]}" --product playhouse-daemon
 binary_directory="$(swift build "${scratch[@]}" --show-bin-path)"
 ln -sfn /work/Playhouse/Resources/PluginRuntime "${binary_directory}/PluginRuntime"
 cli="${binary_directory}/playhouse-cli"
+if [[ "$mode" == electron ]]; then
+  source /src/scripts/app-profile.sh
+  playhouse_load_app_profile /src
+  mkdir /tmp/electron-bin
+  cp "$cli" "$binary_directory/playhouse-daemon" /tmp/electron-bin/
+  playhouse_write_linux_build_identity /tmp/electron-bin "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.electron"
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends curl unzip nodejs libgtk-3-0t64 libnss3 libasound2t64
+  cp -R /src/electron /tmp/electron
+  chown -R ubuntu:ubuntu /tmp/electron
+  cd /tmp/electron
+  runuser -u ubuntu -- env PLAYHOUSE_BIN=/tmp/electron-bin bash /src/scripts/linux/electron-smoke.sh
+  cp Alpha.png Beta.png /ui-results/
+  exit 0
+fi
 if [[ "$mode" == bridge ]]; then
   # The bridge suite's CLI and daemon carry this worktree's test identity (scripts/app-profile.sh).
   source /src/scripts/app-profile.sh

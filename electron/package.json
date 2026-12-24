@@ -1,0 +1,36 @@
+{
+  "name": "playhouse",
+  "private": true,
+  "main": "out/main/index.js",
+  "scripts": {
+    "build": "electron-vite build",
+    "check": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
+    "start": "pnpm build && node start.mjs",
+    "test:wire": "tsc --noEmit false --outDir out/wire --module commonjs --moduleResolution node --skipLibCheck --strict --target es2022 --allowJs src/main/bridge.ts && node --test bridge.test.mjs",
+    "test": "pnpm test:wire && pnpm build && node smoke.mjs",
+    "pack": "pnpm build && electron-builder --config electron-builder.cjs --dir"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6",
+    "@types/node": "^22",
+    "electron": "45.7.0",
+    "electron-vite": "^4",
+    "playwright": "^1.66.0",
+    "svelte-check": "^4",
+    "typescript": "^5",
+    "vite": "^7",
+    "electron-builder": "^26"
+  },
+  "dependencies": {
+    "svelte": "^5",
+    "@tanstack/svelte-query": "^6"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  },
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.28.2"
+}

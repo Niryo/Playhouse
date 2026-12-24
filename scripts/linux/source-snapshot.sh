@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from the source worktree. Include working-tree edits and omit deleted files.
 set -euo pipefail
-git ls-files -z --cached --others --exclude-standard -- Playhouse Vendor scripts LICENSE |
+git ls-files -z --cached --others --exclude-standard -- Playhouse Vendor scripts LICENSE electron |
   python3 -c '
 import os, pathlib, sys, tarfile
 with tarfile.open(sys.argv[1], "w:gz") as archive:
