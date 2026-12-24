@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { renameSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs'
+import { renameSync, copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -22,6 +22,15 @@ export function development(directory) {
   for (const tool of ['playhouse-cli', 'playhouse-daemon']) {
     copyFileSync(join(source, tool), join(bin, tool + '.new'))
     renameSync(join(bin, tool + '.new'), join(bin, tool))
+  }
+  // The daemon runs catalog pages and plugins from the plugin runtime it ships with: the bundle's
+  // Resources/PluginRuntime on macOS, a PluginRuntime folder beside the executables on Linux.
+  const runtime = mac ? join(source, '../Resources/PluginRuntime') : join(source, 'PluginRuntime')
+  const runtimeLink = mac ? join(contents, 'Resources/PluginRuntime') : join(bin, 'PluginRuntime')
+  if (existsSync(runtime)) {
+    mkdirSync(join(runtimeLink, '..'), { recursive: true })
+    rmSync(runtimeLink, { recursive: true, force: true })
+    symlinkSync(realpathSync(runtime), runtimeLink)
   }
   if (mac) {
     writeFileSync(join(contents, 'Info.plist'),

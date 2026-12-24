@@ -1,0 +1,33 @@
+{
+  "description": "The board test_whole_screen_appearance seeds through the CLI and the task-status seeder, in this order, on every platform. The macOS and GTK cases spell it out in captureScreenFixtures; the Electron Playwright port reads it from here, and scripts/check-electron-parity.py fails when a string here is missing from either native case.",
+  "initial": [
+    {"key": "review", "title": "Review import performance", "repository": "primary"},
+    {"key": "document", "title": "Document the export options"}
+  ],
+  "tasks": [
+    {"key": "longTitle", "title": "Migrate the settings storage to the new schema and keep every saved preference readable by older builds"},
+    {"key": "shortcuts", "title": "Add keyboard shortcuts for column navigation"},
+    {"key": "illustration", "title": "Polish the empty board illustration"},
+    {"key": "profile", "title": "Profile the transcript renderer"},
+    {"key": "cache", "title": "Cache repository suggestions per folder"},
+    {"key": "wording", "title": "Confirm the release notes wording"},
+    {"key": "resize", "title": "Fix the flaky sidebar resize"},
+    {"key": "spacing", "title": "Tighten the composer's line height and spacing so long drafts scroll without jumping"},
+    {"key": "colors", "title": "Ship the label colors"}
+  ],
+  "statuses": [
+    {"status": "In Progress", "tasks": ["profile", "cache"]},
+    {"status": "Waiting Response", "tasks": ["wording"]},
+    {"status": "Review", "tasks": ["resize", "spacing"]},
+    {"status": "Done", "tasks": ["colors"]}
+  ],
+  "labels": [
+    {"name": "Storage", "tasks": ["longTitle", "profile"]},
+    {"name": "Needs design", "tasks": ["illustration", "spacing"]}
+  ],
+  "epic": {"title": "Board polish", "tasks": ["shortcuts", "illustration"], "expanded": true},
+  "schedules": [
+    {"task": "longTitle", "prompt": "Summarize the day.", "repeat": "daily", "time": "09:00", "title": "Daily summary"},
+    {"task": "shortcuts", "prompt": "Write the weekly report.", "repeat": "weekly", "weekday": "fri", "time": "17:15", "title": "Weekly report"}
+  ]
+}

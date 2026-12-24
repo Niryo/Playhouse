@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Compare Electron's screen and atom captures with the native macOS references.
+
+The Playwright port of test_whole_screen_appearance writes <artifacts>/whole_screen_appearance/<fixture>.png
+at the native fixtures' canvas and scale. This builds a comparison manifest from the parity
+matrix (every visual fixture whose Electron gate is not pending, with the matrix's mode and
+limits) and runs the shared comparator against scripts/screen-snapshots/macos, writing
+<artifacts>/comparison/{report.html,report.md,results.json} plus a side-by-side PNG per fixture.
+It fails when a compared fixture has no capture or misses its gate; pending fixtures are listed
+as outstanding.
+
+    python3 electron/parity/compare.py <artifacts>
+
+With --atoms the runners also write <artifacts>/atom_snapshots/<fixture>.png (capture-atoms.mjs),
+which it compares with scripts/atom-snapshots/macos by each atom fixture's Electron gate into
+<artifacts>/comparison-atoms.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+MATRIX = ROOT / "electron/parity/matrix.json"
+SCREENS = ROOT / "scripts/screen-snapshots"
+COMPARATOR = ROOT / "scripts/atom-snapshots/compare.py"
+ATOMS = ROOT / "scripts/atom-snapshots/catalog-fixtures.json"
+ATOM_REFERENCES = ROOT / "scripts/atom-snapshots/macos"
+LIMITS = ("maxChannelDelta", "maxChangedFraction", "maxSizeDelta")
+
+
+def manifest(matrix, screens):
+    fixtures = []
+    for native in screens["fixtures"]:
+        entry = matrix["visual"].get(native["id"], {})
+        mode = entry.get("electron", "pending")
+        if mode == "pending":
+            continue
+        fixture = {key: native[key] for key in ("id", "screen", "crop", "element", "requiresForeground") if key in native}
+        fixture.update({"comparison": mode, "platforms": ["macos", "linux"],
+                        "reason": entry.get("reason", "")})
+        fixture.update({key: entry[key] for key in LIMITS if key in entry})
+        fixtures.append(fixture)
+    return fixtures
+
+
+def atom_manifest(matrix, atoms):
+    """The atom fixtures whose Electron gate is not pending, with the matrix's mode and limits."""
+    fixtures = []
+    for native in atoms["fixtures"]:
+        entry = matrix["visual"].get(f"atom:{native['id']}", {})
+        mode = entry.get("electron", "pending")
+        if mode == "pending":
+            continue
+        fixture = {key: native[key] for key in ("id", "requiresForeground") if key in native}
+        fixture.update({"comparison": mode, "platforms": ["macos", "linux"], "reason": entry.get("reason", "")})
+        fixture.update({key: entry[key] for key in LIMITS if key in entry})
+        fixtures.append(fixture)
+    return fixtures
+
+
+def compare_atoms(matrix, artifacts):
+    """Compares the atom snapshots capture-atoms.mjs wrote (--atoms) with the macOS references."""
+    captures = artifacts / "atom_snapshots"
+    if not captures.is_dir():
+        return 0
+    atoms = json.loads(ATOMS.read_text(encoding="utf-8"))
+    fixtures = atom_manifest(matrix, atoms)
+    if not fixtures:
+        print("No Electron atom fixture is compared yet.")
+        return 0
+    report = artifacts / "comparison-atoms"
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+        json.dump({"fixtures": fixtures}, handle)
+    result = subprocess.run([sys.executable, COMPARATOR, "--manifest", handle.name, "--reference", ATOM_REFERENCES,
+                             "--candidate", captures, "--output", report], check=False)
+    Path(handle.name).unlink()
+    if (report / "results.json").exists():
+        side_by_side(report)
+        results = json.loads((report / "results.json").read_text())
+        for item in results if isinstance(results, list) else results.get("results", []):
+            print(f"atom:{item['id']}: {item['status']} · changed {item.get('changedFraction', 0):.2%} · "
+                  f"visibly changed {item.get('visiblyChangedFraction', 0):.2%}")
+    pending = sum(1 for name, entry in matrix["visual"].items() if name.startswith("atom:") and entry.get("electron") == "pending")
+    print(f"Electron atom fixtures compared: {len(fixtures)}; pending: {pending}. Report: {report / 'report.html'}")
+    return result.returncode
+
+
+def side_by_side(report):
+    from PIL import Image
+    # The shared comparator names its candidate linux.png; here it is Electron's capture.
+    for pair in sorted(path for path in report.iterdir() if path.is_dir()):
+        native, electron = pair / "macos.png", pair / "linux.png"
+        if not (native.is_file() and electron.is_file()):
+            continue
+        with Image.open(native) as reference, Image.open(electron) as candidate:
+            canvas = Image.new("RGB", (reference.width + candidate.width + 12, max(reference.height, candidate.height)), "#777777")
+            canvas.paste(reference, (0, 0))
+            canvas.paste(candidate, (reference.width + 12, 0))
+            canvas.save(pair / "side-by-side.png")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("artifacts", type=Path, help="The Playwright artifacts folder (PLAYHOUSE_ELECTRON_ARTIFACTS).")
+    args = parser.parse_args()
+    matrix = json.loads(MATRIX.read_text(encoding="utf-8"))
+    screens = json.loads((SCREENS / "fixtures.json").read_text(encoding="utf-8"))
+    atom_status = compare_atoms(matrix, args.artifacts)
+    screen_status = compare_screens(matrix, screens, args.artifacts)
+    return screen_status or atom_status
+
+
+def compare_screens(matrix, screens, artifacts):
+    captures = artifacts / screens["case"].removeprefix("test_")
+    report = artifacts / "comparison"
+    fixtures = manifest(matrix, screens)
+    pending = sorted(name for name, entry in matrix["visual"].items()
+                     if entry.get("electron") == "pending" and not name.startswith("atom:"))
+    if not fixtures:
+        print("No Electron visual fixture is compared yet.")
+        return 0
+    # Only the whole-screen case captures the fixtures; a run that did not select it has nothing to compare.
+    if not captures.is_dir():
+        print(f"{screens['case']} did not run; no Electron screen capture to compare.")
+        return 0
+    missing = sorted(fixture["id"] for fixture in fixtures if not (captures / f"{fixture['id']}.png").is_file())
+    if missing:
+        print(f"{screens['case']} wrote no capture for {', '.join(missing)}. It captures only on a display that fits "
+              f"the {screens['size'][0]} × {screens['size'][1]} canvas with room for the window frame "
+              "(Tart: PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200; Linux: Xvfb at 1920x1200).",
+              file=sys.stderr)
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+        json.dump({"fixtures": fixtures}, handle)
+    result = subprocess.run([sys.executable, COMPARATOR, "--manifest", handle.name, "--reference", SCREENS / "macos",
+                             "--candidate", captures, "--output", report], check=False)
+    Path(handle.name).unlink()
+    if (report / "results.json").exists():
+        side_by_side(report)
+        results = json.loads((report / "results.json").read_text())
+        for item in results if isinstance(results, list) else results.get("results", []):
+            print(f"{item['id']}: {item['status']} · changed {item.get('changedFraction', 0):.2%} · "
+                  f"visibly changed {item.get('visiblyChangedFraction', 0):.2%}")
+    print(f"Electron fixtures compared: {len(fixtures)}; pending ports: {len(pending)} screen fixtures.")
+    return result.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

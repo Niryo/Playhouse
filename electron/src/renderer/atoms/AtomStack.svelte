@@ -1,0 +1,117 @@
+<!--
+  Stack (AtomStack): a column (axis v, the default), row (h) or layers (z) of atoms, spaced
+  `spacing` apart (SwiftUI's default 8) and aligned by `align`. A fill, stroke, corner, capsule,
+  material, clip or shadow prop draws a surface behind the children, which the frame and padding
+  prop size; the children then sit at the start of the axis and at `align` across it, or centered
+  both ways when `align` is center or unset, while a fixed size without a stretch centers the
+  hugging stack in it. Without a surface a fixed or stretched frame places the hugging stack inside
+  it at frameAlign, as SwiftUI's frame does; a stack holding a flexible child (flexibility) grows to
+  the frame along that axis, as SwiftUI proposes the frame's size to it. Without `spacing`, two
+  stacked Texts sit on each other's line boxes and other neighbors 8 apart, as SwiftUI's adaptive
+  spacing on macOS. `textSize` and `textColor` set the font size and color its texts inherit.
+-->
+<script lang="ts">
+  import AtomChildren from './AtomChildren.svelte'
+  import AtomOutline from './AtomOutline.svelte'
+  import { color, paint } from './color'
+  import { accessibility, css, flexibility, frameAlignment, frameStyle, parentAxis, setParentAxis, type Axis } from './common'
+  import { fontStyle } from '../design/typography'
+  import type { PluginNode } from './types'
+
+  let { node, atom = 'Stack' }: { node: PluginNode; atom?: string } = $props()
+  const prop = $derived(node.props ?? {})
+  const parent = parentAxis()
+  // svelte-ignore state_referenced_locally
+  const axis: Axis = node.props?.axis === 'h' ? 'h' : node.props?.axis === 'z' ? 'z' : 'v'
+  setParentAxis(axis)
+
+  const surface = $derived(prop.fill != null || prop.fillOpacity != null || prop.stroke != null || prop.strokeOpacity != null ||
+    prop.strokeWidth != null || prop.dash != null || prop.cornerRadius != null || prop.capsule != null ||
+    prop.material != null || prop.clip != null || prop.shadow != null)
+  const framed = $derived(prop.width != null || prop.height != null || prop.fillWidth === true || prop.fillHeight === true ||
+    prop.maxWidth != null || prop.maxHeight != null)
+  const spacing = $derived(typeof prop.spacing === 'number' ? prop.spacing : 8)
+  const adaptive = $derived(typeof prop.spacing !== 'number' && axis === 'v')
+  const stretched = $derived(prop.fillWidth === true || prop.fillHeight === true || prop.maxWidth != null || prop.maxHeight != null)
+  /** A surface with only a fixed size centers the hugging stack in it, as SwiftUI's frame does. */
+  const wrapped = $derived(framed && (!surface || ((prop.width != null || prop.height != null) && !stretched)))
+  /** The inner stack grows to the frame along each axis where a child is flexible. */
+  const grow = $derived.by(() => {
+    if (!wrapped) return ''
+    const flex = flexibility({ ...node, props: { ...prop, width: undefined, height: undefined, fillWidth: undefined,
+      fillHeight: undefined, maxWidth: undefined, maxHeight: undefined } }, parent)
+    return css(flex.width && 'flex:1 1 auto;min-width:0', flex.height && 'align-self:stretch;min-height:0', 'max-width:100%;max-height:100%')
+  })
+
+  /** Where the children sit across the axis (align-items) and along it (justify-content). */
+  const layout = $derived.by(() => {
+    const align = prop.align
+    if (axis === 'h') {
+      const cross = align === 'top' ? 'flex-start' : align === 'bottom' ? 'flex-end' : align === 'baseline' ? 'baseline' : 'center'
+      return `flex-direction:row;align-items:${cross};gap:${spacing}px`
+    }
+    if (axis === 'z') {
+      const [justify, place] = frameAlignment(align, 'center')
+      return `display:grid;justify-items:${justify === 'flex-start' ? 'start' : justify === 'flex-end' ? 'end' : 'center'};` +
+        `align-items:${place === 'flex-start' ? 'start' : place === 'flex-end' ? 'end' : 'center'}`
+    }
+    const cross = align === 'leading' ? 'flex-start' : align === 'trailing' ? 'flex-end' : 'center'
+    return `flex-direction:column;align-items:${cross};gap:${spacing}px`
+  })
+
+  /** A surface centers its children both ways when align is center or unset. */
+  const placement = $derived.by(() => {
+    if (!surface || axis === 'z') return ''
+    const centered = prop.align == null || prop.align === 'center'
+    return centered ? 'justify-content:center' : 'justify-content:flex-start'
+  })
+
+  const surfaceStyle = $derived.by(() => {
+    if (!surface) return ''
+    const radius = prop.capsule === true ? '9999px' : `${prop.cornerRadius ?? 0}px`
+    const out = [prop.topCorners === true ? `border-radius:${radius} ${radius} 0 0` : `border-radius:${radius}`]
+    const fill = paint(prop.fill, prop.fillOpacity)
+    if (fill) out.push(`background:${fill}`)
+    if (prop.material != null) out.push('background:color-mix(in srgb, var(--ph-color-window) 78%, transparent);backdrop-filter:blur(20px) saturate(1.6)')
+    if (prop.stroke != null || prop.strokeOpacity != null || prop.strokeWidth != null || prop.dash != null) {
+      const stroke = paint(prop.stroke ?? 'primary', prop.strokeOpacity) ?? 'var(--ph-color-primary)'
+      const width = typeof prop.strokeWidth === 'number' ? prop.strokeWidth : 1
+      // The border draws inside the shape, as strokeBorder does, and never takes the pointer.
+      out.push(Array.isArray(prop.dash) && prop.dash.length ? `outline:${width}px dashed ${stroke};outline-offset:-${width}px`
+        : `box-shadow:inset 0 0 0 ${width}px ${stroke}`)
+    }
+    if (typeof prop.shadow === 'number') {
+      const shadow = `${prop.shadowX ?? 0}px ${prop.shadowY ?? 0}px ${prop.shadow}px rgb(0 0 0 / ${prop.shadowOpacity ?? 0.33})`
+      out.push(out.some(part => part.startsWith('box-shadow')) ? '' : `box-shadow:${shadow}`)
+    }
+    if (prop.clip === true) out.push('overflow:hidden')
+    return out.filter(Boolean).join(';')
+  })
+
+  const text = $derived(css(fontStyle({ size: prop.textSize }), prop.textColor != null && `color:${color(prop.textColor)}`))
+  const role = $derived(prop.summary === true || prop.combine === true || prop.group === true ? 'group' : undefined)
+  const collapsed = $derived(prop.collapsed === true ? 'height:0;overflow:hidden' : '')
+</script>
+
+{#if wrapped}
+  <!-- The frame is a box around the hugging stack, which it places at frameAlign. -->
+  <div class="ph-atom frame" data-atom={atom} {...accessibility(prop)} {role} data-scroll-id={prop.scrollID}
+    style={css(surfaceStyle, frameStyle(prop, { axis: parent, stretchAlignment: surface ? 'center' : undefined, minIncludesPadding: surface }), text, collapsed)}>
+    <div class="stack" class:adaptive style={css(layout, grow)}><AtomChildren nodes={node.children} /></div>
+    <AtomOutline {atom} />
+  </div>
+{:else}
+  <div class="ph-atom stack" class:adaptive data-atom={atom} {role} data-scroll-id={prop.scrollID} {...accessibility(prop)}
+    style={css(layout, placement, surfaceStyle, frameStyle(prop, { axis: parent, stretchAlignment: 'center', minIncludesPadding: surface }), text, collapsed)}>
+    <AtomChildren nodes={node.children} />
+    <AtomOutline {atom} />
+  </div>
+{/if}
+
+<style>
+  .stack { display: flex; box-sizing: border-box; min-width: 0; }
+  .stack > :global(*) { grid-area: 1 / 1; }
+  /* SwiftUI's adaptive spacing puts no gap between two stacked Texts. */
+  .stack.adaptive > :global([data-atom='Text'] + [data-atom='Text']) { margin-top: calc(-1 * var(--ph-stack-gap, 8px)); }
+  .frame { display: flex; justify-content: var(--ph-frame-justify, center); align-items: var(--ph-frame-align, center); }
+</style>
