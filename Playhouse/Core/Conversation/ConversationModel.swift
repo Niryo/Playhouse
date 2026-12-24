@@ -589,6 +589,7 @@ package struct ConversationRuntimeSnapshot: Codable, Equatable {
     package var activeTaskIDs: [String] = []
     /// Distinguishes adjacent watched turns even if a runtime sample misses the idle interval.
     package var activeTurnGenerations: [String: UUID]?
+    package var waitingReplyTurns: [String: String]?
     /// The active conversations whose turn can be paused right now.
     package var interruptibleThreadIDs: [String] = []
     /// Conversations whose most recent turn was paused rather than finished.
@@ -613,6 +614,7 @@ package struct ConversationRuntimeSnapshot: Codable, Equatable {
         slice.activeThreadIDs = activeThreadIDs.filter(threadIDs.contains)
         slice.activeTaskIDs = activeTaskIDs.filter { $0 == taskID }
         if let generation = activeTurnGenerations?[taskID] { slice.activeTurnGenerations = [taskID: generation] }
+        if let turn = waitingReplyTurns?[taskID] { slice.waitingReplyTurns = [taskID: turn] }
         slice.interruptibleThreadIDs = interruptibleThreadIDs.filter(threadIDs.contains)
         slice.interruptedThreadIDs = interruptedThreadIDs.filter(threadIDs.contains)
         slice.pendingUserInput = pendingUserInput.filter { threadIDs.contains($0.key) }
@@ -669,6 +671,9 @@ package struct ConversationRuntimeSnapshot: Codable, Equatable {
         if !ConversationManager.unstreamedHistoryRevisions.isEmpty {
             snapshot.unstreamedHistoryRevisions = Dictionary(uniqueKeysWithValues:
                 ConversationManager.unstreamedHistoryRevisions.map { ($0.key.uuidString, $0.value) })
+        }
+        if !PromptSuggestions.waitingReplyTurns.isEmpty {
+            snapshot.waitingReplyTurns = PromptSuggestions.waitingReplyTurns
         }
         snapshot.activeThreadIDs = active.sorted()
         let generations = ConversationTurnEvents.activeGenerations

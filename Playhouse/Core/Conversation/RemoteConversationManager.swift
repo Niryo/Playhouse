@@ -51,6 +51,11 @@ package struct RemoteConversationManager {
     package func savedUserInputRequest(taskID: UUID) throws -> ConversationUserInputRequest? { try store.savedUserInputRequest(taskID: taskID) }
     package func answeredAsyncQuestionIDs(taskID: UUID) throws -> [String] { try store.answeredAsyncQuestionIDs(taskID: taskID) }
     package func promptSuggestion(taskID: UUID) async -> PromptSuggestion? { await store.promptSuggestionInBackground(taskID: taskID) }
+    package func sendWaitingReply(taskID: UUID, turnID: String) async throws {
+        _ = try await daemon.call("conversation.suggestion.send", [
+            "taskID": id(taskID), "expectedWaitTurnID": .string(turnID)
+        ])
+    }
     package func queueMessage(taskID: UUID, text: String, imageDataURLs: [String] = []) throws -> QueuedConversationMessage {
         try PlayhouseDiagnostics.operation("app.conversation_queue", fields: [
             "taskID": taskID.uuidString, "messageUTF8Bytes": String(text.utf8.count),

@@ -147,6 +147,11 @@ package enum PromptSuggestions {
     /// reports one shortly after its turn's result, so it can arrive after the turn ended.
     @MainActor
     private static var native: [String: (text: String, launchedAt: Date)] = [:]
+    @MainActor
+    static func markWaitingReply(_ taskID: UUID, turnID: String) {
+        waitingReplyTurns[taskID.uuidString] = turnID
+    }
+
     /// The inline suggestion of each task's latest final answer.
     @MainActor
     private static var inline: [UUID: String] = [:]
@@ -154,6 +159,10 @@ package enum PromptSuggestions {
     /// reads: a reminder turn after it may answer with nothing to show.
     @MainActor
     private static var answers: [UUID: (turnID: String, text: String)] = [:]
+    /// Only a completed answer followed by a command wait can offer a reply during an active send.
+    @MainActor
+    private(set) static var waitingReplyTurns: [String: String] = [:]
+
     /// Raised whenever a task's suggestion becomes stale (a turn starts, the user dismisses it),
     /// so a resolution still running for an older turn drops its result.
     @MainActor
@@ -193,6 +202,7 @@ package enum PromptSuggestions {
     /// follows the conversation.
     @MainActor
     package static func invalidate(_ taskID: UUID, turnStarting: Bool) {
+        waitingReplyTurns[taskID.uuidString] = nil
         generations[taskID, default: 0] += 1
         inline[taskID] = nil
         answers[taskID] = nil
@@ -281,15 +291,24 @@ extension ConversationManager {
 
     /// Sends the task's suggestion as the user's next message.
     package func sendPromptSuggestion(
-        taskID: UUID,
+        taskID: UUID, expectedWaitTurnID: String? = nil,
         onUpdate: @escaping (ConversationUpdate) -> Void = { _ in }
     ) async throws -> ConversationHistory {
         _ = try tasks.conversationSubject(taskID)
-        guard !ConversationTurnEvents.isActive(taskID) else {
-            throw BridgeCommandError(code: "turn_active", message: "The task's agent is still working; send the suggestion once its turn ends.")
+        let waitingTurn = PromptSuggestions.waitingReplyTurns[taskID.uuidString]
+        if let expectedWaitTurnID, expectedWaitTurnID != waitingTurn {
+            throw BridgeCommandError(code: "no_suggestion", message: "That suggested reply has expired.")
         }
         guard let suggestion = try promptSuggestion(taskID: taskID) else {
             throw BridgeCommandError(code: "no_suggestion", message: "The task has no suggested next prompt.")
+        }
+        if let waitingTurn, waitingTurn == suggestion.turnID {
+            _ = try queueMessage(taskID: taskID, text: suggestion.text)
+            clearPromptSuggestion(taskID: taskID, turnStarting: false)
+            return try await history(taskID: taskID)
+        }
+        guard !ConversationTurnEvents.isActive(taskID) else {
+            throw BridgeCommandError(code: "turn_active", message: "The task's agent is still working.")
         }
         return try await send(taskID: taskID, text: suggestion.text, onUpdate: onUpdate)
     }
@@ -297,7 +316,7 @@ extension ConversationManager {
     /// Resolves the suggestion that follows a task's finished turn, in the background: the
     /// provider's own, else the inline tag, else Playhouse's minimal fallback call. A turn that
     /// starts meanwhile makes the result stale, and it is dropped.
-    package func resolvePromptSuggestion(taskID: UUID, completedClient: ConversationProviderClient? = nil) {
+    package func resolvePromptSuggestion(taskID: UUID, completedClient: ConversationProviderClient? = nil, duringWait: Bool = false) {
         let generation = PromptSuggestions.generation(taskID)
         let inline = PromptSuggestions.takeInline(taskID)
         let notedAnswer = PromptSuggestions.takeAnswer(taskID)
@@ -310,7 +329,7 @@ extension ConversationManager {
         let client = completedClient ?? client(for: task)
         guard !client.wasLastTurnInterrupted(threadID: threadID),
               (try? transcripts.readState(taskID).pendingUserInputRequest) == nil,
-              let (turnID, answer) = notedAnswer ?? latestAnswer(taskID: taskID) else { return }
+              let (turnID, answer) = notedAnswer ?? (duringWait ? nil : latestAnswer(taskID: taskID)) else { return }
         let helper = clients.client(for: provider)
         let nativeWait = PromptSuggestions.nativeWait
         // The fallback call runs with this request's environment and diagnostics routing.
@@ -335,12 +354,14 @@ extension ConversationManager {
             }
             guard let resolved, PromptSuggestions.generation(taskID) == generation,
                   task.activeConversationID == threadID, task.conversationProvider == provider,
-                  !ConversationTurnEvents.isActive(taskID), settingsManager.promptSuggestionsEnabled else { return }
+                  duringWait || !ConversationTurnEvents.isActive(taskID), settingsManager.promptSuggestionsEnabled else { return }
+            if duringWait && (isSuperseded(taskID: taskID, client: client) || userTookOverConversation(taskID: taskID, client: client)) { return }
             do {
                 try transcripts.mutate(taskID, turns: .none) { $0.promptSuggestion = resolved }
             } catch {
                 return
             }
+            if duringWait { PromptSuggestions.markWaitingReply(taskID, turnID: turnID) }
             PlayhouseDiagnostics.record("prompt_suggestion.stored", fields: [
                 "taskID": taskID.uuidString, "provider": provider.rawValue, "source": resolved.source.rawValue
             ])

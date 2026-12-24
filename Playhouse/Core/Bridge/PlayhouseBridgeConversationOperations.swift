@@ -48,7 +48,9 @@ extension PlayhouseBridgeRuntime {
                 tasks: taskManager, clients: conversationClients(), settingsManager: settings, defersHistoryImages: request.defersHistoryImages,
                     defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
             )
-            let history = try await conversations.sendPromptSuggestion(taskID: request.requiredUUID("taskID")) { update in
+            let history = try await conversations.sendPromptSuggestion(
+                taskID: request.requiredUUID("taskID"), expectedWaitTurnID: request.arguments["expectedWaitTurnID"]?.string
+            ) { update in
                 if let payload = try? Self.value(update) {
                     eventHandler(BridgeEvent(requestID: request.id, type: update.type, payload: payload))
                 }

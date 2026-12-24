@@ -598,8 +598,11 @@ extension ConversationManager {
         client: ConversationProviderClient
     ) async -> ProviderBackgroundWaitEnd {
         tasks.setWaitedBackgroundJobs(taskID, jobs)
+        resolvePromptSuggestion(taskID: taskID, completedClient: client, duringWait: true)
         try? tasks.activateConversationTurnOutcome(taskID)
         defer {
+            // The next private results turn or user turn owns the next suggestion.
+            clearPromptSuggestion(taskID: taskID, turnStarting: false)
             tasks.clearConversationTurnOutcome(taskID)
             tasks.setWaitedBackgroundJobs(taskID, [])
             Self.bumpVisibleRevision(taskID)

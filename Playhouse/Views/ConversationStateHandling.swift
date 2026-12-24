@@ -627,18 +627,20 @@ extension TaskConversationView {
         answeredAsyncQuestionIDs = Set((try? conversationManager.answeredAsyncQuestionIDs(taskID: task.id)) ?? [])
     }
 
-    /// The daemon stores a turn's suggestion after the turn ends and raises the revision. Read
-    /// off the main actor, and only between turns: a turn clears it as it starts.
+    /// Skip progress revisions unless the daemon has a reply for a completed answer.
     package func refreshPromptSuggestion() {
         guard !isReadOnly else { return }
-        guard !providerTurnIsActive else {
+        let waitingTurn = waitingReplyTurnID
+        guard !providerTurnIsActive || waitingTurn != nil else {
             if composerDraft.promptSuggestion != nil { composerDraft.promptSuggestion = nil }
             return
         }
         let taskID = task.id
         Task { @MainActor in
             let suggestion = await conversationManager.promptSuggestion(taskID: taskID)
-            guard task.id == taskID, !providerTurnIsActive, suggestion != composerDraft.promptSuggestion else { return }
+            guard task.id == taskID, waitingTurn == waitingReplyTurnID,
+                  !providerTurnIsActive || waitingTurn != nil,
+                  suggestion != composerDraft.promptSuggestion else { return }
             composerDraft.promptSuggestion = suggestion
         }
     }

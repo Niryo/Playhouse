@@ -415,11 +415,11 @@ class BridgeTestCases07:
         self.assertEqual(len(outlasting_state["running"]), 1, "Playhouse does not end a command it merely stopped waiting for.")
         self.assertEqual(outlasting_state["terminated"], [])
 
-    # case-contract: test_codex_follow_up_queued_during_background_wait_runs_next | A follow-up the user queues while a task waits for a command its Codex turn left running ends the wait at once: the follow-up is the next turn the provider receives, ahead of any results or recovery prompt, and the command is neither terminated nor forgotten. When the follow-up's turn ends without a stopping outcome the task stays In Progress and Playhouse waits for the same command again, with no further prompt. When the command ends, its real exit status and output are delivered once in one private results turn, and the outcome Codex reports there settles the task in Review. The follow-up appears once in history.
+    # case-contract: test_codex_follow_up_queued_during_background_wait_runs_next | A completed answer shows a suggestion while the command runs. Only an explicit click or --send queues it. A follow-up the user queues while a task waits for a command its Codex turn left running ends the wait at once: the follow-up is the next turn the provider receives, ahead of any results or recovery prompt, and the command is neither terminated nor forgotten. When the follow-up's turn ends without a stopping outcome the task stays In Progress and Playhouse waits for the same command again, with no further prompt. When the command ends, its real exit status and output are delivered once in one private results turn, and the outcome Codex reports there settles the task in Review. The follow-up appears once in history.
     def test_codex_follow_up_queued_during_background_wait_runs_next(self):
         results_marker = "background work results"
         recovery_marker = "ended without reporting a task outcome"
-        follow_up = "Also keep the fixture log."
+        follow_up = self.NATIVE_SUGGESTION
         task_id = self.create_task("Follow-up while waiting", roots=[self.primary])["id"]
         environment = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(self.data_directory / "codex-fixture-unique-turns-background-queue")}
 
@@ -430,7 +430,11 @@ class BridgeTestCases07:
         try:
             self.wait_for_background_fixture(executable, lambda state: len(state["running"]) == 1 and state["listCalls"] >= 2, "The command should be waited for before the follow-up.")
             self.assertEqual(len(self.background_fixture_turns(executable)), 1)
-            self.assert_success(self.call_cli("conversation", "queue", task_id, "--message", follow_up)[0])
+            suggestion = self.wait_for_suggestion(task_id, environment)
+            self.assertEqual((suggestion["source"], suggestion["text"]), ("native", follow_up))
+            self.assertEqual(len(self.background_fixture_turns(executable)), 1, "The suggestion waits for the user.")
+            self.assertEqual(status(), "In Progress")
+            self.assert_success(self.call_cli("conversation", "suggestion", task_id, "--send", extra_environment=environment)[0])
             turns = self.wait_for(
                 lambda: (lambda turns: turns if len(turns) >= 2 else None)(self.background_fixture_turns(executable)),
                 "The queued follow-up should end the wait and run as the next turn.", timeout=30)
