@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CatalogRender, MoveOptions, Outcome, Settings, Task } from '../api'
+import type { CatalogRender, Epic, Label, MemberTask, MoveOptions, Organize, Outcome, Schedule, ScheduleRequest, Settings, Task } from '../api'
 
 import type { profile } from '../../profile.mjs'
 
@@ -42,12 +42,102 @@ function pullRequests(record: Record<string, unknown>): { number: number; url: s
   return [...found].map(([url, number]) => ({ url, number }))
 }
 
+const ids = (value: unknown) => Array.isArray(value) ? value.filter(isID) as string[] : []
+const presets = ['hourly', 'daily', 'weekdays', 'weekly']
+
+/** A record's schedule (TaskScheduleRecord), narrowed. */
+function schedule(value: unknown): Schedule | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, any>
+  if (record.kind !== 'once' && record.kind !== 'recurring') return undefined
+  const recurrence = record.recurrence && presets.includes(record.recurrence.preset) ? {
+    preset: record.recurrence.preset, hour: Number(record.recurrence.hour) || 0, minute: Number(record.recurrence.minute) || 0,
+    weekday: typeof record.recurrence.weekday === 'number' ? record.recurrence.weekday : undefined
+  } : undefined
+  return {
+    kind: record.kind, scheduledAt: text(record.scheduledAt), summary: text(record.summary) ?? '', prompt: text(record.prompt),
+    paused: record.paused === true, lastRunTaskID: isID(record.lastRunTaskID) ? record.lastRunTaskID : undefined, recurrence
+  }
+}
+
+/** An epic's or label's member (EpicTaskRecord). */
+function member(value: unknown): MemberTask {
+  const record = (value ?? {}) as Record<string, unknown>
+  if (!isID(record.id) || typeof record.title !== 'string' || typeof record.status !== 'string') throw Error('Invalid member task')
+  return { id: record.id as string, title: record.title, status: record.status }
+}
+const color = (value: unknown) => typeof value === 'string' && /^#[0-9A-Fa-f]{6}$/.test(value) ? value : '#8591A8'
+
+export function epic(value: unknown): Epic {
+  const record = (value ?? {}) as Record<string, any>
+  if (!isID(record.id) || typeof record.title !== 'string') throw Error('Invalid epic')
+  const count = (key: string) => Number.isInteger(record.progress?.[key]) ? record.progress[key] as number : 0
+  return {
+    id: record.id, title: record.title, color: color(record.color), isExpanded: record.isExpanded === true,
+    progress: { waiting: count('waiting'), started: count('started'), done: count('done') },
+    tasks: Array.isArray(record.tasks) ? record.tasks.map(member) : []
+  }
+}
+
+export function label(value: unknown): Label {
+  const record = (value ?? {}) as Record<string, any>
+  if (!isID(record.id) || typeof record.name !== 'string') throw Error('Invalid label')
+  return { id: record.id, name: record.name, color: color(record.color), tasks: Array.isArray(record.tasks) ? record.tasks.map(member) : [] }
+}
+
+/** The arguments `schedule set` takes for what the composer's hint chose. */
+function scheduleArguments(request: ScheduleRequest): Record<string, unknown> {
+  const prompt = request.prompt === undefined ? {} : { prompt: request.prompt }
+  if (request.prompt !== undefined && (typeof request.prompt !== 'string' || request.prompt.length > 1_000_000)) throw Error('Invalid prompt')
+  if (request.kind === 'once') {
+    if (typeof request.at !== 'string' || Number.isNaN(Date.parse(request.at))) throw Error('Invalid schedule time')
+    return { kind: 'once', at: request.at, ...prompt }
+  }
+  if (request.kind !== 'recurring' || typeof request.title !== 'string' || request.title.length > 10_000 || !presets.includes(request.repeat) ||
+    typeof request.time !== 'string' || !/^\d{2}:\d{2}$/.test(request.time) || !Number.isInteger(request.minute) || request.minute < 0 || request.minute > 59 ||
+    (request.weekday !== undefined && (!Number.isInteger(request.weekday) || request.weekday < 1 || request.weekday > 7))) throw Error('Invalid schedule')
+  return {
+    kind: 'recurring', title: request.title, repeat: request.repeat, time: request.time, minute: request.minute,
+    ...(request.repeat === 'weekly' ? { weekday: String(request.weekday ?? 2) } : {}), ...prompt
+  }
+}
+
+/** Checks an organizing operation and returns its bridge command and arguments. */
+export function organizeRequest(operation: Organize): [string, Record<string, unknown>] {
+  const value = (operation ?? {}) as Record<string, any>
+  const requireIDs = (key: string, list: unknown) => {
+    if (!Array.isArray(list) || list.length === 0 || list.length > 500 || !list.every(isID)) throw Error(`Invalid ${key}`)
+    return list as string[]
+  }
+  const name = (key: string) => {
+    if (typeof value[key] !== 'string' || value[key].length > 10_000) throw Error(`Invalid ${key}`)
+    return value[key] as string
+  }
+  const id = (key: string) => {
+    if (!isID(value[key])) throw Error(`Invalid ${key}`)
+    return value[key] as string
+  }
+  switch (value.op) {
+    case 'epic.create': return ['epic.create', { title: name('title'), taskIDs: value.taskIDs?.length ? requireIDs('taskIDs', value.taskIDs) : [] }]
+    case 'epic.rename': return ['epic.rename', { epicID: id('epicID'), title: name('title') }]
+    case 'epic.add': case 'epic.remove': return [value.op, { epicID: id('epicID'), taskIDs: requireIDs('taskIDs', value.taskIDs) }]
+    case 'epic.expand': case 'epic.collapse': case 'epic.done': return [value.op, { epicID: id('epicID') }]
+    case 'epic.delete': return ['epic.delete', { epicID: id('epicID'), deleteTasks: value.deleteTasks === true }]
+    case 'label.create': return ['label.create', { name: name('name'), taskIDs: value.taskIDs?.length ? requireIDs('taskIDs', value.taskIDs) : [] }]
+    case 'label.add': case 'label.remove': return [value.op, { labelID: id('labelID'), taskIDs: requireIDs('taskIDs', value.taskIDs) }]
+    case 'task.dependency.add': return ['task.dependency.add', { taskID: id('taskID'), dependencyIDs: requireIDs('dependencyIDs', value.dependencyIDs) }]
+    case 'schedule.set': return ['schedule.set', { taskID: id('taskID'), ...scheduleArguments(value.schedule) }]
+    case 'schedule.clear': case 'schedule.pause': case 'schedule.resume': case 'schedule.run-now': return [value.op, { taskID: id('taskID') }]
+    default: throw Error('Invalid operation')
+  }
+}
+
 /** A task record as the renderer sees it: the fields the board and the conversation shell read. */
 export function task(value: unknown): Task {
   const record = (value ?? {}) as Record<string, unknown>
-  const { id, title, status, savedPrompt, conversationProvider, progressLabel, progressDetail, progressType, schedule } = record
+  const { id, title, status, savedPrompt, conversationProvider, progressLabel, progressDetail, progressType, schedule: saved } = record
   if (!isID(id) || typeof title !== 'string' || typeof status !== 'string') throw Error('Invalid task')
-  const once = schedule && typeof schedule === 'object' && (schedule as any).kind === 'once' ? text((schedule as any).scheduledAt) : undefined
+  const once = saved && typeof saved === 'object' && (saved as any).kind === 'once' ? text((saved as any).scheduledAt) : undefined
   return {
     id: id as string, title, status,
     savedPrompt: typeof savedPrompt === 'string' ? savedPrompt : undefined,
@@ -59,7 +149,16 @@ export function task(value: unknown): Task {
     totalInProgressSeconds: typeof record.totalInProgressSeconds === 'number' ? record.totalInProgressSeconds : 0,
     offersBacklogStart: record.offersBacklogStart === true,
     scheduledAt: once,
-    pullRequests: pullRequests(record)
+    pullRequests: pullRequests(record),
+    epicID: isID(record.epicID) ? record.epicID as string : undefined,
+    labelIDs: ids(record.labelIDs),
+    dependencyIDs: ids(record.dependencyIDs),
+    schedule: schedule(record.schedule),
+    repositories: (Array.isArray(record.repositoryWorktrees) ? record.repositoryWorktrees as any[] : [])
+      .map(worktree => typeof worktree?.repositoryPath === 'string' ? worktree.repositoryPath.split('/').filter(Boolean).pop() : undefined)
+      .filter((name): name is string => typeof name === 'string'),
+    // BoardTask.isExistingConversation, computed by the daemon.
+    existingConversation: record.existingConversation === true
   }
 }
 
@@ -202,6 +301,59 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       return outcome(async () => {
         await startup
         return task(await request('task.start', undefined, { taskID }, operationTimeout))
+      })
+    },
+    async epics(): Promise<Epic[]> {
+      await startup
+      const result = await request('epic.list')
+      if (!Array.isArray(result)) throw Error('Invalid epic list')
+      return result.map(epic)
+    },
+    async labels(): Promise<Label[]> {
+      await startup
+      const result = await request('label.list')
+      if (!Array.isArray(result)) throw Error('Invalid label list')
+      return result.map(label)
+    },
+    async scheduledTasks(): Promise<Task[]> {
+      await startup
+      const result = await request('schedule.list') as { tasks?: unknown }
+      if (!Array.isArray(result?.tasks)) throw Error('Invalid schedule list')
+      return result.tasks.map(task)
+    },
+    async task(taskID: string): Promise<Task | null> {
+      requireID(taskID)
+      await startup
+      try {
+        return task(await request('task.get', undefined, { taskID }))
+      } catch (error) {
+        if (error instanceof BridgeError && error.code === 'not_found') return null
+        throw error
+      }
+    },
+    async dependencies(taskID: string): Promise<MemberTask[]> {
+      requireID(taskID)
+      await startup
+      const result = await request('task.dependency.list', undefined, { taskID }) as { dependencies?: unknown }
+      if (!Array.isArray(result?.dependencies)) throw Error('Invalid dependencies')
+      return result.dependencies.map(member)
+    },
+    dependencyChoices(taskID: string, search: string): Promise<Outcome<MemberTask[]>> {
+      requireID(taskID)
+      if (typeof search !== 'string' || search.length > 1000) throw Error('Invalid search')
+      return outcome(async () => {
+        await startup
+        const result = await request('task.dependency.choices', undefined, { taskID, search }) as { choices?: unknown }
+        if (!Array.isArray(result?.choices)) throw Error('Invalid dependency choices')
+        return result.choices.map(member)
+      })
+    },
+    /** An epic, label, dependency or schedule change from the board or the conversation, as the CLI runs it. */
+    organize(operation: Organize): Promise<Outcome<unknown>> {
+      const [command, args] = organizeRequest(operation)
+      return outcome(async () => {
+        await startup
+        return await request(command, undefined, args, operationTimeout)
       })
     },
     /** The composer's draft (the task's saved prompt while unsent), as the native Back saves it. */

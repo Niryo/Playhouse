@@ -639,7 +639,7 @@ package final class PlayhouseBridgeRuntime {
             case "task.start":
                 let scheduler = TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
                 result = try Self.value(try await scheduler.startFromBacklog(request.requiredUUID("taskID")))
-            case "task.dependency.list", "task.dependency.add", "task.dependency.remove", "task.dependency.start-ready":
+            case "task.dependency.list", "task.dependency.choices", "task.dependency.add", "task.dependency.remove", "task.dependency.start-ready":
                 result = try await dependencyOperation(request, taskManager: taskManager) {
                     TaskScheduler(tasks: taskManager, conversations: ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings))
                 }

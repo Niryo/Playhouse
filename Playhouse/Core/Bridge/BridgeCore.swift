@@ -560,6 +560,8 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
     package var inProgressStartedAt: Date? = nil
     /// A Backlog task that hasn't started, whose board card offers the Send arrow (`BoardTask.offersBacklogStart`).
     package var offersBacklogStart: Bool? = nil
+    /// The composer continues a conversation (`BoardTask.isExistingConversation`): it schedules one-time messages only.
+    package var existingConversation: Bool? = nil
 
     /// Accepts any conversation owner: a board task, or the standalone chat, which reports
     /// empty workspace roots and worktrees because it has none.
@@ -576,6 +578,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
         totalInProgressSeconds = task.totalInProgressSeconds
         inProgressStartedAt = task.status == .inProgress ? task.inProgressStartedAt : nil
         offersBacklogStart = boardTask?.offersBacklogStart ?? false
+        existingConversation = boardTask?.isExistingConversation ?? true
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement
         authoredPluginID = (task as? StandaloneChat)?.authoredPluginID
         pluginAuthoringName = (task as? StandaloneChat)?.pluginAuthoringName

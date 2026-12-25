@@ -264,6 +264,13 @@ extension PlayhouseCLI {
                 case "list":
                     guard arguments.count == 1, !arguments[0].hasPrefix("--") else { throw CLIError.usage("Use: playhouse task dependency list <task-id>") }
                     return BridgeRequest(command: "task.dependency.list", arguments: ["taskID": .string(arguments[0])])
+                case "choices":
+                    let usage = "Use: playhouse task dependency choices <task-id> [--search <text>]"
+                    guard let id = arguments.first, !id.hasPrefix("--") else { throw CLIError.usage(usage) }
+                    let flags = try parseFlags(Array(arguments.dropFirst()), valueFlags: ["--search"])
+                    return BridgeRequest(command: "task.dependency.choices", arguments: [
+                        "taskID": .string(id), "search": .string(flags["--search"]?.last ?? "")
+                    ])
                 case "add", "remove":
                     let usage = "Use: playhouse task dependency \(action) <task-id> --on <task-id> [--on <task-id>...]"
                     guard let id = arguments.first, !id.hasPrefix("--") else { throw CLIError.usage(usage) }

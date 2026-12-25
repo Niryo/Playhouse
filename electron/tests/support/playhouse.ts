@@ -145,6 +145,38 @@ export class Playhouse {
   }
 
   /**
+   * A Claude Code protocol fixture named for its case, as installClaudeFixtureExecutable installs
+   * scripts/install-ui-provider-fixtures.sh's claude-fixture-ui: the fixture and its modules in
+   * this profile, in a folder marked as the test's own so the daemon runs it.
+   */
+  claudeFixture(name: string): string {
+    const directory = join(this.root, 'fixtures', 'claude')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, '.playhouse-claude-fixture-owner'), 'Playhouse test owns this Claude Code protocol fixture (v1).\n')
+    const sources = join(repositoryRoot, 'scripts/fixtures')
+    for (const module of readdirSync(sources).filter(name => /_fixture_.*\.py$/.test(name))) {
+      copyFileSync(join(sources, module), join(directory, module))
+    }
+    const executable = join(directory, name)
+    copyFileSync(join(sources, 'claude-code-fixture.py'), executable)
+    chmodSync(executable, 0o755)
+    rmSync(executable + '.history', { force: true })
+    return executable
+  }
+
+  /** The turns a Claude fixture recorded (`<executable>.history`), oldest first. */
+  claudeTurns(executable: string): { userText?: string; arguments: string[]; sessionID?: string }[] {
+    const history = executable + '.history'
+    if (!existsSync(history)) return []
+    try { return JSON.parse(readFileSync(history, 'utf8')).turns ?? [] } catch { return [] }
+  }
+
+  /** claudeFixturePrompts: what each recorded turn sent. */
+  claudePrompts(executable: string): string[] {
+    return this.claudeTurns(executable).map(turn => turn.userText).filter((text): text is string => typeof text === 'string')
+  }
+
+  /**
    * A path as the daemon reports it. Foundation's standardized file URLs drop the /private of an
    * existing /private/tmp or /private/var path, which this profile's resolved root starts with.
    */

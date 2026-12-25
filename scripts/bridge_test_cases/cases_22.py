@@ -957,6 +957,7 @@ class BridgeTestCases22:
         self.assertEqual(scheduled["status"], "Backlog")
         fresh = self.assert_success(self.call_cli("task", "get", task_id)[0])
         self.assertEqual(fresh["schedule"]["scheduledAt"], self.schedule_iso(fire_at), "The schedule persists across fresh reads.")
+        self.assertFalse(fresh["existingConversation"], "A Backlog task with no session starts its conversation, so it can schedule a recurring run.")
         self.assertIn(task_id, [task["id"] for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]], "A one-time schedule stays on the board.")
         self.assertEqual([task["id"] for task in self.assert_success(self.call_cli("schedule", "list")[0])["tasks"]], [task_id])
         self.assertEqual(self.fixture_user_prompts(executable), [], "Scheduling starts no turn.")
@@ -998,6 +999,7 @@ class BridgeTestCases22:
         self.assertIsNone(finished.get("schedule"), "Firing clears the schedule.")
         self.assertIn("Tell me a story.", self.fixture_user_prompts(executable), "The scheduled prompt reaches the provider.")
         original_session_id = finished["claudeSessionID"]
+        self.assertTrue(finished["existingConversation"], "A task with a session continues its conversation: it schedules one-time messages only.")
 
         again = self.assert_success(self.call_cli(
             "schedule", "tick", "--now", self.schedule_iso(fire_at + datetime.timedelta(minutes=40)), extra_environment=environment

@@ -8,6 +8,10 @@ extension PlayhouseBridgeRuntime {
         switch request.command {
         case "task.dependency.list":
             return try Self.value(try taskManager.dependencies(of: request.requiredUUID("taskID")))
+        case "task.dependency.choices":
+            let id = try request.requiredUUID("taskID")
+            let choices = try await taskManager.dependencyChoices(for: id, matching: request.arguments["search"]?.string ?? "")
+            return .object(["taskID": .string(id.uuidString), "choices": try Self.value(choices)])
         case "task.dependency.add", "task.dependency.remove":
             let id = try request.requiredUUID("taskID")
             let dependencyIDs = try Self.dependencyIDs(request)

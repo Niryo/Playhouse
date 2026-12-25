@@ -8,7 +8,8 @@
  */
 import { tick } from 'svelte'
 
-export type Route = { kind: 'board' } | { kind: 'task'; id: string; isNew: boolean }
+/** A task's route; `scheduleHint` opens its composer's schedule hint on that kind (Scheduled Tasks' New Task). */
+export type Route = { kind: 'board' } | { kind: 'task'; id: string; isNew: boolean; scheduleHint?: 'recurring' }
 export type Page = 'settings'
 
 /** The data-testid of the element that had focus, so a later return can focus it again. */
@@ -39,12 +40,12 @@ export class Navigation {
   private pageOpener: string | undefined
 
   /** Opens a task's conversation over the board; a new task is the one New Task just created. */
-  openTask(id: string, isNew = false) {
+  openTask(id: string, isNew = false, scheduleHint?: 'recurring') {
     if (this.route.kind === 'board') this.taskOpener = focusedTestID()
     // Opening a task from the archive closes it, as natively.
     this.archiveShown = false
     this.page = null
-    this.route = { kind: 'task', id, isNew }
+    this.route = { kind: 'task', id, isNew, scheduleHint }
   }
 
   /** Back to Kanban: the board shows again as it was, with focus on what opened the task. */

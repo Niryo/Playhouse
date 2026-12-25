@@ -107,6 +107,8 @@ package enum CLICommandCatalog {
         command("task dependency add", "<task-id> --on <task-id> [--on <task-id>...]",
                 "Make a task wait for other tasks: a Backlog task starts once each dependency has merged all its linked pull requests, or is Done if it has none.", board),
         command("task dependency remove", "<task-id> --on <task-id> [--on <task-id>...]", "Stop a task waiting for other tasks.", board),
+        command("task dependency choices", "<task-id> [--search <text>]",
+                "List the tasks a task could wait for, by title or ID, as the Add dependencies dialog does.", internalUse),
         command("task dependency start-ready", "", "Start every Backlog task whose dependencies are satisfied.", internalUse),
         command("task delete", "<task-id> [--if-empty]", "Delete a task or discard it only if it is an empty pending task.", chat),
         command("task delete-check", "<task-id>", "Report whether deleting a task needs the user's confirmation.", internalUse),

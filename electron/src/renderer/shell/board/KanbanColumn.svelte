@@ -1,6 +1,6 @@
 <!--
   A board column (KanbanColumnView): its atom-built frame (model.ts columnTree) with the cards in
-  its `cards` slot, newest first. While a card this column can receive is dragged (a Waiting
+  its `cards` slot, newest first, under the Backlog's epics. While a card this column can receive is dragged (a Waiting
   Response or Blocked card over Review), a dashed drop target in the column's accent covers it,
   bolder while the card is over it; dropping moves the card here.
 -->
@@ -11,19 +11,24 @@
   import { setSlots } from '../../atoms/slots'
   import { accents, cardSpacing, columnModel, columnTree, statusKey, type Status } from './model'
   import TaskCard from './TaskCard.svelte'
+  import EpicItem from './EpicItem.svelte'
+  import type { CardHandlers } from './cards'
+  import type { BacklogEpic, CardTags, EpicActions } from './organize'
 
-  type CardHandlers = {
-    open: (task: Task) => void; menu: (task: Task, id: string) => void; start: (task: Task) => void
-    dragStarted: (task: Task) => void; dragEnded: () => void
-  }
-  let { status, tasks, minHeight, accepts, add, drop, cards }: {
-    status: Status; tasks: Task[]; minHeight: number
+  let { status, tasks, epics = [], epicActions, tagsFor, minHeight, accepts, add, drop, cards }: {
+    status: Status; tasks: Task[]
+    /** The Backlog's epics, shown above its other cards. */
+    epics?: BacklogEpic[]
+    epicActions: (item: BacklogEpic) => EpicActions
+    tagsFor: (task: Task, insideEpic: boolean) => CardTags
+    minHeight: number
     /** A card this column can receive is being dragged. */
     accepts: boolean
     add: () => void; drop: (taskID: string) => void; cards: CardHandlers
   } = $props()
 
-  const built = $derived(columnTree(columnModel(status, tasks.length), minHeight, add))
+  const count = $derived(tasks.length + epics.reduce((sum, item) => sum + item.waiting.length, 0))
+  const built = $derived(columnTree(columnModel(status, count, epics.length > 0), minHeight, add))
   setParentAxis('v')
   setDispatch((node, event, value) => built.builder.dispatch(node, event, value))
   setSlots({ cards: cardList })
@@ -47,12 +52,17 @@
 </script>
 
 {#snippet cardList()}
+  {#each epics as item (item.epic.id)}
+    <EpicItem {item} actions={epicActions(item)} {tagsFor} {cards} />
+  {/each}
+  {#if tasks.length}
   <div class="cards" style:gap="{cardSpacing}px">
     {#each tasks as task (task.id)}
-      <TaskCard {task} open={() => cards.open(task)} menu={id => cards.menu(task, id)} start={() => cards.start(task)}
+      <TaskCard {task} tags={tagsFor(task, false)} open={() => cards.open(task)} menu={id => cards.menu(task, id)} start={() => cards.start(task)}
         dragStarted={() => cards.dragStarted(task)} dragEnded={cards.dragEnded} />
     {/each}
   </div>
+  {/if}
 {/snippet}
 
 <section class="column" data-testid="column-{statusKey(status)}" aria-label={status} style:min-height="{minHeight}px"

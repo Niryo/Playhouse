@@ -30,10 +30,7 @@ package struct ComposerSchedule: Equatable {
         if kind == .recurring, title.isEmpty, !Self.placeholderTitles.contains(taskTitle) { title = taskTitle }
     }
 
-    package static func isExistingConversation(_ task: BoardTask) -> Bool {
-        task.activeConversationID != nil || task.pendingSubmittedPrompt != nil
-            || !(task.status == .backlog || task.status == .blocked)
-    }
+    package static func isExistingConversation(_ task: BoardTask) -> Bool { task.isExistingConversation }
 
     package init?(task: BoardTask) {
         guard let kind = task.scheduleKind else { return nil }

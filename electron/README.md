@@ -16,8 +16,8 @@ pnpm test
 File → New Window opens another view of the same board. New Task opens
 the new pending task's conversation, and an existing card opens its
 task's. The conversation shows the saved prompt in its composer; Back saves
-the draft. Conversation execution, repository choice, epics, labels and
-scheduling belong to later ports.
+the draft. Conversation execution and repository choice belong to later
+ports.
 
 ## Window chrome and navigation
 
@@ -52,7 +52,8 @@ app's catalog page over the board is left to the plugins port.
 KanbanBoardView and TaskItemView compose atoms: the column order and stacking (Blocked over
 Backlog, Waiting Response over In Progress, then Review), the Waiting Response tint, each card's
 title, live progress row, status message, working or idle time, the Send arrow for a Backlog task
-it can start, and its context menu (Move to Done, Move to Review, Rename, Delete). The board
+it can start, its epic and label tags, its clock badge, and its context menu (Move to Done, Move to
+Review, Add to Epic, Labels, Rename, Delete). The board
 refetches tasks on the daemon's events, so a status, progress or title change from the CLI or an
 agent shows at once, and a restart reads the same store. A card drags (HTML5, carrying its task
 ID) onto a column or the Done drawer at the right edge, which opens while a Waiting Response,
@@ -61,6 +62,30 @@ deletes go through the same bridge operations as the CLI (`task move`, `task ren
 `task start`, `task delete`); their failures and the unmerged pull request and discard-changes
 confirmations raise the native alerts (`shell/Alert.svelte`). Command-F opens the board search,
 and `shell/DoneArchive.svelte` pages and searches Done tasks 40 at a time.
+
+## Epics, labels, dependencies and scheduling
+
+`shell/board/organize.ts` builds the Backlog's epics (EpicItemView: the card in its color, the
+header that opens and closes it, the waiting, in progress and done counts and their task lists,
+the green check, Rename Epic and Delete Epic in its right-click menu), the card tags, Add to Epic
+and the Labels sheet as atom trees; `shell/board/EpicItem.svelte` puts the waiting tasks' cards in
+the open epic and `shell/board/TreeSheet.svelte` presents the sheets. Every change goes through
+the daemon's `epic`, `label`, `task dependency` and `schedule` operations, the CLI's, through one
+validated `organize` IPC call (`organizeRequest` in `src/main/bridge.ts`).
+
+The task header shows the status and, beside it, the Dependencies button
+(`shell/DependencyLinks.svelte`): a popover of status-colored links that open their tasks, and
+Add dependencies, whose choices the daemon lists (`task dependency choices`) and which reports a
+refused save, such as a cycle, in the sheet. A Blocked task's status message sits below them.
+
+The composer's schedule button and Send (`shell/ComposerSchedule.svelte`, with
+`shell/board/schedule.ts` for the hint's state and wording) arm a one-time or recurring schedule,
+which Send saves with the draft (`schedule set`); Done saves a moved time on a task already
+scheduled, and Remove clears it. The sidebar's Scheduled Tasks button opens
+`shell/board/ScheduledTasks.svelte`, the plugin's popover: its rows open, pause and resume, run
+now, open the last run and delete (after the plugin's confirmation inside the popover), and New
+Task opens a task with the hint on Recurring. Sending a message from the composer belongs to the
+conversation port, so Send stays disabled until a schedule is armed.
 
 ## Design system and atoms
 
