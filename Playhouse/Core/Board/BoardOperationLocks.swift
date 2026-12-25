@@ -79,8 +79,8 @@ extension BoardTaskManager {
     }
 
     package func hasReservation(at url: URL, purpose: String) throws -> Bool {
-        let lockURL = url.standardizedFileURL
-        let key = lockURL.path
+        let lockURL = url.standardized
+        let key = TaskOperationLockGate.key(for: lockURL)
         guard !TaskOperationLockGate.isHeld(key) else { return true }
 
         let descriptor = POSIX.open(lockURL.path, O_RDWR | O_CLOEXEC)
@@ -271,7 +271,7 @@ extension BoardTaskManager {
         timeout: Duration? = nil,
         operation: @MainActor () async throws -> T
     ) async throws -> T {
-        let orderedURLs = Array(Set(lockURLs.map { $0.standardizedFileURL }))
+        let orderedURLs = Array(Set(lockURLs.map { $0.standardized }))
             .sorted { $0.path < $1.path }
         var acquiredKeys: [String] = []
         var descriptors: [Int32] = []
@@ -279,7 +279,7 @@ extension BoardTaskManager {
 
         do {
             for lockURL in orderedURLs {
-                let key = lockURL.path
+                let key = TaskOperationLockGate.key(for: lockURL)
                 guard await TaskOperationLockGate.acquire(key, timeout: fileDeadline.map { .seconds(max(0, $0.timeIntervalSinceNow)) }) else {
                     throw FileLockTimeoutError(purpose: purpose)
                 }

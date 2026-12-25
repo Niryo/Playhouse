@@ -556,6 +556,10 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
     package var dependenciesMetAt: Date? = nil
     /// Seconds the task has spent In Progress in earlier stretches; the card shows it as its total running time.
     package var totalInProgressSeconds: Double? = nil
+    /// When the current In Progress stretch began; a board card counts its working time up from it.
+    package var inProgressStartedAt: Date? = nil
+    /// A Backlog task that hasn't started, whose board card offers the Send arrow (`BoardTask.offersBacklogStart`).
+    package var offersBacklogStart: Bool? = nil
 
     /// Accepts any conversation owner: a board task, or the standalone chat, which reports
     /// empty workspace roots and worktrees because it has none.
@@ -570,6 +574,8 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
         dependencyIDs = boardTask?.dependencyIDs ?? []
         dependenciesMetAt = boardTask?.dependenciesMetAt
         totalInProgressSeconds = task.totalInProgressSeconds
+        inProgressStartedAt = task.status == .inProgress ? task.inProgressStartedAt : nil
+        offersBacklogStart = boardTask?.offersBacklogStart ?? false
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement
         authoredPluginID = (task as? StandaloneChat)?.authoredPluginID
         pluginAuthoringName = (task as? StandaloneChat)?.pluginAuthoringName

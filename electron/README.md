@@ -16,8 +16,8 @@ pnpm test
 File → New Window opens another view of the same board. New Task opens
 the new pending task's conversation, and an existing card opens its
 task's. The conversation shows the saved prompt in its composer; Back saves
-the draft. Conversation execution, repository choice and the rest of the
-native board belong to later ports.
+the draft. Conversation execution, repository choice, epics, labels and
+scheduling belong to later ports.
 
 ## Window chrome and navigation
 
@@ -45,6 +45,22 @@ hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" 
 conversation, composer, Skills page, Settings and standalone chat show only their frames here;
 their ports fill them in. The Plugin Catalog stays a window on both platforms; the Linux
 app's catalog page over the board is left to the plugins port.
+
+## Board and task lifecycle
+
+`shell/board/model.ts` builds each column and card as an atom tree, the way the native
+KanbanBoardView and TaskItemView compose atoms: the column order and stacking (Blocked over
+Backlog, Waiting Response over In Progress, then Review), the Waiting Response tint, each card's
+title, live progress row, status message, working or idle time, the Send arrow for a Backlog task
+it can start, and its context menu (Move to Done, Move to Review, Rename, Delete). The board
+refetches tasks on the daemon's events, so a status, progress or title change from the CLI or an
+agent shows at once, and a restart reads the same store. A card drags (HTML5, carrying its task
+ID) onto a column or the Done drawer at the right edge, which opens while a Waiting Response,
+Blocked or Review card is held. Moves, renames (`shell/board/RenameSheet.svelte`), starts and
+deletes go through the same bridge operations as the CLI (`task move`, `task rename`,
+`task start`, `task delete`); their failures and the unmerged pull request and discard-changes
+confirmations raise the native alerts (`shell/Alert.svelte`). Command-F opens the board search,
+and `shell/DoneArchive.svelte` pages and searches Done tasks 40 at a time.
 
 ## Design system and atoms
 
@@ -116,3 +132,13 @@ PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200 \
   scripts/test-ui-tart.sh --electron [--case ID]
 scripts/test-linux-remote.sh electron /tmp/electron-results [--case ID]
 ```
+
+The Linux runner downloads, installs and builds nothing for these runs. On the Mac,
+`scripts/linux/electron-bundle.sh` runs `pnpm check` and `pnpm build` and sends the built `out/`
+with every run. It also prepares a dependencies archive (`node_modules` plus the
+checksum-verified Electron Linux x64 runtime), cached in `~/Library/Caches/Playhouse/electron-linux`
+by lockfile and installed in a staging directory from the lockfile alone. The runner keeps
+that archive by content digest, so it is uploaded only when the lockfile changes. The app
+archive is byte-stable, so an unchanged rerun transfers nothing for either archive.
+Node, the libraries Electron loads, and PulseAudio (so status sounds are recorded as played
+at volume 0) come from the runner image.

@@ -79,36 +79,68 @@ cleanup() {
 }
 trap cleanup EXIT
 bash scripts/linux/source-snapshot.sh "$temp/src.tar.gz"
+# The Electron cases run a bundle built here (scripts/linux/electron-bundle.sh); the runner
+# downloads, installs and builds nothing, and keeps the dependencies archive between runs.
+electron_bundle=""
+if [[ "$mode" == electron ]]; then
+  electron_bundle="$(bash scripts/linux/electron-bundle.sh "$temp")"
+fi
 result=0
 # Keep the lock-owning SSH channel open while rsync uses a second channel.
-python3 - "$temp/src.tar.gz" "$target" "${connection[*]}" "${remote[@]}" > "$temp/results.tar" <<'PY' || result=$?
+python3 - "$temp/src.tar.gz" "$target" "${connection[*]}" "$electron_bundle" "${remote[@]}" > "$temp/results.tar" <<'PY' || result=$?
 import hashlib, shutil, subprocess, sys, time
 
-source, target, transport, *remote = sys.argv[1:]
+source, target, transport, electron_bundle, *remote = sys.argv[1:]
 with open(source, "rb") as archive:
     digest = hashlib.sha256(archive.read()).hexdigest()
+
+def upload(directory, worker, path, name, label, options=("--partial", "--checksum"), attempts=3):
+    for attempt in range(attempts):
+        if worker.poll() is not None:
+            sys.exit(worker.returncode or 1)
+        if attempt:
+            print("Resuming", label, "upload", file=sys.stderr)
+            time.sleep(3)
+        status = subprocess.call([
+            "rsync", *options, "--timeout=120", "-e", transport,
+            f"--rsync-path=flock -w 150 {directory}/upload.lock timeout 30m rsync",
+            path, f"{target}:{directory}/{name}",
+        ], stdout=sys.stderr)
+        if status == 0:
+            return
+    sys.exit(status)
+
 with subprocess.Popen(remote, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
     directory = worker.stdout.readline().strip().decode()
     if directory not in ("playhouse-runner/state/upload", "playhouse-seat-runner/state/upload"):
         worker.stdin.close()
         sys.exit(worker.wait() or 1)
+    electron_line = ""
+    if electron_bundle:
+        deps, deps_digest, app, app_digest = electron_bundle.rstrip("\n").split("\t")
+        cached = worker.stdout.readline().strip().decode()
+        if not cached.startswith("electron-cached"):
+            worker.stdin.close()
+            sys.exit(worker.wait() or 1)
+        if deps_digest in cached.split()[1:]:
+            print("The runner already has these Electron dependencies.", file=sys.stderr)
+        else:
+            # In 8 MB chunks: rsync gives a chunk its final name only once it is complete, so after
+            # a stalled connection (a relayed Tailscale link can stall) --ignore-existing resumes
+            # from the first missing chunk. The worker joins them and checks the digest.
+            print("Uploading the Electron dependencies to", target, file=sys.stderr)
+            import os, tempfile
+            # Inside the run's temporary directory, which the shell's EXIT trap removes.
+            chunks = tempfile.mkdtemp(dir=os.path.dirname(source))
+            subprocess.check_call(["split", "-b", "8m", deps, os.path.join(chunks, "part-")])
+            upload(directory, worker, chunks + "/", f"electron-deps-{deps_digest}/", "Electron dependencies",
+                   options=("--recursive", "--ignore-existing"), attempts=40)
+            shutil.rmtree(chunks)
+        upload(directory, worker, app, "electron-app.tar.gz", "Electron app")
+        electron_line = f"{deps_digest} {app_digest}\n"
     print("Uploading Linux snapshot to", target, file=sys.stderr)
-    for attempt in range(3):
-        if worker.poll() is not None:
-            sys.exit(worker.returncode or 1)
-        if attempt:
-            print("Resuming snapshot upload", file=sys.stderr)
-            time.sleep(3)
-        status = subprocess.call([
-            "rsync", "--partial", "--checksum", "--timeout=120", "-e", transport,
-            f"--rsync-path=flock -w 150 {directory}/upload.lock timeout 30m rsync",
-            source, f"{target}:{directory}/source.tar.gz",
-        ], stdout=sys.stderr)
-        if status == 0:
-            break
-    else:
-        sys.exit(status)
-    worker.stdin.write((digest + "\n").encode())
+    upload(directory, worker, source, "source.tar.gz", "snapshot")
+    worker.stdin.write((digest + "\n" + electron_line).encode())
     worker.stdin.close()
     shutil.copyfileobj(worker.stdout, sys.stdout.buffer)
     sys.exit(worker.wait())

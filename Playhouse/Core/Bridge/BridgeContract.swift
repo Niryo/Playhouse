@@ -192,10 +192,14 @@ package struct BridgeRequest: Codable, Sendable {
 package struct BridgeFailure: Codable, Equatable {
     package let code: String
     package let message: String
+    /// What a client must ask before retrying, where the code alone doesn't say: a move to Done
+    /// refused for `unmerged_pull_requests` or `uncommitted_changes`, which the board confirms.
+    package var reason: String? = nil
 
-    package init(code: String, message: String) {
+    package init(code: String, message: String, reason: String? = nil) {
         self.code = code
         self.message = message
+        self.reason = reason
     }
 }
 
@@ -210,13 +214,13 @@ package struct BridgeResponse: Codable {
         BridgeResponse(version: BridgeContract.currentVersion, id: request.id, ok: true, result: result, error: nil)
     }
 
-    package static func failure(_ request: BridgeRequest, code: String, message: String) -> BridgeResponse {
+    package static func failure(_ request: BridgeRequest, code: String, message: String, reason: String? = nil) -> BridgeResponse {
         BridgeResponse(
             version: BridgeContract.currentVersion,
             id: request.id,
             ok: false,
             result: nil,
-            error: BridgeFailure(code: code, message: message)
+            error: BridgeFailure(code: code, message: message, reason: reason)
         )
     }
 

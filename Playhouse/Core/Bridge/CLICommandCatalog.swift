@@ -87,7 +87,8 @@ package enum CLICommandCatalog {
         command("version", "", "Show the installed Playhouse version, build and release channel.", all),
 
         command("board list", "", "List every task on the board.", board),
-        command("task list", "", "List every task with its ID, title, status and repositories.", readBoard),
+        command("task list", "[--status <status>] [--active] [--limit <n> [--offset <n>]]",
+                "List tasks with their IDs, titles, statuses and repositories, newest first; --active leaves Done out.", readBoard),
         command("task get|show", "<task-id>", "Show one task: status, description, repositories, worktrees, pull requests and schedule.", readBoard),
         command("task create", "--title <title> --prompt <text> [--root <path>...] [--provider <codex|claude|opencode>]",
                 "Create a task in Backlog with its full description; --root adds a context folder. Creating a task does not start it.", readBoard),

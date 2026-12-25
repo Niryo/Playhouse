@@ -16,7 +16,9 @@ extension BoardTaskManager {
             + chats.filter { ($0.draftEditedAt ?? .distantPast) > since }.count
     }
 
-    package func list(status: TaskStatus? = nil) throws -> [BoardTaskRecord] {
+    /// Board tasks, newest first. `status` narrows the read to one column and `excluding` leaves one
+    /// out (the board's active columns leave out Done); `limit` and `offset` page it (the Done archive).
+    package func list(status: TaskStatus? = nil, excluding: TaskStatus? = nil, limit: Int? = nil, offset: Int = 0) throws -> [BoardTaskRecord] {
         // A chat left over as a hidden task would otherwise list as an ordinary card. This is
         // best-effort maintenance on a read path: if the store itself is unreadable, the fetch
         // below reports that with its own full diagnostics rather than failing here first.
@@ -25,10 +27,19 @@ extension BoardTaskManager {
         } catch {
             PlayhouseDiagnostics.record("chat.legacy_task.migration_deferred", fields: PlayhouseDiagnostics.errorFields(error))
         }
-        var descriptor = ModelFetch<BoardTask>(sortBy: [("createdAt", false)])
+        // The ID breaks createdAt ties, so pages of a column neither repeat nor skip a task.
+        var descriptor = ModelFetch<BoardTask>(sortBy: [("createdAt", false), ("id", true)])
+        // Recurring templates are left out in SQL, before the page is cut, so a page is short
+        // only at the end of the list.
+        descriptor.filters = [.notEquals("scheduleKindRawValue", TaskScheduleKind.recurring.rawValue)]
         if let status {
-            descriptor.filters = [.equals("statusRawValue", status.rawValue)]
+            descriptor.filters.append(.equals("statusRawValue", status.rawValue))
         }
+        if let excluding {
+            descriptor.filters.append(.notEquals("statusRawValue", excluding.rawValue))
+        }
+        descriptor.limit = limit
+        descriptor.offset = limit != nil && offset > 0 ? offset : nil
         let readFields = persistenceReadFields(operation: "BoardTaskManager.list")
         let readStartedAt = DispatchTime.now().uptimeNanoseconds
         PlayhouseDiagnostics.record("persistence.read.started", fields: readFields)

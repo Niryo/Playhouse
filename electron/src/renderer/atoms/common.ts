@@ -100,6 +100,8 @@ export function accessibility(props: Record<string, any> = {}): Record<string, s
   if (typeof props.value === 'string') attributes['data-accessibility-value'] = props.value
   if (typeof props.help === 'string') attributes.title = props.help
   if (props.decorative === true) attributes['aria-hidden'] = 'true'
+  // Marks a passThrough atom, whose whole subtree a Card lets clicks through (AtomCard.svelte).
+  if (props.passThrough === true) attributes['data-pass-through'] = ''
   return attributes
 }
 

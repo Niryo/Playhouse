@@ -1,7 +1,7 @@
 import { test as base, expect, _electron, type ElectronApplication, type Locator, type Page } from '@playwright/test'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -27,6 +27,11 @@ export const windowTitle = `Playhouse — ${windowLabel}`
 
 export type CLIFailure = { status: number | null; code?: string; message?: string }
 export type Task = { id: string; title: string; status: string; [key: string]: unknown }
+/** A CLI command left running; finish() waits for its exit and last JSON response. */
+export type RunningCLI = {
+  readonly running: boolean
+  finish(timeout?: number): Promise<{ status: number | null; response: any; stdout: string; stderr: string }>
+}
 
 export class Playhouse {
   readonly apps: ElectronApplication[] = []
@@ -56,10 +61,7 @@ export class Playhouse {
 
   /** Runs the app-bundled CLI against this profile's daemon and returns its result. */
   cli<T = any>(...args: string[]): T {
-    const { result, response } = this.run(args)
-    expect(result.status, `CLI ${args.join(' ')} exited unexpectedly: ${result.stdout} ${result.stderr}`).toBe(0)
-    expect(response.version).toBe(1)
-    return response.result as T
+    return this.cliWith<T>({}, ...args)
   }
 
   /** Runs a CLI command that prints plain text (help), returning its output. */
@@ -73,10 +75,93 @@ export class Playhouse {
 
   /** Runs a CLI command that must fail, returning its error. */
   cliFailure(...args: string[]): CLIFailure {
-    const { result, response } = this.run(args)
+    return this.cliFailureWith({}, ...args)
+  }
+
+  /** As cli(), with extra environment (a provider fixture, a gh fixture's PATH). */
+  cliWith<T = any>(environment: NodeJS.ProcessEnv, ...args: string[]): T {
+    const { result, response } = this.run(args, environment)
+    expect(result.status, `CLI ${args.join(' ')} exited unexpectedly: ${result.stdout} ${result.stderr}`).toBe(0)
+    expect(response.version).toBe(1)
+    // As the native runCLI: a task created with the fixture prompt has it cleared right away, so
+    // its conversation opens with an empty composer. Cases that test the prompt pass their own.
+    const created = response.result as { id?: string } | undefined
+    if (args[0] === 'task' && args[1] === 'create' && args.includes(fixtureTaskPrompt) && created?.id) {
+      this.run(['task', 'prompt', created.id, '--text', ''], environment)
+    }
+    return response.result as T
+  }
+
+  cliFailureWith(environment: NodeJS.ProcessEnv, ...args: string[]): CLIFailure {
+    const { result, response } = this.run(args, environment)
     expect(result.status, `CLI ${args.join(' ')} should fail`).not.toBe(0)
     return { status: result.status, code: response.error?.code, message: response.error?.message }
   }
+
+  /**
+   * Starts a CLI command that keeps running (a held fixture turn), as the native cases start a
+   * Process; `finish()` waits for it and returns its last JSON line.
+   */
+  startCLI(environment: NodeJS.ProcessEnv, ...args: string[]): RunningCLI {
+    this.daemonUsed = true
+    const child = spawn(join(this.bin, 'playhouse-cli'), args, { env: { ...this.env, ...environment }, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = '', stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    const exited = new Promise<number | null>(resolve => child.on('exit', status => resolve(status)))
+    this.running.push(child)
+    return {
+      get running() { return child.exitCode === null && child.signalCode === null },
+      async finish(timeout = 60_000) {
+        const status = await Promise.race([exited, new Promise<'timeout'>(resolve => setTimeout(() => resolve('timeout'), timeout))])
+        expect(status, `CLI ${args.join(' ')} should finish: ${stdout} ${stderr}`).not.toBe('timeout')
+        const line = stdout.trim().split('\n').pop() ?? ''
+        let response: any = {}
+        try { response = JSON.parse(line) } catch {}
+        return { status: status as number | null, response, stdout, stderr }
+      }
+    }
+  }
+
+  /**
+   * A Codex app-server fixture named for its behavior, as the UI suites install them
+   * (scripts/install-ui-provider-fixtures.sh): the fixture and its modules in this profile.
+   */
+  codexFixture(behavior: string): string {
+    const directory = join(this.root, 'fixtures', 'codex')
+    mkdirSync(directory, { recursive: true })
+    // The daemon runs a provider override only from a folder a test marks as its own
+    // (ConversationProviderFixture.ownsDirectory); otherwise it would start the machine's Codex.
+    writeFileSync(join(directory, '.playhouse-codex-fixture-owner'), 'Playhouse test owns this Codex protocol fixture (v1).\n')
+    const sources = join(repositoryRoot, 'scripts/fixtures')
+    for (const module of readdirSync(sources).filter(name => /_fixture_.*\.py$/.test(name))) {
+      copyFileSync(join(sources, module), join(directory, module))
+    }
+    const executable = join(directory, `codex-fixture-${behavior}`)
+    copyFileSync(join(sources, 'codex-app-server-fixture.py'), executable)
+    chmodSync(executable, 0o755)
+    for (const suffix of ['.history', '.hold-release', '.outcome-hold', '.turn-active', '.turn-release']) rmSync(executable + suffix, { force: true })
+    return executable
+  }
+
+  /**
+   * A path as the daemon reports it. Foundation's standardized file URLs drop the /private of an
+   * existing /private/tmp or /private/var path, which this profile's resolved root starts with.
+   */
+  stored(path: string): string {
+    return path.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, '')
+  }
+
+  /** The daemon's correlated diagnostics (Diagnostics.jsonl in the data directory). */
+  diagnostics(): Record<string, any>[] {
+    const log = join(this.dataDirectory, 'Diagnostics.jsonl')
+    if (!existsSync(log)) return []
+    return readFileSync(log, 'utf8').split('\n').filter(Boolean).flatMap(line => {
+      try { return [JSON.parse(line)] } catch { return [] }
+    })
+  }
+
+  private readonly running: ChildProcess[] = []
 
   tasks(): Task[] {
     return this.cli<{ tasks: Task[] }>('task', 'list').tasks
@@ -95,15 +180,50 @@ export class Playhouse {
     if (options.repository) args.push('--repo', options.repository)
     const created = this.cli<Task>(...args)
     expect(created.title).toBe(title)
-    this.cli('task', 'prompt', created.id, '--text', '')
     return created.id
   }
 
   /** Puts tasks in a board column directly, as a finished turn would (scripts/seed-task-status.swift). */
   seedTaskStatus(status: string, taskIDs: string[]) {
-    const result = spawnSync(taskStatusSeeder(), [this.dataDirectory, status, ...taskIDs], { encoding: 'utf8' })
+    const result = spawnSync(seeder('seed-task-status'), [this.dataDirectory, status, ...taskIDs], { encoding: 'utf8' })
     expect(result.status, `The task statuses should be seeded: ${result.stdout}${result.stderr}`).toBe(0)
     expect(result.stdout).toContain(`as ${status}`)
+  }
+
+  /** Links a pull request to a task's worktree, as GitHub would have (scripts/seed-task-pr-link.swift). */
+  seedTaskPullRequest(taskID: string, number: number, url: string) {
+    const result = spawnSync(seeder('seed-task-pr-link'), [this.dataDirectory, taskID, String(number), url], { encoding: 'utf8' })
+    expect(result.status, `The task's pull request should be seeded: ${result.stdout}${result.stderr}`).toBe(0)
+    expect(result.stdout + result.stderr).toContain(`Seeded linked PR #${number}`)
+  }
+
+  /**
+   * The gh fixture (scripts/fixtures/gh-fixture.sh) first on the daemon's PATH, with every pull
+   * request in `numbers` unmerged; as makeGitHubStateFixture, it must come before the daemon starts.
+   */
+  ghFixture(numbers: number[]): { state: string } {
+    expect(this.daemonUsed, 'The gh fixture is set up before the daemon starts.').toBe(false)
+    const directory = join(this.root, 'fixtures', 'gh-fixture')
+    mkdirSync(join(directory, 'started'), { recursive: true })
+    const gh = join(directory, 'gh')
+    copyFileSync(join(repositoryRoot, 'scripts/fixtures/gh-fixture.sh'), gh)
+    chmodSync(gh, 0o755)
+    const state = join(directory, 'state')
+    writeFileSync(state, numbers.map(number => `${number}=unmerged`).join('\n') + '\n')
+    Object.assign(this.env, {
+      PATH: `${directory}:${this.env.PATH ?? '/usr/bin:/bin'}`,
+      PLAYHOUSE_E2E_GH_STATE_PATH: state,
+      PLAYHOUSE_E2E_GH_CALL_LOG: join(directory, 'calls'),
+      PLAYHOUSE_E2E_GH_CREATE_LOG: join(directory, 'create-calls'),
+      PLAYHOUSE_E2E_GH_DETECT_LOG: join(directory, 'detect-calls'),
+      PLAYHOUSE_E2E_GH_CREATE_FAILURE_PATH: join(directory, 'fail-create-attempt'),
+      PLAYHOUSE_E2E_GH_CREATE_FIRST_NUMBER: '501',
+      PLAYHOUSE_E2E_GH_STARTED_DIRECTORY: join(directory, 'started'),
+      PLAYHOUSE_E2E_GH_EXPECTED_IDS: numbers.join(' '),
+      // PlayhouseUITests.prCheckCooldownEnvironment
+      PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS: '3', PLAYHOUSE_E2E_PR_STATUS_CACHE_SECONDS: '1'
+    })
+    return { state }
   }
 
   /** A committed Git repository fixture with a clean main branch, inside this profile. */
@@ -137,22 +257,25 @@ export class Playhouse {
 
   async close() {
     for (const app of this.apps.splice(0)) await app.close().catch(() => {})
+    for (const child of this.running.splice(0)) if (child.exitCode === null) child.kill()
     if (this.daemonUsed) this.run(['daemon', 'shutdown'])
     // Remove only a profile this harness created and marked.
     if (readFileSync(join(this.root, OWNER), 'utf8') === OWNER_CONTENTS) rmSync(this.root, { recursive: true, force: true })
   }
 }
 
-let compiledSeeder: string | undefined
-function taskStatusSeeder(): string {
-  if (compiledSeeder) return compiledSeeder
-  const sources = ['scripts/task-store-seeding.swift', 'scripts/seed-task-status.swift'].map(path => join(repositoryRoot, path))
+const compiledSeeders = new Map<string, string>()
+/** A task-store seeder (scripts/<name>.swift with task-store-seeding.swift), compiled once per source. */
+function seeder(name: string): string {
+  const compiled = compiledSeeders.get(name)
+  if (compiled) return compiled
+  const sources = ['scripts/task-store-seeding.swift', `scripts/${name}.swift`].map(path => join(repositoryRoot, path))
   const digest = createHash('sha256')
   for (const source of sources) digest.update(readFileSync(source))
   digest.update(process.platform + process.arch)
   const cache = join(tmpdir(), 'playhouse-electron-seeders')
   mkdirSync(cache, { recursive: true, mode: 0o700 })
-  const executable = join(cache, `seed-task-status-${digest.digest('hex').slice(0, 16)}`)
+  const executable = join(cache, `${name}-${digest.digest('hex').slice(0, 16)}`)
   if (!existsSync(executable)) {
     const partial = `${executable}.${process.pid}`
     const flags = ['-parse-as-library', '-swift-version', '5', '-O']
@@ -160,10 +283,11 @@ function taskStatusSeeder(): string {
       ? ['xcrun', ['swiftc', ...flags, ...sources, '-o', partial]] as const
       : ['swiftc', [...flags, '-I', join(repositoryRoot, 'Vendor/GRDB.swift/Sources/GRDBSQLite'), ...sources, '-o', partial]] as const
     const result = spawnSync(command[0], [...command[1]], { encoding: 'utf8', timeout: 600_000 })
-    if (result.status !== 0) throw Error(`Could not compile the task-status seeder: ${result.stderr}`)
+    if (result.status !== 0) throw Error(`Could not compile ${name}: ${result.stderr}`)
     renameSync(partial, executable)
   }
-  return (compiledSeeder = executable)
+  compiledSeeders.set(name, executable)
+  return executable
 }
 
 /** A fresh isolated profile; close() shuts its daemon down and removes it. */
@@ -181,7 +305,10 @@ export async function openProfile(): Promise<Playhouse> {
   // The window is titled with the worktree label the native UI cases launch with.
   const env: NodeJS.ProcessEnv = {
     ...base, CODEX_HOME: join(request.dataDirectory, 'codex-home'), TZ: process.env.TZ || 'UTC',
-    PLAYHOUSE_WORKTREE_LABEL: windowLabel, PLAYHOUSE_WINDOW_TITLE: ''
+    PLAYHOUSE_WORKTREE_LABEL: windowLabel, PLAYHOUSE_WINDOW_TITLE: '',
+    // As the native runners do: status sounds still play and are recorded, at volume 0, so a
+    // machine without an audio device (the Linux container) records them as played.
+    PLAYHOUSE_MUTE_SOUNDS: '1'
   }
   return new Playhouse(root, tools.PLAYHOUSE_BIN, env, request.dataDirectory, socket, tools.PLAYHOUSE_ELECTRON_ID,
     request.worktreeDirectory!)

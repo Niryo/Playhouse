@@ -147,9 +147,34 @@ app.whenReady().then(() => {
     authorize(event)
     return daemon.tasks()
   })
+  ipcMain.handle('done-tasks', (event, offset, limit) => {
+    authorize(event)
+    return daemon.doneTasks(offset, limit)
+  })
+  ipcMain.handle('search-archive', (event, query, scope) => {
+    authorize(event)
+    return daemon.searchArchive(query, scope)
+  })
   ipcMain.handle('new-task', event => {
     authorize(event)
     return daemon.newTask()
+  })
+  // The board's card operations, each through the shared manager the CLI and native board use.
+  ipcMain.handle('move-task', (event, taskID, status, options) => {
+    authorize(event)
+    return daemon.moveTask(taskID, status, options && typeof options === 'object' ? options : {})
+  })
+  ipcMain.handle('rename-task', (event, taskID, title) => {
+    authorize(event)
+    return daemon.renameTask(taskID, title)
+  })
+  ipcMain.handle('delete-task', (event, taskID) => {
+    authorize(event)
+    return daemon.deleteTask(taskID)
+  })
+  ipcMain.handle('start-task', (event, taskID) => {
+    authorize(event)
+    return daemon.startTask(taskID)
   })
   ipcMain.handle('save-draft', (event, taskID, prompt) => {
     authorize(event)

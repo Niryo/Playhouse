@@ -36,6 +36,35 @@ package final class PlayhouseBridgeRuntime {
         }
     }
 
+    /// Calls `changed` after writes to the store this request names, from any process, at most
+    /// once per 150 milliseconds (the store's own change signal, which the native views observe).
+    /// The returned signal stops when it is released.
+    private static func observeStoreChanges(_ request: BridgeRequest, changed: @escaping @Sendable () -> Void) -> StoreChangeSignal? {
+        #if DEBUG
+        let dataDirectory = request.dataDirectory
+        #else
+        let dataDirectory: String? = nil
+        #endif
+        guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return nil }
+        // The container posts to the store's resolved path, so observe the same name.
+        let signal = StoreChangeSignal(storeURL: storeURL.resolvingSymlinksInPath())
+        let coalescer = StoreChangeCoalescer()
+        // The signal calls back on the main queue, which alone reads and writes `pending`.
+        signal.observe {
+            guard !coalescer.pending else { return }
+            coalescer.pending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                coalescer.pending = false
+                changed()
+            }
+        }
+        return signal
+    }
+
+    private final class StoreChangeCoalescer: @unchecked Sendable {
+        var pending = false
+    }
+
     private func performRequest(
         _ request: BridgeRequest,
         eventHandler: @escaping (BridgeEvent) -> Void
@@ -63,9 +92,24 @@ package final class PlayhouseBridgeRuntime {
                 origin?.command != "events.receive" && origin?.dataDirectory == request.dataDirectory
             }
             await PlayhouseDiagnostics.endBatch()
-            for await event in events {
+            // Frames as (type, payload): domain events, and with `storeChanges` the store's writes.
+            let (frames, continuation) = AsyncStream<(String, BridgeValue)>.makeStream()
+            let forward = Task {
+                for await event in events { continuation.yield(("domain_event", event.bridgeValue)) }
+                continuation.finish()
+            }
+            // A subscriber that draws the board from the bridge (the Electron window) also hears
+            // store writes no domain event names, such as a progress report or a status message,
+            // as the native views observe the store. A burst of writes is one `store_changed`.
+            let storeChanges = request.arguments["storeChanges"]?.bool == true
+                ? Self.observeStoreChanges(request) { continuation.yield(("store_changed", .null)) } : nil
+            defer {
+                forward.cancel()
+                withExtendedLifetime(storeChanges) {}
+            }
+            for await (type, payload) in frames {
                 if Task.isCancelled { break }
-                eventHandler(BridgeEvent(requestID: request.id, type: "domain_event", payload: event.bridgeValue))
+                eventHandler(BridgeEvent(requestID: request.id, type: type, payload: payload))
             }
             return .success(request, result: .null)
         }
@@ -1473,7 +1517,12 @@ package final class PlayhouseBridgeRuntime {
             case .invalidTransition: code = "invalid_argument"
             case .unmergedPullRequests, .uncommittedChanges: code = "invalid_transition"
             }
-            return .failure(request, code: code, message: error.localizedDescription)
+            let reason: String? = switch error {
+            case .unmergedPullRequests: "unmerged_pull_requests"
+            case .uncommittedChanges: "uncommitted_changes"
+            default: nil
+            }
+            return .failure(request, code: code, message: error.localizedDescription, reason: reason)
         } catch {
             return .failure(request, code: "operation_failed", message: error.localizedDescription)
         }

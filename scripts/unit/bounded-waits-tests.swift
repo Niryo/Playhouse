@@ -26,6 +26,7 @@ struct BoundedWaitsTests {
         await untimedAcquireStillWaits()
         await resultReturnsFastValue()
         await resultGivesUpOnSlowOperation()
+        lockKeyIgnoresWhetherTheFileExists()
         if failures.isEmpty {
             print("Bounded wait unit checks passed: \(checks) checks.")
         } else {
@@ -80,6 +81,21 @@ struct BoundedWaitsTests {
         await waiter.value
         expect(acquired, true, "The untimed waiter takes the key once it is released")
         TaskOperationLockGate.release(key)
+    }
+
+    /// A lock taken before its file exists must match its own key once the file is there. On macOS
+    /// `standardizedFileURL` turns /private/tmp/x into /tmp/x only after x exists, which once made
+    /// a turn under a /private data folder fail its own reservation check.
+    static func lockKeyIgnoresWhetherTheFileExists() {
+        let base = FileManager.default.fileExists(atPath: "/private/tmp") ? "/private/tmp" : NSTemporaryDirectory()
+        let directory = URL(fileURLWithPath: base).appendingPathComponent("playhouse-lock-key-\(UUID().uuidString)", isDirectory: true)
+        let lock = directory.appendingPathComponent("task.lock")
+        let before = TaskOperationLockGate.key(for: lock)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: lock.path, contents: Data())
+        expect(TaskOperationLockGate.key(for: lock), before, "A lock file's key is the same before and after the file exists")
+        expect(TaskOperationLockGate.key(for: directory.appendingPathComponent("./other/../task.lock")), before, "The key removes . and .. components")
+        try? FileManager.default.removeItem(at: directory)
     }
 
     static func resultReturnsFastValue() async {

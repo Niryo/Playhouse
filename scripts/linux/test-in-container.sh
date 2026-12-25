@@ -116,9 +116,12 @@ if [[ "$mode" == electron ]]; then
   # The daemon renders catalog pages from the plugin runtime beside it.
   ln -sfn /work/Playhouse/Resources/PluginRuntime /tmp/electron-bin/PluginRuntime
   playhouse_write_linux_build_identity /tmp/electron-bin "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.electron"
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends curl unzip nodejs libgtk-3-0t64 libnss3 libasound2t64
+  # The host sends the built app and its dependencies (scripts/linux/electron-bundle.sh): nothing
+  # is downloaded, installed or built here. Node and Electron's libraries are in the image.
   cp -R /src/electron /tmp/electron
+  ln -sfn /electron-deps/node_modules /tmp/electron/node_modules
+  rm -rf /tmp/electron/out
+  cp -R /electron-app/out /tmp/electron/out
   # The renderer bundles the app's icons, fonts and assets and the capture reads the atom
   # fixtures from the checkout, beside electron/ as in the repository.
   ln -sfn /src/Playhouse /tmp/Playhouse
@@ -129,6 +132,7 @@ if [[ "$mode" == electron ]]; then
   chown ubuntu:ubuntu /ui-results/electron
   # The task-status seeder compiles with swiftc as the ubuntu user.
   runuser -u ubuntu -- env PATH="$PATH" PLAYHOUSE_BIN=/tmp/electron-bin PLAYHOUSE_ELECTRON_ARTIFACTS=/ui-results/electron \
+    ELECTRON_OVERRIDE_DIST_PATH=/electron-deps/runtime \
     PLAYHOUSE_ELECTRON_ATOMS="$electron_atoms" PLAYHOUSE_ELECTRON_CASES="${#electron_cases[@]}" \
     bash /src/scripts/linux/electron-smoke.sh "${electron_args[@]}"
   exit 0

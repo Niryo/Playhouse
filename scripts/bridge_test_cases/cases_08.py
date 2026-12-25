@@ -537,8 +537,25 @@ class BridgeTestCases08:
                 and "Couldn't open the task-store-write lock" in event.get("errorDescription", "")
                 for event in events
             ), "The real lock-path failure should be recorded by the bridge.")
+            # New Task (`task new`, which the desktops press) records correlated attempt diagnostics.
+            response, _ = self.call_cli("task", "new", expected_status=1)
+            self.assert_failure(response, "operation_failed")
+            self.assertEqual(self.assert_success(self.call_cli("board", "list")[0])["tasks"], [])
+            events = self.diagnostic_events()
+            failed = [event for event in events if event.get("event") == "ui.new_task.failed"]
+            self.assertEqual(len(failed), 1, "The failed New Task attempt should be logged once.")
+            started = [event for event in events if event.get("event") == "ui.new_task.started"
+                       and event.get("attemptID") == failed[0].get("attemptID")]
+            self.assertEqual(len(started), 1, "The failure should share its start event's attempt ID.")
+            for field in ("errorDomain", "errorCode", "durationMilliseconds"):
+                self.assertTrue(failed[0].get(field), f"The New Task failure should record {field}.")
+            self.assertFalse(any(event.get("event") == "ui.new_task.succeeded" for event in events))
         finally:
             write_lock.rmdir()
+        created = self.assert_success(self.call_cli("task", "new")[0])
+        succeeded = [event for event in self.diagnostic_events() if event.get("event") == "ui.new_task.succeeded"]
+        self.assertEqual([event.get("taskID") for event in succeeded], [created["id"]],
+                         "Once the store can be written, New Task succeeds and logs the new task.")
     # case-contract: test_task_prompt_draft_persists_after_back | Creating a repository task leaves its selected branch pending while the composer automatically saves an unsent prompt as it is typed; clearing the composer clears the stored draft, backing out needs no Save button, and reopening restores the draft without creating a branch or worktree. Blank drafts cannot be stored, and invalid status changes are rejected without mutation. If the title is renamed while delayed title generation is in flight, the late result is skipped, the renamed title persists, and diagnostics record the skip reason without prompt or title text. A prompt saved through the CLI without submitting is an unsent draft, so the composer shows it when the task is reopened. A send that fails before any turn starts, such as one into a folder that no longer exists, returns its prompt to the composer as the draft, clears the pending marker and leaves the task out of In Progress.
     def test_task_prompt_draft_persists_after_back(self):
         suggestions, _ = self.call_cli("workspace", "suggest", "--parent", self.fixture / "suggested-parent")
