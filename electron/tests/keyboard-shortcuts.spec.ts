@@ -95,11 +95,14 @@ test('test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints', async
   await expect.poll(() => scroller.evaluate(element => element.scrollWidth > element.clientWidth),
     { message: 'At the minimum width the columns scroll.' }).toBe(true)
   await scroller.evaluate(element => { element.scrollLeft = 120 })
-  // Keyboard navigation: Tab moves from the sidebar's last entry to the first card, and Return opens it.
+  // Keyboard navigation: Tab moves from the sidebar's last entry through the Backlog header's Add
+  // button to the first card, and Return opens it.
   await page.getByTestId('plugin-entry-scheduled-tasks').focus()
   await page.keyboard.press('Tab')
+  await expect(page.getByTestId('add-backlog-task-button'), 'Tab reaches the Backlog header\'s Add button after the sidebar.').toBeFocused()
+  await page.keyboard.press('Tab')
   const card = page.getByTestId(`task-card-${work.id}`)
-  await expect(card, 'Tab reaches the first task card after the sidebar.').toBeFocused()
+  await expect(card, 'Tab then reaches the first task card.').toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('conversation-title'), 'Return opens the focused card\'s task.').toHaveText('Shortcut work')
   // While covered the board is inert, its shortcuts are off and it still follows the store.

@@ -92,8 +92,12 @@
     position: relative; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start;
     gap: 8px; align-self: stretch; pointer-events: none;
   }
-  /* Only the atoms with passThrough let a click through to the card's button. */
-  .content > :global(*) { pointer-events: auto; }
+  /* As in SwiftUI, a stack's own area lets a click through to the card's button while the atoms
+     inside it take it, unless they (or a stack around them) have passThrough. */
+  .content :global([data-atom]) { pointer-events: auto; }
+  .content :global([data-atom="Stack"]) { pointer-events: none; }
+  .content :global([data-pass-through]),
+  .content :global([data-pass-through] *) { pointer-events: none !important; }
   .meter {
     position: absolute; left: 0; top: 1px; bottom: 1px; width: 4px; z-index: 2; border-radius: 2px; overflow: hidden;
     pointer-events: none; background: linear-gradient(to top, rgb(59 191 57 / 0.15), rgb(191 57 57 / 0.15));

@@ -398,10 +398,32 @@ package final class BoardTaskManager {
 
     /// The empty pending task New Task opens (Command-N on either desktop): titled
     /// `pendingTaskTitle`, with no prompt, folders or repositories, in Backlog. `discardEmptyTask`
-    /// removes it again while nobody has added work to it.
+    /// removes it again while nobody has added work to it. Each attempt records correlated
+    /// `ui.new_task.started` and `ui.new_task.succeeded` or `ui.new_task.failed` diagnostics
+    /// (one attempt ID, the error's domain and code), whichever desktop pressed New Task.
     @discardableResult
     package func createPendingTask(provider: ConversationProvider, id: UUID? = nil) async throws -> BoardTaskRecord {
-        try await create(title: Self.pendingTaskTitle, repositories: [], contextFolders: [], provider: provider, id: id)
+        let attemptID = UUID().uuidString
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        PlayhouseDiagnostics.record("ui.new_task.started", fields: ["attemptID": attemptID])
+        func elapsedMilliseconds() -> String {
+            String((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
+        }
+        do {
+            let created = try await create(title: Self.pendingTaskTitle, repositories: [], contextFolders: [], provider: provider, id: id)
+            PlayhouseDiagnostics.record("ui.new_task.succeeded", fields: [
+                "attemptID": attemptID, "taskID": created.id.uuidString, "durationMilliseconds": elapsedMilliseconds(),
+            ])
+            return created
+        } catch {
+            let nsError = error as NSError
+            PlayhouseDiagnostics.record("ui.new_task.failed", fields: [
+                "attemptID": attemptID, "durationMilliseconds": elapsedMilliseconds(),
+                "errorDomain": nsError.domain, "errorCode": String(nsError.code),
+                "errorDescription": error.localizedDescription,
+            ])
+            throw error
+        }
     }
 
     /// A pending new conversation may be discarded only before anyone adds work to it.

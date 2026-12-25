@@ -126,6 +126,16 @@ fi
 # delta basis per account across runs, outside the disposable run directory.
 mkdir -p -m 700 state/upload
 printf '%s/state/upload\n' "${root##*/}"
+if [[ "$mode" == electron ]]; then
+  # The Electron dependency bundles kept from earlier runs, by content digest, so the host
+  # uploads one only when it changed (scripts/linux/electron-bundle.sh).
+  mkdir -p state/electron
+  cached=()
+  for kept in state/electron/*/.complete; do
+    [[ -e "$kept" ]] && cached+=("$(basename "$(dirname "$kept")")")
+  done
+  echo "electron-cached ${cached[*]}"
+fi
 echo "Receiving the Playhouse source snapshot." >&2
 read -r -t 1800 expected || {
   status=$?
@@ -136,6 +146,43 @@ read -r -t 1800 expected || {
 flock -w 150 state/upload/upload.lock cp state/upload/source.tar.gz "$snapshot"
 snapshot_hash="$(sha256sum "$snapshot" | cut -d' ' -f1)"
 [[ "$snapshot_hash" == "$expected" ]] || { echo 'Snapshot checksum mismatch' >&2; exit 1; }
+electron_mounts=()
+if [[ "$mode" == electron ]]; then
+  read -r -t 60 deps_digest app_digest || { echo 'Missing the Electron bundle digests.' >&2; exit 1; }
+  [[ "$deps_digest" =~ ^[0-9a-f]{64}$ && "$app_digest" =~ ^[0-9a-f]{64}$ ]]
+  deps_directory="$root/state/electron/$deps_digest"
+  if [[ ! -e "$deps_directory/.complete" ]]; then
+    echo "Unpacking the uploaded Electron dependencies." >&2
+    # The host uploads the archive in chunks (scripts/test-linux-remote.sh).
+    flock -w 150 state/upload/upload.lock cat state/upload/electron-deps-"$deps_digest"/part-* > run/electron-deps.tar.gz
+    [[ "$(sha256sum run/electron-deps.tar.gz | cut -d' ' -f1)" == "$deps_digest" ]] || {
+      echo 'Electron dependencies checksum mismatch; the next run uploads them again.' >&2
+      flock -w 150 state/upload/upload.lock rm -rf "state/upload/electron-deps-$deps_digest"
+      exit 1
+    }
+    rm -rf "$deps_directory" "$deps_directory.partial"
+    mkdir -p "$deps_directory.partial"
+    # Readable by the container's test user, which the rootless container maps to another ID.
+    (umask 022; timeout 10m tar --no-same-owner -xzf run/electron-deps.tar.gz -C "$deps_directory.partial")
+    chmod -R go+rX "$deps_directory.partial"
+    rm run/electron-deps.tar.gz
+    touch "$deps_directory.partial/.complete"
+    mv "$deps_directory.partial" "$deps_directory"
+  fi
+  touch "$deps_directory"
+  # Drop uploaded chunks once unpacked, and any left from an interrupted upload of another bundle.
+  flock -w 150 state/upload/upload.lock find state/upload -maxdepth 1 -name 'electron-deps-*' -exec rm -rf {} +
+  # Keep the two most recently used dependency bundles.
+  ls -dt state/electron/*/ 2>/dev/null | tail -n +3 | while read -r stale; do rm -rf "$stale"; done
+  flock -w 150 state/upload/upload.lock cp state/upload/electron-app.tar.gz run/electron-app.tar.gz
+  [[ "$(sha256sum run/electron-app.tar.gz | cut -d' ' -f1)" == "$app_digest" ]] ||
+    { echo 'Electron app checksum mismatch' >&2; exit 1; }
+  mkdir -m 755 run/electron-app
+  (umask 022; tar --no-same-owner -xzf run/electron-app.tar.gz -C run/electron-app)
+  chmod -R go+rX run/electron-app
+  rm run/electron-app.tar.gz
+  electron_mounts=(-v "$deps_directory:/electron-deps:ro" -v "$root/run/electron-app:/electron-app:ro")
+fi
 delete_directory "$root/slot/src"
 mkdir -m 755 slot/src
 (umask 022; timeout 5m tar -xzf "$snapshot" -C slot/src)
@@ -194,7 +241,7 @@ if [[ "$action" == home-* ]]; then
   [[ "$(loginctl show-seat seat0 -p ActiveSession --value)" == "$session" ]]
 fi
 "${podman[@]}" run "${seat[@]}" --rm --memory=5g --memory-swap=5g --pull=never --init --timeout "$limit" --name "$container" \
-  -v "$root/slot/src:/src:ro" -v "$root/slot/build:/build" \
+  -v "$root/slot/src:/src:ro" -v "$root/slot/build:/build" "${electron_mounts[@]}" \
   -v "$root/run/artifacts:$destination" \
   -e "PLAYHOUSE_PERF_REVISION=$revision" -e "PLAYHOUSE_PERF_SNAPSHOT=$snapshot_hash" \
   -e PLAYHOUSE_SOURCE_CHECKOUT=/src \

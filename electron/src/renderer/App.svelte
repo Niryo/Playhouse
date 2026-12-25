@@ -5,7 +5,7 @@
 <script lang="ts">
   import { QueryClient, createQuery } from '@tanstack/svelte-query'
   import { onMount } from 'svelte'
-  import type { Task } from '../api'
+  import type { Outcome, Task } from '../api'
   import { applyTheme, currentPlatform } from './design/theme'
   import Board from './shell/Board.svelte'
   import { Navigation } from './shell/navigation.svelte'
@@ -51,23 +51,24 @@
   const refresh = () => void client.invalidateQueries({ queryKey })
 
   // New Task creates the pending task, then opens it; the board never shows its card on the way.
+  // A failure (the store couldn't save it) comes back for the board's "Couldn't save changes" alert.
   let creating = $state(false)
-  let failure = $state('')
   let created: Task | undefined = $state()
-  async function newTask() {
-    if (creating) return
+  async function newTask(): Promise<Outcome<Task> | undefined> {
+    if (creating) return undefined
     creating = true
-    failure = ''
     try {
-      created = await window.playhouse.newTask()
-      nav.openTask(created.id, true)
-      refresh()
-    } catch {
-      failure = "Couldn't create the task."
+      const result = await window.playhouse.newTask()
+      if (result.ok) {
+        created = result.value
+        nav.openTask(result.value.id, true)
+        refresh()
+      }
+      return result
     } finally { creating = false }
   }
 
-  const connection = $derived(failure || (board.isError ? 'Reconnecting…' : board.isPending ? 'Connecting…' : ''))
+  const connection = $derived(board.isError ? 'Reconnecting…' : board.isPending ? 'Connecting…' : '')
   const openTask = $derived(nav.route.kind === 'task' ? nav.route : undefined)
   const task = $derived(openTask && (board.data?.find(item => item.id === openTask.id) ??
     (created?.id === openTask.id ? created : undefined)))
@@ -77,7 +78,7 @@
   <TitleBar {title} {linux} {debug} openSettings={() => nav.openPage('settings')} />
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
-      <Board {nav} tasks={board.data} {connection} {creating} {newTask} />
+      <Board {nav} tasks={board.data} {connection} {creating} {newTask} {refresh} />
     </div>
     {#if openTask}
       {#key openTask.id}

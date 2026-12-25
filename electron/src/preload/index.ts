@@ -4,7 +4,13 @@ import type { Bridge } from '../api'
 contextBridge.exposeInMainWorld('playhouse', {
   platform: process.platform,
   tasks: () => ipcRenderer.invoke('tasks'),
+  doneTasks: (offset, limit) => ipcRenderer.invoke('done-tasks', offset, limit),
+  searchArchive: (query, scope) => ipcRenderer.invoke('search-archive', query, scope),
   newTask: () => ipcRenderer.invoke('new-task'),
+  moveTask: (taskID, status, options) => ipcRenderer.invoke('move-task', taskID, status, options ?? {}),
+  renameTask: (taskID, title) => ipcRenderer.invoke('rename-task', taskID, title),
+  deleteTask: taskID => ipcRenderer.invoke('delete-task', taskID),
+  startTask: taskID => ipcRenderer.invoke('start-task', taskID),
   saveDraft: (taskID, prompt) => ipcRenderer.invoke('save-draft', taskID, prompt),
   discardIfEmpty: taskID => ipcRenderer.invoke('discard-if-empty', taskID),
   windowInfo: () => ipcRenderer.invoke('window-info'),

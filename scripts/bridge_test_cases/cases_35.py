@@ -130,6 +130,8 @@ class BridgeTestCases35:
         refused, _ = self.call_cli("task", "move", task["id"], "Done", expected_status=1, extra_environment=gh_environment)
         self.assert_failure(refused, "invalid_transition")
         self.assertIn("#736", refused["error"]["message"])
+        self.assertEqual(refused["error"].get("reason"), "unmerged_pull_requests",
+                         "The refusal names what the board asks the user to confirm.")
         self.assertNotIn("#731", refused["error"]["message"])
         done = self.assert_success(self.call_cli("task", "move", task["id"], "Done", "--allow-unmerged", extra_environment=gh_environment)[0])
         self.assertEqual(done["status"], "Done")

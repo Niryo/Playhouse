@@ -90,14 +90,18 @@
         <PHIcon name="chevron.left" size={13} />
       </button>
       <div class="titles">
-        <h1 data-testid="conversation-title">{task?.title ?? ''}</h1>
+        <!-- TaskConversationTitle: selectable text, with no copy button. -->
+        <h1 data-testid="conversation-title"><span class="title-text" data-testid="task-view-title">{task?.title ?? ''}</span></h1>
         {#if task}<span class="status" data-testid="conversation-status"><i></i>{task.status}</span>{/if}
       </div>
       {#if failure}<span class="failure" role="alert">{failure}</span>{/if}
     </header>
     <div class="history" data-testid="conversation-history">
+      <!-- The conversation's empty state (TaskConversationTranscriptView); its port fills it in. -->
+      <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
       <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" />
       <span>Send a message to {provider}.</span>
+      </div>
     </div>
     <div class="composer-row">
       <div class="composer">
@@ -146,7 +150,9 @@
   }
   .back:hover { background: var(--ph-hover-fill); }
   .titles { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
-  h1 { margin: 0; font: 600 15px var(--ph-font-system); color: var(--ph-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title-text { user-select: text; -webkit-user-select: text; cursor: text; }
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  h1 { margin: 0; font: 600 14px var(--ph-font-system); color: var(--ph-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: var(--ph-color-secondary); }
   .status i { width: 5px; height: 5px; border-radius: 50%; background: var(--ph-color-gray); }
   .failure { font-size: 12px; color: var(--ph-control-red); }

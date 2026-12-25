@@ -14,7 +14,26 @@ extension PlayhouseBridgeRuntime {
                 "processID": .integer(Int(ProcessInfo.processInfo.processIdentifier))
             ])
         case "board.list", "task.list":
-            return try Self.value(["tasks": taskManager.list()])
+            // The Electron board reads its active columns (`active`) and pages the Done archive
+            // (`status` Done with `limit` and `offset`) without reading every task.
+            func status(_ name: String) throws -> TaskStatus? {
+                guard let value = request.arguments[name]?.string else { return nil }
+                guard let status = TaskStatus(rawValue: value) else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Unknown task status '\(value)'.")
+                }
+                return status
+            }
+            let limit = try request.optionalInteger("limit", in: 1...500)
+            let offset = try request.optionalInteger("offset", in: 0...Int.max)
+            if offset != nil, limit == nil {
+                throw BridgeCommandError(code: "invalid_argument", message: "Argument offset pages a list, so it needs limit.")
+            }
+            return try Self.value(["tasks": taskManager.list(
+                status: status("status"),
+                excluding: request.arguments["active"]?.bool == true ? .done : nil,
+                limit: limit,
+                offset: offset ?? 0
+            )])
         case "archive.search":
             let scope: ArchiveSearchScope
             if request.arguments["scope"] != nil {

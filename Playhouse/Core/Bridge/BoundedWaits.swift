@@ -12,6 +12,13 @@ package enum TaskOperationLockGate {
     private static var heldKeys: Set<String> = []
     private static var waiters: [String: [Waiter]] = [:]
 
+    /// The key of a lock file. Only `.` and `..` are removed: `standardizedFileURL` drops a
+    /// leading `/private` once the file exists, so a lock taken before its file was created
+    /// would stop matching its own key afterwards.
+    package nonisolated static func key(for lockURL: URL) -> String {
+        lockURL.standardized.path
+    }
+
     package static func acquire(_ key: String) async {
         _ = await acquire(key, timeout: nil)
     }

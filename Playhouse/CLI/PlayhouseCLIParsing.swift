@@ -192,7 +192,15 @@ extension PlayhouseCLI {
             let tail = Array(rest.dropFirst())
             switch operation {
             case "list":
-                return BridgeRequest(command: "task.list")
+                // `--active` leaves Done out; `--status` reads one column; `--limit`/`--offset` page it.
+                let active = tail.contains("--active")
+                let flags = try parseFlags(tail.filter { $0 != "--active" }, valueFlags: ["--status", "--limit", "--offset"])
+                var arguments: [String: BridgeValue] = [:]
+                if active { arguments["active"] = .boolean(true) }
+                if let status = flags["--status"]?.last { arguments["status"] = .string(status) }
+                if let limit = flags["--limit"]?.last { arguments["limit"] = .string(limit) }
+                if let offset = flags["--offset"]?.last { arguments["offset"] = .string(offset) }
+                return BridgeRequest(command: "task.list", arguments: arguments)
             case "create":
                 let flags = try parseFlags(tail, valueFlags: ["--title", "--root", "--repo", "--branch", "--branch-from", "--merge-target", "--provider", "--prompt", "--pr-mode"])
                 let title = try requiredFlag("--title", flags: flags).first!

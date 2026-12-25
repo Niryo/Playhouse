@@ -277,6 +277,8 @@ class BridgeTestCases04:
         rejected, _ = self.call_cli("task", "move", task["id"], "Done", expected_status=1)
         self.assertEqual(rejected["error"]["code"], "invalid_transition")
         self.assertIn("discards the uncommitted changes", rejected["error"]["message"])
+        self.assertEqual(rejected["error"].get("reason"), "uncommitted_changes",
+                         "The refusal names what the board asks the user to confirm.")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["status"], "Review",
                          "An unconfirmed move must leave the task in Review.")
         self.assertTrue(worktree.exists(), "An unconfirmed move must keep the worktree.")

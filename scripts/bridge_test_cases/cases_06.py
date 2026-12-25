@@ -374,6 +374,33 @@ class BridgeTestCases06:
         waiting = self.assert_success(self.call_cli("task", "get", waiting_id)[0])
         self.assertEqual(waiting["status"], "Waiting Response")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", blocked_id)[0])["status"], "Blocked")
+
+        # The board's narrowed reads: one column, the active columns, and pages of a column. The
+        # newest task is a recurring template, which the query leaves out before it pages.
+        template_id = self.create_task("Paging template", roots=[self.primary])["id"]
+        self.assert_success(self.call_cli(
+            "schedule", "set", template_id, "--prompt", "Repeat this.", "--repeat", "daily", "--time", "09:00", "--title", "Paging template"
+        )[0])
+        def listed(*arguments):
+            return [item["id"] for item in self.assert_success(self.call_cli("task", "list", *arguments)[0])["tasks"]]
+        every = listed()
+        self.assertEqual(sorted(every), sorted([task_id, blocked_id, waiting_id]))
+        self.assertEqual(listed("--status", "Blocked"), [blocked_id])
+        self.assertEqual(listed("--status", "Done"), [])
+        self.assertEqual(listed("--active"), every, "Active columns leave out only Done.")
+        pages = [listed("--limit", "1", "--offset", str(offset)) for offset in range(4)]
+        self.assertEqual([len(page) for page in pages], [1, 1, 1, 0], "Pages of one hold one task each until the list runs out.")
+        self.assertEqual([page[0] for page in pages[:3]], every, "Pages follow the full list's newest-first order.")
+        self.assertNotIn(template_id, every + [item for page in pages for item in page], "A recurring template is on no page of the board.")
+        for arguments in (["--status", "Unknown"], ["--limit", "0"], ["--limit", "501"], ["--limit", "1", "--offset", "-1"], ["--offset", "1"]):
+            response, _ = self.call_cli("task", "list", *arguments, expected_status=2)
+            self.assert_failure(response, "invalid_argument")
+        records = {item["id"]: item for item in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
+        for record in records.values():
+            self.assertIsNone(record.get("inProgressStartedAt"), "Only an In Progress task reports when its stretch began.")
+        self.assertTrue(records[task_id]["offersBacklogStart"], "An unstarted Backlog task offers the Send arrow.")
+        self.assertFalse(records[blocked_id]["offersBacklogStart"], "A Blocked task offers no Send arrow.")
+        self.assertFalse(records[waiting_id]["offersBacklogStart"], "A Waiting Response task offers no Send arrow.")
     # case-contract: test_waiting_response_task_moves_to_review_manually | A task in Waiting Response moves to Review through the CLI and on the board, both from its card's Move to Review context-menu item, which Waiting Response and Blocked cards offer, and by dragging the card onto the Review column. The move runs the same review gate as a completed outcome: local changes on a PR-linked worktree are committed before the task reaches Review. It clears the waiting status, persists across a fresh CLI/XPC read, keeps the linked pull request, returns a task already in Review unchanged, and the moved task can still complete to Done. A Backlog task is rejected and keeps its status; a task whose turn is still running while it shows Waiting Response is rejected and keeps both its status and its uncommitted changes; and when the pull request sync fails, the move reports the error, shown on the board as an alert, and leaves the task in Waiting Response; once GitHub reports the pull request merged, a retry commits local work, skips syncing the merged branch even though its remote is unreachable, and moves the task to Review. Each transition into Waiting Response plays Ping and each transition into Review plays Glass; rejected and repeated moves play no sound.
     def test_waiting_response_task_moves_to_review_manually(self):
         def remove_fixture_origin(repository, expected_url):
@@ -582,6 +609,15 @@ class BridgeTestCases06:
         self.assertEqual(self.assert_success(self.call_cli("task", "get", done_id)[0])["status"], "Done")
         repeated = self.assert_success(self.call_cli("task", "move", done_id, "Done")[0])
         self.assertEqual(repeated["status"], "Done", "A task already in Done is returned unchanged.")
+
+        # The Done archive reads its column in pages, newest first, skipping and repeating nothing.
+        def done_ids(*arguments):
+            return [item["id"] for item in self.assert_success(self.call_cli("task", "list", "--status", "Done", *arguments)[0])["tasks"]]
+        archived = done_ids()
+        self.assertEqual(sorted(archived), sorted([waiting["id"], done_id]))
+        self.assertEqual(archived, [done_id, waiting["id"]], "The newest Done task leads the archive.")
+        pages = [done_ids("--limit", "1", "--offset", str(offset)) for offset in range(3)]
+        self.assertEqual(pages, [[done_id], [waiting["id"]], []], "Pages of one follow the archive's order until it runs out.")
     # case-contract: test_task_progress_reports_publish_persist_and_clear | The CLI publishes standard and custom progress only during an active task turn, persists each report across fresh CLI/XPC connections, rejects invalid reports, and clears explicitly. During an active turn the CLI accepts completed and waiting-response outcomes, rejects invalid or inactive outcomes, and persists the selected status; provider processes started from the CLI/XPC service or the app's composer inherit that app's bridge service name and store directory, and an outcome reported with exactly that inherited environment reaches the task. A successful turn without an outcome and with nothing left running receives exactly one private recovery prompt that offers only the stopping outcomes; a completed report during it moves the task to Review, a waiting-response report during it leaves the task in Waiting Response, and no report by its end marks the task Blocked with the missing-outcome reason rather than Waiting Response, since the user was never asked anything. The board shows progress details and places completed tasks in Review and waiting outcomes in Waiting Response. New threads receive hidden progress and outcome instructions at thread start, and existing threads receive them on resume; turn requests do not repeat the instructions. Those instructions require updates at phase changes, around substantial tools, and at least every 30 seconds during long work; they offer no outcome for unfinished work and tell the agent to keep awaiting a required command within the turn. They tell the agent that while the conversation has an active goal its work continues on its own after a turn ends, so it reports waiting-response only when the goal truly cannot go on without the user. They place the outcome call, still the final CLI action, before the user-visible final reply, which ends the turn so it never ends on a tool call, and they tell the agent not to repeat an answer after a no-visible-output notice. Only an explicit completed outcome reaches Review. When a final answer ends with the outcome command written as text instead of run, the final answer, fresh history, and transcript hide that command, and it counts as the turn's outcome only when it names this task. A recovery prompt Playhouse sent shows its prompt and the agent's reply in history and the visible transcript, including after later ordinary turns. Fresh history after those prompts also retains the latest ordinary-turn diff while showing their replies. Completed and waiting-response outcomes start Glass and Ping respectively when their turns settle.
     def test_task_progress_reports_publish_persist_and_clear(self):
         task_id = self.create_task("Progress reports", roots=[self.primary])["id"]
@@ -618,6 +654,9 @@ class BridgeTestCases06:
             self.assertTrue(active_marker.exists(), "The fixture turn did not become active.")
             current, _ = self.call_cli("task", "get", task_id)
             self.assertEqual(self.assert_success(current)["status"], "In Progress")
+            listed = next(item for item in self.assert_success(self.call_cli("task", "list", "--status", "In Progress")[0])["tasks"] if item["id"] == task_id)
+            self.assertTrue(listed.get("inProgressStartedAt"), "An In Progress task reports when its stretch began, for the card's working time.")
+            self.assertFalse(listed["offersBacklogStart"], "A started task offers no Send arrow.")
 
             published, _ = self.call_cli("task", "progress", "publish", task_id, "--type", "building", "--detail", "Compiling the app")
             record = self.assert_success(published)
@@ -636,6 +675,53 @@ class BridgeTestCases06:
             self.assertEqual(custom_record["progressDetail"], "Reading the stored task data")
             blank_custom, _ = self.call_cli("task", "progress", "custom", task_id, "--label", " ", expected_status=2)
             self.assert_failure(blank_custom, "invalid_argument")
+
+            # A window that draws the board from the bridge (the Electron app) subscribes with
+            # storeChanges and hears a report, which no domain event names; others don't.
+            def subscribe(store_changes):
+                connection = self.open_bridge_connection(arguments.service_name)
+                payload = json.dumps({
+                    "version": 1, "id": str(uuid.uuid4()), "command": "events.subscribe",
+                    "arguments": {"storeChanges": True} if store_changes else {},
+                    "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
+                    "worktreeDirectory": str(self.worktree_directory),
+                }).encode("utf-8")
+                connection.sendall(struct.pack(">I", len(payload)) + payload)
+                return connection
+
+            def event_types(connection, seconds):
+                connection.settimeout(0.2)
+                types, buffer, deadline = [], b"", time.monotonic() + seconds
+                while time.monotonic() < deadline and "store_changed" not in types:
+                    try:
+                        chunk = connection.recv(65536)
+                    except socket.timeout:
+                        continue
+                    if not chunk:
+                        break
+                    buffer += chunk
+                    while len(buffer) >= 4 and len(buffer) >= 4 + struct.unpack(">I", buffer[:4])[0]:
+                        length = struct.unpack(">I", buffer[:4])[0]
+                        message = json.loads(buffer[4:4 + length])
+                        buffer = buffer[4 + length:]
+                        if message.get("kind") == "event":
+                            types.append(message["value"].get("type"))
+                return types
+
+            watching, plain = subscribe(True), subscribe(False)
+            try:
+                time.sleep(0.3)
+                self.assert_success(self.call_cli(
+                    "task", "progress", "publish", task_id, "--type", "building", "--detail", "Compiling the app")[0])
+                self.assertIn("store_changed", event_types(watching, 5),
+                              "A storeChanges subscriber should hear the progress report's store write.")
+                self.assertNotIn("store_changed", event_types(plain, 1),
+                                 "A plain event subscriber should hear only domain events.")
+            finally:
+                watching.close()
+                plain.close()
+            restored, _ = self.call_cli("task", "progress", "custom", task_id, "--label", "Checking migration", "--detail", "Reading the stored task data")
+            self.assertEqual(self.assert_success(restored)["progressLabel"], "Checking migration")
 
             invalid_outcome, _ = self.call_cli("task", "outcome", task_id, "unknown", expected_status=2)
             self.assert_failure(invalid_outcome, "invalid_argument")

@@ -11,6 +11,8 @@ export const AppShortcut = {
   newTask: 'cmd+n',
   chat: 'cmd+shift+c',
   doneArchive: 'cmd+shift+d',
+  /** Edit ▸ Find on the board: shows and focuses the board search. */
+  search: 'cmd+f',
   back: 'cmd+[',
   repositoryPicker: 'cmd+shift+r',
   sidebar: 'ctrl+cmd+s',
