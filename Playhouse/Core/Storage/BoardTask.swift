@@ -525,6 +525,13 @@ extension BoardTask {
 
     package var isRecurringScheduleTemplate: Bool { scheduleKind == .recurring }
 
+    /// Whether the composer is continuing a conversation rather than starting the task: the current
+    /// provider has a session, a sent prompt awaits its turn, or the task has left Backlog and Blocked.
+    /// Such a task schedules one-time messages only, which stay its unsent draft.
+    package var isExistingConversation: Bool {
+        activeConversationID != nil || pendingSubmittedPrompt != nil || !(status == .backlog || status == .blocked)
+    }
+
     package var scheduleRecurrence: TaskRecurrence? {
         get { scheduleRecurrenceData.flatMap { try? JSONDecoder().decode(TaskRecurrence.self, from: $0) } }
         set { scheduleRecurrenceData = newValue.flatMap { try? JSONEncoder().encode($0) } }

@@ -35,6 +35,27 @@ class BridgeTestCases37:
         self.assertEqual(listed[first]["dependencyIDs"], [])
         self.assertEqual([task["id"] for task in self.dependencies(first)["dependents"]], [waiting], "A task lists the tasks that wait for it.")
         self.assertIsNone(self.assert_success(self.call_cli("task", "get", waiting)[0]).get("dependenciesMetAt"))
+        # The Add dependencies dialog's choices: every task but the task itself and those it already
+        # waits for, by title, each with its status; a search matches a title or an ID.
+        choices = self.assert_success(self.call_cli("task", "dependency", "choices", first)[0])
+        self.assertEqual([(task["id"], task["title"], task["status"]) for task in choices["choices"]],
+                         [(second, "Second step", "Backlog"), (waiting, "Waiting step", "Backlog")])
+        self.assertEqual(self.assert_success(self.call_cli("task", "dependency", "choices", waiting)[0])["choices"], [],
+                         "A task waiting for every other task has nothing left to choose.")
+        searched = self.assert_success(self.call_cli("task", "dependency", "choices", first, "--search", " WAIT ")[0])["choices"]
+        self.assertEqual([task["id"] for task in searched], [waiting], "A search matches titles in any letter case.")
+        by_id = self.assert_success(self.call_cli("task", "dependency", "choices", first, "--search", second[:8])[0])["choices"]
+        self.assertEqual([task["id"] for task in by_id], [second], "A search matches an ID too.")
+        self.assert_failure(self.call_cli("task", "dependency", "choices", str(uuid.uuid4()), expected_status=3)[0], "not_found")
+        self.assert_failure(self.call_cli("task", "dependency", "choices", expected_status=2)[0], "invalid_argument")
+        # A recurring schedule's template stays off the board: it can't be offered as a dependency or choose any.
+        template = self.create_task("Daily template", provider="claude")["id"]
+        self.assert_success(self.call_cli(
+            "schedule", "set", template, "--prompt", "Repeat this.", "--repeat", "daily", "--time", "09:00", "--title", "Daily template"
+        )[0])
+        self.assertNotIn(template, [task["id"] for task in self.assert_success(self.call_cli("task", "dependency", "choices", first)[0])["choices"]],
+                         "A recurring template isn't offered as a dependency.")
+        self.assert_failure(self.call_cli("task", "dependency", "choices", template, expected_status=2)[0], "invalid_argument")
 
         self.seed_task_status("Review", first, second)
         self.assertEqual(self.assert_success(self.call_cli("task", "move", first, "Done", extra_environment=environment)[0])["status"], "Done")
@@ -63,6 +84,7 @@ class BridgeTestCases37:
                          "playhouse task dependency list <task-id>"]:
                 self.assertIn(line, help_text, f"The {audience} agent's help lists {line}.")
             self.assertNotIn("dependency start-ready", help_text, "start-ready is internal.")
+            self.assertNotIn("dependency choices", help_text, "choices serves the window's dialog, not agents.")
         history = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))
         started_turn = next(turn for turn in history["turns"] if turn.get("userText") == "Fixture task description.")
         instructions = started_turn["arguments"][started_turn["arguments"].index("--append-system-prompt") + 1]

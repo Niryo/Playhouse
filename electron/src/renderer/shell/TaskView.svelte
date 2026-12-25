@@ -15,9 +15,13 @@
   import type { Navigation } from './navigation.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
   import SkillsPage from './SkillsPage.svelte'
+  import ComposerSchedule from './ComposerSchedule.svelte'
+  import DependencyLinks from './DependencyLinks.svelte'
+  import { accents, type Status } from './board/model'
 
-  let { nav, task, isNew, active, refresh }:
-    { nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void } = $props()
+  let { nav, task, isNew, active, refresh, scheduleHint }: {
+    nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void; scheduleHint?: 'recurring'
+  } = $props()
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
   const provider = $derived(providers[task?.provider ?? ''] ?? 'the agent')
@@ -25,6 +29,8 @@
   // svelte-ignore state_referenced_locally
   const saved = task?.savedPrompt ?? ''
   let draft = $state(saved)
+  // The draft the store holds, so Back saves only what changed since (a schedule saves it too).
+  let stored = $state(saved)
   let composer: HTMLTextAreaElement | undefined = $state()
   let skillsShown = $state(false)
   let leaving = $state(false)
@@ -39,7 +45,7 @@
     leaving = true
     failure = ''
     try {
-      if (draft !== saved) await window.playhouse.saveDraft(task.id, draft)
+      if (draft !== stored) await window.playhouse.saveDraft(task.id, draft)
       if (isNew) await window.playhouse.discardIfEmpty(task.id)
       refresh()
       await nav.back()
@@ -47,6 +53,22 @@
       failure = "Couldn't save the draft. Try again."
       leaving = false
     }
+  }
+
+  /** Send saved the schedule with the draft as its message; a task that hadn't started returns to the board. */
+  async function scheduled(leaves: boolean) {
+    stored = draft
+    refresh()
+    if (!leaves) return
+    leaving = true
+    await nav.back()
+  }
+
+  function scheduleRemoved(prompt: string | undefined) {
+    // A typed draft was saved before clearing; an empty composer gets the cancelled message back.
+    if (draft.trim()) stored = draft
+    else if (prompt) { draft = prompt; stored = prompt }
+    refresh()
   }
 
   async function closeSkills() {
@@ -92,7 +114,16 @@
       <div class="titles">
         <!-- TaskConversationTitle: selectable text, with no copy button. -->
         <h1 data-testid="conversation-title"><span class="title-text" data-testid="task-view-title">{task?.title ?? ''}</span></h1>
-        {#if task}<span class="status" data-testid="conversation-status"><i></i>{task.status}</span>{/if}
+        {#if task}
+          <!-- The status (task-header-status) and, beside it, the dependencies, which a recurring template doesn't have. -->
+          <div class="status-row">
+            <span class="status" data-testid="task-header-status"><i style:background={accents[task.status as Status] ?? accents.Backlog}></i><span data-testid="conversation-status">{task.status}</span></span>
+            {#if task.schedule?.kind !== 'recurring'}<DependencyLinks {task} open={id => void nav.openTask(id)} />{/if}
+          </div>
+          {#if task.statusMessage}
+            <span class="status-message" class:blocked={task.status === 'Blocked'} data-testid="task-status-message">{task.statusMessage}</span>
+          {/if}
+        {/if}
       </div>
       {#if failure}<span class="failure" role="alert">{failure}</span>{/if}
     </header>
@@ -107,6 +138,12 @@
       <div class="composer">
         <textarea bind:this={composer} bind:value={draft} id="message-composer" data-testid="message-composer"
           aria-label="Message" placeholder="Message..." rows="2"></textarea>
+        {#if task}
+          <div class="composer-controls">
+            <ComposerSchedule {task} {draft} {scheduleHint} scheduled={leaves => void scheduled(leaves)} removed={scheduleRemoved}
+              fail={message => { failure = message }} />
+          </div>
+        {/if}
       </div>
     </div>
   </div>
@@ -153,8 +190,12 @@
   .title-text { user-select: text; -webkit-user-select: text; cursor: text; }
   .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; }
   h1 { margin: 0; font: 600 14px var(--ph-font-system); color: var(--ph-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: var(--ph-color-secondary); }
-  .status i { width: 5px; height: 5px; border-radius: 50%; background: var(--ph-color-gray); }
+  .status-row { display: flex; align-items: center; gap: 14px; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; color: var(--ph-color-secondary); }
+  .status i { width: 6px; height: 6px; border-radius: 50%; }
+  .status-message { font-size: 10px; color: var(--ph-color-secondary); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .status-message.blocked { color: var(--ph-color-red); }
+  .composer-controls { display: flex; justify-content: flex-end; padding-top: 8px; }
   .failure { font-size: 12px; color: var(--ph-control-red); }
   .history { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
     font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }

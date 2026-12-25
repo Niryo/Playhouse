@@ -176,6 +176,34 @@ app.whenReady().then(() => {
     authorize(event)
     return daemon.startTask(taskID)
   })
+  ipcMain.handle('epics', event => {
+    authorize(event)
+    return daemon.epics()
+  })
+  ipcMain.handle('labels', event => {
+    authorize(event)
+    return daemon.labels()
+  })
+  ipcMain.handle('scheduled-tasks', event => {
+    authorize(event)
+    return daemon.scheduledTasks()
+  })
+  ipcMain.handle('task', (event, taskID) => {
+    authorize(event)
+    return daemon.task(taskID)
+  })
+  ipcMain.handle('dependencies', (event, taskID) => {
+    authorize(event)
+    return daemon.dependencies(taskID)
+  })
+  ipcMain.handle('dependency-choices', (event, taskID, search) => {
+    authorize(event)
+    return daemon.dependencyChoices(taskID, search)
+  })
+  ipcMain.handle('organize', (event, operation) => {
+    authorize(event)
+    return daemon.organize(operation)
+  })
   ipcMain.handle('save-draft', (event, taskID, prompt) => {
     authorize(event)
     return daemon.saveDraft(taskID, prompt)

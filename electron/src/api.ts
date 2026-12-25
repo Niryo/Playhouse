@@ -19,7 +19,59 @@ export type Task = {
   scheduledAt?: string
   /** The pull requests the task linked, which its Done archive row links to. */
   pullRequests: { number: number; url: string }[]
+  /** The epic the task belongs to (BoardTaskRecord.epicID). */
+  epicID?: string
+  /** The task's labels, in the order they were added. */
+  labelIDs: string[]
+  /** The tasks this one waits for, in the order they were added. */
+  dependencyIDs: string[]
+  schedule?: Schedule
+  /** The repositories the task works in, by folder name (the Scheduled Tasks row lists them). */
+  repositories: string[]
+  /** The task has a conversation (ComposerSchedule.isExistingConversation): it schedules one-time messages only. */
+  existingConversation: boolean
 }
+/** A task's schedule (TaskScheduleRecord). */
+export type Schedule = {
+  kind: 'once' | 'recurring'
+  scheduledAt?: string
+  /** Every day at 09:00, or Once. */
+  summary: string
+  prompt?: string
+  paused: boolean
+  lastRunTaskID?: string
+  recurrence?: Recurrence
+}
+export type Recurrence = { preset: 'hourly' | 'daily' | 'weekdays' | 'weekly'; hour: number; minute: number; weekday?: number }
+/** An epic's or a label's member (EpicTaskRecord). */
+export type MemberTask = { id: string; title: string; status: string }
+/** An epic as epic list reports it (BoardEpicRecord). */
+export type Epic = {
+  id: string; title: string; color: string; isExpanded: boolean
+  progress: { waiting: number; started: number; done: number }
+  tasks: MemberTask[]
+}
+/** A board label (BoardLabelRecord). */
+export type Label = { id: string; name: string; color: string; tasks: MemberTask[] }
+/** What the composer's schedule hint saves (schedule set); without a prompt it moves a saved schedule. */
+export type ScheduleRequest =
+  | { kind: 'once'; at: string; prompt?: string }
+  | { kind: 'recurring'; title: string; repeat: Recurrence['preset']; time: string; minute: number; weekday?: number; prompt?: string }
+/**
+ * The board's organizing operations, each a bridge command the CLI also runs: epic and label
+ * changes, a task's dependencies and its schedule.
+ */
+export type Organize =
+  | { op: 'epic.create'; title: string; taskIDs: string[] }
+  | { op: 'epic.rename'; epicID: string; title: string }
+  | { op: 'epic.add' | 'epic.remove'; epicID: string; taskIDs: string[] }
+  | { op: 'epic.expand' | 'epic.collapse' | 'epic.done'; epicID: string }
+  | { op: 'epic.delete'; epicID: string; deleteTasks: boolean }
+  | { op: 'label.create'; name: string; taskIDs: string[] }
+  | { op: 'label.add' | 'label.remove'; labelID: string; taskIDs: string[] }
+  | { op: 'task.dependency.add'; taskID: string; dependencyIDs: string[] }
+  | { op: 'schedule.set'; taskID: string; schedule: ScheduleRequest }
+  | { op: 'schedule.clear' | 'schedule.pause' | 'schedule.resume' | 'schedule.run-now'; taskID: string }
 export type Settings = { appearance: 'dark' | 'light' }
 /** A board operation's result: its value, or the daemon's error for the board to show. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; message: string; code?: string; reason?: string }
@@ -54,6 +106,20 @@ export interface Bridge {
   deleteTask(taskID: string): Promise<Outcome<boolean>>
   /** A Backlog card's Send arrow: starts the task with its saved description (task.start). */
   startTask(taskID: string): Promise<Outcome<Task>>
+  /** The Backlog's epics, oldest first, each with its members (epic list). */
+  epics(): Promise<Epic[]>
+  /** Every board label with its tasks (label list). */
+  labels(): Promise<Label[]>
+  /** Every scheduled task, recurring templates included, soonest first (schedule list). */
+  scheduledTasks(): Promise<Task[]>
+  /** One task by ID, whatever its status (task get); null once it is gone. */
+  task(taskID: string): Promise<Task | null>
+  /** The tasks a task waits for, in order, with their statuses (task dependency list). */
+  dependencies(taskID: string): Promise<MemberTask[]>
+  /** The tasks a task could wait for, by title or ID (task dependency choices). */
+  dependencyChoices(taskID: string, search: string): Promise<Outcome<MemberTask[]>>
+  /** Runs an epic, label, dependency or schedule change; a failure comes back to show. */
+  organize(operation: Organize): Promise<Outcome<unknown>>
   settings(): Promise<Settings>
   onChange(callback: () => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */

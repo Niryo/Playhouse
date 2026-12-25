@@ -6,6 +6,8 @@
  */
 import type { Task } from '../../../api'
 import type { PluginNode } from '../../atoms/types'
+import { tagRow, type CardTags } from './organize'
+import { relativeTime } from './schedule'
 
 export type Status = 'Backlog' | 'In Progress' | 'Blocked' | 'Waiting Response' | 'Review' | 'Done'
 
@@ -56,14 +58,15 @@ export type ColumnModel = {
   empty?: { icon: string; title: string; hint: string; action?: string }
 }
 
-export function columnModel(status: Status, taskCount: number): ColumnModel {
+/** `hasEpics`: the Backlog holds epics, which aren't counted as tasks but keep it from being empty. */
+export function columnModel(status: Status, taskCount: number, hasEpics = false): ColumnModel {
   const accent = accents[status]
   return {
     key: statusKey(status), title: status.toUpperCase(), accent, count: String(taskCount),
     addHelp: status === 'Backlog' ? 'Add task to Backlog' : undefined,
     notice: status === 'Blocked' ? 'Waiting for user intervention' : undefined,
     tint: status === 'Waiting Response' ? accent : undefined,
-    empty: taskCount > 0 ? undefined : {
+    empty: taskCount > 0 || hasEpics ? undefined : {
       icon: status === 'Done' ? 'checkmark.circle' : 'tray', title: 'No tasks yet',
       hint: status === 'Backlog' ? 'Create a task to get started' : 'Drop a task here',
       action: status === 'Backlog' ? 'New Task' : undefined
@@ -174,19 +177,19 @@ export function idleTimeText(task: Task): string {
 
 export type CardActions = {
   open: () => void
-  /** A context menu item: done, review, rename or delete. */
+  /** A context menu item: done, review, epic, labels, rename or delete. */
   menu: (id: string) => void
   start: () => void
   hover: (inside: boolean) => void
 }
 
 /**
- * TaskItemView: the card's rows (the title, the live progress report, the status message, the
- * time row with a Backlog card's Send arrow while the pointer is over it) and its context menu.
- * Epic and label tags, the schedule badge, the token counter, the CPU meter and the task card
- * plugins' row (pull requests, mode pill) join with their own ports.
+ * TaskItemView: the card's rows (its epic's and labels' tags, the title, the live progress report,
+ * a one-time schedule's clock badge, the status message, the time row with a Backlog card's Send
+ * arrow while the pointer is over it) and its context menu. The token counter, the CPU meter and
+ * the task card plugins' row (pull requests, mode pill) join with their own ports.
  */
-export function cardTree(task: Task, state: { hovering: boolean; now: number }, actions: CardActions): { tree: PluginNode; builder: TreeBuilder } {
+export function cardTree(task: Task, state: { hovering: boolean; now: number; tags: CardTags }, actions: CardActions): { tree: PluginNode; builder: TreeBuilder } {
   const b = new TreeBuilder()
   const id = task.id
   const canStart = task.offersBacklogStart
@@ -196,10 +199,14 @@ export function cardTree(task: Task, state: { hovering: boolean; now: number }, 
   const menu: Record<string, unknown>[] = []
   if (manualDoneSources.has(task.status)) menu.push({ id: 'done', title: 'Move to Done', icon: 'checkmark.circle', testID: 'move-task-to-done-menu-item' })
   if (manualReviewSources.has(task.status)) menu.push({ id: 'review', title: 'Move to Review', icon: 'eye', testID: 'move-task-to-review-menu-item' })
+  menu.push({ id: 'epic', title: 'Add to Epic', icon: 'square.stack.3d.up.fill', testID: 'move-task-to-epic-menu-item' })
+  menu.push({ id: 'labels', title: 'Labels', icon: 'tag.fill', testID: 'edit-task-labels-menu-item' })
   menu.push({ id: 'rename', title: 'Rename', icon: 'pencil', testID: 'rename-task-menu-item' })
   menu.push({ id: 'delete', title: 'Delete', icon: 'trash', destructive: true, testID: 'delete-task-menu-item' })
 
   const rows: PluginNode[] = []
+  const tags = tagRow(b, id, state.tags)
+  if (tags) rows.push(tags)
   rows.push(b.node('Stack', { axis: 'h', spacing: 6, testID: `task-title-${id}`, passThrough: true }, [
     ...(task.title === 'Generating title…' ? [b.node('Spinner')] : []),
     b.node('Text', { text: task.title, size: 13, weight: 'semibold', color: 'text', tracking: 0.35, lineSpacing: 2, wrap: true })
@@ -218,6 +225,10 @@ export function cardTree(task: Task, state: { hovering: boolean; now: number }, 
         ...(progress.detail ? [b.node('Text', { text: progress.detail, size: 10, color: 'secondary', lineLimit: 2, testID: `task-progress-detail-${id}` })] : [])
       ])
     ]))
+  }
+
+  if (task.scheduledAt) {
+    rows.push(b.node('Label', { text: relativeTime(new Date(task.scheduledAt), new Date(state.now)), icon: 'clock', size: 10, weight: 'medium', color: 'accent', testID: `task-schedule-badge-${id}`, passThrough: true }))
   }
 
   if (task.statusMessage) {

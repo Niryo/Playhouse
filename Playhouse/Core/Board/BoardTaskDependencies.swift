@@ -27,6 +27,13 @@ package struct TaskStartClaim: Equatable {
 /// description, once all dependencies are satisfied. The board, the CLI and the scheduler all change and
 /// read dependencies here; `TaskScheduler.startTasksWithFinishedDependencies` sends the turns.
 extension BoardTaskManager {
+    /// The tasks `id` could wait for, by title or ID: every board task but itself and those it
+    /// already waits for, as the Add dependencies dialog lists them (`task dependency choices`).
+    package func dependencyChoices(for id: UUID, matching query: String) async throws -> [EpicTaskRecord] {
+        let task = try requireDependencyCandidate(id)
+        return try await dependencyChoices(for: id, excluding: task.dependencyIDs, matching: query.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// Read only the fields the picker displays, without loading task conversations or drafts.
     package func dependencyChoices(for id: UUID, excluding existing: [UUID], matching query: String) async throws -> [EpicTaskRecord] {
         let pool = modelContext.container.pool

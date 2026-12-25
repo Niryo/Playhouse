@@ -21,6 +21,9 @@
     refetchInterval: 15000,
     retry: 1
   }), () => client)
+  // The Backlog's epics and the board's labels, refetched with the tasks.
+  const epics = createQuery(() => ({ queryKey: ['epics'], queryFn: () => window.playhouse.epics(), refetchInterval: 15000, retry: 1 }), () => client)
+  const labels = createQuery(() => ({ queryKey: ['labels'], queryFn: () => window.playhouse.labels(), refetchInterval: 15000, retry: 1 }), () => client)
   // The saved appearance (settings set-appearance) picks light-dark() colors on the root, as the
   // native app's theme does. A focus or visibility change refetches it, like the board.
   const settings = createQuery(() => ({
@@ -41,27 +44,24 @@
   onMount(() => {
     client.mount()
     void window.playhouse.windowInfo().then(info => { title = info.title; debug = info.debug })
-    const unsubscribe = window.playhouse.onChange(() => {
-      void client.invalidateQueries({ queryKey })
-      void client.invalidateQueries({ queryKey: ['settings'] })
-    })
+    const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
     const commands = window.playhouse.onCommand(name => { if (name === 'settings') nav.openPage('settings') })
     return () => { unsubscribe(); commands(); client.unmount() }
   })
-  const refresh = () => void client.invalidateQueries({ queryKey })
+  const refresh = () => void client.invalidateQueries()
 
   // New Task creates the pending task, then opens it; the board never shows its card on the way.
   // A failure (the store couldn't save it) comes back for the board's "Couldn't save changes" alert.
   let creating = $state(false)
   let created: Task | undefined = $state()
-  async function newTask(): Promise<Outcome<Task> | undefined> {
+  async function newTask(scheduleHint?: 'recurring'): Promise<Outcome<Task> | undefined> {
     if (creating) return undefined
     creating = true
     try {
       const result = await window.playhouse.newTask()
       if (result.ok) {
         created = result.value
-        nav.openTask(result.value.id, true)
+        nav.openTask(result.value.id, true, scheduleHint)
         refresh()
       }
       return result
@@ -70,20 +70,31 @@
 
   const connection = $derived(board.isError ? 'Reconnecting…' : board.isPending ? 'Connecting…' : '')
   const openTask = $derived(nav.route.kind === 'task' ? nav.route : undefined)
-  const task = $derived(openTask && (board.data?.find(item => item.id === openTask.id) ??
-    (created?.id === openTask.id ? created : undefined)))
+  // A task off the board (a recurring schedule's template) is read on its own, afresh at every open
+  // (gcTime 0 drops it once closed), so its composer never starts from a prompt cached earlier.
+  const listed = $derived(openTask && board.data?.find(item => item.id === openTask.id))
+  const single = createQuery(() => ({
+    queryKey: ['task', openTask?.id], queryFn: () => window.playhouse.task(openTask!.id),
+    enabled: openTask != null && board.data != null && listed == null, retry: 1, gcTime: 0
+  }), () => client)
+  const task = $derived(openTask && (listed ?? (single.data?.id === openTask.id ? single.data : undefined) ??
+    // The task New Task just created, until the board lists it; reopened later, it is read again.
+    (openTask.isNew && created?.id === openTask.id ? created : undefined)))
+  // The conversation opens once its task is read, so its composer starts from the saved prompt; a
+  // task that is gone opens empty, as before.
+  const taskReady = $derived(task != null || single.isFetched || board.isError)
 </script>
 
 <div class="window">
   <TitleBar {title} {linux} {debug} openSettings={() => nav.openPage('settings')} />
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
-      <Board {nav} tasks={board.data} {connection} {creating} {newTask} {refresh} />
+      <Board {nav} tasks={board.data} epics={epics.data} labels={labels.data} {connection} {creating} {newTask} {refresh} />
     </div>
-    {#if openTask}
+    {#if openTask && taskReady}
       {#key openTask.id}
         <div class="layer" inert={nav.page !== null}>
-          <TaskView {nav} {task} isNew={openTask.isNew} active={nav.page === null} {refresh} />
+          <TaskView {nav} {task} isNew={openTask.isNew} scheduleHint={openTask.scheduleHint} active={nav.page === null} {refresh} />
         </div>
       {/key}
     {/if}

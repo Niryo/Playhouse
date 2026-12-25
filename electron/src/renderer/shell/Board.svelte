@@ -4,11 +4,12 @@
   Chat and Scheduled Tasks entries; and the columns, which start 22 points below the header,
   center across a board wider than they are and start 30 points past the sidebar's rule in a
   narrower one, scrolling on both axes while the sidebar stays put. The standalone chat overlays
-  the board beside the sidebar and the Done archive slides in from the trailing edge. Kept
-  mounted behind a conversation; `covered` turns its shortcuts off.
+  the board beside the sidebar and the Done archive slides in from the trailing edge. The Backlog
+  heads its cards with its epics (organize.ts); every card tags its epic and labels, and its menu
+  opens Add to Epic and Labels. Kept mounted behind a conversation; `covered` turns its shortcuts off.
 -->
 <script lang="ts">
-  import type { Outcome, Task } from '../../api'
+  import type { Epic, Label, Organize, Outcome, Task } from '../../api'
   import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
   import { assets } from '../design/assets'
   import PHIcon from '../design/PHIcon.svelte'
@@ -18,15 +19,21 @@
   import KanbanColumn from './board/KanbanColumn.svelte'
   import { manualDoneSources, manualReviewSources, type Status } from './board/model'
   import RenameSheet from './board/RenameSheet.svelte'
+  import TreeSheet from './board/TreeSheet.svelte'
+  import { backlogEpics, epicListTree, epicPickerTree, labelsTree, type BacklogEpic, type CardTags } from './board/organize'
+  import ScheduledTasks from './board/ScheduledTasks.svelte'
   import ChatPanel from './ChatPanel.svelte'
   import DoneArchive from './DoneArchive.svelte'
   import type { Navigation } from './navigation.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
 
-  let { nav, tasks, connection, creating, newTask, refresh }: {
-    nav: Navigation; tasks: Task[] | undefined; connection: string; creating: boolean
+  let { nav, tasks, epics, labels, connection, creating, newTask, refresh }: {
+    nav: Navigation; tasks: Task[] | undefined
+    /** The Backlog's epics and the board's labels (epic list, label list). */
+    epics: Epic[] | undefined; labels: Label[] | undefined
+    connection: string; creating: boolean
     /** New Task, from the header, Command-N or the Backlog's Add button; a failure comes back to show. */
-    newTask: () => Promise<Outcome<Task> | undefined>
+    newTask: (scheduleHint?: 'recurring') => Promise<Outcome<Task> | undefined>
     refresh: () => void
   } = $props()
 
@@ -42,6 +49,14 @@
   let deleting = $state(new Set<string>())
   let renaming: Task | undefined = $state()
   let alert: AlertModel | undefined = $state()
+  // The epic and label sheets on screen, by ID so they follow the store's changes.
+  let renamingEpic: Epic | undefined = $state()
+  let epicList: { epicID: string; list: 'started' | 'done' } | undefined = $state()
+  let pickingEpicFor: string | undefined = $state()
+  let newEpicTitle = $state('')
+  let labelingTask: string | undefined = $state()
+  let newLabelName = $state('')
+  let scheduledShown = $state(false)
   let searchShown = $state(false)
   let searchText = $state('')
   let searchFocus = $state(0)
@@ -49,7 +64,22 @@
   const visible = $derived((tasks ?? []).filter(task => !deleting.has(task.id)))
   const query = $derived(searchText.trim().toLocaleLowerCase())
   const matches = (task: Task) => !query || task.title.toLocaleLowerCase().includes(query)
-  const tasksIn = (status: Status) => visible.filter(task => task.status === status && matches(task))
+  const openEpics = $derived(epics ?? [])
+  const openEpicIDs = $derived(new Set(openEpics.map(epic => epic.id)))
+  const epicByID = $derived(new Map(openEpics.map(epic => [epic.id, epic])))
+  const labelByID = $derived(new Map((labels ?? []).map(label => [label.id, label])))
+  /** A Backlog card in one of the Backlog's epics shows inside it rather than on its own. */
+  const tasksIn = (status: Status) => visible.filter(task => task.status === status && matches(task) &&
+    !(status === 'Backlog' && task.epicID && openEpicIDs.has(task.epicID)))
+  const shownEpics = $derived(backlogEpics(openEpics, visible, query))
+  /** A card's tags: its epic's (except inside the epic) and its labels', in their colors. */
+  function tagsFor(task: Task, insideEpic: boolean): CardTags {
+    const epic = insideEpic || !task.epicID ? undefined : epicByID.get(task.epicID)
+    return {
+      epic: epic && { title: epic.title, color: epic.color },
+      labels: task.labelIDs.flatMap(id => { const label = labelByID.get(id); return label ? [{ name: label.name, color: label.color }] : [] })
+    }
+  }
   const has = (status: Status) => visible.some(task => task.status === status)
 
   /** KanbanColumns: Blocked stacks above Backlog and Waiting Response above In Progress, each only while it has tasks. */
@@ -137,9 +167,52 @@
     if ([...deleting].some(id => !listed.has(id))) deleting = new Set([...deleting].filter(id => listed.has(id)))
   })
 
+  /** An epic, label or schedule change through the shared manager; a failure says so, as a rename's does. */
+  async function organize(operation: Organize) {
+    const result = await window.playhouse.organize(operation)
+    refresh()
+    if (!result.ok) saveFailed(result.message)
+    return result.ok
+  }
+
+  function epicActions(item: BacklogEpic) {
+    const epic = item.epic
+    return {
+      toggle: () => void organize({ op: epic.isExpanded ? 'epic.collapse' : 'epic.expand', epicID: epic.id }),
+      showList: (list: 'started' | 'done') => { epicList = { epicID: epic.id, list } },
+      markDone: () => void organize({ op: 'epic.done', epicID: epic.id }),
+      menu: (id: string) => {
+        if (id === 'rename') renamingEpic = epic
+        else if (id === 'delete') confirmDeleteEpic(epic)
+      }
+    }
+  }
+
+  function confirmDeleteEpic(epic: Epic) {
+    alert = {
+      title: 'Delete this epic?', message: 'Deleting Backlog tasks also removes their conversations and working folders. Tasks outside Backlog are kept.',
+      buttons: [
+        { title: 'Keep Tasks', role: 'default', testID: 'confirm-delete-epic-keep-tasks-button', help: 'Delete the epic and keep its tasks on the board',
+          action: () => void organize({ op: 'epic.delete', epicID: epic.id, deleteTasks: false }) },
+        { title: 'Delete Epic and Backlog Tasks', role: 'destructive', testID: 'confirm-delete-epic-and-tasks-button',
+          help: 'Delete the epic and its Backlog tasks. Keep tasks in other columns.',
+          action: () => void organize({ op: 'epic.delete', epicID: epic.id, deleteTasks: true }) },
+        { title: 'Cancel', role: 'cancel', testID: 'cancel-delete-epic-button', help: 'Cancel epic deletion' }
+      ]
+    }
+  }
+
+  const pickingTask = $derived(pickingEpicFor ? visible.find(task => task.id === pickingEpicFor) : undefined)
+  const labeledTask = $derived(labelingTask ? visible.find(task => task.id === labelingTask) : undefined)
+  const listedEpic = $derived(epicList ? epicByID.get(epicList.epicID) : undefined)
+  /** Each label's task count, as the Labels sheet shows it. */
+  const labelCounts = $derived(new Map((labels ?? []).map(label => [label.id, label.tasks.length])))
+
   function menu(task: Task, id: string) {
     if (id === 'done') void move(task, 'Done')
     else if (id === 'review') void move(task, 'Review')
+    else if (id === 'epic') { newEpicTitle = ''; pickingEpicFor = task.id }
+    else if (id === 'labels') { newLabelName = ''; labelingTask = task.id }
     else if (id === 'rename') renaming = task
     else if (id === 'delete') confirmDelete(task)
   }
@@ -205,9 +278,8 @@
           onclick={() => { nav.chatShown = !nav.chatShown }}>
           <PHIcon name="bubble.left.and.bubble.right" size={12} />Chat
         </button>
-        <button type="button" class="entry" data-testid="plugin-entry-scheduled-tasks" aria-label="Scheduled Tasks" title="Scheduled Tasks">
-          <PHIcon name="clock" size={12} />Scheduled Tasks
-        </button>
+        <ScheduledTasks {nav} shown={scheduledShown && !nav.boardCovered} toggle={shown => { scheduledShown = shown }}
+          newTask={async () => { scheduledShown = false; const result = await newTask('recurring'); if (result && !result.ok) saveFailed(result.message) }} />
       </div>
     </nav>
     <div class="lane" role="presentation" onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}>
@@ -219,6 +291,7 @@
             <div class="stack">
               {#each stack as column (column.status)}
                 <KanbanColumn status={column.status} tasks={tasksIn(column.status)} minHeight={column.height}
+                  epics={column.status === 'Backlog' ? shownEpics : []} {epicActions} {tagsFor}
                   accepts={column.status === 'Review' && dragged != null && manualReviewSources.has(dragged.status)}
                   add={() => void create()} drop={dropOn('Review')} {cards} />
               {/each}
@@ -242,6 +315,33 @@
     </div>
   {/if}
   {#if nav.archiveShown && !nav.boardCovered}<DoneArchive {nav} fail={saveFailed} />{/if}
+  {#if renamingEpic}
+    <RenameSheet title={renamingEpic.title} dialogTitle="Rename epic" placeholder="Epic title"
+      save={title => { const epic = renamingEpic; renamingEpic = undefined; if (epic) void organize({ op: 'epic.rename', epicID: epic.id, title }) }}
+      cancel={() => { renamingEpic = undefined }} />
+  {/if}
+  {#if epicList && listedEpic}
+    {@const list = epicList.list}
+    <TreeSheet build={() => epicListTree(listedEpic, list, taskID => { epicList = undefined; nav.openTask(taskID) }, () => { epicList = undefined })} />
+  {/if}
+  {#if pickingTask}
+    {@const task = pickingTask}
+    <TreeSheet build={() => epicPickerTree(task, openEpics, newEpicTitle, title => { newEpicTitle = title }, {
+      // `task` is reactive (@const): read it before clearing the picker, which makes it undefined.
+      choose: epicID => { const taskIDs = [task.id]; pickingEpicFor = undefined; void organize({ op: 'epic.add', epicID, taskIDs }) },
+      create: title => { const taskIDs = [task.id]; pickingEpicFor = undefined; void organize({ op: 'epic.create', title, taskIDs }) },
+      remove: () => { const { id, epicID } = task; pickingEpicFor = undefined; if (epicID) void organize({ op: 'epic.remove', epicID, taskIDs: [id] }) },
+      cancel: () => { pickingEpicFor = undefined }
+    })} />
+  {/if}
+  {#if labeledTask}
+    {@const task = labeledTask}
+    <TreeSheet build={() => labelsTree(task, labels ?? [], labelCounts, newLabelName, name => { newLabelName = name }, {
+      toggle: (label, on) => void organize({ op: on ? 'label.remove' : 'label.add', labelID: label.id, taskIDs: [task.id] }),
+      create: name => { newLabelName = ''; void organize({ op: 'label.create', name, taskIDs: [task.id] }) },
+      close: () => { labelingTask = undefined }
+    })} />
+  {/if}
   {#if renaming}<RenameSheet title={renaming.title} save={title => renaming && void rename(renaming, title)} cancel={() => { renaming = undefined }} />{/if}
   {#if alert}<Alert {alert} close={() => { alert = undefined }} />{/if}
 </div>

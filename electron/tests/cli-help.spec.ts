@@ -92,10 +92,15 @@ test('test_cli_help_lists_commands_by_group_and_audience', async ({ playhouse })
   expect(listed.map(entry => entry.id)).toEqual([created.id])
   expect(Date.parse(listed[0].schedule?.scheduledAt ?? '')).toBe(tomorrow.getTime())
 
-  // The Scheduled Tasks entry the popover opens from sits in the board's sidebar; the popover
-  // itself is outstanding (see the parity matrix).
+  // The Scheduled Tasks popover lists it with its run time.
   const entry = page.getByTestId('plugin-entry-scheduled-tasks')
   await expect(entry).toBeVisible()
-  expect(await entry.boundingBox(), 'The Scheduled Tasks entry is in the sidebar.').toBeTruthy()
-  await page.screenshot({ path: join(captureDirectory('test_cli_help_lists_commands_by_group_and_audience'), 'scheduled-tasks-entry.png') })
+  await entry.click()
+  const surface = page.getByTestId('plugin-surface-scheduled-tasks')
+  await expect(page.getByTestId(`scheduled-task-row-${created.id}`), 'The scheduled task should be in the Scheduled Tasks popover.').toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId(`scheduled-task-title-${created.id}`)).toHaveText('Write the release notes')
+  await expect(page.getByTestId(`scheduled-task-summary-${created.id}`)).toHaveText('Tomorrow 09:00')
+  const directory = captureDirectory('test_cli_help_lists_commands_by_group_and_audience')
+  await page.screenshot({ path: join(directory, 'a-task-scheduled-through-the-chats-help-is-in-scheduled-tasks.png') })
+  await surface.screenshot({ path: join(directory, 'scheduled-tasks-popover-with-the-task-scheduled-for-tomorrow-at-0900.png') })
 })
