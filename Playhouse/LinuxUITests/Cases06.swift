@@ -1145,6 +1145,10 @@ extension LinuxUIFixture {
         try openTask(named: "Follow-up while waiting")
         let chip = try waitForPromptSuggestionChip37(followUp)
         try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "native", "Native suggestion during the wait")
+        // An automatic send would queue the suggestion or start a second turn; give it time to show.
+        Thread.sleep(forTimeInterval: 1)
+        let queued = try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]
+        try assert(queued?.isEmpty == true, "Nothing is queued before the click.")
         try assert(fixtureTurns().count == 1 && running() == 1, "No automatic send")
         try attach("Suggested reply while the command runs")
         try click(chip)

@@ -366,7 +366,7 @@ extension LinuxUIFixture {
         _ = try cli(["conversation", "suggestion", taskID, "--dismiss"])
         try FileManager.default.removeItem(atPath: control)
         try waitUntil(timeout: .seconds(10), "Prediction released") { FileManager.default.fileExists(atPath: base + ".released") }
-        Thread.sleep(forTimeInterval: 0.5)
+        Thread.sleep(forTimeInterval: 2)  // several resolver polls, so a late store would show
         try assert(!exists("prompt-suggestion-chip") && storedPromptSuggestion37(taskID) == nil, "Dismissal wins.")
         try attach("Late prediction dismissed")
         var turns = Set<String>()
@@ -499,6 +499,13 @@ extension LinuxUIFixture {
         try assert(try query("prompt-suggestion-chip") == nil, "No chip shows while suggestions are off.")
         try assert(storedPromptSuggestion37(taskID) == nil, "Nothing is stored while suggestions are off.")
         try attach("No suggestion chip while suggestions are off")
+        // Reopening while suggestions are off must not recover one either.
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Dismissed suggestion")
+        try waitForConversationLoad()
+        Thread.sleep(forTimeInterval: 3)
+        try assert(!exists("prompt-suggestion-chip") && storedPromptSuggestion37(taskID) == nil, "Recovery respects the off switch.")
+        try attach("No recovered suggestion while suggestions are off")
 
         // Back on through the same toggle: the next turn's suggestion shows again.
         try click(waitFor("open-workspace-settings"))
@@ -518,6 +525,23 @@ extension LinuxUIFixture {
         try sendFromComposer("One more story.")
         try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
         try attach("The chip returns after turning suggestions back on", elementID: "prompt-suggestion-chip")
+
+        // A fresh view recovers too: an answer left without a suggestion, then a relaunch, so
+        // the conversation opens through its first load rather than a kept-alive panel.
+        _ = try cli(["settings", "set-prompt-suggestions", "off"])
+        try sendFromComposer("A last story.")
+        try waitUntil(timeout: .seconds(60), "The last turn ends Waiting Response.") {
+            try historyTexts37(taskID).contains("A last story.")
+                && (try taskRecord(id: taskID)?["status"] as? String) == "Waiting Response"
+        }
+        try waitUntil(timeout: .seconds(10), "The last answer has no suggestion.") { storedPromptSuggestion37(taskID) == nil }
+        _ = try cli(["settings", "set-prompt-suggestions", "on"])
+        try relaunchApp()
+        try openTask(named: "Dismissed suggestion")
+        try waitForPromptSuggestionChip37(Self.generatedPromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "generated", "A fresh open recovers the suggestion.")
+        try assert(!historyTexts37(taskID).contains(Self.generatedPromptSuggestion), "Recovery never sends.")
+        try attach("Recovered suggestion after a relaunch", elementID: "prompt-suggestion-chip")
     }
 }
 

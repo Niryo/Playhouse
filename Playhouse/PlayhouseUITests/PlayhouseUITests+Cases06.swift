@@ -1186,6 +1186,9 @@ extension PlayhouseUITests {
         openTask(named: "Follow-up while waiting")
         let chip = waitForPromptSuggestionChip(followUp)
         XCTAssertEqual(storedPromptSuggestion(taskID)?["source"] as? String, "native")
+        // An automatic send would queue the suggestion or start a second turn; give it time to show.
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual((try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.count, 0, "Nothing is queued before the click.")
         XCTAssertEqual(fixtureTurns().count, 1)
         XCTAssertEqual(running(), 1)
         attachAppWindowScreenshot(named: "Suggested reply while the command runs")
@@ -1203,7 +1206,12 @@ extension PlayhouseUITests {
         XCTAssertEqual((backgroundState()["terminated"] as? [String]) ?? [], [], "A queued follow-up does not terminate the command.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "In Progress", "The command still running keeps the task In Progress after the follow-up.")
         XCTAssertEqual(fixtureTurns().count, 2, "Waiting again sends the model no prompt.")
-        XCTAssertTrue(waitUntil({ self.transcriptContains(followUp) }, timeout: 15), "The follow-up must appear in the visible transcript.")
+        // The follow-up's text equals the next chip's, so check the user message's own row.
+        XCTAssertTrue(waitUntil({
+            let history = (try? self.runCLI(["conversation", "history", taskID])["result"] as? [String: Any])?["messages"] as? [[String: Any]] ?? []
+            guard let sent = history.first(where: { ($0["role"] as? String) == "user" && (($0["text"] as? String) ?? "").contains(followUp) }) else { return false }
+            return (try? self.transcriptRow(for: sent).exists) == true
+        }, timeout: 15), "The follow-up must appear in the visible transcript.")
         attachScreenshot(named: "Follow-up answered while the command is still waited for")
 
         try releaseCommand(["exitCode": 0, "output": "Executed 1 test, with 0 failures\n"])

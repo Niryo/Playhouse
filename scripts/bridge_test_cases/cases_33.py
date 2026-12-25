@@ -92,7 +92,7 @@ class BridgeTestCases33:
         self.assert_success(self.call_cli("conversation", "suggestion", task_id, "--dismiss", extra_environment=environment)[0])
         control.unlink()
         self.wait_for(Path(executable + ".released").exists, "The dismissed turn received its late update.")
-        time.sleep(0.5)
+        time.sleep(2)  # several resolver polls, so a late store would show
         self.assertIsNone(self.suggestion(task_id, environment))
         turns = set()
         for mode in ("failed", "null", "absent"):

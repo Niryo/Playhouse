@@ -432,6 +432,9 @@ class BridgeTestCases07:
             self.assertEqual(len(self.background_fixture_turns(executable)), 1)
             suggestion = self.wait_for_suggestion(task_id, environment)
             self.assertEqual((suggestion["source"], suggestion["text"]), ("native", follow_up))
+            # An automatic send would queue the suggestion or start a second turn; give it time to show.
+            time.sleep(1)
+            self.assertEqual(self.assert_success(self.call_cli("conversation", "queue-list", task_id)[0]), [], "Nothing is queued before --send.")
             self.assertEqual(len(self.background_fixture_turns(executable)), 1, "The suggestion waits for the user.")
             self.assertEqual(status(), "In Progress")
             self.assert_success(self.call_cli("conversation", "suggestion", task_id, "--send", extra_environment=environment)[0])

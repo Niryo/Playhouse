@@ -378,7 +378,7 @@ extension PlayhouseUITests {
         _ = try runCLI(["conversation", "suggestion", taskID, "--dismiss"])
         try FileManager.default.removeItem(atPath: control)
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: base + ".released") }, timeout: 10))
-        Thread.sleep(forTimeInterval: 0.5)
+        Thread.sleep(forTimeInterval: 2)  // several resolver polls, so a late store would show
         XCTAssertNil(storedPromptSuggestion(taskID))
         XCTAssertFalse(element("prompt-suggestion-chip").exists)
         attachAppWindowScreenshot(named: "Late prediction dismissed")
@@ -514,6 +514,13 @@ extension PlayhouseUITests {
         XCTAssertFalse(chip.exists, "No chip shows while suggestions are off.")
         XCTAssertNil(storedPromptSuggestion(taskID))
         attachScreenshot(named: "No suggestion chip while suggestions are off")
+        // Reopening while suggestions are off must not recover one either.
+        element("back-to-board-button").click()
+        openTask(named: "Dismissed suggestion")
+        waitForConversationLoad()
+        XCTAssertFalse(element("prompt-suggestion-chip").waitForExistence(timeout: 3), "Reopening while suggestions are off recovers no chip.")
+        XCTAssertNil(storedPromptSuggestion(taskID), "Recovery respects the off switch.")
+        attachScreenshot(named: "No recovered suggestion while suggestions are off")
 
         // Back on through the same toggle: the next turn's suggestion shows again.
         app.typeKey(",", modifierFlags: .command)
@@ -538,6 +545,21 @@ extension PlayhouseUITests {
         sendFromComposer("One more story.")
         let returned = waitForPromptSuggestionChip(Self.nativePromptSuggestion)
         attachElementScreenshot(returned, named: "The chip returns after turning suggestions back on")
+
+        // A fresh view recovers too: an answer left without a suggestion, then a relaunch, so
+        // the conversation opens through its first load rather than a kept-alive panel.
+        _ = try runCLI(["settings", "set-prompt-suggestions", "off"])
+        sendFromComposer("A last story.")
+        XCTAssertTrue(waitUntil({ (try? self.historyTexts(taskID: taskID))?.contains { $0.contains("A last story.") } == true }, timeout: 30))
+        XCTAssertTrue(waitForStatus(taskID, "Waiting Response", timeout: 60))
+        XCTAssertTrue(waitUntil({ self.storedPromptSuggestion(taskID) == nil }, timeout: 10), "The last answer has no suggestion.")
+        _ = try runCLI(["settings", "set-prompt-suggestions", "on"])
+        relaunchApp()
+        openTask(named: "Dismissed suggestion")
+        let fresh = waitForPromptSuggestionChip(Self.generatedPromptSuggestion)
+        XCTAssertEqual(storedPromptSuggestion(taskID)?["source"] as? String, "generated", "A fresh open recovers the suggestion.")
+        XCTAssertFalse(try historyTexts(taskID: taskID).contains(Self.generatedPromptSuggestion), "Recovery never sends.")
+        attachElementScreenshot(fresh, named: "Recovered suggestion after a relaunch")
     }
 
     // MARK: Epics

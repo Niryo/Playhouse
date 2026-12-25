@@ -1134,6 +1134,9 @@ package struct TaskConversationView: PHView {
                         followHistory()
                     }
                     reconcileRetainedDraft()
+                    // A retained panel doesn't pass through loadConversation again, so a reopen
+                    // asks for the missing suggestion here, as a first open does once it loads.
+                    if hasLoadedConversation, !isLoadingHistory { refreshPromptSuggestion(recover: true) }
                     // Retained panels skip the initial task when reopened. External selections
                     // and provider upgrades can change while the board covers this panel.
                     if !isReadOnly { Task { await loadModels(cachedOnly: true) } }
