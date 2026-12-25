@@ -30,7 +30,60 @@ export type Task = {
   repositories: string[]
   /** The task has a conversation (ComposerSchedule.isExistingConversation): it schedules one-time messages only. */
   existingConversation: boolean
+  /** The task's worktrees, in its order (RepositoryWorktreeRecord), and those it retired (a renewal's, a removed one's). */
+  worktrees: Worktree[]
+  pastWorktrees: Worktree[]
+  /** Pull requests linked by URL alone, with no worktree (LinkedPullRequestRecord). */
+  linkedPullRequests: LinkedPullRequest[]
+  /** The folders the next turn works in, the first its working directory. */
+  workspaceRoots: string[]
+  /** A recurring schedule's run: it inherits its template's pull request mode. */
+  scheduleSourceTaskID?: string
 }
+/** A task's worktree of a repository (RepositoryWorktreeRecord). A pending one waits for the next turn to create it. */
+export type Worktree = {
+  repositoryPath: string; worktreePath: string; branch: string; branchFrom: string; mergeTarget?: string
+  isPending: boolean
+  pullRequestNumber?: number; pullRequestURL?: string
+  isPullRequestMerged: boolean; isPullRequestClosed: boolean
+  /** A started worktree with no open or merged pull request that isn't known to be unchanged. */
+  awaitsPullRequest: boolean
+}
+/** A pull request linked by URL alone: `repository` is GitHub's "owner/name". */
+export type LinkedPullRequest = { number: number; url: string; repository: string; merged: boolean; closed: boolean; problem?: string }
+/** One pull request as `task pr status` probes it (PullRequestReviewState, narrowed). */
+export type PullRequestState = {
+  repositoryPath: string; worktreePath: string; number: number; url?: string
+  merged: boolean; closed: boolean; hasConflicts: boolean
+  headRefOid?: string; localHeadOid?: string
+  health: 'green' | 'red' | 'pending' | 'merged' | 'closed'
+  linkOnly?: boolean; problem?: string
+}
+/** What the repository picker and the New Task restore read from the settings. */
+export type WorkspaceSettings = { parentFolder?: string; lastSelectedRepositories: string[] }
+/** A worktree a repository operation names: its repository, and its path or branch among several. */
+export type WorktreeSelector = { repositoryPath: string; worktreePath?: string; worktreeBranch?: string }
+/**
+ * The task's repository, worktree, folder and pull request operations, each a bridge command the
+ * CLI also runs (task repository …, task roots set, task pr …, settings set-parent).
+ */
+export type WorkspaceOperation =
+  | { op: 'repository.select' | 'repository.replace'; taskID: string; repositoryPaths: string[] }
+  /** A new task restoring the saved selection: those whose folder is still a Git repository. */
+  | { op: 'repository.restore'; taskID: string; repositoryPaths: string[] }
+  | { op: 'repository.remove'; taskID: string; worktree: WorktreeSelector; allWorktrees?: boolean }
+  | { op: 'repository.resolve' | 'repository.renew'; taskID: string; worktree: WorktreeSelector }
+  | { op: 'repository.edit'; taskID: string; worktree: WorktreeSelector; branch: string; branchFrom: string; mergeTarget?: string }
+  | { op: 'repository.add-worktree'; taskID: string; repositoryPath: string; branch?: string }
+  | { op: 'roots.set'; taskID: string; roots: string[] }
+  | { op: 'pr.create' | 'pr.sync'; taskID: string }
+  | { op: 'pr.mode'; taskID: string; mode: PullRequestMode }
+  | { op: 'settings.set-parent'; path: string }
+/** The built-in pull request plugins' card state: saved modes by task ID, and which plugins are enabled. */
+export type PullRequestPlugins = { modes: Record<string, string>; modeEnabled: boolean; linksEnabled: boolean }
+
+/** The pull request mode pill's modes (PullRequestMode): Green is stored as autopilot. */
+export type PullRequestMode = 'manual' | 'pr' | 'autopilot' | 'merge'
 /** A task's schedule (TaskScheduleRecord). */
 export type Schedule = {
   kind: 'once' | 'recurring'
@@ -121,9 +174,27 @@ export interface Bridge {
   /** Runs an epic, label, dependency or schedule change; a failure comes back to show. */
   organize(operation: Organize): Promise<Outcome<unknown>>
   settings(): Promise<Settings>
+  /** The repository suggestion folder and the repositories the next new task starts with (settings get). */
+  workspaceSettings(): Promise<WorkspaceSettings>
+  /** The Git repositories under a folder, for the picker's search (workspace suggest). */
+  suggestedRepositories(parent: string): Promise<string[]>
+  /** Recently selected repositories the task doesn't have, newest first (task repository recent). */
+  recentRepositories(taskID: string): Promise<string[]>
+  /** Runs a repository, folder or pull request change; a refusal comes back to show. */
+  workspace(operation: WorkspaceOperation): Promise<Outcome<Task | unknown>>
+  /** The task's pull requests as GitHub reports them, sharing a recent probe (task pr status --shared). */
+  pullRequestStatus(taskID: string): Promise<Outcome<PullRequestState[]>>
+  /** The pull-request-mode plugin's saved modes, and whether it and the pull-requests plugin are enabled. */
+  pullRequestModes(): Promise<PullRequestPlugins>
+  /** Those of `paths` that are Git repositories (hold a .git), in order. */
+  gitFolders(paths: string[]): Promise<string[]>
+  /** Chooses a folder in the system's open panel; null when cancelled. */
+  chooseFolder(startingAt?: string): Promise<string | null>
+  /** Opens a pull request in the browser. */
+  openExternal(url: string): Promise<void>
   onChange(callback: () => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */
-  windowInfo(): Promise<{ title: string; debug: boolean }>
+  windowInfo(): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number }>
   /** The Linux title bar's window buttons: minimize, maximize (or restore) and close. */
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>
   /** Raises the window's minimum width (the standalone chat widens the board's), growing it to fit. */

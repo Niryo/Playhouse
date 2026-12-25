@@ -245,10 +245,19 @@ extension LinuxUIFixture {
         try click(waitFor("new-task-button"))
         _ = try waitFor("empty-conversation")
         try assert(try query("conversation-repository-search") == nil, "A new conversation should keep its repository picker closed")
-        _ = try waitFor("message-composer")
-        try type("x")
-        _ = try waitFor("message-composer") { $0.label == "x" }
-        try keys("BackSpace")
+        let composer = try waitFor("message-composer")
+        // The composer takes the keyboard as the conversation opens.
+        var composerPath = composer.accessibilityPath
+        try waitUntil(timeout: .seconds(10), "The chat composer should receive keyboard input immediately.") {
+            if let path = composerPath, try self.isFocused("message-composer", atPath: path) { return true }
+            composerPath = try self.query("message-composer")?.accessibilityPath
+            guard let path = composerPath else { return false }
+            return try self.isFocused("message-composer", atPath: path)
+        }
+        // The key and its BackSpace go in one burst, inside the draft's 750 ms autosave debounce: a
+        // slow accessibility read between them let the runner save "x" (and title the task), so
+        // the new task was no longer empty and Back kept it.
+        try keys("x", "BackSpace")
         _ = try waitFor("message-composer") { $0.label.isEmpty }
         try assert(try query("create-task-button") == nil, "Direct creation should not show the New Task sheet")
     }

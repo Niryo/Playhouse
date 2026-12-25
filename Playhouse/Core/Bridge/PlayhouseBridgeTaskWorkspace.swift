@@ -16,6 +16,9 @@ extension PlayhouseBridgeRuntime {
         case "task.repository.add-batch":
             try Self.rejectStandaloneChat(taskManager, request.requiredUUID("taskID"))
             return try Self.value(await workspaces.addRepositories(request.requiredStrings("repositoryPaths"), to: request.requiredUUID("taskID")))
+        case "task.repository.select":
+            try Self.rejectStandaloneChat(taskManager, request.requiredUUID("taskID"))
+            return try Self.value(await workspaces.selectRepositories(request.requiredStrings("repositoryPaths"), for: request.requiredUUID("taskID")))
         case "task.repository.replace":
             try Self.rejectStandaloneChat(taskManager, request.requiredUUID("taskID"))
             return try Self.value(await workspaces.replaceRepositories(request.requiredStrings("repositoryPaths"), on: request.requiredUUID("taskID")))

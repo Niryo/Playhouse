@@ -4,4 +4,6 @@ import type { Task } from '../../../api'
 export type CardHandlers = {
   open: (task: Task) => void; menu: (task: Task, id: string) => void; start: (task: Task) => void
   dragStarted: (task: Task) => void; dragEnded: () => void
+  /** A card plugin's alert (a pull request operation that failed). */
+  alert: (title: string, message: string) => void
 }

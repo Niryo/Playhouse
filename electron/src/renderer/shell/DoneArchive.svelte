@@ -5,18 +5,21 @@
   of the list comes into view) or the empty message. A search shows title matches first, then
   adds conversation matches a moment later, as natively. Opening a row opens its conversation and
   closes the archive; Escape or the close button closes it, forgetting its pages and search.
-  Creating pull requests from a row belongs to the pull request port; a row links those it has.
+  A row offers Create PR(s) while a repository awaits one, and links its pull requests in their
+  recorded states (DoneArchiveModel.pullRequests).
 -->
 <script lang="ts">
   import type { Task } from '../../api'
   import AtomNode from '../atoms/AtomNode.svelte'
-  import { setDispatch, setParentAxis } from '../atoms/common'
+  import { setDispatch, setLinkOpener, setParentAxis } from '../atoms/common'
   import { phFly } from '../design/motion'
   import { accents, TreeBuilder } from './board/model'
   import type { Navigation } from './navigation.svelte'
+  import { createPullRequests, probeState, type Alerter } from './board/pullRequestState.svelte'
+  import { linkedRecords, linkOnlyLinks } from './repositories/model'
   import { useAppShortcut } from './shortcuts'
 
-  let { nav, fail }: { nav: Navigation; fail: (message: string) => void } = $props()
+  let { nav, fail, alert }: { nav: Navigation; fail: (message: string) => void; alert: Alerter } = $props()
   useAppShortcut('cancel', () => !nav.boardCovered, () => { nav.archiveShown = false })
 
   const pageSize = 40
@@ -67,6 +70,34 @@
       searchResults = [...titles.value, ...content.value.filter(task => !ids.has(task.id))]
     })()
   })
+
+  /** DoneArchiveModel.pullRequests: Create PR(s) while a repository awaits one, then every linked pull request. */
+  function pullRequests(task: Task) {
+    const awaiting = task.worktrees.filter(record => record.awaitsPullRequest)
+    const started = task.worktrees.filter(record => !record.isPending)
+    const linked = task.worktrees.some(record => record.pullRequestNumber !== undefined && record.pullRequestURL !== undefined)
+    const several = (awaiting.length ? awaiting : started).length > 1
+    const title = several ? 'PRs' : 'PR'
+    const create = !linked ? {
+      title, label: several ? 'PRs. Create pull requests for each repository linked to this completed task' : 'PR. Create a pull request for each repository linked to this completed task',
+      help: 'Create a pull request for each repository linked to this completed task'
+    } : awaiting.length ? {
+      title, label: several ? 'PRs. Create pull requests for repositories without a linked pull request' : 'PR. Create a pull request for the repository without a linked pull request',
+      help: 'Create pull requests for repositories without a linked pull request'
+    } : undefined
+    const links = [...linkedRecords(task.worktrees, task.pastWorktrees).map(item => item.link), ...linkOnlyLinks(task.linkedPullRequests)]
+    return create || links.length ? { create, links } : undefined
+  }
+
+  /** The row's create button: task pr create, then the row reads its task again for the new links. */
+  async function create(task: Task) {
+    await createPullRequests(task, alert)
+    const updated = await window.playhouse.task(task.id).catch(() => null)
+    if (!updated) return
+    const replace = (rows: Task[]) => rows.map(row => row.id === updated.id ? updated : row)
+    tasks = replace(tasks)
+    if (searchResults) searchResults = replace(searchResults)
+  }
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' })
   const date = (task: Task) => {
@@ -128,12 +159,18 @@
               b.node('Spacer', { minLength: 0 })
             ])
           ], press(() => nav.openTask(task.id)), ['onPress']),
-          ...(task.pullRequests.length ? [
-            b.node('Stack', { axis: 'h', spacing: 5, fixedSize: true }, task.pullRequests.map(link =>
-              b.node('Link', { url: link.url, emphasis: 5, testID: `done-archive-pr-link-${task.id}-${link.number}`, help: link.url, minWidth: 30, minHeight: 30 },
-                [b.node('Text', { text: `#${link.number}`, size: 10, weight: 'semibold', design: 'monospaced' })]))),
+          ...((pr => pr ? [
+            b.node('Stack', { axis: 'h', spacing: 5, fixedSize: true }, [
+              ...(pr.create ? [(busy => b.node('Button', { style: 'borderless', emphasis: 4, disabled: busy, testID: `done-archive-create-pr-${task.id}`,
+                label: pr.create.label, help: pr.create.help, width: 30, height: 30 },
+                [busy ? b.node('Spinner', { size: 'mini' }) : b.node('Text', { text: pr.create.title, size: 10, weight: 'semibold' })],
+                press(() => void create(task)), ['onPress']))(probeState(task.id).creating)] : []),
+              ...pr.links.map(link =>
+                b.node('Link', { url: link.url, emphasis: 5, testID: `done-archive-pr-link-${task.id}-${link.number}`, value: link.state, help: `${link.repository} · ${link.state}`, minWidth: 30, minHeight: 30 },
+                  [b.node('Text', { text: `#${link.number}`, size: 10, weight: 'semibold', design: 'monospaced' })]))
+            ]),
             b.node('Stack', { width: 10 })
-          ] : [])
+          ] : [])(pullRequests(task)))
         ]))),
         ...(browsing && loadingPage ? [b.node('Stack', { axis: 'h', fillWidth: true, padding: 12 }, [b.node('Spacer'), b.node('Spinner'), b.node('Spacer')])] : [])
       ], event => { if (event === 'onEndReached' && browsing) void loadNextPage() }, ['onEndReached']))
@@ -142,6 +179,7 @@
   })
   setParentAxis('v')
   setDispatch((node, event, value) => built.builder.dispatch(node, event, value))
+  setLinkOpener(url => void window.playhouse.openExternal(url))
 </script>
 
 <aside class="panel" data-testid="done-archive-panel" aria-label="Done tasks" transition:phFly={{ x: 340 }}>

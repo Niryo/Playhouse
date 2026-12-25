@@ -18,6 +18,10 @@ export function setParentAxis(axis: Axis) { setContext(AXIS, axis) }
 export function parentAxis(): Axis { return getContext<Axis>(AXIS) ?? 'v' }
 export function setDispatch(dispatch: Dispatch) { setContext(DISPATCH, dispatch) }
 export function getDispatch(): Dispatch { return getContext<Dispatch>(DISPATCH) ?? (() => {}) }
+const LINKS = Symbol('ph-link-opener')
+/** What a Link atom does when activated: the app's trees open it in the browser; without one (the catalog) links are inert. */
+export function setLinkOpener(open: (url: string) => void) { setContext(LINKS, open) }
+export function linkOpener(): ((url: string) => void) | undefined { return getContext<(url: string) => void>(LINKS) }
 
 const num = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined
 const px = (value: number) => `${+value.toFixed(3)}px`

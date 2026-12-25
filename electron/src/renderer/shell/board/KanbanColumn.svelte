@@ -59,7 +59,7 @@
   <div class="cards" style:gap="{cardSpacing}px">
     {#each tasks as task (task.id)}
       <TaskCard {task} tags={tagsFor(task, false)} open={() => cards.open(task)} menu={id => cards.menu(task, id)} start={() => cards.start(task)}
-        dragStarted={() => cards.dragStarted(task)} dragEnded={cards.dragEnded} />
+        dragStarted={() => cards.dragStarted(task)} dragEnded={cards.dragEnded} alert={cards.alert} />
     {/each}
   </div>
   {/if}

@@ -87,6 +87,33 @@ now, open the last run and delete (after the plugin's confirmation inside the po
 Task opens a task with the hint on Recurring. Sending a message from the composer belongs to the
 conversation port, so Send stays disabled until a schedule is armed.
 
+## Repositories, worktrees and pull requests
+
+`shell/repositories/model.ts` builds the task header's repository chips (RepositoryChipsView: a
+chip per repository with its active worktree's badge, the remove button, the `+N` overflow
+popover past three chips, the linked pull request numbers and the Add repository button,
+Command-Shift-R), the Add repository picker (recent repositories, the default parent folder's
+suggestions, search, keyboard navigation, Replace and Add) and the worktree settings popover
+(the worktree menu, branch, Branch From and merge target fields, Remove worktree and Add
+worktree) as atom trees; `shell/repositories/RepositoryChips.svelte` holds their state. Every
+change goes through the daemon's `task repository` operations, the CLI's, through one validated
+`workspace` IPC call (`workspaceRequest` in `src/main/bridge.ts`). The picker adds a repository
+with `task repository select`, the shared `WorkspaceManager.selectRepositories` the native picker
+also calls: it stays pending without touching Git until the next turn, and the selection is
+remembered for the next New Task, which restores it (only folders that are still Git
+repositories) when it opens. The native workspace roots editor sheet is never presented, so roots
+stay a CLI operation (`task roots set`).
+
+The board card's pull request row (`shell/board/pullRequests.ts` and
+`pullRequestState.svelte.ts`) shows the pull request mode pill (Manual, PR, Green, Merge; on a
+Backlog card it sits on the time row while the pointer is over the card), Create PR, the
+probed pull request links colored by health (`task pr status --shared`, when the card appears,
+when its links change, on window focus with a three second cooldown and every three minutes
+while a check is pending) and Complete for merged pull requests. The daemon's
+`PullRequestModeService` acts on the chosen mode; the app sends it `app.launched` and
+`app.focus` (`plugin.event`). The header and the Done archive show the task's linked pull
+requests, including links by URL without a worktree.
+
 ## Design system and atoms
 
 `src/renderer/design` holds the shared look: `tokens.css` (semantic colors with `light-dark()`
