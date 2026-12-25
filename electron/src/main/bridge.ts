@@ -3,8 +3,13 @@ import { createConnection } from 'node:net'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CatalogRender, Epic, Label, MemberTask, MoveOptions, Organize, Outcome, Schedule, ScheduleRequest, Settings, Task } from '../api'
+import type {
+  CatalogRender, Epic, Label, LinkedPullRequest, MemberTask, MoveOptions, Organize, Outcome, PullRequestState, Schedule, ScheduleRequest,
+  Settings, Task, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
+  PullRequestPlugins
+} from '../api'
 
 import type { profile } from '../../profile.mjs'
 
@@ -40,6 +45,121 @@ function pullRequests(record: Record<string, unknown>): { number: number; url: s
     for (const worktree of Array.isArray(record[key]) ? record[key] as any[] : []) add(worktree?.pullRequestURL, worktree?.pullRequestNumber)
   }
   return [...found].map(([url, number]) => ({ url, number }))
+}
+
+/** A worktree record (RepositoryWorktreeRecord), with what the native record derives from it. */
+export function worktree(value: unknown): Worktree | undefined {
+  const record = (value ?? {}) as Record<string, any>
+  if (typeof record.repositoryPath !== 'string' || typeof record.worktreePath !== 'string' || typeof record.branch !== 'string') return undefined
+  const isPending = record.isPending === true
+  const number = Number.isInteger(record.pullRequestNumber) ? record.pullRequestNumber as number : undefined
+  const url = typeof record.pullRequestURL === 'string' && /^https:\/\//.test(record.pullRequestURL) ? record.pullRequestURL as string : undefined
+  const merged = record.isPullRequestMerged === true, closed = record.isPullRequestClosed === true
+  const hasPullRequest = number !== undefined && url !== undefined
+  return {
+    repositoryPath: record.repositoryPath, worktreePath: record.worktreePath, branch: record.branch,
+    branchFrom: typeof record.branchFrom === 'string' ? record.branchFrom : '', mergeTarget: text(record.mergeTarget),
+    isPending, pullRequestNumber: hasPullRequest ? number : undefined, pullRequestURL: hasPullRequest ? url : undefined,
+    isPullRequestMerged: merged, isPullRequestClosed: closed,
+    // RepositoryWorktreeRecord.awaitsPullRequest
+    awaitsPullRequest: !isPending && (!hasPullRequest || (closed && !merged)) && typeof record.pullRequestSkippedHead !== 'string'
+  }
+}
+const worktrees = (value: unknown) => (Array.isArray(value) ? value : []).map(worktree).filter((item): item is Worktree => item !== undefined)
+
+function linkedPullRequest(value: unknown): LinkedPullRequest | undefined {
+  const record = (value ?? {}) as Record<string, any>
+  if (!Number.isInteger(record.number) || typeof record.url !== 'string' || !/^https:\/\//.test(record.url)) return undefined
+  return {
+    number: record.number, url: record.url, repository: typeof record.repository === 'string' ? record.repository : '',
+    merged: record.isPullRequestMerged === true, closed: record.isPullRequestClosed === true, problem: text(record.autopilotProblem)
+  }
+}
+
+/** A probed pull request (PullRequestReviewState). */
+function pullRequestState(value: unknown): PullRequestState | undefined {
+  const record = (value ?? {}) as Record<string, any>
+  const healths = ['green', 'red', 'pending', 'merged', 'closed']
+  if (!Number.isInteger(record.number) || !healths.includes(record.health)) return undefined
+  return {
+    repositoryPath: typeof record.repositoryPath === 'string' ? record.repositoryPath : '',
+    worktreePath: typeof record.worktreePath === 'string' ? record.worktreePath : '',
+    number: record.number, url: text(record.url), merged: record.merged === true, closed: record.closed === true,
+    hasConflicts: record.hasConflicts === true, headRefOid: text(record.headRefOid), localHeadOid: text(record.localHeadOid),
+    health: record.health, linkOnly: record.linkOnly === true ? true : undefined, problem: text(record.problem)
+  }
+}
+
+const paths = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+/** A folder path from the renderer: absolute, and short enough to be one. */
+function requirePath(value: unknown, key = 'path'): string {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.length > 4096 || value.includes('\0')) throw Error(`Invalid ${key}`)
+  return value
+}
+function selectorArguments(value: unknown): Record<string, unknown> {
+  const selector = (value ?? {}) as WorktreeSelector
+  const args: Record<string, unknown> = {}
+  if (selector.worktreePath !== undefined) args.worktreePath = requirePath(selector.worktreePath, 'worktree')
+  else args.repositoryPath = requirePath(selector.repositoryPath, 'repository')
+  if (selector.worktreeBranch !== undefined) {
+    if (typeof selector.worktreeBranch !== 'string' || selector.worktreeBranch.length > 1000) throw Error('Invalid worktree branch')
+    args.worktreeBranch = selector.worktreeBranch
+    // The branch tells a repository's worktrees apart; the bridge reads it with the repository.
+    args.repositoryPath = requirePath(selector.repositoryPath, 'repository')
+    delete args.worktreePath
+  }
+  return args
+}
+const field = (value: unknown, key: string, optional = false) => {
+  if (optional && value === undefined) return undefined
+  if (typeof value !== 'string' || value.length > 1000) throw Error(`Invalid ${key}`)
+  return value
+}
+const modes = ['manual', 'pr', 'autopilot', 'merge']
+
+/** Checks a repository, folder or pull request operation and returns its bridge command and arguments. */
+export function workspaceRequest(operation: WorkspaceOperation): [string, Record<string, unknown>] {
+  const value = (operation ?? {}) as Record<string, any>
+  const taskID = () => {
+    if (!isID(value.taskID)) throw Error('Invalid task')
+    return value.taskID as string
+  }
+  const list = (key: string) => {
+    const items = value[key]
+    if (!Array.isArray(items) || items.length === 0 || items.length > 200) throw Error(`Invalid ${key}`)
+    return items.map(item => requirePath(item, key))
+  }
+  switch (value.op) {
+    case 'repository.restore': return ['task.repository.select', { taskID: taskID(), repositoryPaths: list('repositoryPaths') }]
+    case 'repository.select': return ['task.repository.select', { taskID: taskID(), repositoryPaths: list('repositoryPaths') }]
+    case 'repository.replace': return ['task.repository.replace', { taskID: taskID(), repositoryPaths: list('repositoryPaths') }]
+    case 'repository.remove':
+      // Every worktree of a repository is named by the repository alone, as `--repo <path>` does.
+      return value.allWorktrees === true
+        ? ['task.repository.remove', { taskID: taskID(), repositoryPath: requirePath((value.worktree as WorktreeSelector | undefined)?.repositoryPath, 'repository'), allWorktrees: true }]
+        : ['task.repository.remove', { taskID: taskID(), ...selectorArguments(value.worktree), allWorktrees: false }]
+    case 'repository.resolve': case 'repository.renew':
+      return [`task.${value.op}`, { taskID: taskID(), ...selectorArguments(value.worktree) }]
+    case 'repository.edit': {
+      const mergeTarget = field(value.mergeTarget, 'merge target', true)
+      return ['task.repository.edit', {
+        taskID: taskID(), ...selectorArguments(value.worktree), branch: field(value.branch, 'branch'), branchFrom: field(value.branchFrom, 'branch from'),
+        ...(mergeTarget ? { mergeTarget } : {})
+      }]
+    }
+    case 'repository.add-worktree': {
+      const branch = field(value.branch, 'branch', true)
+      return ['task.repository.add-worktree', { taskID: taskID(), repositoryPath: requirePath(value.repositoryPath, 'repository'), ...(branch ? { branch } : {}) }]
+    }
+    case 'roots.set': return ['task.roots.set', { taskID: taskID(), roots: list('roots') }]
+    case 'pr.create': return ['task.pr.create', { taskID: taskID() }]
+    case 'pr.sync': return ['task.pr.sync', { taskID: taskID() }]
+    case 'pr.mode':
+      if (!modes.includes(value.mode)) throw Error('Invalid mode')
+      return ['task.pr.mode.set', { taskID: taskID(), mode: value.mode === 'autopilot' ? 'green' : value.mode }]
+    case 'settings.set-parent': return ['settings.set-parent', { path: requirePath(value.path) }]
+    default: throw Error('Invalid operation')
+  }
 }
 
 const ids = (value: unknown) => Array.isArray(value) ? value.filter(isID) as string[] : []
@@ -158,7 +278,13 @@ export function task(value: unknown): Task {
       .map(worktree => typeof worktree?.repositoryPath === 'string' ? worktree.repositoryPath.split('/').filter(Boolean).pop() : undefined)
       .filter((name): name is string => typeof name === 'string'),
     // BoardTask.isExistingConversation, computed by the daemon.
-    existingConversation: record.existingConversation === true
+    existingConversation: record.existingConversation === true,
+    worktrees: worktrees(record.repositoryWorktrees),
+    pastWorktrees: worktrees(record.pastRepositoryWorktrees),
+    linkedPullRequests: (Array.isArray(record.linkedPullRequests) ? record.linkedPullRequests : [])
+      .map(linkedPullRequest).filter((item): item is LinkedPullRequest => item !== undefined),
+    workspaceRoots: paths(record.workspaceRoots),
+    scheduleSourceTaskID: isID(record.scheduleSourceTaskID) ? record.scheduleSourceTaskID as string : undefined
   }
 }
 
@@ -183,10 +309,17 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (variables[name]) fixture[argument] = variables[name]!
     }
   }
+  // BridgeContract.environmentNamesToForward: the session's names and, from a development
+  // profile, its PLAYHOUSE_E2E_* overrides, which the daemon applies to work a request starts
+  // (a pull request mode's follow-up polls, for one) after checking its own identity.
+  const sessionNames = ['HOME', 'LANG', 'LOGNAME', 'PATH', 'SHELL', 'SSH_AUTH_SOCK', 'TMPDIR', 'USER', '__CF_USER_TEXT_ENCODING',
+    ...(process.platform === 'linux' ? ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR'] : [])]
+  const environment = Object.fromEntries(Object.entries(variables).filter((entry): entry is [string, string] =>
+    typeof entry[1] === 'string' && (sessionNames.includes(entry[0]) || ('defaultsSuite' in fields && entry[0].startsWith('PLAYHOUSE_E2E_')))))
   function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID()
-      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, arguments: { ...args, ...fixture }, ...fields }))
+      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, arguments: { ...args, ...fixture }, environment, ...fields }))
       const header = Buffer.alloc(4)
       header.writeUInt32BE(payload.length)
       const client = createConnection(socket)
@@ -374,6 +507,68 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       const result = await request('settings.get') as { appearance?: unknown }
       if (result?.appearance !== 'dark' && result?.appearance !== 'light') throw Error('Invalid settings')
       return { appearance: result.appearance }
+    },
+    async workspaceSettings(): Promise<WorkspaceSettings> {
+      await startup
+      const result = await request('settings.get') as Record<string, unknown>
+      return {
+        parentFolder: result?.defaultParentAvailable === true ? text(result.defaultParentFolder) : undefined,
+        lastSelectedRepositories: paths(result?.lastSelectedRepositories)
+      }
+    },
+    async suggestedRepositories(parent: string): Promise<string[]> {
+      requirePath(parent, 'folder')
+      await startup
+      const result = await request('workspace.suggest', undefined, { parent }, operationTimeout) as { repositories?: unknown }
+      return paths(result?.repositories)
+    },
+    async recentRepositories(taskID: string): Promise<string[]> {
+      requireID(taskID)
+      await startup
+      const result = await request('task.repository.recent', undefined, { taskID }) as { repositories?: unknown }
+      return paths(result?.repositories)
+    },
+    /** A repository, folder or pull request change from the conversation or a card, as the CLI runs it. */
+    workspace(operation: WorkspaceOperation): Promise<Outcome<Task | unknown>> {
+      const [command, args] = workspaceRequest(operation)
+      return outcome(async () => {
+        await startup
+        if (operation.op === 'repository.restore') {
+          // As the native New Task: a saved repository whose folder is gone is skipped.
+          const available = (args.repositoryPaths as string[]).filter(path => existsSync(join(path, '.git')))
+          if (!available.length) return null
+          args.repositoryPaths = available
+        }
+        const result = await request(command, undefined, args, operationTimeout) as Record<string, unknown>
+        // Repository changes answer with the task; the rest with their own results.
+        return result && typeof result === 'object' && isID(result.id) && typeof result.title === 'string' ? task(result) : result
+      })
+    },
+    pullRequestStatus(taskID: string): Promise<Outcome<PullRequestState[]>> {
+      requireID(taskID)
+      return outcome(async () => {
+        await startup
+        const result = await request('task.pr.status', undefined, { taskID, shared: true }, operationTimeout)
+        if (!Array.isArray(result)) throw Error('Invalid pull request status')
+        return result.map(pullRequestState).filter((item): item is PullRequestState => item !== undefined)
+      })
+    },
+    async pullRequestModes(): Promise<PullRequestPlugins> {
+      await startup
+      type State = { state?: Record<string, unknown>; enabled?: boolean }
+      const [mode, links] = await Promise.all([
+        request('plugin.state.get', undefined, { pluginID: 'pull-request-mode' }) as Promise<State>,
+        request('plugin.state.get', undefined, { pluginID: 'pull-requests' }) as Promise<State>
+      ])
+      const modes: Record<string, string> = {}
+      for (const [key, value] of Object.entries(mode?.state ?? {})) if (typeof value === 'string') modes[key] = value
+      // The card mounts each built-in plugin only while it is enabled, as PluginSlot does.
+      return { modes, modeEnabled: mode?.enabled !== false, linksEnabled: links?.enabled !== false }
+    },
+    /** An app event for the daemon's plugin services: the pull request mode follows Green and Merge tasks on app.focus. */
+    async appEvent(name: 'app.focus' | 'app.launched'): Promise<void> {
+      await startup
+      await request('plugin.event', undefined, { name })
     },
     /** A catalog page rendered headlessly by the daemon's plugin runtime, with `events` replayed. */
     async renderCatalog(page: string, events: string[]): Promise<CatalogRender> {
