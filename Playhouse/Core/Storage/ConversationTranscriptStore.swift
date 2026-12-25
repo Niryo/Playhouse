@@ -182,6 +182,8 @@ package struct ConversationTranscript: Codable, Equatable, Sendable {
     /// The next prompt suggested after the latest turn (`PromptSuggestions`), cleared when a
     /// turn starts or the user dismisses it.
     package var promptSuggestion: PromptSuggestion?
+    /// A dismissal also applies after the daemon restarts, until the next turn.
+    package var promptSuggestionDismissed: Bool?
 
     package var isEmpty: Bool { segments.isEmpty && turns.isEmpty }
 
@@ -420,6 +422,32 @@ package final class ConversationTranscriptStore {
     CREATE INDEX IF NOT EXISTS conversation_activities_by_background_task
         ON conversation_activities(task_id, background_task_id) WHERE background_task_id IS NOT NULL;
     """
+
+    /// Walk past private outcome turns only. A real follow-up must hide any older answer.
+    package func latestReplyAnswer(_ taskID: UUID, segmentID: String) throws -> (String, String)? {
+        try pool.read { db in
+            let turns = try Row.fetchCursor(db, sql: """
+                SELECT id, segment_id FROM conversation_turns WHERE task_id = ? ORDER BY seq DESC
+                """, arguments: [taskID.uuidString])
+            while let turn = try turns.next() {
+                let id: String = turn["id"]
+                let owner: String = turn["segment_id"]
+                guard owner == segmentID else { return nil }
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT payload FROM conversation_messages WHERE task_id = ? AND turn_id = ? ORDER BY position
+                    """, arguments: [taskID.uuidString, id])
+                let messages = try rows.map { try Self.decode(ConversationMessage.self, $0["payload"]) }
+                let users = messages.filter { $0.role == .user }
+                if users.contains(where: { PrivateOutcomeNudgeMarker.matches($0.text) }) {
+                    guard users.allSatisfy({ PrivateOutcomeNudgeMarker.matches($0.text) }) else { return nil }
+                    continue
+                }
+                guard let message = messages.last, message.role == .assistant, !message.text.isEmpty else { return nil }
+                return (id, message.text)
+            }
+            return nil
+        }
+    }
 
     /// The task's suggested next prompt alone, without decoding the rest of its state.
     package func promptSuggestion(_ taskID: UUID) throws -> PromptSuggestion? {

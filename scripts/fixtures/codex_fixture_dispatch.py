@@ -13,6 +13,48 @@ def handle_message(runtime, _session_state, message):
     if "method" in message and "id" in message:
         with open(str(runtime.sys.argv[0]) + ".methods", "a", encoding="utf-8") as log:
             log.write(message["method"] + "\n")
+    if message.get("method") == "thread/prediction/request":
+        params = message["params"]
+        executable = str(runtime.sys.argv[0])
+        if "inline-suggestion" in executable or runtime.Path(executable + ".no-inline").exists():
+            runtime.write({"id": message["id"], "error": {"code": -32601, "message": "not implemented yet"}})
+            return
+        runtime.write({"id": message["id"], "result": {}})
+        thread, turn = params["threadId"], params["sourceTurnId"]
+
+        def update(thread_id, turn_id, text):
+            runtime.write({"method": "thread/prediction/updated", "params": {
+                "threadId": thread_id, "sourceTurnId": turn_id, "result": {"type": "completed", "text": text}}})
+
+        mode_file = runtime.Path(executable + ".prediction-mode")
+        mode = mode_file.read_text() if mode_file.exists() else ""
+        if mode == "absent":
+            return
+        if mode == "failed":
+            runtime.write({"method": "thread/prediction/updated", "params": {**params, "result": {"type": "failed"}}})
+            return
+        if mode == "null":
+            update(thread, turn, None)
+            return
+        if mode == "hold":
+            runtime.Path(executable + ".held").touch()
+            for _ in range(400):
+                if not mode_file.exists():
+                    break
+                runtime.time.sleep(0.01)
+            update(thread, turn, "Dismissed prediction")
+            runtime.Path(executable + ".released").touch()
+            return
+        if "native-suggestion" in executable:
+            if (thread, turn) != (runtime.THREAD_ID, runtime.TURN_ID):
+                return
+            update("other-thread", turn, "Wrong thread")
+            update(thread, "old-turn", "Wrong turn")
+            runtime.time.sleep(0.25)
+        update(thread, turn, "Run the fixture tests next")
+        if "native-suggestion" in executable:
+            update(thread, turn, "Duplicate")
+        return
     # Each turn's thread and prompt text, so a test can tell which thread a send ran on
     # and what context it carried.
     if message.get("method") == "turn/start":

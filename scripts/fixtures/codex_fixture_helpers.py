@@ -306,7 +306,8 @@ def with_inline_suggestion(runtime, value):
         history = runtime.Path(str(runtime.sys.argv[0]) + ".history")
         saved = runtime.json.loads(history.read_text(encoding="utf-8")) if history.is_file() else {}
         runtime.INLINE_SUGGESTION_REQUESTED = "<next-prompt>" in (saved.get("threadStartDeveloperInstructions") or "")
-    if not (isinstance(value, dict) and value.get("method") == "item/completed" and runtime.INLINE_SUGGESTION_REQUESTED):
+    if not (isinstance(value, dict) and value.get("method") == "item/completed" and (runtime.INLINE_SUGGESTION_REQUESTED
+            or "inline-suggestion" in str(runtime.sys.argv[0]))):
         return value
     item = (value.get("params") or {}).get("item") or {}
     if (item.get("type") != "agentMessage" or item.get("phase") != "final_answer" or not item.get("text")

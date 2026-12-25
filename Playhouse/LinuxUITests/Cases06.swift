@@ -1092,11 +1092,11 @@ extension LinuxUIFixture {
         try cardMessage(outlastingID, contains: "stopped without reporting a stopping outcome", "The Blocked card should say no outcome was reported.")
         try attach("board-after-background-command-outcomes-settle")
     }
-    // case-contract: test_codex_follow_up_queued_during_background_wait_runs_next | A follow-up the user queues while a task waits for a command its Codex turn left running ends the wait at once: the follow-up is the next turn the provider receives, ahead of any results or recovery prompt, and the command is neither terminated nor forgotten. When the follow-up's turn ends without a stopping outcome the task stays In Progress and Playhouse waits for the same command again, with no further prompt. When the command ends, its real exit status and output are delivered once in one private results turn, and the outcome Codex reports there settles the task in Review. The follow-up appears once in history.
+    // case-contract: test_codex_follow_up_queued_during_background_wait_runs_next | A completed answer shows a suggestion while the command runs. Only an explicit click or --send queues it. A follow-up the user queues while a task waits for a command its Codex turn left running ends the wait at once: the follow-up is the next turn the provider receives, ahead of any results or recovery prompt, and the command is neither terminated nor forgotten. When the follow-up's turn ends without a stopping outcome the task stays In Progress and Playhouse waits for the same command again, with no further prompt. When the command ends, its real exit status and output are delivered once in one private results turn, and the outcome Codex reports there settles the task in Review. The follow-up appears once in history.
     func test_codex_follow_up_queued_during_background_wait_runs_next() throws {
         let resultsMarker = "background work results"
         let recoveryMarker = "ended without reporting a task outcome"
-        let followUp = "Also keep the fixture log."
+        let followUp = Self.nativePromptSuggestion
         let executable = codexFixture(named: "codex-fixture-unique-turns-background-queue")
         try assert(FileManager.default.isExecutableFile(atPath: executable.path), "The background queue fixture should be installed.")
         for suffix in [".background-state", ".background-release", ".history"] {
@@ -1141,7 +1141,17 @@ extension LinuxUIFixture {
         }
         try waitUntil(timeout: .seconds(30), "The command should be waited for before the follow-up.") { running() == 1 && count("listCalls") >= 2 }
         try assert(fixtureTurns().count == 1, "Only the first turn has run")
-        _ = try runCLI(["conversation", "queue", taskID, "--message", followUp])
+        try assertTaskVisible("Follow-up while waiting", inColumn: "In Progress")
+        try openTask(named: "Follow-up while waiting")
+        let chip = try waitForPromptSuggestionChip37(followUp)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "native", "Native suggestion during the wait")
+        // An automatic send would queue the suggestion or start a second turn; give it time to show.
+        Thread.sleep(forTimeInterval: 1)
+        let queued = try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]]
+        try assert(queued?.isEmpty == true, "Nothing is queued before the click.")
+        try assert(fixtureTurns().count == 1 && running() == 1, "No automatic send")
+        try attach("Suggested reply while the command runs")
+        try click(chip)
         try waitUntil(timeout: .seconds(30), "The queued follow-up should end the wait and run as the next turn.") { fixtureTurns().count >= 2 }
         var turns = fixtureTurns()
         try assert(turns[1].contains(followUp), "The follow-up is the next turn the provider receives.")
@@ -1155,8 +1165,6 @@ extension LinuxUIFixture {
         try assert(terminated().isEmpty, "A queued follow-up does not terminate the command.")
         try assert(try taskRecord(id: taskID)?["status"] as? String == "In Progress", "The command still running keeps the task In Progress after the follow-up.")
         try assert(fixtureTurns().count == 2, "Waiting again sends the model no prompt.")
-        try assertTaskVisible("Follow-up while waiting", inColumn: "In Progress")
-        try openTask(named: "Follow-up while waiting")
         try waitUntil(timeout: .seconds(15), "The follow-up must appear in the visible transcript.") { transcriptContains(followUp) }
         try attach("follow-up-answered-while-the-command-is-still-waited-for")
 

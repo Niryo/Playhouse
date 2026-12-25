@@ -36,8 +36,6 @@ package enum TaskThreadDeveloperInstructions {
         isOptimizedContext: Bool = false,
         provider: ConversationProvider? = nil
     ) -> String {
-        // Plugin editors get no suggestions; tasks and the chat get the rule their provider needs.
-        let suggestionRule = isPluginEditor ? nil : PromptSuggestions.instructionRule(for: provider)
         let executable = cliExecutableURL().path
         let quotedExecutable = "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let id = taskID.uuidString
@@ -79,7 +77,7 @@ package enum TaskThreadDeveloperInstructions {
               Write your final reply to the user after close-turn returns. That reply is the last thing in the turn: never end a turn on a tool call.
               Playhouse shows the page title to the user as a separator in the transcript, so never write the page name, "Page: ...", or any other page bookkeeping into your visible answer.
             - If you skip close-turn, Playhouse sends you one automatic reminder, which the user can see. Answer it by running close-turn for your previous reply, without repeating that reply.
-            - \(noVisibleOutputNoticeRule)\(suggestionRule.map { "\n- " + $0 } ?? "")
+            - \(noVisibleOutputNoticeRule)
             """
         }
         let progress = CLICommandCatalog.invocation("task progress publish", executable: quotedExecutable)
@@ -132,7 +130,7 @@ package enum TaskThreadDeveloperInstructions {
         Use completed only when all requested work is finished and no user decision or response is needed; Playhouse moves the task to Review. Use waiting-response when you need the user to answer, choose between options, provide missing information, or take another action before you can continue. Use blocked, with --reason "<what blocks the work>", when you cannot continue and no answer from the user would unblock it by itself (for example a required service is down or a credential is missing); Playhouse moves the task to Blocked and shows the reason. There is no outcome for unfinished work: do not report one, keep working instead. While the conversation has an active goal, work toward it continues on its own after a turn ends, so report waiting-response only when the goal truly cannot go on without the user. The outcome call must be your final CLI action for the turn, made only after every command you still need has finished. A process you deliberately leave running (a dev server, say) does not hold the task open once you report an outcome.
         Write your user-visible final reply after the outcome call returns. That reply is the last thing in the turn: never end a turn on a tool call.
         If a turn ends without a stopping outcome while a command it started is still running, Playhouse treats that command as required work: it keeps the task In Progress, waits for the command outside the model, and sends you its exit status and output in one private turn. If a turn ends without an outcome and nothing is running, Playhouse sends one private recovery prompt: continue the remaining work in that turn or report a stopping outcome. If that turn also ends without one, Playhouse marks the task Blocked.
-        \(noVisibleOutputNoticeRule)\(suggestionRule.map { "\n" + $0 } ?? "")
+        \(noVisibleOutputNoticeRule)
         """
     }
 

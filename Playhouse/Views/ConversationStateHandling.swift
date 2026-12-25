@@ -54,7 +54,7 @@ extension TaskConversationView {
             isLoadingHistory = false
             hasLoadedConversation = true
             // Once the conversation is shown.
-            refreshPromptSuggestion()
+            refreshPromptSuggestion(recover: true)
         }
 
         openingGoalRead?.cancel()
@@ -632,19 +632,23 @@ extension TaskConversationView {
         answeredAsyncQuestionIDs = Set((try? conversationManager.answeredAsyncQuestionIDs(taskID: task.id)) ?? [])
     }
 
-    /// The daemon stores a turn's suggestion after the turn ends and raises the revision. Read
-    /// off the main actor, and only between turns: a turn clears it as it starts.
-    package func refreshPromptSuggestion() {
+    /// Skip progress revisions unless the daemon has a reply for a completed answer.
+    package func refreshPromptSuggestion(recover: Bool = false) {
         guard !isReadOnly else { return }
-        guard !providerTurnIsActive else {
+        let waitingTurn = waitingReplyTurnID
+        guard !providerTurnIsActive || waitingTurn != nil else {
             if composerDraft.promptSuggestion != nil { composerDraft.promptSuggestion = nil }
             return
         }
         let taskID = task.id
         Task { @MainActor in
             let suggestion = await conversationManager.promptSuggestion(taskID: taskID)
-            guard task.id == taskID, !providerTurnIsActive, suggestion != composerDraft.promptSuggestion else { return }
-            composerDraft.promptSuggestion = suggestion
+            guard task.id == taskID, waitingTurn == waitingReplyTurnID,
+                  !providerTurnIsActive || waitingTurn != nil else { return }
+            if suggestion != composerDraft.promptSuggestion { composerDraft.promptSuggestion = suggestion }
+            if recover, suggestion == nil, !providerTurnIsActive, task.status == .waitingResponse {
+                try? await conversationManager.recoverPromptSuggestion(taskID: taskID)
+            }
         }
     }
 

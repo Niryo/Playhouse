@@ -49,8 +49,10 @@ extension ClaudeSessionRunner {
             handleResult(message)
         case "prompt_suggestion":
             // Reported about a second after the turn's result, so it may arrive once the turn ended.
-            guard !isReplaying, let suggestion = message["suggestion"] as? String else { return }
-            PromptSuggestions.reportNative(threadID: sessionID, text: suggestion)
+            guard launchedWithPromptSuggestions, !isReplaying,
+                  (message["session_id"] as? String ?? sessionID) == sessionID,
+                  let suggestion = message["suggestion"] as? String else { return }
+            PromptSuggestions.reportNative(threadID: sessionID, launchedAt: launchedAt, text: suggestion)
         case "rate_limit_event":
             // Account-wide, so it feeds the shared store rather than this turn.
             guard !isReplaying else { return }

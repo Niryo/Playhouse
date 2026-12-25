@@ -66,7 +66,7 @@ class BridgeTestCases33:
         self.assert_success(self.call_cli("task", "comments", task["id"], "--json", "[]")[0])
         second = self.wait_for(lambda: (lambda value: value if value and value["turnID"] != first["turnID"] else None)(
             self.suggestion(task["id"], environment)), "The next turn gets its own suggestion.", timeout=30)
-        self.assertEqual(second["source"], "native", second)
+        self.assertEqual((second["source"], second["text"]), ("native", self.NATIVE_SUGGESTION), second)
 
         # A typed send answers the suggestion too: the one it replied to is gone.
         self.assert_success(self.call_cli("conversation", "send", task["id"], "--message", "My own follow-up",
@@ -75,7 +75,52 @@ class BridgeTestCases33:
             self.suggestion(task["id"], environment)), "A typed send replaces the suggestion it answered.", timeout=30)
         self.assertEqual(third["source"], "native", third)
 
-    # case-contract: test_prompt_suggestion_codex_inline | A Codex task's instructions ask the agent to end its final answer with a <next-prompt> tag; the tag is removed from the answer the transcript stores and shows and is held back from the streamed text, and its text becomes the task's suggestion with source inline, without any fallback call. In the visible UI the answer shows without the tag and the suggestion shows as a chip above the empty composer.
+    # case-contract: test_prompt_suggestion_codex_missing_updates | A Codex update after dismissal leaves no chip. Failed, null and absent updates each yield one generated suggestion for the new turn.
+    def test_prompt_suggestion_codex_missing_updates(self):
+        environment = self.install_codex_fixture("codex-fixture-missing-updates-unique-turns-success")
+        executable = environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"]
+        task_id = self.create_task(title="Missing updates", provider="codex")["id"]
+        control = Path(executable + ".prediction-mode")
+
+        def send(mode):
+            control.write_text(mode)
+            self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Check " + mode,
+                                              extra_environment=environment)[0])
+
+        send("hold")
+        self.wait_for(Path(executable + ".held").exists, "The server acknowledged the request.")
+        self.assert_success(self.call_cli("conversation", "suggestion", task_id, "--dismiss", extra_environment=environment)[0])
+        control.unlink()
+        self.wait_for(Path(executable + ".released").exists, "The dismissed turn received its late update.")
+        time.sleep(2)  # several resolver polls, so a late store would show
+        self.assertIsNone(self.suggestion(task_id, environment))
+        turns = set()
+        for mode in ("failed", "null", "absent"):
+            send(mode)
+            current = self.wait_for_suggestion(task_id, environment)
+            self.assertEqual((current["text"], current["source"]), (self.GENERATED_SUGGESTION, "generated"))
+            turns.add(current["turnID"])
+        self.assertEqual(len(turns), 3)
+        self.assertEqual(len(self.minimal_calls(executable)), 3)
+
+    # case-contract: test_prompt_suggestion_codex_native | Codex receives one prediction request for the completed thread and turn without an inline rule. Only the first matching update becomes a native suggestion. The chip waits for a click before it sends the suggested text.
+    def test_prompt_suggestion_codex_native(self):
+        environment = self.install_codex_fixture("codex-fixture-native-suggestion-unique-turns-success")
+        executable = environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"]
+        task_id = self.create_task(title="Codex prediction", provider="codex")["id"]
+        self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "Summarize the workspace.",
+                                          extra_environment=environment)[0])
+        first = self.wait_for_suggestion(task_id, environment)
+        self.assertEqual((first["text"], first["source"]), (self.NATIVE_SUGGESTION, "native"))
+        self.assertEqual(Path(executable + ".methods").read_text().splitlines().count("thread/prediction/request"), 1)
+        self.assertNotIn("<next-prompt>", json.loads(Path(executable + ".history").read_text()).get("threadStartDeveloperInstructions") or "")
+        self.assertEqual(self.minimal_calls(executable), [])
+        self.assertFalse(any(m["text"] == self.NATIVE_SUGGESTION for m in self.assert_no_tag(task_id, environment)["messages"]))
+        self.assert_success(self.call_cli("conversation", "suggestion", task_id, "--send", extra_environment=environment)[0])
+        users = [m["text"] for m in self.assert_no_tag(task_id, environment)["messages"] if m["role"] == "user"]
+        self.assertEqual(users.count(self.NATIVE_SUGGESTION), 1)
+
+    # case-contract: test_prompt_suggestion_codex_inline | A legacy Codex answer carries a <next-prompt> tag without an instruction. When the server rejects prediction requests, Playhouse hides the tag from the stream and transcript and shows its text as an inline suggestion above the composer.
     def test_prompt_suggestion_codex_inline(self):
         environment = self.install_codex_fixture("codex-fixture-inline-suggestion-unique-turns-success")
         executable = environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"]
@@ -91,7 +136,7 @@ class BridgeTestCases33:
         self.assertEqual((suggestion["text"], suggestion["source"]), (self.INLINE_SUGGESTION, "inline"), suggestion)
         saved = json.loads(Path(executable + ".history").read_text(encoding="utf-8"))
         instructions = saved.get("threadStartDeveloperInstructions") or ""
-        self.assertIn("<next-prompt>", instructions, "Codex is told to end its answer with the suggestion tag.")
+        self.assertNotIn("<next-prompt>", instructions)
         history = self.assert_no_tag(task["id"], environment)
         self.assertTrue(any(message["role"] == "assistant" for message in history["messages"]), history)
         self.assertEqual(self.minimal_calls(executable), [], "An inline suggestion needs no fallback call.")
@@ -162,7 +207,7 @@ class BridgeTestCases33:
         self.kill_daemon(claude_environment)
         self.assertEqual(self.suggestion(claude_task["id"], claude_environment), generated, "The suggestion survives a daemon restart.")
 
-    # case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn).
+    # case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn). Reopening an unanswered conversation recovers a missing suggestion as generated without a send. Recovery respects dismissal and the off switch.
     def test_prompt_suggestion_disabled_dismiss_and_failures(self):
         self.assertTrue(self.assert_success(self.call_cli("settings", "get")[0])["promptSuggestions"], "Suggestions are on by default.")
         self.assertFalse(self.assert_success(self.call_cli("settings", "set-prompt-suggestions", "off")[0])["promptSuggestions"])
@@ -183,10 +228,17 @@ class BridgeTestCases33:
         saved = json.loads(Path(codex + ".history").read_text(encoding="utf-8"))
         self.assertNotIn("<next-prompt>", saved.get("threadStartDeveloperInstructions") or "", "No suggestion rule while off.")
         time.sleep(1.5)
+        self.assertNotIn("thread/prediction/request", Path(codex + ".methods").read_text().splitlines())
         self.assertIsNone(self.suggestion(task["id"], environment))
         self.assertIsNone(self.suggestion(codex_task["id"], codex_environment))
         self.assertEqual((self.minimal_calls(claude), self.minimal_calls(codex)), ([], []), "No fallback call runs while off.")
 
+        def recover():
+            result = self.assert_success(self.call_cli("conversation", "suggestion", task["id"], "--recover",
+                                                       extra_environment=environment)[0])
+            return result["started"]
+
+        self.assertFalse(recover(), "Disabled suggestions cannot recover.")
         # On again: the next turn gets one, which the user can dismiss.
         self.assertTrue(self.assert_success(self.call_cli("settings", "set-prompt-suggestions", "on")[0])["promptSuggestions"])
         self.assert_success(self.call_cli("conversation", "send", task["id"], "--message", "Another short story.",
@@ -194,6 +246,7 @@ class BridgeTestCases33:
         self.assertEqual(self.wait_for_suggestion(task["id"], environment)["text"], self.NATIVE_SUGGESTION)
         dismissed = self.assert_success(self.call_cli("conversation", "suggestion", task["id"], "--dismiss", extra_environment=environment)[0])
         self.assertTrue(dismissed["dismissed"])
+        self.assertFalse(recover(), "Recovery must respect dismissal.")
         self.assertIsNone(self.suggestion(task["id"], environment), "A dismissed suggestion is gone.")
         self.assert_failure(self.call_cli("conversation", "suggestion", task["id"], "--send", expected_status=1,
                                           extra_environment=environment)[0], "no_suggestion")
@@ -209,6 +262,14 @@ class BridgeTestCases33:
         self.wait_for(lambda: any(event.get("event") == "prompt_suggestion.fallback_failed" for event in self.diagnostic_events()),
                       "A failed fallback call is recorded.")
         self.assertIsNone(self.suggestion(task["id"], environment), "A failed fallback leaves no suggestion.")
+        Path(claude + ".suggestion-fail").unlink()
+        before = self.claude_turns(environment)
+        self.assertTrue(recover())
+        self.assertFalse(recover(), "An active or stored reply cannot be requested twice.")
+        recovered = self.wait_for_suggestion(task["id"], environment)
+        self.assertEqual((recovered["text"], recovered["source"]), (self.GENERATED_SUGGESTION, "generated"))
+        self.assertEqual(self.claude_turns(environment), before)
+        self.assertEqual(len(self.minimal_calls(claude)), 2)
         # Codex reports a failed call as a failed turn, which leaves nothing behind either.
         Path(codex + ".no-inline").touch()
         Path(codex + ".suggestion-fail").touch()
@@ -219,6 +280,10 @@ class BridgeTestCases33:
                                   for event in self.diagnostic_events()), "A failed Codex fallback call is recorded.")
         self.assertIsNone(self.suggestion(codex_task["id"], codex_environment), "A failed Codex fallback leaves no suggestion.")
 
+        Path(codex + ".suggestion-fail").unlink()
+        self.assertTrue(self.assert_success(self.call_cli("conversation", "suggestion", codex_task["id"], "--recover",
+                                                         extra_environment=codex_environment)[0])["started"])
+        self.assertEqual(self.wait_for_suggestion(codex_task["id"], codex_environment)["source"], "generated")
         # OpenCode routes to many models, so it gets no rule, no fallback and no suggestion.
         opencode = self.install_provider_fixture("opencode", "opencode-fixture-suggestions")
         opencode_environment = {"PLAYHOUSE_E2E_OPENCODE_EXECUTABLE": str(opencode)}

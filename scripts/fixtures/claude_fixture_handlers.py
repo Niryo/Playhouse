@@ -741,7 +741,8 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         # Claude Code writes one line per content block of a call; the repeat shares the call's ID.
         runtime.assistant(main_ids[0], [{"type": "thinking", "thinking": ""}], runtime.STORY_MAIN_CALLS[0])
         progress_clear = runtime.report_command(instructions, " task progress clear ")
-        outcome = runtime.report_command(instructions, " task outcome ", "completed")
+        status = "waiting-response" if "suggestions-off" in runtime.Path(runtime.sys.argv[0]).name else "completed"
+        outcome = runtime.report_command(instructions, " task outcome ", status)
         for tool_id, command in [("toolu_progress_clear", progress_clear), ("toolu_outcome", outcome)]:
             if command:
                 commands.append({"command": command, "output": runtime.run_tool(tool_id, "Bash", {"command": command}, command)})

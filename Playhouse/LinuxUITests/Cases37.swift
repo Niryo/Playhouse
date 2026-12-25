@@ -353,7 +353,60 @@ extension LinuxUIFixture {
         }
     }
 
-    // case-contract: test_prompt_suggestion_codex_inline | A Codex task's instructions ask the agent to end its final answer with a <next-prompt> tag; the tag is removed from the answer the transcript stores and shows and is held back from the streamed text, and its text becomes the task's suggestion with source inline, without any fallback call. In the visible UI the answer shows without the tag and the suggestion shows as a chip above the empty composer.
+    // case-contract: test_prompt_suggestion_codex_missing_updates | A Codex update after dismissal leaves no chip. Failed, null and absent updates each yield one generated suggestion for the new turn.
+    func test_prompt_suggestion_codex_missing_updates() throws {
+        let executable = try installCodexFixtureExecutable(named: "codex-fixture-ui-missing-updates-unique-turns-success")
+        let environment = ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": executable.path]
+        let base = executable.path
+        let control = base + ".prediction-mode"
+        try "hold".write(toFile: control, atomically: true, encoding: .utf8)
+        try launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend37(title: "Missing updates", provider: "codex", message: "Check hold", environment: environment)
+        try waitUntil(timeout: .seconds(30), "Prediction held") { FileManager.default.fileExists(atPath: base + ".held") }
+        _ = try cli(["conversation", "suggestion", taskID, "--dismiss"])
+        try FileManager.default.removeItem(atPath: control)
+        try waitUntil(timeout: .seconds(10), "Prediction released") { FileManager.default.fileExists(atPath: base + ".released") }
+        Thread.sleep(forTimeInterval: 2)  // several resolver polls, so a late store would show
+        try assert(!exists("prompt-suggestion-chip") && storedPromptSuggestion37(taskID) == nil, "Dismissal wins.")
+        try attach("Late prediction dismissed")
+        var turns = Set<String>()
+        for mode in ["failed", "null", "absent"] {
+            try mode.write(toFile: control, atomically: true, encoding: .utf8)
+            try sendFromComposer("Check " + mode)
+            try waitUntil(timeout: .seconds(30), "A new generated suggestion for " + mode) {
+                guard let current = storedPromptSuggestion37(taskID), current["source"] as? String == "generated",
+                      let turn = current["turnID"] as? String else { return false }
+                return turns.insert(turn).inserted
+            }
+            try waitForPromptSuggestionChip37(Self.generatedPromptSuggestion)
+        }
+        try attach("Generated after absent prediction")
+        let calls = try String(contentsOfFile: base + ".minimal-calls", encoding: .utf8).split(separator: "\n")
+        try assert(calls.count == 3, "One fallback per missing update.")
+    }
+
+    // case-contract: test_prompt_suggestion_codex_native | Codex receives one prediction request for the completed thread and turn without an inline rule. Only the first matching update becomes a native suggestion. The chip waits for a click before it sends the suggested text.
+    func test_prompt_suggestion_codex_native() throws {
+        let executable = try installCodexFixtureExecutable(named: "codex-fixture-ui-native-suggestion-unique-turns-success")
+        let environment = ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": executable.path]
+        try launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend37(title: "Codex suggestion", provider: "codex", message: "Summarize the workspace.", environment: environment)
+        let chip = try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "native", "Codex supplied the prediction.")
+        try assert(try !historyTexts37(taskID).contains(Self.nativePromptSuggestion), "The prediction waits for a click.")
+        let methods = try String(contentsOfFile: executable.path + ".methods", encoding: .utf8).split(separator: "\n")
+        let data = try Data(contentsOf: URL(fileURLWithPath: executable.path + ".history"))
+        let history = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let instructions = history?["threadStartDeveloperInstructions"] as? String ?? ""
+        try assert(methods.filter { $0 == "thread/prediction/request" }.count == 1, "One request per turn.")
+        try assert(!instructions.contains("<next-prompt>"), "No inline rule.")
+        try attach("Codex native suggestion")
+        try click(chip)
+        _ = try waitFor("user-message-*", containing: Self.nativePromptSuggestion, timeout: .seconds(30))
+        try attach("Codex suggestion sent")
+    }
+
+    // case-contract: test_prompt_suggestion_codex_inline | A legacy Codex answer carries a <next-prompt> tag without an instruction. When the server rejects prediction requests, Playhouse hides the tag from the stream and transcript and shows its text as an inline suggestion above the composer.
     func test_prompt_suggestion_codex_inline() throws {
         let executable = try installCodexFixtureExecutable(named: "codex-fixture-ui-inline-suggestion-unique-turns-success")
         let environment = ["PLAYHOUSE_E2E_CODEX_EXECUTABLE": executable.path]
@@ -405,7 +458,7 @@ extension LinuxUIFixture {
         return target
     }
 
-    // case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn).
+    // case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn). Reopening an unanswered conversation recovers a missing suggestion as generated without a send. Recovery respects dismissal and the off switch.
     func test_prompt_suggestion_disabled_dismiss_and_failures() throws {
         let environment = try installClaudeFixture(named: "claude-fixture-ui-suggestions-off")
         try launchApp(defaultParent: fixture.parent.path)
@@ -420,6 +473,12 @@ extension LinuxUIFixture {
         try waitForAbsence("prompt-suggestion-chip", timeout: .seconds(10))
         try waitUntil(timeout: .seconds(10), "Dismissing clears the stored suggestion.") { storedPromptSuggestion37(taskID) == nil }
         try assertCLIError(try runCLI(["conversation", "suggestion", taskID, "--send"], expectedStatus: 1), code: "no_suggestion")
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Dismissed suggestion")
+        try waitForConversationLoad()
+        Thread.sleep(forTimeInterval: 3)
+        try assert(!exists("prompt-suggestion-chip") && storedPromptSuggestion37(taskID) == nil, "Dismissal survives reopen")
+        try attach("Dismissed suggestion stays hidden after reopen")
 
         try click(waitFor("open-workspace-settings"))
         let toggle = try settingsControl37("prompt-suggestions-toggle")
@@ -440,6 +499,13 @@ extension LinuxUIFixture {
         try assert(try query("prompt-suggestion-chip") == nil, "No chip shows while suggestions are off.")
         try assert(storedPromptSuggestion37(taskID) == nil, "Nothing is stored while suggestions are off.")
         try attach("No suggestion chip while suggestions are off")
+        // Reopening while suggestions are off must not recover one either.
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Dismissed suggestion")
+        try waitForConversationLoad()
+        Thread.sleep(forTimeInterval: 3)
+        try assert(!exists("prompt-suggestion-chip") && storedPromptSuggestion37(taskID) == nil, "Recovery respects the off switch.")
+        try attach("No recovered suggestion while suggestions are off")
 
         // Back on through the same toggle: the next turn's suggestion shows again.
         try click(waitFor("open-workspace-settings"))
@@ -450,9 +516,32 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "The toggle turns suggestions back on in the settings the CLI reads.") { storedSetting() == true }
         try attach("Suggested next prompt toggle turned back on", elementID: "prompt-suggestions-toggle")
         try click(waitFor("close-workspace-settings"))
+        try click(waitFor("back-to-board-button"))
+        try openTask(named: "Dismissed suggestion")
+        try waitForPromptSuggestionChip37(Self.generatedPromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "generated", "Recovered fallback")
+        try assert(!historyTexts37(taskID).contains(Self.generatedPromptSuggestion), "Recovery never sends")
+        try attach("Recovered suggestion after reopen", elementID: "prompt-suggestion-chip")
         try sendFromComposer("One more story.")
         try waitForPromptSuggestionChip37(Self.nativePromptSuggestion)
         try attach("The chip returns after turning suggestions back on", elementID: "prompt-suggestion-chip")
+
+        // A fresh view recovers too: an answer left without a suggestion, then a relaunch, so
+        // the conversation opens through its first load rather than a kept-alive panel.
+        _ = try cli(["settings", "set-prompt-suggestions", "off"])
+        try sendFromComposer("A last story.")
+        try waitUntil(timeout: .seconds(60), "The last turn ends Waiting Response.") {
+            try historyTexts37(taskID).contains("A last story.")
+                && (try taskRecord(id: taskID)?["status"] as? String) == "Waiting Response"
+        }
+        try waitUntil(timeout: .seconds(10), "The last answer has no suggestion.") { storedPromptSuggestion37(taskID) == nil }
+        _ = try cli(["settings", "set-prompt-suggestions", "on"])
+        try relaunchApp()
+        try openTask(named: "Dismissed suggestion")
+        try waitForPromptSuggestionChip37(Self.generatedPromptSuggestion)
+        try assert(storedPromptSuggestion37(taskID)?["source"] as? String == "generated", "A fresh open recovers the suggestion.")
+        try assert(!historyTexts37(taskID).contains(Self.generatedPromptSuggestion), "Recovery never sends.")
+        try attach("Recovered suggestion after a relaunch", elementID: "prompt-suggestion-chip")
     }
 }
 
@@ -830,6 +919,8 @@ extension LinuxUIFixture {
 
     static let cases37: [String: LinuxUICase] = [
         "test_prompt_suggestion_claude_native": { try $0.test_prompt_suggestion_claude_native() },
+        "test_prompt_suggestion_codex_missing_updates": { try $0.test_prompt_suggestion_codex_missing_updates() },
+        "test_prompt_suggestion_codex_native": { try $0.test_prompt_suggestion_codex_native() },
         "test_prompt_suggestion_codex_inline": { try $0.test_prompt_suggestion_codex_inline() },
         "test_prompt_suggestion_generated_fallback_minimal_context": { try $0.test_prompt_suggestion_generated_fallback_minimal_context() },
         "test_prompt_suggestion_disabled_dismiss_and_failures": { try $0.test_prompt_suggestion_disabled_dismiss_and_failures() },

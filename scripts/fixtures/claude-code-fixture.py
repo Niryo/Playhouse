@@ -958,6 +958,8 @@ def write_prompt_suggestion():
     leaves it out, as Claude Code does when it has nothing to suggest."""
     if "--prompt-suggestions" not in sys.argv or Path(str(sys.argv[0]) + ".no-suggestion").exists():
         return
+    if argument("--resume"):
+        write({"type": "prompt_suggestion", "suggestion": "Other session", "session_id": "other"})
     time.sleep(0.3)
     write({"type": "prompt_suggestion", "suggestion": NATIVE_PROMPT_SUGGESTION,
            "uuid": f"fixture-suggestion-{time.time_ns()}", "session_id": argument("--session-id") or argument("--resume")})

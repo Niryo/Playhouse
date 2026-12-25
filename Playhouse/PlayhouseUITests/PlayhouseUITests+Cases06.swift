@@ -1136,11 +1136,11 @@ extension PlayhouseUITests {
         XCTAssertTrue(accessibleLabelOrValue(of: outlastingCardMessage).contains("stopped without reporting a stopping outcome"))
         attachScreenshot(named: "Board after background command outcomes settle")
     }
-    // case-contract: test_codex_follow_up_queued_during_background_wait_runs_next | A follow-up the user queues while a task waits for a command its Codex turn left running ends the wait at once: the follow-up is the next turn the provider receives, ahead of any results or recovery prompt, and the command is neither terminated nor forgotten. When the follow-up's turn ends without a stopping outcome the task stays In Progress and Playhouse waits for the same command again, with no further prompt. When the command ends, its real exit status and output are delivered once in one private results turn, and the outcome Codex reports there settles the task in Review. The follow-up appears once in history.
+    // case-contract: test_codex_follow_up_queued_during_background_wait_runs_next | A completed answer shows a suggestion while the command runs. Only an explicit click or --send queues it. A follow-up the user queues while a task waits for a command its Codex turn left running ends the wait at once: the follow-up is the next turn the provider receives, ahead of any results or recovery prompt, and the command is neither terminated nor forgotten. When the follow-up's turn ends without a stopping outcome the task stays In Progress and Playhouse waits for the same command again, with no further prompt. When the command ends, its real exit status and output are delivered once in one private results turn, and the outcome Codex reports there settles the task in Review. The follow-up appears once in history.
     func test_codex_follow_up_queued_during_background_wait_runs_next() throws {
         let resultsMarker = "background work results"
         let recoveryMarker = "ended without reporting a task outcome"
-        let followUp = "Also keep the fixture log."
+        let followUp = Self.nativePromptSuggestion
         let executable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-unique-turns-background-queue")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path), "The background queue fixture should be installed.")
         for suffix in [".background-state", ".background-release", ".history"] {
@@ -1182,7 +1182,18 @@ extension PlayhouseUITests {
         }
         XCTAssertTrue(waitUntil({ running() == 1 && count("listCalls") >= 2 }, timeout: 30), "The command should be waited for before the follow-up.")
         XCTAssertEqual(fixtureTurns().count, 1)
-        _ = try runCLI(["conversation", "queue", taskID, "--message", followUp])
+        assertTaskVisible("Follow-up while waiting", inColumn: "In Progress")
+        openTask(named: "Follow-up while waiting")
+        let chip = waitForPromptSuggestionChip(followUp)
+        XCTAssertEqual(storedPromptSuggestion(taskID)?["source"] as? String, "native")
+        // An automatic send would queue the suggestion or start a second turn; give it time to show.
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual((try runCLI(["conversation", "queue-list", taskID])["result"] as? [[String: Any]])?.count, 0, "Nothing is queued before the click.")
+        XCTAssertEqual(fixtureTurns().count, 1)
+        XCTAssertEqual(running(), 1)
+        attachAppWindowScreenshot(named: "Suggested reply while the command runs")
+        attachElementScreenshot(chip, named: "Reply during command wait")
+        chip.click()
         XCTAssertTrue(waitUntil({ fixtureTurns().count >= 2 }, timeout: 30), "The queued follow-up should end the wait and run as the next turn.")
         var turns = fixtureTurns()
         XCTAssertTrue(turns[1].contains(followUp), "The follow-up is the next turn the provider receives.")
@@ -1195,9 +1206,12 @@ extension PlayhouseUITests {
         XCTAssertEqual((backgroundState()["terminated"] as? [String]) ?? [], [], "A queued follow-up does not terminate the command.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "In Progress", "The command still running keeps the task In Progress after the follow-up.")
         XCTAssertEqual(fixtureTurns().count, 2, "Waiting again sends the model no prompt.")
-        assertTaskVisible("Follow-up while waiting", inColumn: "In Progress")
-        openTask(named: "Follow-up while waiting")
-        XCTAssertTrue(waitUntil({ self.transcriptContains(followUp) }, timeout: 15), "The follow-up must appear in the visible transcript.")
+        // The follow-up's text equals the next chip's, so check the user message's own row.
+        XCTAssertTrue(waitUntil({
+            let history = (try? self.runCLI(["conversation", "history", taskID])["result"] as? [String: Any])?["messages"] as? [[String: Any]] ?? []
+            guard let sent = history.first(where: { ($0["role"] as? String) == "user" && (($0["text"] as? String) ?? "").contains(followUp) }) else { return false }
+            return (try? self.transcriptRow(for: sent).exists) == true
+        }, timeout: 15), "The follow-up must appear in the visible transcript.")
         attachScreenshot(named: "Follow-up answered while the command is still waited for")
 
         try releaseCommand(["exitCode": 0, "output": "Executed 1 test, with 0 failures\n"])

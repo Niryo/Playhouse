@@ -192,6 +192,36 @@ package final class CodexAppServerClient: ConversationProviderClient {
             self.onTokenUsage = onTokenUsage
         }
     }
+    package struct Prediction {
+        let sourceTurnID: String
+        var finished = false
+        var text: String?
+    }
+    package var predictionSources: [String: String] = [:]
+    package var predictions: [String: Prediction] = [:]
+
+    package func predictNextPrompt(threadID: String, timeout: Duration) async -> String? {
+        guard let source = predictionSources.removeValue(forKey: threadID) else { return nil }
+        let deadline = ContinuousClock.now + timeout
+        predictions[threadID] = Prediction(sourceTurnID: source)
+        defer {
+            if predictions[threadID]?.sourceTurnID == source { predictions[threadID] = nil }
+        }
+        do {
+            // The reply only acknowledges the request. The update can arrive first.
+            _ = try await request(method: "thread/prediction/request",
+                                  params: ["threadId": threadID, "sourceTurnId": source], timeout: timeout)
+            while let prediction = predictions[threadID], prediction.sourceTurnID == source {
+                if prediction.finished { return prediction.text }
+                guard ContinuousClock.now < deadline else { return nil }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        } catch {
+            PlayhouseDiagnostics.record("codex.prediction.unavailable", fields: ["threadID": threadID])
+        }
+        return nil
+    }
+
     package var turnContexts: [String: TurnContext] = [:]
     /// Plugins' agent turns (`agent.run`), each on an ephemeral thread of its own, by thread.
     /// Their notifications go only to them, never to a conversation's state.
