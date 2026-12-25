@@ -88,7 +88,7 @@ case "$action" in
       seat+=(-e PLAYHOUSE_CONTAINER_SEAT=1)
     fi
     ;;
-  core|bridge|ui|screens|atoms|perf) mode="$action" ;;
+  core|bridge|electron|ui|screens|atoms|perf) mode="$action" ;;
   *) exit 2 ;;
 esac
 cleanup

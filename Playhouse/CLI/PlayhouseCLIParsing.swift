@@ -194,7 +194,7 @@ extension PlayhouseCLI {
             case "list":
                 return BridgeRequest(command: "task.list")
             case "create":
-                let flags = try parseFlags(tail, valueFlags: ["--title", "--root", "--repo", "--branch", "--branch-from", "--merge-target", "--provider", "--prompt"])
+                let flags = try parseFlags(tail, valueFlags: ["--title", "--root", "--repo", "--branch", "--branch-from", "--merge-target", "--provider", "--prompt", "--pr-mode"])
                 let title = try requiredFlag("--title", flags: flags).first!
                 let roots = flags["--root"] ?? []
                 let repositories = flags["--repo"] ?? []
@@ -214,8 +214,15 @@ extension PlayhouseCLI {
                     })
                 ]
                 if let provider = flags["--provider"]?.first { createArguments["provider"] = .string(provider) }
+                // The pull request mode to preset: manual, pr, green or merge.
+                if let mode = flags["--pr-mode"]?.last { createArguments["pullRequestMode"] = .string(mode) }
                 createArguments["prompt"] = .string(try requiredFlag("--prompt", flags: flags).first!)
                 return BridgeRequest(command: "task.create", arguments: createArguments)
+            case "new":
+                let flags = try parseFlags(tail, valueFlags: ["--provider"])
+                var arguments: [String: BridgeValue] = [:]
+                if let provider = flags["--provider"]?.first { arguments["provider"] = .string(provider) }
+                return BridgeRequest(command: "task.new", arguments: arguments)
             case "get", "show":
                 let id = try firstPositional(tail)
                 return BridgeRequest(command: "task.get", arguments: ["taskID": .string(id)])
@@ -273,11 +280,22 @@ extension PlayhouseCLI {
                     "allowDiscardingUncommittedChanges": .boolean(flags.contains("--discard-changes"))
                 ])
             case "pr":
-                let prUsage = "Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [resolve-and-push|resolve-only|keep], playhouse task pr create <task-id> [--if-needed] [--title <title>] [--body <text>], playhouse task pr link <task-id> [--worktree <path>|--repo <path>] --url <pr-url>, playhouse task pr unlink <task-id> --url <pr-url>, playhouse task pr status <task-id> [--review-threads] [--shared], or playhouse task pr autopilot <task-id> [--merge] [--reset-attempts] [--confirm-with <plugin-id>]"
+                let prUsage = "Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [resolve-and-push|resolve-only|keep], playhouse task pr create <task-id> [--if-needed] [--title <title>] [--body <text>], playhouse task pr link <task-id> [--worktree <path>|--repo <path>] --url <pr-url>, playhouse task pr unlink <task-id> --url <pr-url>, playhouse task pr status <task-id> [--review-threads] [--shared], playhouse task pr autopilot <task-id> [--merge] [--reset-attempts] [--confirm-with <plugin-id>], or playhouse task pr mode <task-id> [set <manual|pr|green|merge>]"
                 guard tail.count >= 2 else {
-                    throw CLIError.usage("Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [action]")
+                    throw CLIError.usage("Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot|mode <task-id> [action]")
                 }
                 switch tail[0] {
+                // The task's pull request mode, read or (with `set`) chosen as its card's pill does.
+                case "mode":
+                    let modeUsage = "Use: playhouse task pr mode <task-id> [set <manual|pr|green|merge>]"
+                    switch tail.count {
+                    case 2 where !tail[1].hasPrefix("--"):
+                        return BridgeRequest(command: "task.pr.mode.get", arguments: ["taskID": .string(tail[1])])
+                    case 4 where !tail[1].hasPrefix("--") && tail[2] == "set":
+                        return BridgeRequest(command: "task.pr.mode.set", arguments: ["taskID": .string(tail[1]), "mode": .string(tail[3])])
+                    default:
+                        throw CLIError.usage(modeUsage)
+                    }
                 // One pass of the `pull-request-mode` plugin's Green mode, or Merge with `--merge`.
                 // `--confirm-with <plugin-id>` asks that plugin's service again before a merge or fix turn.
                 case "autopilot":

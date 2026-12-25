@@ -1,0 +1,36 @@
+/*
+ * Linux draws text in the fonts the GTK app bundles (Playhouse/Resources/LinuxFonts): Inter for
+ * the system font and JetBrains Mono, which has SF Mono's advance, for the monospaced one.
+ * typography.ts adds SF Pro's size-dependent tracking from the same metrics.json. macOS keeps
+ * the system's SF Pro and SF Mono. A face loads only once text uses it.
+ */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  src: url('../../../../Playhouse/Resources/LinuxFonts/InterVariable.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: italic;
+  font-weight: 100 900;
+  src: url('../../../../Playhouse/Resources/LinuxFonts/InterVariable-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  src: url('../../../../Playhouse/Resources/LinuxFonts/JetBrainsMono-Variable.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: italic;
+  font-weight: 100 800;
+  src: url('../../../../Playhouse/Resources/LinuxFonts/JetBrainsMono-Variable-Italic.ttf') format('truetype');
+}
+
+:root[data-platform='linux'] {
+  --ph-font-system: 'Inter Variable', sans-serif;
+  --ph-font-monospaced: 'JetBrains Mono', monospace;
+  --ph-font-rounded: 'Inter Variable', sans-serif;
+}

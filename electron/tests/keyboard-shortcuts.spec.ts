@@ -1,0 +1,171 @@
+import type { Page } from '@playwright/test'
+import { join } from 'node:path'
+import { clickMenuItem, openCatalog, selectAtom } from './support/catalog'
+import { captureDirectory, expect, test } from './support/playhouse'
+
+const CASE = 'test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints'
+const linux = process.platform === 'linux'
+/** Command, which Control replaces on Linux; macOS's Control beside Command is Super there. */
+const cmd = linux ? 'Control' : 'Meta'
+const ctrlBesideCmd = linux ? 'Meta' : 'Control'
+/** The hint's keys as each platform's menus name them (AtomShortcut.display). */
+const keys = (mac: string, gtk: string) => linux ? gtk : mac
+
+/** A button's hover hint, which reads exactly its help and its shortcut. */
+async function expectHint(page: Page, testID: string, text: string) {
+  await expect(page.getByTestId(testID), `${testID}'s hover hint names its shortcut.`).toHaveAttribute('title', text)
+}
+
+/** Captures the window once its transitions have finished, so overlays show fully drawn. */
+async function capture(page: Page, name: string) {
+  // Svelte starts an intro on the frame after the element mounts, so let two frames pass first.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await page.waitForFunction(() => document.getAnimations()
+    .every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity))
+  await page.screenshot({ path: join(captureDirectory(CASE), name) })
+}
+
+// case-contract: test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints | Important buttons have keyboard shortcuts that press them, and every button with a shortcut names it at the end of its hover hint, which reads exactly that text, keys and modifiers included. On the board, Command-N opens a new task, which the CLI lists as Untitled task, Shift-Command-C opens and closes the standalone chat and Shift-Command-D opens and closes the Done archive, and their hover hints read Create a new task (⌘N), Open the standalone chat (⇧⌘C) and Browse completed tasks (⇧⌘D). On Linux, Control takes Command's place in both the keys and the hints, which name them as GTK does (Ctrl+N, Shift+Ctrl+C, Shift+Ctrl+D), and macOS's Control beside Command is Super (Ctrl+Super+S). In the new task, Shift-Command-P turns Plan mode on and off (hint Plan before making changes (⇧⌘P)), Shift-Command-R opens the Add repository picker (hint Add a repository (⇧⌘R)), the schedule hint's Done button names Return, its default-action key (Use this schedule; Send then schedules the task (Return)), Control-Command-S hides and shows the task sidebar (hint Hide sidebar (⌃⌘S)), Shift-Command-K opens the Skills page (hint Skills, Rules & MCP (⇧⌘K)), whose close button, a Button atom with the cancel shortcut, reads Close (Esc) and, opened from a focused composer, closes it on Escape, after which typing still goes to the composer, and Command-[ returns to the board (hint Back to Kanban (⌘[)). In a Codex task with a repository worktree, Control-` opens the terminal (hint Open a terminal in this task's worktree (⌃`)) and hides it again while the shell has focus, and Command-. stops a running turn (hint Pause Codex response (⌘.)), which then offers Continue and leaves the task Waiting Response. A Button atom's shortcut prop takes default, cancel, or cmd, ctrl or option with any other modifiers and a key, joined by +: the Plugin Catalog's Button page has a Shortcut button that Shift-Command-B presses (Pressed 1 times) and whose hover hint reads Shift-Command-B presses it (⇧⌘B); `plugin render` reports that button's shortcut prop and runs its onPress, renders default, cancel and key combinations (cmd+shift+b, ctrl+option+t, option+`, cmd+], cmd+;, ctrl+return, cmd++) without errors, and reports in errors with exit 1, naming the shortcut, an invalid shortcut (empty, a modifier with no key, an unknown or repeated modifier, a key that is neither one character nor a key name, or a key with no cmd, ctrl or option, such as n, shift+n or return, which would take it from typing) and one Playhouse uses itself, whatever the order of its modifiers (cmd+n, shift+cmd+d, ctrl+`, or the menu bar's cmd+q). Diagnostics identify the Stop shortcut and join it to the daemon command, record the Plugin Catalog menu press and atom dispatch, and record CLI command outcomes.
+test('test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints', async ({ playhouse }) => {
+  const work = playhouse.cli<{ id: string; title: string }>('task', 'create', '--title', 'Shortcut work', '--prompt', 'Shortcut work.',
+    '--provider', 'codex')
+  const app = await playhouse.launch()
+  const page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  await expect(page.getByTestId(`task-card-${work.id}`)).toBeVisible({ timeout: 15_000 })
+  const minimumWidth = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize()[0])
+
+  // On the board: the hints, Shift-Command-D for the Done archive and Command-N for a new task.
+  await expectHint(page, 'new-task-button', `Create a new task (${keys('⌘N', 'Ctrl+N')})`)
+  await expectHint(page, 'chat-sidebar-button', `Open the standalone chat (${keys('⇧⌘C', 'Shift+Ctrl+C')})`)
+  await expectHint(page, 'done-archive-button', `Browse completed tasks (${keys('⇧⌘D', 'Shift+Ctrl+D')})`)
+  await page.keyboard.press(`Shift+${cmd}+KeyD`)
+  await expect(page.getByTestId('done-archive-title'), 'Shift-Command-D opens the Done archive.').toBeVisible()
+  await capture(page, 'done-archive-opened.png')
+  await page.keyboard.press(`Shift+${cmd}+KeyD`)
+  await expect(page.getByTestId('done-archive-title'), 'Shift-Command-D closes the Done archive.').toBeHidden()
+  await page.keyboard.press(`${cmd}+KeyN`)
+  await expect(page.getByTestId('back-to-board-button'), 'Command-N opens a new task.').toBeVisible()
+  await expect.poll(() => playhouse.tasks().map(task => task.title).sort(), { message: 'The CLI lists the new task as Untitled task.' })
+    .toEqual(['Shortcut work', 'Untitled task'])
+  const untitled = playhouse.tasks().find(task => task.title === 'Untitled task')!
+  expect(untitled.status).toBe('Backlog')
+  await expect(page.getByTestId('message-composer'), 'A new task focuses its composer.').toBeFocused()
+  // The board behind the conversation stays mounted but is hidden and takes no input.
+  await expect(page.getByTestId('board-title')).toBeHidden()
+  await expect(page.getByTestId(`task-card-${work.id}`)).toHaveCount(1)
+
+  // In the new task: the task sidebar, the Skills page and Back.
+  await expectHint(page, 'hide-task-sidebar-button', `Hide sidebar (${keys('⌃⌘S', 'Ctrl+Super+S')})`)
+  await page.keyboard.press(`${ctrlBesideCmd}+${cmd}+KeyS`)
+  await expect(page.getByTestId('task-sidebar-collapsed'), 'Control-Command-S hides the task sidebar.').toBeVisible()
+  await expect(page.getByTestId('task-sidebar')).toBeHidden()
+  await capture(page, 'task-sidebar-hidden.png')
+  await page.keyboard.press(`${ctrlBesideCmd}+${cmd}+KeyS`)
+  await expect(page.getByTestId('task-sidebar'), 'Control-Command-S shows the task sidebar again.').toBeVisible()
+  await expectHint(page, 'open-skills-button', `Skills, Rules & MCP (${keys('⇧⌘K', 'Shift+Ctrl+K')})`)
+  const composer = page.getByTestId('message-composer')
+  await composer.click()
+  await page.keyboard.press(`Shift+${cmd}+KeyK`)
+  const close = page.getByTestId('skills-back-button')
+  await expect(close, 'Shift-Command-K opens the Skills page.').toBeVisible()
+  await expect.poll(() => page.getByTestId('skills-page').evaluate(card => getComputedStyle(card.parentElement!).opacity),
+    { message: 'The Skills page fades fully in over the conversation.' }).toBe('1')
+  await expectHint(page, 'skills-back-button', 'Close (Esc)')
+  await capture(page, 'skills-page-over-new-task.png')
+  await page.keyboard.press('Escape')
+  await expect(close, 'Escape closes the Skills page.').toBeHidden()
+  await page.keyboard.type('q')
+  await expect(composer, 'Typing still goes to the composer after Escape.').toHaveValue('q')
+  await page.keyboard.press('Backspace')
+  await expect(composer).toHaveValue('')
+  await expectHint(page, 'back-to-board-button', `Back to Kanban (${keys('⌘[', 'Ctrl+[')})`)
+  await page.keyboard.press(`${cmd}+BracketLeft`)
+  await expect(page.getByTestId('new-task-button'), 'Command-[ returns to the board.').toBeVisible()
+  await expect(page.getByTestId('back-to-board-button')).toBeHidden()
+  // Back silently discards the new task nobody added work to.
+  await expect.poll(() => playhouse.tasks().map(task => task.title)).toEqual(['Shortcut work'])
+
+  // Back-state restoration: the board behind a conversation stays live and comes back as it was.
+  await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    window.setSize(200, window.getSize()[1])
+  })
+  const scroller = page.getByTestId('board-columns-scroll-view')
+  await expect.poll(() => scroller.evaluate(element => element.scrollWidth > element.clientWidth),
+    { message: 'At the minimum width the columns scroll.' }).toBe(true)
+  await scroller.evaluate(element => { element.scrollLeft = 120 })
+  // Keyboard navigation: Tab moves from the sidebar's last entry to the first card, and Return opens it.
+  await page.getByTestId('plugin-entry-scheduled-tasks').focus()
+  await page.keyboard.press('Tab')
+  const card = page.getByTestId(`task-card-${work.id}`)
+  await expect(card, 'Tab reaches the first task card after the sidebar.').toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('conversation-title'), 'Return opens the focused card\'s task.').toHaveText('Shortcut work')
+  // While covered the board is inert, its shortcuts are off and it still follows the store.
+  expect(await scroller.evaluate(element => element.closest('[inert]') !== null), 'The covered board is inert.').toBe(true)
+  expect(await scroller.evaluate(element => element.closest('[aria-hidden="true"]') !== null),
+    'The covered board is hidden from assistive technology.').toBe(true)
+  await page.keyboard.press(`Shift+${cmd}+KeyD`)
+  const added = playhouse.cli<{ id: string }>('task', 'create', '--title', 'Added while covered', '--prompt', 'Added.')
+  await expect(page.getByTestId(`task-card-${added.id}`), 'The covered board stays live.').toHaveCount(1, { timeout: 20_000 })
+  await expect(page.getByTestId(`task-card-${added.id}`)).toBeHidden()
+  await page.getByTestId('back-to-board-button').click()
+  await expect(page.getByTestId('new-task-button')).toBeVisible()
+  await expect(page.getByTestId('done-archive-title'), 'Shift-Command-D did nothing while the board was covered.').toBeHidden()
+  expect(await scroller.evaluate(element => element.scrollLeft), 'Back keeps the board\'s scroll position.').toBe(120)
+  await expect(card, 'Back returns focus to the card that opened the task.').toBeFocused()
+  await expect(page.getByTestId(`task-card-${added.id}`)).toBeVisible()
+  await capture(page, 'board-restored-after-back.png')
+
+  // Shift-Command-C opens the standalone chat, which a task covers and Back shows again.
+  await page.keyboard.press(`Shift+${cmd}+KeyC`)
+  await expect(page.getByTestId('chat-sidebar'), 'Shift-Command-C opens the standalone chat.').toBeVisible()
+  await expectHint(page, 'chat-sidebar-button', `Hide the standalone chat (${keys('⇧⌘C', 'Shift+Ctrl+C')})`)
+  // The open chat widens the window's minimum width by its panel, as the native window's.
+  await expect.poll(() => minimumWidth(), { message: 'The open chat raises the minimum width by its panel.' }).toBe(980 + 217 + 460)
+  await card.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('conversation-title')).toHaveText('Shortcut work')
+  await expect(page.getByTestId('chat-sidebar'), 'The task covers the open chat.').toBeHidden()
+  await page.keyboard.press(`${cmd}+BracketLeft`)
+  await expect(page.getByTestId('chat-sidebar'), 'Back shows the standalone chat again.').toBeVisible()
+  await capture(page, 'chat-restored-after-back.png')
+  await page.keyboard.press(`Shift+${cmd}+KeyC`)
+  await expect(page.getByTestId('chat-sidebar'), 'Shift-Command-C closes the standalone chat.').toBeHidden()
+  await expect.poll(() => minimumWidth(), { message: 'Closing the chat restores the minimum width.' }).toBe(980)
+
+  // Settings, from the macOS menu bar's Settings… or the Linux title bar's Settings button, covers
+  // the board like a task: the board is inert and its shortcuts are off, and Escape returns focus.
+  const opener = page.getByTestId(linux ? 'open-workspace-settings' : 'new-task-button')
+  if (linux) await expectHint(page, 'open-workspace-settings', 'Open Settings (Ctrl+,)')
+  await page.getByTestId('new-task-button').focus()
+  await clickMenuItem(app, 'settings')
+  const settings = page.getByTestId('workspace-settings-page')
+  await expect(settings, 'Settings opens over the board.').toBeVisible()
+  await expect(page.getByTestId('close-workspace-settings'), 'Settings focuses its Back button.').toBeFocused()
+  expect(await scroller.evaluate(element => element.closest('[inert]') !== null), 'The board under Settings is inert.').toBe(true)
+  expect(await scroller.evaluate(element => element.closest('[aria-hidden="true"]') !== null)).toBe(true)
+  await capture(page, 'settings-over-board.png')
+  await page.keyboard.press(`Shift+${cmd}+KeyD`)
+  await page.keyboard.press('Escape')
+  await expect(settings, 'Escape closes Settings.').toBeHidden()
+  await expect(page.getByTestId('done-archive-title'), 'Shift-Command-D did nothing under Settings.').toBeHidden()
+  await expect(opener, 'Closing Settings returns focus to what opened it.').toBeFocused()
+  if (linux) {
+    await page.keyboard.press('Control+Comma')
+    await expect(settings, 'Control-comma opens Settings on Linux.').toBeVisible()
+    await page.getByTestId('close-workspace-settings').click()
+    await expect(settings, 'Back closes Settings.').toBeHidden()
+  }
+
+  // The Plugin Catalog's Button page: Shift-Command-B presses its Shortcut button.
+  const catalog = await openCatalog(app)
+  await selectAtom(catalog, 'Button')
+  await expect(catalog.getByTestId('button-press-count')).toHaveText('Pressed 0 times')
+  await expectHint(catalog, 'button-shortcut', `Shift-Command-B presses it (${keys('⇧⌘B', 'Shift+Ctrl+B')})`)
+  await catalog.keyboard.press(`Shift+${cmd}+KeyB`)
+  await expect(catalog.getByTestId('button-press-count'), 'Shift-Command-B presses the Shortcut button.').toHaveText('Pressed 1 times')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#catalog'))?.close())
+  await expect.poll(() => app.windows().length).toBe(1)
+})

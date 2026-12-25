@@ -1141,8 +1141,10 @@ class BridgeTestCases21:
         self.assertEqual(mode_toggle(goal, "conversation-plan-button")[1], "Off", "Turning Goal on turns Plan off.")
         self.assertNotIn("start-implementing-button", {node.get("props", {}).get("testID") for node in self.plugin_nodes(goal)})
         self.assertEqual(self.plugin_node(goal, "message-composer-scroll-view")["props"]["placeholder"], "Set a goal to keep pursuing")
-        self.assertEqual(self.plugin_node(goal, "message-composer-scroll-view")["props"]["text"], "", "Entering a goal clears the draft.")
-        self.assertFalse(self.plugin_node(goal, "send-message-button")["props"]["disabled"], "A goal can be sent without a draft.")
+        self.assertEqual(self.plugin_node(goal, "message-composer-scroll-view")["props"]["text"], "draft", "Entering a goal keeps the draft.")
+        empty_goal = render("conversation-goal-button:onPress")
+        self.assertEqual(self.plugin_node(empty_goal, "message-composer-scroll-view")["props"]["text"], "")
+        self.assertFalse(self.plugin_node(empty_goal, "send-message-button")["props"]["disabled"], "A goal can be sent without a draft.")
         back_to_plan = render("conversation-goal-button:onPress", "conversation-plan-button:onPress")
         self.assertEqual((mode_toggle(back_to_plan, "conversation-plan-button")[1], mode_toggle(back_to_plan, "conversation-goal-button")[1]), ("On", "Off"),
                          "Turning Plan on turns Goal off.")

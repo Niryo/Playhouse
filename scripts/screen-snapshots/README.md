@@ -39,6 +39,10 @@ transcript's pending question and, once it is answered, the transcript from its
 first message (a markdown answer with inline tool calls), a running turn with its Stop button, and the Skills page's
 Rules and MCP tabs.
 
+`board-fixture.json` records that shared board (titles, statuses, labels, the epic and the
+schedules, in seeding order) for the Electron port, which seeds it from there;
+`scripts/check-electron-parity.py` fails when a string in it is missing from either native case.
+
 ## Window and element crops
 
 A fixture's `crop` says what its image holds:
@@ -77,7 +81,12 @@ committing updated reference PNGs.
 ## Baselines
 
 The current macOS references come from the focused Tart
-`test_whole_screen_appearance` run on master `6c382ea5` with a 1920 × 1200
+`test_whole_screen_appearance` run on the Backlog pull request mode preset change
+(on master `8b222a0b`) with a 1920 × 1200 guest display, refreshed because a Backlog card
+in a repository now shows the pull request mode pill on its time row, before the Send arrow
+(`Review import performance` on the board, so the board, busy board and captures drawn over
+the board moved). Before that they came
+from the same focused run on master `6c382ea5` with a 1920 × 1200
 guest display. The exporter normalized all 48 captures. The refresh includes
 the logo introduced in `1ee921d7`, which the previous references predated.
 The board's `BoardBranding` passes `PlayhouseLogo` to `AtomIcon`. macOS's

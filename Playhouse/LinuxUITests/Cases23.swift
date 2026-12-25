@@ -80,7 +80,7 @@ extension LinuxUIFixture {
         try assertTaskVisible("Non-blocking question", inColumn: "Waiting Response")
     }
 
-    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
+    // case-contract: test_codex_async_questions_render_and_reply_as_followup | Async agentMessage questions retain choices and a free-text prompt in live updates and fresh CLI/XPC history, retain accepted-turn model attribution during an active history reload, stay separate from later assistant text, and receive validated answers through the shared manager during and after an active turn. The UI shows inline answer cards instead of raw bullet text, blocks incomplete answers, preserves answered cards across reopening, and displays both submitted answers and responses. History and answers remain available before the goal reply. An answer explicitly submitted in Code after its Plan turn ends starts a fresh Codex turn in default mode.
     func test_codex_async_questions_render_and_reply_as_followup() throws {
         _ = try cli(["task", "create", "--title", "Async Codex question", "--prompt", "Fixture task description.", "--root", fixture.primary.path])
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-async-question").path
@@ -129,6 +129,9 @@ extension LinuxUIFixture {
         try type("Keep the draft intact.")
         try click(waitFor("message-composer"))
         try type("An unsent draft stays here.")
+        try waitUntil(timeout: .seconds(10), "The goal reply must still be pending.") {
+            FileManager.default.fileExists(atPath: self.fixture.root.appendingPathComponent("codex-fixture-async-question.goal-held").path)
+        }
         try click(waitFor(submitID) { $0.enabled })
 
         // The transcript renders only the rows near the reader, and the answer's turn can push the

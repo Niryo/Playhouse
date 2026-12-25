@@ -518,7 +518,7 @@ Playhouse.service.on("agent.finished", async function (e) {
         self.wait_for(lambda: not any(session_id in m["turns"] for m in self.opencode_servers()),
                       "The finished turn is no longer recorded on its server.")
 
-    # case-contract: test_opencode_tasks_share_one_server_with_native_discovery | Tasks on different repositories run on the one `opencode serve` every task shares, which Playhouse starts once with no skill, rule or MCP configuration of its own. Each task's turn sees only what OpenCode finds in its own working folder: that folder's committed .agents and .claude skills and the MCP servers of its own `opencode.json`, never the other task's, and OpenCode's MCP status for each task lists only its folder's servers. A global MCP server added in Playhouse writes no OpenCode configuration and starts no server. When the server process stops, the next turn starts one new server and continues the task's session, and the folder's skills and servers are there again with nothing for Playhouse to restore. In the window, the answers to the turns sent from the composer of each task, and after the server stopped, show in the conversation.
+    # case-contract: test_opencode_tasks_share_one_server_with_native_discovery | Tasks on different repositories run on the one `opencode serve` every task shares, which Playhouse starts once with no skill, rule or MCP configuration of its own; a model catalog refresh, which the app runs at launch, racing the first turn uses that same server. Each task's turn sees only what OpenCode finds in its own working folder: that folder's committed .agents and .claude skills and the MCP servers of its own `opencode.json`, never the other task's, and OpenCode's MCP status for each task lists only its folder's servers. A global MCP server added in Playhouse writes no OpenCode configuration and starts no server. When the server process stops, the next turn starts one new server and continues the task's session, and the folder's skills and servers are there again with nothing for Playhouse to restore. In the window, the answers to the turns sent from the composer of each task, and after the server stopped, show in the conversation.
     def test_opencode_tasks_share_one_server_with_native_discovery(self):
         executable, environment = self.opencode_fixture("opencode-fixture-shared")
         first = self.make_skill_repository("oc-shared-first", {
@@ -531,7 +531,16 @@ Playhouse.service.on("agent.finished", async function (e) {
         })
         first_task = self.create_skills_task("OpenCode shared first", [first], provider="opencode")
         second_task = self.create_skills_task("OpenCode shared second", [second], provider="opencode")
+        # The app refreshes the model catalog at launch while a first turn may already be
+        # starting; the refresh runs on the same shared server.
+        catalog_refresh = []
+        refresher = threading.Thread(target=lambda: catalog_refresh.append(
+            self.call_cli("monitor", "models", "--provider", "opencode", extra_environment=environment)[0]), daemon=True)
+        refresher.start()
         self.assert_success(self.call_cli("conversation", "send", first_task["id"], "--message", "First repository.", extra_environment=environment)[0])
+        refresher.join(timeout=60)
+        self.assertEqual(len(catalog_refresh), 1, "The model catalog refresh answered.")
+        self.assert_success(catalog_refresh[0])
         first_turn = self.opencode_records(executable, "history")[-1]
         self.assert_success(self.call_cli("conversation", "send", second_task["id"], "--message", "Second repository.", extra_environment=environment)[0])
         second_turn = self.opencode_records(executable, "history")[-1]

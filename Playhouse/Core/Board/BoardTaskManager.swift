@@ -396,6 +396,14 @@ package final class BoardTaskManager {
     package static let deleteLockTimeout: Duration = .seconds(10)
     package static let pendingTaskTitle = "Untitled task"
 
+    /// The empty pending task New Task opens (Command-N on either desktop): titled
+    /// `pendingTaskTitle`, with no prompt, folders or repositories, in Backlog. `discardEmptyTask`
+    /// removes it again while nobody has added work to it.
+    @discardableResult
+    package func createPendingTask(provider: ConversationProvider, id: UUID? = nil) async throws -> BoardTaskRecord {
+        try await create(title: Self.pendingTaskTitle, repositories: [], contextFolders: [], provider: provider, id: id)
+    }
+
     /// A pending new conversation may be discarded only before anyone adds work to it.
     /// The window may acknowledge the draft it just cleared, by the exact edit timestamp
     /// of its own last completed save. Any other persisted draft keeps the task.

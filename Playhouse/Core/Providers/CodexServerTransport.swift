@@ -528,21 +528,46 @@ extension CodexAppServerClient {
     }
 
     package func consumeOutput(_ data: Data, from source: AnyObject?) async {
+        guard !isReplaced(source) else { return }
         stdoutBuffer.append(data)
         let newline = Data([0x0A])
         while let range = stdoutBuffer.range(of: newline) {
             let line = stdoutBuffer.subdata(in: stdoutBuffer.startIndex..<range.lowerBound)
             stdoutBuffer.removeSubrange(stdoutBuffer.startIndex..<range.upperBound)
             await consume(line: line, from: source)
+            if isReplaced(source) { return }
+        }
+    }
+
+    /// A transport started while an earlier one's output was handled owns `stdoutBuffer` now.
+    /// The pumps hold their source weakly, so a released source is never the current one.
+    private func isReplaced(_ source: AnyObject?) -> Bool {
+        guard process != nil || socketConnection != nil else { return false }
+        return source !== process && source !== socketConnection
+    }
+
+    // JSONSerialization returns an immutable tree with the default options.
+    private struct ServerMessage: @unchecked Sendable {
+        let fields: [String: Any]
+
+        nonisolated init?(_ data: Data) {
+            guard let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            self.fields = fields
         }
     }
 
     package func consume(line: Data, from source: AnyObject?) async {
         lastServerActivity = Date()
-        guard !line.isEmpty,
-              let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-            return
+        guard !line.isEmpty else { return }
+        // Keep small deltas cheap. The output pump awaits each decode in wire order.
+        let decoded: ServerMessage?
+        if line.count >= 64 * 1024 {
+            decoded = await Task.detached(priority: .userInitiated) { ServerMessage(line) }.value
+            if isReplaced(source) { return }
+        } else {
+            decoded = ServerMessage(line)
         }
+        guard let message = decoded?.fields else { return }
 
         if let method = message["method"] as? String {
             if let requestID = message["id"] {

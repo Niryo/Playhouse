@@ -222,7 +222,6 @@ function Demo() {
     toggleOptimizedContext: function () { optimized[1](!optimized[0]); last[1](optimized[0] ? "optimized context off" : "optimized context on"); },
     toggleGoal: function () {
       mode[1](goal ? "default" : "goal");
-      if (!goal) draft[1]("");
       last[1](goal ? "goal off" : "goal on");
     },
     startImplementing: function () { mode[1]("default"); last[1]("start implementing"); },

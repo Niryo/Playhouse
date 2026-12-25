@@ -166,13 +166,17 @@ extension PHView {
     /// SwiftUI's negative padding for an overhanging control (a hover capsule that spills past
     /// its row without heightening it): the view lays out that much smaller on each side and
     /// draws, and takes the pointer, past its bounds, up to the nearest container that clips on
-    /// purpose, as a Stack's shadow does.
+    /// purpose, as a Stack's shadow does. Each padding is a widget of its own, so both are let
+    /// through: an inner padding left clipping cut off a card token counter's leading overhang
+    /// (no hover or click there), while its trailing one still worked because GTK widened the
+    /// clipping widget to cover it.
     @PHViewBuilder
     package func phGtkOverhang(horizontal: Double, vertical: Double) -> some PHView {
         if horizontal == 0 && vertical == 0 {
             self
         } else {
             padding(.horizontal, -Int(horizontal.rounded()))
+                .inspect(.afterUpdate) { widget in playhouse_gtk_overhang(widget.widgetPointer) }
                 .padding(.vertical, -Int(vertical.rounded()))
                 .inspect(.afterUpdate) { widget in playhouse_gtk_overhang(widget.widgetPointer) }
         }

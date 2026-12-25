@@ -94,6 +94,45 @@ swift build "${scratch[@]}" --product playhouse-daemon
 binary_directory="$(swift build "${scratch[@]}" --show-bin-path)"
 ln -sfn /work/Playhouse/Resources/PluginRuntime "${binary_directory}/PluginRuntime"
 cli="${binary_directory}/playhouse-cli"
+if [[ "$mode" == electron ]]; then
+  # --case IDs select Playwright tests by their shared contract ID; none runs every port.
+  # --atoms also captures the atom snapshots (scripts/atom-snapshots/catalog-fixtures.json).
+  electron_args=()
+  electron_cases=()
+  electron_atoms=0
+  while (( $# )); do
+    if [[ "$1" == --atoms ]]; then electron_atoms=1; shift; continue; fi
+    [[ "$1" == --case && "${2:-}" =~ ^test_[A-Za-z0-9_]+$ ]] || { echo "Unexpected Electron argument: $1" >&2; exit 2; }
+    electron_cases+=("$2")
+    shift 2
+  done
+  if (( ${#electron_cases[@]} )); then
+    electron_args=(--grep "\\b($(IFS='|'; printf '%s' "${electron_cases[*]}"))\$")
+  fi
+  source /src/scripts/app-profile.sh
+  playhouse_load_app_profile /src
+  mkdir /tmp/electron-bin
+  cp "$cli" "$binary_directory/playhouse-daemon" /tmp/electron-bin/
+  # The daemon renders catalog pages from the plugin runtime beside it.
+  ln -sfn /work/Playhouse/Resources/PluginRuntime /tmp/electron-bin/PluginRuntime
+  playhouse_write_linux_build_identity /tmp/electron-bin "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.electron"
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends curl unzip nodejs libgtk-3-0t64 libnss3 libasound2t64
+  cp -R /src/electron /tmp/electron
+  # The renderer bundles the app's icons, fonts and assets and the capture reads the atom
+  # fixtures from the checkout, beside electron/ as in the repository.
+  ln -sfn /src/Playhouse /tmp/Playhouse
+  ln -sfn /src/scripts /tmp/scripts
+  chown -R ubuntu:ubuntu /tmp/electron
+  cd /tmp/electron
+  mkdir -p /ui-results/electron
+  chown ubuntu:ubuntu /ui-results/electron
+  # The task-status seeder compiles with swiftc as the ubuntu user.
+  runuser -u ubuntu -- env PATH="$PATH" PLAYHOUSE_BIN=/tmp/electron-bin PLAYHOUSE_ELECTRON_ARTIFACTS=/ui-results/electron \
+    PLAYHOUSE_ELECTRON_ATOMS="$electron_atoms" PLAYHOUSE_ELECTRON_CASES="${#electron_cases[@]}" \
+    bash /src/scripts/linux/electron-smoke.sh "${electron_args[@]}"
+  exit 0
+fi
 if [[ "$mode" == bridge ]]; then
   # The bridge suite's CLI and daemon carry this worktree's test identity (scripts/app-profile.sh).
   source /src/scripts/app-profile.sh

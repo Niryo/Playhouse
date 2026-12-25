@@ -207,6 +207,96 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ self.element("send-message-button").isEnabled }, timeout: 5), "A recovered never-started prompt can be sent again.")
         attachScreenshot(named: "Never-started prompt returns with its image")
     }
+    // case-contract: test_entering_goal_mode_keeps_composer_draft | Entering and leaving Goal mode never discards the composer draft, on both providers that support goals (Codex and Claude). Through the CLI, a saved draft with its image stays the task's unsent draft after /goal runs through slash-commands, whose only effect is turning goal mode on and removing the typed command, and after reading the task's goal, and setting a goal from the kept draft makes it the objective (Codex reads it back; Claude receives it as its /goal command). In the window, a typed draft stays in the composer with its exact text and stays the saved task draft while the Goal button turns goal entry on, after it turns goal entry off again, after typing /goal after the draft, which removes only the typed command, when plan mode takes over from goal entry, and after reopening the task; sending it from goal entry makes it the goal's objective and clears the composer and the saved draft.
+    func test_entering_goal_mode_keeps_composer_draft() throws {
+        let claude = try installClaudeFixtureExecutable(named: "claude-fixture-goal-draft")
+        codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-goal-success").path
+        try FileManager.default.createDirectory(at: dataDirectory.appendingPathComponent("codex-home"), withIntermediateDirectories: true)
+        launchApp(defaultParent: fixture.parent.path)
+        /// The objectives of the /goal commands the Claude fixture received.
+        func claudeGoalCommands() -> [String] {
+            let history = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: claude.path + ".history")))) as? [String: Any]
+            return ((history?["turns"] as? [[String: Any]]) ?? []).compactMap { $0["goalCommand"] as? String }
+        }
+        let draft = "Keep this unsent draft: refactor the parser and cover its edge cases."
+        for (provider, label) in [("codex", "Codex"), ("claude", "Claude")] {
+            let title = "\(label) goal draft"
+            let created = try XCTUnwrap(try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.",
+                                                    "--root", fixture.primary.path, "--provider", provider])["result"] as? [String: Any])
+            let taskID = try XCTUnwrap(created["id"] as? String)
+            openTask(named: title)
+            let composer = element("message-composer")
+            let goalButton = element("conversation-goal-button")
+            XCTAssertTrue(waitUntil({ composer.exists && composer.isHittable }, timeout: 15), "\(label): the composer loads.")
+            XCTAssertTrue(waitUntil({ self.element("conversation-provider-menu").label.contains(label) }, timeout: 10), "The window shows the \(label) task.")
+            XCTAssertTrue(goalButton.waitToExist(timeout: 10), "\(label) offers Goal mode.")
+            composer.click()
+            composer.typeKey("a", modifierFlags: .command)
+            composer.typeKey(.delete, modifierFlags: [])
+            composer.typeText(draft)
+            func savedDraft() -> String? { (try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) ?? nil }
+            func hasUnsentDraft() -> Bool { ((try? self.taskRecord(id: taskID)?["hasUnsentDraft"] as? Bool) ?? nil) == true }
+            XCTAssertTrue(waitUntil({ savedDraft() == draft && hasUnsentDraft() }, timeout: 10), "\(label): the typed draft is autosaved.")
+            /// The composer shows `text` and the saved draft holds it, and both stay so past the autosave delay.
+            func assertDraftKept(_ text: String, _ step: String) {
+                XCTAssertTrue(waitUntil({ composer.value as? String == text }, timeout: 5), "\(label): \(step) keeps the draft in the composer: \(String(describing: composer.value))")
+                XCTAssertFalse(waitUntil({
+                    composer.value as? String != text || savedDraft()?.trimmingCharacters(in: .whitespaces) != draft || !hasUnsentDraft()
+                }, timeout: 2), "\(label): \(step) keeps the saved draft: \(String(describing: savedDraft()))")
+            }
+
+            goalButton.click()
+            XCTAssertTrue(waitUntil({ self.isModeOn("conversation-goal-button") }, timeout: 5), "\(label): the Goal button turns goal entry on.")
+            assertDraftKept(draft, "Turning goal entry on")
+            XCTAssertTrue(element("send-message-button").isEnabled, "\(label): the kept draft can be sent as the goal.")
+            attachScreenshot(named: "\(label): Goal entry on keeps the typed draft")
+            goalButton.click()
+            XCTAssertTrue(waitUntil({ !self.isModeOn("conversation-goal-button") }, timeout: 5), "\(label): the Goal button turns goal entry off.")
+            assertDraftKept(draft, "Turning goal entry off")
+            attachScreenshot(named: "\(label): Goal entry off still shows the draft")
+
+            composer.click()
+            composer.typeKey(.downArrow, modifierFlags: .command)
+            composer.typeText(" /go")
+            XCTAssertTrue(element("slash-command-goal").waitToExist(timeout: 10), "\(label): typing /go offers /goal.")
+            composer.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(waitUntil({ self.isModeOn("conversation-goal-button") }, timeout: 5), "\(label): choosing /goal turns goal entry on.")
+            assertDraftKept(draft + " ", "Choosing /goal")
+            attachScreenshot(named: "\(label): /goal removes only the typed command")
+
+            element("conversation-plan-button").click()
+            XCTAssertTrue(waitUntil({ self.isModeOn("conversation-plan-button") && !self.isModeOn("conversation-goal-button") }, timeout: 5),
+                          "\(label): plan mode takes over from goal entry.")
+            assertDraftKept(draft + " ", "Plan mode taking over")
+            element("conversation-plan-button").click()
+            XCTAssertTrue(waitUntil({ !self.isModeOn("conversation-plan-button") }, timeout: 5))
+
+            element("back-to-board-button").click()
+            XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
+            openTask(named: title)
+            XCTAssertTrue(waitUntil({ (self.element("message-composer").value as? String)?.trimmingCharacters(in: .whitespaces) == draft }, timeout: 15),
+                          "\(label): reopening the task restores the kept draft.")
+            XCTAssertEqual(savedDraft()?.trimmingCharacters(in: .whitespaces), draft)
+            XCTAssertTrue(hasUnsentDraft())
+
+            // Sent from goal entry, the kept draft is the goal's objective and leaves the composer.
+            goalButton.click()
+            XCTAssertTrue(waitUntil({ self.isModeOn("conversation-goal-button") }, timeout: 5), "\(label): goal entry turns on again.")
+            element("send-message-button").click()
+            if provider == "codex" {
+                XCTAssertTrue(waitUntil({
+                    ((try? self.runCLI(["conversation", "goal", taskID, "get"])["result"] as? [String: Any])?["objective"] as? String) == draft
+                }, timeout: 20), "Codex: the kept draft becomes the goal's objective.")
+            } else {
+                XCTAssertTrue(waitUntil({ claudeGoalCommands().contains(draft) }, timeout: 30), "Claude: the kept draft is sent as /goal with it as the objective.")
+            }
+            XCTAssertTrue(waitUntil({ (composer.value as? String ?? "").isEmpty && !hasUnsentDraft() }, timeout: 15),
+                          "\(label): the sent goal leaves the composer and the saved draft.")
+            attachScreenshot(named: "\(label): the kept draft was sent as the goal")
+            element("back-to-board-button").click()
+            XCTAssertTrue(element("board-title").waitToExist(timeout: 10))
+        }
+    }
     // case-contract: test_conversation_composer_rejects_blank_and_supports_live_turn_controls | Shift+Enter inserts a newline at the caret without sending and Return submits; multiline drafts persist, expand to the editor limit, remain scrollable and editable across reopening, and submitted prompts persist in history. In the UI the transcript's scroller stays hidden while the pointer is over the composer, shows at a subdued opacity only while the transcript is hovered, and hides again when the pointer leaves. As content is typed in short increments through successive wrapped lines after a line break, the newest insertion remains inside the visible composer viewport while its internal document follows the caret without scrolling backward. Typed straight quotes, apostrophes, and double hyphens stay literal rather than being substituted. Blank drafts cannot be sent or stored. Sending requires a configured repository root, while a task with no selected repository can still be sent as standalone. If a submitted prompt has no Codex thread or active send reservation after restart, the task returns to Waiting Response, clears its pending marker, preserves the draft, and returns it to the composer. Sending to an Untitled auto-branch task derives its branch from the generated title or prompt fallback before preparing the worktree and starting the conversation; if it is concurrently renamed while title generation is pending, the custom title determines the auto branch. A standalone Untitled task starts and persists its provider thread while background title generation is still pending. Stop is enabled as soon as the message is sent, while the turn is still launching and not yet interruptible. Diagnostics correlate title generation with the task and thread while excluding prompt and title text. Queued follow-ups persist with task and thread identity, dispatch after a completed turn, and remain visible for explicit retry after interruption.
     func test_conversation_composer_rejects_blank_and_supports_live_turn_controls() throws {
         executionTimeAllowance = 360 // This long case covers several restarts and title-generation flows.

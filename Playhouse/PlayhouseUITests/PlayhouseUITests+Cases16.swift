@@ -671,16 +671,17 @@ extension PlayhouseUITests {
         rightEdge.press(forDuration: 0.2, thenDragTo: rightEdge.withOffset(CGVector(dx: -70, dy: 0)))
         XCTAssertTrue(waitUntil({ viewerSheet.frame.width < initialSheetSize.width - 30 }, timeout: 5),
                       "Dragging the right border should narrow the sheet.")
-        XCTAssertEqual(initialSheetFrame.maxX - viewerSheet.frame.maxX, 70, accuracy: 18,
-                       "The right edge should track the pointer.")
+        // The centered sheet keeps resizing after the drag returns; read the edge once it lands.
+        XCTAssertTrue(waitUntil({ abs((initialSheetFrame.maxX - viewerSheet.frame.maxX) - 70) <= 18 }, timeout: 5),
+                      "The right edge should track the pointer: \(initialSheetFrame) -> \(viewerSheet.frame)")
         XCTAssertLessThan(zoomViewport.frame.width, initialViewportSize.width - 30)
         XCTAssertLessThan(pendingFullSizeImage.frame.width, fittedSize.width - 30)
         let bottomEdge = element("chat-image-resize-bottom").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         bottomEdge.press(forDuration: 0.2, thenDragTo: bottomEdge.withOffset(CGVector(dx: 0, dy: -60)))
         XCTAssertTrue(waitUntil({ viewerSheet.frame.height < initialSheetSize.height - 25 }, timeout: 5),
                       "Dragging the bottom border should make the sheet shorter.")
-        XCTAssertEqual(initialSheetFrame.maxY - viewerSheet.frame.maxY, 60, accuracy: 18,
-                       "The bottom edge should track the pointer.")
+        XCTAssertTrue(waitUntil({ abs((initialSheetFrame.maxY - viewerSheet.frame.maxY) - 60) <= 18 }, timeout: 5),
+                      "The bottom edge should track the pointer: \(initialSheetFrame) -> \(viewerSheet.frame)")
         XCTAssertLessThan(zoomViewport.frame.height, initialViewportSize.height - 25)
         attachScreenshot(named: "Image viewer - resized")
         element("close-chat-image-viewer").click()

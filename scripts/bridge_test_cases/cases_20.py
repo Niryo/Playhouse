@@ -984,3 +984,21 @@ Playhouse.render(h(PillPicker, { selected: "a", options: [{ value: "a", label: "
             failed = self.render_plugin(button(shortcut), expected_status=1)
             message = f'<Button> can\'t take the shortcut "{shortcut}" ({display}): Playhouse uses it.'
             self.assertTrue(any(message in error for error in failed["result"]["errors"]), f"{shortcut} is the app's own: {failed['result']['errors']}")
+
+        # Command-N's new task: the shared manager creates the empty pending Untitled task in
+        # Backlog with the default provider, which every window opens; task delete --if-empty
+        # discards it while it is still empty, as Back does, and keeps one with a description.
+        pending = self.assert_success(self.call_cli("task", "new")[0])
+        self.assertEqual((pending["title"], pending["status"], pending.get("savedPrompt")), ("Untitled task", "Backlog", None))
+        self.assertEqual(pending["conversationProvider"], self.assert_success(self.call_cli("settings", "get")[0])["defaultProvider"])
+        listed = {task["id"]: task for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
+        self.assertEqual(listed[pending["id"]]["title"], "Untitled task")
+        claude = self.assert_success(self.call_cli("task", "new", "--provider", "claude")[0])
+        self.assertEqual((claude["title"], claude["conversationProvider"]), ("Untitled task", "claude"))
+        self.assert_failure(self.call_cli("task", "new", "--provider", "nosuch", expected_status=2)[0], "invalid_argument")
+        self.assert_success(self.call_cli("task", "prompt", claude["id"], "--text", "Keep this draft.")[0])
+        self.assertEqual(self.assert_success(self.call_cli("task", "delete", pending["id"], "--if-empty")[0]), {"deleted": True})
+        self.assertEqual(self.assert_success(self.call_cli("task", "delete", claude["id"], "--if-empty")[0]), {"deleted": False})
+        remaining = {task["id"] for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
+        self.assertNotIn(pending["id"], remaining)
+        self.assertIn(claude["id"], remaining)

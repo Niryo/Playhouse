@@ -29,3 +29,25 @@ jobs:
         run: python3 scripts/check-hover-scrollers.py
       - name: Check shared platform contracts
         run: python3 scripts/check-test-parity.py
+
+  electron-parity:
+    name: Electron parity matrix
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base comparison reads the native and Playwright suites at the PR's base or the push's parent.
+          fetch-depth: 0
+      # Fails when the matrix misses a case, suite, screen, view or fixture, when a port's annotation
+      # drifts from the shared contract, and when coverage weakened since the base: a case or a
+      # suite's case removed, fewer assertions, a port status or pixel gate loosened.
+      - name: Check the Electron parity matrix and coverage since the base
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]] || ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+            echo "No base revision to compare with; checking the matrix only."
+            python3 scripts/check-electron-parity.py --summary "$GITHUB_STEP_SUMMARY"
+          else
+            python3 scripts/check-electron-parity.py --base "$BASE" --summary "$GITHUB_STEP_SUMMARY"
+          fi

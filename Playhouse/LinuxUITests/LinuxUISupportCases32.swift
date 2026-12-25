@@ -29,8 +29,12 @@ extension LinuxUIFixture {
         return try unwrap(task["id"] as? String)
     }
 
+    /// A pause marker names how long the fixture waits for its release: the steps a case takes
+    /// while a launch is held read GTK's accessibility tree, slower than the fixtures' 30- or
+    /// 60-second defaults allow.
     func writeLaunchMarker(_ executable: String, _ suffix: String) throws {
-        try Data("\(suffix)\n".utf8).write(to: URL(fileURLWithPath: executable + ".\(suffix)"))
+        let contents = suffix.hasSuffix("-pause") ? Self.linuxFixtureHoldSeconds : suffix
+        try Data("\(contents)\n".utf8).write(to: URL(fileURLWithPath: executable + ".\(suffix)"))
     }
 
     func launchMarkerExists(_ executable: String, _ suffix: String) -> Bool {
