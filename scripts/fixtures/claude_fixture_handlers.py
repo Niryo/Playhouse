@@ -220,6 +220,52 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
                "message": {"role": "user", "content": [{"type": "text", "text": runtime.LONG_HANDOFF_NOTICE if is_long else runtime.NO_VISIBLE_OUTPUT_NOTICE}]}})
         runtime.wait_for_release("handoff-notice", "The handoff notice streamed; the turn is still running.")
         runtime.text(f"msg_notice_handoff_reply_{suffix}", runtime.NOTICE_HANDOFF_REPLY)
+    elif user_text.rstrip().endswith(runtime.RESIZE_NOTES_PROMPT):
+        # Mirrors Claude Code's stream for two parallel Reads of large images: both calls, then
+        # each call's tool_result (with the shrunk sizes in tool_use_result) followed at once by
+        # Claude Code's synthetic resize note, which has no link to the call of its own.
+        for tool_id, path, _, _ in runtime.RESIZE_NOTE_READS:
+            runtime.assistant("msg_resize_reads", [{"type": "tool_use", "id": tool_id, "name": "Read", "input": {"file_path": path}}])
+        for index, (tool_id, path, (ow, oh, dw, dh), note) in enumerate(runtime.RESIZE_NOTE_READS):
+            image = {"type": "image", "source": {"type": "base64", "data": runtime.FIXTURE_PNG_BASE64, "media_type": "image/png"}}
+            runtime.write({"type": "user", "parent_tool_use_id": None, "uuid": f"fixture-result-{tool_id}",
+                           "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": [image]}]},
+                           "tool_use_result": {"type": "image", "file": {
+                               "base64": runtime.FIXTURE_PNG_BASE64, "type": "image/png", "originalSize": 70, "dimensions": {
+                                   "originalWidth": ow, "originalHeight": oh, "displayWidth": dw, "displayHeight": dh}}}})
+            runtime.write({"type": "user", "parent_tool_use_id": None, "isSynthetic": True, "uuid": f"fixture-resize-note-{tool_id}",
+                           "message": {"role": "user", "content": [{"type": "text", "text": note}]}})
+            if index == 0:
+                # A test can hold the turn here, once the first note streamed, to see it while the turn runs.
+                runtime.wait_for_release("resize-note", "The first resize note streamed; the turn is still running.")
+        runtime.write({"type": "user", "parent_tool_use_id": None, "isSynthetic": True, "uuid": "fixture-resize-note-unmatched",
+                       "message": {"role": "user", "content": [{"type": "text", "text": runtime.UNMATCHED_RESIZE_NOTE}]}})
+        # An agent that reads a screenshot of its own: its work is in its sidechain file only.
+        agent_id = "toolu_resize_agent"
+        runtime.assistant(f"msg_{agent_id}", [{"type": "tool_use", "id": agent_id, "name": "Agent", "input": {
+            "subagent_type": "Explore", "description": "Check the screenshot", "prompt": "Check the board screenshot."}}])
+        image = {"type": "image", "source": {"type": "base64", "data": runtime.FIXTURE_PNG_BASE64, "media_type": "image/png"}}
+        write_background_agent_sidechain(runtime, agent_id, [
+            {"type": "user", "isSidechain": True, "uuid": "resize-sub-prompt", "message": {"role": "user", "content": "Check the board screenshot."}},
+            {"type": "assistant", "isSidechain": True, "uuid": "resize-sub-call", "message": {"id": "msg_resize_sub_1", "role": "assistant", "content": [
+                {"type": "text", "text": "Looking at the board screenshot."},
+                {"type": "tool_use", "id": "toolu_resize_sub_read", "name": "Read", "input": {"file_path": "/tmp/playhouse-fixture-agent-board.png"}},
+            ]}},
+            {"type": "user", "isSidechain": True, "uuid": "resize-sub-result", "parentUuid": "resize-sub-call", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_resize_sub_read", "content": [image]},
+            ]}},
+            {"type": "user", "isSidechain": True, "isMeta": True, "uuid": "resize-sub-note", "parentUuid": "resize-sub-result",
+             "message": {"role": "user", "content": runtime.RESIZE_AGENT_NOTE}},
+            {"type": "assistant", "isSidechain": True, "uuid": "resize-sub-answer", "message": {"id": "msg_resize_sub_2", "role": "assistant", "content": [
+                {"type": "text", "text": "The board screenshot shows three columns."},
+            ]}},
+        ])
+        runtime.write({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": agent_id, "content": "The board screenshot shows three columns.", "is_error": False}]}})
+        runtime.text("msg_resize_notes_answer", runtime.RESIZE_NOTES_ANSWER)
+        outcome = runtime.report_command(instructions, " task outcome ", "completed")
+        if outcome:
+            commands.append({"command": outcome, "output": runtime.run_tool("toolu_resize_notes_outcome", "Bash", {"command": outcome}, outcome)})
     elif user_text.rstrip().endswith(runtime.LONG_COMMAND_PROMPT):
         # Only reported, never run: the title, not the file, is what the case is about. A test can
         # hold the turn while the heredoc is still running, when it is the live command row.

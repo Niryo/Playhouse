@@ -139,7 +139,9 @@ extension ClaudeSessionRunner {
     /// on a tool call with no visible text after it. It is not the user's, so it is recorded as an
     /// automatic notice. The answer written before it is closed as its own final message, so
     /// whatever Claude writes in response is a separate message rather than appended to it.
-    package func handleSyntheticUserMessage(_ message: [String: Any]) -> Bool {
+    /// `resizedImageResult` is the resized image result the message directly follows, if any,
+    /// whose resize note it may be.
+    package func handleSyntheticUserMessage(_ message: [String: Any], after resizedImageResult: (toolID: String, sizeKey: String)? = nil) -> Bool {
         guard message["isSynthetic"] as? Bool == true,
               message["parent_tool_use_id"] is NSNull || message["parent_tool_use_id"] == nil,
               let body = message["message"] as? [String: Any],
@@ -147,6 +149,7 @@ extension ClaudeSessionRunner {
         let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
+        if let resizedImageResult, attachImageResizeNote(text, to: resizedImageResult) { return true }
         if let pending = pendingAssistantText {
             pendingAssistantText = nil
             pendingTextSpansOutcomeReport = false
@@ -160,10 +163,32 @@ extension ClaudeSessionRunner {
         return true
     }
 
+    /// Records Claude Code's note that it shrank an image on the call whose `tool_result` it
+    /// directly follows, when that result reported the same sizes, instead of as an automatic
+    /// message. Any other note (or one whose call is unknown) is left to be shown as the automatic
+    /// message. Recording it on the call doesn't close the answer being written, since the note is
+    /// not part of the conversation.
+    private func attachImageResizeNote(_ text: String, to result: (toolID: String, sizeKey: String)) -> Bool {
+        guard let note = ClaudeImageResizeNote(text: text), note.sizeKey == result.sizeKey,
+              var activity = toolActivities[result.toolID] else { return false }
+        let toolID = result.toolID
+        activity.resultNote = text
+        toolActivities[toolID] = activity
+        activityHandler?(activity)
+        return true
+    }
+
     package func handleToolResults(_ message: [String: Any]) {
         guard message["parent_tool_use_id"] is NSNull || message["parent_tool_use_id"] == nil,
               let body = message["message"] as? [String: Any],
               let content = body["content"] as? [[String: Any]] else { return }
+        // The message's structured result describes its one call's image; a message answering
+        // more than one call leaves the note unmatched rather than guessing which call it was.
+        let results = content.filter { $0["type"] as? String == "tool_result" }
+        if results.count == 1, let toolID = results[0]["tool_use_id"] as? String, toolActivities[toolID] != nil,
+           let resize = ClaudeImageResizeNote(toolUseResult: message["tool_use_result"]) {
+            lastResizedImageResult = (toolID, resize.sizeKey)
+        }
         for block in content where block["type"] as? String == "tool_result" {
             guard let toolID = block["tool_use_id"] as? String, var activity = toolActivities[toolID] else { continue }
             let output = ClaudeCodeClient.resultText(block["content"])
