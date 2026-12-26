@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
@@ -5,7 +6,8 @@ import { alertNamed, attachScreenshot, card } from './support/board'
 import { git } from './support/git'
 import { conversationTurnLock, holdLock, taskOperationLock } from './support/locks'
 import { expect, test } from './support/playhouse'
-import { completeTaskWithFixtureAnswers } from './support/turns'
+import { openTask, returnToBoard } from './support/transcript'
+import { completeTaskWithFixtureAnswers, setPlanMode } from './support/turns'
 
 const CASE = 'test_task_delete_removes_task_and_later_lookup_is_not_found'
 
@@ -13,7 +15,8 @@ const CASE = 'test_task_delete_removes_task_and_later_lookup_is_not_found'
 async function deleteFromMenu(page: Page, title: string) {
   const target = card(page, title)
   await expect(target).toBeVisible()
-  await target.click({ button: 'right' })
+  // Near the title, as a reader right-clicks a card: its center can hold the pull request mode pill.
+  await target.click({ button: 'right', position: { x: 16, y: 12 } })
   const action = page.getByTestId('delete-task-menu-item')
   await expect(action, 'The task context menu should offer Delete.').toBeVisible()
   await action.click()
@@ -45,6 +48,21 @@ test('test_task_delete_removes_task_and_later_lookup_is_not_found', async ({ pla
   expect(playhouse.cli('task', 'delete-check', pendingID).requiresConfirmation).toBe(false)
   const keptTitle = 'Kept preferences'
   const keptID = playhouse.createTaskFixture(keptTitle, { roots: [custom] })
+  // Per-task preferences: Plan mode chosen in each task's composer, and a key left by a task
+  // deleted before per-task preference cleanup existed.
+  const orphanedPreference = `playhouse.goal-generation.${randomUUID()}`
+  const preferenceKeys = () => page.evaluate(() => Object.keys(localStorage))
+  await page.evaluate(key => localStorage.setItem(key, 'plan'), orphanedPreference)
+  const pendingPreference = `playhouse.conversationMode.${pendingID}`, keptPreference = `playhouse.conversationMode.${keptID}`
+  for (const title of [pendingTitle, keptTitle]) {
+    await openTask(page, title)
+    await setPlanMode(page, true)
+    await returnToBoard(page)
+  }
+  await expect.poll(async () => {
+    const keys = await preferenceKeys()
+    return [pendingPreference, keptPreference, orphanedPreference].every(key => keys.includes(key))
+  }, { timeout: 10_000, message: "Choosing a conversation mode should save it in the window's preferences." }).toBe(true)
 
   // A confirmed delete removes the card at once and waits briefly for a turn reservation.
   await deleteFromMenu(page, pendingTitle)
@@ -71,6 +89,11 @@ test('test_task_delete_removes_task_and_later_lookup_is_not_found', async ({ pla
   expect(missing.status).toBe(3)
   expect(missing.code).toBe('not_found')
   expect(existsSync(secondary), 'Deleting a pending task must preserve its source repository.').toBe(true)
+  await expect.poll(async () => {
+    const keys = await preferenceKeys()
+    return !keys.includes(pendingPreference) && !keys.includes(orphanedPreference)
+  }, { timeout: 10_000, message: 'Deleting a task must remove its preferences and those left by already-deleted tasks.' }).toBe(true)
+  expect(await preferenceKeys(), "Another task's preferences must survive a delete.").toContain(keptPreference)
 
   // A reservation another process keeps holding fails the delete after the stop timeout with a
   // visible error, and the card comes back.
@@ -113,7 +136,7 @@ test('test_task_delete_removes_task_and_later_lookup_is_not_found', async ({ pla
   // A clean started worktree is deleted with its task, without resuming its thread.
   const cleanTitle = `Clean delete ${Math.random().toString(16).slice(2, 10)}`
   const cleanID = playhouse.cli('task', 'create', '--title', cleanTitle, '--prompt', 'Fixture task description.', '--repo', primary).id as string
-  await completeTaskWithFixtureAnswers(playhouse, cleanID)
+  await completeTaskWithFixtureAnswers(playhouse, page, cleanID)
   const cleanTask = playhouse.cli('task', 'get', cleanID)
   const cleanRecord = cleanTask.repositoryWorktrees[0]
   const cleanPath = cleanRecord.worktreePath as string
@@ -134,7 +157,7 @@ test('test_task_delete_removes_task_and_later_lookup_is_not_found', async ({ pla
   // A dirty started worktree asks first; canceling keeps the task and worktree.
   const dirtyTitle = `Dirty delete ${Math.random().toString(16).slice(2, 10)}`
   const dirtyID = playhouse.cli('task', 'create', '--title', dirtyTitle, '--prompt', 'Fixture task description.', '--repo', primary).id as string
-  await completeTaskWithFixtureAnswers(playhouse, dirtyID, 'Prepare a task for deletion.')
+  await completeTaskWithFixtureAnswers(playhouse, page, dirtyID, 'Prepare a task for deletion.')
   expect(playhouse.cli('task', 'get', dirtyID).status).toBe('Review')
   const dirtyPath = playhouse.cli('task', 'get', dirtyID).repositoryWorktrees[0].worktreePath as string
   expect(existsSync(dirtyPath)).toBe(true)

@@ -1,7 +1,8 @@
 <!--
   A message's attached images (ConversationMessageRendering's images): each a button that opens
   it full size, at most 260 × 220 in a user bubble and 520 × 420 in a reply, rounded 12. Images a
-  history read deferred show the "Loading image…" placeholder until the store loads them.
+  history read deferred show the "Loading image…" placeholder, which asks the store for them once
+  it scrolls into view.
 -->
 <script lang="ts">
   import type { ConversationMessage } from '../../api'
@@ -12,10 +13,23 @@
   } = $props()
   const urls = $derived(message.imagesDeferred ? store.images.get(message.id) : message.imageDataURLs)
   const max = $derived(reply ? { width: 520, height: 420 } : { width: 260, height: 220 })
+
+  // A deferred image is read once its placeholder scrolls into view, as the native rows load
+  // theirs when they appear, so opening a conversation reads none of the earlier ones.
+  let placeholder = $state<HTMLElement | null>(null)
+  $effect(() => {
+    const element = placeholder
+    if (!element) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) store.requestImages([message])
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  })
 </script>
 
 {#if message.imagesDeferred && !urls}
-  <div class="placeholder" data-testid={`deferred-chat-image-${message.id}`} role="img" aria-label="Loading attached image">
+  <div class="placeholder" bind:this={placeholder} data-testid={`deferred-chat-image-${message.id}`} role="img" aria-label="Loading attached image">
     <span class="spinner"></span><span>Loading image…</span>
   </div>
 {:else if urls?.length}

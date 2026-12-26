@@ -10,11 +10,14 @@
   - a reply: the time, the provider and model label, the call's token line and the hover copy
     button over a panel bubble (radius 17, 15 × 11 padding) of 16-point Markdown that colors its
     code and opens its links, 620 wide where the column allows, before a 70-point spacer (none in
-    the standalone chat).
+    the standalone chat);
+  - a reply that asked Codex's asynchronous questions: their card (AsyncQuestionCard) in place of
+    the header and bubble, before the same spacer (asyncQuestionBubble).
 -->
 <script lang="ts">
   import type { ConversationMessage } from '../../api'
   import AtomMarkdown from '../atoms/AtomMarkdown.svelte'
+  import AsyncQuestionCard from './AsyncQuestionCard.svelte'
   import PHIcon from '../design/PHIcon.svelte'
   import MessageImages from './MessageImages.svelte'
   import type { TranscriptStore } from './store.svelte'
@@ -40,7 +43,7 @@
   let copied = $state(false)
   let copyTimer: ReturnType<typeof setTimeout> | undefined
   function copy() {
-    void navigator.clipboard?.writeText(message.text).catch(() => {})
+    void (window.playhouse?.copyText(message.text) ?? navigator.clipboard?.writeText(message.text))?.catch(() => {})
     copied = true
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copied = false }, 1500)
@@ -70,6 +73,10 @@
       {/if}
       {#if time}<span class="time" data-testid={`message-time-${message.id}`}>{time}</span>{/if}
     </div>
+  </div>
+{:else if message.asyncQuestions}
+  <div class="row reply-row" style:--spacer="{standalone ? 0 : 70}px">
+    <div class="reply"><AsyncQuestionCard {store} {message} {label} /></div>
   </div>
 {:else}
   <div class="row reply-row" style:--spacer="{standalone ? 0 : 70}px">

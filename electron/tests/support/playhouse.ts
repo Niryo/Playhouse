@@ -299,7 +299,7 @@ export class Playhouse {
     for (const child of this.running.splice(0)) if (child.exitCode === null) child.kill()
     if (this.daemonUsed) this.run(['daemon', 'shutdown'])
     // Remove only a profile this harness created and marked.
-    if (readFileSync(join(this.root, OWNER), 'utf8') === OWNER_CONTENTS) rmSync(this.root, { recursive: true, force: true })
+    if (readFileSync(join(this.root, OWNER), 'utf8') === OWNER_CONTENTS) rmSync(this.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     // Checked after the cleanup, so a failure leaves no daemon or profile behind.
     expect(this.duplicateMessages, 'The transcript never lists a message twice.').toEqual([])
   }

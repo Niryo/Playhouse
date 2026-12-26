@@ -7,7 +7,8 @@
   (its button toggles the popover), not a click outside. With `hover` it is a hint instead: it
   also opens while the pointer rests on the anchor for `delay` seconds (0.4 by default), closes
   when the pointer leaves, takes no keyboard focus and never raises onDismiss. The anchor and the
-  content keep their own accessibility, so its testID only names it to the plugin's events.
+  content keep their own accessibility; its testID names the open popover, as the native
+  popover's identifier does.
 -->
 <script lang="ts">
   import { Popover } from 'bits-ui'
@@ -76,7 +77,8 @@
     <Popover.Content customAnchor={anchorElement} {side} sideOffset={hover ? 4 : 2} collisionPadding={8}
       trapFocus={!hover} onInteractOutside={outside} interactOutsideBehavior={hover ? 'ignore' : 'close'}
       escapeKeydownBehavior={hover ? 'ignore' : 'close'} onOpenAutoFocus={event => { if (hover) event.preventDefault() }}
-      onCloseAutoFocus={event => event.preventDefault()} class="ph-popover" data-hint={hover ? '' : undefined}>
+      onCloseAutoFocus={event => event.preventDefault()} class="ph-popover" data-hint={hover ? '' : undefined}
+      data-testid={typeof prop.testID === 'string' ? prop.testID : undefined}>
       <div class="ph-popover-column" style={css(`gap:${spacing}px`, `padding:${inset}px`, typeof prop.width === 'number' && `width:${prop.width}px`)}>
         {#each content as child (child.id)}<AtomNode node={child} />{/each}
       </div>

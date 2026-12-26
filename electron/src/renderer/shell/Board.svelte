@@ -10,6 +10,7 @@
 -->
 <script lang="ts">
   import type { Epic, Label, Organize, Outcome, Task } from '../../api'
+  import { forgetTaskPreferences } from './composer/taskPreferences'
   import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
   import { assets } from '../design/assets'
   import PHIcon from '../design/PHIcon.svelte'
@@ -157,6 +158,7 @@
     deleting = new Set([...deleting, task.id])
     const result = await window.playhouse.deleteTask(task.id)
     if (!result.ok) fail("Couldn't delete task", result.message, 'Dismiss delete error', 'dismiss-delete-error-button')
+    else void forgetTaskPreferences(task.id)
     refresh()
     // The card comes back if the delete failed; a deleted one leaves with the next list.
     if (!result.ok) deleting = new Set([...deleting].filter(id => id !== task.id))

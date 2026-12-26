@@ -186,9 +186,9 @@ test('test_epic_groups_backlog_tasks_and_reports_progress', async ({ playhouse }
   expect(playhouse.cli<Epic[]>('epic', 'list', '--all').some(entry => entry.id === epicID)).toBe(true)
 
   // A follow-up on a done task brings the epic back; finishing the task again shows the check,
-  // and the epic stays until it is marked done again. (The follow-up is sent through the CLI, as
-  // the conversation ports bring the composer; see turns.ts.)
-  await completeTaskWithFixtureAnswers(playhouse, ids[1], 'One more fix.')
+  // and the epic stays until it is marked done again. The follow-up is sent from the reopened
+  // task's composer and its questions answered in the question form.
+  await completeTaskWithFixtureAnswers(playhouse, page, ids[1], 'One more fix.')
   await expect(el(`epic-${epicID}`), 'A task leaving Done returns its epic to the Backlog.').toBeVisible({ timeout: 10_000 })
   expect(epic(playhouse, epicID).completedAt ?? null).toBeNull()
   await expect(toggle, 'The returning epic is closed, as it was left.').toHaveAttribute('data-accessibility-value', 'Collapsed')

@@ -24,7 +24,7 @@ test('test_task_creation_supports_non_git_folder_only_context', async ({ playhou
   const composer = page.getByTestId('message-composer')
   await expect(composer, 'A new conversation should focus the chat composer.').toBeFocused()
   await page.keyboard.type('x')
-  await expect(composer, 'The chat composer should receive keyboard input immediately.').toHaveValue('x')
+  await expect(composer, 'The chat composer should receive keyboard input immediately.').toHaveText('x')
   await page.keyboard.press('Backspace')
   // saveNewTaskPromptAndReturnToBoard: Back keeps the typed prompt as the task's draft.
   await composer.click()
@@ -53,7 +53,7 @@ test('test_task_creation_supports_non_git_folder_only_context', async ({ playhou
   const folder = playhouse.stored(custom)
   expect(summaryText.split(folder).length - 1, `Folder selection should contain each root once. Expected path: ${folder}. Accessibility text: ${summaryText}`).toBe(1)
   await attachScreenshot(page, CASE, 'folder-only-task-names-its-working-folder')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await expectTaskIn(page, 'Folder-only UI', 'Review')
   await attachScreenshot(page, CASE, 'folder-only-task-in-review')
   await dragToDone(page, card(page, 'Folder-only UI'))

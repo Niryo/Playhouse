@@ -38,7 +38,8 @@ export function selectAll(target: Document = document) {
   selection.removeAllRanges()
   if (region && region.isConnected) {
     const range = target.createRange()
-    range.selectNodeContents(region)
+    // A selectable Markdown body selects as one text, its code cards included, as natively.
+    range.selectNodeContents(region.closest('[data-selectable-group]') ?? region)
     selection.addRange(range)
   }
 }

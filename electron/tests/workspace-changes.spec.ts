@@ -68,7 +68,7 @@ async function openTask(page: Page, title: string) {
   const back = page.getByTestId('back-to-board-button')
   if (await back.isVisible()) {
     await back.click()
-    await expect(page.getByTestId('board-title')).toBeVisible()
+    await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
   }
   await card(page, title).click({ position: { x: 24, y: 20 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
@@ -559,7 +559,7 @@ test('test_task_changes_reads_in_parallel_keep_the_daemon_responsive', async ({ 
   expect(results.map(result => result.status), `Every one of ${count} parallel change reads completes.`).toEqual(Array(count).fill(0))
   expect(results.map(result => sorted(result.response.result))).toEqual(Array(count).fill(expected))
   // The window's own requests are answered too: reopening the task lists its changes again.
-  await page.getByTestId('back-to-board-button').click()
+  // openTask goes Back and waits for the board, since Back first saves the composer's draft.
   await openTask(page, 'Parallel change reads')
   await expect(page.getByTestId('workspace-change-unviewed-shared.txt'), 'The window still gets its change list after the parallel reads.')
     .toBeVisible({ timeout: 10_000 })
