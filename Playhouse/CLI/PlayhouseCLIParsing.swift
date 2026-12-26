@@ -1476,9 +1476,13 @@ extension PlayhouseCLI {
                 switch Array(tail.dropFirst()) {
                 case []: return BridgeRequest(command: "conversation.suggestion", arguments: ["taskID": .string(id)])
                 case ["--send"]: return BridgeRequest(command: "conversation.suggestion.send", arguments: ["taskID": .string(id)])
+                case ["--edit"], ["--edit", "--replace-draft"], ["--replace-draft", "--edit"]:
+                    return BridgeRequest(command: "conversation.suggestion.edit", arguments: [
+                        "taskID": .string(id), "replaceDraft": .boolean(tail.contains("--replace-draft")),
+                    ])
                 case ["--recover"]: return BridgeRequest(command: "conversation.suggestion.recover", arguments: ["taskID": .string(id)])
                 case ["--dismiss"]: return BridgeRequest(command: "conversation.suggestion.dismiss", arguments: ["taskID": .string(id)])
-                default: throw CLIError.usage("Use: playhouse conversation suggestion <task-id> [--send | --dismiss | --recover]")
+                default: throw CLIError.usage("Use: playhouse conversation suggestion <task-id> [--send | --edit [--replace-draft] | --dismiss | --recover]")
                 }
             case "outline":
                 guard tail.count == 1 else { throw CLIError.usage("Use: playhouse conversation outline <task-id>") }

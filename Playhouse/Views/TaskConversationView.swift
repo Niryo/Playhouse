@@ -366,6 +366,8 @@ package struct TaskConversationView: PHView {
     /// that send ends stopped on purpose: no error and nothing to continue.
     @PHState package var isStoppingTurnForGoal = false
     @PHState package var confirmsStoppingBackgroundWork = false
+    /// The suggestion whose edit waits for the user to confirm replacing their typed draft.
+    @PHState package var suggestionAwaitingReplaceConfirmation: PromptSuggestion?
     @PHState package var backgroundStopConfirmationID: String?
     @PHState package var interruptsInFlight = 0
     /// Identifies this window's newest send. An older send still unwinding after a stop leaves
@@ -824,6 +826,22 @@ package struct TaskConversationView: PHView {
                 .nativeHelp("Stop the turn and end its background work") // ATOM-GAP: alert action, see above.
         } message: { _ in
             PHText("This conversation has running background work. Stopping will end that work.") // ATOM-GAP: an alert's message must be a plain Text.
+        }
+        .alert("Replace your draft?", isPresented: PHBinding(
+            get: { suggestionAwaitingReplaceConfirmation != nil },
+            set: { if !$0 { suggestionAwaitingReplaceConfirmation = nil } }
+        ), presenting: suggestionAwaitingReplaceConfirmation) { suggestion in
+            // ATOM-GAP: an alert's actions must be plain Buttons with roles (Cancel has no atom role).
+            PHButton("Keep Draft", role: .cancel, diagnostic: .init(control: "keep-draft-for-suggestion", taskID: task.id, state: ["kind": "suggestion_edit", "confirmed": "false"])) {} // ATOM-GAP: alert action, see above.
+                .buttonHoverPointer() // ATOM-GAP: alert action, see above.
+                .nativeHelp("Leave your draft as it is") // ATOM-GAP: alert action, see above.
+                .accessibilityIdentifier("keep-draft-for-suggestion-button") // ATOM-GAP: alert action, see above.
+            PHButton("Replace", role: .destructive, diagnostic: .init(control: "replace-draft-with-suggestion", taskID: task.id, state: ["kind": "suggestion_edit", "confirmed": "true"])) { putPromptSuggestionInComposer(suggestion) } // ATOM-GAP: alert action, see above.
+                .buttonHoverPointer() // ATOM-GAP: alert action, see above.
+                .nativeHelp("Replace your draft with the suggested prompt") // ATOM-GAP: alert action, see above.
+                .accessibilityIdentifier("replace-draft-with-suggestion-button") // ATOM-GAP: alert action, see above.
+        } message: { _ in
+            PHText("The message box already has text. Editing the suggestion replaces it.") // ATOM-GAP: an alert's message must be a plain Text.
         }
         .pluginPresentation($openConversationPlugin, props: pluginProps, actions: pluginActions)
         .onChange(of: task.id, initial: true) {
