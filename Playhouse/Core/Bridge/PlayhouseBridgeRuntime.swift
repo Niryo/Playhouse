@@ -382,6 +382,22 @@ package final class PlayhouseBridgeRuntime {
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 let taskID = try request.requiredUUID("taskID")
                 result = try Self.value(try await conversations.nameScheduledTask(taskID) ?? taskManager.get(taskID))
+            case "diagnostics.record":
+                // A window outside this process records its interaction and composer events here.
+                let event = try request.requiredString("event")
+                var fields: [String: String] = [:]
+                for (key, value) in request.arguments["fields"]?.object ?? [:] {
+                    guard let text = value.string else {
+                        throw BridgeCommandError(code: "invalid_argument", message: "Diagnostic fields must be strings.")
+                    }
+                    fields[key] = text
+                }
+                try PlayhouseDiagnostics.recordWindowEvent(event, fields: fields)
+                result = .null
+            case "task.draft.title":
+                // Back from the composer: the window saves the draft, then names an untitled task from it here.
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                result = try Self.value(try await conversations.nameDraftedTask(request.requiredUUID("taskID")))
             case "schedule.clear":
                 result = try Self.value(await taskManager.clearSchedule(request.requiredUUID("taskID")))
             case "schedule.pause", "schedule.resume":

@@ -11,8 +11,8 @@ import {
  * The task header's repositories (PlayhouseUITests+Cases07 and +Cases08): the Add repository
  * picker's suggestions, keyboard, Add and Replace, the empty conversation's repository heading,
  * and a new task restoring the saved repository selection. Every change goes through the
- * daemon's task repository operations, the CLI's, so the cases need no provider; the native
- * case's message send (Electron 09) is left out, as noted in the parity matrix.
+ * daemon's task repository operations, the CLI's; the first case's closing message send runs
+ * the Codex fixture from the composer.
  */
 
 /** launchApp(defaultParent:): the suggestion folder is saved before the window opens. */
@@ -86,6 +86,7 @@ const ADDS = 'test_conversation_repository_picker_adds_repository_worktree'
 test('test_conversation_repository_picker_adds_repository_worktree', async ({ playhouse }) => {
   test.setTimeout(180_000)
   const fixture = repositoryFixture(playhouse)
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   const page = await launch(playhouse, fixture)
   const el = (id: string) => page.getByTestId(id)
   const taskID = playhouse.cli('task', 'create', '--title', 'Header repository picker', '--prompt', 'Fixture task description.', '--root', fixture.primary).id as string
@@ -208,6 +209,23 @@ test('test_conversation_repository_picker_adds_repository_worktree', async ({ pl
   expect((await box(remaining)).x, 'Repository badges should remain beside the task title.').toBeGreaterThan(maxX(await box(title)))
   expect(Math.abs(midY(await box(remaining)) - await headerMidY()), 'Repository badges should stay vertically centered in the fixed task header.').toBeLessThan(4)
   await attachScreenshot(page, ADDS, 'api-replaced-repository-in-the-header')
+
+  // Sending from the composer gives the conversation messages: the heading leaves the timeline
+  // while the compact badges stay beside the title, centered in the fixed header.
+  const prompt = 'Start working in the selected repositories.'
+  const composer = el('message-composer')
+  await expect(composer).toBeVisible({ timeout: 5_000 })
+  await composer.click()
+  await page.keyboard.type(prompt)
+  await el('send-message-button').click()
+  await expect(el('conversation-scroll-view').getByText(prompt, { exact: true }).first(), 'The sent prompt shows in the transcript.').toBeVisible({ timeout: 10_000 })
+  await expect(emptyTitle, 'The prominent repository title should leave the timeline once the conversation has messages.').toHaveCount(0)
+  await expect(page.getByText('Start a conversation', { exact: true })).toHaveCount(0)
+  const badgeAfterSend = el('conversation-repository-badge-secondary')
+  await expect(badgeAfterSend, 'Compact repository badges should remain in the fixed task header after the timeline scrolls.').toBeVisible()
+  expect((await box(badgeAfterSend)).x, 'Repository badges should remain beside the task title after a message is sent.').toBeGreaterThan(maxX(await box(title)))
+  expect(Math.abs(midY(await box(badgeAfterSend)) - await headerMidY()), 'Repository badges should stay vertically centered after the timeline scrolls.').toBeLessThan(4)
+  await attachScreenshot(page, ADDS, 'repository-badges-stay-in-the-header-after-a-message')
 })
 
 const BUTTONS = 'test_conversation_repository_picker_add_and_replace_buttons'

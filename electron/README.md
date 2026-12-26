@@ -102,11 +102,11 @@ streams a turn only to watchers present when an update happens. The stream doesn
 turn's prompt, so the daemon counts the prompt as unstreamed history when a watcher waited for
 the turn (`ConversationTurnEvents.hasNextTurnWatchers`; a window following its own turn isn't
 told, so it doesn't reread mid-turn), and the window reads it. The bump is broadcast, so while
-such a window waits, a native window sending on the same task still rereads mid-turn, and once the
-Electron composer sends (Electron 09) its own idle watch would count; the follow-up is to publish
+such a window waits, a native window sending on the same task still rereads mid-turn, and the
+Electron composer's own idle watch counts too; the follow-up is to publish
 the recorded prompt in the turn's stream (a `user_message` update that native already ignores)
-and drop the bump. Two follow-ups: when the composer (Electron 09) sends turns itself,
-its own turn's updates must not also arrive through this watch; and the native window still joins
+and drop the bump. Two more follow-ups: the composer's own turn's updates should not also arrive
+through this watch; and the native window still joins
 a turn it didn't send only once the turn runs, so it can miss that turn's first output until it
 settles (a bounded snapshot of each running turn in `ConversationTurnEvents` would serve both and
 windows opened mid-turn). As natively
@@ -166,6 +166,88 @@ numbers compare in kind rather than exactly. Run A's few long frames (up to 268 
 explained, so the worst frame is a follow-up to watch. Memory is higher than the POC's because the
 window also holds the board, the daemon connection, Shiki's worker and the real rows (Markdown,
 tool calls, images).
+
+## Composer and turn controls
+
+`shell/composer` ports the native composer (ComposerView, TaskConversationComposerView,
+ConversationComposerFlow, ConversationStateHandling). `ComposerState` keeps what the window
+shows between reads and runs every action as the bridge command the native window and the CLI
+run (`conversation(op)` and the streamed `runTurn(request)` in the preload), so the daemon's
+managers decide every outcome:
+
+- **Editor.** CodeMirror 6 (`ChatEditor.svelte`), 14 pt, 28 pt tall up to twelve lines. Return
+  sends, or steers while a turn runs; Shift-Return adds a line; Command-Return (Ctrl-Return on
+  Linux) steers. While the `@` or `/` menu is open it takes the arrows, Return, Tab and Escape.
+  Pasted or dropped images go to the main process (`attachments.ts`), which encodes them as the
+  native window does: PNG, or JPEG at 1600 px when the picture is over 10 MB, at most 8. Decoding is
+  synchronous in Electron's `nativeImage`, so at most nine files are decoded per call (one past
+  the limit, to report it) and other IPC runs between images.
+- **Draft.** The draft and its images autosave 750 ms after typing (`task.draft.save`). An empty
+  draft is written only against the revision this window saved. A record read while this
+  window's own write is in flight never replaces the composer, and the board's records, which
+  leave the draft images out, never clear them. A send first saves the typed text
+  and passes its revision as `composerSubmission`, so the daemon puts the prompt back if the turn
+  is stopped before it starts (`turn_stopped`). Any other failed send asks history whether the
+  prompt was recorded (`checkSubmission`); if it was not, the text and images return to the
+  composer with the error.
+- **Turns.** Send runs `conversation.send` with the mode and model. Stop runs `conversation.stop`,
+  retrying while this window's send has not reached the daemon, and asks "Stop background work?"
+  when the daemon returns a confirmation. Steer runs `conversation.steer` (a missed steer is
+  queued). Queue message and the queued rows (Steer, Edit, Copy, Remove, Retry) run
+  `conversation.queue*`. The transcript keeps streaming through its own watch. The composer shows
+  its prompt at once as a local message, which the next read replaces with the recorded copy.
+  A steer it shows continues the running turn (`liveSteerMessageIDs`), so the turn's work stays
+  above it until the provider records it inside that turn. A send that ends because the reader
+  stopped it, or paused or cleared the goal it was pursuing, shows no error, as natively. Stop All
+  confirms the ID the "Stop background work?" alert showed, which the composer keeps after the alert
+  closes. When the daemon goes away mid-send, the main process follows the turn once the daemon is
+  back (`conversation.events.subscribe` with `awaitHeldTurn`), as `RemoteConversationManager.send`
+  does, instead of failing the send. A prompt the CLI submitted that history hasn't recorded yet
+  (`unrecordedSubmittedPrompt`) shows as the user's bubble.
+  An approval the provider asked for and Playhouse denied shows as the orange notice above the
+  box (`action_notice`, `codex-action-notice`) until the next send.
+- **Controls.** Plan mode is kept per task in `localStorage` and sent as `mode`, as the native
+  task preference is. Optimized context runs `context-mode.set`. Goal is offered where the daemon's
+  `provider.get` says the provider supports it; it sets a Codex goal (the draft is cleared first,
+  as native `goal_submit`) or sends Claude's `/goal`. The provider menu runs `provider.set`, then shows the capabilities
+  notice. The model popover reads `conversation.models` and commits `model.set` and `effort.set`
+  when it closes. As `DaemonClient.warmModelCatalogs` does, the main process refreshes each
+  provider's model cache (`monitor.models`) once the daemon first runs, and the composer's cached
+  read waits briefly for it, so the empty conversation names the model ("Send a message to Codex ·
+  Luna."). As `DaemonClient.checkModelCatalog` does, a cached read for a provider whose executable
+  changed since it was last seen (its resolved path, modification time and size) refreshes the
+  cache first, so an upgraded CLI's models show. Start Implementing sends the plan handoff in Code mode.
+- **Menus.** The `@` menu reads `mentions.list`. The `/` menu reads `slash.list` and runs
+  `slash.run`, then applies the host calls it records (`composer.setMode`, `openSkills`,
+  `openURL`).
+- **Questions.** The form appears above the box, not inside the transcript, which is
+  virtualized. Submit answers runs `conversation.answer_user_input`, and an answer the agent
+  refuses comes back with the native error. Codex's asynchronous questions render as cards in the
+  assistant message (`AsyncQuestionCard`): Send answers runs `conversation.answer_async`, and a card
+  reads Answered, Pending (its answer is queued: the composer publishes its queue to the cards) or
+  Skipped (a later message superseded it).
+- **Suggestion and goal.** The prompt suggestion chip and the active goal's row (pause, resume
+  and clear) read and act through `conversation.suggestion*` and `conversation.goal`. While a turn
+  waits on background work for the reader (`waitingReplyTurns`), only that turn's suggestion shows,
+  and clicking it runs `conversation.suggestion.send` with `expectedWaitTurnID`. Once the
+  conversation is shown, a task waiting for the reader with no suggestion asks
+  `conversation.suggestion.recover` for a generated one, as `refreshPromptSuggestion(recover:)` does.
+
+The window's requests carry `__guiRuntime`, as `DaemonClient`'s do, so the daemon follows the
+Goal turns and Codex threads the window reads and sets.
+
+The question form is a transcript row: `Composer.svelte` builds it and publishes it as the
+store's `trailing` row, so it scrolls with the messages and the transcript pins it into view.
+Goal generations follow the native preferences (`goalAchievements.ts`): each met goal adds a Goal
+achieved row inside its turn's block, and the goal row above the composer shows the elapsed time
+and expands to its objective. Back saves the draft and asks the daemon to name an Untitled task
+(`task.draft.title`, the native window's path too). Send and Stop record `ui.interaction.started`
+through `diagnostics.record` with an actionID their bridge requests carry, and draft writes record
+`composer.draft` with the `writeRevision` the store's write repeats.
+
+Not yet ported: installing a provider from the menu (Electron 12), the composer in the standalone
+chat and review comments sent with a message (Electron 10). The parity matrix records what each
+partial port leaves out.
 
 ## Repositories, worktrees and pull requests
 

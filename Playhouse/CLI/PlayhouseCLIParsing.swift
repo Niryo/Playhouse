@@ -180,6 +180,23 @@ extension PlayhouseCLI {
         case "board":
             guard rest == ["list"] else { throw CLIError.usage("Use: playhouse board list") }
             return BridgeRequest(command: "board.list")
+        case "diagnostics":
+            // A window outside the daemon (the Electron window) records its interaction and composer events.
+            guard rest.first == "record" else { throw CLIError.usage("Use: playhouse diagnostics record --event <name> [--field <name>=<value>]... [--action <uuid>]") }
+            let flags = try parseFlags(Array(rest.dropFirst()), valueFlags: ["--event", "--field", "--action"])
+            var fields: [String: BridgeValue] = [:]
+            for field in flags["--field"] ?? [] {
+                guard let separator = field.firstIndex(of: "=") else { throw CLIError.usage("Pass each field as <name>=<value>.") }
+                fields[String(field[..<separator])] = .string(String(field[field.index(after: separator)...]))
+            }
+            var request = BridgeRequest(command: "diagnostics.record", arguments: [
+                "event": .string(try requiredFlag("--event", flags: flags).first!), "fields": .object(fields)
+            ])
+            if let action = flags["--action"]?.first {
+                guard let actionID = UUID(uuidString: action) else { throw CLIError.usage("Use a UUID for --action.") }
+                request.actionID = actionID
+            }
+            return request
         case "archive":
             guard (rest.count == 2 || (rest.count == 4 && rest[2] == "--scope")), rest[0] == "search" else {
                 throw CLIError.usage("Use: playhouse archive search <query> [--scope <all|titles|content>]")
@@ -533,7 +550,7 @@ extension PlayhouseCLI {
             case "draft":
                 // Saves the composer draft as a whole: text plus every attached image.
                 guard let id = tail.first else { throw CLIError.usage("Use: playhouse task draft <task-id> --text <draft> [--image <path>...]") }
-                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--text", "--image", "--if-draft-revision"])
+                let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--text", "--image", "--if-draft-revision", "--write-revision"])
                 let prompt = try requiredFlag("--text", flags: flags).first!
                 var arguments: [String: BridgeValue] = [
                     "taskID": .string(id),
@@ -541,7 +558,12 @@ extension PlayhouseCLI {
                     "images": .array(try (flags["--image"] ?? []).map(draftImageDataURL))
                 ]
                 if let revision = flags["--if-draft-revision"]?.first { arguments["draftRevision"] = .string(revision) }
+                if let revision = flags["--write-revision"]?.first { arguments["writeRevision"] = .string(revision) }
                 return BridgeRequest(command: "task.draft.save", arguments: arguments)
+            case "draft-title":
+                // Back from the composer: names an untitled task from its saved draft.
+                guard let id = tail.first, tail.count == 1 else { throw CLIError.usage("Use: playhouse task draft-title <task-id>") }
+                return BridgeRequest(command: "task.draft.title", arguments: ["taskID": .string(id)])
             case "comments":
                 guard let id = tail.first else { throw CLIError.usage("Use: playhouse task comments <task-id> --json <comments-array> [--append]") }
                 let rest = Array(tail.dropFirst())

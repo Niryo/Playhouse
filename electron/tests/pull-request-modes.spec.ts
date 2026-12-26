@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, card, expectTaskIn } from './support/board'
 import { git } from './support/git'
-import { conversationTurnLock, isLockHeld } from './support/locks'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { completeTaskWithFixtureAnswers } from './support/turns'
 
 /** Where to hover a card: over its title, clear of the mode pill and the controls on its rows. */
 const OVER_TITLE = { x: 24, y: 20 }
@@ -104,45 +104,6 @@ function gitHubRemote(playhouse: Playhouse, name: string, branches: string[]): s
   return bare
 }
 
-/**
- * completeCurrentTaskWithFixtureAnswers through the CLI: sends the message with the fixture's
- * answers, runs `whileHeld` while the Codex fixture holds the answered turn, reports the completed
- * outcome, releases the turn and waits for the task to settle (and, in Review, for the turn's
- * reservation to go).
- */
-async function completeTurn(playhouse: Playhouse, taskID: string, options: {
-  prompt?: string; whileHeld?: () => Promise<void> | void; expectedFinalStatus?: string; settleTimeout?: number
-} = {}) {
-  const executable = playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE!
-  const hold = `${executable}.outcome-hold`, active = `${executable}.outcome-active`, release = `${executable}.outcome-release`
-  const expected = options.expectedFinalStatus ?? 'Review'
-  const settle = options.settleTimeout ?? 10_000
-  rmSync(active, { force: true })
-  rmSync(release, { force: true })
-  writeFileSync(hold, '120')
-  try {
-    const turn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', options.prompt ?? 'Complete this task.',
-      '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-    await expect.poll(() => existsSync(active), { timeout: 30_000, message: 'The fixture should hold after receiving answers so the task outcome can be reported.' }).toBe(true)
-    await options.whileHeld?.()
-    expect(existsSync(active), 'The fixture turn must still be held when the case releases it.').toBe(true)
-    await expect.poll(() => record(playhouse, taskID).status, { timeout: 10_000, message: 'The task should be In Progress before reporting the fixture outcome.' }).toBe('In Progress')
-    expect(playhouse.cli('task', 'outcome', taskID, 'completed').outcome).toBe('completed')
-    writeFileSync(release, 'Release the answered fixture turn.\n')
-    const finished = await turn.finish()
-    if (expected === 'Review') expect(finished.response.ok).toBe(true)
-    await expect.poll(() => record(playhouse, taskID).status, { timeout: settle, message: `The completed turn should settle in ${expected}.` }).toBe(expected)
-    if (expected === 'Review') {
-      await expect.poll(() => isLockHeld(conversationTurnLock(playhouse.dataDirectory, taskID)), {
-        timeout: settle, message: 'The completed turn should release its conversation-turn reservation.'
-      }).toBe(false)
-    }
-  } finally {
-    writeFileSync(release, 'Release the answered fixture turn.\n')
-    await expect.poll(() => existsSync(active), { timeout: 10_000 }).toBe(false).catch(() => {})
-    for (const file of [hold, active, release]) rmSync(file, { force: true })
-  }
-}
 
 async function launch(playhouse: Playhouse): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await playhouse.launch()
@@ -258,7 +219,7 @@ test('test_task_auto_pr_toggle_creates_pull_request_on_review', async ({ playhou
   expect(await concealed(pill(page, taskID)), 'The hovered Backlog card presents its pill.').toBe(false)
   await expect(el(`task-create-pr-${taskID}`), 'A Backlog task has no manual PR button yet.').toHaveCount(0)
 
-  await completeTurn(playhouse, taskID, {
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID, {
     whileHeld: async () => {
       await backToBoard(page)
       const closed = pill(page, taskID)
@@ -361,7 +322,7 @@ test('test_task_auto_pr_toggle_creates_pull_request_on_review', async ({ playhou
   // A new task, with no mode chosen, is in Manual mode.
   expect(savedMode(playhouse, manualID)).toBeUndefined()
   expect(playhouse.cliFailure('task', 'pr', 'create', '00000000-0000-0000-0000-000000000000', '--if-needed').code).toBe('not_found')
-  await completeTurn(playhouse, manualID)
+  await completeTaskWithFixtureAnswers(playhouse, page, manualID)
   await backToBoard(page)
   expect(record(playhouse, manualID).status).toBe('Review')
   expect(worktrees(playhouse, manualID)[0]?.pullRequestNumber, 'In Manual mode, the default, reaching Review must not create a pull request by itself.').toBeUndefined()
@@ -467,7 +428,7 @@ test('test_pull_request_mode_chosen_in_review_opens_pull_request', async ({ play
   const taskEvents = (name: string, fields: { [key: string]: string } = {}) => events(playhouse, name, taskID, fields)
   const taskCard = el(`task-card-${taskID}`)
 
-  await completeTurn(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   expect(record(playhouse, taskID).status).toBe('Review')
   await expect.poll(() => taskEvents('plugin.pull_request_mode.review', { mode: 'manual' }).length, { timeout: 15_000, message: 'The task reaches Review in Manual mode.' }).toBeGreaterThan(0)
@@ -631,7 +592,7 @@ test('test_pull_request_mode_preset_in_backlog_merges_after_start', async ({ pla
     }
   }
 
-  await completeTurn(playhouse, taskID, {
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID, {
     whileHeld: async () => {
       expect(record(playhouse, taskID).status).toBe('In Progress')
       await expect.poll(() => pillValue(page, taskID), { timeout: 10_000, message: 'The preset mode survives the start.' }).toBe('merge')
@@ -709,7 +670,7 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   const ids: string[] = []
   for (const [title, repository] of [['PR merge mode UI', primary], ['PR merge refused UI', secondary]]) {
     ids.push(createTask(playhouse, title, '--repo', repository, '--merge-target', `${repository}=main`))
-    await completeTurn(playhouse, ids.at(-1)!)
+    await completeTaskWithFixtureAnswers(playhouse, page, ids.at(-1)!)
   }
   const [taskID, refusedID] = ids
   const monitorConfig = (name: string, id: string, branch: string) => {
@@ -781,7 +742,7 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   // written after #811 merged, disallows squash from here on.
   writeState(playhouse, readFileSync(ghFile(playhouse, 'PLAYHOUSE_E2E_GH_STATE_PATH'), 'utf8') + 'repo.methods=merge,rebase\n')
   // Settling covers Review, the probe, the daemon's merge attempt, and its refusal.
-  await completeTurn(playhouse, refusedID, { expectedFinalStatus: 'Waiting Response', settleTimeout: 30_000 })
+  await completeTaskWithFixtureAnswers(playhouse, page, refusedID, { expectedFinalStatus: 'Waiting Response', settleTimeout: 30_000 })
   await expect.poll(() => record(playhouse, refusedID).statusMessage ?? '', { timeout: 20_000, message: 'A refused merge should stop in Waiting Response.' })
     .toContain("couldn't merge pull request #812")
   const reason = record(playhouse, refusedID).statusMessage ?? ''
@@ -841,7 +802,7 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
 
   let { app, page } = await launch(playhouse)
   const taskID = createTask(playhouse, 'Renew merged work UI', '--repo', primary, '--merge-target', `${primary}=main`)
-  await completeTurn(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   const old = worktrees(playhouse, taskID)[0]
   const oldBranch = old.branch
   const oldWorktree = old.worktreePath
@@ -867,7 +828,7 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
   playhouse.cli('task', 'pr', 'status', taskID)
   expect(worktrees(playhouse, taskID)[0].isPullRequestMerged).toBe(true)
   let renewedRecord: TaskRecord | undefined
-  await completeTurn(playhouse, taskID, {
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID, {
     prompt: 'Can you follow up on the merged change?',
     whileHeld: async () => {
       // The agent renews from inside its own turn, as the instructions tell it to.
@@ -962,7 +923,7 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
   await el(`done-archive-task-${taskID}`).click()
   await expect(page.getByTestId('task-view-title')).toHaveText('Renew merged work UI', { timeout: 10_000 })
   let reopenedRecord: TaskRecord | undefined
-  await completeTurn(playhouse, taskID, {
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID, {
     prompt: 'Please make one more change.',
     whileHeld: () => {
       // The follow-up itself renewed the removed worktree before its turn started.
@@ -1007,7 +968,7 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
 
   // Reopening a multi-repository Done task renews every repository whose worktree was removed.
   const multiID = createTask(playhouse, 'Renew both repositories UI', '--repo', primary, '--repo', secondary)
-  await completeTurn(playhouse, multiID)
+  await completeTaskWithFixtureAnswers(playhouse, page, multiID)
   const before = worktrees(playhouse, multiID)
   expect(playhouse.cli<TaskRecord>('task', 'move', multiID, 'Done').status).toBe('Done')
   const both = playhouse.cli<TaskRecord>('task', 'repository', 'renew', multiID, '--repo', primary)
@@ -1021,7 +982,7 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
   })
   expect(both.pastRepositoryWorktrees?.length ?? 0, 'Records without a pull request leave no past link.').toBe(0)
   await expectTaskIn(page, 'Renew both repositories UI', 'In Progress')
-  await completeTurn(playhouse, multiID, { prompt: 'Change both repositories.' })
+  await completeTaskWithFixtureAnswers(playhouse, page, multiID, { prompt: 'Change both repositories.' })
 })
 
 const LINKED = 'test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails'
@@ -1040,7 +1001,7 @@ test('test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails
   const el = (id: string) => page.getByTestId(id)
   const taskID = createTask(playhouse, 'Merge URL-linked PR UI', '--repo', primary, '--merge-target', `${primary}=main`)
   const taskEvents = (name: string, fields: { [key: string]: string } = {}) => events(playhouse, name, taskID, fields)
-  await completeTurn(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   const own = worktrees(playhouse, taskID)[0].worktreePath
   await backToBoard(page)
   expect(record(playhouse, taskID).status).toBe('Review')

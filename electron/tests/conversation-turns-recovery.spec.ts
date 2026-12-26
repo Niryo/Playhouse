@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, expectTaskIn, statusSounds } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
@@ -7,8 +7,7 @@ import { transcriptContains, transcriptMessage } from './support/transcript-live
 import { revealInConversation } from './support/transcript-history'
 import { activityDetails, disclosure, disclosureValue, waitForFile } from './support/transcript-tools'
 import {
-  cliResponse, completeWithFixtureAnswers, createTask, diagnosticsText, historyMessages, pendingQuestion, taskRecord, taskStatus,
-  userMessageContaining, windowShowsResponding
+  createTask, diagnosticsText, historyMessages, taskRecord, taskStatus, userMessageContaining
 } from './support/transcript-turns'
 
 /**
@@ -16,11 +15,97 @@ import {
  * a private answer whose recovery fails closed for Claude and for Codex, and an interrupted Codex
  * turn that blocks with its reason, survives the window quitting or being killed, and retries.
  *
- * The native cases send from the composer, queue and retry from its queued-message bar, answer in
- * the question form and read the composer's Stop button and error banner, all of which Electron
- * 09 ports. Here the CLI makes those calls (each marked below) and the open window shows what they
- * do to the transcript, the task header and the board.
+ * As the native cases do, the window sends from the composer, queues and retries from its
+ * queued-message bar, answers in the question form and reads the composer's Stop button and error
+ * banner; the transcript, the task header and the board show what each does. Where the native
+ * case queues with the CLI, so does this file.
  */
+
+const composer = (page: Page) => page.getByTestId('message-composer')
+/** The composer's Stop control, shown while the window follows a running turn. */
+const stopControl = (page: Page) => page.getByTestId('pause-response-button')
+const stopShown = async (page: Page) => (await stopControl(page).count()) > 0
+const questionForm = (page: Page) => page.getByTestId('conversation-user-input-request')
+/**
+ * A queued follow-up row's control (`<prefix>-<id>`); the native identifiers carry the ID upper
+ * case and the CLI returns it as stored, so either spelling is matched.
+ */
+const queuedRow = (page: Page, prefix: string, id: string) =>
+  page.getByTestId(`${prefix}-${id}`).or(page.getByTestId(`${prefix}-${id.toUpperCase()}`)).or(page.getByTestId(`${prefix}-${id.toLowerCase()}`)).first()
+const queuedRowSteer = (page: Page, id: string) => queuedRow(page, 'steer-queued-message', id)
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  await expect(composer(page)).toBeVisible({ timeout: 15_000 })
+  await composer(page).click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
+/** selectQuestionOption(identifier:): the option settles in view, is clicked and reports itself selected. */
+async function selectQuestionOption(page: Page, testID: string) {
+  const option = page.getByTestId(testID)
+  await expect(option, `Question option is missing: ${testID}`).toBeVisible({ timeout: 5_000 })
+  await option.scrollIntoViewIfNeeded()
+  await option.click()
+  await expect(option, `Clicking the question option should select it: ${testID}`).toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
+}
+
+/** typeIntoField: focuses a question's text field (the TextField atom wraps its input) and types. */
+async function typeIntoField(page: Page, testID: string, text: string) {
+  const input = page.getByTestId(testID).locator('input')
+  await expect(input, 'Text field is missing.').toBeVisible({ timeout: 5_000 })
+  await input.scrollIntoViewIfNeeded()
+  await input.click()
+  await page.keyboard.type(text)
+}
+
+/** Answers the Codex UI fixture's questions in the question form: Blue, then the secret token, then Submit answers. */
+async function answerFixtureQuestions(page: Page) {
+  await selectQuestionOption(page, 'ai-question-option-color-Blue')
+  await typeIntoField(page, 'ai-question-answer-token', 'fixture-secret')
+  const submit = page.getByTestId('submit-ai-answers-button')
+  await submit.scrollIntoViewIfNeeded()
+  await submit.click()
+}
+
+/**
+ * completeCurrentTaskWithFixtureAnswers through the window: sends the prompt from the composer,
+ * answers the fixture's questions in the question form, reports the completed outcome while the
+ * fixture holds the turn (when asked), releases it, and waits for the answer and the expected status.
+ */
+async function completeWithQuestionForm(playhouse: Playhouse, page: Page, taskID: string, executable: string,
+  { prompt = 'Complete this task.', reportCompletedOutcome = true }: { prompt?: string; reportCompletedOutcome?: boolean } = {}) {
+  const hold = `${executable}.outcome-hold`, active = `${executable}.outcome-active`, release = `${executable}.outcome-release`
+  rmSync(active, { force: true })
+  rmSync(release, { force: true })
+  writeFileSync(hold, '120')
+  const answer = 'Answers received: Blue / fixture-secret.'
+  const answersBefore = historyMessages(playhouse, taskID).filter(message => message.text === answer).length
+  try {
+    await sendFromComposer(page, prompt)
+    await expect(page.getByTestId('ai-question-form-title'), 'The fixture turn asks its questions.').toBeVisible({ timeout: 30_000 })
+    await answerFixtureQuestions(page)
+    await expect.poll(() => existsSync(active), { timeout: 30_000, message: 'The fixture should hold after receiving answers so the task outcome can be reported.' }).toBe(true)
+    if (reportCompletedOutcome) {
+      await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 10_000, message: 'The task should be In Progress before reporting the fixture outcome.' }).toBe('In Progress')
+      expect(playhouse.cli('task', 'outcome', taskID, 'completed').outcome).toBe('completed')
+    }
+    writeFileSync(release, 'Release the answered fixture turn.\n')
+    await expect.poll(() => historyMessages(playhouse, taskID).filter(message => message.text === answer).length, { timeout: 15_000 }).toBeGreaterThan(answersBefore)
+    await expect(page.getByRole('group', { name: answer, exact: true }).first(), 'The open conversation shows the answered turn.').toBeAttached({ timeout: 10_000 })
+    const expected = reportCompletedOutcome ? 'Review' : 'Waiting Response'
+    await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 10_000, message: `The completed turn should settle in ${expected}.` }).toBe(expected)
+    await expect(stopControl(page), 'The answered turn ends.').toHaveCount(0, { timeout: 10_000 })
+  } finally {
+    writeFileSync(release, 'Release the answered fixture turn.\n')
+    await expect.poll(() => existsSync(active), { timeout: 10_000 }).toBe(false).catch(() => {})
+    for (const file of [hold, active, release]) rmSync(file, { force: true })
+  }
+}
 
 /** relaunchApp: the window quits and opens again on the same profile and daemon. */
 async function relaunch(playhouse: Playhouse, app: ElectronApplication): Promise<{ app: ElectronApplication; page: Page }> {
@@ -56,29 +141,30 @@ test('test_claude_settles_turn_after_consumed_wake_notification', async ({ playh
   page.on('pageerror', error => console.error(error))
   try {
     await openTask(page, 'Claude consumed wake')
-    // CLI substitution for the composer's send (Electron 09), left running while the turn is parked.
-    const send = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Park a shell and then consumed wake notification.')
+    await sendFromComposer(page, 'Park a shell and then consumed wake notification.')
     await waitForFile(parked, 20_000, 'The fixture should park the turn after its result while the shell runs.')
-    await expect.poll(() => windowShowsResponding(page), { timeout: 10_000, message: 'The parked turn must read as the active turn while the shell runs.' }).toBe(true)
+    await expect(stopControl(page), 'The parked turn must read as the active turn while the shell runs.').toBeAttached({ timeout: 10_000 })
 
     // The turn is still active, so this follow-up queues rather than sends; only a settled turn
-    // can ever deliver it. CLI substitution for the composer's queue button (Electron 09); the
-    // queued-message bar that shows it (queued-message-text-<id>) is Electron 09's too, so the
-    // queue is read from the CLI.
+    // can ever deliver it.
     const stranded = 'Then tell the story of the VM run.'
-    playhouse.cli('conversation', 'queue', taskID, '--message', stranded)
+    await composer(page).click()
+    await page.keyboard.type(stranded)
+    await page.getByTestId('composer-queue-message-button').click()
     const queue = () => playhouse.cli<any[]>('conversation', 'queue-list', taskID) ?? []
-    const queuedID: string = queue().find(item => item.text === stranded)?.id
-    expect(queuedID, 'A follow-up sent while the parked turn is active must wait in the queue.').toBeTruthy()
+    let queuedID = ''
+    await expect.poll(() => (queuedID = queue().find(item => item.text === stranded)?.id ?? ''), { timeout: 10_000 }).not.toBe('')
+    await expect(queuedRow(page, 'queued-message-text', queuedID), 'A follow-up sent while the parked turn is active must wait in the queue.')
+      .toBeAttached({ timeout: 10_000 })
 
     writeFileSync(release, 'Release the consumed-wake fixture pause.\n')
     await waitForFile(woken, 20_000, 'The fixture should start the woken turn and then stay silent.')
-    expect(await windowShowsResponding(page), "The silently consumed wake leaves the turn active until Playhouse's own grace period settles it.").toBe(true)
-    expect(queue().some(item => item.id === queuedID), 'A stranded turn takes no further input, so the follow-up is still waiting here.').toBe(true)
+    await expect(stopControl(page), "The silently consumed wake leaves the turn active until Playhouse's own grace period settles it.").toBeAttached()
+    await expect(queuedRow(page, 'queued-message-text', queuedID), 'A stranded turn takes no further input, so the follow-up is still waiting here.').toBeAttached()
     await attachScreenshot(page, WAKE, 'Turn still active and the follow-up still queued after the silently consumed wake')
 
     // Only the woken-turn silence grace can end this turn, so wait past it.
-    await expect.poll(() => windowShowsResponding(page), {
+    await expect.poll(() => stopShown(page), {
       timeout: 60_000, message: 'Playhouse must settle a turn stranded by a silently consumed wake instead of leaving it active forever.'
     }).toBe(false)
     expect(await transcriptContains(page, 'WAKE SHELL STARTED'), 'Settling a stranded turn must keep the answer it already gave.').toBe(true)
@@ -91,26 +177,23 @@ test('test_claude_settles_turn_after_consumed_wake_notification', async ({ playh
     await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 60_000, message: 'A task whose turn was stranded must not stay In Progress once Playhouse settles it.' })
       .toBe('Review')
     await attachScreenshot(page, WAKE, 'Delivered follow-up answered and the task out of In Progress')
-    await send.finish(60_000)
 
     // A woken turn that is alive and merely slow to speak must not be cut off by that same
     // backstop: it gets its own, far longer grace.
     const announced = `${executable}.slow-woken-announced`
     await returnToBoard(page)
     await openTask(page, 'Claude slow woken turn')
-    // CLI substitution for the composer's send (Electron 09).
-    const slow = playhouse.startCLI({}, 'conversation', 'send', slowTaskID, '--message', 'Park a shell and then a slow woken turn.')
+    await sendFromComposer(page, 'Park a shell and then a slow woken turn.')
     await waitForFile(announced, 30_000, 'The fixture should announce the woken turn before going quiet.')
-    await expect.poll(() => windowShowsResponding(page), { timeout: 5_000, message: 'A woken turn that has only just announced itself is still the active turn.' }).toBe(true)
+    await expect(stopControl(page), 'A woken turn that has only just announced itself is still the active turn.').toBeAttached({ timeout: 5_000 })
     await attachScreenshot(page, WAKE, 'Slow woken turn announced itself and is still the active turn while it stays quiet')
     await expect.poll(() => transcriptContains(page, 'SLOW WOKEN HANDLED'), {
       timeout: 60_000, message: 'A woken turn quiet past the consumed-notification grace must still end on its own answer.'
     }).toBe(true)
-    await expect.poll(() => windowShowsResponding(page), { timeout: 30_000, message: "Claude's own answer ends the slow woken turn." }).toBe(false)
+    await expect(stopControl(page), "Claude's own answer ends the slow woken turn.").toHaveCount(0, { timeout: 30_000 })
     await attachScreenshot(page, WAKE, 'Slow woken turn answered instead of being cut off by the backstop')
     await expect.poll(() => taskStatus(playhouse, slowTaskID), { timeout: 60_000, message: "The slow woken turn's own completed outcome should move its task to Review." })
       .toBe('Review')
-    await slow.finish(60_000)
   } finally {
     writeFileSync(release, 'Release the consumed-wake fixture pause.\n')
     rmSync(pause, { force: true })
@@ -130,25 +213,18 @@ test('test_claude_private_recovery_failure_fails_closed', async ({ playhouse }) 
   let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, title)
-  // CLI substitution for the composer's send (Electron 09). The fixture asks a restart-safe
-  // structured question and ends its turn, so the CLI's send returns with the question pending;
-  // the native window shows it in its question form (conversation-user-input-request, Electron
-  // 09), whose presence is read here as the pending request a fresh history read returns.
-  const asked = cliResponse(playhouse, {}, 'conversation', 'send', taskID, '--message', 'Ask a restart-safe structured question.')
-  expect(asked.response.ok, 'The question ends the send without an answer.').not.toBe(true)
-  await expect.poll(() => !!pendingQuestion(playhouse, taskID), { timeout: 10_000, message: 'The question is pending.' }).toBe(true)
+  await sendFromComposer(page, 'Ask a restart-safe structured question.')
+  await expect(questionForm(page)).toBeVisible({ timeout: 10_000 })
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, title)
-  const pending = pendingQuestion(playhouse, taskID)
-  expect(pending, 'The question is still pending after the app restarts.').toBeTruthy()
+  await expect(questionForm(page)).toBeVisible({ timeout: 10_000 })
   writeFileSync(`${executable}.recovery-error`, 'Playhouse owns this Claude fixture marker.\n')
-  // CLI substitution for selecting Green and submitting the question form (Electron 09): the
-  // CLI's error is the text the native window shows in its error banner (codex-chat-error).
-  const failure = cliResponse(playhouse, {}, 'conversation', 'answer-user-input', taskID, pending!.id, '--answer', 'question-1=Green')
-  expect(failure.status).not.toBe(0)
-  expect(failure.response.error?.code).toBe('operation_failed')
-  expect(failure.response.error?.message).toBe('The private answer could not be applied. Please answer the question again.')
-  expect(pendingQuestion(playhouse, taskID), 'The failed answer must remain available for retry.').toBeTruthy()
+  await selectQuestionOption(page, 'ai-question-option-question-1-Green')
+  await page.getByTestId('submit-ai-answers-button').click()
+  const error = page.getByTestId('codex-chat-error')
+  await expect(error).toBeVisible({ timeout: 15_000 })
+  await expect(error).toHaveAttribute('aria-label', 'The private answer could not be applied. Please answer the question again.')
+  await expect(questionForm(page), 'The failed answer must remain available for retry.').toBeAttached()
   // The prompt that carried the answer was sent, so it is stored and shown as sent.
   await expect.poll(() => transcriptContains(page, 'Answer: Green'), { timeout: 10_000 }).toBe(true)
   expect(historyMessages(playhouse, taskID).some(message => message.role === 'user' && String(message.text).includes('Answer: Green'))).toBe(true)
@@ -158,13 +234,13 @@ test('test_claude_private_recovery_failure_fails_closed', async ({ playhouse }) 
   await attachScreenshot(page, CLAUDE_RECOVERY, 'The prompt that carried the answer is shown as sent')
   await expectTaskIn(page, title, 'Waiting Response')
   await openTask(page, title)
-  expect(pendingQuestion(playhouse, taskID)).toBeTruthy()
+  await expect(questionForm(page)).toBeVisible({ timeout: 10_000 })
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, title)
-  expect(pendingQuestion(playhouse, taskID), 'The question survives another restart.').toBeTruthy()
+  await expect(questionForm(page), 'The question survives another restart.').toBeVisible({ timeout: 15_000 })
   await expectTaskIn(page, title, 'Waiting Response')
   await openTask(page, title)
-  expect(pendingQuestion(playhouse, taskID)).toBeTruthy()
+  await expect(questionForm(page)).toBeVisible({ timeout: 10_000 })
   await expect.poll(() => transcriptContains(page, 'Answer: Green'), { timeout: 10_000, message: 'The sent prompt survives an app restart.' }).toBe(true)
   await attachScreenshot(page, CLAUDE_RECOVERY, 'The sent prompt survives an app restart')
 })
@@ -182,27 +258,23 @@ test('test_codex_secret_recovery_redaction_fails_closed', async ({ playhouse }) 
   let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, title)
-  // CLI substitution for the composer's send (Electron 09); the question form is Electron 09's,
-  // so the pending question is read from a fresh history read.
-  const asked = cliResponse(playhouse, {}, 'conversation', 'send', taskID, '--message', 'Ask a restart-safe structured question.')
-  expect(asked.response.ok, 'The question ends the send without an answer.').not.toBe(true)
-  await expect.poll(() => !!pendingQuestion(playhouse, taskID), { timeout: 10_000, message: 'The question is pending.' }).toBe(true)
+  await sendFromComposer(page, 'Ask a restart-safe structured question.')
+  await expect(questionForm(page)).toBeVisible({ timeout: 10_000 })
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, title)
-  const pending = pendingQuestion(playhouse, taskID)
-  expect(pending, 'The question is still pending after the app restarts.').toBeTruthy()
+  await expect(questionForm(page)).toBeVisible({ timeout: 10_000 })
   writeFileSync(`${executable}.provider-error-async`, 'Playhouse owns this Codex fixture failure marker.\n')
-  // CLI substitution for the question form's Green option, secret answer and submit (Electron 09).
-  const failure = cliResponse(playhouse, {}, 'conversation', 'answer-user-input', taskID, pending!.id, '--answer', 'color=Green', '--answer', 'token=fixture-secret')
-  expect(failure.status).not.toBe(0)
-  expect(failure.response.error?.code).toBe('operation_failed')
-  expect(failure.response.error?.message).toBe('The private answer could not be applied. Please answer the question again.')
-  expect(failure.response.error?.message).not.toContain('fixture-secret')
+  await selectQuestionOption(page, 'ai-question-option-color-Green')
+  await typeIntoField(page, 'ai-question-answer-token', 'fixture-secret')
+  await page.getByTestId('submit-ai-answers-button').click()
+  const error = page.getByTestId('codex-chat-error')
+  await expect(error).toBeVisible({ timeout: 15_000 })
+  await expect(error).toHaveAttribute('aria-label', 'The private answer could not be applied. Please answer the question again.')
   const shownSecretPrompt = () => userMessageContaining(page, 'Question: What is the private token?', 'fixture-secret')
   await expect(shownSecretPrompt(), 'The prompt that carried the answers was sent, so it is shown as sent, secret included.').toBeAttached({ timeout: 10_000 })
   const failedPrompts = historyMessages(playhouse, taskID).filter(message => message.role === 'user').map(message => String(message.text ?? ''))
   expect(failedPrompts.some(text => text.includes('Question: What is the private token?\nAnswer: fixture-secret')), 'The prompt that carried the answers is stored as sent.').toBe(true)
-  expect(pendingQuestion(playhouse, taskID), 'A failed recovery must leave the question available to retry.').toBeTruthy()
+  await expect(questionForm(page), 'A failed recovery must leave the question available to retry.').toBeAttached()
   const record = taskRecord(playhouse, taskID)
   expect(record.status, 'An unanswered question stays available for retry after a failed recovery attempt.').toBe('Waiting Response')
   expect(String(record.statusMessage ?? '')).not.toContain('fixture-secret')
@@ -210,22 +282,21 @@ test('test_codex_secret_recovery_redaction_fails_closed', async ({ playhouse }) 
   expect(diagnosticsText(playhouse), 'Diagnostics stay free of the secret.').not.toContain('fixture-secret')
   await expectTaskIn(page, title, 'Waiting Response')
   await openTask(page, title)
-  expect(pendingQuestion(playhouse, taskID)).toBeTruthy()
+  await expect(questionForm(page)).toBeVisible({ timeout: 10_000 })
 
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, title)
-  expect(pendingQuestion(playhouse, taskID)).toBeTruthy()
+  await expect(questionForm(page)).toBeVisible({ timeout: 15_000 })
   await expect(shownSecretPrompt(), 'The stored transcript keeps the sent prompt after app restart.').toBeAttached({ timeout: 10_000 })
   // History comes from Playhouse's own transcript store, so Codex thread read and resume failures cannot break it.
   writeFileSync(`${executable}.history-error`, 'Playhouse owns this Codex fixture history failure marker.\n')
   writeFileSync(`${executable}.resume-error`, 'Playhouse owns this Codex fixture resume failure marker.\n')
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, title)
-  expect(pendingQuestion(playhouse, taskID), 'The unanswered recovery request stays available when Codex cannot resume the thread.').toBeTruthy()
+  await expect(questionForm(page), 'The unanswered recovery request stays visible when Codex cannot resume the thread.').toBeVisible({ timeout: 15_000 })
   await expect(shownSecretPrompt(), 'The stored transcript loads without reading the Codex thread.').toBeAttached({ timeout: 10_000 })
-  // The native case also checks that no error banner (codex-chat-error, Electron 09) shows; the
-  // opening read finishing, with the stored prompt above, is the part the window shows here.
-  await expect(page.getByTestId('conversation-history-loading'), 'Opening a conversation does not depend on the Codex thread.').toHaveCount(0)
+  await expect(page.getByTestId('conversation-history-loading')).toHaveCount(0)
+  await expect(page.getByTestId('codex-chat-error'), 'Opening a conversation does not depend on the Codex thread.').toHaveCount(0)
   expect(diagnosticsText(playhouse)).not.toContain('fixture-secret')
   await attachScreenshot(page, CODEX_RECOVERY, 'Stored transcript loads while Codex cannot resume the thread')
 })
@@ -241,11 +312,8 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
   let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Interrupted turn')
-  // CLI substitution for the composer's send (Electron 09), left running while the turn waits on
-  // its question; the question form (ai-question-form-title) is Electron 09's, so the pending
-  // question is read from a fresh history read.
-  const interruptedSend = playhouse.startCLI({}, 'conversation', 'send', interruptedID, '--message', 'Start work that will be interrupted.')
-  await expect.poll(() => !!pendingQuestion(playhouse, interruptedID), { timeout: 10_000, message: 'The turn asks its question.' }).toBe(true)
+  await sendFromComposer(page, 'Start work that will be interrupted.')
+  await expect(page.getByTestId('ai-question-form-title')).toBeVisible({ timeout: 10_000 })
   await expect(transcriptMessage(page, 'Checking the repository before proceeding.')).toBeAttached({ timeout: 10_000 })
   await expect(disclosure(page), 'A live turn should surface its activity section.').toBeAttached({ timeout: 10_000 })
   await expect.poll(() => disclosureValue(page), { timeout: 10_000 }).toBe('Expanded, down chevron')
@@ -257,15 +325,11 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
   const queuedText = 'Follow up after I review the interrupted turn.'
   const queuedID: string = playhouse.cli('conversation', 'queue', interruptedID, '--message', queuedText).id
   expect(queuedID).toBeTruthy()
-  // The queued follow-up bar (steer-queued-message-<id>) is Electron 09's; the queue is read from the CLI.
-  expect((playhouse.cli<any[]>('conversation', 'queue-list', interruptedID) ?? []).map(item => item.id)).toContain(queuedID)
-  // CLI substitution for the question form's Blue option, secret answer and submit (Electron 09).
-  const pending = pendingQuestion(playhouse, interruptedID)!
-  cliResponse(playhouse, {}, 'conversation', 'answer-user-input', interruptedID, pending.id, '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-  // The answered turn is interrupted, so its send reports the failure (the native error banner,
-  // codex-chat-error, shows that send's error: Electron 09).
-  const interrupted = await interruptedSend.finish(60_000)
-  expect(interrupted.status !== 0 || interrupted.response?.ok === false, `The interrupted turn's send reports the failure: ${interrupted.stdout.slice(-400)}`).toBe(true)
+  // The queued follow-up bar shortens the transcript; answer once it is in place.
+  await expect(queuedRowSteer(page, queuedID), 'The queued follow-up should show above the composer.').toBeAttached({ timeout: 10_000 })
+  await answerFixtureQuestions(page)
+  // The answered turn is interrupted, so its send reports the failure.
+  await expect(page.getByTestId('codex-chat-error')).toBeVisible({ timeout: 10_000 })
 
   // The turn settles with no answer. Its reported activity keeps the section mounted on the same
   // conversation, so it must be folded rather than gone.
@@ -273,12 +337,10 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
     .toBe('Collapsed, right chevron')
   await expect(disclosure(page), "The interrupted turn's activity section should stay available, just folded.").toBeAttached()
   await expect(activityDetails(page), 'A settled interrupted turn should not rest on expanded activity details.').toHaveCount(0)
-  expect(await windowShowsResponding(page), 'The interrupted turn should no longer be responding.').toBe(false)
+  await expect(stopControl(page), 'The interrupted turn should no longer be responding.').toHaveCount(0)
   await attachScreenshot(page, INTERRUPTED, 'Activity folds away when an interrupted turn settles')
-  // "Follow-up needs your action" is the composer's queued-message bar (Electron 09); its state is read from the CLI.
-  await expect.poll(() => (playhouse.cli<any[]>('conversation', 'queue-list', interruptedID) ?? []).find(item => item.id === queuedID)?.state, {
-    timeout: 10_000, message: 'An interrupted turn must retain its queued message for an explicit retry.'
-  }).toBe('needsAction')
+  await expect(queuedRow(page, 'queued-message-needs-action', queuedID), 'An interrupted turn must retain its queued message for an explicit retry.')
+    .toHaveAttribute('aria-label', 'Follow-up needs your action', { timeout: 10_000 })
   const blocked = taskRecord(playhouse, interruptedID)
   expect(blocked.status).toBe('Blocked')
   expect(String(blocked.statusMessage ?? '').toLowerCase()).toContain('interrupted')
@@ -296,20 +358,15 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
   const reopened = taskRecord(playhouse, interruptedID)
   expect(reopened.status).toBe('Blocked')
   expect(String(reopened.statusMessage ?? '').toLowerCase()).toContain('interrupted')
-  await completeWithFixtureAnswers(playhouse, page, interruptedID, uiFixture, { prompt: 'Retry the interrupted task.' })
+  await completeWithQuestionForm(playhouse, page, interruptedID, uiFixture, { prompt: 'Retry the interrupted task.' })
   expect(taskStatus(playhouse, interruptedID)).toBe('Review')
-  expect((playhouse.cli<any[]>('conversation', 'queue-list', interruptedID) ?? []).find(item => item.id === queuedID)?.state,
-    'The retained follow-up should remain explicitly retryable after reopening and completing a new turn.').toBe('needsAction')
-  // CLI substitution for the queued-message bar's Retry button (Electron 09), left running while
-  // the retried turn asks its question, which the CLI answers in place of the question form.
+  const retryQueued = queuedRow(page, 'retry-queued-message', queuedID)
+  await expect(retryQueued, 'The retained follow-up should remain explicitly retryable after reopening and completing a new turn.').toBeAttached({ timeout: 10_000 })
   const answer = 'Answers received: Blue / fixture-secret.'
   const answersBefore = historyMessages(playhouse, interruptedID).filter(message => message.text === answer).length
-  const retry = playhouse.startCLI({}, 'conversation', 'queue-retry', interruptedID, queuedID)
-  await expect.poll(() => !!pendingQuestion(playhouse, interruptedID) || !retry.running, { timeout: 30_000, message: 'Explicit retry should submit the queued message to Codex.' }).toBe(true)
-  const retryQuestion = pendingQuestion(playhouse, interruptedID)
-  expect(retryQuestion, 'The retried turn asks its question.').toBeTruthy()
-  playhouse.cli('conversation', 'answer-user-input', interruptedID, retryQuestion!.id, '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-  await retry.finish(60_000)
+  await retryQueued.click()
+  await expect(page.getByTestId('ai-question-form-title'), 'Explicit retry should submit the queued message to Codex.').toBeVisible({ timeout: 10_000 })
+  await answerFixtureQuestions(page)
   await expect.poll(() => historyMessages(playhouse, interruptedID).filter(message => message.text === answer).length, { timeout: 10_000 }).toBeGreaterThan(answersBefore)
   await expect(transcriptMessage(page, answer)).toBeAttached({ timeout: 10_000 })
   await expect.poll(() => (playhouse.cli<any[]>('conversation', 'queue-list', interruptedID) ?? []).length, {
@@ -325,8 +382,7 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, 'Reopen active turn')
   const activePrompt = 'Leave this turn active while Playhouse closes.'
-  // CLI substitution for the composer's send (Electron 09), left running while the fixture holds it.
-  const activeSend = playhouse.startCLI({}, 'conversation', 'send', activeID, '--message', activePrompt)
+  await sendFromComposer(page, activePrompt)
   await expect.poll(() => taskStatus(playhouse, activeID), { timeout: 10_000, intervals: [50] }).toBe('In Progress')
   await waitForFile(`${holdFixture}.hold-used`, 10_000, 'Codex should reach the deliberate held turn before the app closes.')
   await attachScreenshot(page, INTERRUPTED, 'Task remains In Progress while the Codex turn is active')
@@ -341,9 +397,9 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
     "The running turn's prompt should be in the saved conversation after a clean quit.").toBe(true)
   writeFileSync(`${holdFixture}.turn-release`, 'Finish the turn that outlived the window.\n')
   await expect.poll(() => taskStatus(playhouse, activeID), { timeout: 15_000, message: 'The turn that outlived the window should finish.' }).not.toBe('In Progress')
-  await expect.poll(() => windowShowsResponding(page), { timeout: 10_000, message: 'The reopened window should follow the finished turn.' }).toBe(false)
-  await activeSend.finish(30_000)
-  await completeWithFixtureAnswers(playhouse, page, activeID, holdFixture, { prompt: 'Continue the saved work after relaunch.', reportCompletedOutcome: false })
+  await expect(page.getByTestId('send-message-button'), 'The reopened window should follow the finished turn.').toBeAttached({ timeout: 10_000 })
+  await expect(stopControl(page)).toHaveCount(0, { timeout: 10_000 })
+  await completeWithQuestionForm(playhouse, page, activeID, holdFixture, { prompt: 'Continue the saved work after relaunch.', reportCompletedOutcome: false })
   expect(taskStatus(playhouse, activeID)).toBe('Waiting Response')
   await attachScreenshot(page, INTERRUPTED, 'Playhouse resumes the saved conversation after a clean quit')
 
@@ -353,11 +409,10 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
   await returnToBoard(page)
   await openTask(page, 'Never started recovery')
   await expect.poll(() => taskStatus(playhouse, neverStartedID), { timeout: 15_000 }).toBe('Waiting Response')
-  // The native case reads the prompt back in the composer and its enabled send button; Electron
-  // 09 ports the composer, so the draft is read from the task record the opening read reconciled.
-  expect(String(taskRecord(playhouse, neverStartedID).savedPrompt ?? ''), 'A prompt whose turn never started should return as the draft.').toContain('Recover this prompt')
+  await expect(composer(page), 'A prompt whose turn never started should return to the composer.').toContainText('Recover this prompt', { timeout: 15_000 })
   await expect(transcriptMessage(page, 'Recover this prompt'), 'A never-started prompt returns as a draft, not as a sent message.').toHaveCount(0)
-  expect(await windowShowsResponding(page), 'A recovered never-started prompt leaves no turn running.').toBe(false)
+  await expect(stopControl(page), 'A recovered never-started prompt leaves no turn running.').toHaveCount(0)
+  await expect(page.getByTestId('send-message-button'), 'A recovered never-started prompt can be continued.').toBeEnabled({ timeout: 5_000 })
   expect(statusSounds(playhouse, neverStartedID)).toEqual(['Ping'])
   await returnToBoard(page)
 
@@ -369,8 +424,7 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, 'Unexpected restart')
   const unexpectedPrompt = 'Keep this work available after an unexpected restart.'
-  // CLI substitution for the composer's send (Electron 09), left running while the fixture holds it.
-  const unexpectedSend = playhouse.startCLI({}, 'conversation', 'send', unexpectedID, '--message', unexpectedPrompt)
+  await sendFromComposer(page, unexpectedPrompt)
   await expect.poll(() => taskStatus(playhouse, unexpectedID), { timeout: 10_000, intervals: [50] }).toBe('In Progress')
   await waitForFile(`${unexpectedFixture}.hold-used`, 10_000, 'Codex should reach the deliberate held turn before simulated process loss.')
   const appPID = app.process().pid
@@ -389,9 +443,9 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
     'The unexpected restart should preserve the last submitted message in conversation history.').toBe(true)
   writeFileSync(`${unexpectedFixture}.turn-release`, 'Finish the turn that survived the window.\n')
   await expect.poll(() => taskStatus(playhouse, unexpectedID), { timeout: 15_000, message: 'The turn that survived the window should finish.' }).not.toBe('In Progress')
-  await expect.poll(() => windowShowsResponding(page), { timeout: 10_000 }).toBe(false)
-  await unexpectedSend.finish(30_000)
-  await completeWithFixtureAnswers(playhouse, page, unexpectedID, unexpectedFixture, { prompt: 'Continue after an unexpected restart.', reportCompletedOutcome: false })
+  await expect(page.getByTestId('send-message-button')).toBeAttached({ timeout: 10_000 })
+  await expect(stopControl(page)).toHaveCount(0, { timeout: 10_000 })
+  await completeWithQuestionForm(playhouse, page, unexpectedID, unexpectedFixture, { prompt: 'Continue after an unexpected restart.', reportCompletedOutcome: false })
   expect(taskStatus(playhouse, unexpectedID)).toBe('Waiting Response')
   await attachScreenshot(page, INTERRUPTED, 'Playhouse recovers and continues work after an unexpected restart')
   await attachElementScreenshot(page.getByTestId('task-header-status'), INTERRUPTED, 'Recovered task header status')

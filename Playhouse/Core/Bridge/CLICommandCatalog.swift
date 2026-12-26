@@ -119,7 +119,8 @@ package enum CLICommandCatalog {
                 "List the raw input items a task sent its provider.", internalUse),
         command("task raw-input-export", "<task-id> [--turn <turn-id>] [--agent <id>] [--request <n>] [--format text|json]", "Export a task's raw provider input.", internalUse),
         command("task raw-input-text", "<task-id> --item <n> [--turn <turn-id>] [--agent <id>] [--offset <n>] [--length <n>]", "Read one raw provider input item's text.", internalUse),
-        command("task draft", "<task-id> --text <draft> [--image <path>...] [--if-draft-revision <revision>]", "Save the composer draft: its text and every attached image.", internalUse),
+        command("task draft", "<task-id> --text <draft> [--image <path>...] [--if-draft-revision <revision>] [--write-revision <revision>]", "Save the composer draft: its text and every attached image.", internalUse),
+        command("task draft-title", "<task-id>", "Name an untitled task from its saved draft, as Back from the composer does.", internalUse),
         command("task comments", "<task-id> --json <comments-array> [--append]",
                 "Save unsent review comments with the draft; [] clears them and --append adds only new ones.", internalUse),
         command("task comments", "<task-id> edit <comment-id> --text <text>", "Change an unsent comment; empty text deletes it.", internalUse),
@@ -211,6 +212,8 @@ package enum CLICommandCatalog {
         command("monitor control", "<monitor-id> <stop|disable|delete>", "Set the current monitor action's disposition on success.", board),
         command("monitor notify", "<monitor-id> --message <text>", "Publish a notification for a monitor.", board),
 
+        command("diagnostics record", "--event <ui.interaction.started|composer.draft> [--field <name>=<value>]... [--action <uuid>]",
+                "Record a window's interaction or composer event in the diagnostics log, under an action ID.", internalUse),
         command("schedule list", "", "List scheduled tasks and when each runs next.", board),
         command("schedule set", "<task-id> --prompt <text> --once <ISO8601> [--title <title>] [--image <path>...] [--mode default|plan] [--model <id>]",
                 "Schedule a task to start once with this prompt, at a time such as 2026-11-20T09:00:00+02:00. Create the task first.", board),

@@ -3,13 +3,15 @@ import { createConnection } from 'node:net'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import type {
-  CatalogRender, ConversationActivity, ConversationEvent, ConversationMessage, ConversationPage, ConversationRuntime, Epic, HistoryRequest,
+  AsyncQuestion, CatalogRender, ConversationActivity, ConversationEvent, ConversationMessage, ConversationPage, ConversationRuntime, Epic, HistoryRequest,
   Label, LinkedPullRequest, MemberTask, MoveOptions, Organize, Outcome, PullRequestState, Schedule, ScheduleRequest,
   Settings, Task, TokenUsage, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
-  PullRequestPlugins
+  PullRequestPlugins, ConversationOperation, TurnRequest, UserInputRequest, QueuedMessage, ModelOption, SlashEntry, SlashMenu,
+  TurnResult
 } from '../api'
 
 import type { profile } from '../../profile.mjs'
@@ -18,6 +20,24 @@ import type { profile } from '../../profile.mjs'
 export const maxCatalogEvents = 2000
 
 const isID = (value: unknown) => typeof value === 'string' && /^[0-9A-Fa-f-]{36}$/.test(value)
+/** The action a request carries (BridgeRequest.actionID): the click or key that started it, when it's a UUID. */
+export const actionOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(value) ? value.toUpperCase() : undefined
+
+/**
+ * A window event the daemon records for it (diagnostics record): the composer's Send or Stop
+ * press (ui.interaction.started, as PlayhouseDiagnostics.interaction records natively) or its
+ * draft write requests (composer.draft), each a flat set of short string fields.
+ */
+export function windowDiagnostic(value: unknown): { event: string; fields: Record<string, string> } {
+  const record = (value ?? {}) as Record<string, unknown>
+  if (record.event !== 'ui.interaction.started' && record.event !== 'composer.draft') throw Error('Invalid diagnostic')
+  const fields = record.fields && typeof record.fields === 'object' ? Object.entries(record.fields as Record<string, unknown>) : []
+  if (fields.length > 24 || fields.some(([key, field]) => !/^[A-Za-z0-9._]{1,64}$/.test(key) || typeof field !== 'string' || field.length > 256)) {
+    throw Error('Invalid diagnostic fields')
+  }
+  return { event: record.event, fields: Object.fromEntries(fields) as Record<string, string> }
+}
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined
 
 /** A daemon refusal: its message, code and, for a move to Done it asks to confirm, its reason. */
@@ -253,6 +273,298 @@ export function organizeRequest(operation: Organize): [string, Record<string, un
   }
 }
 
+/** The most images a message carries (the native composer's limit). */
+export const maxImages = 8
+/** An encoded image's largest data URL: 10 MB of image, base64 encoded, plus its prefix. */
+const maxImageURL = Math.ceil(10_000_000 / 3) * 4 + 64
+const imageURL = /^data:image\/(png|jpeg|gif|webp|heic|tiff);base64,[A-Za-z0-9+/=]+$/
+/** A message's images from the renderer: inline data URLs only, at most eight, each within 10 MB. */
+function imageList(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > maxImages ||
+    !value.every(url => typeof url === 'string' && url.length <= maxImageURL && imageURL.test(url))) throw Error('Invalid images')
+  return value as string[]
+}
+/** A message's text: a string up to a megabyte (task.draft.save's bound). */
+function messageText(value: unknown, key = 'message'): string {
+  if (typeof value !== 'string' || value.length > 1_000_000) throw Error(`Invalid ${key}`)
+  return value
+}
+const conversationModes = ['default', 'plan']
+const efforts = ['low', 'medium', 'high', 'xhigh']
+const providers = ['codex', 'claude', 'opencode']
+const goalActions = ['get', 'set', 'pause', 'resume', 'clear']
+/** A queued message's or a question's ID: a UUID, or the provider's item ID. */
+function itemID(value: unknown, key: string): string {
+  if (typeof value !== 'string' || !value || value.length > 500) throw Error(`Invalid ${key}`)
+  return value
+}
+/** A model ID as conversation.model.set takes it (ConversationManager.isValidModelID checks it again). */
+function modelID(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 200 || /\s/.test(value)) throw Error('Invalid model')
+  return value
+}
+
+/** How long a request that changes the running turn may take: a stop waits for the provider to settle. */
+const turnControlTimeout = 120_000
+
+/** Checks a composer operation and returns its bridge command, arguments and timeout. */
+export function conversationRequest(operation: ConversationOperation): [string, Record<string, unknown>, number] {
+  const value = (operation ?? {}) as Record<string, any>
+  if (!isID(value.taskID)) throw Error('Invalid task')
+  const taskID = value.taskID as string
+  switch (value.op) {
+    case 'steer':
+      // The composer queues a steer the turn missed itself (queueMissedSteer), as natively.
+      return ['conversation.steer', { taskID, message: messageText(value.message), images: imageList(value.images), queueIfMissed: false, sentAt: Date.now() / 1000 }, turnControlTimeout]
+    case 'queue': return ['conversation.queue', { taskID, message: messageText(value.message), images: imageList(value.images) }, 15_000]
+    case 'queue.missed-steer': return ['conversation.queue.missed_steer', { taskID, message: messageText(value.message), images: imageList(value.images) }, turnControlTimeout]
+    case 'queue.list': return ['conversation.queue.list', { taskID }, 15_000]
+    case 'queue.edit': return ['conversation.queue.edit', { taskID, messageID: itemID(value.messageID, 'message'), message: messageText(value.message) }, 15_000]
+    case 'queue.remove': return ['conversation.queue.remove', { taskID, messageID: itemID(value.messageID, 'message') }, 15_000]
+    case 'queue.steer': return ['conversation.queue.steer', { taskID, messageID: itemID(value.messageID, 'message'), sentAt: Date.now() / 1000 }, turnControlTimeout]
+    case 'stop': {
+      const confirmation = value.confirmationID === undefined ? {} : { confirmationID: itemID(value.confirmationID, 'confirmation') }
+      return ['conversation.stop', { taskID, ...confirmation }, turnControlTimeout]
+    }
+    // Discovery asks the provider, which can take a while on a cold start.
+    case 'models': return ['conversation.models', { taskID }, 60_000]
+    case 'models.cached': return ['conversation.models.cached', { taskID }, 15_000]
+    case 'model.get': return ['conversation.model.get', { taskID }, 15_000]
+    case 'model.set': return ['conversation.model.set', { taskID, modelID: modelID(value.modelID) }, 15_000]
+    case 'effort.get': return ['conversation.effort.get', { taskID }, 15_000]
+    case 'effort.set':
+      if (!efforts.includes(value.effort)) throw Error('Invalid effort')
+      return ['conversation.effort.set', { taskID, effort: value.effort }, 15_000]
+    case 'provider.get': return ['conversation.provider.get', { taskID }, 15_000]
+    // Capabilities ask each provider's CLI for its skills and servers.
+    case 'provider.capabilities': return ['conversation.provider.capabilities', { taskID }, 60_000]
+    case 'providers.list': return ['providers.list', {}, 15_000]
+    case 'context-mode.get': return ['conversation.context-mode.get', { taskID }, 15_000]
+    case 'context-mode.set':
+      if (value.mode !== 'full' && value.mode !== 'optimized') throw Error('Invalid context mode')
+      return ['conversation.context-mode.set', { taskID, mode: value.mode }, 15_000]
+    case 'provider.set':
+      if (!providers.includes(value.provider)) throw Error('Invalid provider')
+      return ['conversation.provider.set', { taskID, provider: value.provider, remembersDefault: true }, turnControlTimeout]
+    case 'goal': {
+      if (!goalActions.includes(value.action)) throw Error('Invalid goal action')
+      const objective = value.objective === undefined ? {} : { objective: messageText(value.objective, 'objective') }
+      // A Claude goal's set and resume run the goal's turn and return when it ends.
+      return ['conversation.goal', { taskID, action: value.action, observe: true, ...objective }, value.action === 'get' ? 15_000 : 0]
+    }
+    case 'answer-async': {
+      if (!conversationModes.includes(value.mode)) throw Error('Invalid mode')
+      if (!Array.isArray(value.answers) || value.answers.length > 50 || !value.answers.every((answer: unknown) => typeof answer === 'string' && answer.length <= 100_000)) {
+        throw Error('Invalid answers')
+      }
+      return ['conversation.answer_async', {
+        taskID, itemID: itemID(value.itemID, 'question'), answers: value.answers, mode: value.mode,
+        historyLimit: '80', deferImages: true, deferToolCalls: true
+      }, turnControlTimeout]
+    }
+    case 'answered-async': return ['conversation.answered_async', { taskID }, 15_000]
+    case 'suggestion': return ['conversation.suggestion', { taskID }, 15_000]
+    // Recovery starts the generated suggestion's call and answers at once (recoverPromptSuggestion).
+    case 'suggestion.recover': return ['conversation.suggestion.recover', { taskID }, 15_000]
+    case 'suggestion.dismiss': return ['conversation.suggestion.dismiss', { taskID }, 15_000]
+    case 'mentions': return ['mentions.list', { taskID }, 30_000]
+    case 'draft.save': {
+      if (value.revision !== undefined && (typeof value.revision !== 'number' || !Number.isFinite(value.revision))) throw Error('Invalid draft revision')
+      if (value.writeRevision !== undefined && (typeof value.writeRevision !== 'number' || !Number.isFinite(value.writeRevision))) throw Error('Invalid write revision')
+      return ['task.draft.save', {
+        taskID, prompt: messageText(value.prompt, 'draft'), images: imageList(value.images),
+        ...(value.revision === undefined ? {} : { draftRevision: String(value.revision) }),
+        ...(value.writeRevision === undefined ? {} : { writeRevision: String(value.writeRevision) })
+      }, 15_000]
+    }
+    case 'draft.title': return ['task.draft.title', { taskID }, 15_000]
+    case 'slash.list':
+      return ['slash.list', {
+        taskID, query: messageText(value.query, 'query'), draft: messageText(value.draft, 'draft'), complete: value.complete === true
+      }, value.complete === true ? 60_000 : 30_000]
+    case 'slash.run': {
+      const name = value.command
+      if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/i.test(name)) throw Error('Invalid command')
+      return ['slash.run', {
+        taskID, command: name, draft: messageText(value.draft, 'draft'),
+        ...(value.item === undefined ? {} : { item: itemID(value.item, 'item') }),
+        ...(value.button === undefined ? {} : { button: itemID(value.button, 'button') })
+      }, 60_000]
+    }
+    default: throw Error('Invalid operation')
+  }
+}
+
+/** Checks a request that runs a turn and returns its bridge command and arguments (each streams the turn's updates). */
+export function turnRequest(request: TurnRequest): [string, Record<string, unknown>] {
+  const value = (request ?? {}) as Record<string, any>
+  if (!isID(value.taskID)) throw Error('Invalid task')
+  const taskID = value.taskID as string
+  // The window keeps its own paged transcript, so a finished turn brings back only its newest page.
+  const page = { historyLimit: '80', deferImages: true, deferToolCalls: true }
+  switch (value.op) {
+    case 'send': {
+      if (!conversationModes.includes(value.mode)) throw Error('Invalid mode')
+      const submission = value.submission === undefined ? undefined : (() => {
+        const record = value.submission as Record<string, unknown>
+        const text = record?.text === undefined ? undefined : messageText(record.text, 'draft')
+        const revision = record?.draftRevision
+        if (revision !== undefined && (typeof revision !== 'number' || !Number.isFinite(revision))) throw Error('Invalid draft revision')
+        return { ...(text === undefined ? {} : { text }), ...(revision === undefined ? {} : { draftRevision: revision }) }
+      })()
+      return ['conversation.send', {
+        taskID, message: messageText(value.message), images: imageList(value.images), mode: value.mode, reportTurnStarting: true,
+        ...(value.model === undefined ? {} : { model: modelID(value.model) }),
+        ...(submission ? { composerSubmission: submission } : {}), ...page
+      }]
+    }
+    case 'answer-user-input': {
+      const answers = value.answers
+      if (!answers || typeof answers !== 'object' || Array.isArray(answers) || Object.keys(answers).length > 50) throw Error('Invalid answers')
+      for (const [key, list] of Object.entries(answers)) {
+        if (key.length > 500 || !Array.isArray(list) || list.length > 50 || !list.every(answer => typeof answer === 'string' && answer.length <= 100_000)) {
+          throw Error('Invalid answers')
+        }
+      }
+      return ['conversation.answer_user_input', {
+        taskID, requestID: itemID(value.requestID, 'request'), answers,
+        ...(value.model === undefined ? {} : { model: modelID(value.model) })
+      }]
+    }
+    case 'queue.retry': return ['conversation.queue.retry', { taskID, messageID: itemID(value.messageID, 'message') }]
+    case 'suggestion.send':
+      return ['conversation.suggestion.send', {
+        taskID, ...(value.expectedWaitTurnID === undefined ? {} : { expectedWaitTurnID: itemID(value.expectedWaitTurnID, 'turn') }), ...page
+      }]
+    default: throw Error('Invalid operation')
+  }
+}
+
+/** A question an agent asked (ConversationUserInputRequest), narrowed. */
+export function userInputRequest(value: unknown): UserInputRequest | undefined {
+  const record = (value ?? {}) as Record<string, any>
+  if (typeof record.id !== 'string' || !Array.isArray(record.questions)) return undefined
+  return {
+    id: record.id, threadID: string(record.threadID) ?? '', isBlocking: record.isBlocking !== false,
+    mode: record.mode === 'plan' ? 'plan' : 'default',
+    questions: record.questions.filter((question: any) => typeof question?.id === 'string').map((question: any) => ({
+      id: question.id, header: string(question.header) ?? '', question: string(question.question) ?? '',
+      options: (Array.isArray(question.options) ? question.options : [])
+        .filter((option: any) => typeof option?.label === 'string')
+        .map((option: any) => ({ label: option.label, description: string(option.description) })),
+      allowsOther: question.allowsOther === true, isSecret: question.isSecret === true
+    }))
+  }
+}
+
+/** A queued message (QueuedConversationMessage), narrowed. */
+export function queuedMessage(value: unknown): QueuedMessage | undefined {
+  const record = (value ?? {}) as Record<string, any>
+  if (typeof record.id !== 'string' || typeof record.text !== 'string') return undefined
+  const states = ['queued', 'dispatching', 'needsAction']
+  return {
+    id: record.id, text: record.text, imageDataURLs: images(record.imageDataURLs),
+    state: states.includes(record.state) ? record.state : 'queued', asyncQuestionItemID: string(record.asyncQuestionItemID)
+  }
+}
+
+/** A model option (ConversationModelOption), narrowed. */
+export function modelOption(value: unknown): ModelOption | undefined {
+  const record = (value ?? {}) as Record<string, any>
+  if (typeof record.id !== 'string' || typeof record.name !== 'string') return undefined
+  const supported = Array.isArray(record.supportedEfforts) ? record.supportedEfforts.filter((effort: unknown) => efforts.includes(effort as string)) : undefined
+  return { id: record.id, name: record.name, isDefault: record.isDefault === true, supportedEfforts: supported?.length ? supported : undefined }
+}
+
+/** A composer operation's result, narrowed to what the composer reads. */
+export function conversationResult(operation: string, value: unknown): unknown {
+  const record = (value ?? {}) as Record<string, any>
+  switch (operation) {
+    case 'queue.list': return (Array.isArray(value) ? value : []).map(queuedMessage).filter(Boolean)
+    case 'queue': case 'queue.edit': case 'queue.missed-steer': return queuedMessage(value) ?? null
+    case 'models': case 'models.cached': return (Array.isArray(record.models) ? record.models : []).map(modelOption).filter(Boolean)
+    case 'model.get': case 'model.set': return string(record.modelID) ?? null
+    case 'effort.get': return efforts.includes(record.effort) ? record.effort : null
+    case 'provider.get': return { provider: string(record.provider), supportsGoals: record.supportsGoals === true }
+    case 'provider.set': case 'effort.set': case 'draft.save': case 'draft.title': return record.id ? task(value) : null
+    case 'context-mode.get': return record.mode === 'optimized' ? 'optimized' : 'full'
+    case 'context-mode.set': return null
+    case 'provider.capabilities':
+      return (Array.isArray(value) ? value : []).filter((item: any) => providers.includes(item?.provider)).map((item: any) => ({
+        provider: item.provider, isAvailable: item.isAvailable === true, supportsGoals: item.supportsGoals === true,
+        skills: Array.isArray(item.skills) ? item.skills.length : 0, mcpServers: Array.isArray(item.mcpServers) ? item.mcpServers.length : 0
+      }))
+    case 'providers.list':
+      return (Array.isArray(value) ? value : []).filter((item: any) => providers.includes(item?.provider)).map((item: any) => ({
+        provider: item.provider, productName: string(item.productName) ?? item.provider, isInstalled: item.isInstalled === true
+      }))
+    case 'stop': return { interrupted: record.interrupted === true, confirmationID: string(record.confirmationID) }
+    case 'steer': return { accepted: record.accepted === true, queued: record.queued === true }
+    case 'queue.steer': return { text: string(record.text) ?? '', images: images(record.images), accepted: record.queued !== true }
+    case 'answer-async': return { text: string(record.text) ?? '', queued: record.queued === true }
+    case 'suggestion.recover': return { started: record.started === true }
+    case 'answered-async': return (Array.isArray(record.itemIDs) ? record.itemIDs : []).filter((id: unknown) => typeof id === 'string')
+    case 'suggestion':
+      return value && typeof record.text === 'string' && record.text
+        ? { text: record.text, source: ['native', 'inline', 'generated'].includes(record.source) ? record.source : 'generated', turnID: string(record.turnID) }
+        : null
+    case 'goal':
+      return value && typeof record.objective === 'string'
+        ? { objective: record.objective, status: string(record.status) ?? '', tokensUsed: number(record.tokensUsed), timeUsedSeconds: number(record.timeUsedSeconds) }
+        : null
+    case 'mentions': {
+      const kinds = ['skill', 'mcp', 'agent', 'repository', 'task']
+      return {
+        items: (Array.isArray(record.items) ? record.items : []).filter((item: any) =>
+          typeof item?.id === 'string' && kinds.includes(item.kind) && typeof item.handle === 'string').map((item: any) => ({
+          id: item.id, kind: item.kind, handle: item.handle, title: string(item.title) ?? item.handle,
+          detail: string(item.detail) ?? '', reference: string(item.reference) ?? item.handle
+        })),
+        recentIDs: (Array.isArray(record.recentIDs) ? record.recentIDs : []).filter((id: unknown) => typeof id === 'string')
+      }
+    }
+    case 'slash.list': return slashMenu(value)
+    case 'slash.run': {
+      const outcome = (record.outcome ?? {}) as Record<string, any>
+      return {
+        text: string(outcome.text), notice: string(outcome.notice) ?? string(outcome.message),
+        hostCalls: (Array.isArray(record.hostCalls) ? record.hostCalls : []).filter((call: any) => typeof call?.kind === 'string' && typeof call?.name === 'string')
+          .map((call: any) => ({ kind: call.kind, name: call.name, arguments: call.arguments }))
+      }
+    }
+    default: return value ?? null
+  }
+}
+
+function slashEntry(value: unknown): SlashEntry | undefined {
+  const record = (value ?? {}) as Record<string, any>
+  if (typeof record.name !== 'string') return undefined
+  return {
+    name: record.name, title: string(record.title) ?? record.name, detail: string(record.detail) ?? string(record.description) ?? '',
+    list: record.list === true, enabled: record.enabled !== false, plugin: string(record.pluginID) ?? string(record.plugin),
+    icon: string(record.icon), disabledReason: string(record.disabledReason)
+  }
+}
+
+/** The `/` menu (SlashCommandMenu), narrowed. */
+export function slashMenu(value: unknown): SlashMenu {
+  const record = (value ?? {}) as Record<string, any>
+  const list = record.list && typeof record.list === 'object' ? record.list : undefined
+  return {
+    commands: (Array.isArray(record.commands) ? record.commands : []).map(slashEntry).filter((entry): entry is SlashEntry => entry !== undefined),
+    command: slashEntry(record.command), filter: string(record.filter) ?? '',
+    list: list ? {
+      title: string(list.title) ?? '', empty: string(list.empty), pending: string(list.pending),
+      items: (Array.isArray(list.items) ? list.items : []).filter((item: any) => typeof item?.id === 'string')
+        .map((item: any) => ({
+          id: item.id, title: string(item.title) ?? item.id, detail: string(item.detail) ?? string(item.subtitle), disabled: item.disabled === true,
+          icon: string(item.icon), help: string(item.help)
+        }))
+    } : undefined
+  }
+}
+
 /** A task record as the renderer sees it: the fields the board and the conversation shell read. */
 export function task(value: unknown): Task {
   const record = (value ?? {}) as Record<string, unknown>
@@ -263,6 +575,8 @@ export function task(value: unknown): Task {
     id: id as string, title, status,
     savedPrompt: typeof savedPrompt === 'string' ? savedPrompt : undefined,
     hasUnsentDraft: record.hasUnsentDraft === true,
+    draftRevision: number(record.draftRevision),
+    draftImageDataURLs: record.draftImageDataURLs == null ? undefined : images(record.draftImageDataURLs),
     codexThreadID: text(record.codexThreadID),
     provider: typeof conversationProvider === 'string' ? conversationProvider : undefined,
     statusMessage: text(record.statusMessage),
@@ -314,6 +628,15 @@ function callUsage(value: unknown): { usage: TokenUsage; calls: number } | undef
 const images = (value: unknown) => Array.isArray(value)
   ? value.filter((url): url is string => typeof url === 'string' && /^data:image\/(png|jpeg|gif|webp|heic|tiff);base64,/i.test(url)) : []
 
+/** Codex's asynchronous questions (ConversationAsyncQuestion), narrowed; undefined when the message asked none. */
+export function asyncQuestions(value: unknown): AsyncQuestion[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.filter((question: any) => typeof question?.title === 'string').map((question: any) => ({
+    title: question.title,
+    options: Array.isArray(question.options) ? question.options.filter((option: unknown) => typeof option === 'string') : undefined
+  }))
+}
+
 /** A transcript message (ConversationMessage), narrowed. */
 export function conversationMessage(value: unknown): ConversationMessage {
   const record = (value ?? {}) as Record<string, unknown>
@@ -329,7 +652,8 @@ export function conversationMessage(value: unknown): ConversationMessage {
     imageDataURLs: images(record.imageDataURLs), imagesDeferred: record.imagesDeferred === true,
     phase: string(record.phase), turnID: string(record.turnID), timelineOrder: number(record.timelineOrder),
     provider: string(record.provider), modelID: string(record.modelID), submittedMode: string(record.submittedMode),
-    turnTokenUsage: tokenUsage(record.turnTokenUsage), callTokenUsage: callUsage(record.callTokenUsage)
+    turnTokenUsage: tokenUsage(record.turnTokenUsage), callTokenUsage: callUsage(record.callTokenUsage),
+    asyncQuestions: asyncQuestions(record.asyncQuestions)
   }
 }
 
@@ -373,7 +697,11 @@ export function conversationPage(value: unknown): ConversationPage {
       .filter((boundary: any) => typeof boundary?.id === 'string' && typeof boundary?.provider === 'string')
       .map((boundary: any) => ({ id: boundary.id, provider: boundary.provider, afterMessageID: string(boundary.afterMessageID) })),
     earlierMessageCount: number(record.earlierMessageCount), laterMessageCount: number(record.laterMessageCount),
-    task: record.task ? task(record.task) : undefined
+    task: record.task ? task(record.task) : undefined,
+    pendingUserInputRequest: userInputRequest(record.pendingUserInputRequest),
+    answeredAsyncQuestionIDs: (Array.isArray(record.answeredAsyncQuestionIDs) ? record.answeredAsyncQuestionIDs : []).filter((id: unknown) => typeof id === 'string'),
+    submissionIsRecorded: typeof record.submissionIsRecorded === 'boolean' ? record.submissionIsRecorded : undefined,
+    unrecordedSubmittedPrompt: string(record.unrecordedSubmittedPrompt)
   }
 }
 
@@ -384,7 +712,41 @@ export function conversationEvent(type: string, value: unknown): ConversationEve
   try { activity = record.activity ? conversationActivity(record.activity) : undefined } catch {}
   return {
     type, text: string(record.text), itemID: string(record.itemID), phase: string(record.phase), message: string(record.message),
-    taskStatus: string(record.taskStatus), activity, imageDataURLs: record.imageDataURLs ? images(record.imageDataURLs) : undefined
+    taskStatus: string(record.taskStatus), activity, imageDataURLs: record.imageDataURLs ? images(record.imageDataURLs) : undefined,
+    userInputRequest: userInputRequest(record.userInputRequest), asyncQuestions: asyncQuestions(record.asyncQuestions)
+  }
+}
+
+/**
+ * The executable a provider runs (CodexAppServerClient.findCodexExecutable, ClaudeCodeClient and
+ * OpenCodeClient.findExecutable) identified as DaemonClient.checkModelCatalog does, or undefined
+ * when it is not installed.
+ */
+export function executableVersion(provider: string, fixture: Record<string, string>, path: string): string | undefined {
+  const home = homedir()
+  const executable = (candidate: string) => { try { return statSync(candidate).isFile() && (statSync(candidate).mode & 0o111) !== 0 } catch { return false } }
+  const onPath = (name: string) => path.split(':').filter(Boolean).map(entry => join(entry, name))
+  let found: string | undefined
+  if (provider === 'codex') {
+    const override = fixture.__codexExecutable
+    // ConversationProviderFixture.notInstalledOverride
+    if (override === 'none') return undefined
+    found = override && executable(override) ? override
+      : [...onPath('codex'), '/opt/homebrew/bin/codex', '/usr/local/bin/codex', '/opt/local/bin/codex', `${home}/.local/bin/codex`, `${home}/.npm-global/bin/codex`].find(executable)
+  } else if (provider === 'claude') {
+    found = fixture.__claudeExecutable ?? [...onPath('claude'), `${home}/.local/bin/claude`, `${home}/.claude/local/claude`, '/opt/homebrew/bin/claude',
+      '/usr/local/bin/claude', `${home}/.npm-global/bin/claude`].find(executable)
+  } else if (provider === 'opencode') {
+    found = fixture.__opencodeExecutable ?? [...onPath('opencode'), `${home}/.opencode/bin/opencode`, `${home}/.local/bin/opencode`, '/opt/homebrew/bin/opencode',
+      '/usr/local/bin/opencode', `${home}/.npm-global/bin/opencode`, `${home}/.bun/bin/opencode`].find(executable)
+  }
+  if (!found || !executable(found)) return undefined
+  try {
+    const resolved = realpathSync(found)
+    const info = statSync(resolved)
+    return `${resolved}:${info.mtimeMs / 1000}:${info.size}`
+  } catch {
+    return undefined
   }
 }
 
@@ -399,6 +761,50 @@ const operationTimeout = 120_000
 
 export function bridge(bin: string, { request: fields, env, socket }: ReturnType<typeof profile>) {
   let startup: Promise<unknown> | undefined
+  // DaemonClient.warmModelCatalogs: each provider's model list is refreshed once the daemon first
+  // runs, so a composer opened afterwards names its model from the cache.
+  /**
+   * Follows the task's turn on a fresh daemon after the one running the send went away (the
+   * native send's `watch(taskID:awaitingHeldTurn:)`), retrying while the daemon restarts. Reports
+   * whether a turn was followed.
+   */
+  async function followAfterDaemonLoss(taskID: string, event: (update: ConversationEvent) => void, stopped: () => boolean): Promise<boolean> {
+    const deadline = Date.now() + 20_000
+    while (!stopped() && Date.now() < deadline) {
+      await delay(300)
+      try { await startup } catch { continue }
+      const watch = stream('conversation.events.subscribe', { taskID, awaitHeldTurn: true }, (type, payload) => {
+        if (type !== 'watching' && type !== 'awaiting_turn') event(conversationEvent(type, payload))
+      })
+      const result = await watch.done as { watched?: unknown } | null
+      // No answer means the daemon is still restarting.
+      if (result !== null) return result?.watched === true
+    }
+    return false
+  }
+  let warmed: Promise<unknown> | undefined
+  function warmModelCatalogs() {
+    warmed ??= Promise.allSettled(providers.map(provider => checkModelCatalog(provider, true)))
+  }
+  // DaemonClient.checkModelCatalog: the provider's executable is identified by its resolved path,
+  // modification time and size; a launch refreshes the catalog, and so does a cached read once
+  // the executable was replaced since it was last seen (an upgrade brings new models).
+  const observedVersions = new Map<string, string>()
+  const probes = new Map<string, Promise<void>>()
+  function checkModelCatalog(provider: string, launching = false): Promise<void> {
+    const running = probes.get(provider)
+    if (running) return running
+    const probe = (async () => {
+      const version = executableVersion(provider, fixture, variables.PATH ?? process.env.PATH ?? '')
+      if (!version) return
+      const previous = observedVersions.get(provider)
+      observedVersions.set(provider, version)
+      if (!launching && (previous === undefined || previous === version)) return
+      await request('monitor.models', undefined, { provider }, 120_000).catch(() => undefined)
+    })().finally(() => probes.delete(provider))
+    probes.set(provider, probe)
+    return probe
+  }
   // A development profile's provider fixtures, which the window's requests carry as the CLI's
   // BridgeClient and the native app's DaemonClient do, so its turns and the CLI's match.
   const variables = env as Record<string, string | undefined>
@@ -408,7 +814,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       ['PLAYHOUSE_E2E_CLAUDE_EXECUTABLE', '__claudeExecutable'], ['PLAYHOUSE_E2E_OPENCODE_EXECUTABLE', '__opencodeExecutable']]) {
       if (variables[name]) fixture[argument] = variables[name]!
     }
+    if (variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR) fixture.__claudeConfigDirectory = variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR
   }
+  // DaemonClient.Configuration: the caller's Codex home, so the window, the CLI and the daemon
+  // share one Codex app-server and read the same threads.
+  if (variables.CODEX_HOME) fixture.__codexHome = variables.CODEX_HOME
   // BridgeContract.environmentNamesToForward: the session's names and, from a development
   // profile, its PLAYHOUSE_E2E_* overrides, which the daemon applies to work a request starts
   // (a pull request mode's follow-up polls, for one) after checking its own identity.
@@ -416,10 +826,12 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     ...(process.platform === 'linux' ? ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR'] : [])]
   const environment = Object.fromEntries(Object.entries(variables).filter((entry): entry is [string, string] =>
     typeof entry[1] === 'string' && (sessionNames.includes(entry[0]) || ('defaultsSuite' in fields && entry[0].startsWith('PLAYHOUSE_E2E_')))))
-  function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000): Promise<unknown> {
+  function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000, actionID?: string): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID()
-      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, arguments: { ...args, ...fixture }, environment, ...fields }))
+      // The window is a GUI runtime, as DaemonClient's requests say: the daemon then follows the
+      // Goal turns and Codex threads the window reads and sets (observesGoalTurns, observe).
+      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, ...(actionID ? { actionID } : {}), arguments: { ...args, ...fixture, __guiRuntime: true }, environment, ...fields }))
       const header = Buffer.alloc(4)
       header.writeUInt32BE(payload.length)
       const client = createConnection(socket)
@@ -468,12 +880,13 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
    * A long-running request whose events go to `event` (conversation watch). `stop()` closes its
    * connection, which ends the daemon's subscription; `done` resolves with its result, or null.
    */
-  function stream(command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void) {
+  function stream(command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void,
+    failed?: (error: { message: string; code?: string }) => void, actionID?: string) {
     let client: ReturnType<typeof createConnection> | undefined
     let stopped = false
     const done = new Promise<unknown>(resolve => {
       const id = randomUUID()
-      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, arguments: { ...args, ...fixture }, environment, ...fields }))
+      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, ...(actionID ? { actionID } : {}), arguments: { ...args, ...fixture }, environment, ...fields }))
       const header = Buffer.alloc(4)
       header.writeUInt32BE(payload.length)
       client = createConnection(socket)
@@ -496,6 +909,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
               continue
             }
             if (kind !== 'response' || value.id !== id) throw Error('Invalid bridge response')
+            if (value.ok !== true) failed?.({ message: text(value.error?.message) ?? 'Bridge request failed', code: text(value.error?.code) })
             resolve(value.ok === true ? value.result : null)
             client!.destroy()
             return
@@ -748,11 +1162,15 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (!Number.isInteger(limit) || limit < 1 || limit > historyPageLimit) throw Error('Invalid page')
       const before = messageID('before'), after = messageID('after')
       if (before && after) throw Error('Invalid page')
+      const check = value.checkSubmission === undefined ? {} : {
+        checkSubmission: messageText(value.checkSubmission, 'submission'),
+        ...(value.submittedAfter === undefined ? {} : { submittedAfter: itemID(value.submittedAfter, 'message') })
+      }
       return outcome(async () => {
         await startup
         return conversationPage(await request('conversation.history', undefined, {
           taskID, limit: String(limit), deferImages: true, deferToolCalls: true, presentation: true, includeTask: value.includeTask === true,
-          ...(before ? { before } : {}), ...(after ? { after } : {})
+          ...(before ? { before } : {}), ...(after ? { after } : {}), ...check
         }, 60_000))
       })
     },
@@ -814,6 +1232,61 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         })()
       }
     },
+    /** A composer operation (steer, queue, stop, model, effort, provider, goal, draft …), as the CLI runs it. */
+    conversation(operation: ConversationOperation): Promise<Outcome<unknown>> {
+      const [command, args, timeout] = conversationRequest(operation)
+      return outcome(async () => {
+        await startup
+        // The cached list waits (briefly) for the launch's refresh, as the native window reads it after.
+        if (operation.op === 'models.cached' && warmed) await Promise.race([warmed, delay(10_000)])
+        if (operation.op === 'models.cached' && operation.provider && providers.includes(operation.provider)) {
+          await Promise.race([checkModelCatalog(operation.provider), delay(30_000)])
+        }
+        // A request with no time limit (a Claude goal's turn) streams events until it ends.
+        return conversationResult(operation.op, await request(command, timeout === 0 ? () => {} : undefined, args, timeout || 15_000,
+          actionOf((operation as { actionID?: unknown }).actionID)))
+      })
+    },
+    /**
+     * Runs a turn the composer started, as the native window's send does (RemoteConversationManager):
+     * its updates go to `event` (turn_starting first, then the turn's), and `done` resolves with
+     * the newest history page or the daemon's refusal. `stop()` only stops listening.
+     */
+    runTurn(turn: TurnRequest, event: (update: ConversationEvent) => void) {
+      const [command, args] = turnRequest(turn)
+      let watch: ReturnType<typeof stream> | undefined
+      let stopped = false
+      const done = (async (): Promise<TurnResult> => {
+        try {
+          await startup
+        } catch (error) {
+          return { ok: false, message: error instanceof Error ? error.message : String(error) }
+        }
+        if (stopped) return { ok: false, message: 'Stopped' }
+        let failure: { message: string; code?: string } | undefined
+        watch = stream(command, args, (type, payload) => event(conversationEvent(type, payload)), error => { failure = error },
+          actionOf((turn as { actionID?: unknown }).actionID))
+        const result = await watch.done as Record<string, unknown> | null
+        if (failure) return { ok: false, message: failure.message, code: failure.code }
+        if (result === null) {
+          // RemoteConversationManager.send: the agent outlives its daemon, so the fresh daemon
+          // (which the store watch starts) reattaches a turn still running, or follows it once
+          // the process still holding it lets go, and this send continues by following it.
+          if (turn.op === 'send' && !stopped && await followAfterDaemonLoss(turn.taskID, event, () => stopped)) return { ok: true, value: {} }
+          return { ok: false, message: 'The connection to Playhouse closed before the turn ended.', code: 'bridge_closed' }
+        }
+        let page: ConversationPage | undefined
+        try { page = Array.isArray(result?.messages) ? conversationPage(result) : undefined } catch {}
+        return { ok: true, value: { page, accepted: result?.accepted === true || result?.retried === true || undefined } }
+      })()
+      return { done, stop: () => { stopped = true; watch?.stop() } }
+    },
+    /** Records a window event (windowDiagnostic) under `actionID`, best effort: a log line never fails the action. */
+    async recordDiagnostic(value: unknown, actionID?: unknown): Promise<void> {
+      const { event, fields } = windowDiagnostic(value)
+      await startup
+      try { await request('diagnostics.record', undefined, { event, fields }, 5_000, actionOf(actionID)) } catch {}
+    },
     /** The standalone chat's task (chat open creates it once), whose transcript reads like any task's. */
     async standaloneChat(): Promise<string | null> {
       await startup
@@ -850,6 +1323,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
           startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 })
           await startup
           startup = undefined
+          warmModelCatalogs()
           const start = Date.now()
           try {
             // storeChanges: also writes no domain event names, such as a progress report.
@@ -889,7 +1363,11 @@ export function conversationRuntime(value: unknown, connection = 1): Conversatio
     goal: {
       observedThreadIDs: ids(goal.observedThreadIDs),
       turnRevision: revision(goal.turnRevision),
-      turnCompletedRevision: revision(goal.turnCompletedRevision)
-    }
+      turnCompletedRevision: revision(goal.turnCompletedRevision),
+      stateRevision: revision(goal.stateRevision),
+      stateThreadID: typeof goal.stateThreadID === 'string' && goal.stateThreadID.length <= 256 ? goal.stateThreadID : undefined
+    },
+    waitingReplyTurns: Object.fromEntries(Object.entries(record.waitingReplyTurns && typeof record.waitingReplyTurns === 'object' ? record.waitingReplyTurns : {})
+      .filter((entry): entry is [string, string] => entry[0].length <= 64 && typeof entry[1] === 'string' && entry[1].length <= 256))
   }
 }

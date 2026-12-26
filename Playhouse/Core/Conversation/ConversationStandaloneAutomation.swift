@@ -24,6 +24,33 @@ extension ConversationManager {
         return reserved
     }
 
+    /// Back from the composer (saveDraftAndGenerateTitle): an untitled task whose saved draft has
+    /// text is named from it, as its first send would. The title is reserved as "Generating
+    /// title…" before this returns and generated in the background, falling back to the draft's
+    /// first words; a reserved title with no draft left to name it and no prompt waiting to send
+    /// goes back to "Untitled task". Returns the task as it stands once the title is reserved.
+    package func nameDraftedTask(_ taskID: UUID) async throws -> BoardTaskRecord {
+        let task = try tasks.taskModel(taskID)
+        let draft = task.hasUnsentDraft ? task.savedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" : ""
+        guard !draft.isEmpty else {
+            if task.title == "Generating title…", task.pendingSubmittedPrompt == nil,
+               let restored = try await tasks.renameIfTitleMatches(taskID, expectedTitle: "Generating title…", title: "Untitled task") {
+                return restored
+            }
+            return try tasks.get(taskID)
+        }
+        guard ["Untitled task", "Generating title…"].contains(task.title),
+              let reserved = try await tasks.renameIfTitleMatches(taskID, expectedTitle: task.title, title: "Generating title…")
+        else { return try tasks.get(taskID) }
+        let roots = task.workspaceRootPaths.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let workspace = try (try? ConversationWorkspaceContext(roots: roots)) ?? ConversationWorkspaceContext(roots: [])
+        let titleClients = clients.helperClients(preferring: task.conversationProvider)
+        BridgeBackgroundWork.start {
+            _ = try? await self.generateAndApplyTitle(taskID: taskID, prompt: draft, workspace: workspace, clients: titleClients)
+        }
+        return reserved
+    }
+
     package func generateAndApplyTitle(
         taskID: UUID,
         prompt: String,

@@ -11,6 +11,23 @@ import {
 /** The transcript row of a sent message (transcriptMessage: a group labelled with its text). */
 const sentMessage = (page: Page, text: string) => page.locator('[data-testid^="user-message-"]').filter({ hasText: text }).first()
 
+/** sendFromComposer: types the message in the composer, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
+/** The composer's Stop control is gone: the window has seen the turn end. */
+async function expectTurnEnded(page: Page, message: string, timeout = 30_000) {
+  await expect(page.getByTestId('pause-response-button'), message).toHaveCount(0, { timeout })
+}
+
 /** Whether a frame lies inside another, as CGRect.contains does. */
 const inside = (inner: { x: number; y: number; width: number; height: number }, outer: { x: number; y: number; width: number; height: number }) =>
   inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5 &&
@@ -34,9 +51,7 @@ test('test_conversation_shows_mcp_and_dynamic_tool_activity', async ({ playhouse
     playhouse.cli('task', 'create', '--title', 'Tool activity', '--prompt', 'Fixture task description.', '--root', playhouse.repository('primary'))
     const taskID = playhouse.taskID('Tool activity')
     await openTask(page, 'Tool activity')
-    // The native case types the message in the composer, which Electron 09 ports; the CLI sends
-    // it here, left running while the fixture holds the turn, and the open window follows it.
-    const turn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Show tool activity.')
+    await sendFromComposer(page, 'Show tool activity.')
 
     const groupID = 'codex-activity-tool-group-item_playhouse_subagent'
     const group = page.getByTestId(groupID)
@@ -103,8 +118,9 @@ test('test_conversation_shows_mcp_and_dynamic_tool_activity', async ({ playhouse
     for (const identifier of ['item_fixture_mcp_call', 'item_fixture_dynamic_call']) {
       const liveDuration = activityDetails(page).getByTestId(`codex-activity-duration-${identifier}`)
       expect(await liveDuration.count(), `Expanded Working for should show a live duration for ${identifier}.`).toBeGreaterThan(0)
-      expect(positiveRunningDuration(await liveDuration.innerText()),
-        `The live duration for ${identifier} should contain positive elapsed time in milliseconds.`).toBe(true)
+      const shown = await liveDuration.innerText()
+      expect(positiveRunningDuration(shown),
+        `The live duration for ${identifier} should contain positive elapsed time in milliseconds: ${shown}`).toBe(true)
     }
     expect(await labelOf(mcpRow)).toContain('In progress')
     expect(await labelOf(dynamicRow)).toContain('In progress')
@@ -163,7 +179,7 @@ test('test_conversation_shows_mcp_and_dynamic_tool_activity', async ({ playhouse
       if (!shown) await wheel(page, 200)
       return shown
     }, { timeout: 30_000, message: 'Lifecycle completions should update the existing rows.' }).toBe(true)
-    expect((await turn.finish()).response.ok).toBe(true)
+    await expectTurnEnded(page, 'The settled turn ends in the window.')
     // A finished row is one line; expanding it shows its detail and duration.
     expect((await frame(dynamicRow))!.height, 'A collapsed tool row is a single line.').toBeLessThan(45)
     await expect(page.getByTestId('codex-activity-detail-item_fixture_dynamic_call'), 'A collapsed row hides its detail.').toHaveCount(0)
@@ -278,9 +294,7 @@ test('test_long_command_activity_title_is_previewed', async ({ playhouse }) => {
   // While the heredoc runs it is the live command row, which shows only its preview.
   const hold = `${executable}.long-command`
   touch(`${hold}-pause`)
-  // The native case sends from the composer (sendFromComposer), which Electron 09 ports; the CLI
-  // sends it here, left running while the fixture holds the turn.
-  const turn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', prompt)
+  await sendFromComposer(page, prompt)
   try {
     await waitForFile(`${hold}-ready`, 20_000, 'The fixture holds the turn while the heredoc runs.')
     await expect(longTitle, 'The running heredoc shows as the live command row.').toBeAttached({ timeout: 10_000 })
@@ -297,7 +311,7 @@ test('test_long_command_activity_title_is_previewed', async ({ playhouse }) => {
     await expect.poll(() => playhouse.claudePrompts(executable).filter(text => text.includes(prompt) && !text.startsWith('Classify the latest user message')).length === 1 &&
       (playhouse.cli('conversation', 'runtime').turns?.length ?? 0) === 0,
     { timeout: 30_000, message: 'The turn should finish once released.' }).toBe(true)
-    expect((await turn.finish()).response.ok).toBe(true)
+    await expectTurnEnded(page, 'The turn should finish once released.')
   } finally {
     touch(`${hold}-release`)
   }
@@ -390,9 +404,7 @@ test('test_conversation_shows_context_compaction', async ({ playhouse }) => {
   playhouse.cli('task', 'create', '--title', 'Context compaction', '--prompt', 'Fixture task description.', '--root', playhouse.repository('primary'))
   const taskID = playhouse.taskID('Context compaction')
   await openTask(page, 'Context compaction')
-  // The native case types the message in the composer, which Electron 09 ports; the CLI sends
-  // it here, left running while the fixture holds the compaction.
-  const turn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Compact the context.')
+  await sendFromComposer(page, 'Compact the context.')
   const ready = `${executable}.compaction-ready`, release = `${executable}.compaction-release`
   const rowID = 'context-compaction-row-item_playhouse_compaction'
   const sentinelShown = () => page.getByText('COMPACTION_OPAQUE_SENTINEL').count()
@@ -430,7 +442,7 @@ test('test_conversation_shows_context_compaction', async ({ playhouse }) => {
       const [rowFrame, finalFrame] = [await frame(row), await frame(finalMessage)]
       return !!rowFrame && !!finalFrame && rowFrame.y < finalFrame.y
     }, { timeout: 10_000, message: 'The compaction row is drawn above the answer written after it.' }).toBe(true)
-    expect((await turn.finish()).response.ok).toBe(true)
+    await expectTurnEnded(page, 'The compacting turn ends in the window.')
     const history = playhouse.cli('conversation', 'history', taskID)
     expect((history.activities ?? []).filter((activity: any) => activity.isContextCompaction === true).length).toBe(1)
     await returnToBoard(page)
@@ -471,9 +483,7 @@ test('test_conversation_shows_subagent_delegation', async ({ playhouse }) => {
     playhouse.cli('task', 'create', '--title', 'Subagent delegation', '--prompt', 'Fixture task description.', '--root', playhouse.repository('primary'))
     const taskID = playhouse.taskID('Subagent delegation')
     await openTask(page, 'Subagent delegation')
-    // The native case types the prompt in the composer, which Electron 09 ports; the CLI sends
-    // it here, left running while the fixture holds the turn, and the open window follows it.
-    const turn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', prompt)
+    await sendFromComposer(page, prompt)
 
     await waitForFile(subagentReady, 20_000, 'The fixture should expose the active child interval before completion.')
     await expect(disclosure(page), 'Active child work should appear in conversation activity.').toBeAttached({ timeout: 10_000 })
@@ -521,9 +531,8 @@ test('test_conversation_shows_subagent_delegation', async ({ playhouse }) => {
     await expect.poll(async () => (await page.getByTestId('codex-worked-duration').count()) > 0 &&
       await disclosureValue(page) === 'Collapsed, right chevron' && await transcriptContains('The subagent inspected the project structure'),
     { timeout: 10_000, message: 'The final answer should immediately fold the section into a collapsed Worked for.' }).toBe(true)
-    // OUTSTANDING (the composer's controls are Electron 09's): the native case checks that
-    // pause-response-button reads "Stop response" here, while the turn still responds.
-    expect(turn.running, 'The final-answer transition should be checked while the turn is still responding.').toBe(true)
+    await expect(page.getByTestId('pause-response-button'), 'The final-answer transition should be checked while the turn is still responding.')
+      .toHaveAttribute('aria-label', 'Stop response')
     for (const childID of childIDs) {
       await expect(childRow(childID), 'Agent rows should move inside the collapsed Worked for as soon as the final answer arrives.').toHaveCount(0)
     }
@@ -551,7 +560,6 @@ test('test_conversation_shows_subagent_delegation', async ({ playhouse }) => {
     touch(finalAnswerRelease, 'Allow the parent turn to complete.\n')
     await expect.poll(() => playhouse.cli('task', 'get', taskID).status, { timeout: 20_000,
       message: 'The visible composer turn should finish and persist the task status.' }).toBe('Waiting Response')
-    expect((await turn.finish()).response.ok).toBe(true)
     await expect.poll(() => playhouse.diagnostics().some(event => event.event === 'codex.rpc.response.succeeded' && event.method === 'turn/start'),
       { timeout: 5_000, message: 'Codex diagnostics should be flushed before checking turn and notification details.' }).toBe(true)
     const codexDiagnostics = playhouse.diagnostics()
@@ -667,8 +675,11 @@ async function assertSubagentIconArtwork(page: Page, icon: Locator) {
   await expect.poll(async () => (await icon.evaluate(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0)),
     { timeout: 5_000, message: 'The subagent icon artwork should load.' }).toBe(true)
   await attachElementScreenshot(icon, 'test_conversation_shows_subagent_delegation', 'Subagent icon artwork sample')
+  // The screenshot covers the whole device pixels the icon touches, so a row resting at a
+  // fractional offset adds a pixel row; samples are placed relative to the icon's own box.
+  const box = (await icon.boundingBox())!
   const png = (await icon.screenshot()).toString('base64')
-  const samples = await page.evaluate(async encoded => {
+  const samples = await page.evaluate(async ({ encoded, box }) => {
     const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0))
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
     const canvas = document.createElement('canvas')
@@ -680,16 +691,19 @@ async function assertSubagentIconArtwork(page: Page, icon: Locator) {
       const [r, g, b] = context.getImageData(Math.min(canvas.width - 1, Math.max(0, x)), Math.min(canvas.height - 1, Math.max(0, y)), 1, 1).data
       return [r / 255, g / 255, b / 255]
     }
-    const at = (nx: number, ny: number) => pixel(Math.floor(canvas.width * nx), Math.floor(canvas.height * ny))
+    const scale = canvas.width / (Math.ceil(box.x + box.width) - Math.floor(box.x))
+    const point = (nx: number, ny: number) => [Math.floor((box.x - Math.floor(box.x) + box.width * nx) * scale),
+      Math.floor((box.y - Math.floor(box.y) + box.height * ny) * scale)]
+    const at = (nx: number, ny: number) => pixel(point(nx, ny)[0], point(nx, ny)[1])
     // The outline is a few pixels wide: the darkest slate pixel near the sample point.
     const darkestSlate = (nx: number, ny: number, radius = 2) => {
-      const cx = Math.floor(canvas.width * nx), cy = Math.floor(canvas.height * ny)
+      const [cx, cy] = point(nx, ny)
       const candidates: number[][] = []
       for (let dx = -radius; dx <= radius; dx++) for (let dy = -radius; dy <= radius; dy++) candidates.push(pixel(cx + dx, cy + dy))
       return candidates.filter(([r, , b]) => b > r * 1.15).sort((a, b) => Math.max(...a) - Math.max(...b))[0] ?? null
     }
     return { head: at(0.5125, 0.2125), leftEye: at(0.3625, 0.4875), face: at(0.5125, 0.5125), outline: darkestSlate(0.2125, 0.7875) }
-  }, png)
+  }, { encoded: png, box })
   for (const [part, color] of [['head', samples.head], ['face', samples.face]] as const) {
     expect(Math.min(...color), `The robot's ${part} should render white at its expected position: ${color}`).toBeGreaterThan(0.8)
   }

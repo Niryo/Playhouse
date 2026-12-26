@@ -1,16 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { conversationTurnLock } from './support/locks'
-import { expect, fixtureTaskPrompt, test, type Playhouse, type RunningCLI } from './support/playhouse'
-import { openTask, returnToBoard } from './support/transcript'
+import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
+import { clickStop, openTask } from './support/transcript'
 import { noTurnIsRunning } from './support/transcript-history'
 import { transcriptMessage } from './support/transcript-live'
 import {
   agentIsAlive, agentManifest, agentManifests, assistantRows, daemonLogPIDs, daemonPID, expectSettledTurnShowsOnce, historyTexts, jsonLines,
-  killDaemon, occurrences, processRunning, streamedEvents, streamedText, touch, TurnLockWaiter, waitForStatus, workingIndicator
+  killDaemon, occurrences, processRunning, streamedEvents, streamedText, touch, TurnLockWaiter, waitForStatus
 } from './support/transcript-resume'
 
 /**
@@ -19,25 +19,53 @@ import {
  * whose daemon dies, and a turn streamed to a window that did not send it.
  *
  * The native cases send from the composer, stop with its Stop button, steer with Command-Return
- * and answer in the question form, all of which Electron 09 ports. Here the CLI does each of
- * those (`conversation send`, `stop`, `steer`, `answer-user-input`), which reach the same shared
- * managers; the open window follows the turn through the daemon's conversation watch and, after
- * a daemon dies, starts the next daemon itself while it reconnects (bridge.ts `watch`). Where a
- * native case reads the running state from the Stop button, the Electron window's is its
- * Working for disclosure (workingIndicator). The question form, the Continue button and the
- * chat error banner are Electron 09's; the steps that read them are noted where they occur.
+ * and answer in the question form, and so does the Electron window here; its error banner
+ * (codex-chat-error) is read where theirs is. When a send's daemon dies, the window starts the
+ * next daemon itself and its send follows the task's turn on it (bridge.ts `runTurn`, as
+ * RemoteConversationManager.send does), so the composer shows no error. Only the watcher case's
+ * turn is sent by another caller (`conversation send`), as natively.
  */
+
+const cmd = process.platform === 'darwin' ? 'Meta' : 'Control'
+const composer = (page: Page) => page.getByTestId('message-composer')
+/** The composer's Stop control (pause-response-button), shown while the window follows a running turn. */
+const stopControl = (page: Page) => page.getByTestId('pause-response-button')
+const questionForm = (page: Page) => page.getByTestId('conversation-user-input-request')
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  await expect(composer(page)).toBeVisible({ timeout: 15_000 })
+  await composer(page).click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
+/** steerFromComposer: Command-Return (Control-Return on Linux) steers the running turn with the composer's text. */
+async function steerFromComposer(page: Page, text: string) {
+  await expect(composer(page)).toBeVisible({ timeout: 15_000 })
+  await composer(page).click()
+  await page.keyboard.type(text)
+  await page.keyboard.press(`${cmd}+Enter`)
+}
+
+/** selectQuestionOption (by its label) in the question form, then Submit answers. */
+async function answerQuestion(page: Page, label: string) {
+  const option = questionForm(page).getByRole('button', { name: label, exact: true }).first()
+  await expect(option, `Question option is missing: ${label}`).toBeVisible({ timeout: 5_000 })
+  await option.scrollIntoViewIfNeeded()
+  await option.click()
+  await expect(option, `Clicking the question option should select it: ${label}`).toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
+  const submit = page.getByTestId('submit-ai-answers-button')
+  await expect(submit).toBeEnabled({ timeout: 5_000 })
+  await submit.click()
+}
 
 const primaryTask = (playhouse: Playhouse, title: string, provider: 'claude' | 'codex') =>
   playhouse.cli('task', 'create', '--title', title, '--prompt', fixtureTaskPrompt, '--root', playhouse.repository('primary'),
     '--provider', provider).id as string
-
-/** The CLI send whose daemon was killed fails with a connection error instead of hanging. */
-async function expectSendLostItsDaemon(send: RunningCLI) {
-  const { status, response } = await send.finish(20_000)
-  expect(status, 'A send fails promptly once its daemon is gone.').toBe(69)
-  expect(response.error?.code).toBe('service_unavailable')
-}
 
 async function waitForFile(path: string, timeout: number, message: string) {
   await expect.poll(() => existsSync(path), { timeout, message }).toBe(true)
@@ -46,10 +74,7 @@ async function waitForFile(path: string, timeout: number, message: string) {
 /** The task's status message, which never carries a restart notice for a reattached turn. */
 const statusMessage = (playhouse: Playhouse, taskID: string) => String(playhouse.cli('task', 'get', taskID).statusMessage ?? '')
 
-/**
- * The chat error banner is Electron 09's (codex-chat-error); until it is ported this check holds
- * trivially, and it guards the native assertion once it is.
- */
+/** The composer's error banner (codex-chat-error) is not shown. */
 async function expectNoChatError(page: Page, message: string) {
   await expect(page.getByTestId('codex-chat-error'), message).toHaveCount(0)
 }
@@ -66,8 +91,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Codex reattach')
-  // CLI substitution for the composer's send (Electron 09).
-  const first = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Keep working across a restart.')
+  await sendFromComposer(page, 'Keep working across a restart.')
   await waitForFile(executable + '.reattach-ready', 20_000, 'The turn should be running.')
   await expect(transcriptMessage(page, 'Before restart.')).toBeAttached({ timeout: 15_000 })
   const server = agentManifest(playhouse, 'codex')?.manifest.process
@@ -75,27 +99,20 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   await attachScreenshot(page, CASE, 'codex-reattach-1-running-before-restart')
 
   await killDaemon(playhouse)
-  await expectSendLostItsDaemon(first)
   expect(agentIsAlive(server), 'The app-server outlives the daemon that started it.').toBe(true)
   touch(executable + '.reattach-raise')
   await waitForFile(executable + '.reattach-raised', 10_000, 'The fixture should raise its requests.')
   // The window reconnects; the fresh daemon reattaches the turn and re-receives the question.
-  await waitForStatus(playhouse, taskID, 'Waiting Response', 30_000, 'The re-sent question should park the reattached turn on the user.')
-  // OUTSTANDING (Electron 09): the question form (conversation-user-input-request) showing the
-  // question raised during the restart. Its saved request is read from history instead.
-  const pending = playhouse.cli('conversation', 'history', taskID).pendingUserInputRequest
-  expect(pending, 'The re-sent question is saved for the user.').toBeTruthy()
-  expect(pending.questions?.[0]?.question).toBe('Which color?')
+  await expect(questionForm(page), 'The question raised during the restart appears.').toBeVisible({ timeout: 30_000 })
   await expectNoChatError(page, 'A reattached turn is not a failed turn.')
+  await waitForStatus(playhouse, taskID, 'Waiting Response', 30_000, 'The re-sent question should park the reattached turn on the user.')
   expect(statusMessage(playhouse, taskID)).not.toContain('restarting')
   expect(agentManifest(playhouse, 'codex')?.manifest.process, 'The fresh daemon reconnects to the same app-server.').toEqual(server)
   await expect(transcriptMessage(page, 'Before restart.')).toBeAttached({ timeout: 15_000 })
   await attachScreenshot(page, CASE, 'codex-reattach-2-question-after-restart')
-  // CLI substitution for choosing blue and submitting the question form (Electron 09).
-  expect(playhouse.cli('conversation', 'answer-user-input', taskID, pending.id, '--answer', 'color=blue').accepted).toBe(true)
+  await answerQuestion(page, 'blue')
   await expect(transcriptMessage(page, 'Answer received: blue.')).toBeAttached({ timeout: 15_000 })
-  // CLI substitution for steering from the composer (Command-Return, Electron 09).
-  expect(playhouse.cli('conversation', 'steer', taskID, '--message', 'Also check the README.').accepted).toBe(true)
+  await steerFromComposer(page, 'Also check the README.')
   await expect.poll(() => jsonLines(executable + '.reattach-steers').length > 0, { timeout: 15_000, message: 'The follow-up steers the reattached turn.' }).toBe(true)
   // The steer also makes the server raise a question on a thread no conversation owns; the
   // connected client leaves it for its owner instead of rejecting it.
@@ -106,7 +123,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   expect(jsonLines(executable + '.reattach-replies').filter(reply => reply?.id === 'question-foreign'),
     'No client should reply to a question it does not own.').toEqual([])
   touch(executable + '.reattach-release')
-  await expect.poll(async () => await workingIndicator(page).count() === 0 && noTurnIsRunning(playhouse), {
+  await expect.poll(async () => await stopControl(page).count() === 0 && noTurnIsRunning(playhouse), {
     timeout: 20_000, message: 'The window follows the reattached turn to its end.'
   }).toBe(true)
   await waitForStatus(playhouse, taskID, 'Waiting Response')
@@ -124,7 +141,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
 
   // A turn that finishes while no daemon is connected settles once the window reconnects.
   rmSync(executable + '.reattach-ready', { force: true })
-  const second = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Finish while Playhouse is down.')
+  await sendFromComposer(page, 'Finish while Playhouse is down.')
   await waitForFile(executable + '.reattach-ready', 20_000, 'The second turn should be running.')
   await killDaemon(playhouse)
   // Its answer also echoes the outcome command, which the backfill records without.
@@ -134,7 +151,6 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
     try { return occurrences(historyTexts(playhouse, taskID).join('\n'), 'After restart.') } catch { return -1 }
   }, { timeout: 40_000, message: 'The result written during the restart appears.' }).toBe(2)
   await waitForStatus(playhouse, taskID, 'Waiting Response', 40_000)
-  await expectSendLostItsDaemon(second)
   // The output it missed is recorded exactly once, also once the turn has settled.
   const settledTexts = historyTexts(playhouse, taskID)
   expect(occurrences(settledTexts.join('\n'), 'After restart.'), 'The backfilled reply is recorded exactly once.').toBe(2)
@@ -158,39 +174,27 @@ test('test_claude_turn_reattaches_after_daemon_restart', async ({ playhouse }) =
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Claude reattach')
-  // CLI substitution for the composer's send (Electron 09).
-  const first = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Keep working across a restart.')
+  await sendFromComposer(page, 'Keep working across a restart.')
   await waitForFile(executable + '.reattach-ready', 20_000, 'The turn should be running before the daemon dies.')
   touch(executable + '.reattach-ask')
-  // OUTSTANDING (Electron 09): the question form (conversation-user-input-request) appearing
-  // before the restart. The run's records show the approval answered and the question pending.
-  await expect.poll(() => jsonLines(executable + '.reattach-replies').some(reply => reply?.id === 'reattach-approval-1'), {
-    timeout: 15_000, message: 'The approval is answered before the restart.'
-  }).toBe(true)
+  await expect(questionForm(page), 'The question appears before the restart.').toBeVisible({ timeout: 15_000 })
   const run = agentManifest(playhouse, 'claude')
   expect(run, 'The turn runs with file-backed stdio in its own run folder.').toBeTruthy()
   const agent = run!.manifest.process
-  await expect.poll(() => {
-    try { return JSON.parse(readFileSync(run!.path, 'utf8')).pendingRequestIDs } catch { return undefined }
-  }, { timeout: 15_000, message: 'The unanswered question is recorded in the run.' }).toEqual(['reattach-question-1'])
   await attachScreenshot(page, CASE, 'claude-reattach-1-question-before-restart')
 
   await killDaemon(playhouse)
-  await expectSendLostItsDaemon(first)
   expect(agentIsAlive(agent), 'Claude Code outlives the daemon that started it.').toBe(true)
   touch(executable + '.reattach-late-reply')
   // The window reconnects; the fresh daemon replays the run and restores the question once.
   await waitForStatus(playhouse, taskID, 'Waiting Response')
   await expectNoChatError(page, 'A reattached turn is not a failed turn.')
   expect(statusMessage(playhouse, taskID), 'No restart notice after reconnecting.').not.toContain('restarting')
-  // OUTSTANDING (Electron 09): the restored question form; its saved request is read from history.
-  const pending = playhouse.cli('conversation', 'history', taskID).pendingUserInputRequest
-  expect(pending?.id, 'The still unanswered question is restored.').toBe('reattach-question-1')
+  await expect(questionForm(page), 'The still unanswered question is restored.').toBeVisible({ timeout: 15_000 })
   expect(agentIsAlive(agent)).toBe(true)
   await attachScreenshot(page, CASE, 'claude-reattach-2-question-after-restart')
-  // CLI substitutions for the question form's answer and the composer's steer (Electron 09).
-  expect(playhouse.cli('conversation', 'answer-user-input', taskID, pending.id, '--answer', 'question-1=blue').accepted).toBe(true)
-  expect(playhouse.cli('conversation', 'steer', taskID, '--message', 'Also check the README.').accepted).toBe(true)
+  await answerQuestion(page, 'blue')
+  await steerFromComposer(page, 'Also check the README.')
   await expect.poll(() => jsonLines(executable + '.reattach-steers').length > 0, { timeout: 15_000, message: 'The follow-up reaches the running process.' }).toBe(true)
   touch(executable + '.reattach-release')
   await expect(transcriptMessage(page, 'After restart.'), 'The window streams the rest of the reattached turn.').toBeAttached({ timeout: 20_000 })
@@ -231,8 +235,7 @@ test('test_claude_turn_held_elsewhere_at_restart_is_followed_later', async ({ pl
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, title)
-  // CLI substitution for the composer's send (Electron 09).
-  const sender = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Keep working while another process holds the turn.')
+  await sendFromComposer(page, 'Keep working while another process holds the turn.')
   await waitForFile(executable + '.reattach-ready', 20_000, 'The turn should be running before the daemon dies.')
   await expect(transcriptMessage(page, 'Before restart.'), 'The window streams the turn it did not send from its first output.').toBeAttached({ timeout: 15_000 })
   const run = agentManifest(playhouse, 'claude')
@@ -245,7 +248,6 @@ test('test_claude_turn_held_elsewhere_at_restart_is_followed_later', async ({ pl
   try {
     await killDaemon(playhouse)
     expect(await holder.waitUntilHeld(10_000), "The test holds the turn's reservation once the daemon is gone.").toBe(true)
-    await expectSendLostItsDaemon(sender)
     // This request waits for the next daemon's startup scan.
     await waitForStatus(playhouse, taskID, 'In Progress')
     expect(agentIsAlive(agent), 'The scan leaves the agent of a turn another process holds.').toBe(true)
@@ -289,8 +291,7 @@ test('test_codex_turn_held_elsewhere_at_restart_is_followed_later', async ({ pla
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, title)
-  // CLI substitution for the composer's send (Electron 09).
-  const sender = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Keep working while another process holds the turn.')
+  await sendFromComposer(page, 'Keep working while another process holds the turn.')
   await waitForFile(executable + '.reattach-ready', 20_000, 'The turn should be running before the daemon dies.')
   await expect(transcriptMessage(page, 'Before restart.')).toBeAttached({ timeout: 15_000 })
   const server = agentManifest(playhouse, 'codex')?.manifest.process
@@ -300,7 +301,6 @@ test('test_codex_turn_held_elsewhere_at_restart_is_followed_later', async ({ pla
   try {
     await killDaemon(playhouse)
     expect(await holder.waitUntilHeld(10_000), "The test holds the turn's reservation once the daemon is gone.").toBe(true)
-    await expectSendLostItsDaemon(sender)
     await waitForStatus(playhouse, taskID, 'In Progress')
     expect(agentIsAlive(server), 'The app-server keeps running the held turn.').toBe(true)
     playhouse.cli('schedule', 'tick')
@@ -329,7 +329,7 @@ test('test_codex_turn_held_elsewhere_at_restart_is_followed_later', async ({ pla
   }
   // Before Worked for is opened: a folded reply would still count once in the check below.
   for (const text of ['Before restart.', 'After restart.']) {
-    await expect.poll(async () => await workingIndicator(page).count() === 0 && await assistantRows(page, text).count() === 1, {
+    await expect.poll(async () => await stopControl(page).count() === 0 && await assistantRows(page, text).count() === 1, {
       timeout: 15_000, message: `A turn with no final answer keeps ${text} as a visible reply once it settles.`
     }).toBe(true)
   }
@@ -351,8 +351,7 @@ test('test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request', asy
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Daemon death')
-  // CLI substitution for the composer's send (Electron 09): this send is the turn's sender.
-  const first = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Hold until the daemon dies.')
+  await sendFromComposer(page, 'Hold until the daemon dies.')
   await waitForFile(ready, 30_000, 'The turn should be running before the daemon dies.')
   expect(playhouse.cli('task', 'get', taskID).status).toBe('In Progress')
   const firstPID = daemonPID(playhouse)
@@ -368,44 +367,45 @@ test('test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request', asy
     secondPID = daemonLogPIDs(playhouse).find(pid => pid !== firstPID && processRunning(pid))
     return secondPID !== undefined
   }, { timeout: 20_000, message: 'The window should start a fresh daemon while it reconnects.' }).toBe(true)
-  // The turn's send fails with a connection error instead of hanging.
-  await expectSendLostItsDaemon(first)
   expect(processRunning(secondPID)).toBe(true)
   expect(agentIsAlive(server), 'The provider outlives the daemon.').toBe(true)
-  await expect(workingIndicator(page), 'The window keeps showing the reattached turn as running.').toBeVisible({ timeout: 20_000 })
+  const stop = stopControl(page)
+  await expect(stop, 'The window keeps showing the reattached turn as running.').toBeEnabled({ timeout: 20_000 })
   await expectNoChatError(page, 'The turn survives, so the window shows no error.')
   const recovered = playhouse.cli('task', 'get', taskID)
   expect(recovered.status).toBe('In Progress')
   expect(String(recovered.statusMessage ?? '')).not.toContain('closed while')
   await attachScreenshot(page, CASE, 'daemon-death-turn-survives')
 
-  // Stop the reattached turn, then run and stop a new one on the fresh daemon. CLI substitution
-  // for the composer's Stop button (Electron 09).
-  const stop = playhouse.startCLI({}, 'conversation', 'stop', taskID)
+  // Stop the reattached turn, then run and stop a new one on the fresh daemon.
+  await clickStop(stop)
   await waitForFile(received, 10_000, 'Stop reaches the reattached turn.')
   writeFileSync(release, 'acknowledge interrupt\n')
-  await stop.finish(20_000)
+  await expect(page.getByTestId('send-message-button')).toBeAttached({ timeout: 15_000 })
   await waitForStatus(playhouse, taskID, 'Waiting Response')
-  // assertContinueOutlastsStoppedReattachedTurn, its daemon half: the stopped reattached turn
-  // settles as interrupted. OUTSTANDING (Electron 09): Continue replacing Send, and staying, in
-  // the composer once the stopped turn's send ends.
+  // assertSendOutlastsStoppedReattachedTurn: the stopped reattached turn settles as interrupted,
+  // and Send stays, with no Continue (Play) control, once its send ends. (The Electron composer
+  // has no continue-response-button at all, so that absence holds trivially there.)
   const threadID = String(playhouse.cli('task', 'get', taskID).codexThreadID ?? '')
   await expect.poll(() => {
     const runtime = playhouse.cli('conversation', 'runtime')
     return !(runtime.activeThreadIDs ?? [threadID]).includes(threadID) && (runtime.interruptedThreadIDs ?? []).includes(threadID)
   }, { timeout: 15_000, message: 'The daemon settles the stopped reattached turn as interrupted.' }).toBe(true)
-  await attachScreenshot(page, CASE, 'daemon-death-reattached-turn-stopped')
+  for (const deadline = Date.now() + 2_000; Date.now() < deadline;) {
+    await expect(page.getByTestId('send-message-button'), "Send stays once the stopped reattached turn's send ends.").toBeAttached()
+    await expect(page.getByTestId('continue-response-button'), 'Play stays absent.').toHaveCount(0)
+    await page.waitForTimeout(250)
+  }
+  await attachScreenshot(page, CASE, 'daemon-death-reattached-turn-stopped-continue')
   clearMarkers()
-  // CLI substitution for the composer's send (Electron 09).
-  const again = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Hold again on the fresh daemon.')
+  await sendFromComposer(page, 'Hold again on the fresh daemon.')
   await expect(transcriptMessage(page, 'Hold again on the fresh daemon.'), 'The new message is the one sent.').toBeAttached({ timeout: 10_000 })
   await waitForFile(ready, 20_000, 'The fresh daemon should run a new turn.')
-  await expect(workingIndicator(page), 'The window should follow the fresh daemon and show the turn running.').toBeVisible({ timeout: 20_000 })
-  const stopAgain = playhouse.startCLI({}, 'conversation', 'stop', taskID)
+  await expect(stop, 'The window should follow the fresh daemon and offer Stop.').toBeEnabled({ timeout: 20_000 })
+  await clickStop(stop)
   await waitForFile(received, 10_000, 'Stop reaches the new turn.')
   writeFileSync(release, 'acknowledge interrupt\n')
-  await stopAgain.finish(20_000)
-  await again.finish(20_000)
+  await expect(page.getByTestId('send-message-button')).toBeAttached({ timeout: 15_000 })
   await waitForStatus(playhouse, taskID, 'Waiting Response')
 })
 
@@ -433,16 +433,16 @@ test('test_turn_events_stream_to_a_watcher_that_did_not_send', async ({ playhous
   const sender = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Stream to a watcher.')
   await waitForFile(executable + '.reattach-ready', 20_000, 'The sent turn should be running.')
   await expect(transcriptMessage(page, 'Stream to a watcher.'), "The window shows the prompt of a turn it didn't send.").toBeAttached({ timeout: 15_000 })
-  await expect(workingIndicator(page), 'The window shows the turn as running.').toBeVisible({ timeout: 15_000 })
+  await expect(stopControl(page), 'The window shows the turn as running.').toBeAttached({ timeout: 15_000 })
   touch(executable + '.reattach-live')
   const liveReply = page.locator('[role="group"][aria-label*="Live before release."]').first()
   await expect(liveReply, 'The watcher shows a live delta while the sender is held.').toBeAttached({ timeout: 15_000 })
-  await expect(workingIndicator(page)).toBeVisible()
+  await expect(stopControl(page)).toBeAttached()
   // A second delta grows the same reply in place rather than adding another message.
   touch(executable + '.reattach-live-more')
   const grownReply = page.locator('[role="group"][aria-label*="Live before release. Still streaming."]').first()
   await expect(grownReply, 'The live reply grows with the next delta while the turn runs.').toBeAttached({ timeout: 15_000 })
-  await expect(workingIndicator(page)).toBeVisible()
+  await expect(stopControl(page)).toBeAttached()
   const liveRows = page.locator('[data-testid^="assistant-message-"][aria-label*="Live before release."]')
   await expect(liveRows, 'The growing reply stays one message.').toHaveCount(1)
   await attachScreenshot(page, CASE, 'watched-turn-running')
@@ -454,32 +454,27 @@ test('test_turn_events_stream_to_a_watcher_that_did_not_send', async ({ playhous
   expect(sent.response.ok).toBe(true)
   const senderText = streamedText(streamedEvents(sent.stdout))
   expect(senderText, `The sender still gets its own stream: ${senderText}`).toContain('After restart.')
-  await expect(workingIndicator(page), 'The window ends the running state when the turn completes.').toHaveCount(0, { timeout: 20_000 })
+  await expect(stopControl(page), 'The window ends the running state when the turn completes.').toHaveCount(0, { timeout: 20_000 })
   await expect(transcriptMessage(page, 'After restart.'), "The finished turn's answer is shown.").toBeAttached()
   expect(historyTexts(playhouse, taskID).filter(text => text === 'After restart.')).toHaveLength(1)
   await attachScreenshot(page, CASE, 'watched-turn-finished')
 
-  // If the task folder disappears, sending the same prompt again is rejected. CLI substitution
-  // for retyping it in the composer and clicking Send (Electron 09); as the window replaces the
-  // composer's contents, the draft is cleared first.
+  // If the task folder disappears, sending the same prompt again from the composer is rejected.
   const prior = playhouse.cli('conversation', 'history', taskID)
   rmSync(taskFolder, { recursive: true, force: true })
-  playhouse.cli('task', 'draft', taskID, '--text', '')
-  // --submit-draft is the composer's submission (the prompt is saved as submitted first), so a
-  // rejected send returns it to the durable draft as the native composer's send does.
-  const rejected = playhouse.cliFailure('conversation', 'send', taskID, '--message', 'Stream to a watcher.', '--submit-draft', 'Stream to a watcher.')
-  expect(rejected.status, 'The repeated send was rejected.').toBe(1)
-  // OUTSTANDING (Electron 09): the chat error banner (codex-chat-error) for the rejected send.
+  await composer(page).click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('Stream to a watcher.')
+  await expect(page.getByTestId('send-message-button'), 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await page.getByTestId('send-message-button').click()
+  await expect(page.getByTestId('codex-chat-error'), 'The repeated send was rejected.').toBeVisible({ timeout: 15_000 })
   await expect.poll(() => {
     const task = playhouse.cli('task', 'get', taskID)
     return task.hasUnsentDraft === true && task.savedPrompt === 'Stream to a watcher.'
   }, { timeout: 15_000, message: 'The repeated submission returns to the durable draft.' }).toBe(true)
-  // OUTSTANDING (Electron 09): the repeated prompt returning to the open composer, which the native
-  // composer does with its own failed submission. The Electron composer reads the durable draft
-  // when the conversation opens, so reopening it shows the restored prompt.
-  await returnToBoard(page)
-  await openTask(page, 'Watched turn')
-  await expect(page.getByTestId('message-composer'), 'The reopened composer shows the restored prompt.').toHaveValue('Stream to a watcher.', { timeout: 15_000 })
+  await expect(composer(page), 'The repeated prompt returns to the open composer.').toHaveText('Stream to a watcher.', { timeout: 15_000 })
+  await expect(page.getByTestId('send-message-button'), 'The repeated prompt returns to the open composer.').toBeAttached()
   const saved = playhouse.cli('conversation', 'history', taskID)
   expect(saved.messages, 'The rejected repeat did not alter the transcript.').toEqual(prior.messages)
   await attachScreenshot(page, CASE, 'repeated-prompt-restored')

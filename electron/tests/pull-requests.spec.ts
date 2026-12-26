@@ -305,7 +305,7 @@ test('test_task_pr_link_registers_pull_request_for_worktree_branch', async ({ pl
   const { page } = await launch(playhouse)
   const taskID = playhouse.cli('task', 'create', '--title', 'Link pull requests UI', '--prompt', 'Fixture task description.', '--repo', primary).id as string
   await openTask(page, taskID, 'Link pull requests UI')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   const first = worktrees(playhouse, taskID)[0]
   const branch = first.branch as string
@@ -464,7 +464,7 @@ test('test_task_pr_link_by_url_without_worktree', async ({ playhouse }) => {
   const { page } = await launch(playhouse)
   const taskID = playhouse.cli('task', 'create', '--title', 'Link by URL UI', '--prompt', 'Fixture task description.').id as string
   await openTask(page, taskID, 'Link by URL UI')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   const base = 'https://github.com/playhouse-test/linked/pull/'
   const states = 'head.feature-731=731\n731.checks=failure\nhead.gone-branch=732\n732.closed=true\nhead.feature-735=735\nhead.elsewhere=736\n'
@@ -629,7 +629,7 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   await expect(mergeTargetValue).toBeVisible({ timeout: 5_000 })
   await expect(mergeTargetValue).toHaveText('main')
   await page.keyboard.press('Escape')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   const activeCreateButton = page.getByTestId(`task-create-pr-${taskID}`)
   await expect(activeCreateButton, 'An active repository task should expose its PR action on the card.').toBeVisible({ timeout: 5_000 })
@@ -726,7 +726,7 @@ test('test_task_pr_create_skips_unchanged_repositories', async ({ playhouse }) =
     // Manual, the default, kept explicit: this case drives the manual PR path.
     playhouse.cli('plugin', 'state', '--id', 'pull-request-mode', '--key', id, '--value', '"manual"')
     await openTask(page, id, title)
-    await completeTaskWithFixtureAnswers(playhouse, id)
+    await completeTaskWithFixtureAnswers(playhouse, page, id)
     await backToBoard(page)
     expect(record(playhouse, id).status).toBe('Review')
     taskIDs.push(id)
@@ -842,7 +842,7 @@ test('test_done_archive_displays_existing_pull_request_link', async ({ playhouse
   let { app, page } = await launch(playhouse)
   const taskID = playhouse.cli('task', 'create', '--title', 'Archived linked PR UI', '--prompt', 'Fixture task description.', '--repo', primary, '--repo', secondary).id as string
   await openTask(page, taskID, 'Archived linked PR UI')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   await moveCardToDone(page, playhouse, taskID)
   expect(record(playhouse, taskID).status).toBe('Done')
@@ -858,7 +858,7 @@ test('test_done_archive_displays_existing_pull_request_link', async ({ playhouse
   // Manual, the default, kept explicit: this case drives the manual PR path.
   playhouse.cli('plugin', 'state', '--id', 'pull-request-mode', '--key', activeTaskID, '--value', '"manual"')
   await openTask(page, activeTaskID, 'Active linked PR UI')
-  await completeTaskWithFixtureAnswers(playhouse, activeTaskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, activeTaskID)
   await backToBoard(page)
   expect(record(playhouse, activeTaskID).status).toBe('Review')
   // Close the window before clearing the fixture provider session, as the native case quits.
@@ -951,13 +951,13 @@ test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
   const taskID = playhouse.cli('task', 'create', '--title', 'Review PR conflict UI', '--prompt', 'Fixture task description.', '--repo', primary,
     '--merge-target', `${primary}=main`).id as string
   await openTask(page, taskID, 'Review PR conflict UI')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   await expect(page.getByTestId(`task-card-${taskID}`)).toBeVisible({ timeout: 10_000 })
   const secondTaskID = playhouse.cli('task', 'create', '--title', 'Second Review PR conflict UI', '--prompt', 'Fixture task description.', '--repo', secondary,
     '--merge-target', `${secondary}=main`).id as string
   await openTask(page, secondTaskID, 'Second Review PR conflict UI')
-  await completeTaskWithFixtureAnswers(playhouse, secondTaskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, secondTaskID)
   await backToBoard(page)
   await expect(page.getByTestId(`task-card-${secondTaskID}`)).toBeVisible({ timeout: 10_000 })
   await app.close()
@@ -1046,7 +1046,7 @@ test('test_review_probe_failure_alerts_only_while_in_review', async ({ playhouse
     '--merge-target', `${primary}=main`).id as string
   playhouse.cli('plugin', 'state', '--id', 'pull-request-mode', '--key', taskID, '--value', '"manual"')
   await openTask(page, taskID, 'Review probe failure UI')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   await expect.poll(() => record(playhouse, taskID).status, { timeout: 10_000 }).toBe('Review')
   const worktreePath = worktrees(playhouse, taskID)[0].worktreePath as string
@@ -1104,7 +1104,7 @@ test('test_task_pr_status_detects_branch_pull_requests_and_switched_branches', a
   const { page } = await launch(playhouse)
   const taskID = playhouse.cli('task', 'create', '--title', 'Detect pull requests UI', '--prompt', 'Fixture task description.', '--repo', primary).id as string
   await openTask(page, taskID, 'Detect pull requests UI')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   await backToBoard(page)
   const first = worktrees(playhouse, taskID)[0]
   const firstBranch = first.branch as string

@@ -7,6 +7,7 @@
  * Thinking…). Each message is one virtual block keyed by its ID, so scroll anchoring follows it.
  */
 import type { ConversationActivity, ConversationMessage, TokenUsage } from '../../api'
+import { beforeFirstMessageID, type GoalAchievement } from './goalAchievements'
 
 /** Consecutive calls sharing a message and turn (CallGroupDisclosure), or a deferred group's summary. */
 export type ToolGroup = { id: string; calls: ConversationActivity[]; deferred?: ConversationActivity }
@@ -19,6 +20,8 @@ export type Block = {
   /** The latest turn's activity disclosure sits above this message. */
   disclosure: boolean
   boundaries: Boundary[]
+  /** Met goals after this message (goalAchievementTimelineRow); on the first block, those before any message. */
+  goals: GoalAchievement[]
   /** Calls of the message's turn the read left out (`toolCallCounts` minus those returned). */
   omittedCalls: number
   groups: ToolGroup[]
@@ -46,17 +49,24 @@ export type TimelineInput = {
   activities: ConversationActivity[]
   toolCallCounts: Record<string, number>
   providerBoundaries: { id: string; provider: string; afterMessageID?: string }[]
+  /** Met goals' rows ("Goal achieved in …"), each after the message it names. */
+  goalAchievements?: GoalAchievement[]
   /** Older messages the store still has: the first page message may continue a turn. */
   earlierCount: number
   responding: boolean
+  /** Steers the window showed before they were recorded: they continue the running turn. */
+  continuingIDs?: ReadonlySet<string>
 }
 
 export const isAutomatic = (message: ConversationMessage) => message.role === 'user' && message.display.automaticSender !== undefined
 
 /** ConversationMessage.continuesTurn: a user message that joined a turn already under way (a steer, a runtime notice). */
-function continuesTurn(index: number, messages: ConversationMessage[]): boolean {
+function continuesTurn(index: number, messages: ConversationMessage[], continuing?: ReadonlySet<string>): boolean {
   const message = messages[index]
-  if (message.role !== 'user' || !message.turnID) return false
+  if (message.role !== 'user') return false
+  // A steer the window showed before the provider recorded it (liveSteerMessageIDs).
+  if (continuing?.has(message.id)) return true
+  if (!message.turnID) return false
   for (let earlier = index - 1; earlier >= 0; earlier--) {
     const turnID = messages[earlier].turnID
     if (!turnID) continue
@@ -66,17 +76,17 @@ function continuesTurn(index: number, messages: ConversationMessage[]): boolean 
   return false
 }
 
-export const startsUserTurn = (index: number, messages: ConversationMessage[]) =>
-  messages[index].role === 'user' && !isAutomatic(messages[index]) && !continuesTurn(index, messages)
+export const startsUserTurn = (index: number, messages: ConversationMessage[], continuing?: ReadonlySet<string>) =>
+  messages[index].role === 'user' && !isAutomatic(messages[index]) && !continuesTurn(index, messages, continuing)
 
 /** ConversationMessage.latestTurnStartIndex: where the newest turn the user started begins. */
-export function latestTurnStartIndex(messages: ConversationMessage[], mayContinueFirstTurn: boolean): number | undefined {
+export function latestTurnStartIndex(messages: ConversationMessage[], mayContinueFirstTurn: boolean, continuing?: ReadonlySet<string>): number | undefined {
   const leadingTurnID = mayContinueFirstTurn ? messages[0]?.turnID : undefined
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (message.role !== 'user') continue
     if (leadingTurnID && message.turnID === leadingTurnID && index !== 0) continue
-    if (startsUserTurn(index, messages)) return index
+    if (startsUserTurn(index, messages, continuing)) return index
   }
   if (leadingTurnID && messages.length) return 0
   for (let index = messages.length - 1; index >= 0; index--) if (messages[index].role === 'user') return index
@@ -109,9 +119,9 @@ export function progressMessageIDs(messages: ConversationMessage[], turnID: stri
 }
 
 /** TaskConversationView.activityDisclosureAnchorID. */
-function disclosureAnchor(messages: ConversationMessage[], turnID: string | undefined): string | undefined {
+function disclosureAnchor(messages: ConversationMessage[], turnID: string | undefined, continuing: ReadonlySet<string>): string | undefined {
   let turnStart = -1
-  for (let index = messages.length - 1; index >= 0; index--) if (startsUserTurn(index, messages)) { turnStart = index; break }
+  for (let index = messages.length - 1; index >= 0; index--) if (startsUserTurn(index, messages, continuing)) { turnStart = index; break }
   if (turnStart >= 0) {
     const candidates = messages.slice(turnStart + 1).filter(message => message.role === 'assistant' || (message.role === 'user' && !isAutomatic(message)))
     return (turnID ? candidates.find(message => message.turnID === turnID) : undefined)?.id ?? candidates[0]?.id
@@ -197,7 +207,8 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const progressIDs = progressMessageIDs(input.messages, turnID, input.responding)
   const shown = progressIDs.size ? input.messages.filter(message => !progressIDs.has(message.id)) : input.messages
   const progress = progressIDs.size ? input.messages.filter(message => progressIDs.has(message.id)) : []
-  const anchor = disclosureAnchor(shown, turnID)
+  const continuing = input.continuingIDs ?? new Set<string>()
+  const anchor = disclosureAnchor(shown, turnID, continuing)
   const activeResponse = input.responding && !hasCompletedAssistantResponse(shown)
   const shownIndex = new Map(shown.map((message, index) => [message.id, index]))
   const allIndex = new Map(input.messages.map((message, index) => [message.id, index]))
@@ -278,6 +289,19 @@ export function buildTimeline(input: TimelineInput): Timeline {
     // once that page is, never above the newest page (TaskConversationTranscriptView).
   }
 
+  // A met goal sits after its message like a boundary: under the nearest shown message at or
+  // before it, and only once that message's page is loaded (rowsByRenderedAnchor).
+  const goals = new Map<string, GoalAchievement[]>()
+  const leadingGoals: GoalAchievement[] = []
+  for (const entry of input.goalAchievements ?? []) {
+    if (entry.afterMessageID === beforeFirstMessageID) {
+      if (input.earlierCount === 0) leadingGoals.push(entry)
+      continue
+    }
+    const key = boundaryAnchor(entry.afterMessageID, shown, input.messages, allIndex)
+    if (key) goals.set(key, [...(goals.get(key) ?? []), entry])
+  }
+
   // The turn token line goes under each turn's last reply.
   const lastReplyOfTurn = new Map<string, string>()
   for (const message of shown) if (message.role === 'assistant' && message.turnID && message.turnTokenUsage) lastReplyOfTurn.set(message.turnID, message.id)
@@ -292,6 +316,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
       leadingBoundaries: index === 0 ? leading : [],
       disclosure: showsDisclosure && message.id === anchor,
       boundaries: boundaries.get(message.id) ?? [],
+      goals: [...(index === 0 ? leadingGoals : []), ...(goals.get(message.id) ?? [])],
       omittedCalls: total !== undefined ? Math.max(0, total - returned.length) : 0,
       groups: groupCalls(returned),
       compactions: compactionsByMessage.get(message.id) ?? [],
@@ -306,11 +331,11 @@ export function buildTimeline(input: TimelineInput): Timeline {
   }
   if (end.disclosure || end.running || end.compactions.length || end.subagents.length || end.thinking || (!blocks.length && leading.length)) {
     blocks.push({
-      key: 'transcript-end', leadingBoundaries: blocks.length ? [] : leading, disclosure: false, boundaries: [], omittedCalls: 0,
+      key: 'transcript-end', leadingBoundaries: blocks.length ? [] : leading, disclosure: false, boundaries: [], goals: [], omittedCalls: 0,
       groups: [], compactions: [], subagents: [], end
     })
   }
-  const start = latestTurnStartIndex(shown, input.earlierCount > 0)
+  const start = latestTurnStartIndex(shown, input.earlierCount > 0, continuing)
   return {
     blocks, shown, progress, latestTurnID: turnID, latestTurnStartID: start !== undefined ? shown[start]?.id : undefined,
     disclosureCalls, disclosureAgents, showsDisclosure, activeResponse

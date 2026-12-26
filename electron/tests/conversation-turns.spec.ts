@@ -1,22 +1,35 @@
 import { realpathSync, writeFileSync } from 'node:fs'
+import type { Page } from '@playwright/test'
 import { attachScreenshot, expectTaskIn } from './support/board'
 import { expect, fixtureTaskPrompt, test } from './support/playhouse'
 import { openTask, returnToBoard, revealWholeTranscript } from './support/transcript'
 import { fixtureHistory, fixtureTurnCount, replyContaining, transcriptMessage } from './support/transcript-live'
 import { noTurnIsRunning } from './support/transcript-history'
 import { disclosure, expandActivityDetails, exists, waitForFile } from './support/transcript-tools'
-import { diagnosticsText, historyMessages, taskRecord, taskStatus, userMessageContaining, windowShowsResponding } from './support/transcript-turns'
+import { diagnosticsText, historyMessages, taskRecord, taskStatus, userMessageContaining } from './support/transcript-turns'
 
 /**
  * Concurrent conversation turns: Claude turns of different conversations running side by side,
  * a failing Claude turn beside a parallel one, and same-task Codex sends serialized on the
  * conversation-turn reservation.
  *
- * The native cases send from the composer, which Electron 09 ports; here the CLI sends the same
- * messages (left running with startCLI where the native case sends while a turn is held), and the
- * open window follows those turns through the daemon's conversation watch. The composer's Stop
- * button, its enabled state and its error banner (codex-chat-error) are Electron 09's too.
+ * The window sends from the composer as the native cases do; where a native case sends from a
+ * separate CLI process (the parallel or queued second send), the CLI sends it here too and the
+ * open window follows those turns through the daemon's conversation watch.
  */
+
+const composerOf = (page: Page) => page.getByTestId('message-composer')
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string, enabledMessage?: string) {
+  await expect(composerOf(page)).toBeVisible({ timeout: 15_000 })
+  await composerOf(page).click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send, enabledMessage).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
 
 const PARALLEL = 'test_conversation_runs_concurrent_claude_sends_in_parallel'
 
@@ -41,16 +54,13 @@ test('test_conversation_runs_concurrent_claude_sends_in_parallel', async ({ play
     await expect(page.getByTestId('message-composer')).toBeVisible({ timeout: 10_000 })
     // An earlier turn with a tool call stays inline above the held turn; it is not this turn's activity.
     const earlierPrompt = 'Summarize the release notes.'
-    // CLI substitution for the composer's send (Electron 09).
-    const earlier = playhouse.startCLI({}, 'conversation', 'send', firstID, '--message', earlierPrompt)
+    await sendFromComposer(page, earlierPrompt)
     await expect.poll(() => fixtureTurnCount(executable, earlierPrompt) > 0 && noTurnIsRunning(playhouse), {
       timeout: 30_000, message: 'The earlier tool-using turn should finish before the held turn starts.'
     }).toBe(true)
-    await earlier.finish(30_000)
     const earlierActivityIDs = new Set<string>((playhouse.cli('conversation', 'history', firstID).activities ?? []).map((activity: any) => activity.id))
     expect(earlierActivityIDs.has('toolu_chat_read'), 'The earlier turn should record its tool call.').toBe(true)
-    // CLI substitution for the composer's send (Electron 09), left running while the fixture holds it.
-    const held = playhouse.startCLI({}, 'conversation', 'send', firstID, '--message', firstPrompt)
+    await sendFromComposer(page, firstPrompt)
     await waitForFile(ready, 15_000, 'The first Claude turn should be active before the second conversation starts.')
     // The earlier turn's call renders inline beside its own message; it must not count as this turn's progress.
     await expect(page.getByTestId('conversation-tool-call-toolu_chat_read'), "The earlier turn's tool call should render inline above the held turn.")
@@ -72,14 +82,11 @@ test('test_conversation_runs_concurrent_claude_sends_in_parallel', async ({ play
     await returnToBoard(page)
     await openTask(page, 'Parallel Claude conversation')
     await expect(page.getByTestId('message-composer')).toBeVisible({ timeout: 10_000 })
-    // CLI substitution for the composer's send (Electron 09). The native case also checks that the
-    // send button is enabled here; the composer's controls are Electron 09's.
-    const parallel = playhouse.startCLI({}, 'conversation', 'send', secondID, '--message', secondPrompt)
+    await sendFromComposer(page, secondPrompt, "A Claude turn in another conversation must not block this conversation's composer.")
     await expect(replyContaining(page, 'Inspection done: the workspace is ready.'), 'The parallel conversation should show its own answer while the other turn is held.')
       .toBeAttached({ timeout: 30_000 })
     expect(taskRecord(playhouse, firstID).status, 'The held turn must still be running when the parallel conversation finishes.').toBe('In Progress')
     await expect.poll(() => taskStatus(playhouse, secondID), { timeout: 15_000 }).toBe('Waiting Response')
-    expect((await parallel.finish(30_000)).response.ok).toBe(true)
     const diagnostics = diagnosticsText(playhouse)
     expect(diagnostics.includes('claude.turn.queued'), 'Parallel Claude turns must not wait on a shared turn slot.').toBe(false)
     expect(diagnostics.includes(firstPrompt)).toBe(false)
@@ -87,7 +94,6 @@ test('test_conversation_runs_concurrent_claude_sends_in_parallel', async ({ play
 
     writeFileSync(release, 'Release the first Claude turn.\n')
     await expect.poll(() => taskStatus(playhouse, firstID), { timeout: 20_000 }).toBe('Waiting Response')
-    await held.finish(30_000)
     await returnToBoard(page)
     await openTask(page, 'Held Claude conversation')
     await expect(transcriptMessage(page, 'OK.'), 'The held conversation should show its own answer once released.').toBeAttached({ timeout: 20_000 })
@@ -147,8 +153,7 @@ test('test_conversation_isolates_failing_claude_turn_from_parallel_send', async 
     await openTask(page, 'Failing Claude conversation')
     const composer = page.getByTestId('message-composer')
     await expect(composer).toBeVisible({ timeout: 10_000 })
-    // CLI substitution for the composer's send (Electron 09), left running while the fixture holds it.
-    const failing = playhouse.startCLI({}, 'conversation', 'send', firstID, '--message', firstPrompt)
+    await sendFromComposer(page, firstPrompt)
     await waitForFile(ready, 15_000, 'The failing Claude turn should be held before the parallel send.')
     // The native case's second send already comes from a separate CLI process.
     playhouse.cliWith({ PLAYHOUSE_E2E_CLAUDE_EXECUTABLE: executable }, 'conversation', 'send', secondID, '--message', secondPrompt)
@@ -166,23 +171,22 @@ test('test_conversation_isolates_failing_claude_turn_from_parallel_send', async 
     expect(runtime.interruptibleThreadIDs ?? [], 'The held turn stays interruptible.').toContain(heldSessionID)
     expect(runtime.activeThreadIDs ?? [], 'The parallel turn has ended.').not.toContain(parallelSessionID)
     expect(runtime.conversationRevisions?.[secondID], 'The parallel turn advanced its own revision.').toBeDefined()
-    // The native case reads the composer's enabled Stop button (Electron 09); the open transcript's
-    // own running state is the visible part ported here.
-    expect(await windowShowsResponding(page), "The open conversation still shows its held turn running after another task's turn.").toBe(true)
+    const heldStop = page.getByTestId('pause-response-button')
+    await expect(heldStop, "The open conversation's held turn still offers Stop after another task's turn.").toBeAttached({ timeout: 5_000 })
+    await expect(heldStop, "Stop stays enabled while the open conversation's own turn is held.").toBeEnabled()
     await expect(transcriptMessage(page, 'OK.'), "The parallel conversation's answer must not appear in the open one.").toHaveCount(0)
     await attachScreenshot(page, ISOLATES, 'Open conversation keeps its held turn after a parallel task answers')
 
     writeFileSync(release, 'Fail the first Claude turn.\n')
     const exitFailures = () => playhouse.diagnostics().filter(event => event.event === 'claude.process.exited' && event.exitStatus === '1')
     await expect.poll(() => exitFailures().length > 0, { timeout: 15_000, message: 'The failing Claude process exit should be recorded.' }).toBe(true)
-    await failing.finish(30_000)
     const firstSessionID: string = taskRecord(playhouse, firstID).claudeSessionID
     expect([...new Set(exitFailures().map(event => event.activeThreadID))], 'Only the failing conversation\'s Claude process should exit with a failure.')
       .toEqual([firstSessionID])
     // The failed send keeps its prompt in the conversation, so it isn't also returned to the composer.
-    // (The native case also waits for the composer's error banner, codex-chat-error: Electron 09.)
+    await expect(page.getByTestId('codex-chat-error'), 'The failing turn should be reported in its conversation.').toBeAttached({ timeout: 10_000 })
     await expect(transcriptMessage(page, firstPrompt), "The failing turn's prompt stays in its conversation.").toBeAttached({ timeout: 10_000 })
-    await expect(composer, "The failing turn's prompt must not return to the composer.").toHaveValue('')
+    await expect(composer, "The failing turn's prompt must not return to the composer.").toHaveText('')
     expect(taskRecord(playhouse, firstID).hasUnsentDraft, "The failing turn's prompt must not be saved as an unsent draft.").toBe(false)
     await attachScreenshot(page, ISOLATES, 'Failed Claude turn keeps its prompt in the conversation with an empty composer')
 
@@ -196,7 +200,7 @@ test('test_conversation_isolates_failing_claude_turn_from_parallel_send', async 
     await returnToBoard(page)
     await openTask(page, 'Failing Claude conversation')
     await expect(transcriptMessage(page, firstPrompt), 'Reopening keeps the failing prompt in the conversation.').toBeAttached({ timeout: 15_000 })
-    await expect(page.getByTestId('message-composer'), 'Reopening must not restore the failing prompt to the composer.').toHaveValue('')
+    await expect(page.getByTestId('message-composer'), 'Reopening must not restore the failing prompt to the composer.').toHaveText('')
     await returnToBoard(page)
     await openTask(page, 'Unaffected Claude conversation')
     await expect(transcriptMessage(page, 'OK.'), 'The reopened UI should show the parallel answer from persisted history.').toBeAttached({ timeout: 15_000 })
@@ -224,11 +228,10 @@ test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
   try {
     await openTask(page, 'Concurrent conversation sends')
     await expect(page.getByTestId('message-composer')).toBeVisible({ timeout: 10_000 })
-    // CLI substitution for the composer's send (Electron 09): both sends go through the CLI, the
-    // first from the conversation the window has open, so they still race for the one reservation.
-    const firstTurn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', firstPrompt)
-    await waitForFile(firstReady, 15_000, 'The first send should pause in the local app-server fixture before the second send begins.')
-    expect(taskRecord(playhouse, taskID).status, 'The active send should keep the task In Progress.').toBe('In Progress')
+    // The first send comes from the window and the second from the CLI, so they race for the one reservation.
+    await sendFromComposer(page, firstPrompt)
+    await waitForFile(firstReady, 15_000, 'The first UI send should pause in the local app-server fixture before the CLI send begins.')
+    expect(taskRecord(playhouse, taskID).status, 'The active UI send should keep the task In Progress.').toBe('In Progress')
     const secondTurn = playhouse.startCLI({ PLAYHOUSE_E2E_CODEX_EXECUTABLE: executable }, 'conversation', 'send', taskID, '--message', secondPrompt)
     await page.waitForTimeout(250)
     expect(secondTurn.running, 'The second send should wait for the conversation-turn reservation held by the first send.').toBe(true)
@@ -236,13 +239,16 @@ test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
     expect(taskRecord(playhouse, taskID).status, 'A queued same-task send must not mark the task Blocked.').toBe('In Progress')
     // The open window follows the first turn while the second waits for the reservation.
     await expect(userMessageContaining(page, firstPrompt), 'The window shows the running first prompt.').toBeAttached({ timeout: 15_000 })
-    await expect.poll(() => windowShowsResponding(page), { timeout: 10_000, message: 'The window shows the first turn running.' }).toBe(true)
+    await expect(page.getByTestId('pause-response-button'), 'The window shows the first turn running.').toBeAttached({ timeout: 10_000 })
     await expect(userMessageContaining(page, secondPrompt), 'The queued second prompt has not started a turn yet.').toHaveCount(0)
     await attachScreenshot(page, 'test_conversation_serializes_concurrent_sends', 'serialized-1-first-running-second-queued')
 
     writeFileSync(firstRelease, 'Release the first serialized turn.\n')
-    expect((await firstTurn.finish(15_000)).response.ok, 'The first send should finish after the fixture is released.').toBe(true)
-    await waitForFile(secondStarted, 15_000, 'The second send should start after the first releases its reservation.')
+    // Send returns once the UI turn ends, unless the CLI's queued turn has already taken its place.
+    await expect.poll(async () => await page.getByTestId('send-message-button').count() > 0 || exists(secondStarted), {
+      timeout: 15_000, message: 'The UI send should finish after the fixture is released.'
+    }).toBe(true)
+    await waitForFile(secondStarted, 15_000, 'The CLI send should start after the UI turn releases its reservation.')
     expect((await secondTurn.finish(60_000)).response.ok).toBe(true)
 
     expect(exists(secondStarted), 'The second app-server turn should begin after the first releases its reservation.').toBe(true)

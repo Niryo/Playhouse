@@ -3,22 +3,24 @@ import { join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, dragCard, dragToDone, expectDoneDrawerResting, expectTaskIn } from './support/board'
 import { git } from './support/git'
 import { expect, test } from './support/playhouse'
+import { completeTaskWithFixtureAnswers } from './support/turns'
 
 const CASE = 'test_task_done_preserves_dirty_worktree'
 
 // case-contract: test_task_done_preserves_dirty_worktree | Moving a reviewed task to Done removes its managed worktree and keeps its branch and target commit without committing or merging. When the worktree holds uncommitted changes the move is refused until the user confirms discarding them: declining keeps the task in Review with its files intact, and confirming removes them. A reviewed task stays in Review until it is moved; in the UI the Done drawer rests as a thin sliver beside, not over, the board columns (once a board wider than its window is scrolled to its trailing end) and just left of the board scroller, which keeps the window edge, opens only while a reviewed card is dragged, and returns to rest both after a card is dropped on Done and when a card is dropped back in place without moving the task.
 test('test_task_done_preserves_dirty_worktree', async ({ playhouse }) => {
   test.setTimeout(180_000)
-  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('status-transition-ui')
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   const primary = playhouse.repository('primary')
 
-  // A reviewed repository task. (The native case answers the fixture's questions in the
-  // conversation, which Electron 08 and 09 port; the CLI sends the same answers, then moves the
-  // waiting task to Review as the completed outcome would.)
+  // A reviewed repository task: its turn's questions are answered in the conversation and the
+  // turn reports the completed outcome (completeCurrentTaskWithFixtureAnswers).
   const taskID = playhouse.cli('task', 'create', '--title', 'Dirty done UI', '--prompt', 'Fixture task description.', '--repo', primary).id as string
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Complete this task.', '--mode', 'plan',
-    '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-  expect(playhouse.cli('task', 'move', taskID, 'Review').status).toBe('Review')
+  const app = await playhouse.launch()
+  const page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
+  expect(playhouse.cli('task', 'get', taskID).status).toBe('Review')
   const record = playhouse.cli('task', 'get', taskID).repositoryWorktrees[0]
   const path = record.worktreePath as string
   const branch = record.branch as string
@@ -27,9 +29,6 @@ test('test_task_done_preserves_dirty_worktree', async ({ playhouse }) => {
   const targetBefore = git(primary, 'rev-parse', 'main')
   const branchHead = git(path, 'rev-parse', 'HEAD')
 
-  const app = await playhouse.launch()
-  const page = await app.firstWindow()
-  page.on('pageerror', error => console.error(error))
   await expectTaskIn(page, 'Dirty done UI', 'Review')
   const card = page.getByTestId(`task-card-${taskID}`)
   await expectDoneDrawerResting(page, 'before any drag')

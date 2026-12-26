@@ -24,7 +24,8 @@ export async function renderedCount(page: Page): Promise<number> {
 export async function openTask(page: Page, title: string) {
   const target = card(page, title)
   await expect(target, `The card ${title} is on the board.`).toBeVisible({ timeout: 20_000 })
-  await target.click()
+  // Near the title, as a reader clicks a card: its center can hold a control (the pull request mode pill).
+  await target.click({ position: { x: 16, y: 12 } })
   await expect(page.getByTestId('task-conversation')).toBeVisible()
   await expect(page.getByTestId('task-view-title')).toHaveText(title)
 }
@@ -149,4 +150,31 @@ export async function revealWholeTranscript(page: Page, timeout = 90_000) {
     await wheel(page, -400)
   }
   throw Error(`The whole transcript should load; it shows ${await scrollValue(page)}`)
+}
+
+/**
+ * Clicks Stop as a separate gesture from the Send before it. The composer ignores a Stop that
+ * lands within the double-click interval of Send (ComposerStopProtection: the same click landing
+ * twice), so a Stop clicked faster than a person can is held back until that interval has passed.
+ */
+export async function clickStop(stop: Locator) {
+  await stop.page().waitForTimeout(600)
+  await stop.click()
+}
+
+/**
+ * The agent's question form is a transcript row, as native renders ConversationUserInputForm
+ * inline: inside the conversation's scroll view, below the message that asked for it (when
+ * named), and scrolled with the rest of the content.
+ */
+export async function expectInlineQuestionForm(page: Page, below?: string) {
+  const form = scrollView(page).getByTestId('conversation-user-input-request')
+  await expect(form, 'The question form should be a row of the transcript.').toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId('conversation-user-input-request'), 'There is one question form, in the transcript.').toHaveCount(1)
+  if (!below) return
+  const message = scrollView(page).getByRole('group', { name: below, exact: true }).last()
+  await expect.poll(async () => {
+    const [formBox, messageBox] = await Promise.all([form.boundingBox(), message.boundingBox()])
+    return !!formBox && !!messageBox && formBox.y >= messageBox.y + messageBox.height - 1
+  }, { timeout: 5_000, message: `The question form should follow "${below}" in the transcript.` }).toBe(true)
 }

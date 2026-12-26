@@ -84,9 +84,17 @@ extension PlayhouseBridgeRuntime {
             } else {
                 editedAt = nil
             }
+            // The window's own revision for this write (composer.draft write_requested's
+            // writeRevision), so its request and the store's write record share it.
+            let writeRevision = try (request.arguments["writeRevision"]?.decoded(String.self)).map { revision -> Date in
+                guard let seconds = Double(revision), seconds.isFinite else {
+                    throw BridgeCommandError(code: "invalid_argument", message: "Use a numeric write revision.")
+                }
+                return Date(timeIntervalSinceReferenceDate: seconds)
+            }
             return try Self.value(try await taskManager.saveDraft(
                 request.requiredUUID("taskID"), prompt: prompt, imageDataURLs: request.arguments["images"]?.strings ?? [],
-                ifCurrentDraftEditedAt: editedAt
+                editedAt: writeRevision, ifCurrentDraftEditedAt: editedAt
             ))
         case "task.comments.save":
             guard let json = request.arguments["comments"]?.string, let data = json.data(using: .utf8),

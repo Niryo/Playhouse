@@ -6,7 +6,7 @@
   label, value and hint describe that button; the card is an accessibility group. A right-click
   opens `menu` and raises onMenu with the chosen item's id; `meter` (0...1) fills a 4-point
   green-to-red strip along the leading edge from the bottom; onHover is told as the pointer
-  enters and leaves the whole card; `dragText` makes the card draggable, carrying that text.
+  enters and leaves the whole card (and when the card mounts under it); `dragText` makes the card draggable, carrying that text.
 -->
 <script lang="ts">
   import { ContextMenu } from 'bits-ui'
@@ -36,6 +36,14 @@
     if (node.events?.includes(event)) dispatch(node, event, value)
   }
 
+  // A card mounted (or remounted by a refresh) under a still pointer gets no pointerenter, so it
+  // reads the pointer's place itself; pointerover, which crossing any of its parts raises, keeps
+  // the hover told after the content under the pointer changes.
+  let surface = $state<HTMLElement | null>(null)
+  $effect(() => {
+    if (surface?.matches(':hover')) raise('onHover', 'true')
+  })
+
   function dragStart(event: DragEvent) {
     if (!dragText || !event.dataTransfer) return
     event.dataTransfer.setData('text/plain', dragText)
@@ -48,7 +56,9 @@
     {#snippet child({ props: triggerProps })}
       <div {...triggerProps} class="ph-atom card" data-atom="Card" role="group" style={frame}
         draggable={dragText ? 'true' : undefined} ondragstart={dragStart}
-        onpointerenter={() => raise('onHover', 'true')} onpointerleave={() => raise('onHover', 'false')}>
+        bind:this={surface}
+        onpointerenter={() => raise('onHover', 'true')} onpointerover={() => raise('onHover', 'true')}
+        onpointerleave={() => raise('onHover', 'false')}>
         <button type="button" class="chrome" data-testid={prop.testID || undefined} aria-label={prop.label}
           {...{ 'aria-description': prop.hint }} title={prop.help} data-accessibility-value={prop.value}
           onclick={() => raise('onPress')}></button>

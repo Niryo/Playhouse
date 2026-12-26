@@ -20,6 +20,18 @@ async function stopPlayhouse(playhouse: Playhouse, app: ElectronApplication) {
   playhouse.cli('daemon', 'shutdown')
 }
 
+/** sendFromComposer: types the message in the composer once it can take it, then presses Send. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 15_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
 /** The scroll view's frame. */
 const viewport = async (page: Page) => (await scrollView(page).boundingBox())!
 
@@ -48,16 +60,22 @@ test('test_transcript_rows_stay_with_older_messages', async ({ playhouse }) => {
   await stopPlayhouse(playhouse, app)
   seedLongHistory(playhouse, taskID, { switchAfterTurn: 10, latestCommentary: true })
   const anchor = 'item_long_history_assistant_10'
-  // OUTSTANDING: the native case also seeds two Goal achievements into the app's preferences
-  // (playhouse.codex.goal-achievement-timeline.<TASK>: "Goal achieved after the Codex turns" after
-  // the anchor, "Goal achieved during the latest turn" after item_long_history_commentary_60) and
-  // asserts their goal-achieved-banner rows. The Electron transcript has no Goal achievement rows
-  // and the history it reads carries no Goal timeline: the native timeline lives in the app's own
-  // preferences, so those seeds and assertions move with Goal mode (Electron 09).
+  // Two Goal achievements in the app's preferences: one after the anchor on the older page, one
+  // after the latest turn's folded commentary.
+  const olderGoal = 'Goal achieved after the Codex turns'
+  const foldedGoal = 'Goal achieved during the latest turn'
   app = await playhouse.launch()
   page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 20_000 })
+  await page.evaluate(({ key, entries }) => localStorage.setItem(key, JSON.stringify(entries)), {
+    key: `playhouse.codex.goal-achievement-timeline.${taskID.toUpperCase()}`,
+    entries: [
+      { id: 'goal-row-older', summary: olderGoal, afterMessageID: anchor },
+      { id: 'goal-row-folded', summary: foldedGoal, afterMessageID: 'item_long_history_commentary_60' }
+    ]
+  })
+  const goalRow = (summary: string) => page.getByTestId('conversation-scroll-view').getByTestId('goal-achieved-banner').filter({ hasText: summary })
 
   const boundaries = (history: any): string[] => (history.providerBoundaries ?? []).map((boundary: any) => `${boundary.provider ?? ''}|${boundary.afterMessageID ?? ''}`)
   const full = playhouse.cli('conversation', 'history', taskID)
@@ -79,21 +97,22 @@ test('test_transcript_rows_stay_with_older_messages', async ({ playhouse }) => {
     timeout: 20_000, message: "Reopening renders the newest page's latest turn."
   }).toBe(true)
   await expect(page.getByTestId('assistant-message-item_long_history_commentary_60'), "The latest turn's commentary is folded.").toHaveCount(0)
-  // The latest turn settles once the opening has measured its rows; its question stays above its
-  // answer. (Natively the folded commentary's Goal achievement sits between them: outstanding above.)
+  await expect(goalRow(foldedGoal), 'A goal achievement after folded commentary is still shown.').toHaveCount(1, { timeout: 5_000 })
+  // The latest turn settles once the opening has measured its rows.
   await page.waitForTimeout(1_000)
-  const [question, answer] = await frames(page, [latestQuestion, latestAnswer], 'The latest turn')
-  expect(question.y + question.height, 'The latest answer follows its question.').toBeLessThanOrEqual(answer.y)
+  const [question, folded, answer] = await frames(page, [latestQuestion, goalRow(foldedGoal), latestAnswer], 'The latest turn')
+  expect(question.y + question.height, 'It follows the latest question.').toBeLessThanOrEqual(folded.y)
+  expect(folded.y + folded.height, 'It sits above the answer, not after the newest message.').toBeLessThanOrEqual(answer.y)
   await expect(claudeDividers, 'A divider whose message is not loaded is not drawn.').toHaveCount(0)
+  await expect(goalRow(olderGoal), 'A goal achievement whose message is not loaded is not drawn.').toHaveCount(0)
   await attachScreenshot(page, CASE, 'newest-page-without-rows-from-older-messages')
 
-  // The native case sends this from the composer, which Electron 09 ports; the CLI sends it and
-  // the open window follows the turn.
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Tell me a very short dog story.')
+  await sendFromComposer(page, 'Tell me a very short dog story.')
   const reply = page.locator('[data-testid^="assistant-message-"][aria-label^="BISCUIT-7"]')
   await expect(reply.first(), "The new turn's reply arrives.").toBeAttached({ timeout: 20_000 })
   await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 60_000, message: 'The new turn settles.' }).toBe(true)
   await expect(claudeDividers, 'A new message does not pull the older divider after it.').toHaveCount(0)
+  await expect(goalRow(olderGoal), 'A new message does not pull the older goal achievement after it.').toHaveCount(0)
   expect(boundaries(playhouse.cli('conversation', 'history', taskID))).toEqual([`claude|${anchor}`])
   await attachScreenshot(page, CASE, 'new-message-without-rows-from-older-messages-below-it')
 
@@ -101,12 +120,14 @@ test('test_transcript_rows_stay_with_older_messages', async ({ playhouse }) => {
   expect(await scrollTranscriptUntilExists(page, divider), 'Scrolling up loads the older page and shows the divider.').toBe(true)
   const codexAnswer = page.getByTestId(`assistant-message-${anchor}`)
   const nextQuestion = page.getByTestId('user-message-item_long_history_user_11')
-  const [codexBox, dividerBox, nextBox] = await frames(page, [codexAnswer, divider, nextQuestion], "The divider's neighbours render with it")
+  const [codexBox, dividerBox, olderBox, nextBox] = await frames(page, [codexAnswer, divider, goalRow(olderGoal), nextQuestion],
+    "The divider's neighbours and goal achievement render with it")
   expect(codexBox.y + codexBox.height, 'The divider follows the last Codex message.').toBeLessThanOrEqual(dividerBox.y)
-  expect(dividerBox.y + dividerBox.height, 'The divider sits before the next question.').toBeLessThanOrEqual(nextBox.y)
+  expect(dividerBox.y + dividerBox.height, 'The goal achievement follows the divider recorded with it.').toBeLessThanOrEqual(olderBox.y)
+  expect(olderBox.y + olderBox.height, 'Both sit before the next question.').toBeLessThanOrEqual(nextBox.y)
   await expect(claudeDividers, 'The undone switch pair adds no second divider.').toHaveCount(1)
   await expect(codexDivider, 'No Switched to Codex divider is drawn for the undone switch.').toHaveCount(0)
-  await attachScreenshot(page, CASE, 'divider-after-the-last-codex-message')
+  await attachScreenshot(page, CASE, 'divider-and-goal-achievement-after-the-last-codex-message')
   await attachElementScreenshot(divider, CASE, 'conversation-switched-to-claude-divider')
 })
 
@@ -121,8 +142,7 @@ test('test_conversation_settled_history_renders_lazily', async ({ playhouse }) =
   const title = 'Lazy long history'
   const taskID = playhouse.createTaskFixture(title, { roots: [playhouse.repository('primary')] })
   await openTask(page, title)
-  // The native case sends this from the composer, which Electron 09 ports; the CLI sends it.
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Create a long history.')
+  await sendFromComposer(page, 'Create a long history.')
   await expect.poll(async () => (await page.getByTestId('codex-working-duration').count()) === 0 && noTurnIsRunning(playhouse), {
     timeout: 30_000, message: 'The sent turn should settle before earlier history is seeded.'
   }).toBe(true)

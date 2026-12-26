@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
-import { join, resolve } from 'node:path'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
+import { basename, extname, join, resolve } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
 import { tmpdir } from 'node:os'
@@ -372,6 +374,72 @@ app.whenReady().then(() => {
       owned.delete(token)
       if (!contents.isDestroyed()) contents.send('conversation-watch-ended', token, watched)
     })
+  })
+  // The composer's operations and the turns it runs, each through the daemon's shared managers.
+  // A window event the daemon records under the action that caused it (diagnostics record).
+  ipcMain.handle('record-diagnostic', (event, diagnostic, actionID) => {
+    authorize(event)
+    return daemon.recordDiagnostic(diagnostic, actionID)
+  })
+  ipcMain.handle('conversation', (event, operation) => {
+    authorize(event)
+    return daemon.conversation(operation)
+  })
+  const turns = new Map<Electron.WebContents, Map<string, () => void>>()
+  ipcMain.handle('run-turn', (event, request, token) => {
+    authorize(event)
+    if (typeof token !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(token)) throw Error('Invalid turn')
+    const contents = event.sender
+    let owned = turns.get(contents)
+    if (!owned) {
+      const created = new Map<string, () => void>()
+      owned = created
+      turns.set(contents, created)
+      contents.once('destroyed', () => {
+        for (const stop of created.values()) stop()
+        turns.delete(contents)
+      })
+    }
+    const turn = daemon.runTurn(request, update => {
+      if (!contents.isDestroyed()) contents.send('turn-event', token, update)
+    })
+    owned.set(token, turn.stop)
+    void turn.done.then(result => {
+      owned.delete(token)
+      if (!contents.isDestroyed()) contents.send('turn-ended', token, result)
+    })
+  })
+  ipcMain.handle('unwatch-turn', (event, token) => {
+    authorize(event)
+    turns.get(event.sender)?.get(token)?.()
+    turns.get(event.sender)?.delete(token)
+  })
+  // The pasteboard (Platform.services' clipboard): Copy on a queued follow-up.
+  ipcMain.handle('copy-text', (event, text: unknown) => {
+    authorize(event)
+    if (typeof text === 'string' && text.length <= 1_000_000) clipboard.writeText(text)
+  })
+  // The attach button's panel: images only, as natively (ConversationComposerFlow.chooseAttachments).
+  ipcMain.handle('choose-images', async event => {
+    authorize(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: 'Attach files', buttonLabel: 'Attach', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images', extensions: imageExtensions }]
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    if (result.canceled) return { images: [], errors: [] }
+    return encodeAttachments(await Promise.all(result.filePaths.slice(0, maxEncodedFiles).map(async path => ({
+      name: basename(path), bytes: imageExtensions.includes(extname(path).slice(1).toLowerCase()) ? await readFile(path).catch(() => undefined) : undefined
+    }))))
+  })
+  ipcMain.handle('encode-images', (event, files) => {
+    authorize(event)
+    if (!Array.isArray(files) || files.length > 64) throw Error('Invalid images')
+    return encodeAttachments(files.slice(0, maxEncodedFiles).map(file => ({
+      name: typeof file?.name === 'string' ? file.name.slice(0, 500) : 'image',
+      bytes: file?.bytes instanceof Uint8Array && file.bytes.length <= 200_000_000 ? Buffer.from(file.bytes) : undefined
+    })))
   })
   ipcMain.handle('unwatch-conversation', (event, token) => {
     authorize(event)

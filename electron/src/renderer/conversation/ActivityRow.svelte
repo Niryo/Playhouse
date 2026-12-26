@@ -34,7 +34,8 @@
   /** ConversationActivity.durationLabel. */
   const duration = $derived.by(() => {
     if (activity.durationMs !== undefined) return `Duration · ${activity.durationMs} ms`
-    if (running) return `Running · ${Math.max(0, Math.round(now - Date.parse(activity.startedAt!)))} ms`
+    // The transcript's clock ticks each second; a row that starts between ticks reads the time itself.
+    if (running) return `Running · ${Math.max(0, Math.round(Math.max(now, Date.now()) - Date.parse(activity.startedAt!)))} ms`
     return undefined
   })
   const detail = $derived(activity.detail?.trim() ? activity.detail : '')
