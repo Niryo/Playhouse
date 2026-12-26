@@ -290,11 +290,16 @@ package struct AtomMeter: PHView {
 /// rather than the marker's appearance: a lazy stack inside a scroll view
 /// nested in another one (a catalog page) never makes a scrolled-to marker
 /// appear.
+///
+/// `onZoom` makes it an image viewer's: vertical wheel steps go to it instead of scrolling
+/// and it returns the ratio of the new zoom to the old, the point under the pointer stays in
+/// place, and on macOS dragging the content with the mouse pans it. Its content must be laid
+/// out centered in the viewport where it is smaller than it.
 package struct AtomScroll<Content: PHView>: PHView {
     package var props = ScrollProps()
     package var common = AtomCommon()
     package var onEndReached: (() -> Void)?
-    package var onVerticalWheel: ((Double) -> Void)?
+    package var onZoom: ((Double) -> Double)?
     @PHViewBuilder package var content: () -> Content
     @PHState private var viewportHeight: CGFloat?
     /// Only whether the end is in view is state, so scrolling redraws nothing.
@@ -305,9 +310,9 @@ package struct AtomScroll<Content: PHView>: PHView {
     package var body: some PHView {
         surface
             .modifier(Applied(when: props.maxHeight != nil) { $0.frame(maxHeight: CGFloat(props.maxHeight ?? 0)) })
-            .modifier(Applied(when: onVerticalWheel != nil) { $0.scrollIndicators(.visible) })
+            .modifier(Applied(when: onZoom != nil) { $0.scrollIndicators(.visible) })
             .background {
-                if let onVerticalWheel { PHVerticalWheelMonitor(action: onVerticalWheel) }
+                if let onZoom { PHZoomPanMonitor(zoom: onZoom) }
             }
             .atomCommon(common, atom: .scroll)
     }
@@ -409,11 +414,11 @@ package struct AtomScroll<Content: PHView>: PHView {
     }
 
     package init(props: ScrollProps = ScrollProps(), common: AtomCommon = AtomCommon(), onEndReached: (() -> Void)? = nil,
-                 onVerticalWheel: ((Double) -> Void)? = nil, @PHViewBuilder content: @escaping () -> Content) {
+                 onZoom: ((Double) -> Double)? = nil, @PHViewBuilder content: @escaping () -> Content) {
         self.props = props
         self.common = common
         self.onEndReached = onEndReached
-        self.onVerticalWheel = onVerticalWheel
+        self.onZoom = onZoom
         self.content = content
     }
 }

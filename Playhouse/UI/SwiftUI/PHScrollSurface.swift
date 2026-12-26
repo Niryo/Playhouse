@@ -146,34 +146,49 @@ extension PHView {
     }
 }
 
-/// Routes wheel motion over the view to its zoom action and leaves horizontal scrolling available.
-package struct PHVerticalWheelMonitor: NSViewRepresentable {
-    package let action: (Double) -> Void
+/// Makes the scroll view it sits behind behave like an image viewer's: vertical wheel motion
+/// over it goes to `zoom`, which returns the ratio of the new zoom to the old, and the content
+/// point under the pointer stays in place; dragging the content with the mouse pans it.
+/// Horizontal scrolling and the scrollers still work. The content must be centered in the
+/// document where it is smaller than the viewport.
+package struct PHZoomPanMonitor: NSViewRepresentable {
+    package let zoom: (Double) -> Double
 
     package func makeNSView(context: Context) -> MonitorView { MonitorView() }
-    package func updateNSView(_ view: MonitorView, context: Context) { view.action = action }
+    package func updateNSView(_ view: MonitorView, context: Context) { view.zoom = zoom }
 
     package static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
         view.stopMonitoring()
     }
 
     package final class MonitorView: NSView {
-        var action: ((Double) -> Void)?
+        var zoom: ((Double) -> Double)?
         private var monitor: Any?
+        private var pan: Pan?
+        private var anchorGeneration = 0
+
+        /// A drag in progress: the scroll view, where the pointer went down and the clip origin then.
+        private struct Pan {
+            weak var scrollView: NSScrollView?
+            let pointer: NSPoint
+            let origin: NSPoint
+            var moved = false
+        }
 
         package override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stopMonitoring()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            let events: NSEvent.EventTypeMask = [.scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp]
+            monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
                 MainActor.assumeIsolated {
-                    guard let self, event.window === self.window,
-                          self.bounds.contains(self.convert(event.locationInWindow, from: nil)),
-                          abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return event }
-                    if event.momentumPhase.isEmpty {
-                        self.action?(event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 25 : event.deltaY)
+                    guard let self, event.window === self.window else { return event }
+                    switch event.type {
+                    case .scrollWheel: return self.wheel(event)
+                    case .leftMouseDown: return self.beginPan(event)
+                    case .leftMouseDragged: return self.continuePan(event)
+                    default: return self.endPan(event)
                     }
-                    return nil
                 }
             }
         }
@@ -181,13 +196,194 @@ package struct PHVerticalWheelMonitor: NSViewRepresentable {
         func stopMonitoring() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+            if pan?.moved == true { NSCursor.pop() }
+            pan = nil
+            clearPendingAnchor()
+        }
+
+        private func contains(_ event: NSEvent) -> Bool {
+            bounds.contains(convert(event.locationInWindow, from: nil))
+        }
+
+        /// The scroll view under the pointer. This view sits behind it, not inside it, so it is
+        /// found from the window's hit test rather than `enclosingScrollView`.
+        private func scrollView(at event: NSEvent) -> (NSScrollView, hitScroller: Bool)? {
+            // `hitTest` takes a point in the superview's coordinates, which for the content view
+            // are the window's.
+            guard let hit = window?.contentView?.hitTest(event.locationInWindow) else { return nil }
+            var view: NSView? = hit
+            var hitScroller = false
+            while let current = view {
+                if current is NSScroller { hitScroller = true }
+                if let scrollView = current as? NSScrollView { return (scrollView, hitScroller) }
+                view = current.superview
+            }
+            return nil
+        }
+
+        private func wheel(_ event: NSEvent) -> NSEvent? {
+            guard contains(event) else { return event }
+            guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else {
+                // Scrolling sideways ends the zoom gesture, so its anchor no longer pulls back.
+                clearPendingAnchor()
+                return event
+            }
+            if event.momentumPhase.isEmpty {
+                // Steps of one gesture keep its first anchor, read from the layout on screen when
+                // it started, and add their ratios to it.
+                let anchor = pendingAnchor ?? scrollView(at: event).flatMap { zoomAnchor(in: $0.0, event: event) }
+                guard let ratio = zoom?(event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 25 : event.deltaY),
+                      var anchor else { return nil }
+                anchor.ratio *= ratio
+                keepAnchor(anchor)
+            }
+            return nil
+        }
+
+        /// The layout a zoom started from: the scroll offset, document and viewport sizes, the
+        /// pointer's place in the viewport, and the ratio of the zoom applied since.
+        private struct ZoomAnchor {
+            weak var scrollView: NSScrollView?
+            let offset: NSPoint
+            let documentSize: NSSize
+            let viewportSize: NSSize
+            let pointer: NSPoint
+            var ratio: Double = 1
+        }
+
+        private var pendingAnchor: ZoomAnchor?
+        private var anchorObserver: NSObjectProtocol?
+
+        private func zoomAnchor(in scrollView: NSScrollView, event: NSEvent) -> ZoomAnchor? {
+            guard let documentView = scrollView.documentView else { return nil }
+            let clipView = scrollView.contentView
+            let inDocument = documentView.convert(event.locationInWindow, from: nil)
+            return ZoomAnchor(
+                scrollView: scrollView,
+                offset: clipView.bounds.origin,
+                documentSize: documentView.frame.size,
+                viewportSize: clipView.bounds.size,
+                pointer: NSPoint(x: inDocument.x - clipView.bounds.minX, y: inDocument.y - clipView.bounds.minY)
+            )
+        }
+
+        /// The zoom action resizes the content on a later SwiftUI layout pass, possibly in more than
+        /// one step when wheel events arrive quickly. Each time the document resizes until the
+        /// wheel has been still for a moment, scroll so the content point that was under the
+        /// pointer is under it again.
+        private func keepAnchor(_ anchor: ZoomAnchor) {
+            pendingAnchor = anchor
+            anchorGeneration += 1
+            let generation = anchorGeneration
+            if anchorObserver == nil, let documentView = anchor.scrollView?.documentView {
+                documentView.postsFrameChangedNotifications = true
+                anchorObserver = NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification, object: documentView, queue: nil
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.applyPendingAnchor() }
+                }
+            }
+            // The layout can also have landed already, before the observer was in place.
+            DispatchQueue.main.async { [weak self] in self?.applyPendingAnchor() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.anchorGeneration == generation else { return }
+                self.applyPendingAnchor()
+                self.clearPendingAnchor()
+            }
+        }
+
+        private func applyPendingAnchor() {
+            guard let anchor = pendingAnchor, let scrollView = anchor.scrollView,
+                  let documentView = scrollView.documentView else { return }
+            let size = documentView.frame.size
+            let x = Self.anchoredOffset(offset: anchor.offset.x, pointer: anchor.pointer.x, document: anchor.documentSize.width,
+                                        newDocument: size.width, viewport: anchor.viewportSize.width, ratio: anchor.ratio)
+            let y = Self.anchoredOffset(offset: anchor.offset.y, pointer: anchor.pointer.y, document: anchor.documentSize.height,
+                                        newDocument: size.height, viewport: anchor.viewportSize.height, ratio: anchor.ratio)
+            Self.scroll(scrollView, to: NSPoint(x: x, y: y))
+        }
+
+        private func clearPendingAnchor() {
+            pendingAnchor = nil
+            if let anchorObserver { NotificationCenter.default.removeObserver(anchorObserver) }
+            anchorObserver = nil
+        }
+
+        /// The offset along one axis that keeps the content point under the pointer after the
+        /// content scaled by `ratio`. The document is the content, or the viewport with the
+        /// content centered in it where the content is smaller. Content that fits before and
+        /// after needs no offset.
+        private static func anchoredOffset(offset: CGFloat, pointer: CGFloat, document: CGFloat, newDocument: CGFloat,
+                                           viewport: CGFloat, ratio: Double) -> CGFloat {
+            let ratio = CGFloat(ratio)
+            let content: CGFloat
+            if document > viewport + 0.5 {
+                content = document
+            } else if newDocument > viewport + 0.5, ratio > 0 {
+                content = newDocument / ratio
+            } else {
+                return 0
+            }
+            let inContent = offset + pointer - max(0, (viewport - content) / 2)
+            return ratio * inContent + max(0, (viewport - content * ratio) / 2) - pointer
+        }
+
+        private func beginPan(_ event: NSEvent) -> NSEvent? {
+            pan = nil
+            guard contains(event), let (scrollView, hitScroller) = scrollView(at: event), !hitScroller,
+                  isScrollable(scrollView) else { return event }
+            // A drag ends the zoom gesture, so its anchor no longer pulls the content back.
+            clearPendingAnchor()
+            pan = Pan(scrollView: scrollView, pointer: event.locationInWindow, origin: scrollView.contentView.bounds.origin)
+            return event
+        }
+
+        private func continuePan(_ event: NSEvent) -> NSEvent? {
+            guard var pan, let scrollView = pan.scrollView else { return event }
+            if !pan.moved {
+                pan.moved = true
+                NSCursor.closedHand.push()
+            }
+            self.pan = pan
+            // Window coordinates grow upward and the document's downward, so the content follows
+            // the pointer when the horizontal offset moves against it and the vertical with it.
+            let point = event.locationInWindow
+            Self.scroll(scrollView, to: NSPoint(x: pan.origin.x - (point.x - pan.pointer.x),
+                                                y: pan.origin.y + (point.y - pan.pointer.y)))
+            return nil
+        }
+
+        private func endPan(_ event: NSEvent) -> NSEvent? {
+            guard let pan else { return event }
+            self.pan = nil
+            // The view under the pointer saw the press, so it also gets the release.
+            if pan.moved { NSCursor.pop() }
+            return event
+        }
+
+        private func isScrollable(_ scrollView: NSScrollView) -> Bool {
+            guard let documentView = scrollView.documentView else { return false }
+            let viewport = scrollView.contentView.bounds.size
+            return documentView.frame.width > viewport.width + 0.5 || documentView.frame.height > viewport.height + 0.5
+        }
+
+        /// Scrolls to `origin`, kept within the document.
+        private static func scroll(_ scrollView: NSScrollView, to origin: NSPoint) {
+            guard let documentView = scrollView.documentView else { return }
+            let clipView = scrollView.contentView
+            let maxX = max(0, documentView.frame.width - clipView.bounds.width)
+            let maxY = max(0, documentView.frame.height - clipView.bounds.height)
+            let target = NSPoint(x: min(maxX, max(0, origin.x)), y: min(maxY, max(0, origin.y)))
+            guard target != clipView.bounds.origin else { return }
+            clipView.scroll(to: target)
+            scrollView.reflectScrolledClipView(clipView)
         }
 
         package override func hitTest(_ point: NSPoint) -> NSView? { nil }
         package override func isAccessibilityElement() -> Bool { false }
     }
 
-    package init(action: @escaping (Double) -> Void) { self.action = action }
+    package init(zoom: @escaping (Double) -> Double) { self.zoom = zoom }
 }
 
 /// A found scroll view, which a controller turns into its `PHScrollSurface` once.

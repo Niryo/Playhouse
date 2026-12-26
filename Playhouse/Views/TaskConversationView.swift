@@ -1368,7 +1368,7 @@ private struct ConversationImageViewer: PHView {
         return AtomScroll(
             props: ScrollProps(axis: "both", directContent: true),
             common: AtomCommon(testID: "zoomable-chat-image", width: viewport.width, height: viewport.height),
-            onVerticalWheel: zoomWithWheel
+            onZoom: zoomWithWheel
         ) {
             AtomStack(
                 props: StackProps(axis: "v", align: "center"),
@@ -1383,9 +1383,14 @@ private struct ConversationImageViewer: PHView {
         }
     }
 
-    private func zoomWithWheel(_ steps: Double) {
+    /// Returns the ratio of the new scale to the old, for the scroll view to keep the point under
+    /// the pointer in place.
+    private func zoomWithWheel(_ steps: Double) -> Double {
         let factor = pow(1.25, min(3, max(-3, steps)))
-        zoom = boundedScale(scale * factor)
+        let old = scale
+        let new = boundedScale(old * factor)
+        zoom = new
+        return new / old
     }
 
     private func resizeHandle(_ edge: String, vertical: Bool, direction: Double) -> some PHView {
