@@ -22,6 +22,26 @@ async function expectAutomaticMessageBubble(page: Page, playhouse: Playhouse, ta
   return bubble
 }
 
+/** sendFromComposer: types the message in the composer, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
+/** setPlanMode: the Plan button turns plan mode on or off. */
+async function setPlanMode(page: Page, on: boolean) {
+  const plan = page.getByTestId('conversation-plan-button')
+  await expect(plan, 'The composer should show its Plan button.').toBeVisible({ timeout: 10_000 })
+  if ((await plan.getAttribute('data-accessibility-value') === 'On') !== on) await plan.click()
+  await expect(plan, `The Plan button should turn plan mode ${on ? 'on' : 'off'}.`).toHaveAttribute('data-accessibility-value', on ? 'On' : 'Off', { timeout: 5_000 })
+}
+
 /** relaunchApp: the window closes and opens again on the same profile and daemon. */
 async function relaunch(playhouse: Playhouse, app: Awaited<ReturnType<Playhouse['launch']>>) {
   await app.close()
@@ -45,11 +65,10 @@ test('test_codex_message_timestamps', async ({ playhouse }) => {
   const title = 'Codex timestamp UI'
   const taskID = playhouse.createTaskFixture(title, { roots: [playhouse.repository('primary')] })
   await openTask(page, title)
-  // The native case sends this from the composer, which Electron 09 ports; the CLI sends it and
-  // the open window follows the turn.
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Check message time.')
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 20_000, message: 'The turn should settle before its stored time is read.' }).toBe(true)
+  await sendFromComposer(page, 'Check message time.')
   const storedReply = () => (playhouse.cli('conversation', 'history', taskID).messages as any[]).filter(message => message.role === 'assistant').at(-1)
+  // The composer's send reaches the daemon asynchronously: the turn has run once its reply is stored.
+  await expect.poll(() => !!storedReply() && noTurnIsRunning(playhouse), { timeout: 20_000, message: 'The turn should settle before its stored time is read.' }).toBe(true)
   const reply = storedReply()
   expect(reply, 'The turn stored a reply.').toBeTruthy()
   const recordedAt = Date.parse(reply.createdAt)
@@ -96,10 +115,11 @@ test('test_claude_long_automatic_notice_is_compact', async ({ playhouse }) => {
     expect(id, 'History holds the message.').toBeTruthy()
     return id
   }
-  /** sendTurn: the native case sends from the composer, which Electron 09 ports; the CLI sends it. */
+  /** sendTurn: sends from the composer and waits for the fixture's turn to finish. */
   async function sendTurn(prompt: string, count: number) {
-    playhouse.cli('conversation', 'send', taskID, '--message', prompt)
-    await expect.poll(() => fixtureTurnCount(executable, prompt) === count && noTurnIsRunning(playhouse), {
+    await sendFromComposer(page, prompt)
+    await expect.poll(async () => fixtureTurnCount(executable, prompt) === count && noTurnIsRunning(playhouse) &&
+      await page.getByTestId('pause-response-button').count() === 0, {
       timeout: 30_000, message: `The turn ${prompt} should finish.`
     }).toBe(true)
   }
@@ -118,11 +138,10 @@ test('test_claude_long_automatic_notice_is_compact', async ({ playhouse }) => {
   await expect(page.getByTestId(`automatic-message-toggle-${shortID}`), 'A short notice has no expand control.').toHaveCount(0)
 
   // A long notice, streamed into the open task while its turn still runs: collapsed to its preview.
-  // (The native case sends it from the composer; here the CLI sends it and the window follows the turn.)
   const hold = `${executable}.handoff-notice`
   writeFileSync(`${hold}-pause`, '')
-  const turn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', longPrompt)
   try {
+    await sendFromComposer(page, longPrompt)
     await expect.poll(() => existsSync(`${hold}-ready`), { timeout: 20_000, message: 'The fixture holds the turn after the notice.' }).toBe(true)
     const streamedToggle = toggles.first()
     const streamedPreview = page.locator('[data-testid^="automatic-message-preview-"]').first()
@@ -149,7 +168,6 @@ test('test_claude_long_automatic_notice_is_compact', async ({ playhouse }) => {
     await expect.poll(() => fixtureTurnCount(executable, longPrompt) === 1 && noTurnIsRunning(playhouse), {
       timeout: 30_000, message: 'The long notice turn should finish.'
     }).toBe(true)
-    expect((await turn.finish()).response.ok).toBe(true)
     for (const suffix of ['-pause', '-ready', '-release']) rmSync(hold + suffix, { force: true })
     const longBubble = await expectAutomaticMessageBubble(page, playhouse, taskID, 'Handoff context ends here.', 'Claude Code')
     const longID = historyMessageID(message => String(message.text ?? '').includes('Handoff context ends here.'))
@@ -161,10 +179,7 @@ test('test_claude_long_automatic_notice_is_compact', async ({ playhouse }) => {
     const preview = page.getByTestId(`automatic-message-preview-${longID}`)
     const toggle = page.getByTestId(`automatic-message-toggle-${longID}`)
     await expect(toggle, 'The reloaded notice keeps its control.').toBeAttached({ timeout: 10_000 })
-    // Outstanding (Electron 09): the native window sends this turn itself and streams the notice
-    // under a streamed id before history gives it its own. A window following a CLI-sent turn
-    // reads the turn's history as it starts (as the native watcher does), so the notice can
-    // arrive with its history id; the check returns with the composer's send.
+    expect(streamedToggleID, 'The notice was expanded under its streamed id, before history gave it its own.').not.toBe(`automatic-message-toggle-${longID}`)
     await expect(toggle, "Expanding the streamed notice survives the turn's reload.").toHaveAttribute('data-accessibility-value', 'expanded')
     await expect(toggle).toHaveAttribute('aria-label', 'Collapse automatic message')
     await expect(preview).toHaveCount(0)
@@ -226,11 +241,11 @@ test('test_conversation_read_positions_messages_and_tools', async ({ playhouse }
   const waitForTurn = (message: string) => expect.poll(() =>
     playhouse.claudeTurns(executable).some(turn => String(turn.userText ?? '').endsWith(message)) &&
     playhouse.cli('task', 'get', taskID).status !== 'In Progress', { timeout: 45_000, message: `The turn for ${message} should finish.` }).toBe(true)
-  // The native case turns Plan mode on in the composer and sends from it, then turns it off for
-  // the second message; Electron 09 ports the composer, so the CLI sends each with its mode.
-  playhouse.cli('conversation', 'send', taskID, '--message', firstMessage, '--mode', 'plan')
+  await setPlanMode(page, true)
+  await sendFromComposer(page, firstMessage)
   await waitForTurn(firstMessage)
-  playhouse.cli('conversation', 'send', taskID, '--message', secondMessage, '--mode', 'default')
+  await setPlanMode(page, false)
+  await sendFromComposer(page, secondMessage)
   await waitForTurn(secondMessage)
 
   const outline = playhouse.cli('conversation', 'outline', taskID)

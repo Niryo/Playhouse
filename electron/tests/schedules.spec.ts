@@ -9,9 +9,7 @@ import { expect, test, type Playhouse } from './support/playhouse'
  * button, hint and Send in schedule mode, the board's clock badge, ticks, and the Scheduled Tasks
  * popover. Scheduling and firing go through the shared board manager and ConversationManager.send,
  * so one representative provider (Claude, through its protocol fixture) covers them, as the
- * native cases do. Sending a message from the composer, the transcript and the draft's autosave
- * belong to the conversation ports; where the native case sends by hand, this one sends through
- * the CLI and the parity matrix lists the composer step as outstanding.
+ * native cases do. Where the native case sends by hand, this one sends from the composer too.
  */
 
 const cmd = process.platform === 'linux' ? 'Control' : 'Meta'
@@ -124,7 +122,7 @@ test('test_schedule_one_time_task_fires_when_due', async ({ playhouse }) => {
   await replaceComposerText(page, 'Tell me a story.')
   const send = el('send-message-button')
   await expect(send, 'Send sends until a schedule is set.').toHaveAttribute('aria-label', 'Send message')
-  await expect(send, 'Plain Send stays disabled until the composer port (Electron 09) makes it send.').toBeDisabled()
+  await expect(send, 'Send sends the typed message.').toBeEnabled()
   const scheduleButton = el('schedule-task-button')
   await expect(scheduleButton).toHaveAttribute('data-accessibility-value', 'Off')
 
@@ -143,7 +141,7 @@ test('test_schedule_one_time_task_fires_when_due', async ({ playhouse }) => {
   await el('schedule-remove-button').click()
   await expect(el('schedule-hint')).toHaveCount(0)
   await expect(send, 'Removing the schedule returns Send to sending.').toHaveAttribute('aria-label', 'Send message', { timeout: 5_000 })
-  await expect(send, 'Plain Send stays disabled until the composer port (Electron 09) makes it send.').toBeDisabled()
+  await expect(send, 'Send sends the typed message.').toBeEnabled()
   await expect(scheduleButton).toHaveAttribute('data-accessibility-value', 'Off')
   await attachScreenshot(page, ONCE, 'removing-the-schedule-turns-the-clock-off-and-send-back-to-sending')
   await openScheduleHint(page)
@@ -216,8 +214,8 @@ test('test_schedule_one_time_task_fires_when_due', async ({ playhouse }) => {
   expect(record(playhouse, taskID).status, 'Scheduling keeps the existing task state.').toBe('Review')
   const composer = el('message-composer')
   await expect(send, 'After scheduling a message, Send sends again.').toHaveAttribute('aria-label', 'Send message', { timeout: 5_000 })
-  await expect(send, 'Plain Send stays disabled until the composer port (Electron 09) makes it send.').toBeDisabled()
-  await expect(composer, 'The scheduled message stays in the composer.').toHaveValue('Send a scheduled follow-up.')
+  await expect(send, 'Send sends the typed message.').toBeEnabled()
+  await expect(composer, 'The scheduled message stays in the composer.').toHaveText('Send a scheduled follow-up.')
   await expect.poll(() => record(playhouse, taskID).savedPrompt, { timeout: 10_000, message: 'The scheduled message is saved as the draft.' }).toBe('Send a scheduled follow-up.')
   await expect(el('schedule-task-button')).toHaveAttribute('data-accessibility-value', 'On')
   await attachScreenshot(page, ONCE, 'existing-conversation-with-a-scheduled-follow-up')
@@ -265,10 +263,9 @@ test('test_schedule_missed_beyond_grace_is_blocked', async ({ playhouse }) => {
 
   await openTask(page, 'Missed once')
   const composer = el('message-composer')
-  await expect(composer, 'The missed prompt waits in the composer.').toHaveValue('Tell me a story.', { timeout: 10_000 })
+  await expect(composer, 'The missed prompt waits in the composer.').toHaveText('Tell me a story.', { timeout: 10_000 })
   await attachScreenshot(page, MISSED, 'the-missed-prompt-waits-in-the-composer')
-  // Sending the draft from the composer belongs to the conversation port (outstanding); the CLI sends it.
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Tell me a story.')
+  await el('send-message-button').click()
   await expect.poll(() => record(playhouse, taskID).status, { timeout: 60_000, message: 'Sending the draft runs the task.' }).toBe('Review')
   expect(playhouse.claudePrompts(claude)).toContain('Tell me a story.')
 
@@ -499,7 +496,7 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await expect(el(`scheduled-task-summary-${taskID}`)).toHaveText(/^Fridays at 17:15/, { timeout: 10_000 })
   await el(`scheduled-task-open-${taskID}`).click()
   const composer = el('message-composer')
-  await expect(composer, 'Editing shows the confirmed prompt.').toHaveValue('Summarize the week.', { timeout: 10_000 })
+  await expect(composer, 'Editing shows the confirmed prompt.').toHaveText('Summarize the week.', { timeout: 10_000 })
   await expect(el('plugin-surface-scheduled-tasks'), 'Opening a schedule closes the popover.').toHaveCount(0)
   await expect(el('schedule-task-button')).toHaveAttribute('data-accessibility-value', 'On')
   await expect(send, 'Send stays in schedule mode while editing.').toHaveAttribute('aria-label', 'Schedule task')
@@ -562,7 +559,7 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   const onceRow = el(`scheduled-task-open-${onceID}`)
   await expect(onceRow, 'The popover lists the new one-time schedule.').toBeVisible({ timeout: 10_000 })
   await onceRow.click()
-  await expect(composer).toHaveValue('Tell me a story.', { timeout: 10_000 })
+  await expect(composer).toHaveText('Tell me a story.', { timeout: 10_000 })
   // Done on an already scheduled task saves the edited time at once, without Send.
   const savedAt = scheduledAt(playhouse, onceID)!
   const movedAt = await moveScheduledTimeInHint(page)
@@ -582,12 +579,11 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   // Remove clears the saved schedule too, so the clock goes off with Send.
   await el('schedule-remove-button').click()
   await expect(send).toHaveAttribute('aria-label', 'Send message', { timeout: 5_000 })
-  await expect(send, 'Plain Send stays disabled until the composer port (Electron 09) makes it send.').toBeDisabled()
+  await expect(send, 'Send sends the typed message.').toBeEnabled()
   await expect.poll(() => record(playhouse, onceID).schedule ?? null, { timeout: 10_000, message: 'Remove clears the saved schedule.' }).toBeNull()
   await expect(el('schedule-task-button'), 'Removing a saved schedule turns the clock off.').toHaveAttribute('data-accessibility-value', 'Off')
-  await expect(composer, 'Removing keeps the prompt in the composer.').toHaveValue('Tell me a story.')
-  // Sending from the composer belongs to the conversation port (outstanding); the CLI sends it now.
-  playhouse.cli('conversation', 'send', onceID, '--message', 'Tell me a story.')
+  await expect(composer, 'Removing keeps the prompt in the composer.').toHaveText('Tell me a story.')
+  await send.click()
   await expect.poll(() => record(playhouse, onceID).status, { timeout: 60_000, message: 'Send runs the task now.' }).toBe('Review')
   expect(record(playhouse, onceID).schedule, 'A task run after Remove has no schedule.').toBeUndefined()
   const sent = playhouse.claudePrompts(claude).length
@@ -603,8 +599,8 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await send.click()
   await expect.poll(() => record(playhouse, onceID).schedule?.prompt, { timeout: 10_000 }).toBe('Send a scheduled follow-up.')
   await expect(send, 'After scheduling a message, Send sends again.').toHaveAttribute('aria-label', 'Send message', { timeout: 5_000 })
-  await expect(send, 'Plain Send stays disabled until the composer port (Electron 09) makes it send.').toBeDisabled()
-  await expect(composer, 'The scheduled message stays in the composer.').toHaveValue('Send a scheduled follow-up.')
+  await expect(send, 'Send sends the typed message.').toBeEnabled()
+  await expect(composer, 'The scheduled message stays in the composer.').toHaveText('Send a scheduled follow-up.')
   // A mid-month time again, then reopen so the conversation loads the saved schedule.
   playhouse.cli('schedule', 'set', onceID, '--prompt', 'Send a scheduled follow-up.', '--once', iso(stepSafeScheduleDate()))
   const followUpAt = scheduledAt(playhouse, onceID)!
@@ -612,9 +608,9 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await expect(el('board-title')).toBeVisible({ timeout: 10_000 })
   await openTask(page, 'Sent by hand')
   await expect(send, 'A reopened conversation with a scheduled message still sends.').toHaveAttribute('aria-label', 'Send message', { timeout: 10_000 })
-  await expect(send, 'Plain Send stays disabled until the composer port (Electron 09) makes it send.').toBeDisabled()
+  await expect(send, 'Send sends the typed message.').toBeEnabled()
   await expect(el('schedule-task-button'), 'The clock shows the conversation has a scheduled message.').toHaveAttribute('data-accessibility-value', 'On')
-  await expect(composer, 'The reopened composer shows the scheduled message as its draft.').toHaveValue('Send a scheduled follow-up.', { timeout: 10_000 })
+  await expect(composer, 'The reopened composer shows the scheduled message as its draft.').toHaveText('Send a scheduled follow-up.', { timeout: 10_000 })
   await attachScreenshot(page, EDIT, 'reopened-conversation-with-a-scheduled-message-still-sends')
   await attachElementScreenshot(el('schedule-task-button'), EDIT, 'clock-on-for-the-scheduled-message')
   await attachElementScreenshot(composer, EDIT, 'scheduled-message-waits-in-the-reopened-composer')
@@ -626,9 +622,9 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   expect(movedTask.schedule?.prompt, 'Moving a scheduled message keeps its prompt.').toBe('Send a scheduled follow-up.')
   expect(movedTask.status).toBe('Review')
   expect(movedTask.savedPrompt, 'Moving a scheduled message keeps it as the draft.').toBe('Send a scheduled follow-up.')
-  await expect(composer).toHaveValue('Send a scheduled follow-up.')
+  await expect(composer).toHaveText('Send a scheduled follow-up.')
   await expect(send, 'Moving a scheduled message leaves Send sending.').toHaveAttribute('aria-label', 'Send message')
-  await expect(send, 'Plain Send stays disabled until the composer port (Electron 09) makes it send.').toBeDisabled()
+  await expect(send, 'Send sends the typed message.').toBeEnabled()
   await expect(el('schedule-task-button')).toHaveAttribute('data-accessibility-value', 'On')
   expect(playhouse.claudePrompts(claude).length, 'Moving a scheduled message sends nothing.').toBe(sent)
   await openScheduleHint(page)
@@ -638,7 +634,7 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   // Remove cancels the scheduled message and leaves it in the composer.
   await el('schedule-remove-button').click()
   await expect.poll(() => record(playhouse, onceID).schedule ?? null, { timeout: 10_000, message: 'Remove cancels the scheduled message.' }).toBeNull()
-  await expect(composer, 'The cancelled message stays in the composer.').toHaveValue('Send a scheduled follow-up.', { timeout: 5_000 })
+  await expect(composer, 'The cancelled message stays in the composer.').toHaveText('Send a scheduled follow-up.', { timeout: 5_000 })
   await expect(el('schedule-task-button')).toHaveAttribute('data-accessibility-value', 'Off')
   expect(playhouse.claudePrompts(claude).length, 'Cancelling a scheduled message sends nothing.').toBe(sent)
   // With a draft typed in the composer, Remove keeps that draft rather than restoring the
@@ -649,13 +645,13 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await openScheduleHint(page)
   await el('schedule-remove-button').click()
   await expect.poll(() => record(playhouse, onceID).schedule ?? null, { timeout: 10_000, message: 'Remove cancels the scheduled message.' }).toBeNull()
-  await expect(composer, 'Remove keeps a typed draft in the composer.').toHaveValue('A typed draft to keep.')
+  await expect(composer, 'Remove keeps a typed draft in the composer.').toHaveText('A typed draft to keep.')
   await expect.poll(() => record(playhouse, onceID).savedPrompt, { timeout: 10_000, message: 'Remove keeps a typed draft as the saved draft.' }).toBe('A typed draft to keep.')
   expect(playhouse.claudePrompts(claude).length, 'Cancelling a scheduled message sends nothing.').toBe(sent)
   await el('back-to-board-button').click()
   await expect(el('board-title')).toBeVisible({ timeout: 10_000 })
   await openTask(page, 'Sent by hand')
-  await expect(composer, 'The kept draft is still there after reopening.').toHaveValue('A typed draft to keep.', { timeout: 10_000 })
+  await expect(composer, 'The kept draft is still there after reopening.').toHaveText('A typed draft to keep.', { timeout: 10_000 })
   await attachElementScreenshot(composer, EDIT, 'remove-kept-the-typed-draft')
 
   const clearedID = playhouse.cli<{ id: string }>('task', 'create', '--title', 'Cleared schedule', '--prompt', 'Fixture task description.', '--root', playhouse.repository('primary')).id
@@ -667,7 +663,7 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await expect(el('plugin-surface-scheduled-tasks'), 'A task opened from the Scheduled Tasks popover returns to the bare board.').toHaveCount(0)
   await expect(el('board-title'), 'The board should show before opening the cleared-schedule task.').toBeVisible({ timeout: 10_000 })
   await openTask(page, 'Cleared schedule')
-  await expect(el('message-composer'), 'Clearing a schedule keeps its prompt as the composer draft.').toHaveValue('Keep this prompt.', { timeout: 10_000 })
+  await expect(el('message-composer'), 'Clearing a schedule keeps its prompt as the composer draft.').toHaveText('Keep this prompt.', { timeout: 10_000 })
   await attachScreenshot(page, EDIT, 'cleared-schedule-keeps-its-prompt-as-the-composer-draft')
   await el('back-to-board-button').click()
 })

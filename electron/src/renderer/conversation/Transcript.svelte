@@ -13,7 +13,9 @@
   messages"); the loading state shows after 300 ms until the first read answers.
 -->
 <script lang="ts">
-  import { onMount, tick, type Snippet } from 'svelte'
+  import { onMount, tick, untrack, type Snippet } from 'svelte'
+  import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
+  import ImageViewer from './ImageViewer.svelte'
   import { Virtualizer, elementScroll, observeElementOffset, observeElementRect, type VirtualItem } from '@tanstack/virtual-core'
   import Block from './Block.svelte'
   import type { TranscriptStore } from './store.svelte'
@@ -54,13 +56,17 @@
   const blocks = $derived(store.timeline.blocks)
   let virtualizer: Virtualizer<HTMLElement, HTMLElement> | undefined
 
+  // The trailing row (the question form) follows the blocks as one more virtual row.
+  const trailing = $derived(store.trailing)
+
   function options() {
     const list = blocks
+    const extra = trailing
     return {
-      count: list.length,
+      count: list.length + (extra ? 1 : 0),
       getScrollElement: () => pane ?? null,
       estimateSize: () => 140,
-      getItemKey: (index: number) => list[index]?.key ?? index,
+      getItemKey: (index: number) => list[index]?.key ?? (extra && index === list.length ? `trailing-${extra.key}` : index),
       observeElementRect, observeElementOffset, scrollToFn: elementScroll,
       overscan: 4, gap, paddingStart: end, paddingEnd: end + filler,
       anchorTo: 'end' as const, followOnAppend: true, scrollEndThreshold: 16,
@@ -114,19 +120,37 @@
     }
   }
 
+  /** Whether the reader rests at the end (as of their last scroll), so a shorter pane keeps the end in view. */
+  let atEnd = false
+  function keepEnd() {
+    if (!pane || pinned || !atEnd) return
+    const target = pane.scrollHeight - pane.clientHeight
+    if (Math.abs(pane.scrollTop - target) > 1) {
+      ownScroll = Math.round(target)
+      virtualizer?.scrollToOffset(target)
+    }
+  }
+
+  /** The native overlay scroller (ScrollKnob) shows only while the pointer is over the transcript. */
+  let hovering = $state(false)
+  let column: HTMLElement | undefined = $state()
+
   function scrolled() {
     if (!pane) return
+    atEnd = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 16
     if (ownScroll >= 0 && Math.abs(pane.scrollTop - ownScroll) <= 2) { ownScroll = -1; return }
     // The reader took over: from here the virtualizer follows the bottom or keeps the row they read.
     if (pinned && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 16) pinned = undefined
     else if (pinned === 'latestTurn' && ownScroll < 0) pinned = undefined
-    if (pane.scrollTop < pane.clientHeight * 2 && store.earlierCount > 0) void store.loadOlder()
+    // Older pages load as the reader scrolls up, never while the opening position is still settling.
+    if (!pinned && pane.scrollTop < pane.clientHeight * 2 && store.earlierCount > 0) void store.loadOlder()
   }
 
   $effect(() => {
     // Rows came or went (a page, a live update): the virtualizer re-reads its count and keys,
     // keeping the row under the reader (or the bottom) where it is.
     void blocks
+    void trailing
     void store.revision
     if (!virtualizer) return
     virtualizer.setOptions(options())
@@ -134,6 +158,20 @@
     items = virtualizer.getVirtualItems()
     total = virtualizer.getTotalSize()
     void tick().then(settle)
+  })
+
+  $effect(() => {
+    // The pane shrinks when the composer grows (a provider notice, a taller draft): a reader at the
+    // end stays there, as native keeps its bottom anchor.
+    if (!pane) return
+    let height = pane.clientHeight
+    const observer = new ResizeObserver(() => {
+      const shrank = !!pane && pane.clientHeight < height
+      height = pane?.clientHeight ?? height
+      if (shrank) keepEnd()
+    })
+    observer.observe(pane)
+    return () => observer.disconnect()
   })
 
   $effect(() => {
@@ -163,7 +201,8 @@
     const cleanup = virtualizer._didMount()
     virtualizer._willUpdate()
     void store.open().then(async () => {
-      pinned = store.watching ? 'bottom' : 'latestTurn'
+      // A pending question form must be fully reachable, Submit included, so it opens at the bottom.
+      pinned = store.watching || store.trailing ? 'bottom' : 'latestTurn'
       await tick()
       settle()
     })
@@ -174,11 +213,32 @@
   })
 
   $effect(() => {
+    // A question form that arrives after the view opened is shown whole, as opening on one is,
+    // unless the reader scrolled away.
+    if (trailing && pinned === 'latestTurn') {
+      pinned = 'bottom'
+      void tick().then(settle)
+    }
+  })
+
+  let presentedQuestions = untrack(() => store.sentQuestions)
+  $effect(() => {
+    // A question just sent lands at the top of the viewport while its answer streams below, even
+    // for a reader scrolled up (presentNewlySentQuestion): the filler makes that the bottom.
+    const sent = store.sentQuestions
+    if (sent === presentedQuestions) return
+    presentedQuestions = sent
+    pinned = 'bottom'
+    void tick().then(settle)
+  })
+
+  $effect(() => {
     // A turn that starts while the reader is at the bottom is followed there (TranscriptScrollController).
     if (store.watching && pane && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 16) pinned = 'bottom'
   })
 </script>
 
+<div class="frame" role="presentation" onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}>
 <div class="scroll" bind:this={pane} data-testid={testID} role="group" aria-label="Conversation"
   aria-busy={store.watching || store.turnActive} data-accessibility-value={store.summary} onscroll={scrolled} tabindex="-1">
   {#if !store.loaded}
@@ -187,13 +247,17 @@
         <span class="spinner"></span><span>Loading conversation…</span>
       </div>
     {/if}
-  {:else if !blocks.length}
+  {:else if !blocks.length && !trailing}
     {@render empty?.()}
   {:else}
-    <div class="column" style:height="{total}px" data-count={blocks.length}>
+    <div class="column" bind:this={column} style:height="{total}px" data-count={blocks.length}>
       {#each items as item (item.key)}
         {@const block = blocks[item.index]}
-        {#if block}
+        {#if !block && trailing && item.index === blocks.length}
+          <div class="row" data-index={item.index} data-row={`trailing-${trailing.key}`} use:measured style:transform="translateY({item.start}px)">
+            {@render trailing.render()}
+          </div>
+        {:else if block}
           <div class="row" data-index={item.index} data-row={block.key} use:measured style:transform="translateY({item.start}px)">
             <Block {store} {block} {standalone} {label} {now} openImage={url => { fullImage = url }} />
           </div>
@@ -202,14 +266,21 @@
     </div>
   {/if}
 </div>
+{#if pane && column}
+  <ScrollKnob viewport={pane} content={column} orientation="v" shown={hovering} />
+{/if}
+</div>
 {#if fullImage}
-  <button type="button" class="viewer" data-testid="chat-image-full-size" aria-label="Close image" onclick={() => { fullImage = undefined }}>
-    <img src={fullImage} alt="Attached at full size" />
-  </button>
+  <ImageViewer src={fullImage} close={() => { fullImage = undefined }} />
 {/if}
 
 <style>
-  .scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; outline: none; }
+  .frame { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; outline: none; scrollbar-width: none; }
+  .scroll::-webkit-scrollbar { display: none; }
+  /* The native transcript's overlay scroller (ScrollKnob, a DOM knob rather than a styled
+     scrollbar, which Chromium does not repaint when the hover ends): hidden while the pointer is
+     elsewhere (over the composer, say), subdued only while the transcript is hovered. */
   /* The native column is at most 820 wide with its 28-point padding inside (764 of content). */
   .column { position: relative; box-sizing: border-box; width: 100%; max-width: 820px; margin: 0 auto; }
   .row { position: absolute; top: 0; left: 0; right: 0; box-sizing: border-box; padding: 0 28px; }
@@ -223,9 +294,4 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-  .viewer {
-    all: unset; position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
-    background: rgb(0 0 0 / 0.72); cursor: zoom-out;
-  }
-  .viewer img { max-width: 92vw; max-height: 92vh; object-fit: contain; border-radius: 8px; }
 </style>

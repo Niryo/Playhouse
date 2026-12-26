@@ -236,7 +236,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
 
   const taskID = createTask(playhouse, 'Several worktrees UI', '--repo', primary)
   await openTask(page, 'Several worktrees UI')
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   const first = worktrees(playhouse, taskID)[0]
   expect(first).toBeTruthy()
   const firstBranch = first.branch
@@ -376,7 +376,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   for (const repository of [secondary, changes]) playhouse.cli('task', 'repository', 'remove', taskID, '--repo', repository)
   await expect.poll(() => worktreePaths(playhouse, taskID), { timeout: 10_000 }).toEqual([firstPath, secondPath])
 
-  await completeTaskWithFixtureAnswers(playhouse, taskID, 'Keep going on both lines.')
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID, 'Keep going on both lines.')
   const history = JSON.parse(readFileSync(`${codex}.history`, 'utf8'))
   const instructions = [history.threadStartDeveloperInstructions, ...(history.threadResumeDeveloperInstructions ?? [])]
     .filter((text): text is string => typeof text === 'string').join('\n')
@@ -425,7 +425,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
     timeout: 10_000, message: 'Remove worktree removes only the chosen worktree.'
   }).toEqual(['auto', 'repeated-second-ui'])
   await page.keyboard.press('Escape')
-  await completeTaskWithFixtureAnswers(playhouse, repeatedID)
+  await completeTaskWithFixtureAnswers(playhouse, page, repeatedID)
   const started = worktrees(playhouse, repeatedID)
   const startedBranches = started.map(record => record.branch)
   expect(new Set(startedBranches).size, `Each worktree starts on its own branch: ${startedBranches}`).toBe(2)
@@ -532,7 +532,7 @@ test('test_task_repository_removal_preserves_state_on_dirty_worktree', async ({ 
   const cleanTitle = 'Clean active repository removal through API'
   const cleanActiveID = createTask(playhouse, cleanTitle, '--repo', alternate, '--root', custom)
   await openTask(page, cleanTitle)
-  await completeTaskWithFixtureAnswers(playhouse, cleanActiveID)
+  await completeTaskWithFixtureAnswers(playhouse, page, cleanActiveID)
   const cleanWorktreePath = repositoryRecord(playhouse, cleanActiveID, alternate)!.worktreePath
   const cleanReservation = await holdLock(conversationTurnLock(playhouse.dataDirectory, cleanActiveID))
   const reservations = [cleanReservation]
@@ -544,7 +544,7 @@ test('test_task_repository_removal_preserves_state_on_dirty_worktree', async ({ 
     const goneTitle = 'Missing worktree repository removal through API'
     const goneID = createTask(playhouse, goneTitle, '--repo', alternate, '--root', custom)
     await openTask(page, goneTitle)
-    await completeTaskWithFixtureAnswers(playhouse, goneID)
+    await completeTaskWithFixtureAnswers(playhouse, page, goneID)
     const goneWorktreePath = repositoryRecord(playhouse, goneID, alternate)!.worktreePath
     const goneReservation = await holdLock(conversationTurnLock(playhouse.dataDirectory, goneID))
     reservations.push(goneReservation)
@@ -589,7 +589,7 @@ test('test_task_repository_removal_preserves_state_on_dirty_worktree', async ({ 
   const activeTitle = 'Started repository removal through UI'
   const activeID = createTask(playhouse, activeTitle, '--repo', secondary, '--root', custom)
   await openTask(page, activeTitle)
-  await completeTaskWithFixtureAnswers(playhouse, activeID)
+  await completeTaskWithFixtureAnswers(playhouse, page, activeID)
   const worktreePath = repositoryRecord(playhouse, activeID, secondary)!.worktreePath
   const dirtyFile = join(worktreePath, 'repository-removal-dirty.txt')
   writeFileSync(dirtyFile, 'keep this worktree intact\n')
@@ -631,7 +631,7 @@ test('test_task_repository_removal_preserves_state_on_dirty_worktree', async ({ 
   const apiTitle = 'Active API repository removal through UI'
   const apiTaskID = createTask(playhouse, apiTitle, '--repo', primary)
   await openTask(page, apiTitle)
-  await completeTaskWithFixtureAnswers(playhouse, apiTaskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, apiTaskID)
   const apiWorktreePath = repositoryRecord(playhouse, apiTaskID, primary)!.worktreePath
   const apiReservation = await holdLock(conversationTurnLock(playhouse.dataDirectory, apiTaskID))
   try {
@@ -729,7 +729,7 @@ test('test_task_repository_branch_from_fetches_remote_branch', async ({ playhous
   git(primary, 'push', '--quiet', 'origin', `${newerCommit}:refs/heads/${remoteBranch}`)
   git(primary, 'update-ref', trackingRef, remoteCommit)
 
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   const started = repositoryRecord(playhouse, taskID, primary)!
   expect(started.isPending).toBe(false)
   expect(started.branchFrom).toBe(`origin/${remoteBranch}`)
@@ -809,7 +809,7 @@ test('test_task_repository_default_branch_from_uses_fresh_origin', async ({ play
   const localHead = trimmed(primary, 'rev-parse', 'main')
   expect(trimmed(primary, 'rev-parse', 'refs/remotes/origin/main')).toBe(staleTracking)
 
-  await completeTaskWithFixtureAnswers(playhouse, taskID)
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
   const started = repositoryRecord(playhouse, taskID, primary)!
   expect(started.isPending).toBe(false)
   expect(started.branchFrom).toBe('origin/main')
@@ -830,7 +830,7 @@ test('test_task_repository_default_branch_from_uses_fresh_origin', async ({ play
   expect(repositoryRecord(playhouse, offlineID, primary)?.branchFrom).toBe('')
   git(primary, 'remote', 'set-url', 'origin', join(playhouse.root, 'fixtures', 'unreachable-origin.git'))
   await openTask(page, offlineTitle)
-  await completeTaskWithFixtureAnswers(playhouse, offlineID)
+  await completeTaskWithFixtureAnswers(playhouse, page, offlineID)
   const offlineStarted = repositoryRecord(playhouse, offlineID, primary)!
   expect(offlineStarted.isPending).toBe(false)
   expect(offlineStarted.branchFrom).toBe('origin/main')

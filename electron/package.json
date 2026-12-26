@@ -9,7 +9,8 @@
     "test:wire": "tsc --noEmit false --outDir out/wire --module commonjs --moduleResolution node --skipLibCheck --strict --target es2022 --allowJs src/main/bridge.ts src/main/window.ts && node --test bridge.test.mjs window.test.mjs",
     "test": "pnpm test:wire && pnpm test:ui",
     "pack": "pnpm build && electron-builder --config electron-builder.cjs --dir",
-    "test:ui": "pnpm build && playwright test"
+    "test:ui": "pnpm build && playwright test",
+    "postinstall": "node node-pty-helper.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
@@ -17,26 +18,34 @@
     "@sveltejs/vite-plugin-svelte": "^6",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^22",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "electron": "45.7.0",
     "electron-builder": "^26",
     "electron-vite": "^4",
+    "monaco-editor": "0.55.1",
     "playwright": "^1.66.0",
     "svelte-check": "^4",
     "typescript": "^5",
     "vite": "^7"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@tanstack/svelte-query": "^6",
     "@tanstack/virtual-core": "^3.20.0",
     "bits-ui": "^2.24.0",
     "markdown-it": "^14.3.3",
+    "node-pty": "1.1.0",
     "shiki": "^3.23.0",
     "svelte": "^5"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
       "electron",
-      "esbuild"
+      "esbuild",
+      "node-pty"
     ]
   },
   "version": "0.1.0",

@@ -3,6 +3,34 @@ import type { Bridge } from '../api'
 
 contextBridge.exposeInMainWorld('playhouse', {
   platform: process.platform,
+  changes: taskID => ipcRenderer.invoke('changes', taskID),
+  changeDiff: (taskID, entry) => ipcRenderer.invoke('change-diff', taskID, entry),
+  changeOperation: operation => ipcRenderer.invoke('change-operation', operation),
+  changesCollapsed: () => ipcRenderer.invoke('changes-collapsed'),
+  setChangesCollapsed: collapsed => ipcRenderer.invoke('set-changes-collapsed', collapsed),
+  watchWorkspace(_taskID, roots, changed) {
+    const token = crypto.randomUUID()
+    const listener = (_event: unknown, from: unknown) => { if (from === token) changed() }
+    ipcRenderer.on('workspace-changed', listener)
+    void ipcRenderer.invoke('watch-workspace', token, roots).catch(() => {})
+    return () => {
+      ipcRenderer.off('workspace-changed', listener)
+      void ipcRenderer.invoke('unwatch-workspace', token).catch(() => {})
+    }
+  },
+  openTerminal: (taskID, size) => ipcRenderer.invoke('open-terminal', taskID, size),
+  restartTerminal: (taskID, paneID) => ipcRenderer.invoke('restart-terminal', taskID, paneID),
+  closeTerminal: taskID => ipcRenderer.invoke('close-terminal', taskID),
+  copyText: text => ipcRenderer.invoke('copy-text', text),
+  terminalInput: (paneID, data) => ipcRenderer.send('terminal-input', paneID, data),
+  resizeTerminal: (paneID, cols, rows) => ipcRenderer.send('terminal-resize', paneID, cols, rows),
+  onTerminal(callback) {
+    const listener = (_event: unknown, update: any) => callback(update)
+    ipcRenderer.on('terminal', listener)
+    return () => { ipcRenderer.off('terminal', listener) }
+  },
+  layoutPreferences: () => ipcRenderer.invoke('layout-preferences'),
+  setLayoutPreferences: preferences => ipcRenderer.invoke('set-layout-preferences', preferences),
   tasks: () => ipcRenderer.invoke('tasks'),
   doneTasks: (offset, limit) => ipcRenderer.invoke('done-tasks', offset, limit),
   searchArchive: (query, scope) => ipcRenderer.invoke('search-archive', query, scope),
@@ -85,6 +113,33 @@ contextBridge.exposeInMainWorld('playhouse', {
       void ipcRenderer.invoke('unwatch-conversation', token).catch(() => {})
     }
   },
+  conversation: operation => ipcRenderer.invoke('conversation', operation),
+  recordDiagnostic: (diagnostic, actionID) => ipcRenderer.invoke('record-diagnostic', diagnostic, actionID),
+  runTurn(request, event, ended) {
+    const token = crypto.randomUUID()
+    const onEvent = (_event: unknown, from: unknown, update: any) => { if (from === token) event(update) }
+    const onEnded = (_event: unknown, from: unknown, result: any) => {
+      if (from !== token) return
+      stop()
+      ended(result)
+    }
+    function stop() {
+      ipcRenderer.off('turn-event', onEvent)
+      ipcRenderer.off('turn-ended', onEnded)
+    }
+    ipcRenderer.on('turn-event', onEvent)
+    ipcRenderer.on('turn-ended', onEnded)
+    void ipcRenderer.invoke('run-turn', request, token).catch((error: unknown) => {
+      stop()
+      ended({ ok: false, message: error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(error) })
+    })
+    return () => {
+      stop()
+      void ipcRenderer.invoke('unwatch-turn', token).catch(() => {})
+    }
+  },
+  chooseImages: () => ipcRenderer.invoke('choose-images'),
+  encodeImages: files => ipcRenderer.invoke('encode-images', files),
   onHighlight(callback) {
     const listener = (_event: unknown, enabled: unknown) => callback(enabled === true)
     ipcRenderer.on('highlight', listener)

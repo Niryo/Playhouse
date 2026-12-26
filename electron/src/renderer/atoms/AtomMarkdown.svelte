@@ -87,7 +87,9 @@
   let copied = $state<number | undefined>()
   let copyTimer: ReturnType<typeof setTimeout> | undefined
   function copy(blockID: number, code: string) {
-    void navigator.clipboard?.writeText(code).catch(() => {})
+    // The main process writes the pasteboard (Electron's clipboard), which needs no focused,
+    // permitted document as navigator.clipboard does.
+    void (window.playhouse?.copyText(code) ?? navigator.clipboard?.writeText(code))?.catch(() => {})
     copied = blockID
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copied = undefined }, 1200)
@@ -112,7 +114,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="ph-atom markdown" class:selectable data-atom="Markdown" role="group"
+<div class="ph-atom markdown" class:selectable data-atom="Markdown" role="group" data-selectable-group={selectable ? '' : undefined}
   {...accessibility(prop)} style={rootStyle} onclick={inert} onauxclick={inert}>
   {#if showFrontmatter}
     <div class="frontmatter" data-testid={tid ? `${tid}-frontmatter` : undefined} style={`font-size:${size - 1}px`}>
@@ -213,7 +215,8 @@
   }
   .markdown :global(*) { user-select: none; -webkit-user-select: none; }
   .markdown.selectable .prose, .markdown.selectable .prose :global(*),
-  .markdown.selectable .table-card, .markdown.selectable .table-card :global(*) { user-select: text; -webkit-user-select: text; cursor: text; }
+  .markdown.selectable .table-card, .markdown.selectable .table-card :global(*),
+  .markdown.selectable .code-card pre, .markdown.selectable .code-card pre :global(*) { user-select: text; -webkit-user-select: text; cursor: text; }
   .markdown.selectable .prose :global(a) { cursor: pointer; }
 
   /* The native text view sets its text a line spacing below its top and a little more above its end. */

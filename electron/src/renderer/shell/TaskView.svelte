@@ -5,8 +5,8 @@
   Back saves the composer's draft as the task's unsent prompt and silently discards a new task
   nobody added work to, as the native saveAndBack does, then shows the board again. Skills,
   Rules & MCP (Shift-Command-K) opens over the conversation and returns focus to the composer
-  when it closes. The history, the composer's controls and the sidebar's panels belong to the
-  conversation ports; `active` is false while a page covers the view, which turns its shortcuts off.
+  when it closes. The composer (composer/Composer.svelte) sends, steers, queues and stops turns
+  and autosaves the draft; `active` is false while a page covers the view, which turns its shortcuts off.
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte'
@@ -15,7 +15,7 @@
   import type { Navigation } from './navigation.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
   import SkillsPage from './SkillsPage.svelte'
-  import ComposerSchedule from './ComposerSchedule.svelte'
+  import Composer from './composer/Composer.svelte'
   import DependencyLinks from './DependencyLinks.svelte'
   import { accents, type Status } from './board/model'
   import Transcript from '../conversation/Transcript.svelte'
@@ -24,6 +24,15 @@
   import { setDispatch, setLinkOpener } from '../atoms/common'
   import RepositoryChips from './repositories/RepositoryChips.svelte'
   import { folderName, headerPullRequestLinksTree, standardPath, unplacedPullRequests } from './repositories/model'
+  import type { ChangeEntry } from '../../api'
+  import ChangesSection from './changes/ChangesSection.svelte'
+  import { entryKey } from './changes/model'
+  import DiffOverlay from './diff/DiffOverlay.svelte'
+  import TerminalPanel from './terminal/TerminalPanel.svelte'
+  import { terminalLayout, TerminalSessionView } from './terminal/session.svelte'
+  import { followAppearance } from './terminal/theme'
+  import { TreeBuilder } from './board/model'
+  import { phFly } from '../design/motion'
 
   let { nav, task, isNew, active, refresh, scheduleHint }: {
     nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void; scheduleHint?: 'recurring'
@@ -31,15 +40,8 @@
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
   const provider = $derived(providers[task?.provider ?? ''] ?? 'the agent')
-  // The draft starts from the task's unsent draft, read once as the view opens; a saved prompt
-  // that was sent is not a draft (ConversationStateHandling).
-  const draftOf = (record: Task | undefined) => record?.hasUnsentDraft ? record.savedPrompt ?? '' : ''
-  // svelte-ignore state_referenced_locally
-  const saved = draftOf(task)
-  let draft = $state(saved)
-  // The draft the store holds, so Back saves only what changed since (a schedule saves it too).
-  let stored = $state(saved)
-  let composer: HTMLTextAreaElement | undefined = $state()
+  let composer: Composer | undefined = $state()
+  let assistant = $state('')
   let skillsShown = $state(false)
   let leaving = $state(false)
   let failure = $state('')
@@ -61,43 +63,98 @@
   const additionalFolders = $derived((task?.workspaceRoots ?? []).filter(root => !task?.worktrees.some(record => standardPath(record.worktreePath) === standardPath(root))))
   const headerLinks = $derived(task ? headerPullRequestLinksTree(unplacedPullRequests(task)) : undefined)
   const hasHeaderLinks = $derived(task ? unplacedPullRequests(task).length > 0 : false)
-  setDispatch((node, event, value) => headerLinks?.builder.dispatch(node, event, value))
+  // The view's atom trees: the header's pull request links, and the terminal's resize handle under its own keyed ID.
+  setDispatch((node, event, value) => {
+    if (node.id === resizeHandle.tree.id) resizeHandle.builder.dispatch(node, event, value)
+    else headerLinks?.builder.dispatch(node, event, value)
+  })
   setLinkOpener(url => void window.playhouse.openExternal(url))
 
   // The conversation's history, read from the daemon's store a page at a time and kept current
   // by its events; a brand-new task has none, so it shows its empty state at once (no read).
   // svelte-ignore state_referenced_locally
   const transcript = task && !isNew ? transcriptFor(task.id) : undefined
-  // A draft saved elsewhere replaces the composer's unless the reader has typed, as the native
-  // view follows its task model: from the board's refreshed record, or the record the opening
-  // read reconciled (ConversationStateHandling).
-  function adoptSavedPrompt(prompt: string | undefined) {
-    if (prompt === undefined || draft !== stored || prompt === stored) return
-    draft = prompt
-    stored = prompt
-  }
-  // svelte-ignore state_referenced_locally
-  const taskAtOpen = transcript?.task
-  $effect(() => {
-    const reconciled = transcript?.task
-    if (reconciled && reconciled !== taskAtOpen) adoptSavedPrompt(draftOf(reconciled))
-  })
-  // svelte-ignore state_referenced_locally
-  let boardPrompt = draftOf(task)
-  $effect(() => {
-    const prompt = draftOf(task)
-    if (prompt === boardPrompt) return
-    boardPrompt = prompt
-    adoptSavedPrompt(prompt)
-  })
-
   onMount(() => {
-    if (isNew) composer?.focus()
     const stop = window.playhouse.onChange(() => transcript?.storeChanged())
+    void window.playhouse.layoutPreferences().then(saved => {
+      nav.taskSidebarHidden = saved.taskSidebarCollapsed
+      terminalWidth = saved.terminalPanelWidth
+    }).catch(() => {})
+    const stopAppearance = followAppearance(dark => terminal?.setDark(dark))
     return () => {
       stop()
+      stopAppearance()
       transcript?.close()
+      // Closing the task's conversation ends its shells.
+      terminal?.close()
     }
+  })
+
+  /** The task sidebar hidden to its rail, a global preference (taskSidebarCollapsed). */
+  function setSidebarHidden(hidden: boolean) {
+    nav.taskSidebarHidden = hidden
+    void window.playhouse.setLayoutPreferences({ taskSidebarCollapsed: hidden }).catch(() => {})
+  }
+
+  // The task's folders may have changed: the Changes section rescans and an open diff re-reads.
+  let workspaceRevision = $state(0)
+  const refreshWorkspace = () => { workspaceRevision += 1 }
+  const watchedRoots = $derived(JSON.stringify(task?.workspaceRoots ?? []))
+  const worktreeSignature = $derived(JSON.stringify(task?.worktrees.map(record => [record.worktreePath, record.isPending]) ?? []))
+  $effect(() => {
+    const roots = JSON.parse(watchedRoots) as string[]
+    const id = task?.id
+    if (!id || !roots.length) return
+    return window.playhouse.watchWorkspace(id, roots, refreshWorkspace)
+  })
+  let seenWorktrees = ''
+  $effect(() => {
+    const signature = worktreeSignature
+    if (seenWorktrees && signature !== seenWorktrees) refreshWorkspace()
+    seenWorktrees = signature
+  })
+
+  // The file diff over the conversation.
+  let selectedChange = $state<ChangeEntry>()
+  let diffShown = $state(false)
+  function openDiff(entry: ChangeEntry) {
+    selectedChange = entry
+    diffShown = true
+  }
+
+  // The terminal panel floating over the conversation's right edge.
+  let terminal = $state<TerminalSessionView>()
+  let terminalShown = $state(false)
+  let terminalWidth = $state(terminalLayout.defaultWidth)
+  let resizeStart: number | undefined
+  let viewWidth = $state(0)
+  /** TaskTerminalLaunch.unavailableReason: the terminal runs only in a created worktree. */
+  const terminalUnavailable = $derived(!task?.worktrees.length ? 'Add a repository to this task to open a terminal in its worktree.'
+    : task.worktrees.every(record => record.isPending) ? "The terminal opens once the task's worktree is created, when the task starts." : undefined)
+  /** The width the panel can float over: the conversation, beside the sidebar and its divider. */
+  const available = $derived(viewWidth - (nav.taskSidebarHidden ? 38 : 232) - 1)
+  const panelWidth = $derived(terminalLayout.clampedWidth(terminalWidth, available))
+  function setTerminalShown(shown: boolean) {
+    if (shown && task) {
+      terminal ??= new TerminalSessionView(task.id)
+      void terminal.open()
+    }
+    terminalShown = shown
+  }
+  const resizeHandle = $derived.by(() => {
+    const b = new TreeBuilder()
+    const width = panelWidth
+    const tree = b.keyed('terminal-resize-handle', 'ResizeHandle', { testID: 'terminal-resize-handle', label: 'Resize terminal', value: `${Math.round(width)} points`, width: 17, fillHeight: true }, [],
+      (event, value) => {
+        if (event === 'onDrag') {
+          resizeStart ??= width
+          terminalWidth = terminalLayout.clampedWidth(resizeStart - Number(value ?? 0), available)
+        } else if (event === 'onDragEnd') {
+          resizeStart = undefined
+          void window.playhouse.setLayoutPreferences({ terminalPanelWidth: terminalWidth }).catch(() => {})
+        }
+      }, ['onDrag', 'onDragEnd'])
+    return { tree, builder: b }
   })
 
   async function back() {
@@ -105,7 +162,7 @@
     leaving = true
     failure = ''
     try {
-      if (draft !== stored) await window.playhouse.saveDraft(task.id, draft)
+      await composer?.saveAndName()
       if (isNew) await window.playhouse.discardIfEmpty(task.id)
       refresh()
       await nav.back()
@@ -117,7 +174,6 @@
 
   /** Send saved the schedule with the draft as its message; a task that hadn't started returns to the board. */
   async function scheduled(leaves: boolean) {
-    stored = draft
     refresh()
     if (!leaves) return
     leaving = true
@@ -126,8 +182,7 @@
 
   function scheduleRemoved(prompt: string | undefined) {
     // A typed draft was saved before clearing; an empty composer gets the cancelled message back.
-    if (draft.trim()) stored = draft
-    else if (prompt) { draft = prompt; stored = prompt }
+    composer?.restore(prompt)
     refresh()
   }
 
@@ -139,17 +194,19 @@
 
   const usable = () => active && !skillsShown
   useAppShortcut(AppShortcut.back, usable, () => void back())
-  useAppShortcut(AppShortcut.sidebar, usable, () => { nav.taskSidebarHidden = !nav.taskSidebarHidden })
+  useAppShortcut(AppShortcut.sidebar, usable, () => setSidebarHidden(!nav.taskSidebarHidden))
+  useAppShortcut(AppShortcut.terminal, () => usable() && (terminalShown || !terminalUnavailable), () => setTerminalShown(!terminalShown))
   useAppShortcut(AppShortcut.skills, () => active, () => { skillsShown ? void closeSkills() : (skillsShown = true) })
 </script>
 
-<div class="task" data-testid="task-conversation">
+<div class="task" data-testid="task-conversation" bind:clientWidth={viewWidth}>
   {#if nav.taskSidebarHidden}
     <aside class="rail" data-testid="task-sidebar-collapsed" aria-label="Task sidebar">
       <button type="button" class="tool" data-testid="show-task-sidebar-button" aria-label="Show sidebar"
-        title={hint('Show sidebar', AppShortcut.sidebar)} onclick={() => { nav.taskSidebarHidden = false }}>
+        title={hint('Show sidebar', AppShortcut.sidebar)} onclick={() => setSidebarHidden(false)}>
         <PHIcon name="sidebar.left" size={14} />
       </button>
+      {#if task}{@render changes(true)}{/if}
       <span class="grow"></span>
       {@render skillsButton()}
     </aside>
@@ -157,12 +214,16 @@
     <aside class="sidebar" data-testid="task-sidebar" aria-label="Task sidebar">
       <div class="sidebar-top">
         <button type="button" class="tool" data-testid="hide-task-sidebar-button" aria-label="Hide sidebar"
-          title={hint('Hide sidebar', AppShortcut.sidebar)} onclick={() => { nav.taskSidebarHidden = true }}>
+          title={hint('Hide sidebar', AppShortcut.sidebar)} onclick={() => setSidebarHidden(true)}>
           <PHIcon name="sidebar.left" size={14} />
         </button>
       </div>
-      <span class="grow"></span>
-      <div class="sidebar-bottom">{@render skillsButton()}</div>
+      {#if task}{@render changes(false)}{:else}<span class="grow"></span>{/if}
+      <!-- sidebarCommandRow: quick actions, right-aligned along the sidebar's bottom. -->
+      <div class="sidebar-bottom" data-testid="sidebar-command-row" role="group" aria-label="Task commands">
+        {@render skillsButton()}
+        {@render terminalButton()}
+      </div>
     </aside>
   {/if}
   <div class="main">
@@ -207,21 +268,45 @@
     {#if workspaceError}
       <span class="workspace-error" data-testid="codex-chat-error" role="alert"><PHIcon name="exclamationmark.triangle.fill" size={11} />{workspaceError}</span>
     {/if}
-    <div class="composer-row">
-      <div class="composer">
-        <textarea bind:this={composer} bind:value={draft} id="message-composer" data-testid="message-composer"
-          aria-label="Message" placeholder="Message..." rows="2"></textarea>
-        {#if task}
-          <div class="composer-controls">
-            <ComposerSchedule {task} {draft} {scheduleHint} scheduled={leaves => void scheduled(leaves)} removed={scheduleRemoved}
-              fail={message => { failure = message }} />
-          </div>
-        {/if}
+    {#if task}
+      <Composer bind:this={composer} {task} {isNew} {transcript} active={active && !skillsShown} {scheduleHint} scheduled={leaves => void scheduled(leaves)}
+        removed={scheduleRemoved} fail={message => { failure = message }} showRepositoryPicker={() => { pickerRequest += 1 }}
+        openSkills={() => { skillsShown = true }} assistantLabel={label => { assistant = label }} />
+    {/if}
+    {#if diffShown && selectedChange && task}
+      <div class="diff-layer" transition:phFly={{ x: -60, speed: 'base' }}>
+        <DiffOverlay taskID={task.id} entry={selectedChange} revision={workspaceRevision} close={() => { diffShown = false }}
+          entryChanged={entry => { if (entry) selectedChange = entry }} />
       </div>
-    </div>
+    {/if}
   </div>
+  {#if terminalShown && terminal}
+    <!-- The terminal floats over the conversation's right edge, so opening it never reflows the transcript or the composer. -->
+    <div class="terminal-layer" style:width="{panelWidth}px" transition:phFly={{ x: panelWidth, speed: 'base' }}>
+      <div class="terminal-border">
+        <span class="terminal-rule"></span>
+        <div class="terminal-handle"><AtomNode node={resizeHandle.tree} /></div>
+      </div>
+      <TerminalPanel session={terminal} close={() => setTerminalShown(false)} />
+    </div>
+  {/if}
   {#if skillsShown}<SkillsPage close={() => void closeSkills()} />{/if}
 </div>
+
+{#snippet changes(rail: boolean)}
+  <ChangesSection taskID={task!.id} revision={workspaceRevision} {rail} open={openDiff} refresh={refreshWorkspace}
+    openKey={diffShown && selectedChange ? entryKey(selectedChange) : undefined} />
+{/snippet}
+
+{#snippet terminalButton()}
+  {@const disabled = terminalUnavailable !== undefined && !terminalShown}
+  <button type="button" class="tool" class:active={terminalShown} data-testid="toggle-terminal-button"
+    aria-label={terminalShown ? 'Hide terminal' : 'Open terminal'} data-accessibility-value={terminalShown ? 'Shown' : 'Hidden'} {disabled}
+    title={hint(terminalUnavailable ?? (terminalShown ? 'Hide the terminal' : "Open a terminal in this task's worktree"), AppShortcut.terminal)}
+    onclick={() => setTerminalShown(!terminalShown)}>
+    <PHIcon name="terminal" size={12} />
+  </button>
+{/snippet}
 
 {#snippet emptyConversation()}
   <!-- The conversation's empty state (TaskConversationTranscriptView). -->
@@ -234,7 +319,7 @@
       <span class="add-caption" data-testid="empty-conversation-add-repository-caption">Add repositories to the task's context</span>
     {:else}
       <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" label="Conversation" />
-      <span>Send a message to {provider}.</span>
+      <span data-testid="model-prompt" aria-label={`Send a message to ${assistant || provider}.`}>Send a message to {assistant || provider}.</span>
     {/if}
   </div>
 {/snippet}
@@ -256,7 +341,7 @@
   .sidebar { width: 232px; }
   .rail { width: 38px; align-items: center; padding: 10px 0; }
   .sidebar-top { display: flex; padding: 12px 10px; box-shadow: 0 1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
-  .sidebar-bottom { display: flex; justify-content: flex-end; padding: 10px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
+  .sidebar-bottom { display: flex; justify-content: flex-end; gap: 4px; padding: 6px 10px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
   .grow { flex: 1 1 auto; }
   .tool {
     display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: none; border-radius: 6px;
@@ -264,6 +349,18 @@
   }
   .tool:hover { background: var(--ph-hover-fill); }
   .tool.active { color: var(--ph-color-theme-accent); background: color-mix(in srgb, var(--ph-color-theme-accent) 12%, transparent); }
+  .tool:disabled { opacity: 0.35; }
+  .tool:disabled:hover { background: none; }
+  .diff-layer { position: absolute; inset: 0; z-index: 3; display: flex; }
+  .terminal-layer {
+    position: absolute; top: 0; right: 0; bottom: 0; z-index: 4; display: flex;
+    box-shadow: -4px 0 12px rgb(0 0 0 / 0.22);
+  }
+  /* The panel's left border: a one-point rule with the 17-point resize strip centred on it. */
+  .terminal-border { position: relative; width: 1px; flex-shrink: 0; background: color-mix(in srgb, var(--ph-color-primary) 8%, transparent); }
+  .terminal-rule { display: none; }
+  .terminal-handle { position: absolute; top: 0; bottom: 0; left: -8px; width: 17px; display: flex; z-index: 1; }
+  .terminal-handle > :global(*) { flex: 1 1 auto; }
   .main { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
   .conversation-header {
     display: flex; align-items: center; gap: 12px; padding: 15px 26px; flex-shrink: 0;
@@ -296,19 +393,8 @@
   .status i { width: 6px; height: 6px; border-radius: 50%; }
   .status-message { font-size: 10px; color: var(--ph-color-secondary); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .status-message.blocked { color: var(--ph-color-red); }
-  .composer-controls { display: flex; justify-content: flex-end; padding-top: 8px; }
   .failure { font-size: 12px; color: var(--ph-control-red); }
   .history { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: center;
     font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
-  .composer-row { display: flex; justify-content: center; padding: 16px 26px 22px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
-  .composer {
-    box-sizing: border-box; width: min(764px, 100%); padding: 12px 16px; border-radius: 16px;
-    background: var(--ph-color-panel); box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
-  }
-  textarea {
-    box-sizing: border-box; width: 100%; min-height: 44px; max-height: 240px; resize: none; border: none; outline: none; padding: 0;
-    background: transparent; color: var(--ph-color-primary); font: 14px var(--ph-font-system); line-height: 20px; field-sizing: content;
-  }
-  textarea::placeholder { color: var(--ph-color-tertiary); }
   button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>

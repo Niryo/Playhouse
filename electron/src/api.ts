@@ -8,6 +8,10 @@ export type Task = {
   id: string; title: string; status: string; savedPrompt?: string; provider?: string
   /** savedPrompt is the composer's unsent draft rather than the last sent prompt. */
   hasUnsentDraft?: boolean
+  /** The unsent draft's revision (task get's draftRevision), which a later save or send names to avoid overwriting a newer draft. */
+  draftRevision?: number
+  /** The unsent draft's attached images; undefined where the read leaves them out (the board's list). */
+  draftImageDataURLs?: string[]
   /** The Codex thread the task's conversation runs on, which a Goal the daemon observes names. */
   codexThreadID?: string
   statusMessage?: string
@@ -151,7 +155,11 @@ export type ConversationMessage = {
   imageDataURLs: string[]; imagesDeferred: boolean
   phase?: string; turnID?: string; timelineOrder?: number; provider?: string; modelID?: string; submittedMode?: string
   turnTokenUsage?: TokenUsage; callTokenUsage?: { usage: TokenUsage; calls: number }
+  /** Codex's asynchronous questions this reply asked (a non-blocking `agentMessage`), drawn as a question card. */
+  asyncQuestions?: AsyncQuestion[]
 }
+/** One of Codex's asynchronous questions (ConversationAsyncQuestion): its title and the choices it offers, if any. */
+export type AsyncQuestion = { title: string; options?: string[] }
 /** A tool call, compaction or subagent (ConversationActivity), narrowed. */
 export type ConversationActivity = {
   id: string; title: string; detail: string; status: string
@@ -180,13 +188,106 @@ export type ConversationPage = {
   earlierMessageCount?: number; laterMessageCount?: number
   /** The task as the read reconciled it, when asked for (includeTask). */
   task?: Task
+  /** The agent's question waiting for an answer, if any. */
+  pendingUserInputRequest?: UserInputRequest
+  /** Asynchronous questions (Codex) already answered, by message ID. */
+  answeredAsyncQuestionIDs: string[]
+  /** Whether the prompt a read checked (checkSubmission) is recorded. */
+  submissionIsRecorded?: boolean
+  /** A submitted prompt the provider has not recorded yet (ConversationHistory.unrecordedSubmittedPrompt). */
+  unrecordedSubmittedPrompt?: string
 }
-export type HistoryRequest = { limit?: number; before?: string; after?: string; includeTask?: boolean }
+export type HistoryRequest = {
+  limit?: number; before?: string; after?: string; includeTask?: boolean
+  /** Checks whether this prompt, sent after `submittedAfter`, reached the conversation (submissionIsRecorded). */
+  checkSubmission?: string; submittedAfter?: string
+}
+/** A conversation mode as the daemon names it (ConversationMode): Code mode is `default`. */
+export type ConversationMode = 'default' | 'plan'
+/** A reasoning effort (ConversationEffort). */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh'
+export type Provider = 'codex' | 'claude' | 'opencode'
+/** One question of an agent's request for input (ConversationUserQuestion). */
+export type UserQuestion = {
+  id: string; header: string; question: string; options: { label: string; description?: string }[]
+  allowsOther: boolean; isSecret: boolean
+}
+/** An agent's pending request for input (ConversationUserInputRequest). */
+export type UserInputRequest = { id: string; threadID: string; questions: UserQuestion[]; isBlocking: boolean; mode: ConversationMode }
+/** A message waiting for the running turn to end (QueuedConversationMessage). */
+export type QueuedMessage = {
+  id: string; text: string; imageDataURLs: string[]; state: 'queued' | 'dispatching' | 'needsAction'
+  asyncQuestionItemID?: string
+}
+/** A model the provider offers (ConversationModelOption). */
+export type ModelOption = { id: string; name: string; isDefault: boolean; supportedEfforts?: Effort[] }
+/** The next prompt Playhouse suggests after a turn (PromptSuggestion). */
+export type PromptSuggestion = { text: string; source: 'native' | 'inline' | 'generated'; turnID?: string }
+/** An `@` mention the composer offers (MentionItem). */
+export type MentionItem = { id: string; kind: 'skill' | 'mcp' | 'agent' | 'repository' | 'task'; handle: string; title: string; detail: string; reference: string }
+export type MentionCatalog = { items: MentionItem[]; recentIDs: string[] }
+/** A `/` command the composer offers (SlashCommandEntry). */
+export type SlashEntry = { name: string; title: string; detail: string; list: boolean; enabled: boolean; plugin?: string; icon?: string; disabledReason?: string }
+/** A listed command's rows (PluginCommandItem), narrowed. */
+export type SlashItem = { id: string; title: string; detail?: string; disabled?: boolean; icon?: string; help?: string }
+/** The `/` menu for what was typed (SlashCommandMenu). */
+export type SlashMenu = {
+  commands: SlashEntry[]; command?: SlashEntry; filter: string
+  list?: { title: string; items: SlashItem[]; empty?: string; pending?: string }
+}
+/** What a `/` command did: the text that replaces it, and the window actions it asked for. */
+export type SlashOutcome = { text?: string; notice?: string; hostCalls: { kind: string; name: string; arguments?: unknown }[] }
+/** What a provider brings to a task (ConversationProviderCapabilities), narrowed to the notice's counts. */
+export type ProviderCapabilities = { provider: Provider; isAvailable: boolean; supportsGoals: boolean; skills: number; mcpServers: number }
+/** Whether a provider's CLI is installed (ConversationProviderInstallStatus). */
+export type ProviderInstall = { provider: Provider; productName: string; isInstalled: boolean }
+/** A Codex or Claude Goal (ConversationGoal), narrowed. */
+export type Goal = { objective: string; status: string; tokensUsed?: number; timeUsedSeconds?: number }
+/**
+ * The composer's conversation operations, each a bridge command the CLI also runs
+ * (conversation steer, queue …, stop, model, effort, provider, goal, suggestion, task draft save …).
+ */
+export type ConversationOperation =
+  | { op: 'steer' | 'queue' | 'queue.missed-steer'; taskID: string; message: string; images: string[] }
+  | { op: 'queue.list'; taskID: string }
+  | { op: 'queue.edit'; taskID: string; messageID: string; message: string }
+  | { op: 'queue.remove' | 'queue.steer'; taskID: string; messageID: string }
+  | { op: 'stop'; taskID: string; confirmationID?: string; actionID?: string }
+  /** The cached list; with the provider it is for, a replaced executable refreshes it first (checkModelCatalog). */
+  | { op: 'models.cached'; taskID: string; provider?: string }
+  | { op: 'models' | 'model.get' | 'effort.get' | 'provider.get' | 'answered-async' | 'suggestion' | 'suggestion.recover' | 'suggestion.dismiss' | 'mentions'; taskID: string }
+  | { op: 'provider.capabilities' | 'providers.list' | 'context-mode.get'; taskID: string }
+  | { op: 'context-mode.set'; taskID: string; mode: 'full' | 'optimized' }
+  | { op: 'model.set'; taskID: string; modelID: string }
+  | { op: 'effort.set'; taskID: string; effort: Effort }
+  | { op: 'provider.set'; taskID: string; provider: Provider }
+  | { op: 'goal'; taskID: string; action: 'get' | 'set' | 'pause' | 'resume' | 'clear'; objective?: string }
+  | { op: 'answer-async'; taskID: string; itemID: string; answers: string[]; mode: ConversationMode }
+  /** `writeRevision` names this write (the store's draft revision once it lands), as composer.draft records it. */
+  | { op: 'draft.save'; taskID: string; prompt: string; images: string[]; revision?: number; writeRevision?: number }
+  /** Back's naming of an untitled task from its saved draft (task draft-title). */
+  | { op: 'draft.title'; taskID: string }
+  | { op: 'slash.list'; taskID: string; query: string; draft: string; complete?: boolean }
+  | { op: 'slash.run'; taskID: string; command: string; item?: string; button?: string; draft: string }
+/** A request that runs (or resumes) a turn and streams its updates until it ends. */
+/** A window event the daemon records (PlayhouseDiagnostics.windowEvents). */
+export type WindowDiagnostic = { event: 'ui.interaction.started' | 'composer.draft'; fields: Record<string, string> }
+export type TurnRequest =
+  | { op: 'send'; taskID: string; message: string; images: string[]; mode: ConversationMode; model?: string; submission?: { text?: string; draftRevision?: number }; actionID?: string }
+  | { op: 'answer-user-input'; taskID: string; requestID: string; answers: Record<string, string[]>; model?: string }
+  | { op: 'queue.retry'; taskID: string; messageID: string }
+  | { op: 'suggestion.send'; taskID: string; expectedWaitTurnID?: string }
 /** A live turn update (ConversationUpdate) a window watching the task receives. */
 export type ConversationEvent = {
   type: string; text?: string; itemID?: string; phase?: string; message?: string; taskStatus?: string
   activity?: ConversationActivity; imageDataURLs?: string[]
+  /** A `user_input` update's question. */
+  userInputRequest?: UserInputRequest
+  /** An `assistant_progress` update's asynchronous questions (Codex). */
+  asyncQuestions?: AsyncQuestion[]
 }
+/** How a turn the composer ran ended: its newest history page, or the daemon's error. */
+export type TurnResult = Outcome<{ page?: ConversationPage; accepted?: boolean }>
 /** The daemon's turn state a transcript follows (ConversationRuntimeSnapshot), keyed by task ID. */
 export type ConversationRuntime = {
   /** Counts the daemon connections the state came over: a new one may have missed changes. */
@@ -195,11 +296,73 @@ export type ConversationRuntime = {
   conversationRevisions: Record<string, number>
   unstreamedHistoryRevisions: Record<string, number>
   /** The Codex Goals the daemon observes, and counts of the turns they started and finished. */
-  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number }
+  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number; stateRevision: number; stateThreadID?: string }
+  /** Turns waiting on background work for the user's reply, by task ID (waitingReplyTurns). */
+  waitingReplyTurns: Record<string, string>
 }
+/** A changed file of a task's repositories (WorkspaceChangeEntry), as `task changes list` reports it. */
+export type ChangeEntry = {
+  repository: string; path: string; originalPath?: string; status: string; statusCode: string
+  group: 'unviewed' | 'viewed'; isUncommitted: boolean; hasViewedSnapshot: boolean
+}
+/** The task's Git changes (WorkspaceChangeInventory): pending and reviewed files, and repositories mid-merge. */
+export type ChangeInventory = { unviewed: ChangeEntry[]; viewed: ChangeEntry[]; mergingRepositories: string[] }
+/** One changed file's two sides (WorkspaceFileDiff); a binary or non-UTF-8 file has a message instead. */
+export type FileDiff = {
+  repository: string; path: string; group: 'unviewed' | 'viewed'
+  original?: string; modified?: string; isText: boolean; message?: string
+}
+export type ChangeOperation =
+  | { op: 'mark-viewed' | 'mark-unviewed'; taskID: string; repository: string; path: string }
+  | { op: 'mark-all-viewed'; taskID: string }
+/** One shell of a task's terminal (TaskTerminalPane), running in one repository worktree. */
+export type TerminalPane = {
+  id: string; name: string; directory: string; repositoryPath: string
+  running: boolean; exitStatus?: string
+}
+/** The task's shells, or why none could start (TaskTerminalSession). */
+export type TerminalSession = { panes: TerminalPane[]; error?: string }
+/** What the main process tells a window about its shells. */
+export type TerminalEvent =
+  | { type: 'data'; paneID: string; data: string }
+  | { type: 'exit'; paneID: string; exitStatus: string }
+/** Layout the native app keeps in its defaults: the hidden task sidebar and the terminal's dragged width. */
+export type LayoutPreferences = { taskSidebarCollapsed: boolean; terminalPanelWidth: number }
+
 export interface Bridge {
   /** process.platform of the window's machine. */
   platform: string
+  /** The task's changed files (task changes list). */
+  changes(taskID: string): Promise<Outcome<ChangeInventory>>
+  /** One changed file's diff (task changes diff). */
+  changeDiff(taskID: string, entry: { repository: string; path: string; group: string }): Promise<Outcome<FileDiff>>
+  /** Marks files viewed or unviewed (task changes mark-viewed, mark-unviewed, mark-all-viewed). */
+  changeOperation(operation: ChangeOperation): Promise<Outcome<unknown>>
+  /** Whether the built-in Changes section is collapsed (its `collapsed` plugin state). */
+  changesCollapsed(): Promise<boolean>
+  setChangesCollapsed(collapsed: boolean): Promise<Outcome<unknown>>
+  /**
+   * Watches the task's folders and their worktrees' Git directories, calling `changed` (debounced)
+   * whenever a file in them changes, as the native WorkspaceChangeWatcher does. Returns a stop function.
+   */
+  watchWorkspace(taskID: string, roots: string[], changed: () => void): () => void
+  /**
+   * Starts the task's shells the first time, or brings them in line with its worktrees: a new
+   * worktree gets a pane, a removed one's shell ends, running shells keep going (task terminal).
+   */
+  openTerminal(taskID: string, size: { cols: number; rows: number }): Promise<TerminalSession>
+  /** Ends a pane's shell and starts a new one in its worktree; with no pane, starts every pane afresh (Try Again). */
+  restartTerminal(taskID: string, paneID?: string): Promise<TerminalSession>
+  /** Ends every shell of the task, as closing its conversation does. */
+  closeTerminal(taskID: string): Promise<void>
+  terminalInput(paneID: string, data: string): void
+  resizeTerminal(paneID: string, cols: number, rows: number): void
+  /** Puts text on the system clipboard (the terminal's Copy, Copy on a queued follow-up). */
+  copyText(text: string): Promise<void>
+  /** Output and exits of this window's shells. */
+  onTerminal(callback: (event: TerminalEvent) => void): () => void
+  layoutPreferences(): Promise<LayoutPreferences>
+  setLayoutPreferences(preferences: Partial<LayoutPreferences>): Promise<void>
   /** The board's tasks: every column but Done, newest first. */
   tasks(): Promise<Task[]>
   /** A page of Done tasks, newest first, for the Done archive. */
@@ -290,6 +453,20 @@ export interface Bridge {
    * `event` receives its updates; `ended` reports whether a turn was followed. Returns a stop function.
    */
   watchConversation(taskID: string, event: (update: ConversationEvent) => void, ended: (watched: boolean) => void): () => void
+  /** Runs a composer operation (steer, queue, stop, model, effort, provider, goal, draft …); a refusal comes back to show. */
+  conversation(operation: ConversationOperation): Promise<Outcome<unknown>>
+  /** Records a window event in the daemon's diagnostics log under `actionID` (diagnostics record); best effort. */
+  recordDiagnostic(diagnostic: WindowDiagnostic, actionID?: string): Promise<void>
+  /**
+   * Runs a turn the composer started (a send, an answer, a queued retry, a suggestion), streaming
+   * its updates to `event` until `ended` reports how it ended. Returns a function that stops
+   * listening (the turn keeps running; Stop is its own operation).
+   */
+  runTurn(request: TurnRequest, event: (update: ConversationEvent) => void, ended: (result: TurnResult) => void): () => void
+  /** Chooses image files in the system's open panel and reads them as data URLs; rejected files come back as messages. */
+  chooseImages(): Promise<{ images: string[]; errors: string[] }>
+  /** Encodes pasted or dropped image bytes as the native composer does (PNG, or JPEG within 10 MB); rejected ones come back as messages. */
+  encodeImages(files: { name: string; bytes: Uint8Array }[]): Promise<{ images: string[]; errors: string[] }>
   /** The standalone chat's task ID (chat open). */
   standaloneChat(): Promise<string | null>
   /** Opens a reply's link in the default browser or mail app (http, https and mailto only). */

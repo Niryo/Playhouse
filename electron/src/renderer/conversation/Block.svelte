@@ -42,6 +42,13 @@
     <span class="turn-tokens" data-testid={`message-token-usage-${block.message.id}`}>{tokenLine(block.turnUsage)}</span>
   {/if}
   {#each block.boundaries as boundary (boundary.id)}{@render providerBoundary(boundary.provider)}{/each}
+  {#each block.goals as goal (goal.id)}
+    <!-- goalAchievementTimelineRow: a check and the summary, in secondary text. -->
+    <div class="goal-achieved" data-testid="goal-achievement-timeline-row" role="group">
+      <PHIcon name="checkmark.circle" size={18} color="var(--ph-color-secondary)" />
+      <span data-testid="goal-achieved-banner" aria-label={goal.summary}>{goal.summary}</span>
+    </div>
+  {/each}
   {#if block.omittedCalls > 0 && block.message}
     <span class="omitted" data-testid={`conversation-omitted-tool-calls-${block.message.id}`}>
       {block.omittedCalls === 1 ? "1 earlier tool call isn't shown" : `${block.omittedCalls} earlier tool calls aren't shown`}
@@ -92,6 +99,7 @@
   .turn-tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); }
   .omitted { font-size: 12px; color: var(--ph-color-secondary); }
   .boundary { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+  .goal-achieved { display: flex; align-items: center; gap: 12px; padding: 4px 0; font-size: 15px; color: var(--ph-color-secondary); }
   .rule { flex: 1 1 auto; height: 1px; background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
   .boundary-text { flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); white-space: nowrap; }
   .compaction { display: flex; align-items: flex-start; gap: 9px; padding: 5px 0; }

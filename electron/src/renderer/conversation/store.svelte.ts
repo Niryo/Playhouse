@@ -9,14 +9,21 @@
  * the virtualizer's range and back keeps its state.
  */
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
-import type { ConversationActivity, ConversationEvent, ConversationRuntime, ConversationMessage, ConversationPage, Task } from '../../api'
-import { buildTimeline, isActive, type Timeline } from './timeline'
+import type { Snippet } from 'svelte'
+import type { ConversationActivity, ConversationEvent, ConversationRuntime, ConversationMessage, ConversationPage, Goal, Task, UserInputRequest } from '../../api'
+import { goalAchievements, goalCompletionAnchor, recordGoal, type GoalAchievement } from './goalAchievements'
+import { buildTimeline, isActive, isAutomatic, latestTurnStartIndex, type Timeline } from './timeline'
 
 /** ConversationHistory.windowPageSize. */
 export const pageSize = 80
 
 export class TranscriptStore {
   messages = $state.raw<ConversationMessage[]>([])
+  /**
+   * A row another view draws at the transcript's end, scrolled with the messages: the composer's
+   * question form, as native renders ConversationUserInputForm inline below the newest turn.
+   */
+  trailing = $state.raw<{ key: string; render: Snippet } | undefined>()
   timelineActivities = $state.raw<ConversationActivity[]>([])
   activities = $state.raw<ConversationActivity[]>([])
   toolCallCounts = $state.raw<Record<string, number>>({})
@@ -31,6 +38,8 @@ export class TranscriptStore {
   watching = $state(false)
   /** The task as the last read reconciled it. */
   task = $state.raw<Task | undefined>()
+  /** Raised when a Goal turn starts or ends on this task's Codex thread (goal.turnRevision): the Goal is read again. */
+  goalRevision = $state(0)
   /** When the followed turn began streaming here (the disclosure's Working for). */
   respondingSince = $state<number | undefined>()
   /** Rows the reader expanded, by row key (`call:<id>`, `group:<id>`, `notice:<text>`, `disclosure`). */
@@ -45,6 +54,16 @@ export class TranscriptStore {
   private requestedModels = new Set<string>()
   /** A store change or turn event made the transcript change size (for scroll anchoring). */
   revision = $state(0)
+  /** The agent's question waiting for an answer, from the newest read or a live update. */
+  userInputRequest = $state.raw<UserInputRequest | undefined>()
+  /** Codex's asynchronous questions already answered, by message ID. */
+  answeredAsync = $state.raw<string[]>([])
+  /** Sends the composer has in flight, whose prompts show before the store records them. */
+  localSends = $state(0)
+  /** Counts questions the composer sent here, so the transcript presents each once (presentNewlySentQuestion). */
+  sentQuestions = $state(0)
+  /** An approval the provider requested and Playhouse denied (action_notice), until the next send. */
+  actionNotice = $state('')
 
   private disposed = false
   /** Ends the effect root the store was created in (transcriptFor). */
@@ -61,22 +80,48 @@ export class TranscriptStore {
    */
   turnActive = $state(false)
   private seenRevision?: number
+  /** The daemon's revision of this conversation (conversationRevisions), which any caller's change raises. */
+  conversationRevision = $state(0)
+  /** The turn waiting on background work for the reader's reply (waitingReplyTurnID), if any. */
+  waitingReplyTurnID = $state<string | undefined>()
   private seenUnstreamed?: number
   private observedRuntime = false
   /** Messages this view streamed (live or given their item id by the stream), until a read records them. */
   private streamed = new Set<string>()
   private seenConnection?: number
   private seenGoalTurns?: string
+  private seenGoalState = 0
   private reads = 0
   /** The watch waits for a turn another process holds (awaiting_turn). */
   private awaitingHeldTurn = false
 
-  constructor(readonly taskID: string) {}
+  /**
+   * Steers shown before the provider recorded them (TaskConversationView.liveSteerMessageIDs):
+   * they continue the running turn, so its work stays above them. Recorded copies carry the turn.
+   */
+  liveSteerIDs: ReadonlySet<string> = $state(new Set<string>())
+
+  /** Met goals' rows, from the app's preferences (goalAchievementTimelineEntries). */
+  goalAchievements = $state.raw<GoalAchievement[]>([])
+
+  constructor(readonly taskID: string) {
+    this.goalAchievements = goalAchievements(taskID.toUpperCase())
+  }
+
+  /**
+   * Keeps the goal's generation and, once it is met, records its "Goal achieved" row once after
+   * the turn that met it (refreshGoalAfterTurn; on open, fallbackGoalCompletionAnchorID).
+   */
+  noteGoal(goal: Goal, completedTurnID?: string) {
+    const next = recordGoal(this.taskID.toUpperCase(), goal, () => goalCompletionAnchor(this.messages, goal, completedTurnID))
+    if (next) this.goalAchievements = next
+  }
+
 
   timeline: Timeline = $derived(buildTimeline({
     messages: this.messages, timelineActivities: this.timelineActivities, activities: this.activities,
-    toolCallCounts: this.toolCallCounts, providerBoundaries: this.boundaries, earlierCount: this.earlierCount,
-    responding: this.watching || this.turnActive
+    toolCallCounts: this.toolCallCounts, providerBoundaries: this.boundaries, goalAchievements: this.goalAchievements, earlierCount: this.earlierCount,
+    responding: this.watching || this.turnActive, continuingIDs: this.liveSteerIDs
   }))
 
   /** The scroll view's accessibility value: "Showing latest 80 of 200 messages" (TaskConversationTranscriptView). */
@@ -91,6 +136,7 @@ export class TranscriptStore {
    * the background, as the native window shows a conversation it read before without waiting.
    */
   async open() {
+    this.goalAchievements = goalAchievements(this.taskID.toUpperCase())
     this.stopRuntime ??= window.playhouse.onConversationRuntime(runtime => this.runtimeChanged(runtime))
     if (this.loaded && !this.failed) {
       await this.refresh(true)
@@ -166,8 +212,15 @@ export class TranscriptStore {
     const goalTurns = `${runtime.goal.turnRevision}:${runtime.goal.turnCompletedRevision}`
     const goalRevised = !first && goalTurns !== this.seenGoalTurns && !!thread && runtime.goal.observedThreadIDs.includes(thread)
     this.seenGoalTurns = goalTurns
+    // A Goal set, updated or cleared on this task's thread by another caller (thread/goal/updated
+    // and thread/goal/cleared on the shared app-server) is read again too.
+    const goalStateRevised = !first && runtime.goal.stateRevision !== this.seenGoalState && !!thread && runtime.goal.stateThreadID === thread
+    this.seenGoalState = runtime.goal.stateRevision
+    if (goalRevised || goalStateRevised) this.goalRevision++
     this.turnActive = active
     this.seenRevision = revision
+    this.conversationRevision = revision
+    this.waitingReplyTurnID = Object.entries(runtime.waitingReplyTurns).find(([id]) => id.toUpperCase() === key)?.[1]
     this.seenUnstreamed = unstreamed
     if (!this.loaded) return
     // The idle watch (follow) joins a turn as it begins, and the daemon marks the turn's prompt
@@ -191,13 +244,35 @@ export class TranscriptStore {
   }
 
   /** A store change: the newest page again, coalesced so a burst of events reads once. */
+  private held = 0
+  private heldChange = false
+  /**
+   * A change this window makes itself (a provider switch) is read once, when it is done: the board
+   * and revision notices it raises meanwhile wait for the release instead of reading mid-change.
+   */
+  hold(): () => void {
+    this.held++
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.held--
+      if (!this.held && this.heldChange) { this.heldChange = false; this.changed() }
+    }
+  }
+
   changed() {
+    if (this.held) { this.heldChange = true; return }
     clearTimeout(this.refreshTimer)
     this.refreshTimer = setTimeout(() => void this.refresh(), 150)
   }
 
   private apply(page: ConversationPage, mode: 'replace' | 'prepend' | 'latest') {
     if (page.task) this.task = page.task
+    if (mode !== 'prepend') {
+      this.userInputRequest = page.pendingUserInputRequest
+      this.answeredAsync = page.answeredAsyncQuestionIDs
+    }
     const earlier = page.earlierMessageCount ?? 0
     if (mode === 'prepend') {
       const known = new Set(this.messages.map(message => message.id))
@@ -214,9 +289,32 @@ export class TranscriptStore {
       const keepsOlder = mode === 'latest' && start > 0
       // A turn still running (watched here, or reported by the daemon while its watch reconnects)
       // keeps the output it streamed that the store hasn't recorded yet.
-      const live = mode === 'latest' && (this.watching || this.turnActive || this.awaitingHeldTurn) ? this.liveTail(page.messages) : []
-      if (!live.length) this.streamed.clear()
-      this.messages = uniqueMessages([...(keepsOlder ? this.messages.slice(0, start) : []), ...page.messages, ...live], mode)
+      const running = mode === 'latest' && (this.watching || this.turnActive || this.awaitingHeldTurn || this.localSends > 0)
+      // An automatic notice the turn streamed keeps its streamed identity (and so its expanded
+      // state) until the turn ends, even once a read finds it recorded; the read after the turn
+      // gives it its history ID.
+      const kept: string[] = []
+      const messages = running ? page.messages.map(message => {
+        if (!isAutomatic(message) || this.messages.some(current => current.id === message.id)) return message
+        const streamed = this.messages.find(current => this.streamed.has(current.id) && isAutomatic(current) && current.text === message.text &&
+          !page.messages.some(recorded => recorded.id === current.id))
+        if (!streamed) return message
+        kept.push(streamed.id)
+        return { ...message, id: streamed.id }
+      }) : page.messages
+      page = { ...page, messages }
+      const live = running ? this.liveTail(page.messages) : []
+      if (!live.length) {
+        this.streamed.clear()
+        for (const id of kept) this.streamed.add(id)
+      }
+      // A prompt submitted but not recorded yet (a send still starting its thread) shows as its
+      // bubble after the page, unless this window already shows it (submittedPromptBubble).
+      const unrecorded = mode === 'latest' || mode === 'replace' ? page.unrecordedSubmittedPrompt : undefined
+      const pending = unrecorded && !live.some(message => message.role === 'user' && message.text === unrecorded)
+        ? [this.messages.find(message => message.id === submittedPromptID && message.text === unrecorded) ?? liveMessage(submittedPromptID, 'user', unrecorded)]
+        : []
+      this.messages = uniqueMessages([...(keepsOlder ? this.messages.slice(0, start) : []), ...page.messages, ...pending, ...live], mode)
       this.timelineActivities = keepsOlder ? mergeActivities(this.timelineActivities, page.timelineActivities) : page.timelineActivities
       this.toolCallCounts = keepsOlder ? { ...this.toolCallCounts, ...page.toolCallCounts } : page.toolCallCounts
       this.boundaries = keepsOlder ? mergeByID(this.boundaries, page.providerBoundaries) : page.providerBoundaries
@@ -229,7 +327,6 @@ export class TranscriptStore {
         : page.activities
     }
     this.revision++
-    this.requestImages(page.messages)
   }
 
   /** Streamed messages the newest page doesn't have yet (they are not recorded until they settle). */
@@ -303,10 +400,32 @@ export class TranscriptStore {
         const phase = update.type === 'assistant_final' ? 'final_answer' : update.phase
         const recorded = update.itemID ? messages.findIndex(message => message.id === update.itemID) : -1
         const streamed = this.streamID ? messages.findIndex(message => message.id === this.streamID) : -1
-        const target = recorded >= 0 ? recorded : streamed
-        const message = { ...liveMessage(update.itemID ?? this.streamID ?? `live-${crypto.randomUUID()}`, 'assistant', update.text), phase }
-        const id = target >= 0 ? (messages[target].id === this.streamID && update.itemID ? update.itemID : messages[target].id) : message.id
-        if (target < 0 || messages[target].id === this.streamID) this.streamed.add(id)
+        // A reply a steer closed (moveStreamedRepliesBelowSteer) settles where it streamed when
+        // its item arrives after the steer, instead of repeating below it.
+        const closed = recorded < 0 && streamed < 0 && update.itemID
+          ? lastIndex(messages, message => message.role === 'assistant' && message.id.startsWith('live-') && this.streamed.has(message.id) &&
+            message.text.trim() !== '' && message.text.trim() === update.text!.trim())
+          : -1
+        // A reply this turn's history already recorded under its own ID (a read that landed before
+        // the stream repeated it, as when a watch rejoins the turn) stays the one copy.
+        if (recorded < 0 && streamed < 0 && closed < 0 && update.text.trim()) {
+          const turnStart = latestTurnStartIndex(messages, false, this.liveSteerIDs) ?? 0
+          const repeated = lastIndex(messages, message => message.role === 'assistant' && !this.streamed.has(message.id) &&
+            message.text.trim() === update.text!.trim())
+          if (repeated >= turnStart) {
+            this.streamID = undefined
+            break
+          }
+        }
+        const target = recorded >= 0 ? recorded : streamed >= 0 ? streamed : closed
+        const message = {
+          ...liveMessage(update.itemID ?? this.streamID ?? `live-${crypto.randomUUID()}`, 'assistant', update.text), phase,
+          // An asynchronous question (Codex) shows as its card as it streams.
+          ...(update.asyncQuestions ? { asyncQuestions: update.asyncQuestions } : {})
+        }
+        const settlesStream = target >= 0 && (messages[target].id === this.streamID || target === closed)
+        const id = target >= 0 ? (settlesStream && update.itemID ? update.itemID : messages[target].id) : message.id
+        if (target < 0 || settlesStream) this.streamed.add(id)
         if (target >= 0) this.messages = replaced(messages, target, { ...messages[target], ...message, id })
         else this.messages = uniqueMessages([...messages, message], update.type)
         this.streamID = undefined
@@ -314,8 +433,21 @@ export class TranscriptStore {
       }
       case 'steered_message': case 'queued_message_started': {
         this.streamID = undefined
+        // A steer or queued follow-up this window showed already is matched by its text (a
+        // local steer's echo, ConversationComposerFlow.applySteeredMessage).
+        const text = update.message ?? ''
+        const local = messages.findIndex(message => message.id.startsWith('local-') && message.role === 'user' && message.text.trim() === text.trim())
+        if (local >= 0) {
+          // A steer's echo leaves it where it was shown (it follows what streamed before it,
+          // though the provider may take it later); a queued follow-up starts its turn here.
+          if (update.type === 'steered_message') break
+          const echoed = messages[local]
+          this.messages = [...messages.slice(0, local), ...messages.slice(local + 1), echoed]
+          break
+        }
         const id = `live-${crypto.randomUUID()}`
         this.streamed.add(id)
+        if (update.type === 'steered_message') this.liveSteerIDs = new Set([...this.liveSteerIDs, id])
         this.messages = [...messages, liveMessage(id, 'user', update.message ?? '', update.imageDataURLs)]
         break
       }
@@ -330,6 +462,12 @@ export class TranscriptStore {
         this.activities = index >= 0 ? replaced(this.activities, index, activity) : [...this.activities, activity]
         break
       }
+      case 'user_input':
+        if (update.userInputRequest) this.userInputRequest = update.userInputRequest
+        return
+      case 'action_notice':
+        if (update.message) this.actionNotice = update.message
+        return
       case 'completed': case 'history': case 'task_status':
         this.changed()
         return
@@ -337,6 +475,39 @@ export class TranscriptStore {
         return
     }
     this.revision++
+  }
+
+  /**
+   * A message the composer sent or steered, shown at once as the native window appends it; the
+   * newest read replaces it with the recorded copy (liveTail drops a streamed message the page
+   * records by its text). Returns its row's ID.
+   */
+  showLocalMessage(text: string, images: string[], steer = false): string {
+    const id = `local-${crypto.randomUUID()}`
+    if (steer) this.liveSteerIDs = new Set([...this.liveSteerIDs, id])
+    this.actionNotice = ''
+    this.streamID = undefined
+    this.streamed.add(id)
+    this.messages = [...this.messages, liveMessage(id, 'user', text, images)]
+    if (!steer) this.sentQuestions++
+    this.revision++
+    return id
+  }
+
+  /** Takes back a message the composer showed that never reached the conversation. */
+  removeLocalMessage(id: string) {
+    if (!this.messages.some(message => message.id === id)) return
+    this.streamed.delete(id)
+    this.messages = this.messages.filter(message => message.id !== id)
+    this.revision++
+  }
+
+  /** The newest message ID read or shown, which a failed send's delivery check reads after. */
+  get lastRecordedID(): string | undefined {
+    for (let index = this.messages.length - 1; index >= 0; index--) {
+      if (!this.streamed.has(this.messages[index].id)) return this.messages[index].id
+    }
+    return undefined
   }
 
   /** Images a read deferred, fetched in one batch for the messages that need them, as natively. */
@@ -463,6 +634,14 @@ function replaced<T>(list: T[], index: number, item: T): T[] {
   const copy = list.slice()
   copy[index] = item
   return copy
+}
+
+/** The bubble of a submitted prompt history has not recorded yet (submittedPromptBubbleID). */
+const submittedPromptID = 'submitted-prompt'
+
+function lastIndex<T>(items: T[], matches: (item: T) => boolean): number {
+  for (let index = items.length - 1; index >= 0; index--) if (matches(items[index])) return index
+  return -1
 }
 
 function liveMessage(id: string, role: 'user' | 'assistant', text: string, images: string[] = []): ConversationMessage {

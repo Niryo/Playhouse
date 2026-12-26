@@ -1039,79 +1039,39 @@ extension TaskConversationView {
         }
     }
 
+    /// Back: saves the draft, then has the daemon name an untitled task from it (task
+    /// draft-title, which the CLI and the Electron window call too). The title is reserved before
+    /// `completion` runs and generated in the background; an emptied draft gives back a reserved
+    /// title. Naming is best effort, so only a failed save keeps the reader here.
     @discardableResult
     package func saveDraftAndGenerateTitle(then completion: (() -> Void)? = nil) async -> Bool {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else {
-            if task.title == "Generating title…", task.pendingSubmittedPrompt == nil {
-                _ = try? await BoardTaskManager(modelContext: modelContext).renameIfTitleMatches(
-                    task.id, expectedTitle: "Generating title…", title: "Untitled task"
-                )
-            }
-            completion?()
-            return true
-        }
-        let taskManager = BoardTaskManager(modelContext: modelContext)
-        var shouldGenerateTitle = false
-        do {
-            let savedTask = try await taskManager.saveDraft(task.id, prompt: prompt, imageDataURLs: pendingImages.map(\.dataURL))
-            composerDraft.lastSavedDraftEdit = savedTask.draftEditedAt
-            composerDraft.settledText = draft
-            if ["Generating title…", "Untitled task"].contains(savedTask.title) {
-                shouldGenerateTitle = try await taskManager.renameIfTitleMatches(
-                    task.id,
-                    expectedTitle: savedTask.title,
-                    title: "Generating title…"
-                ) != nil
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-        completion?()
-        guard shouldGenerateTitle else { return true }
-        isGeneratingTitle = true
-        Task { @MainActor in
-            let generated = await generateTaskTitle(from: prompt)
-            let title = generated?.title
-            let titleSource = generated?.provider.rawValue ?? "prompt-fallback"
-            let fallback = prompt.split(whereSeparator: \.isWhitespace).prefix(8).joined(separator: " ")
-            let taskManager = BoardTaskManager(modelContext: modelContext)
-            let resolvedTitle = title.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+        if !prompt.isEmpty {
             do {
-                guard try await taskManager.renameIfTitleMatches(
-                    task.id,
-                    expectedTitle: "Generating title…",
-                    title: resolvedTitle
-                ) != nil else {
-                    let currentTitle = (try? taskManager.taskModel(task.id).title) ?? ""
-                    PlayhouseDiagnostics.record("task.title_apply.skipped", fields: [
-                        "taskID": task.id.uuidString,
-                        "reason": "title_changed",
-                        "currentTitleState": PlayhouseTaskTitleDiagnostics.state(of: currentTitle),
-                        "titleSource": titleSource
-                    ])
-                    isGeneratingTitle = false
-                    return
-                }
-                PlayhouseDiagnostics.record("task.title_apply.succeeded", fields: [
-                    "taskID": task.id.uuidString,
-                    "titleSource": titleSource,
-                    "fallbackWordCount": title == nil ? String(fallback.split(whereSeparator: \.isWhitespace).count) : "0"
-                ])
+                let savedTask = try await BoardTaskManager(modelContext: modelContext)
+                    .saveDraft(task.id, prompt: prompt, imageDataURLs: pendingImages.map(\.dataURL))
+                composerDraft.lastSavedDraftEdit = savedTask.draftEditedAt
+                composerDraft.settledText = draft
+            } catch {
+                errorMessage = error.localizedDescription
+                return false
+            }
+        }
+        let names = !prompt.isEmpty ? ["Generating title…", "Untitled task"].contains(task.title)
+            : task.title == "Generating title…" && task.pendingSubmittedPrompt == nil
+        if names {
+            isGeneratingTitle = !prompt.isEmpty
+            do {
+                try await conversationManager.nameDraftedTask(taskID: task.id)
             } catch {
                 var fields = PlayhouseDiagnostics.errorFields(error)
                 fields["taskID"] = task.id.uuidString
-                fields["titleSource"] = titleSource
-                PlayhouseDiagnostics.record("task.title_apply.failed", fields: fields)
+                PlayhouseDiagnostics.record("task.title_reserve.failed", fields: fields)
             }
             isGeneratingTitle = false
         }
+        completion?()
         return true
-    }
-
-    package func generateTaskTitle(from prompt: String) async -> (title: String, provider: ConversationProvider)? {
-        await conversationManager.generateTitle(taskID: task.id, prompt: prompt)
     }
 
     package var installedProviders: [ConversationProvider] {

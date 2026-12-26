@@ -1,0 +1,412 @@
+<!--
+  The task conversation's composer (TaskConversationTranscriptView.composer with ComposerView):
+  the agent's question form, the attached images, the provider notice and error, the queued
+  follow-ups and the prompt suggestion, then the box with the CodeMirror editor and its toolbar,
+  with the `@` and `/` menus floating over the transcript above it. ComposerState owns what it
+  shows and runs every action as the bridge command the native window runs. Back calls `flush`,
+  which saves what was typed since the last autosave.
+-->
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from 'svelte'
+  import ImageViewer from '../../conversation/ImageViewer.svelte'
+  import type { Task } from '../../../api'
+  import AtomNode from '../../atoms/AtomNode.svelte'
+  import DispatchScope from '../../atoms/DispatchScope.svelte'
+  import { goalElapsedSeconds } from '../../conversation/goalAchievements'
+  import { setDispatch } from '../../atoms/common'
+  import { setSlots } from '../../atoms/slots'
+  import type { TranscriptStore } from '../../conversation/store.svelte'
+  import { TreeBuilder } from '../board/model'
+  import ComposerSchedule from '../ComposerSchedule.svelte'
+  import Alert from '../Alert.svelte'
+  import ChatEditor from './ChatEditor.svelte'
+  import { composerTree, type ComposerItem, type ComposerModel } from './model'
+  import { publishQueue } from '../../conversation/asyncQuestions.svelte'
+  import { goalRow, mentionMenu, notices, pendingImages, questionForm, queuedPanel, slashMenu, suggestionChip } from './sections'
+  import { ComposerState, effortTitles, providerNames } from './state.svelte'
+
+  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel }: {
+    task: Task; isNew: boolean; transcript: TranscriptStore | undefined; active?: boolean; scheduleHint?: 'recurring'
+    /** The provider and model the empty conversation names ("Codex · Luna"). */
+    assistantLabel?: (label: string) => void
+    scheduled: (leaves: boolean) => void; removed: (prompt: string | undefined) => void; fail: (message: string) => void
+    showRepositoryPicker: () => void; openSkills: () => void
+  } = $props()
+
+  // svelte-ignore state_referenced_locally
+  const c = new ComposerState(task.id, transcript, transcript?.task ?? task, isNew)
+  c.hostCalls = call => {
+    if (call.name === 'openSkills') openSkills()
+    else if (call.name === 'openURL') {
+      const url = (call.arguments as { url?: string } | undefined)?.url
+      if (url) void window.playhouse.openExternal(url)
+    }
+    return true
+  }
+  let schedule: ComposerSchedule | undefined = $state()
+  let armed = $state<{ label: string; summary: string; disabled: boolean } | undefined>()
+  let fullImage = $state<string | undefined>()
+  let goalExpanded = $state(false)
+  // The goal's reported time counts from when this window last saw its status (goalStatusUpdatedAt),
+  // and ticks each second while the goal is active.
+  let goalSeen = $state({ key: '', at: Date.now() })
+  let goalNow = $state(Date.now())
+  $effect(() => {
+    const goal = c.goal
+    const key = goal ? `${goal.objective}\u0000${goal.status}\u0000${goal.timeUsedSeconds ?? ''}` : ''
+    if (key !== untrack(() => goalSeen.key)) goalSeen = { key, at: Date.now() }
+    if (!goal) goalExpanded = false
+    if (goal?.status !== 'active' || goal.timeUsedSeconds === undefined) return
+    const timer = setInterval(() => { goalNow = Date.now() }, 1000)
+    return () => clearInterval(timer)
+  })
+  // goalElapsedTime: the reported seconds less the generation's baseline, so a goal set after
+  // another starts from zero.
+  const goalElapsed = $derived(c.goal?.timeUsedSeconds === undefined ? undefined
+    : goalElapsedSeconds(task.id.toUpperCase(), c.goal) + (c.goal.status === 'active' ? Math.max(0, goalNow - goalSeen.at) / 1000 : 0))
+
+  // A board task's conversation is never read-only (the native view's isReadOnly stays false):
+  // a Done task takes a follow-up, which reopens it in fresh worktrees.
+  const readOnly = false
+  const done = $derived(task.status === 'Done')
+  // svelte-ignore state_referenced_locally
+  if (isNew) c.focusRequest = 1
+
+  /** Saves the draft typed since the last autosave (Back's saveAndBack). */
+  export function flush(): Promise<void> { return c.flush() }
+  /** Back: saves the draft and names an untitled task from it. */
+  export function saveAndName(): Promise<void> { return c.saveAndName() }
+  export function focus() { c.focusRequest++ }
+  /** A cancelled schedule gives its message back to an empty composer. */
+  export function restore(prompt: string | undefined) {
+    if (!c.draft.trim() && prompt) c.typed(prompt, readOnly)
+  }
+
+  // The rest of the composer reads once the conversation has been read (it never delays the history).
+  let opened = false
+  // The prompt suggestion is polled until then (after a turn ends, or a recovery starts).
+  let suggestUntil = 0
+  $effect(() => {
+    if (opened || (transcript && !transcript.loaded)) return
+    opened = true
+    untrack(() => {
+      void c.open()
+      void c.recoverSuggestion(transcript?.task?.status ?? task.status).then(started => {
+        if (started) suggestUntil = Date.now() + 60_000
+      })
+    })
+  })
+  // A draft saved elsewhere: from the opening read's reconciled task, or the board's refreshed record.
+  // svelte-ignore state_referenced_locally
+  let seenTask = transcript?.task
+  $effect(() => {
+    const reconciled = transcript?.task
+    if (!reconciled || reconciled === seenTask) return
+    seenTask = reconciled
+    untrack(() => {
+      if (!c.draft && reconciled.hasUnsentDraft && !opened) c.restoreDraft(reconciled)
+      else c.adopt(reconciled)
+      if (reconciled.provider && !c.switchingProvider) c.provider = reconciled.provider
+    })
+  })
+  // svelte-ignore state_referenced_locally
+  let seenBoard = task
+  $effect(() => {
+    const record = task
+    if (record === seenBoard) return
+    seenBoard = record
+    untrack(() => c.adopt(record))
+  })
+
+  // Another caller's change (a CLI send, queue or steer, a suggestion dismissed) raises the
+  // conversation's revision: the queue and the suggestion are read again (conversationRevisions).
+  $effect(() => {
+    void transcript?.conversationRevision
+    untrack(() => { if (opened) { void c.refreshQueue(); void c.loadSuggestion() } })
+  })
+  // The queue follows the turn: read when a turn starts or ends, and when a message joins the
+  // conversation (a steer or a queued follow-up entering it); streamed text alone reads nothing.
+  const messageCount = $derived(transcript?.messages.length ?? 0)
+  $effect(() => {
+    const active = c.providerTurnActive
+    void messageCount
+    untrack(() => { if (opened && (active || c.queue.length)) void c.refreshQueue() })
+  })
+  // The prompt suggestion arrives after its turn ends (a prediction, or a generated one): read it
+  // when the turn ends, when the conversation changes, and for a minute after the turn.
+  let wasActive = false
+  $effect(() => {
+    const active = c.activeTurn
+    untrack(() => {
+      if (wasActive && !active) {
+        void c.refreshQueue(); void c.loadSuggestion(); if (c.goal) void c.loadGoal()
+        suggestUntil = Date.now() + 60_000
+      }
+      wasActive = active
+    })
+  })
+  $effect(() => {
+    void transcript?.revision
+    untrack(() => { if (opened && !c.activeTurn && !c.suggestion) void c.loadSuggestion() })
+  })
+  // A Goal another caller set or a Goal turn that ran on the thread is read again
+  // (refreshGoalConversation), and so is the Goal when any turn starts, as a Claude goal works only
+  // inside a turn whoever sent it.
+  $effect(() => {
+    void transcript?.goalRevision
+    untrack(() => { if (opened && c.supportsGoals) void c.loadGoal() })
+  })
+  $effect(() => {
+    const active = c.providerTurnActive
+    untrack(() => { if (opened && active && c.supportsGoals) void c.loadGoal(true) })
+  })
+  // A turn that starts waiting on background work for the reader's reply offers its suggestion.
+  $effect(() => {
+    const waiting = c.waitingReplyTurnID
+    untrack(() => { if (opened && waiting) void c.loadSuggestion() })
+  })
+  // The transcript's asynchronous question cards read Pending from this queue, and a queued
+  // answer they send refreshes it.
+  $effect(() => { publishQueue(task.id, c.queue) })
+  onMount(() => {
+    const queued = (event: Event) => {
+      const detail = (event as CustomEvent<{ taskID?: string }>).detail
+      if (detail?.taskID?.toUpperCase() === task.id.toUpperCase()) void c.refreshQueue()
+    }
+    window.addEventListener('playhouse:queue-changed', queued)
+    return () => window.removeEventListener('playhouse:queue-changed', queued)
+  })
+  onMount(() => {
+    const poll = setInterval(() => {
+      if (c.providerTurnActive || c.queue.length) void c.refreshQueue()
+      if (!c.suggestion && ((!c.activeTurn && Date.now() < suggestUntil) || c.waitingReplyTurnID)) void c.loadSuggestion()
+    }, 2000)
+    return () => clearInterval(poll)
+  })
+  onDestroy(() => c.dispose())
+  $effect(() => {
+    const label = c.assistantLabel
+    untrack(() => assistantLabel?.(label))
+  })
+  // A new question starts with no answers.
+  // A history refresh replaces the request object; only a different question clears the answers.
+  const questionID = $derived(c.userInputRequest?.id)
+  $effect(() => {
+    void questionID
+    untrack(() => { c.answers = {} })
+  })
+
+  const hasSchedule = $derived(task.schedule?.kind !== 'recurring' || !task.existingConversation)
+
+  /** TaskConversationComposerView.composerModel. */
+  const model: ComposerModel = $derived.by(() => {
+    const turnShown = !c.pausing && (c.responding || (c.providerTurnActive && !c.userInputRequest))
+    const name = c.providerName
+    let primary: ComposerModel['primary']
+    if (armed) {
+      primary = { kind: 'schedule', disabled: armed.disabled, help: `Schedule: ${armed.summary}`, label: armed.label, value: armed.summary, testID: 'send-message-button' }
+    } else if (turnShown && c.hasContent) {
+      primary = { kind: 'send', disabled: readOnly || c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message', label: 'Send message', value: '', testID: 'send-message-button' }
+    } else if (turnShown) {
+      primary = { kind: 'stop', disabled: false, help: `Pause ${name} response`, label: 'Stop response', value: '', testID: 'pause-response-button' }
+    } else {
+      const disabled = readOnly || (!c.hasContent && !c.enteringGoal) || c.responding || c.historyLoading || !!c.userInputRequest || c.preparing
+      primary = { kind: 'send', disabled, help: 'Send message', label: 'Send message', value: '', testID: 'send-message-button' }
+    }
+    const canSwitch = c.canSwitchProvider(readOnly) && !done
+    const installed = c.installs.length ? c.installs.filter(install => install.isInstalled || install.provider === c.provider).map(install => install.provider)
+      : Object.keys(providerNames)
+    const providerItems: ComposerItem[] = installed.map(id => ({
+      id, title: providerNames[id], checked: id === c.provider, help: `Run this task's next turns with ${providerNames[id]}`, testID: `conversation-provider-${id}`
+    }))
+    const pickerModel = c.pickerOpen ? c.pickerModel : c.modelID
+    const pickerEffort = c.pickerOpen ? c.pickerEffort : c.effort
+    const plan = c.mode === 'plan'
+    const hasRepositories = task.workspaceRoots.length > 0
+    const startReason = hasRepositories ? undefined : 'Add a repository to this task to start implementing.'
+    return {
+      shortcuts: active,
+      header: !!c.goal && c.goal.status !== 'complete' && !readOnly && c.supportsGoals,
+      placeholder: c.enteringGoal ? 'Set a goal to keep pursuing' : c.activeTurn || c.goal ? 'Ask for follow-up changes' : 'Message…',
+      enabled: !readOnly && !c.preparing,
+      attach: { disabled: readOnly || c.preparing, help: 'Attach images' },
+      plan: { on: plan, help: plan ? 'Turn off Plan mode' : 'Plan before making changes' },
+      optimizedContext: {
+        on: c.optimizedContext,
+        help: c.optimizedContext ? 'Turn off optimized context: follow-ups resume the whole conversation'
+          : 'Optimized context: each follow-up starts a fresh session with your messages and the last answer, and the agent reads more on demand'
+      },
+      goal: c.supportsGoals ? { on: c.enteringGoal, help: c.enteringGoal ? 'Stop entering a goal' : 'Set a goal to keep pursuing' } : undefined,
+      startImplementing: plan && !c.activeTurn && !readOnly && c.hasMessages && !c.userInputRequest ? {
+        disabled: !hasRepositories || c.historyLoading || c.preparing,
+        help: startReason ?? 'Switch to Code mode and start implementing this plan, with any text you typed as instructions',
+        value: startReason ?? 'Available', unavailableReason: startReason, reasonColor: 'orange', reasonDisabled: readOnly
+      } : undefined,
+      provider: {
+        title: providerNames[c.provider] ?? c.provider, value: c.provider, label: `Provider: ${providerNames[c.provider] ?? c.provider}`,
+        help: canSwitch ? 'Choose which assistant runs this task' : 'Wait for the current turn, questions, and queued follow-ups to finish before switching',
+        enabled: canSwitch, items: providerItems
+      },
+      model: {
+        name: c.modelName, effort: effortTitles[c.effort], label: `Model: ${c.modelName}, effort: ${effortTitles[c.effort]}`, open: c.pickerOpen,
+        models: c.models.map(option => ({ id: option.id, title: option.name, checked: option.id === pickerModel, help: `Select ${option.name}`, testID: `model-option-${option.id}` })),
+        effortChoices: c.offeredEfforts.map(value => ({ value, label: effortTitles[value] })), selectedEffort: pickerEffort
+      },
+      schedule: hasSchedule ? { on: !!armed, help: '', open: false } : undefined,
+      queueDisabled: c.activeTurn && !readOnly && c.draft.trim() ? c.preparing : undefined,
+      primary
+    }
+  })
+
+  const built = $derived.by(() => {
+    const b = new TreeBuilder()
+    const box = composerTree(model, {
+      attach: () => void c.attach(),
+      togglePlan: () => c.togglePlan(),
+      toggleOptimizedContext: () => void c.toggleOptimizedContext(),
+      toggleGoal: () => c.toggleGoal(),
+      startImplementing: () => void c.send({ startsImplementation: true }),
+      showRepositoryPicker,
+      provider: id => void c.switchProvider(id),
+      toggleModelPicker: () => void c.togglePicker(),
+      dismissModelPicker: () => void c.closePicker(),
+      selectModel: id => c.selectModel(id),
+      selectEffort: value => c.selectEffort(value),
+      toggleSchedule: () => {},
+      dismissSchedule: () => {},
+      queue: () => void c.queueDraft(),
+      primary: kind => {
+        if (kind === 'stop') void c.stop(undefined, c.interaction('pause-response-button', 'stop', 'mouse'))
+        else c.pressSend(readOnly, armed ? () => void schedule?.send() : undefined)
+      }
+    }, b).tree
+
+    const above = []
+    if (done) {
+      const target = task.worktrees.map(worktree => worktree.mergeTarget).find(Boolean)
+      const hint = `Archived · a follow-up reopens this task in a fresh worktree from ${target ?? 'the merge target'}`
+      above.push(b.node('Label', { text: hint, icon: 'archivebox', size: 11, weight: 'medium', color: 'secondary', testID: 'archived-conversation-follow-up-hint', label: hint, fillWidth: true, frameAlign: 'center', paddingTop: 8 }))
+    }
+    const request = c.userInputRequest
+    if (c.images.length) above.push(pendingImages(b, c.images, { open: url => { fullImage = url }, remove: index => c.removeImage(index) }))
+    above.push(...notices(b, transcript?.actionNotice ?? '', c.providerNotice, c.error))
+    const waiting = c.waitingFollowUps
+    if (waiting.length) {
+      above.push(queuedPanel(b, waiting, c.editing, {
+        steer: message => void c.steerQueued(message),
+        edit: message => c.startEditing(message),
+        copy: message => void window.playhouse.copyText(message.text),
+        remove: message => void c.removeQueued(message.id),
+        retry: message => void c.retryQueued(message.id),
+        editText: text => { if (c.editing) c.editing = { ...c.editing, text } },
+        save: () => void c.saveEditing(),
+        cancel: () => c.cancelEditing()
+      }))
+    }
+    const suggestion = c.visibleSuggestion
+    if (suggestion && !readOnly && !request) above.push(suggestionChip(b, suggestion.text, () => void c.sendSuggestion()))
+    const header = c.goal && c.goal.status !== 'complete' && !readOnly && c.supportsGoals
+      ? goalRow(b, c.goal, c.activeTurn ? 'Working' : 'Waiting', goalElapsed, goalExpanded, {
+        pause: () => void c.goalAction('pause'), resume: () => void c.goalAction('resume'), clear: () => void c.goalAction('clear'),
+        expand: () => { goalExpanded = !goalExpanded }
+      })
+      : undefined
+
+    let menu
+    const slash = c.slashMatch
+    const mention = c.mentionMatch
+    if (slash) menu = slashMenu(b, slash.query, c.slashMenu, c.slashSelection, index => void c.chooseSlash(index))
+    else if (mention) {
+      menu = mentionMenu(b, mention.query, c.mentionItems, !!c.mentions, (c.mentions?.recentIDs.length ?? 0) > 0, c.mentionSelection,
+        item => c.insertMention(item))
+    }
+    return {
+      builder: b, box, header, menu,
+      above: above.length ? b.node('Stack', { spacing: 8, align: 'leading', fillWidth: true }, above) : undefined
+    }
+  })
+
+  // The agent's question form is drawn as the transcript's last row (ConversationUserInputForm
+  // renders inline below the newest turn), built here from the answers this composer holds.
+  const question = $derived.by(() => {
+    const request = c.userInputRequest
+    if (!request) return undefined
+    const b = new TreeBuilder()
+    const tree = questionForm(b, request, c.answers, c.answersComplete(request), {
+      choose: (question, choice) => c.answer(question, { choice }),
+      other: (question, text) => c.answer(question, { other: text, choice: '__other__' }),
+      text: (question, text) => c.answer(question, { text }),
+      submit: () => void c.submitAnswers(request)
+    })
+    return { key: request.id, builder: b, tree }
+  })
+  const questionKey = $derived(question?.key)
+  $effect(() => {
+    const key = questionKey
+    const store = transcript
+    if (!store) return
+    store.trailing = key ? { key, render: questionRow } : undefined
+    return () => { if (store.trailing?.key === key) store.trailing = undefined }
+  })
+
+  setDispatch((node, event, value) => built.builder.dispatch(node, event, value))
+  setSlots({ editor, header: headerSlot, schedule: scheduleSlot })
+
+  const editorHelp = $derived(readOnly ? 'Archived conversation, read-only.'
+    : c.historyLoading ? 'Composer unavailable while conversation history loads.'
+      : armed ? 'Press Return to schedule this message.'
+        : c.activeTurn ? 'Press Return to steer the current turn. Use Queue message to send after the turn.' : '')
+</script>
+
+{#snippet questionRow()}
+  {#if question}
+    <DispatchScope dispatch={(node, event, value) => question?.builder.dispatch(node, event, value)}>
+      <AtomNode node={question.tree} />
+    </DispatchScope>
+  {/if}
+{/snippet}
+
+{#snippet editor()}
+  <ChatEditor text={c.draft} placeholder={model.placeholder} enabled={model.enabled} focusRequest={c.focusRequest} edit={c.edit}
+    help={editorHelp} change={text => c.typed(text, readOnly)}
+    submit={() => c.submit(readOnly, armed ? () => void schedule?.send() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
+    steer={() => void c.steer()} caret={offset => c.caretMoved(offset)}
+    focusChanged={focused => { c.focused = focused; if (focused) c.caretMoved(c.caret) }}
+    key={key => c.key(key)} images={files => void c.paste(files)} />
+{/snippet}
+
+{#snippet headerSlot()}
+  {#if built.header}<AtomNode node={built.header} />{/if}
+{/snippet}
+
+{#snippet scheduleSlot()}
+  <ComposerSchedule bind:this={schedule} {task} draft={c.draft} {scheduleHint} {scheduled} {removed} {fail}
+    armedChanged={value => { armed = value }} />
+{/snippet}
+
+<div class="column" data-testid="chat-composer" role="group" aria-label="Composer">
+  {#if built.above}<AtomNode node={built.above} />{/if}
+  <div class="box">
+    {#if built.menu}<div class="menu"><AtomNode node={built.menu} /></div>{/if}
+    <AtomNode node={built.box} />
+  </div>
+</div>
+{#if fullImage}
+  <ImageViewer src={fullImage} close={() => { fullImage = undefined }} />
+{/if}
+{#if c.stopConfirmation}
+  <!-- The alert closes before running a button's action, so Stop All confirms the ID the state kept. -->
+  <Alert close={() => c.dismissStopConfirmation()} alert={{
+    title: 'Stop background work?', message: 'This conversation has running background work. Stopping will end that work.',
+    buttons: [
+      { title: 'Stop All', role: 'destructive', testID: 'stop-background-work-button', help: 'Stop the turn and end its background work', action: () => void c.confirmStop() },
+      { title: 'Keep Running', role: 'cancel', testID: 'keep-background-work-button', help: 'Leave the turn and its background work running' }
+    ]
+  }} />
+{/if}
+
+<style>
+  .column { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 820px; padding: 14px 28px 22px; margin: 0 auto; }
+  .box { position: relative; }
+  .menu { position: absolute; bottom: 100%; left: 14px; padding-bottom: 8px; z-index: 5; }
+</style>
