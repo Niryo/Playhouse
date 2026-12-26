@@ -276,6 +276,45 @@ while a check is pending) and Complete for merged pull requests. The daemon's
 `app.focus` (`plugin.event`). The header and the Done archive show the task's linked pull
 requests, including links by URL without a worktree.
 
+## Task sidebar, terminal and diff
+
+The task sidebar (`shell/TaskView.svelte`) holds the Changes section and, at its bottom, the
+command row: Skills and the terminal button (Control-`). Hiding the sidebar to its 38-point rail
+and the terminal's dragged width are saved in `electron-preferences.json` (`taskSidebarCollapsed`,
+`terminalPanelWidth`): the Electron app's own preferences, named after the native defaults but not
+shared with the native app, unlike the Changes section's collapsed state, which the daemon keeps.
+
+`shell/changes/model.ts` builds the Changes section as an atom tree, ported from the built-in
+ChangesPlugin: the header with its collapse chevron, pending count and Refresh, the loading,
+error, empty, merge in progress and too many changes (over 1,000 files) notices, and the folded
+Viewed section above Changes, grouped by repository, with Mark viewed, Mark all as viewed and
+Mark unviewed. `shell/changes/ChangesSection.svelte` reads the list through the daemon's
+`task changes` operations, the CLI's, keeps what it shows while a refresh runs, and saves the
+collapsed section as the `changes` plugin's `collapsed` state, shared with the native app. The
+view rescans whenever main's workspace watcher (`src/main/watch.ts`: the task's folders and each
+linked worktree's Git directory, debounced 250 ms, as WorkspaceChangeWatcher) reports a change.
+
+`shell/diff/DiffOverlay.svelte` is the file diff over the conversation: its header names the
+file, its repository and the baseline (since the branch base, or since last viewed), the editor
+it rendered in and the highlighted change count; Escape closes it. Monaco 0.55.1, the version the
+native bundle pins, loads lazily: `shell/diff/editor.ts` is its own chunk, imported on the first
+diff, and `shell/diff/monaco.ts` keeps that one editor for the window, so later diffs swap its
+models ("Editor 1 reused"). It has syntax definitions for every basic language and JSON's
+worker, as natively. A binary or non-UTF-8 file shows the daemon's message instead.
+
+The terminal's shells run in the main process through node-pty (`src/main/terminal.ts`), never
+in a renderer: one per created repository worktree, started from the daemon's `task terminal`
+launch (the login shell with `-l`, `TERM=xterm-256color` and `PLAYHOUSE_TASK_ID`, in that
+worktree). `shell/terminal/session.svelte.ts` draws each with xterm.js in macOS Terminal's Clear
+Dark and Clear Light colors (`shell/terminal/theme.ts`), following the app's appearance; keys and
+sizes go to main, output comes back over `terminal` events. Hiding the panel keeps the shells and
+their screens; leaving the task's conversation, closing the window or quitting ends them. A task
+with several worktrees opens a split, one pane per worktree with its repository's name; an exited
+shell offers Restart in its pane, and a launch the daemon refuses (a missing worktree) shows its
+error with Try Again. Command-C copies the selection (Control-Shift-C on Linux). node-pty ships
+macOS prebuilds; on Linux it builds from source, which the Linux bundle has to do once Linux runs
+resume. The packaged app unpacks it from the asar.
+
 ## Design system and atoms
 
 `src/renderer/design` holds the shared look: `tokens.css` (semantic colors with `light-dark()`
