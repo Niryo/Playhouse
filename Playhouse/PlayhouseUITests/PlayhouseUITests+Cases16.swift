@@ -519,7 +519,7 @@ extension PlayhouseUITests {
             "Steering a queued row should deliver its image to the active turn, not only its text."
         )
     }
-    // case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes. Large draft image data survives a fresh read. The viewer opens fitted and immediately accepts mouse-wheel zoom in both directions. Clicking the fitted image leaves its scale unchanged. At higher zoom, horizontal scrolling and dragging the vertical scrollbar pan the image. Dragging the sheet borders resizes the viewport and the fitted image follows it. Reopening restores the fitted view and its initial dimensions.
+    // case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes. Large draft image data survives a fresh read. The viewer opens fitted and immediately accepts mouse-wheel zoom in both directions. Clicking the fitted image leaves its scale unchanged. Wheel zoom keeps the image point under the pointer in place. At higher zoom, horizontal scrolling, dragging the image with the mouse, and dragging the vertical scrollbar pan the image. Dragging the sheet borders resizes the viewport and the fitted image follows it. Reopening restores the fitted view and its initial dimensions.
 
     func test_conversation_sends_image_attachments() throws {
         executionTimeAllowance = 360 // The case drives the file picker, viewer, and several conversation turns.
@@ -648,21 +648,60 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.height < fittedSize.height - 10 }, timeout: 5),
                       "Wheel down should shrink the image below its fitted size.")
         element("fit-chat-image").click()
-        zoomViewport.scroll(byDeltaX: 0, deltaY: 120)
+        // Zoom in over an off-center point, in the band above the letterboxed fitted image's
+        // middle, so a zoom about the viewport's center or the document's would move it.
+        let viewportFrame = zoomViewport.frame
+        let wheelOffset = CGVector(dx: 0.3, dy: 0.3)
+        let wheelPoint = CGPoint(x: viewportFrame.minX + viewportFrame.width * wheelOffset.dx,
+                                 y: viewportFrame.minY + viewportFrame.height * wheelOffset.dy)
+        let fitted = pendingFullSizeImage.frame
+        let anchored = CGVector(dx: (wheelPoint.x - fitted.minX) / fitted.width, dy: (wheelPoint.y - fitted.minY) / fitted.height)
+        XCTAssertTrue((0.05...0.95).contains(anchored.dx) && (0.05...0.95).contains(anchored.dy),
+                      "The wheel point must be over the fitted image: \(wheelPoint) in \(fitted)")
+        // XCUITest sends the wheel while the pointer is still on its way to the point, so put
+        // the pointer there first.
+        let wheelCoordinate = zoomViewport.coordinate(withNormalizedOffset: wheelOffset)
+        wheelCoordinate.hover()
+        wheelCoordinate.scroll(byDeltaX: 0, deltaY: 120)
         XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.height > fittedSize.height + 10 }, timeout: 5),
                       "Wheel up should enlarge the fitted image.")
+        var anchorDrift = CGSize.zero
+        XCTAssertTrue(waitUntil({
+            let image = pendingFullSizeImage.frame
+            anchorDrift = CGSize(width: image.minX + image.width * anchored.dx - wheelPoint.x,
+                                 height: image.minY + image.height * anchored.dy - wheelPoint.y)
+            return abs(anchorDrift.width) <= 6 && abs(anchorDrift.height) <= 6
+        }, timeout: 5), "Wheel zoom should keep the image point under the pointer in place; it drifted by \(anchorDrift).")
+        attachScreenshot(named: "Image viewer - wheel zoomed in about the pointer")
         let zoomedFrame = pendingFullSizeImage.frame
-        XCTAssertNotEqual(accessibleLabelOrValue(of: zoomLevel), fittedZoom)
+        let wheelZoom = accessibleLabelOrValue(of: zoomLevel)
+        XCTAssertNotEqual(wheelZoom, fittedZoom)
         zoomViewport.scroll(byDeltaX: -250, deltaY: 0)
         XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.minX < zoomedFrame.minX }, timeout: 5),
                       "Horizontal scrolling should pan the zoomed image.")
+        // Dragging the image moves it with the pointer, as far as its top-left corner.
+        let beforeDrag = pendingFullSizeImage.frame
+        zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
+            .press(forDuration: 0.2, thenDragTo: zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)))
+        XCTAssertTrue(waitUntil({
+            let image = pendingFullSizeImage.frame
+            return image.minX > beforeDrag.minX + 10 && image.minY > beforeDrag.minY + 10
+        }, timeout: 5), "Dragging the zoomed image should pan it with the pointer: \(beforeDrag) -> \(pendingFullSizeImage.frame)")
+        XCTAssertTrue(waitUntil({
+            let image = pendingFullSizeImage.frame
+            return abs(image.minX - viewportFrame.minX) <= 2 && abs(image.minY - viewportFrame.minY) <= 2
+        }, timeout: 5), "Dragging stops at the image's top-left corner: \(pendingFullSizeImage.frame) in \(viewportFrame)")
+        XCTAssertEqual(pendingFullSizeImage.frame.size, zoomedFrame.size, "Dragging should pan without changing the zoom.")
+        XCTAssertEqual(accessibleLabelOrValue(of: zoomLevel), wheelZoom)
+        XCTAssertTrue(viewerSheet.exists, "Dragging the image must not dismiss the viewer.")
+        attachScreenshot(named: "Image viewer - dragged to its top-left corner")
         let verticalBar = try XCTUnwrap(zoomViewport.scrollBars.allElementsBoundByIndex.first { $0.frame.height > $0.frame.width })
         let thumb = verticalBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         let initialImageTop = pendingFullSizeImage.frame.minY
         thumb.press(forDuration: 0.2, thenDragTo: thumb.withOffset(CGVector(dx: 0, dy: 80)))
         XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.minY < initialImageTop - 10 }, timeout: 5),
                       "Dragging the vertical scrollbar should pan the zoomed image.")
-        attachScreenshot(named: "Image viewer - wheel zoomed")
+        attachScreenshot(named: "Image viewer - panned with the vertical scrollbar")
         zoomViewport.scroll(byDeltaX: 0, deltaY: -120)
         XCTAssertTrue(waitUntil({ pendingFullSizeImage.frame.height < zoomedFrame.height - 10 }, timeout: 5),
                       "Wheel down should reduce the rendered image size.")
