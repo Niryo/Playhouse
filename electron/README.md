@@ -315,6 +315,31 @@ error with Try Again. Command-C copies the selection (Control-Shift-C on Linux).
 macOS prebuilds; on Linux it builds from source, which the Linux bundle has to do once Linux runs
 resume. The packaged app unpacks it from the asar.
 
+## Monitors and desktop integration
+
+`shell/monitors/` ports `MonitorsSidebar.swift` and `MonitorEditor.swift` with their identifiers:
+the sidebar's Monitors entry and its unread count, the popover's rows (state dot, last run,
+error, unread capsule, More actions), the editor sheet (interval or app-event trigger with the
+event picker, Bash or Prompt action with the provider and the composer's model picker under the
+`monitor-` prefix, options), the removal confirmation and the notification history, which marks
+read only what it loaded. Every change goes through the daemon's MonitorManager (`monitor …`
+operations, `src/main/monitors.ts` validates them). The window never polls: main subscribes once
+with `events.subscribe {monitorChanges: true, domainEvents: false}`, the daemon's monitor change
+signal without the domain events the store watch already hears, and the renderer reads the list
+again only on its `monitors-changed` event.
+
+Background work stays in the daemon and its login item (the scheduler agent), as natively, so a
+running Electron window adds no second scheduler, monitor runner or status sound. The native board
+registers the login item when it shows; the daemon also rechecks it after each schedule and
+monitor change, so a schedule set from this window runs while the app is closed. The popover
+reads `schedule agent` and, while macOS waits for the user to allow the login item, shows the
+native notice with Open Settings (Login Items). The Scheduled Tasks popover's copy of that notice
+comes from its plugin's `schedules.needsLoginItemsApproval` prop, with the plugin sidebar's port. The app holds a single-instance lock: a second
+launch quits and brings the existing board back (restored, shown and focused), and the Dock icon
+reopens a board when none is open. Native Playhouse registers no URL scheme and posts no system
+notifications, so neither does Electron; Check for Updates arrives with the updater port and the
+Status sounds setting with Settings (Electron 12).
+
 ## Design system and atoms
 
 `src/renderer/design` holds the shared look: `tokens.css` (semantic colors with `light-dark()`

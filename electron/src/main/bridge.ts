@@ -6,13 +6,14 @@ import { join } from 'node:path'
 import { existsSync, statSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
+import { monitorRequest, monitorResult } from './monitors'
 import type {
   AsyncQuestion, CatalogRender, ConversationActivity, ConversationEvent, ConversationMessage, ConversationPage, ConversationRuntime, Epic, HistoryRequest,
   Label, LinkedPullRequest, MemberTask, MoveOptions, Organize, Outcome, PullRequestState, Schedule, ScheduleRequest,
   Settings, Task, TokenUsage, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
   PullRequestPlugins, ConversationOperation, TurnRequest, UserInputRequest, QueuedMessage, ModelOption, SlashEntry, SlashMenu,
   TurnResult,
-  ChangeEntry, ChangeInventory, ChangeOperation, FileDiff
+  ChangeEntry, ChangeInventory, ChangeOperation, FileDiff, MonitorOperation, SchedulerAgent
 } from '../api'
 
 import type { profile } from '../../profile.mjs'
@@ -1067,6 +1068,41 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       const result = await request('label.list')
       if (!Array.isArray(result)) throw Error('Invalid label list')
       return result.map(label)
+    },
+    /** A Monitors popover operation (monitor list, create, edit, …) through the daemon's MonitorManager. */
+    monitor(operation: MonitorOperation): Promise<Outcome<unknown>> {
+      return outcome(async () => {
+        // A refused operation is an outcome the popover shows, not a rejected call.
+        const [command, args] = monitorRequest(operation)
+        await startup
+        // Listing models can refresh a provider's catalog, which takes as long as its CLI does.
+        const result = await request(command, undefined, args, command === 'monitor.models' ? 120_000 : 15_000)
+        return monitorResult((operation as { op?: unknown }).op, result)
+      })
+    },
+    /** The login item that runs schedules and monitors while the app is closed (schedule agent). */
+    async schedulerAgent(): Promise<SchedulerAgent> {
+      await startup
+      const result = await request('schedule.agent') as Record<string, unknown> | null
+      return { status: text(result?.status) ?? 'unavailable', needsLoginItemsApproval: result?.needsLoginItemsApproval === true }
+    },
+    /**
+     * Calls `changed` after each burst of monitor changes, as the native Monitors sidebar observes
+     * MonitorChanges, and once on each new daemon connection (a restart can have changed them).
+     * Reconnects with backoff, like the store watch.
+     */
+    async watchMonitors(changed: () => void) {
+      let wait = 200
+      for (;;) {
+        await startup
+        const start = Date.now()
+        const watch = stream('events.subscribe', { monitorChanges: true, domainEvents: false }, type => { if (type === 'monitors_changed') changed() })
+        changed()
+        await watch.done
+        if (Date.now() - start > 5000) wait = 200
+        await delay(wait)
+        wait = Math.min(wait * 2, 5000)
+      }
     },
     async scheduledTasks(): Promise<Task[]> {
       await startup

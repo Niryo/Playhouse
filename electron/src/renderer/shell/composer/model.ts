@@ -155,11 +155,34 @@ function providerMenu(b: TreeBuilder, model: ComposerModel, on: ComposerActions)
   }, [], (_event, value) => { if (value) on.provider(value) }, ['onMenu'])
 }
 
-/** The model button and its popover: the models, then the reasoning effort and its slider (ComposerModelPicker). */
-function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['model']>, on: ComposerActions): PluginNode {
+/**
+ * The model button and its popover: the models, then the reasoning effort and its slider
+ * (ComposerModelPicker). `prefix` starts every identifier (the monitor editor's `monitor-`), and
+ * `customModel` adds the custom model ID field under the models, which scroll past five.
+ */
+export function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['model']>,
+  on: Pick<ComposerActions, 'toggleModelPicker' | 'dismissModelPicker' | 'selectModel' | 'selectEffort'>,
+  options: { prefix?: string; customModel?: { text: string; change: (text: string) => void } } = {}): PluginNode {
+  const prefix = options.prefix ?? ''
   const effortTitle = picker.effortChoices.find(choice => choice.value === picker.selectedEffort)
-  return b.keyed('model-picker-popover', 'Popover', { isPresented: picker.open, arrowEdge: 'top', width: 320, inset: 0, spacing: 0, testID: 'model-picker-popover' }, [
-    b.node('Button', { testID: 'model-picker-menu', label: picker.label, value: picker.name, help: 'Choose a model and reasoning effort', opacity: 0.82 }, [
+  const models = picker.models.map(option => b.node('Button', {
+    testID: prefix + option.testID, value: option.checked ? 'Selected' : 'Not selected', help: options.customModel ? undefined : option.help,
+    ...(options.customModel ? { fillWidth: true, label: option.title } : {})
+  }, [
+    b.node('Stack', { axis: 'h', minHeight: 32, fillWidth: true }, [
+      b.node('Text', { text: option.title }),
+      b.node('Spacer'),
+      ...(option.checked ? [b.node('Icon', { name: 'checkmark', size: 12, weight: 'semibold', testID: `${prefix}${option.testID}-checked` })] : [])
+    ])
+  ], () => on.selectModel(option.id), ['onPress']))
+  const custom = options.customModel
+  const list: PluginNode[] = custom ? [
+    ...(models.length > 5 ? [b.node('Scroll', { spacing: 0, maxHeight: 160, height: 160, fillWidth: true }, models)] : models),
+    b.keyed(`${prefix}custom-model`, 'TextField', { text: custom.text, placeholder: 'Enter a custom model ID', testID: `${prefix}custom-model`, label: 'Custom model ID', fillWidth: true },
+      [], (event, value) => { if (event === 'onChange') custom.change(value ?? '') }, ['onChange'])
+  ] : models
+  return b.keyed(`${prefix}model-picker-popover`, 'Popover', { isPresented: picker.open, arrowEdge: 'top', width: 320, inset: 0, spacing: 0, testID: `${prefix}model-picker-popover` }, [
+    b.node('Button', { testID: `${prefix}model-picker-menu`, label: picker.label, value: picker.name, help: 'Choose a model and reasoning effort', opacity: 0.82 }, [
       b.node('Stack', { axis: 'h', spacing: 7 }, [
         b.node('Text', { text: picker.name, size: 12, weight: 'medium' }),
         b.node('Text', { text: picker.effort, size: 12, weight: 'medium', color: 'secondary' }),
@@ -167,19 +190,11 @@ function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['model']>
       ])
     ], () => on.toggleModelPicker(), ['onPress']),
     b.node('Stack', { axis: 'v', spacing: 0, align: 'leading', padding: 13, paddingX: 5, fillWidth: true }, [
-      ...picker.models.map(option => b.node('Button', {
-        testID: option.testID, value: option.checked ? 'Selected' : 'Not selected', help: option.help
-      }, [
-        b.node('Stack', { axis: 'h', minHeight: 32, fillWidth: true }, [
-          b.node('Text', { text: option.title }),
-          b.node('Spacer'),
-          ...(option.checked ? [b.node('Icon', { name: 'checkmark', size: 12, weight: 'semibold', testID: `${option.testID}-checked` })] : [])
-        ])
-      ], () => on.selectModel(option.id), ['onPress'])),
+      ...list,
       b.node('Divider', { paddingY: 8 }),
-      b.node('Text', { text: effortTitle?.label ?? picker.selectedEffort, size: 14, weight: 'medium', color: 'accent', testID: 'selected-model-effort' }),
-      b.keyed('model-effort-slider', 'StepSlider', { options: picker.effortChoices, selected: picker.selectedEffort, testID: 'model-effort-slider', label: 'Model effort' },
-        [], (_event, value) => { if (value) on.selectEffort(value) }, ['onChange'])
+      b.node('Text', { text: effortTitle?.label ?? picker.selectedEffort, size: 14, weight: 'medium', color: 'accent', testID: `${prefix}selected-model-effort` }),
+      b.keyed(`${prefix}model-effort-slider`, 'StepSlider', { options: picker.effortChoices, selected: picker.selectedEffort, testID: `${prefix}model-effort-slider`, label: 'Model effort' },
+        [], (_event, value) => { if (value !== undefined) on.selectEffort(value) }, ['onChange'])
     ])
   ], (event) => { if (event === 'onDismiss') on.dismissModelPicker() }, ['onDismiss'])
 }

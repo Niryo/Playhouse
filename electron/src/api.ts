@@ -329,6 +329,32 @@ export type TerminalEvent =
 /** Layout the native app keeps in its defaults: the hidden task sidebar and the terminal's dragged width. */
 export type LayoutPreferences = { taskSidebarCollapsed: boolean; terminalPanelWidth: number }
 
+
+/** A monitor's saved configuration (MonitorConfiguration), as the daemon stores and validates it. */
+export type MonitorStep = { kind: 'script' | 'prompt'; text: string }
+export type MonitorEventTrigger = { names?: string[]; name?: string; fields?: Record<string, unknown>; once?: boolean }
+export type MonitorConfiguration = {
+  name: string; intervalSeconds: number; eventTrigger?: MonitorEventTrigger; workingDirectory: string
+  action: MonitorStep; stopCondition?: MonitorStep; provider?: 'codex' | 'claude' | 'opencode'; model?: string
+  effort?: 'low' | 'medium' | 'high' | 'xhigh'; ttlSeconds?: number; deleteWhenDone: boolean; timeoutSeconds: number
+}
+/** A monitor as `monitor list` reports it; dates are ISO 8601. */
+export type MonitorRecord = {
+  id: string; configuration: MonitorConfiguration; nextRun?: string; lastRun?: string
+  enabled: boolean; completed: boolean; running: boolean; error?: string; unreadCount: number
+}
+export type MonitorNotification = { id: number; message: string; createdAt: string }
+export type MonitorModel = { id: string; name: string; supportedEfforts?: string[] }
+/** A Monitors popover operation: the daemon's `monitor` command of the same name. */
+export type MonitorOperation =
+  | { op: 'list' } | { op: 'create'; configuration: MonitorConfiguration }
+  | { op: 'edit'; monitorID: string; configuration: MonitorConfiguration }
+  | { op: 'enable' | 'disable' | 'remove' | 'run-now' | 'history'; monitorID: string }
+  | { op: 'mark-read'; monitorID: string; through: number }
+  | { op: 'models'; provider: string; workingDirectory: string }
+/** The login item that runs schedules and monitors while the app is closed (schedule agent). */
+export type SchedulerAgent = { status: string; needsLoginItemsApproval: boolean }
+
 export interface Bridge {
   /** process.platform of the window's machine. */
   platform: string
@@ -471,6 +497,16 @@ export interface Bridge {
   standaloneChat(): Promise<string | null>
   /** Opens a reply's link in the default browser or mail app (http, https and mailto only). */
   openLink(url: string): Promise<void>
+  /** Runs a Monitors popover operation through the daemon's MonitorManager; a refusal comes back to show. */
+  monitor(operation: MonitorOperation): Promise<Outcome<unknown>>
+  /** Calls back after monitors change (a run, a notification, an edit) and when the daemon reconnects. */
+  onMonitorsChange(callback: () => void): () => void
+  /** The scheduler login item's status, for the Login Items notice (schedule agent). */
+  schedulerAgent(): Promise<SchedulerAgent>
+  /** Opens Login Items in System Settings (SMAppService.openSystemSettingsLoginItems); macOS only. */
+  openLoginItems(): Promise<void>
+  /** The user's home folder, a new monitor's default working directory (MonitorConfiguration). */
+  homeDirectory(): Promise<string>
 }
 declare global {
   interface Window { playhouse: Bridge }
