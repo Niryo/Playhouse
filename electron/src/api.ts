@@ -197,9 +197,69 @@ export type ConversationRuntime = {
   /** The Codex Goals the daemon observes, and counts of the turns they started and finished. */
   goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number }
 }
+/** A changed file of a task's repositories (WorkspaceChangeEntry), as `task changes list` reports it. */
+export type ChangeEntry = {
+  repository: string; path: string; originalPath?: string; status: string; statusCode: string
+  group: 'unviewed' | 'viewed'; isUncommitted: boolean; hasViewedSnapshot: boolean
+}
+/** The task's Git changes (WorkspaceChangeInventory): pending and reviewed files, and repositories mid-merge. */
+export type ChangeInventory = { unviewed: ChangeEntry[]; viewed: ChangeEntry[]; mergingRepositories: string[] }
+/** One changed file's two sides (WorkspaceFileDiff); a binary or non-UTF-8 file has a message instead. */
+export type FileDiff = {
+  repository: string; path: string; group: 'unviewed' | 'viewed'
+  original?: string; modified?: string; isText: boolean; message?: string
+}
+export type ChangeOperation =
+  | { op: 'mark-viewed' | 'mark-unviewed'; taskID: string; repository: string; path: string }
+  | { op: 'mark-all-viewed'; taskID: string }
+/** One shell of a task's terminal (TaskTerminalPane), running in one repository worktree. */
+export type TerminalPane = {
+  id: string; name: string; directory: string; repositoryPath: string
+  running: boolean; exitStatus?: string
+}
+/** The task's shells, or why none could start (TaskTerminalSession). */
+export type TerminalSession = { panes: TerminalPane[]; error?: string }
+/** What the main process tells a window about its shells. */
+export type TerminalEvent =
+  | { type: 'data'; paneID: string; data: string }
+  | { type: 'exit'; paneID: string; exitStatus: string }
+/** Layout the native app keeps in its defaults: the hidden task sidebar and the terminal's dragged width. */
+export type LayoutPreferences = { taskSidebarCollapsed: boolean; terminalPanelWidth: number }
+
 export interface Bridge {
   /** process.platform of the window's machine. */
   platform: string
+  /** The task's changed files (task changes list). */
+  changes(taskID: string): Promise<Outcome<ChangeInventory>>
+  /** One changed file's diff (task changes diff). */
+  changeDiff(taskID: string, entry: { repository: string; path: string; group: string }): Promise<Outcome<FileDiff>>
+  /** Marks files viewed or unviewed (task changes mark-viewed, mark-unviewed, mark-all-viewed). */
+  changeOperation(operation: ChangeOperation): Promise<Outcome<unknown>>
+  /** Whether the built-in Changes section is collapsed (its `collapsed` plugin state). */
+  changesCollapsed(): Promise<boolean>
+  setChangesCollapsed(collapsed: boolean): Promise<Outcome<unknown>>
+  /**
+   * Watches the task's folders and their worktrees' Git directories, calling `changed` (debounced)
+   * whenever a file in them changes, as the native WorkspaceChangeWatcher does. Returns a stop function.
+   */
+  watchWorkspace(taskID: string, roots: string[], changed: () => void): () => void
+  /**
+   * Starts the task's shells the first time, or brings them in line with its worktrees: a new
+   * worktree gets a pane, a removed one's shell ends, running shells keep going (task terminal).
+   */
+  openTerminal(taskID: string, size: { cols: number; rows: number }): Promise<TerminalSession>
+  /** Ends a pane's shell and starts a new one in its worktree; with no pane, starts every pane afresh (Try Again). */
+  restartTerminal(taskID: string, paneID?: string): Promise<TerminalSession>
+  /** Ends every shell of the task, as closing its conversation does. */
+  closeTerminal(taskID: string): Promise<void>
+  terminalInput(paneID: string, data: string): void
+  resizeTerminal(paneID: string, cols: number, rows: number): void
+  /** Puts text on the system clipboard (the terminal's Copy). */
+  copyText(text: string): Promise<void>
+  /** Output and exits of this window's shells. */
+  onTerminal(callback: (event: TerminalEvent) => void): () => void
+  layoutPreferences(): Promise<LayoutPreferences>
+  setLayoutPreferences(preferences: Partial<LayoutPreferences>): Promise<void>
   /** The board's tasks: every column but Done, newest first. */
   tasks(): Promise<Task[]>
   /** A page of Done tasks, newest first, for the Done archive. */
