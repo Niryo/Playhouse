@@ -19,8 +19,10 @@
   import type { TranscriptStore } from './store.svelte'
   import { isActive } from './timeline'
 
-  let { store, standalone = false, provider, empty, testID = 'conversation-scroll-view' }: {
+  let { store, standalone = false, provider, empty, testID = 'conversation-scroll-view', inset = 0 }: {
     store: TranscriptStore; standalone?: boolean; provider?: string; empty?: Snippet; testID?: string
+    /** How far the rows move right to make room for a list beside them (TaskTodosOverlay.transcriptInset). */
+    inset?: number
   } = $props()
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
@@ -48,7 +50,8 @@
   let fullImage = $state<string | undefined>()
   let now = $state(Date.now())
   /** Until the reader scrolls, the opening position is kept as rows measure (the native latestTurn intent). */
-  let pinned: 'latestTurn' | 'bottom' | undefined = 'latestTurn'
+  // A page jump pins that page's first message to the top (ConversationChatPageNavigation.present).
+  let pinned: 'latestTurn' | 'bottom' | { message: string } | undefined = 'latestTurn'
   let ownScroll = -1
 
   const blocks = $derived(store.timeline.blocks)
@@ -72,9 +75,13 @@
     }
   }
 
-  /** The filler under a short newest turn: enough for its first message to reach the top (TranscriptLayout). */
+  /**
+   * The filler under a short newest turn: enough for its first message to reach the top
+   * (TranscriptLayout), in a task's conversation and the standalone chat alike.
+   */
   function measureFiller() {
-    if (!virtualizer || !pane || standalone) return 0
+    // An earlier page shown on its own doesn't hold the newest turn, so nothing is held open under it.
+    if (!virtualizer || !pane || store.laterCount > 0) return 0
     const id = store.timeline.latestTurnStartID
     const index = id ? blocks.findIndex(block => block.key === id) : -1
     if (index < 0) return 0
@@ -91,13 +98,40 @@
    */
   function settle() {
     if (!virtualizer || !pane) return
+    // A layout change, a resize or the view's own scroll below moves the top row without the reader
+    // scrolling, so the page labels' current page follows it (read a frame later, after the scroll).
+    reportTop()
     const next = measureFiller()
     if (Math.abs(next - filler) > 1) {
+      // At the bottom the transcript follows it, the filler growing (a taller window) included.
+      const followBottom = !pinned && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 16
       filler = next
       virtualizer.setOptions(options())
+      total = virtualizer.getTotalSize()
+      if (followBottom) void tick().then(() => {
+        if (!pane) return
+        const bottom = pane.scrollHeight - pane.clientHeight
+        if (pane.scrollTop >= bottom - 1) return
+        ownScroll = Math.round(bottom)
+        pane.scrollTop = bottom
+        reportTop()
+      })
     }
     if (!pinned) return
     let target: number
+    if (typeof pinned === 'object') {
+      const message = pinned.message
+      const at = blocks.findIndex(block => block.message?.id === message)
+      const start = at < 0 ? undefined : virtualizer.measurementsCache[at]?.start
+      if (start === undefined) return
+      target = Math.max(0, start - latestTurnMargin)
+      if (Math.abs(pane.scrollTop - target) > 1) {
+        ownScroll = Math.round(target)
+        virtualizer.scrollToOffset(target)
+      }
+      reportTop()
+      return
+    }
     const id = store.timeline.latestTurnStartID
     const index = id ? blocks.findIndex(block => block.key === id) : -1
     // A newest turn whose question is on an older page (longer than the page, so the page starts
@@ -121,7 +155,35 @@
     if (pinned && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 16) pinned = undefined
     else if (pinned === 'latestTurn' && ownScroll < 0) pinned = undefined
     if (pane.scrollTop < pane.clientHeight * 2 && store.earlierCount > 0) void store.loadOlder()
+    // An earlier page shown on its own reads on as the reader nears its end.
+    if (store.laterCount > 0 && pane.scrollTop + pane.clientHeight > pane.scrollHeight - pane.clientHeight * 2) void store.loadNewer()
+    reportTop()
   }
+
+  /** The message at the top of the view (or the nearest one above a row without one), for the page labels. */
+  let topFrame = 0
+  function reportTop() {
+    cancelAnimationFrame(topFrame)
+    topFrame = requestAnimationFrame(() => {
+      if (!virtualizer || !pane) return
+      // A row still counts as the top one while the margin kept above a pinned row shows (row(atOrAbove: offsetY + latestTurnMargin + 1)).
+      const top = pane.scrollTop + latestTurnMargin + 1
+      const item = virtualizer.getVirtualItems().find(entry => entry.end > top)
+      if (!item) return
+      for (let index = item.index; index >= 0; index--) {
+        const id = blocks[index]?.message?.id
+        if (id) { if (store.topMessageID !== id) store.topMessageID = id; return }
+      }
+    })
+  }
+
+  $effect(() => {
+    // A page jump, Latest or Jump to bottom (the store's scroll request).
+    const request = store.scrollRequest
+    if (!request) return
+    pinned = request.messageID ? { message: request.messageID } : 'bottom'
+    void tick().then(settle)
+  })
 
   $effect(() => {
     // Rows came or went (a page, a live update): the virtualizer re-reads its count and keys,
@@ -180,7 +242,8 @@
 </script>
 
 <div class="scroll" bind:this={pane} data-testid={testID} role="group" aria-label="Conversation"
-  aria-busy={store.watching || store.turnActive} data-accessibility-value={store.summary} onscroll={scrolled} tabindex="-1">
+  aria-busy={store.watching || store.turnActive} data-accessibility-value={store.summary} onscroll={scrolled} tabindex="-1"
+  style:padding-left={inset ? `${inset}px` : undefined}>
   {#if !store.loaded}
     {#if showLoading}
       <div class="loading" data-testid="conversation-history-loading" role="status" aria-label="Loading conversation…">

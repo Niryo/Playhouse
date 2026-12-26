@@ -30,6 +30,7 @@
     "@tanstack/virtual-core": "^3.20.0",
     "bits-ui": "^2.24.0",
     "markdown-it": "^14.3.3",
+    "pdfjs-dist": "^5.7.284",
     "shiki": "^3.23.0",
     "svelte": "^5"
   },

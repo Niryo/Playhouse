@@ -133,12 +133,12 @@
               {#each group.items as { block, after } (block.id)}
                 {#if block.kind === 'orderedListItem'}
                   {@const width = markerWidth(`${block.number}.`)}
-                  <li data-testid={id('ordered-list-item', block)} style={`margin-bottom:${after}px;padding-left:${width}px`}
-                    ><span class="marker" style={`width:${width - metrics.listFirstIndent}px;margin-left:${metrics.listFirstIndent - width}px`}
+                  <li data-testid={id('ordered-list-item', block)} data-md-block={block.id} style={`margin-bottom:${after}px;padding-left:${width}px`}
+                    ><span class="marker" data-md-marker style={`width:${width - metrics.listFirstIndent}px;margin-left:${metrics.listFirstIndent - width}px`}
                     >{`${block.number}. `}</span>{@html block.html}</li>
                 {:else if block.kind === 'listItem'}
-                  <li data-testid={id('list-item', block)} style={`margin-bottom:${after}px;padding-left:${metrics.listIndent}px`}
-                    ><span class="marker bullet" style={`width:${metrics.listIndent - metrics.listFirstIndent}px;margin-left:${metrics.listFirstIndent - metrics.listIndent}px`}
+                  <li data-testid={id('list-item', block)} data-md-block={block.id} style={`margin-bottom:${after}px;padding-left:${metrics.listIndent}px`}
+                    ><span class="marker bullet" data-md-marker style={`width:${metrics.listIndent - metrics.listFirstIndent}px;margin-left:${metrics.listFirstIndent - metrics.listIndent}px`}
                     >{'• '}</span>{@html block.html}</li>
                 {/if}
               {/each}
@@ -146,12 +146,12 @@
           {:else}
             {@const block = group.item.block}
             {#if block.kind === 'heading'}
-              <svelte:element this={`h${Math.min(6, block.level)}`} class="heading" data-testid={id('heading', block)}
+              <svelte:element this={`h${Math.min(6, block.level)}`} class="heading" data-testid={id('heading', block)} data-md-block={block.id}
                 style={`font-size:${headingSize(block.level)}px;margin-bottom:${group.item.after}px`}>{@html block.html}</svelte:element>
             {:else if block.kind === 'quote'}
-              <blockquote class="quote" data-testid={id('quote', block)} style={`margin-bottom:${group.item.after}px`}>{@html block.html}</blockquote>
+              <blockquote class="quote" data-testid={id('quote', block)} data-md-block={block.id} style={`margin-bottom:${group.item.after}px`}>{@html block.html}</blockquote>
             {:else if block.kind === 'paragraph'}
-              <p class="paragraph" data-testid={id('paragraph', block)} style={`margin-bottom:${group.item.after}px`}>{@html block.html}</p>
+              <p class="paragraph" data-testid={id('paragraph', block)} data-md-block={block.id} style={`margin-bottom:${group.item.after}px`}>{@html block.html}</p>
             {/if}
           {/if}
         {/each}
@@ -240,6 +240,10 @@
     font-family: var(--ph-font-monospaced); font-size: calc(var(--md-size) - 1px);
     color: light-dark(rgb(168 56 28), rgb(232 201 143)); background: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.09));
     border-radius: 4px; padding: 1px 4px; margin: 0 1px;
+  }
+  /* An answer's comment label (replaceResponseAnnotationMarkers): accent with a dotted underline once it names a sent comment. */
+  .prose :global(.ph-annotation[data-resolved]) {
+    color: var(--ph-color-accent); text-decoration: underline dotted; text-underline-offset: 3px; cursor: default;
   }
   /* NSColor.linkColor. */
   .markdown :global(a) { color: var(--ph-markdown-link); text-decoration: underline; cursor: pointer; }

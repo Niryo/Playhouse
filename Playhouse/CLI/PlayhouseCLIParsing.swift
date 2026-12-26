@@ -545,6 +545,9 @@ extension PlayhouseCLI {
             case "comments":
                 guard let id = tail.first else { throw CLIError.usage("Use: playhouse task comments <task-id> --json <comments-array> [--append]") }
                 let rest = Array(tail.dropFirst())
+                if rest == ["list"] {
+                    return BridgeRequest(command: "task.comments.list", arguments: ["taskID": .string(id)])
+                }
                 if rest.first == "edit" {
                     guard rest.count >= 2 else { throw CLIError.usage("Use: playhouse task comments <task-id> edit <comment-id> --text <text>") }
                     let flags = try parseFlags(Array(rest.dropFirst(2)), valueFlags: ["--text"])
@@ -672,6 +675,9 @@ extension PlayhouseCLI {
             case "read":
                 let id = try firstPositional(tail)
                 return BridgeRequest(command: "chat.page.read", arguments: ["pageID": .string(id)])
+            case "turns":
+                guard tail.isEmpty else { throw CLIError.usage("Use: playhouse chat page turns") }
+                return BridgeRequest(command: "chat.page.turns", arguments: [:])
             case "new":
                 let flags = try parseFlags(tail, valueFlags: ["--title"])
                 let title = try requiredFlag("--title", flags: flags).first!

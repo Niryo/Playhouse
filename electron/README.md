@@ -42,8 +42,7 @@ nobody added work to (`task delete --if-empty`), and returns.
 
 `shell/shortcuts.ts` mirrors `AppShortcut`. Every shell button with a shortcut names it in its
 hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" on Linux). The
-composer, Skills page, Settings and the standalone chat's composer and pages show only their frames here;
-their ports fill them in. The Plugin Catalog stays a window on both platforms; the Linux
+composer, Skills page and Settings show only their frames here; their ports fill them in. The Plugin Catalog stays a window on both platforms; the Linux
 app's catalog page over the board is left to the plugins port.
 
 ## Board and task lifecycle
@@ -167,6 +166,54 @@ explained, so the worst frame is a follow-up to watch. Memory is higher than the
 window also holds the board, the daemon connection, Shiki's worker and the real rows (Markdown,
 tool calls, images).
 
+## Conversation panels and parallel chats
+
+The panels beside and over a conversation run the daemon commands the CLI runs, through
+`src/main/panels.ts`, which validates what the renderer sends:
+
+- **Todos** (`conversation/todos.ts`, `TodosOverlay.svelte`): the agent's todo list floats left of
+  the transcript (TaskTodosOverlay): at most 12 rows, done ones dropping off the top, a "N more"
+  row, and the transcript moving right only as far as the list needs.
+- **Artifacts** (`panels/ArtifactsPanel.svelte`, `ArtifactPreview.svelte`): the declared
+  deliverables' tabs in a sidebar at the right edge, which opens by itself for the first one, slides
+  in and out, and keeps 326 points for the conversation. HTML previews show in a frame with no
+  permissions (`sandbox=""`) under a policy that loads nothing from outside the page; links in it
+  go nowhere, and nothing the window shows downloads a file. PDF (pdf.js, in a worker) and MP4
+  stream from `playhouse-artifact://`, which serves only previews the daemon lists, with ranges.
+  The app turns off Chromium's `IsolateSandboxedIframes`, so that frame shares the window's
+  renderer process. That is a deliberate tradeoff: a frame in a process of its own held the
+  pointer while the split handle dragged across it, and setting `pointer-events: none` on the
+  frame as the drag starts didn't release it. The frame runs no scripts and loads nothing,
+  which limits what it costs.
+- **Comments** (`conversation/comments.ts`, `commentState.svelte.ts`, `CommentLayer.svelte`,
+  `CommentPopover.svelte`): selecting text in a message shows the Comment / Side chat pill. A
+  comment names its message, the Markdown blocks (by source line) and UTF-16 offsets of the
+  selection in their shown text, as natively. Unsent comments save with the draft
+  (`task comments`, read back with `task comments <id> list`), show as the composer's chip, and
+  color their text orange (the CSS Custom Highlight API, so the rendered Markdown is untouched).
+  Sent ones are rebuilt from the message that carried them, and a reply's
+  `:playhouse-annotation{index="N"}` markers become numbered labels whose hover card shows the
+  comment. `commentPrompt` builds the envelope the composer sends (wired with the Electron 09
+  composer); clicking commented or side-chatted text reopens it.
+- **Side chats** (`SideChatBubble.svelte`): a read-only fork of the task's conversation about the
+  selection, streamed over IPC (`conversation side-chat`). Its runs live in the comment state, so a
+  reply keeps coming after the bubble closes and colors its text purple.
+- **Standalone chat** (`shell/ChatPanel.svelte`, `shell/chat/`): the board reserves the chat's
+  width, which its right border drags between 320 points and what the screen leaves the board
+  (kept in `localStorage`). The daemon doesn't stream a chat's turns, so while one runs the
+  transcript reads its newest page about once a second (the native `followHistory`); a turn's
+  `chat page read` shows as a "Recalling <title>" line (`ChatPageRecallRow.svelte`), and a turn
+  sent with New page sits under the page it started while it runs. Each page's first message has a separator (Recall on earlier pages), from
+  `chat page turns`; the page labels beside the transcript (`PageAnchors.svelte`) fold into a
+  handle unless locked (kept in `localStorage`), read the newest ten and older ones ten at a time,
+  search by title, and jump to a page by reading only its window (`conversation history --page`,
+  then `--after` as the reader scrolls), with Latest and Jump to bottom returning. The New page
+  plus, the New page and Recalling chips sit above the composer.
+- **Parallel pages** (`shell/chat/ParallelBubbles.svelte`, `bubbles.svelte.ts`): Send in parallel
+  asks on a new page in a bubble beside the chat (`chat bubble send`), which answers, opens in a
+  panel, and closes back into the chat at its placeholder (`chat bubble close`), which can't happen
+  while it is still answering.
+
 ## Repositories, worktrees and pull requests
 
 `shell/repositories/model.ts` builds the task header's repository chips (RepositoryChipsView: a
@@ -247,6 +294,10 @@ invalidates its TanStack Query snapshot on events and reconnect, with
 (`pnpm test:ui`, `tests/*.spec.ts`). Each Playwright test is named with
 its shared contract case ID and opens its own isolated profile with a
 real store and daemon; select cases with `pnpm test:ui --grep <case-id>`.
+On macOS each launch first moves the system cursor into the menu bar,
+because a window another worker opens under the real cursor gets real
+pointer moves that would undo a case's hover. Run the suite in the Tart
+VM; on your own Mac the pointer jumps at every launch.
 The Electron portion of
 `test_worktree_app_profiles_isolate_identity_and_store` runs two
 concurrent temporary profiles and checks sandbox settings, independent

@@ -24,7 +24,8 @@ export async function renderedCount(page: Page): Promise<number> {
 export async function openTask(page: Page, title: string) {
   const target = card(page, title)
   await expect(target, `The card ${title} is on the board.`).toBeVisible({ timeout: 20_000 })
-  await target.click()
+  // On the title, near the card's top: a one-line card's middle is its pull request mode pill.
+  await target.click({ position: { x: 24, y: 14 } })
   await expect(page.getByTestId('task-conversation')).toBeVisible()
   await expect(page.getByTestId('task-view-title')).toHaveText(title)
 }

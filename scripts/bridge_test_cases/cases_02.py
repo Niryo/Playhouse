@@ -110,6 +110,11 @@ class BridgeTestCases02:
             any(message["role"] == "user" and message["text"] == "What's a good side dish?" for message in recipes_messages),
             "The user's message should be persisted on the page the agent's close-turn call selected.",
         )
+        # The window draws its page separators from each turn's page: the turn filed on this page maps to it.
+        turns = self.assert_success(self.call_cli("chat", "page", "turns")[0])["turns"]
+        side_dish_turn = next(message["turnID"] for message in recipes_messages if message["text"] == "What's a good side dish?")
+        self.assertEqual(turns.get(side_dish_turn), recipes["id"])
+        self.assertTrue(all(page_id != kyoto["id"] for page_id in turns.values()), "A page with no turns maps no turn.")
         self.assertTrue(
             any(message["role"] == "assistant" and message["text"] for message in recipes_messages),
             "The assistant's reply should also be persisted on that page.",

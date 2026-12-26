@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, session, shell } from 'electron'
 import { join, resolve } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
@@ -50,6 +50,9 @@ function savePreferences(next: Preferences) {
   renameSync(preferencesFile + '.new', preferencesFile)
 }
 
+// Published PDF and video artifacts stream to their preview from here (panels.artifactResponse).
+protocol.registerSchemesAsPrivileged([{ scheme: 'playhouse-artifact', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }])
+
 const title = windowTitle(process.env, app.isPackaged)
 app.setName('Playhouse')
 
@@ -65,6 +68,10 @@ function createWindow(hash: string, options: Electron.BrowserWindowConstructorOp
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', event => event.preventDefault())
+  // An artifact preview's frame shows only what the window put in it: its links go nowhere.
+  win.webContents.on('will-frame-navigate', event => {
+    if (!event.isMainFrame && !['about:srcdoc', 'about:blank'].includes(event.url) && !event.url.startsWith('playhouse-artifact:')) event.preventDefault()
+  })
   // The window keeps its own title rather than the page's <title>.
   win.on('page-title-updated', event => event.preventDefault())
   void win.loadFile(page, hash ? { hash } : undefined)
@@ -132,6 +139,10 @@ function setHighlight(enabled: boolean) {
 // Colors are authored in sRGB, as the native appearance's; without this Chromium composites in the
 // display's profile (Display P3), which washes translucent colored fills out against the native ones.
 app.commandLine.appendSwitch('force-color-profile', 'srgb')
+// The HTML artifact preview is a sandboxed frame with no scripts (allow nothing, CSP default-src
+// 'none'), so it gains nothing from a process of its own, and a frame in another process takes
+// the pointer from the split handle that drags across it.
+app.commandLine.appendSwitch('disable-features', 'IsolateSandboxedIframes')
 
 /** Sends an app command (a menu item the renderer carries out) to the focused board window. */
 function command(name: 'settings') {
@@ -142,6 +153,9 @@ function command(name: 'settings') {
 
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
+  // Nothing the window shows downloads a file: an artifact's links and media stay in its preview.
+  session.defaultSession.on('will-download', event => event.preventDefault())
+  protocol.handle('playhouse-artifact', request => daemon.panels.artifactResponse(request))
   function authorize(event: Electron.IpcMainInvokeEvent) {
     const url = event.senderFrame?.url.split('#')[0]
     if (event.senderFrame !== event.sender.mainFrame || url !== pageURL) throw Error('Unauthorized frame')
@@ -337,6 +351,37 @@ app.whenReady().then(() => {
     try { parsed = new URL(url) } catch { return }
     if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) void shell.openExternal(parsed.toString())
   })
+  ipcMain.handle('copy-text', (event, text) => {
+    authorize(event)
+    if (typeof text !== 'string' || text.length > 10_000_000) throw Error('Invalid text')
+    clipboard.writeText(text)
+  })
+  ipcMain.handle('artifacts', (event, taskID) => {
+    authorize(event)
+    return daemon.panels.artifacts(taskID)
+  })
+  ipcMain.handle('artifact-document', (event, taskID, artifactID) => {
+    authorize(event)
+    return daemon.panels.artifactDocument(taskID, artifactID)
+  })
+  ipcMain.handle('comments', (event, taskID) => { authorize(event); return daemon.panels.comments(taskID) })
+  ipcMain.handle('save-comments', (event, taskID, comments, append) => { authorize(event); return daemon.panels.saveComments(taskID, comments, append) })
+  ipcMain.handle('edit-comment', (event, taskID, commentID, text) => { authorize(event); return daemon.panels.editComment(taskID, commentID, text) })
+  ipcMain.handle('side-chats', (event, taskID) => { authorize(event); return daemon.panels.sideChats(taskID) })
+  // A side chat's reply streams to the window that asked, under the token it chose.
+  ipcMain.handle('side-chat', (event, request, token) => {
+    authorize(event)
+    if (typeof token !== 'string' || token.length > 100) throw Error('Invalid token')
+    const contents = event.sender
+    return daemon.panels.sideChat(request, text => { if (!contents.isDestroyed()) contents.send('side-chat-delta', token, text) })
+  })
+  ipcMain.handle('close-side-chat', (event, taskID, sideChatID) => { authorize(event); return daemon.panels.closeSideChat(taskID, sideChatID) })
+  ipcMain.handle('chat-pages', (event, limit, title) => { authorize(event); return daemon.panels.chatPages(limit, title) })
+  ipcMain.handle('chat-page-turns', event => { authorize(event); return daemon.panels.chatPageTurns() })
+  ipcMain.handle('chat-page', (event, pageID) => { authorize(event); return daemon.panels.chatPage(pageID) })
+  ipcMain.handle('chat-bubbles', event => { authorize(event); return daemon.panels.chatBubbles() })
+  ipcMain.handle('send-chat-bubble', (event, message) => { authorize(event); return daemon.panels.sendChatBubble(message) })
+  ipcMain.handle('close-chat-bubble', (event, bubbleID) => { authorize(event); return daemon.panels.closeChatBubble(bubbleID) })
   ipcMain.handle('conversation-runtime', event => {
     authorize(event)
     return latestRuntime

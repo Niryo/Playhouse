@@ -65,6 +65,30 @@ contextBridge.exposeInMainWorld('playhouse', {
   standaloneChat: () => ipcRenderer.invoke('standalone-chat'),
   cachedModels: (taskID, provider) => ipcRenderer.invoke('cached-models', taskID, provider),
   openLink: url => ipcRenderer.invoke('open-link', url),
+  copyText: text => ipcRenderer.invoke('copy-text', text),
+  artifacts: taskID => ipcRenderer.invoke('artifacts', taskID),
+  artifactDocument: (taskID, artifactID) => ipcRenderer.invoke('artifact-document', taskID, artifactID),
+  comments: taskID => ipcRenderer.invoke('comments', taskID),
+  saveComments: (taskID, comments, append) => ipcRenderer.invoke('save-comments', taskID, comments, append === true),
+  editComment: (taskID, commentID, text) => ipcRenderer.invoke('edit-comment', taskID, commentID, text),
+  sideChats: taskID => ipcRenderer.invoke('side-chats', taskID),
+  async sideChat(request, delta) {
+    const token = crypto.randomUUID()
+    const onDelta = (_: unknown, from: string, text: string) => { if (from === token) delta(text) }
+    ipcRenderer.on('side-chat-delta', onDelta)
+    try {
+      return await ipcRenderer.invoke('side-chat', request, token)
+    } finally {
+      ipcRenderer.off('side-chat-delta', onDelta)
+    }
+  },
+  closeSideChat: (taskID, sideChatID) => ipcRenderer.invoke('close-side-chat', taskID, sideChatID),
+  chatPages: (limit, title) => ipcRenderer.invoke('chat-pages', limit, title),
+  chatPageTurns: () => ipcRenderer.invoke('chat-page-turns'),
+  chatPage: pageID => ipcRenderer.invoke('chat-page', pageID),
+  chatBubbles: () => ipcRenderer.invoke('chat-bubbles'),
+  sendChatBubble: message => ipcRenderer.invoke('send-chat-bubble', message),
+  closeChatBubble: bubbleID => ipcRenderer.invoke('close-chat-bubble', bubbleID),
   watchConversation(taskID, event, ended) {
     const token = crypto.randomUUID()
     const onEvent = (_event: unknown, from: unknown, update: any) => { if (from === token) event(update) }

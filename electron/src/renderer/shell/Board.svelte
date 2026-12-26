@@ -283,6 +283,8 @@
           newTask={async () => { scheduledShown = false; const result = await newTask('recurring'); if (result && !result.ok) saveFailed(result.message) }} />
       </div>
     </nav>
+    <!-- The chat's room: the columns start past it, as the native board reserves its width. -->
+    {#if nav.chatShown}<span class="chat-room" style:width="{nav.chatWidth}px"></span>{/if}
     <div class="lane" role="presentation" onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}>
       <!-- Not a tab stop of its own: Tab goes from the sidebar straight to the first card. -->
       <div class="columns-scroll" data-testid="board-columns-scroll-view" bind:this={viewport} onscroll={scrolled}>
@@ -387,6 +389,7 @@
   .entry:hover { background: var(--ph-hover-fill); }
   .entry.selected { background: color-mix(in srgb, var(--ph-color-accent) 14%, transparent); }
   .lane { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+  .chat-room { flex-shrink: 0; }
   .columns-scroll { flex: 1 1 auto; min-width: 0; overflow: auto; scrollbar-width: none; overscroll-behavior: contain; outline: none; }
   .columns-scroll::-webkit-scrollbar { display: none; }
   .columns { display: flex; align-items: flex-start; box-sizing: border-box; min-width: 100%; min-height: 100%; width: max-content; padding: 22px 0 28px; }

@@ -194,6 +194,11 @@ extension BoardTaskManager {
         }
     }
 
+    /// The unsent comments saved with the task's draft, in the order they were added.
+    package func pendingAnnotations(_ id: UUID) throws -> [ConversationAnnotation] {
+        PersistedAnnotations.decode(try requireSubject(id).pendingAnnotationsData)
+    }
+
     /// The side chats saved on the task, oldest first.
     package func sideChats(_ id: UUID) throws -> [SavedSideChat] {
         SavedSideChats.decode(try requireSubject(id).sideChatsData)

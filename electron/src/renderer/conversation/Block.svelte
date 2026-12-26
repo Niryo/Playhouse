@@ -6,7 +6,7 @@
   transcript (an unanchored disclosure, the running process, unordered compactions, subagents).
 -->
 <script lang="ts">
-  import type { ConversationActivity } from '../../api'
+  import type { ChatBubble, ConversationActivity } from '../../api'
   import PHIcon from '../design/PHIcon.svelte'
   import ActivityRow from './ActivityRow.svelte'
   import Disclosure from './Disclosure.svelte'
@@ -15,6 +15,9 @@
   import type { TranscriptStore } from './store.svelte'
   import { isActive, tokenLine, type Block } from './timeline'
   import ToolGroup from './ToolGroup.svelte'
+  import ChatPageRecallRow from './ChatPageRecallRow.svelte'
+  import ParallelPlaceholder from '../shell/chat/ParallelPlaceholder.svelte'
+  import { getChatPages } from '../shell/chat/pages.svelte'
 
   let { store, block, standalone, label, now, openImage }: {
     store: TranscriptStore; block: Block; standalone: boolean; label: (provider?: string, model?: string) => string; now: number
@@ -22,6 +25,12 @@
   } = $props()
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
+  // The standalone chat titles the first message of each page.
+  const pages = getChatPages()
+  const separator = $derived(block.message ? pages?.separators.get(block.message.id) : undefined)
+  // A parallel page's placeholder: where its answer returns once it closes.
+  const placeholdersBefore = $derived(block.message ? pages?.placeholders.before.get(block.message.id) ?? [] : [])
+  const placeholdersAfter = $derived(block.message && block.message.id === pages?.lastMessageID ? pages.placeholders.end : [])
   const elapsed = (activity: ConversationActivity) => {
     if (!isActive(activity) || !activity.startedAt) return undefined
     const seconds = Math.max(0, Math.floor((now - Date.parse(activity.startedAt)) / 1000))
@@ -35,6 +44,21 @@
 <div class="block">
   {#each block.leadingBoundaries as boundary (boundary.id)}{@render providerBoundary(boundary.provider)}{/each}
   {#if block.disclosure}<Disclosure {store} {now} />{/if}
+  {#each placeholdersBefore as bubble (bubble.id)}<ParallelPlaceholder {bubble} />{/each}
+  {#if separator && block.message}
+    <!-- standaloneChatPageSeparator: rule, title, Recall unless it is the newest page, rule. -->
+    <div class="page-separator" data-row-id={`chat-page-separator-${separator.page.id}-${block.message.id}`}>
+      <span class="page-rule"></span>
+      <span class="page-title" data-testid="chat-page-separator" role="heading" aria-level="3" aria-label={separator.page.title}>{separator.page.title}</span>
+      {#if separator.canRecall}
+        <button type="button" class="recall" data-testid={`chat-page-recall-${separator.page.id}`} aria-label="Recall this conversation"
+          title="Reference this conversation: your next message will recall it for the agent" onclick={() => pages?.recall(separator.page)}>
+          <PHIcon name="arrow.uturn.backward" size={8} />Recall
+        </button>
+      {/if}
+      <span class="page-rule"></span>
+    </div>
+  {/if}
   {#if block.message}
     <Message {store} message={block.message} {standalone} label={label(block.message.provider, block.message.modelID)} {openImage} />
   {/if}
@@ -48,9 +72,11 @@
     </span>
   {/if}
   {#each block.groups as group (group.id)}<ToolGroup {store} {group} />{/each}
+  {#each placeholdersAfter as bubble (bubble.id)}<ParallelPlaceholder {bubble} />{/each}
   {#each block.compactions as compaction (compaction.id)}{@render compactionRow(compaction)}{/each}
   {#each block.subagents as agent (agent.id)}<SubagentRow {agent} />{/each}
   {#if block.end}
+    {#each block.end.recalls as recall (recall.id)}<ChatPageRecallRow activity={recall} />{/each}
     {#if block.end.disclosure}<Disclosure {store} {now} />{/if}
     {#if block.end.running}<ActivityRow {store} activity={block.end.running} compact {now} />{/if}
     {#each block.end.subagents as agent (agent.id)}<SubagentRow {agent} />{/each}
@@ -87,7 +113,17 @@
   </div>
 {/snippet}
 
+
 <style>
+  .page-separator { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
+  .page-rule { flex: 1 1 0; height: 1px; background: color-mix(in srgb, var(--ph-color-primary) 13%, transparent); }
+  .page-title { max-width: 60%; font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .recall {
+    all: unset; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 9px; cursor: default;
+    font-size: 10px; font-weight: 500; color: var(--ph-color-secondary); background: color-mix(in srgb, var(--ph-color-primary) 6%, transparent);
+  }
+  .recall:hover { background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
+  .recall:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .block { display: flex; flex-direction: column; gap: 16px; }
   .turn-tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); }
   .omitted { font-size: 12px; color: var(--ph-color-secondary); }

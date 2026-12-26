@@ -14,6 +14,8 @@ import { buildTimeline, isActive, type Timeline } from './timeline'
 
 /** ConversationHistory.windowPageSize. */
 export const pageSize = 80
+/** The messages a jump to an already loaded chat page renders from its first one (chatPageInitialMessageCount). */
+const chatPageInitialMessageCount = 6
 
 export class TranscriptStore {
   messages = $state.raw<ConversationMessage[]>([])
@@ -23,6 +25,16 @@ export class TranscriptStore {
   boundaries = $state.raw<ConversationPage['providerBoundaries']>([])
   /** Messages the store has before the oldest loaded one. */
   earlierCount = $state(0)
+  /**
+   * Messages after the newest loaded one while an earlier chat page is shown on its own (a jump
+   * to a page reads only its window, mergeChatPageWindow); 0 at the newest messages.
+   */
+  laterCount = $state(0)
+  /** A message the transcript scrolls to the top of the view (a page jump), or the bottom; the nonce repeats one. */
+  scrollRequest = $state.raw<{ messageID?: string; nonce: number } | undefined>()
+  /** The message at the top of the view, which the chat's page labels mark current. */
+  topMessageID = $state<string | undefined>()
+  private loadingNewer = false
   /** The first read answered (the loading state ends). */
   loaded = $state(false)
   failed = $state('')
@@ -51,6 +63,8 @@ export class TranscriptStore {
   destroyRoot?: () => void
   private stopWatch?: () => void
   private refreshTimer?: ReturnType<typeof setTimeout>
+  /** Re-reads a running turn's history that can't be watched (followHistory), about once a second. */
+  private historyTimer?: ReturnType<typeof setTimeout>
   private imageRequests = new Set<string>()
   private imageTimer?: ReturnType<typeof setTimeout>
   private streamID?: string
@@ -71,17 +85,33 @@ export class TranscriptStore {
   /** The watch waits for a turn another process holds (awaiting_turn). */
   private awaitingHeldTurn = false
 
+  /** Set for the standalone chat, whose turns the daemon doesn't stream (followHistory). */
+  historyOnly = false
+  /** The chat's newest turn as last seen with the newest messages loaded, kept while an earlier window shows. */
+  private newestTurnID = $state<string | undefined>()
+
+  /**
+   * The conversation's newest turn (activeChatPageID reads its page): the loaded messages' last
+   * turn, or, while an earlier window is shown on its own, the one last seen with the newest messages.
+   */
+  get latestTurnID(): string | undefined {
+    return this.laterCount === 0 ? lastTurnID(this.messages) : this.newestTurnID
+  }
+
   constructor(readonly taskID: string) {}
 
+  // An earlier page shown on its own never holds the newest turn (isBrowsingEarlierMessages), so
+  // that turn's live calls and responding state stay off its window until the reader returns.
   timeline: Timeline = $derived(buildTimeline({
-    messages: this.messages, timelineActivities: this.timelineActivities, activities: this.activities,
+    messages: this.messages, timelineActivities: this.timelineActivities, activities: this.laterCount > 0 ? [] : this.activities,
     toolCallCounts: this.toolCallCounts, providerBoundaries: this.boundaries, earlierCount: this.earlierCount,
-    responding: this.watching || this.turnActive
+    responding: this.laterCount === 0 && (this.watching || this.turnActive)
   }))
 
   /** The scroll view's accessibility value: "Showing latest 80 of 200 messages" (TaskConversationTranscriptView). */
   get summary(): string {
     if (!this.loaded) return 'Loading conversation history'
+    if (this.laterCount > 0) return `Showing earlier ${this.messages.length} of ${this.messages.length + this.earlierCount + this.laterCount} messages`
     return `Showing latest ${this.messages.length} of ${this.messages.length + this.earlierCount} messages`
   }
 
@@ -112,9 +142,11 @@ export class TranscriptStore {
   async loadOlder() {
     if (this.loadingOlder || this.earlierCount <= 0 || !this.messages.length) return
     this.loadingOlder = true
+    const before = this.messages[0].id
     try {
-      const result = await window.playhouse.history(this.taskID, { limit: pageSize, before: this.messages[0].id })
-      if (this.disposed) return
+      const result = await window.playhouse.history(this.taskID, { limit: pageSize, before })
+      // A jump or Latest replaced the messages meanwhile: what this read found no longer joins them.
+      if (this.disposed || this.messages[0]?.id !== before) return
       if (result.ok) this.apply(result.value, 'prepend')
       else if (result.code === 'not_found') await this.refresh()
     } finally {
@@ -123,11 +155,91 @@ export class TranscriptStore {
   }
 
   /**
+   * Shows a standalone chat page from its first message (ConversationChatPageNavigation.jump):
+   * a page already loaded scrolls there; otherwise only the page's window is read, with what lies
+   * before and after it counted, and scrolling down reads on from its end.
+   */
+  async showPage(pageID: string, firstMessageID?: string) {
+    if (this.laterCount === 0) this.newestTurnID = lastTurnID(this.messages)
+    // A page among the loaded messages is shown without reading it again.
+    let first = firstMessageID && this.messages.some(message => message.id === firstMessageID) ? firstMessageID : undefined
+    if (!first) {
+      const read = ++this.reads
+      const result = await window.playhouse.history(this.taskID, { limit: 40, page: pageID })
+      if (this.disposed || read !== this.reads) return
+      if (!result.ok) {
+        if (result.code === 'not_found') await this.showLatest()
+        return
+      }
+      this.apply(result.value, 'replace')
+      this.laterCount = result.value.laterMessageCount ?? 0
+      first = result.value.messages[0]?.id
+    }
+    if (first) this.presentPageWindow(first)
+    this.scrollRequest = { messageID: first, nonce: (this.scrollRequest?.nonce ?? 0) + 1 }
+  }
+
+  /**
+   * presentChatPage: the newest turn's page shows as the latest turn; any other page as a window of
+   * its first messages that reads on as the reader scrolls, so what follows it counts as later
+   * messages, even when they are loaded (the native rendered window ends there).
+   */
+  private presentPageWindow(firstMessageID: string) {
+    const at = this.messages.findIndex(message => message.id === firstMessageID)
+    const end = at + chatPageInitialMessageCount
+    // A window that ends before the newest messages never holds the newest turn.
+    const startsLatestTurn = this.laterCount === 0 && firstMessageID === this.timeline.latestTurnStartID
+    if (at < 0 || startsLatestTurn || end >= this.messages.length) return
+    this.reads++
+    this.earlierCount += at
+    this.laterCount += this.messages.length - end
+    this.messages = this.messages.slice(at, end)
+    this.revision++
+  }
+
+  /** The messages after a shown page's window, read as the reader scrolls toward its end. */
+  async loadNewer() {
+    if (this.loadingNewer || this.laterCount <= 0 || !this.messages.length) return
+    this.loadingNewer = true
+    const read = this.reads
+    try {
+      const result = await window.playhouse.history(this.taskID, { limit: pageSize, after: this.messages[this.messages.length - 1].id })
+      if (this.disposed || read !== this.reads) return
+      if (!result.ok) {
+        if (result.code === 'not_found') await this.showLatest()
+        return
+      }
+      const known = new Set(this.messages.map(message => message.id))
+      this.messages = uniqueMessages([...this.messages, ...result.value.messages.filter(message => !known.has(message.id))], 'latest')
+      this.timelineActivities = mergeActivities(this.timelineActivities, result.value.timelineActivities)
+      this.toolCallCounts = { ...this.toolCallCounts, ...result.value.toolCallCounts }
+      this.boundaries = mergeByID(this.boundaries, result.value.providerBoundaries)
+      this.laterCount = result.value.laterMessageCount ?? 0
+      this.revision++
+      this.requestImages(result.value.messages)
+    } finally {
+      this.loadingNewer = false
+    }
+  }
+
+  /** Latest and Jump to bottom: the newest messages again, at the bottom. */
+  async showLatest() {
+    const read = ++this.reads
+    const result = await window.playhouse.history(this.taskID, { limit: pageSize })
+    if (this.disposed || read !== this.reads || !result.ok) return
+    this.laterCount = 0
+    this.apply(result.value, 'replace')
+    this.scrollRequest = { nonce: (this.scrollRequest?.nonce ?? 0) + 1 }
+  }
+
+  /**
    * Re-reads the newest page and merges it into what is loaded (a store change, a finished turn).
    * Only an open reconciles the task with the read (historyOnOpen): a reconcile while a turn is
    * between processes (a reservation just released, a tick about to follow it) would end it.
    */
   async refresh(opening = false) {
+    // An earlier page shown on its own isn't joined by the newest page: Latest reads it again.
+    if (this.laterCount > 0) return
     // Reads can overlap (a turn ending while another starts); only the latest one applies.
     const read = ++this.reads
     const result = await window.playhouse.history(this.taskID, { limit: pageSize, includeTask: opening })
@@ -190,6 +302,23 @@ export class TranscriptStore {
     if (!this.watching) this.changed()
   }
 
+  /**
+   * A running turn this window can't watch is followed through its history (followHistory): the
+   * newest page about once a second while it runs, and once more after it ends, so output the
+   * runtime state didn't announce still shows.
+   */
+  private followHistory() {
+    if (this.historyTimer || this.disposed) return
+    const tick = () => {
+      this.historyTimer = undefined
+      if (this.disposed || !this.stopRuntime || this.watching) return
+      const running = this.turnActive
+      void this.refresh()
+      if (running) this.historyTimer = setTimeout(tick, 1000)
+    }
+    this.historyTimer = setTimeout(tick, 1000)
+  }
+
   /** A store change: the newest page again, coalesced so a burst of events reads once. */
   changed() {
     clearTimeout(this.refreshTimer)
@@ -247,6 +376,12 @@ export class TranscriptStore {
    */
   private follow() {
     if (this.disposed || this.stopWatch) return
+    // The daemon refuses to watch the standalone chat (historyOnly): a running turn there is
+    // followed through its history alone, with no subscription to be refused.
+    if (this.historyOnly) {
+      if (this.turnActive) this.followHistory()
+      return
+    }
     let followed = false
     this.stopWatch = window.playhouse.watchConversation(this.taskID, update => {
       // A turn another process holds is waited for: the output streamed before the daemon died
@@ -276,6 +411,9 @@ export class TranscriptStore {
       } else if (this.turnActive && !this.disposed && this.stopRuntime) {
         // The daemon reports a turn this watch didn't find yet (it registers as it starts).
         setTimeout(() => { if (this.turnActive && !this.watching) this.follow() }, 300)
+        // Until it is watched (never, for the standalone chat, which is followed through its
+        // history), its history is read as it grows, as the native followHistory does.
+        this.followHistory()
       }
     })
   }
@@ -420,6 +558,8 @@ export class TranscriptStore {
     this.streamID = undefined
     this.respondingSince = undefined
     clearTimeout(this.refreshTimer)
+    clearTimeout(this.historyTimer)
+    this.historyTimer = undefined
   }
 
   dispose() {
@@ -457,6 +597,12 @@ export function transcriptFor(taskID: string): TranscriptStore {
     old.dispose()
   }
   return store
+}
+
+/** The turn of the last message that has one. */
+function lastTurnID(messages: ConversationMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) if (messages[index].turnID) return messages[index].turnID
+  return undefined
 }
 
 function replaced<T>(list: T[], index: number, item: T): T[] {

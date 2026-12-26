@@ -96,6 +96,8 @@ extension PlayhouseBridgeRuntime {
             return try Self.value(try await taskManager.savePendingAnnotations(
                 request.requiredUUID("taskID"), data: data, appending: request.arguments["append"]?.bool ?? false
             ))
+        case "task.comments.list":
+            return .object(["comments": try Self.value(try taskManager.pendingAnnotations(request.requiredUUID("taskID")))])
         case "task.comments.edit":
             return try Self.value(try await taskManager.editPendingAnnotation(
                 request.requiredUUID("taskID"), annotationID: request.requiredUUID("commentID"),

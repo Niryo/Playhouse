@@ -19,6 +19,10 @@
   import MessageImages from './MessageImages.svelte'
   import type { TranscriptStore } from './store.svelte'
   import { tokenLine } from './timeline'
+  import { tick } from 'svelte'
+  import { getComments } from './commentState.svelte'
+  import { rangeContainsPoint, sameSource } from './comments'
+  import { paint, type Painted } from './textHighlights'
 
   let { store, message, standalone, label, openImage }: {
     store: TranscriptStore; message: ConversationMessage; standalone: boolean; label: string; openImage: (url: string) => void
@@ -37,10 +41,96 @@
   const responseLabel = $derived(text.length <= 1000 ? text : `Response from ${providers[message.provider ?? ''] ?? 'the agent'}`)
   const node = $derived({ id: 0, type: 'Markdown', props: { text, size: 16, color: 'text', selectable: true, syntaxHighlight: true, opensLinks: true, testID: 'assistant-markdown' } })
 
+  // Commented and side-chatted text, colored once the text renders and again whenever either changes.
+  const comments = getComments()
+  let textElement: HTMLElement | undefined = $state()
+  let painted: Painted[] = []
+  let commentRanges = $state(0)
+  let chatRanges = $state(0)
+  const sources = $derived(comments?.sourcesOf(message.id))
+  const references = $derived(message.role === 'assistant' ? comments?.references(message.id) ?? [] : [])
+  $effect(() => {
+    const element = textElement, current = sources
+    void text
+    if (!element || !current) return
+    let clear: (() => void) | undefined
+    let live = true
+    void tick().then(() => {
+      if (!live) return
+      const result = paint(element, current)
+      painted = result.painted
+      clear = result.clear
+      commentRanges = painted.filter(entry => entry.kind === 'comment').length
+      chatRanges = painted.length - commentRanges
+    })
+    return () => { live = false; clear?.(); painted = [] }
+  })
+  // A reply's comment labels name the comments its turn was sent with; resolved ones show them on hover.
+  $effect(() => {
+    const element = textElement, count = references.length
+    void text
+    if (!element) return
+    void tick().then(() => {
+      for (const label of element.querySelectorAll<HTMLElement>('.ph-annotation')) {
+        const resolved = Number(label.dataset.annotationIndex) < count
+        label.toggleAttribute('data-resolved', resolved)
+        label.dataset.testid = resolved ? 'response-comment-label' : ''
+      }
+    })
+  })
+  let hover = $state<{ index: number; left: number; bottom: number } | undefined>()
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined
+  function labelHovered(event: MouseEvent) {
+    const label = (event.target as Element | null)?.closest?.('.ph-annotation[data-resolved]') as HTMLElement | null
+    clearTimeout(hoverTimer)
+    if (!label) { hover = undefined; return }
+    if (hover && hover.index === Number(label.dataset.annotationIndex)) return
+    // The card shows after the pointer rests on the label (200 ms), above it and centred on it as
+    // the native popover is, kept inside the window.
+    hoverTimer = setTimeout(() => {
+      if (!textElement || !label.isConnected) return
+      const box = label.getBoundingClientRect(), frame = textElement.getBoundingClientRect()
+      const centred = box.left + box.width / 2 - 160
+      const left = Math.max(8, Math.min(centred, window.innerWidth - 328)) - frame.left
+      hover = { index: Number(label.dataset.annotationIndex), left, bottom: frame.bottom - box.top + 2 }
+    }, 200)
+  }
+
+  /**
+   * A single click on commented or side-chatted text, with nothing selected after it, reopens what
+   * the text holds (reopenHighlight); a double click still selects a word.
+   */
+  function clicked(event: MouseEvent) {
+    if (!comments || event.detail !== 1 || event.button !== 0) return
+    // The click that ends a drag selecting text reopens nothing: the pill shows for the selection.
+    if (window.getSelection()?.isCollapsed === false) return
+    const { clientX: x, clientY: y } = event
+    const opened = comments.selection
+    setTimeout(() => {
+      // Something opened in the meantime (the pill's choice, another click), or a word got selected.
+      if (comments.selection !== opened || window.getSelection()?.isCollapsed === false) return
+      const entry = painted.find(item => rangeContainsPoint(item.range, x, y))
+      if (!entry) return
+      const comment = comments.all.filter(item => sameSource(item, entry.source)).at(-1)
+      const chat = comments.sideChatOn(entry.source)
+      // A side chat still waiting for its first answer reopens on its run.
+      const run = chat ? undefined : comments.pendingRunOn(entry.source)
+      if (!comment && !chat && !run) return
+      const selection = {
+        source: entry.source, text: comment?.text ?? chat?.selectedText ?? run?.selectedText ?? entry.range.toString(), range: entry.range.cloneRange(),
+        raise: message.role === 'user' ? 16 : 0, sideChatID: chat?.id, runKey: run?.key
+      }
+      comments.open(selection, comment && (chat || run) ? undefined : comment ? 'comment' : 'sideChat')
+    }, 250)
+  }
+
+  /** The Copy message button exists only while the pointer is over the reply (or it holds focus or its confirmation). */
+  let hovered = $state(false)
+  let focused = $state(false)
   let copied = $state(false)
   let copyTimer: ReturnType<typeof setTimeout> | undefined
   function copy() {
-    void navigator.clipboard?.writeText(message.text).catch(() => {})
+    void window.playhouse.copyText(message.text).catch(() => {})
     copied = true
     clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copied = false }, 1500)
@@ -66,29 +156,52 @@
           {/if}
         </div>
       {:else if text}
-        <div class="bubble" data-selectable-region>{text}</div>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="bubble" data-selectable-region bind:this={textElement} data-comment-message={message.id} data-comment-role="user"
+          data-md-block="0" data-comment-ranges={commentRanges} data-side-chat-ranges={chatRanges} onclick={clicked}>{text}</div>
       {/if}
       {#if time}<span class="time" data-testid={`message-time-${message.id}`}>{time}</span>{/if}
     </div>
   </div>
 {:else}
   <div class="row reply-row" style:--spacer="{standalone ? 0 : 70}px">
-    <div class="reply">
+    <div class="reply" role="presentation" onmouseenter={() => { hovered = true }} onmouseleave={() => { hovered = false }}>
       <div class="header">
         {#if time}<span class="time" data-testid={`message-time-${message.id}`}>{time}</span>{/if}
         <span class="provider" data-testid={`assistant-provider-${message.id}`}>{label}</span>
         {#if message.callTokenUsage}
           <span class="tokens" data-testid={`conversation-item-token-usage-${message.id}`}>{tokenLine(message.callTokenUsage.usage, message.callTokenUsage.calls)}</span>
         {/if}
-        <button type="button" class="copy" class:shown={copied} data-testid={`assistant-copy-message-${message.id}`} aria-label="Copy message"
-          title="Copy message" data-accessibility-value={copied ? 'Copied' : undefined} onclick={copy}>
-          <PHIcon name={copied ? 'checkmark' : 'doc.on.doc'} size={11} />
-        </button>
+        {#if hovered || focused || copied}
+          <button type="button" class="copy" data-testid={`assistant-copy-message-${message.id}`} aria-label="Copy message"
+            title="Copy message" data-accessibility-value={copied ? 'Copied' : undefined} onclick={copy}
+            onfocus={() => { focused = true }} onblur={() => { focused = false }}>
+            <PHIcon name={copied ? 'checkmark' : 'doc.on.doc'} size={11} />
+          </button>
+        {:else}
+          <span class="copy" aria-hidden="true"></span>
+        {/if}
       </div>
       <MessageImages {store} {message} reply={true} open={openImage} />
       {#if text.trim()}
-        <div class="answer" data-testid={`assistant-message-${message.id}`} role="group" aria-label={responseLabel}>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_mouse_events_have_key_events -->
+        <div class="answer" data-testid={`assistant-message-${message.id}`} role="group" aria-label={responseLabel}
+          bind:this={textElement} data-comment-message={message.id} data-comment-role="assistant"
+          data-comment-ranges={commentRanges} data-side-chat-ranges={chatRanges} onclick={clicked}
+          onmouseover={labelHovered} onmouseleave={() => { clearTimeout(hoverTimer); hover = undefined }}>
           <AtomMarkdown {node} />
+          {#if hover && references[hover.index]}
+            {@const reference = references[hover.index]}
+            <!-- ResponseCommentHoverCard: the highlighted text and the comment the answer responds to. -->
+            <div class="hover-card" data-testid="response-comment-hover-card" role="note"
+              aria-label={`Highlighted text: ${reference.text}. Comment: ${reference.comment}`}
+              style:left="{hover.left}px" style:bottom="{hover.bottom}px">
+              <span class="caption">Highlighted text</span>
+              <span class="value" data-testid="response-comment-highlighted-text">{reference.text}</span>
+              <span class="caption">Comment</span>
+              <span class="value" data-testid="response-comment-content">{reference.comment}</span>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -130,8 +243,17 @@
   .tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); }
   .copy {
     all: unset; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 16px;
-    color: var(--ph-color-secondary); cursor: pointer; opacity: 0;
+    color: var(--ph-color-secondary); cursor: pointer;
   }
-  .reply:hover .copy, .copy.shown, .copy:focus-visible { opacity: 1; }
-  .answer { box-sizing: border-box; padding: 11px 15px; border-radius: 17px; background: var(--ph-color-panel); min-width: 0; }
+  .hover-card {
+    position: absolute; z-index: 5; box-sizing: border-box; width: 320px; padding: 12px; display: flex; flex-direction: column; gap: 2px;
+    border-radius: 12px; background: var(--ph-color-window); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 10%, transparent), 0 4px 14px rgb(0 0 0 / 0.22);
+    animation: card-in 0.12s ease-out; pointer-events: none;
+  }
+  .hover-card .caption { font-size: 10px; font-weight: 600; color: var(--ph-color-secondary); }
+  .hover-card .caption + .value + .caption { margin-top: 6px; }
+  .hover-card .value { font-size: 12px; color: var(--ph-color-primary); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  @keyframes card-in { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .hover-card { animation: none; } }
+  .answer { position: relative; box-sizing: border-box; padding: 11px 15px; border-radius: 17px; background: var(--ph-color-panel); min-width: 0; }
 </style>

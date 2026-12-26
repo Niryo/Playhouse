@@ -557,6 +557,11 @@ package final class PlayhouseBridgeRuntime {
                     "messages": try Self.value(chatManager.messages(pageID: pageID)),
                     "filePath": .string(chatManager.pageFileURL(pageID: pageID).path),
                 ])
+            case "chat.page.turns":
+                // Which page each of the chat's turns was filed on, for the window's page separators.
+                let chatManager = try StandaloneChatManager(dataDirectory: dataDirectory)
+                let assignments = try chatManager.pageAssignmentsByTurnID()
+                result = .object(["turns": .object(assignments.mapValues { .string($0.id) })])
             case "chat.page.new":
                 let chatManager = try StandaloneChatManager(dataDirectory: dataDirectory)
                 let page = try chatManager.createExplicitPage(title: request.requiredString("title"), provider: settings.defaultConversationProvider.rawValue)
@@ -616,7 +621,7 @@ package final class PlayhouseBridgeRuntime {
                 ))
             case "task.rename", "task.repository.add", "task.repository.add-batch", "task.repository.select", "task.repository.add-worktree", "task.repository.replace",
                  "task.repository.recent", "task.repository.edit", "task.repository.resolve", "task.repository.renew", "task.repository.remove",
-                 "task.prompt.save", "task.draft.save", "task.comments.save", "task.comments.edit",
+                 "task.prompt.save", "task.draft.save", "task.comments.save", "task.comments.edit", "task.comments.list",
                  "task.roots.get", "workspace.roots", "task.roots.set", "task.terminal",
                  "task.changes.list", "task.changes.mark-viewed", "task.changes.mark-all-viewed",
                  "task.changes.mark-unviewed", "task.changes.diff", "workspace.suggest", "workspace.repositories.list":

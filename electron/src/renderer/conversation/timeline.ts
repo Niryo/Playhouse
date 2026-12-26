@@ -32,6 +32,8 @@ export type Block = {
 export type Boundary = { id: string; provider: string }
 export type EndBlock = {
   disclosure: boolean
+  /** The latest turn's chat page recalls, each its own line the moment the call is seen (liveChatPageRecalls). */
+  recalls: ConversationActivity[]
   running?: ConversationActivity
   compactions: ConversationActivity[]
   subagents: ConversationActivity[]
@@ -163,13 +165,27 @@ function activeProcess(activities: ConversationActivity[]): ConversationActivity
 }
 
 /** Consecutive calls group when they share a message and turn and none is a deferred summary. */
+/**
+ * The standalone chat page a call loads into the agent's context, when the call is the agent's
+ * `chat page read <page-id>` command (ConversationActivity.recalledChatPageID). Both providers name
+ * a shell call "Running <command>", so this reads the same for Claude and Codex.
+ */
+export function recalledChatPageID(call: ConversationActivity): string | undefined {
+  const command = call.input ?? call.title ?? ''
+  if (!command.includes('playhouse-cli')) return undefined
+  return /\schat page read\s+['"]?([A-Za-z0-9-]+)/.exec(command)?.[1]
+}
+
 export function groupCalls(calls: ConversationActivity[]): ToolGroup[] {
   const groups: ToolGroup[] = []
   for (const call of calls) {
     if (call.deferredToolCalls) { groups.push({ id: call.id, calls: [], deferred: call }); continue }
     const last = groups[groups.length - 1]
     const lastCall = last?.calls[last.calls.length - 1]
-    if (last && !last.deferred && lastCall && lastCall.afterMessageID === call.afterMessageID && lastCall.turnID === call.turnID) last.calls.push(call)
+    // A page recall is its own line (ChatPageRecallRow), never folded into a group.
+    const recall = recalledChatPageID(call) !== undefined
+    if (!recall && last && !last.deferred && lastCall && recalledChatPageID(lastCall) === undefined &&
+      lastCall.afterMessageID === call.afterMessageID && lastCall.turnID === call.turnID) last.calls.push(call)
     else groups.push({ id: call.id, calls: [call] })
   }
   return groups
@@ -230,6 +246,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const anchorIndex = anchor ? shownIndex.get(anchor) ?? -1 : -1
   const disclosureCalls: ConversationActivity[] = []
   const disclosureAgents: ConversationActivity[] = []
+  const recalls: ConversationActivity[] = []
   const place = (activity: ConversationActivity, latest: boolean) => {
     if (seen.has(activity.id)) return
     seen.add(activity.id)
@@ -253,6 +270,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
     if (latest) {
       const index = activity.afterMessageID ? shownIndex.get(activity.afterMessageID) ?? -1 : -1
       if (index >= 0 && anchorIndex >= 0 && index >= anchorIndex) add(callsByMessage, activity.afterMessageID!, activity)
+      else if (recalledChatPageID(activity) !== undefined) recalls.push(activity)
       else disclosureCalls.push(activity)
       return
     }
@@ -301,10 +319,11 @@ export function buildTimeline(input: TimelineInput): Timeline {
   })
   const end: EndBlock = {
     disclosure: showsDisclosure && !anchor,
+    recalls,
     running, compactions: unorderedCompactions, subagents: endSubagents,
     thinking: activeResponse && input.activities.some(activity => isActive(activity) && isToolActivity(activity))
   }
-  if (end.disclosure || end.running || end.compactions.length || end.subagents.length || end.thinking || (!blocks.length && leading.length)) {
+  if (end.disclosure || end.recalls.length || end.running || end.compactions.length || end.subagents.length || end.thinking || (!blocks.length && leading.length)) {
     blocks.push({
       key: 'transcript-end', leadingBoundaries: blocks.length ? [] : leading, disclosure: false, boundaries: [], omittedCalls: 0,
       groups: [], compactions: [], subagents: [], end

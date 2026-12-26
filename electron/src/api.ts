@@ -43,7 +43,13 @@ export type Task = {
   workspaceRoots: string[]
   /** A recurring schedule's run: it inherits its template's pull request mode. */
   scheduleSourceTaskID?: string
+  /** The agent's todos (task todo), in list order, which float beside the conversation. */
+  todos: TaskTodo[]
+  /** Unsent review comments saved with the draft (task comments). */
+  pendingCommentCount: number
 }
+/** A checkpoint the task's agent keeps with `task todo` (TaskTodo); its ID is a short per-task number. */
+export type TaskTodo = { id: number; title: string; status: 'pending' | 'in_progress' | 'completed' | 'cancelled' }
 /** A task's worktree of a repository (RepositoryWorktreeRecord). A pending one waits for the next turn to create it. */
 export type Worktree = {
   repositoryPath: string; worktreePath: string; branch: string; branchFrom: string; mergeTarget?: string
@@ -181,7 +187,8 @@ export type ConversationPage = {
   /** The task as the read reconciled it, when asked for (includeTask). */
   task?: Task
 }
-export type HistoryRequest = { limit?: number; before?: string; after?: string; includeTask?: boolean }
+/** `page` reads forward from a standalone chat page's first message (a jump to that page). */
+export type HistoryRequest = { limit?: number; before?: string; after?: string; page?: string; includeTask?: boolean }
 /** A live turn update (ConversationUpdate) a window watching the task receives. */
 export type ConversationEvent = {
   type: string; text?: string; itemID?: string; phase?: string; message?: string; taskStatus?: string
@@ -196,7 +203,37 @@ export type ConversationRuntime = {
   unstreamedHistoryRevisions: Record<string, number>
   /** The Codex Goals the daemon observes, and counts of the turns they started and finished. */
   goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number }
+  /** Each running turn's generation by task ID: an artifact declared in it shows Generating. */
+  activeTurnGenerations: Record<string, string>
 }
+export type ArtifactFormat = 'pdf' | 'html' | 'mp4'
+/**
+ * A deliverable the conversation's agent declared (ConversationArtifact): its tab's title and
+ * format, the turn that declared it, and the revision of its published preview, if any.
+ */
+export type Artifact = { id: string; title: string; format: ArtifactFormat; turnGeneration?: string; published: boolean; revision?: string }
+/**
+ * A comment on selected conversation text (ConversationAnnotation): its message, the blocks and
+ * UTF-16 offsets of the selection in their shown text, the text, the comment, and whether it is
+ * still unsent.
+ */
+export type CommentSource = { messageID: string; blockID: number; startOffset: number; endBlockID: number; endOffset: number }
+export type Annotation = CommentSource & { id: string; text: string; comment: string; pending: boolean }
+
+/** A side chat saved on a task (SavedSideChat): the selection it is about and every exchange. */
+export type SideChat = {
+  id: string; provider: string; modelID?: string; effort?: string; selectedText: string; source?: CommentSource
+  messages: { isUser: boolean; text: string }[]; createdAt?: string
+}
+export type SideChatRequest = {
+  taskID: string; message: string; sideChatID?: string; selection?: string; source?: CommentSource; model?: string; effort?: string
+}
+
+/** A standalone chat page (StandaloneChatPage). */
+export type ChatPage = { id: string; title: string; summary?: string; createdAt?: string; closedAt?: string; messageCount: number }
+/** A parallel page beside the standalone chat (ParallelChatBubble). */
+export type ChatBubble = { id: string; chatID: string; prompt: string; createdAt?: string; anchorTurnID?: string; isRunning: boolean }
+
 export interface Bridge {
   /** process.platform of the window's machine. */
   platform: string
@@ -294,6 +331,36 @@ export interface Bridge {
   standaloneChat(): Promise<string | null>
   /** Opens a reply's link in the default browser or mail app (http, https and mailto only). */
   openLink(url: string): Promise<void>
+  /** Places text on the system clipboard, replacing what was there (Copy message). */
+  copyText(text: string): Promise<void>
+  /** The conversation's declared artifacts, in order (conversation artifact list). */
+  artifacts(taskID: string): Promise<Artifact[]>
+  /** A published HTML artifact as a self-contained preview document that loads nothing; null when it can't be shown. */
+  artifactDocument(taskID: string, artifactID: string): Promise<string | null>
+  /** The unsent comments saved with the task's draft (task comments list). */
+  comments(taskID: string): Promise<Annotation[]>
+  /** Saves the unsent comments (task comments --json); `append` adds only new ones. Resolves the saved count. */
+  saveComments(taskID: string, comments: Annotation[], append?: boolean): Promise<Outcome<number>>
+  /** Changes an unsent comment's text; empty text deletes it (task comments edit). */
+  editComment(taskID: string, commentID: string, text: string): Promise<Outcome<number>>
+  /** The task's saved side chats, oldest first (conversation side-chats). */
+  sideChats(taskID: string): Promise<SideChat[]>
+  /** Starts or continues a side chat; `delta` streams the reply's text as it arrives (conversation side-chat). */
+  sideChat(request: SideChatRequest, delta: (text: string) => void): Promise<Outcome<{ sideChatID: string; reply: string; sideChat: SideChat }>>
+  /** Closes a side chat's live session (conversation side-chat-close). */
+  closeSideChat(taskID: string, sideChatID: string): Promise<void>
+  /** The standalone chat's pages, newest first; `title` keeps those whose title contains it (chat page list). */
+  chatPages(limit: number, title?: string): Promise<ChatPage[]>
+  /** The page each of the chat's turns was filed on (chat page turns). */
+  chatPageTurns(): Promise<Record<string, string>>
+  /** One page's title, or null when it doesn't exist (chat page read). */
+  chatPage(pageID: string): Promise<ChatPage | null>
+  /** The chat's open parallel pages, oldest first (chat bubble list). */
+  chatBubbles(): Promise<ChatBubble[]>
+  /** Asks on a new parallel page beside the chat (chat bubble send). */
+  sendChatBubble(message: string): Promise<Outcome<ChatBubble | null>>
+  /** Closes a finished parallel page into the chat at its placeholder (chat bubble close). */
+  closeChatBubble(bubbleID: string): Promise<Outcome<boolean>>
 }
 declare global {
   interface Window { playhouse: Bridge }

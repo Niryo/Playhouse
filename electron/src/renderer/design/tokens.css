@@ -140,3 +140,7 @@
   outline-offset: var(--ph-focus-ring-offset);
 }
 :where(:focus:not(:focus-visible)) { outline: none; }
+
+/* Commented and side-chatted conversation text (NativeText): systemOrange and systemPurple. */
+::highlight(ph-side-chat) { color: light-dark(#af52de, #bf5af2); }
+::highlight(ph-comment) { color: var(--ph-color-orange); }
