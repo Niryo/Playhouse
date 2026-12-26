@@ -9,7 +9,7 @@ import type {
   CatalogRender, ConversationActivity, ConversationEvent, ConversationMessage, ConversationPage, ConversationRuntime, Epic, HistoryRequest,
   Label, LinkedPullRequest, MemberTask, MoveOptions, Organize, Outcome, PullRequestState, Schedule, ScheduleRequest,
   Settings, Task, TokenUsage, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
-  PullRequestPlugins
+  PullRequestPlugins, ChangeEntry, ChangeInventory, ChangeOperation, FileDiff
 } from '../api'
 
 import type { profile } from '../../profile.mjs'
@@ -251,6 +251,66 @@ export function organizeRequest(operation: Organize): [string, Record<string, un
     case 'schedule.clear': case 'schedule.pause': case 'schedule.resume': case 'schedule.run-now': return [value.op, { taskID: id('taskID') }]
     default: throw Error('Invalid operation')
   }
+}
+
+/** A change's repository and relative path, checked before they reach the daemon. */
+function changeArguments(value: unknown): { repository: string; path: string } {
+  const record = (value ?? {}) as Record<string, unknown>
+  const repository = requirePath(record.repository, 'repository')
+  const path = record.path
+  if (typeof path !== 'string' || !path || path.length > 4096 || path.startsWith('/') || path.includes('\0')) throw Error('Invalid path')
+  return { repository, path }
+}
+
+function changeEntry(value: unknown): ChangeEntry | undefined {
+  const record = (value ?? {}) as Record<string, unknown>
+  const { repository, path, status, statusCode, group } = record
+  if (typeof repository !== 'string' || typeof path !== 'string' || typeof status !== 'string' || typeof statusCode !== 'string') return undefined
+  if (group !== 'unviewed' && group !== 'viewed') return undefined
+  return {
+    repository, path, originalPath: text(record.originalPath), status, statusCode, group,
+    isUncommitted: record.isUncommitted === true, hasViewedSnapshot: record.hasViewedSnapshot === true
+  }
+}
+
+export function changeInventory(value: unknown): ChangeInventory {
+  const record = (value ?? {}) as Record<string, unknown>
+  if (!Array.isArray(record.unviewed) || !Array.isArray(record.viewed)) throw Error('Invalid change list')
+  const entries = (list: unknown[]) => list.map(changeEntry).filter((entry): entry is ChangeEntry => entry !== undefined)
+  return { unviewed: entries(record.unviewed), viewed: entries(record.viewed), mergingRepositories: paths(record.mergingRepositories) }
+}
+
+export function fileDiff(value: unknown): FileDiff {
+  const record = (value ?? {}) as Record<string, unknown>
+  const { repository, path, group } = record
+  if (typeof repository !== 'string' || typeof path !== 'string' || (group !== 'unviewed' && group !== 'viewed')) throw Error('Invalid diff')
+  return {
+    repository, path, group, original: string(record.original), modified: string(record.modified),
+    isText: record.isText === true, message: text(record.message)
+  }
+}
+
+/** TaskTerminalLaunch: the login shell, its arguments, Playhouse's variables and one pane per created worktree. */
+export type TerminalLaunch = {
+  directory: string; shell: string; arguments: string[]; environment: Record<string, string>
+  panes: { repositoryPath: string; name: string; directory: string }[]
+}
+
+export function terminalLaunch(value: unknown): TerminalLaunch {
+  const record = (value ?? {}) as Record<string, unknown>
+  const shell = record.shell
+  if (typeof shell !== 'string' || !shell.startsWith('/')) throw Error('Invalid terminal launch')
+  const environment: Record<string, string> = {}
+  for (const [name, setting] of Object.entries((record.environment ?? {}) as Record<string, unknown>)) {
+    if (typeof setting === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) environment[name] = setting
+  }
+  const panes = (Array.isArray(record.panes) ? record.panes : []).flatMap(item => {
+    const pane = (item ?? {}) as Record<string, unknown>
+    return typeof pane.directory === 'string' && pane.directory.startsWith('/') && typeof pane.name === 'string' &&
+      typeof pane.repositoryPath === 'string' ? [{ repositoryPath: pane.repositoryPath, name: pane.name, directory: pane.directory }] : []
+  })
+  if (!panes.length) throw Error('Invalid terminal launch')
+  return { directory: panes[0].directory, shell, arguments: paths(record.arguments), environment, panes }
 }
 
 /** A task record as the renderer sees it: the fields the board and the conversation shell read. */
@@ -688,6 +748,52 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         // Repository changes answer with the task; the rest with their own results.
         return result && typeof result === 'object' && isID(result.id) && typeof result.title === 'string' ? task(result) : result
       })
+    },
+    /** The task's Git changes, as the Changes section and the CLI read them (task changes list). */
+    changes(taskID: string): Promise<Outcome<ChangeInventory>> {
+      requireID(taskID)
+      return outcome(async () => {
+        await startup
+        return changeInventory(await request('task.changes.list', undefined, { taskID }, operationTimeout))
+      })
+    },
+    changeDiff(taskID: string, entry: { repository: string; path: string; group: string }): Promise<Outcome<FileDiff>> {
+      requireID(taskID)
+      const args = changeArguments(entry)
+      if (entry?.group !== 'unviewed' && entry?.group !== 'viewed') throw Error('Invalid change group')
+      return outcome(async () => {
+        await startup
+        return fileDiff(await request('task.changes.diff', undefined, { taskID, ...args, group: entry.group }, operationTimeout))
+      })
+    },
+    changeOperation(operation: ChangeOperation): Promise<Outcome<unknown>> {
+      requireID(operation?.taskID)
+      const args = operation.op === 'mark-all-viewed' ? {} :
+        operation.op === 'mark-viewed' || operation.op === 'mark-unviewed' ? changeArguments(operation) : undefined
+      if (!args) throw Error('Invalid operation')
+      return outcome(async () => {
+        await startup
+        return request(`task.changes.${operation.op}`, undefined, { taskID: operation.taskID, ...args }, operationTimeout)
+      })
+    },
+    /** The built-in Changes section's saved `collapsed` state, shared with the native app. */
+    async changesCollapsed(): Promise<boolean> {
+      await startup
+      const result = await request('plugin.state.get', undefined, { pluginID: 'changes' }) as { state?: Record<string, unknown> }
+      return result?.state?.collapsed === true
+    },
+    setChangesCollapsed(collapsed: boolean): Promise<Outcome<unknown>> {
+      if (typeof collapsed !== 'boolean') throw Error('Invalid state')
+      return outcome(async () => {
+        await startup
+        return request('plugin.state.set', undefined, { pluginID: 'changes', key: 'collapsed', value: collapsed })
+      })
+    },
+    /** How the task's terminal starts its shells (task terminal); a refusal is thrown as a BridgeError. */
+    async terminalLaunch(taskID: string): Promise<TerminalLaunch> {
+      requireID(taskID)
+      await startup
+      return terminalLaunch(await request('task.terminal', undefined, { taskID }))
     },
     pullRequestStatus(taskID: string): Promise<Outcome<PullRequestState[]>> {
       requireID(taskID)
