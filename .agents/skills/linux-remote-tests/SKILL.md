@@ -1,9 +1,11 @@
 ---
 name: linux-remote-tests
-description: Run Playhouse Linux tests on the dedicated remote machine. Choose headless Core and bridge tests, GTK cases and screen comparisons on a private virtual screen, real-desktop checks on the home X11 seat, or software and GPU performance fixtures.
+description: PAUSED (Linux testing is paused until the user resumes it; do not use otherwise). Run Playhouse Linux tests on the dedicated remote machine. Choose headless Core and bridge tests, GTK cases and screen comparisons on a private virtual screen, real-desktop checks on the home X11 seat, or software and GPU performance fixtures.
 ---
 
 # Run Playhouse Linux tests
+
+> **Paused.** Linux testing is paused while the app is migrated to Electron on macOS (see "Linux tests are paused" in `AGENTS.md`). Do not run anything in this skill unless the user explicitly asks to run Linux tests again in the current conversation; then set `PLAYHOUSE_ALLOW_LINUX_TESTS=1` for `scripts/test-linux-remote.sh`, which refuses to run without it.
 
 Use `scripts/test-linux-remote.sh` from the task worktree. It streams that worktree's source, queues on the shared remote lock, and returns artifacts to a fresh output directory. GTK UI cases (`ui`) and screen comparisons (`screens`) run by default as `playhouse-test` in the isolated container on a private virtual screen (Xvfb 1920×1200, 24-bit, 96 DPI, scale 1, Openbox, no compositor, Cairo). They need no monitor, desktop login or `home` account. The real home X11 seat on 100.127.106.16 is only for explicit real-desktop and performance checks: `desktop-ui`, `desktop-screens`, `desktop-perf` and `home-perf`. These drive the live display in rootless Podman, need both SSH accounts for the shared lock, and fail fast when no monitor is connected. Reserve that display for trusted tests. Core, bridge, atom snapshots and the CI-like perf baseline also run isolated.
 

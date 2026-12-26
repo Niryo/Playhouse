@@ -42,7 +42,7 @@ nobody added work to (`task delete --if-empty`), and returns.
 
 `shell/shortcuts.ts` mirrors `AppShortcut`. Every shell button with a shortcut names it in its
 hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" on Linux). The
-conversation, composer, Skills page, Settings and standalone chat show only their frames here;
+composer, Skills page, Settings and the standalone chat's composer and pages show only their frames here;
 their ports fill them in. The Plugin Catalog stays a window on both platforms; the Linux
 app's catalog page over the board is left to the plugins port.
 
@@ -86,6 +86,86 @@ scheduled, and Remove clears it. The sidebar's Scheduled Tasks button opens
 now, open the last run and delete (after the plugin's confirmation inside the popover), and New
 Task opens a task with the hint on Recurring. Sending a message from the composer belongs to the
 conversation port, so Send stays disabled until a schedule is armed.
+
+## Conversation transcript
+
+`src/renderer/conversation` draws a task's or the standalone chat's history from the daemon's
+store, never from a fixture. `store.svelte.ts` reads the newest 80 messages with the task
+(`conversation history --limit 80`, with `presentation`, `deferImages` and `deferToolCalls`),
+reads 80 more before the oldest as the reader nears the top, fills deferred images
+(`conversation images`) and tool-call groups (`conversation tool-calls`) as their rows show,
+and follows a running turn over `conversation.events.subscribe` (text deltas, progress, final
+answers, activities, steered and queued messages, completion). While the task is idle the watch
+waits for its next turn (`awaitNextTurn`, `conversation watch --await-next-turn`) and joins it as
+it begins, so a turn a CLI send or a schedule starts streams from its first update; the daemon
+streams a turn only to watchers present when an update happens. The stream doesn't carry the
+turn's prompt, so the daemon counts the prompt as unstreamed history when a watcher waited for
+the turn (`ConversationTurnEvents.hasNextTurnWatchers`; a window following its own turn isn't
+told, so it doesn't reread mid-turn), and the window reads it. The bump is broadcast, so while
+such a window waits, a native window sending on the same task still rereads mid-turn, and once the
+Electron composer sends (Electron 09) its own idle watch would count; the follow-up is to publish
+the recorded prompt in the turn's stream (a `user_message` update that native already ignores)
+and drop the bump. Two follow-ups: when the composer (Electron 09) sends turns itself,
+its own turn's updates must not also arrive through this watch; and the native window still joins
+a turn it didn't send only once the turn runs, so it can miss that turn's first output until it
+settles (a bounded snapshot of each running turn in `ConversationTurnEvents` would serve both and
+windows opened mid-turn). As natively
+(ConversationStateHandling), it re-reads history on the daemon's turn state (a turn starting
+that it didn't send, a turn ending, a new conversation revision while it isn't streaming, history
+written outside the stream while it is, a Goal turn on the task's Codex thread, or a new daemon
+connection after a restart) and on a board change only while no turn streams here, so a followed
+turn reads no page it already has. Output streamed but not yet recorded
+stays across those reads while the turn runs, and a watch that waits for a turn another process
+holds (`awaiting_turn`) keeps it too. Claude compaction updates supersede a row still in progress
+under another id (`upsertCompaction`). `presentation` gives each message
+the text the native views show and, for a Playhouse-sent message, its sender label
+(`ConversationDisplayText` in PlayhouseCore), so the window does not repeat that classification.
+
+`timeline.ts` is the native ordering (ConversationHistory and the transcript rows): user and
+automatic messages, replies with their provider, time, copy button and turn token line, inline
+tool calls of earlier turns after the message written before them, the latest turn's Working
+for / Worked for disclosure with its progress messages, calls and agents, compactions, subagent
+rows and provider boundaries. Replies render with markdown-it (raw HTML off, parsed once per text);
+code fences are highlighted by Shiki in a worker (`highlight.worker.ts`: grammars load on
+demand, blocks over 12,000 characters stay plain, a bounded cache), in the native palette.
+Token lines follow `ConversationTokenUsage.line` from the daemon's four recorded counts (its total
+is computed, never sent). Follow-up: `presentation` could ship each line and its tooltip text
+(`ConversationItemTokenUsage.summary` and `.description`) so the formatting lives once, in Core,
+and the window gains the native tooltip it lacks today.
+
+`Transcript.svelte` virtualizes the rows with TanStack Virtual, keyed by message and measured as
+they render: opening shows the newest turn from its first message (with filler under a short
+turn) or the bottom while a turn runs; at the bottom it follows new and growing rows; elsewhere a
+prepended page or a row resizing above keeps the row under the reader in place (`anchorTo: 'end'`).
+Text selection goes through `design/selection.ts`; links open in the browser through main, which
+allows only http, https and mailto. Native has no find-in-transcript; the standalone chat's pages,
+their anchors and search belong to the parallel-chats port, as does the composer to its own.
+
+`tests/conversation-benchmark.spec.ts` is the POC's long-history benchmark against this
+transcript (1,622 stored messages; open time, paging, sweep and endpoint cadence, gaps, memory):
+`scripts/test-ui-tart.sh --electron --case bench_conversation_long_history`. It runs only when
+selected by name. It samples each frame as painted (after the frame's ResizeObserver pass, which
+measures rows that mount during a scroll; the POC measured every row up front instead).
+
+Results of two runs in the Tart VM on 2026-12-25 (1280×820 window, 1,622 messages, 600 sweep
+frames and 120 endpoint jumps, 2,160 samples): run A ran alongside the 50 conversation cases, run B
+with 5 others. The POC's Svelte trial ran directly on the Mac (spikes/electron-poc/REPORT.md).
+
+| | This transcript (Tart) | POC Svelte trial (Mac) |
+| --- | --- | --- |
+| Open | cold 234 (A) / 291 (B) ms, warm 87 / 85 ms, from the board click until the newest page is shown, plus two frames | reader 309–388 ms from component mount; window 473–734 ms |
+| Page in all 1,622 | 1.35 / 1.77 s, 80 at a time as the reader scrolls up | loaded and measured up front |
+| Sweep | 54.5 / 59.1 fps, p95 19.4 / 19.7 ms, worst 268 / 133 ms | 56.6–59.7 fps, p95 17.4 ms, worst 50–284 ms |
+| Endpoint jumps | 49.7 / 60.0 fps, p95 20.4 / 19.3 ms, worst 267 / 22 ms | 59.9–60.0 fps |
+| Gaps | run B: 0 of 2,160 samples, at most 14 rows mounted, 294,207 px of history | 0 of 6,480 hit tests, at most 17 mounted |
+| Memory | renderer 291 / 311 MiB, all processes 622 / 640 MiB | 268–276 / 519–548 MiB |
+
+Run A's gap and peak counts are not shown: its benchmark also counted the message's inner `.row`
+elements (fixed since), so they were invalid. The machines differ (a VM against the host), so the
+numbers compare in kind rather than exactly. Run A's few long frames (up to 268 ms) are not yet
+explained, so the worst frame is a follow-up to watch. Memory is higher than the POC's because the
+window also holds the board, the daemon connection, Shiki's worker and the real rows (Markdown,
+tool calls, images).
 
 ## Design system and atoms
 
@@ -149,6 +229,8 @@ primary/linked checkout rules. The native suites remain the reference;
 `parity/README.md` describes the parity matrix, the shared screen
 fixtures and the pixel comparison with the native references.
 
+Linux runs are paused until the macOS migration is done (see "Linux tests are paused" in
+`AGENTS.md`): run the suite in Tart only. The Linux commands below are for when they resume.
 Run the suite in Tart on macOS and on the shared Linux runner with
 fresh output directories:
 

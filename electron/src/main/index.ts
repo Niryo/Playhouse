@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, session } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, session, shell } from 'electron'
 import { join, resolve } from 'node:path'
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
@@ -7,7 +7,10 @@ import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { bridge } from './bridge'
 import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
-import type { SymbolImage } from '../api'
+import type { ConversationRuntime, SymbolImage } from '../api'
+
+/** The daemon's last turn state, for a window that opens after it changed. */
+let latestRuntime: ConversationRuntime | undefined
 
 const appData = app.getPath('appData')
 const directory = app.isPackaged ? join(appData, 'Playhouse Electron') :
@@ -260,6 +263,73 @@ app.whenReady().then(() => {
     authorize(event)
     return preferences.highlightNativeAtoms
   })
+  // The conversation's history, read a page at a time from the daemon's store, as the native window pages it.
+  ipcMain.handle('history', (event, taskID, request) => {
+    authorize(event)
+    return daemon.history(taskID, request && typeof request === 'object' ? request : {})
+  })
+  ipcMain.handle('message-images', (event, taskID, messageIDs) => {
+    authorize(event)
+    return daemon.messageImages(taskID, messageIDs)
+  })
+  ipcMain.handle('cached-models', (event, taskID, provider) => {
+    authorize(event)
+    return daemon.cachedModels(taskID, provider)
+  })
+  ipcMain.handle('tool-calls', (event, taskID, group, offset) => {
+    authorize(event)
+    return daemon.toolCalls(taskID, group, offset)
+  })
+  // A reply opens any web or mail link (MarkdownDocument's opensAnyLink in the transcript), never a file or app URL.
+  ipcMain.handle('open-link', (event, url) => {
+    authorize(event)
+    if (typeof url !== 'string' || url.length > 8192) return
+    let parsed: URL
+    try { parsed = new URL(url) } catch { return }
+    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) void shell.openExternal(parsed.toString())
+  })
+  ipcMain.handle('conversation-runtime', event => {
+    authorize(event)
+    return latestRuntime
+  })
+  ipcMain.handle('standalone-chat', event => {
+    authorize(event)
+    return daemon.standaloneChat()
+  })
+  // A window follows the running turn of the conversation it shows: each watch is the window's,
+  // named by a token the renderer picked, and ends with the window or when the renderer stops it.
+  const watches = new Map<Electron.WebContents, Map<string, () => void>>()
+  ipcMain.handle('watch-conversation', (event, taskID, token) => {
+    authorize(event)
+    if (typeof token !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(token)) throw Error('Invalid watch')
+    const contents = event.sender
+    let owned = watches.get(contents)
+    if (!owned) {
+      const created = new Map<string, () => void>()
+      owned = created
+      watches.set(contents, created)
+      contents.once('destroyed', () => {
+        for (const stop of created.values()) stop()
+        watches.delete(contents)
+      })
+    }
+    owned.get(token)?.()
+    const watch = daemon.watchConversation(taskID, update => {
+      if (!contents.isDestroyed()) contents.send('conversation-event', token, update)
+    })
+    owned.set(token, watch.stop)
+    void watch.watched.then(watched => {
+      if (owned.get(token) !== watch.stop) return
+      owned.delete(token)
+      if (!contents.isDestroyed()) contents.send('conversation-watch-ended', token, watched)
+    })
+  })
+  ipcMain.handle('unwatch-conversation', (event, token) => {
+    authorize(event)
+    const owned = watches.get(event.sender)
+    owned?.get(token)?.()
+    owned?.delete(token)
+  })
   // The native menu bar: the app menu with Settings… (Command-comma), and the app's own Plugins
   // and Debug menus. Linux has no menu bar: its title bar carries Debug, Plugins and Settings
   // (TitleBar.svelte), and these items keep their accelerators. Command-N is New Task, as natively,
@@ -296,6 +366,10 @@ app.whenReady().then(() => {
   ]))
   void daemon.watch(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('changed')
+  })
+  void daemon.watchRuntime(runtime => {
+    latestRuntime = runtime
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('conversation-runtime', runtime)
   })
   openWindow()
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) openWindow() })

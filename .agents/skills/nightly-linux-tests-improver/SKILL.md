@@ -1,9 +1,11 @@
 ---
 name: nightly-linux-tests-improver
-description: Improve Playhouse's Linux GTK UI and headless bridge tests on the remote desktop during a nightly round. Diagnose failures and flakiness, measure speedups, verify registered coverage, and report results.
+description: PAUSED (Linux testing is paused until the user resumes it; do not use otherwise). Improve Playhouse's Linux GTK UI and headless bridge tests on the remote desktop during a nightly round. Diagnose failures and flakiness, measure speedups, verify registered coverage, and report results.
 ---
 
 # Linux nightly tests improver
+
+> **Paused.** Linux testing is paused while the app is migrated to Electron on macOS (see "Linux tests are paused" in `AGENTS.md`). Do not run anything in this skill unless the user explicitly asks to run Linux tests again in the current conversation; then set `PLAYHOUSE_ALLOW_LINUX_TESTS=1` for `scripts/test-linux-remote.sh`, which refuses to run without it.
 
 An explicit invocation runs one Linux improvement round. Read `AGENTS.md` and
 [the Linux UI guide](../../../docs/linux-ui-porting.md) for the remote development

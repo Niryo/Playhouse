@@ -691,7 +691,7 @@ package final class PlayhouseBridgeRuntime {
                     defersHistoryToolCalls: request.arguments["deferToolCalls"]?.bool == true
                 )
                 let messageLimit = try request.optionalHistoryLimit("limit")
-                let history = try Self.value(await conversations.history(
+                let page = try await conversations.history(
                     taskID: taskID,
                     onActionRequest: {
                         eventHandler(BridgeEvent(requestID: request.id, type: "action_request", payload: .object([:])))
@@ -704,7 +704,13 @@ package final class PlayhouseBridgeRuntime {
                     keepsLiveToolCalls: (try? taskManager.hasConversationTurnReservation(taskID)) == true,
                     checkingSubmission: request.arguments["checkSubmission"]?.string,
                     submittedAfter: request.arguments["submittedAfter"]?.string
-                ))
+                )
+                var history = try Self.value(page)
+                // A window that draws the transcript from this read (the Electron window) asks for
+                // each message's shown text, so it shows a message as the native views do.
+                if request.arguments["presentation"]?.bool == true {
+                    history = Self.presentingMessages(history, page.messages)
+                }
                 // A window opening the task reads the record this read reconciled, rather than
                 // reconciling it again in a request of its own.
                 if request.arguments["includeTask"]?.bool == true, case .object(var object) = history {
@@ -839,7 +845,18 @@ package final class PlayhouseBridgeRuntime {
                 result = .object(["modelID": .string(modelID)])
             case "conversation.models.cached":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings, preferences: preferences)
-                result = .object(["models": .array(try await conversations.models(taskID: request.requiredUUID("taskID"), cachedOnly: true).map { try Self.value($0) })])
+                let taskID = try request.requiredUUID("taskID")
+                let models: [ConversationModelOption]
+                if let name = request.arguments["provider"]?.string {
+                    // Another provider's saved list labels its earlier replies (assistantLabel).
+                    guard let provider = ConversationProvider(rawValue: name) else {
+                        throw BridgeCommandError(code: "invalid_argument", message: "Unknown provider.")
+                    }
+                    models = try conversations.cachedModels(taskID: taskID, provider: provider)
+                } else {
+                    models = try await conversations.models(taskID: taskID, cachedOnly: true)
+                }
+                result = .object(["models": .array(try models.map { try Self.value($0) })])
             case "conversation.stop":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 do {

@@ -6,6 +6,10 @@ export type TaskProgress = { label: string; detail?: string; type?: string }
  */
 export type Task = {
   id: string; title: string; status: string; savedPrompt?: string; provider?: string
+  /** savedPrompt is the composer's unsent draft rather than the last sent prompt. */
+  hasUnsentDraft?: boolean
+  /** The Codex thread the task's conversation runs on, which a Goal the daemon observes names. */
+  codexThreadID?: string
   statusMessage?: string
   progress?: TaskProgress
   createdAt?: string
@@ -84,6 +88,60 @@ export type CatalogRender = {
   atoms: string[]; containerAtoms: string[]; tree: unknown; errors: string[]
   commits: { step: string; number: number; ops: string[]; touchedNodes: number[] }[]; log: string[]
 }
+/** A model call's tokens, as the daemon encodes ConversationTokenUsage (its total is computed). */
+export type TokenUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }
+/** A transcript message (ConversationMessage), narrowed to what the transcript draws. */
+export type ConversationMessage = {
+  id: string; role: 'user' | 'assistant'; text: string; createdAt?: string
+  /** What the transcript shows (the daemon's presentation): the text, and who sent an automatic message. */
+  display: { text: string; automaticSender?: string }
+  imageDataURLs: string[]; imagesDeferred: boolean
+  phase?: string; turnID?: string; timelineOrder?: number; provider?: string; modelID?: string; submittedMode?: string
+  turnTokenUsage?: TokenUsage; callTokenUsage?: { usage: TokenUsage; calls: number }
+}
+/** A tool call, compaction or subagent (ConversationActivity), narrowed. */
+export type ConversationActivity = {
+  id: string; title: string; detail: string; status: string
+  childThreadID?: string; agentPath?: string; model?: string; reasoningEffort?: string
+  toolKind?: string; server?: string; tool?: string; durationMs?: number; startedAt?: string
+  isContextCompaction: boolean; turnID?: string; timelineOrder?: number
+  backgroundTaskSummary?: string; summary?: string; input?: string; output?: string; afterMessageID?: string
+  compaction?: { trigger: string; preTokens?: number; postTokens?: number }
+  callTokenUsage?: { usage: TokenUsage; calls: number }
+  /** A history summary standing for a group of calls the read left out (ConversationToolCallGroup). */
+  deferredToolCalls?: { count: number; lastID: string; usesTimelineOrder: boolean }
+}
+/** A page of history (ConversationHistory), newest page first on open. */
+export type ConversationPage = {
+  messages: ConversationMessage[]
+  /** The latest turn's calls. */
+  activities: ConversationActivity[]
+  /** Every returned turn's calls, each after the message it followed. */
+  timelineActivities: ConversationActivity[]
+  toolCallCounts: Record<string, number>
+  omittedActivityCount: number
+  providerBoundaries: { id: string; provider: string; afterMessageID?: string }[]
+  /** Messages before and after this page; undefined when the page is the whole conversation. */
+  earlierMessageCount?: number; laterMessageCount?: number
+  /** The task as the read reconciled it, when asked for (includeTask). */
+  task?: Task
+}
+export type HistoryRequest = { limit?: number; before?: string; after?: string; includeTask?: boolean }
+/** A live turn update (ConversationUpdate) a window watching the task receives. */
+export type ConversationEvent = {
+  type: string; text?: string; itemID?: string; phase?: string; message?: string; taskStatus?: string
+  activity?: ConversationActivity; imageDataURLs?: string[]
+}
+/** The daemon's turn state a transcript follows (ConversationRuntimeSnapshot), keyed by task ID. */
+export type ConversationRuntime = {
+  /** Counts the daemon connections the state came over: a new one may have missed changes. */
+  connection: number
+  activeTaskIDs: string[]
+  conversationRevisions: Record<string, number>
+  unstreamedHistoryRevisions: Record<string, number>
+  /** The Codex Goals the daemon observes, and counts of the turns they started and finished. */
+  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number }
+}
 export interface Bridge {
   /** process.platform of the window's machine. */
   platform: string
@@ -122,6 +180,8 @@ export interface Bridge {
   organize(operation: Organize): Promise<Outcome<unknown>>
   settings(): Promise<Settings>
   onChange(callback: () => void): () => void
+  /** The daemon's turn state now and whenever it changes. */
+  onConversationRuntime(callback: (runtime: ConversationRuntime) => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */
   windowInfo(): Promise<{ title: string; debug: boolean }>
   /** The Linux title bar's window buttons: minimize, maximize (or restore) and close. */
@@ -143,6 +203,24 @@ export interface Bridge {
   onHighlight(callback: (enabled: boolean) => void): () => void
   /** Edit ▸ Select All (Cmd/Ctrl+A), which the window scopes to the view the reader is in. */
   onSelectAll(callback: () => void): () => void
+  /** A page of a task's history from the daemon's store (conversation history), images and long tool groups deferred. */
+  history(taskID: string, request: HistoryRequest): Promise<Outcome<ConversationPage>>
+  /** The images a history page deferred, by message (conversation images). */
+  messageImages(taskID: string, messageIDs: string[]): Promise<{ id: string; imageDataURLs: string[] }[]>
+  /** A provider's saved model list as the task reads it (conversation models --cached), which names the models replies ran. */
+  cachedModels(taskID: string, provider: string): Promise<{ id: string; name: string }[]>
+  /** A page of the calls a deferred tool group stands for (conversation tool-calls). */
+  toolCalls(taskID: string, group: { turnID: string; firstID: string; lastID: string; usesTimelineOrder: boolean }, offset: number):
+    Promise<{ calls: ConversationActivity[]; nextOffset?: number }>
+  /**
+   * Follows the task's running turn (conversation watch, waiting for a turn held at a restart).
+   * `event` receives its updates; `ended` reports whether a turn was followed. Returns a stop function.
+   */
+  watchConversation(taskID: string, event: (update: ConversationEvent) => void, ended: (watched: boolean) => void): () => void
+  /** The standalone chat's task ID (chat open). */
+  standaloneChat(): Promise<string | null>
+  /** Opens a reply's link in the default browser or mail app (http, https and mailto only). */
+  openLink(url: string): Promise<void>
 }
 declare global {
   interface Window { playhouse: Bridge }

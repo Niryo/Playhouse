@@ -214,7 +214,9 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         outcome = runtime.report_command(instructions, " task outcome ", "completed")
         if outcome:
             commands.append({"command": outcome, "output": runtime.run_tool(f"toolu_notice_handoff_{suffix}", "Bash", {"command": outcome}, outcome)})
-        runtime.write({"type": "user", "parent_tool_use_id": None, "isSynthetic": True, "uuid": f"fixture-handoff-notice-{suffix}",
+        # Each notice has its own uuid, as Claude Code gives every message one; a case sends the
+        # same notice prompt more than once.
+        runtime.write({"type": "user", "parent_tool_use_id": None, "isSynthetic": True, "uuid": f"fixture-handoff-notice-{suffix}-{runtime.os.urandom(4).hex()}",
                "message": {"role": "user", "content": [{"type": "text", "text": runtime.LONG_HANDOFF_NOTICE if is_long else runtime.NO_VISIBLE_OUTPUT_NOTICE}]}})
         runtime.wait_for_release("handoff-notice", "The handoff notice streamed; the turn is still running.")
         runtime.text(f"msg_notice_handoff_reply_{suffix}", runtime.NOTICE_HANDOFF_REPLY)

@@ -18,6 +18,8 @@
   import ComposerSchedule from './ComposerSchedule.svelte'
   import DependencyLinks from './DependencyLinks.svelte'
   import { accents, type Status } from './board/model'
+  import Transcript from '../conversation/Transcript.svelte'
+  import { transcriptFor } from '../conversation/store.svelte'
 
   let { nav, task, isNew, active, refresh, scheduleHint }: {
     nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void; scheduleHint?: 'recurring'
@@ -25,9 +27,11 @@
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
   const provider = $derived(providers[task?.provider ?? ''] ?? 'the agent')
-  // The draft starts from the task's saved prompt, read once as the view opens.
+  // The draft starts from the task's unsent draft, read once as the view opens; a saved prompt
+  // that was sent is not a draft (ConversationStateHandling).
+  const draftOf = (record: Task | undefined) => record?.hasUnsentDraft ? record.savedPrompt ?? '' : ''
   // svelte-ignore state_referenced_locally
-  const saved = task?.savedPrompt ?? ''
+  const saved = draftOf(task)
   let draft = $state(saved)
   // The draft the store holds, so Back saves only what changed since (a schedule saves it too).
   let stored = $state(saved)
@@ -36,8 +40,40 @@
   let leaving = $state(false)
   let failure = $state('')
 
+  // The conversation's history, read from the daemon's store a page at a time and kept current
+  // by its events; a brand-new task has none, so it shows its empty state at once (no read).
+  // svelte-ignore state_referenced_locally
+  const transcript = task && !isNew ? transcriptFor(task.id) : undefined
+  // A draft saved elsewhere replaces the composer's unless the reader has typed, as the native
+  // view follows its task model: from the board's refreshed record, or the record the opening
+  // read reconciled (ConversationStateHandling).
+  function adoptSavedPrompt(prompt: string | undefined) {
+    if (prompt === undefined || draft !== stored || prompt === stored) return
+    draft = prompt
+    stored = prompt
+  }
+  // svelte-ignore state_referenced_locally
+  const taskAtOpen = transcript?.task
+  $effect(() => {
+    const reconciled = transcript?.task
+    if (reconciled && reconciled !== taskAtOpen) adoptSavedPrompt(draftOf(reconciled))
+  })
+  // svelte-ignore state_referenced_locally
+  let boardPrompt = draftOf(task)
+  $effect(() => {
+    const prompt = draftOf(task)
+    if (prompt === boardPrompt) return
+    boardPrompt = prompt
+    adoptSavedPrompt(prompt)
+  })
+
   onMount(() => {
     if (isNew) composer?.focus()
+    const stop = window.playhouse.onChange(() => transcript?.storeChanged())
+    return () => {
+      stop()
+      transcript?.close()
+    }
   })
 
   async function back() {
@@ -128,11 +164,11 @@
       {#if failure}<span class="failure" role="alert">{failure}</span>{/if}
     </header>
     <div class="history" data-testid="conversation-history">
-      <!-- The conversation's empty state (TaskConversationTranscriptView); its port fills it in. -->
-      <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
-      <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" />
-      <span>Send a message to {provider}.</span>
-      </div>
+      {#if transcript}
+        <Transcript store={transcript} provider={task?.provider} empty={emptyConversation} />
+      {:else}
+        {@render emptyConversation()}
+      {/if}
     </div>
     <div class="composer-row">
       <div class="composer">
@@ -149,6 +185,14 @@
   </div>
   {#if skillsShown}<SkillsPage close={() => void closeSkills()} />{/if}
 </div>
+
+{#snippet emptyConversation()}
+  <!-- The conversation's empty state (TaskConversationTranscriptView). -->
+  <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
+    <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" />
+    <span>Send a message to {provider}.</span>
+  </div>
+{/snippet}
 
 {#snippet skillsButton()}
   <button type="button" class="tool" class:active={skillsShown} data-testid="open-skills-button" aria-label="Skills"
@@ -188,7 +232,7 @@
   .back:hover { background: var(--ph-hover-fill); }
   .titles { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
   .title-text { user-select: text; -webkit-user-select: text; cursor: text; }
-  .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; min-height: 280px; }
   h1 { margin: 0; font: 600 14px var(--ph-font-system); color: var(--ph-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status-row { display: flex; align-items: center; gap: 14px; }
   .status { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; color: var(--ph-color-secondary); }
@@ -197,7 +241,7 @@
   .status-message.blocked { color: var(--ph-color-red); }
   .composer-controls { display: flex; justify-content: flex-end; padding-top: 8px; }
   .failure { font-size: 12px; color: var(--ph-control-red); }
-  .history { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  .history { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: center;
     font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
   .composer-row { display: flex; justify-content: center; padding: 16px 26px 22px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
   .composer {

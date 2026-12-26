@@ -27,8 +27,10 @@
   },
   "dependencies": {
     "@tanstack/svelte-query": "^6",
+    "@tanstack/virtual-core": "^3.20.0",
     "bits-ui": "^2.24.0",
     "markdown-it": "^14.3.3",
+    "shiki": "^3.23.0",
     "svelte": "^5"
   },
   "pnpm": {

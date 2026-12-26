@@ -23,8 +23,16 @@ container=playhouse-test-run
 
 if [[ "${1:-}" == status ]]; then
   flock -n 9 || { echo "Playhouse runner is busy."; exit 0; }
-else
+elif [[ "${1:-}" == clean ]]; then
   flock -w 3600 9 || { echo "Playhouse runner is busy." >&2; exit 75; }
+else
+  # Queue for up to an hour, but leave the queue once the host is gone: it sends nothing
+  # until this worker holds the lock, so readable stdin while waiting means end of file.
+  waited=0
+  until flock -w 10 9; do
+    if read -r -t 0; then echo "The host disconnected while queued." >&2; exit 75; fi
+    (( (waited += 10) < 3600 )) || { echo "Playhouse runner is busy." >&2; exit 75; }
+  done
 fi
 
 delete_directory() {
@@ -92,7 +100,8 @@ case "$action" in
   *) exit 2 ;;
 esac
 cleanup
-trap 'status=$?; cleanup || { echo "Runner cleanup failed." >&2; if (( status == 0 )); then status=1; fi; }; exit "$status"' EXIT
+# A worker that ends on its own stops its disconnect watch first (set up below).
+trap 'status=$?; if [[ -n "${disconnect_watch:-}" ]]; then kill -STOP "$disconnect_watch" 2>/dev/null || true; pkill -KILL -P "$disconnect_watch" -x cat 2>/dev/null || true; kill -KILL "$disconnect_watch" 2>/dev/null || true; fi; cleanup || { echo "Runner cleanup failed." >&2; if (( status == 0 )); then status=1; fi; }; exit "$status"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -143,13 +152,30 @@ read -r -t 1800 expected || {
   exit "$status"
 }
 [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+if [[ "$mode" == electron ]]; then
+  read -r -t 60 deps_digest app_digest || { echo 'Missing the Electron bundle digests.' >&2; exit 1; }
+  [[ "$deps_digest" =~ ^[0-9a-f]{64}$ && "$app_digest" =~ ^[0-9a-f]{64}$ ]]
+fi
+# The host keeps stdin open until this worker exits. A killed or timed-out host leaves the
+# SSH session (and this worker) running, so stdin ending early means nobody waits for the
+# results: stop the container and the worker instead of building and testing for up to the
+# container timeout while holding the shared lock and memory.
+worker_pid=$$
+(
+  cat >/dev/null
+  logger -t playhouse-runner "The host disconnected from the $action run; stopping it." || true
+  "${podman[@]}" rm -f -t 5 "$container" >/dev/null 2>&1 || true
+  kill -TERM "$worker_pid" 2>/dev/null || true
+  pkill -TERM -P "$worker_pid" -x podman 2>/dev/null || true
+  pkill -TERM -P "$worker_pid" -x timeout 2>/dev/null || true
+) 9>&- <&0 >/dev/null 2>&1 &  # Without <&0, bash gives a background job /dev/null.
+disconnect_watch=$!
+disown "$disconnect_watch"  # The EXIT trap kills it; bash need not report that in the log.
 flock -w 150 state/upload/upload.lock cp state/upload/source.tar.gz "$snapshot"
 snapshot_hash="$(sha256sum "$snapshot" | cut -d' ' -f1)"
 [[ "$snapshot_hash" == "$expected" ]] || { echo 'Snapshot checksum mismatch' >&2; exit 1; }
 electron_mounts=()
 if [[ "$mode" == electron ]]; then
-  read -r -t 60 deps_digest app_digest || { echo 'Missing the Electron bundle digests.' >&2; exit 1; }
-  [[ "$deps_digest" =~ ^[0-9a-f]{64}$ && "$app_digest" =~ ^[0-9a-f]{64}$ ]]
   deps_directory="$root/state/electron/$deps_digest"
   if [[ ! -e "$deps_directory/.complete" ]]; then
     echo "Unpacking the uploaded Electron dependencies." >&2

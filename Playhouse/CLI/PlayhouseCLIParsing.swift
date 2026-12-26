@@ -1378,15 +1378,18 @@ extension PlayhouseCLI {
             guard let id = tail.first else { throw CLIError.usage("A task ID is required.") }
             switch operation {
             case "watch":
-                guard tail.count == 1 || tail.dropFirst() == ["--await-held-turn"] else {
-                    throw CLIError.usage("Use: playhouse conversation watch <task-id> [--await-held-turn]")
+                let flags = Array(tail.dropFirst())
+                let known: Set = ["--await-held-turn", "--await-next-turn"]
+                guard flags.allSatisfy(known.contains), Set(flags).count == flags.count else {
+                    throw CLIError.usage("Use: playhouse conversation watch <task-id> [--await-held-turn] [--await-next-turn]")
                 }
                 var arguments: [String: BridgeValue] = ["taskID": .string(id)]
-                if tail.count == 2 { arguments["awaitHeldTurn"] = .boolean(true) }
+                if flags.contains("--await-held-turn") { arguments["awaitHeldTurn"] = .boolean(true) }
+                if flags.contains("--await-next-turn") { arguments["awaitNextTurn"] = .boolean(true) }
                 return BridgeRequest(command: "conversation.events.subscribe", arguments: arguments)
             case "history":
                 let options = Array(tail.dropFirst())
-                let switches: Set = ["--defer-images", "--defer-tool-calls", "--include-task"]
+                let switches: Set = ["--defer-images", "--defer-tool-calls", "--include-task", "--presentation"]
                 let flags = try parseFlags(
                     options.filter { !switches.contains($0) },
                     valueFlags: ["--limit", "--before", "--after", "--page", "--check-submission", "--submitted-after"]
@@ -1406,6 +1409,7 @@ extension PlayhouseCLI {
                     arguments["submittedAfter"] = .string(anchor)
                 }
                 if options.contains("--include-task") { arguments["includeTask"] = .boolean(true) }
+                if options.contains("--presentation") { arguments["presentation"] = .boolean(true) }
                 return BridgeRequest(command: "conversation.history", arguments: arguments)
             case "tool-calls":
                 let options = Array(tail.dropFirst())
@@ -1442,7 +1446,9 @@ extension PlayhouseCLI {
                 switch Array(tail.dropFirst()) {
                 case []: return BridgeRequest(command: "conversation.models", arguments: ["taskID": .string(id)])
                 case ["--cached"]: return BridgeRequest(command: "conversation.models.cached", arguments: ["taskID": .string(id)])
-                default: throw CLIError.usage("Use: playhouse conversation models <task-id> [--cached]")
+                case let arguments where arguments.count == 3 && arguments[0] == "--cached" && arguments[1] == "--provider":
+                    return BridgeRequest(command: "conversation.models.cached", arguments: ["taskID": .string(id), "provider": .string(arguments[2])])
+                default: throw CLIError.usage("Use: playhouse conversation models <task-id> [--cached [--provider <claude|codex|opencode>]]")
                 }
             case "effort":
                 let effortArguments = Array(tail.dropFirst())

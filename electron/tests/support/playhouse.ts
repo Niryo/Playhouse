@@ -194,6 +194,7 @@ export class Playhouse {
   }
 
   private readonly running: ChildProcess[] = []
+  private readonly duplicateMessages: string[] = []
 
   tasks(): Task[] {
     return this.cli<{ tasks: Task[] }>('task', 'list').tasks
@@ -284,6 +285,12 @@ export class Playhouse {
     })
     this.daemonUsed = true
     this.apps.push(app)
+    // The renderer's warnings and errors go to the test's output, so a failure says why.
+    app.on('window', page => page.on('console', message => {
+      if (message.type() === 'warning' || message.type() === 'error') console.warn(`[renderer ${message.type()}] ${message.text()}`)
+      // The store drops a message listed twice to keep its keyed rows working; a test still fails on it.
+      if (message.text().startsWith('Transcript message listed twice')) this.duplicateMessages.push(message.text())
+    }))
     return app
   }
 
@@ -293,6 +300,8 @@ export class Playhouse {
     if (this.daemonUsed) this.run(['daemon', 'shutdown'])
     // Remove only a profile this harness created and marked.
     if (readFileSync(join(this.root, OWNER), 'utf8') === OWNER_CONTENTS) rmSync(this.root, { recursive: true, force: true })
+    // Checked after the cleanup, so a failure leaves no daemon or profile behind.
+    expect(this.duplicateMessages, 'The transcript never lists a message twice.').toEqual([])
   }
 }
 

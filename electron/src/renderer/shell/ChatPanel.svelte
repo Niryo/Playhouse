@@ -2,33 +2,59 @@
   The standalone chat's overlay (ChatSidebarLayout): beside the Kanban sidebar, below the
   header, 460 points wide over the columns, which stay where they are underneath. While it
   shows, the window's minimum width grows by the chat's, as the native window's does. It is
-  part of the board, so a task conversation covers it and Back shows it again as it was. Its
-  conversation (history, composer and pages) belongs to the parallel-chats port.
+  part of the board, so a task conversation covers it and Back shows it again as it was.
+  Its transcript is the same paged, virtualized one a task shows, with the standalone chat's
+  narrower spacers; its composer and its pages (separators, anchors and their search) belong to
+  the parallel-chats port.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
   import PHIcon from '../design/PHIcon.svelte'
+  import Transcript from '../conversation/Transcript.svelte'
+  import { transcriptFor } from '../conversation/store.svelte'
   import type { Navigation } from './navigation.svelte'
 
   let { nav }: { nav: Navigation } = $props()
   /** KanbanBoardView's minimum: the board's 980 points, the sidebar and its rule, and the chat. */
   const width = 460
+  let transcript = $state.raw<ReturnType<typeof transcriptFor> | undefined>()
   onMount(() => {
     void window.playhouse.setMinimumWidth(980 + 217 + width)
-    return () => { void window.playhouse.setMinimumWidth(980) }
+    let closed = false
+    let store: ReturnType<typeof transcriptFor> | undefined
+    void window.playhouse.standaloneChat().then(id => {
+      if (!id || closed) return
+      store = transcriptFor(id)
+      transcript = store
+    })
+    const stop = window.playhouse.onChange(() => store?.changed())
+    return () => {
+      closed = true
+      stop()
+      store?.close()
+      void window.playhouse.setMinimumWidth(980)
+    }
   })
 </script>
 
 <section class="chat" data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{width}px">
-  <div class="empty">
-    <PHIcon name="bubble.left.and.bubble.right" size={28} color="var(--ph-color-theme-accent)" />
-    <span>Chat</span>
-  </div>
+  {#if transcript}
+    <Transcript store={transcript} standalone empty={emptyChat} />
+  {:else}
+    {@render emptyChat()}
+  {/if}
   <button type="button" class="close" data-testid="close-chat-sidebar-button" aria-label="Hide the standalone chat"
     title="Hide the standalone chat" onclick={() => { nav.chatShown = false }}>
     <PHIcon name="xmark" size={11} />
   </button>
 </section>
+
+{#snippet emptyChat()}
+  <div class="empty" data-testid="empty-conversation">
+    <PHIcon name="bubble.left.and.bubble.right" size={28} color="var(--ph-color-theme-accent)" />
+    <span>Chat</span>
+  </div>
+{/snippet}
 
 <style>
   .chat {

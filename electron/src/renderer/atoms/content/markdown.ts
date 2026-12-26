@@ -170,7 +170,28 @@ function blocks(source: string, firstLine: number): MarkdownBlock[] {
 const cache = new Map<string, MarkdownDocument>()
 
 /** The document for `markdown`; with `frontmatter` a leading YAML block becomes entries. Memoized. */
+/**
+ * Parsed documents by source, most recently used last: a virtualized transcript remounts a reply
+ * each time it scrolls back into view, and parsing it again would stall the scroll.
+ */
+const parsed = new Map<string, MarkdownDocument>()
+const parsedLimit = 600
+
 export function parseMarkdown(markdown: string, frontmatter: boolean): MarkdownDocument {
+  const key = (frontmatter ? 'f' : 'p') + markdown
+  const cached = parsed.get(key)
+  if (cached) {
+    parsed.delete(key)
+    parsed.set(key, cached)
+    return cached
+  }
+  const document = parseUncached(markdown, frontmatter)
+  parsed.set(key, document)
+  if (parsed.size > parsedLimit) parsed.delete(parsed.keys().next().value!)
+  return document
+}
+
+function parseUncached(markdown: string, frontmatter: boolean): MarkdownDocument {
   const key = `${frontmatter ? 1 : 0}|${markdown}`
   const cached = cache.get(key)
   if (cached) return cached
