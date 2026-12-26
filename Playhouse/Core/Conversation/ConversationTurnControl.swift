@@ -64,6 +64,12 @@ extension ConversationManager {
         let providerClient = client(for: task)
         guard providerClient.isTurnActive(threadID: threadID)
                 || providerClient.activeTurnOwnerProcessID(threadID: threadID) != nil else {
+            // The provider can exit while its saved question still blocks the composer.
+            if let question = try savedUserInputRequest(taskID: taskID), question.threadID == threadID {
+                try clearPendingUserInputRequest(taskID: taskID, requestID: question.id)
+                interrupted = true
+                return true
+            }
             PlayhouseDiagnostics.record("conversation.interrupt.skipped", fields: [
                 "taskID": taskID.uuidString,
                 "reason": "no_active_turn"
