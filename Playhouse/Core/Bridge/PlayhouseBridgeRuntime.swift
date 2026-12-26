@@ -828,6 +828,11 @@ package final class PlayhouseBridgeRuntime {
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 let started = try await conversations.recoverPromptSuggestion(taskID: request.requiredUUID("taskID"))
                 result = .object(["started": .boolean(started)])
+            case "conversation.suggestion.edit":
+                let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
+                result = try Self.value(try await conversations.editPromptSuggestion(
+                    taskID: request.requiredUUID("taskID"), replacingDraft: request.arguments["replaceDraft"]?.bool == true
+                ))
             case "conversation.suggestion.dismiss":
                 let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
                 let taskID = try request.requiredUUID("taskID")

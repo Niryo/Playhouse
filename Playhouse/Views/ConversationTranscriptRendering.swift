@@ -210,6 +210,27 @@ package struct CallTokenUsageLine: PHView {
     }
 }
 
+/// What a provider's runtime noted about a call's result (Claude Code shrinking the image a Read
+/// returned), as a caption under the call, with the note's own words in its tooltip. Shared by the
+/// timeline's tool call row and the Worked for list's activity row.
+package struct ToolCallResultNoteCaption: PHView {
+    package let note: String
+    package let testID: String
+
+    package var body: some PHView {
+        let caption = ClaudeImageResizeNote.caption(for: note)
+        AtomText(
+            props: TextProps(text: caption, size: 11, color: "secondary", wrap: true),
+            common: AtomCommon(testID: testID, label: caption, help: note, fillWidth: true, frameAlign: "leading")
+        )
+    }
+
+    package init(note: String, testID: String) {
+        self.note = note
+        self.testID = testID
+    }
+}
+
 /// One tool call in the conversation timeline: the tool's name and what the call was for, then
 /// what it was given (IN) and what it returned (OUT), clipped to a few lines until expanded.
 /// A shell call collapses further, to one line with the start of its command, and shows what it
@@ -317,6 +338,9 @@ package struct ToolCallTimelineRow: PHView {
                             AtomIcon(props: IconProps(name: (isExpanded ? PHIcon.chevronUp : PHIcon.chevronDown).name, size: 11, weight: "semibold", color: "secondary"))
                         }
                     }
+                }
+                if let note = activity.resultNote {
+                    ToolCallResultNoteCaption(note: note, testID: "conversation-tool-call-note-\(activity.id)")
                 }
                 if showsDetails, activity.input != nil || output != nil {
                     AtomStack(props: StackProps(spacing: 0, align: "leading", fill: "input", cornerRadius: 8, stroke: "primary", strokeOpacity: 0.08)) {

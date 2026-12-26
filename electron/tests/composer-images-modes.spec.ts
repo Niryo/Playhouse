@@ -226,7 +226,7 @@ db.commit()
 
 const IMAGES = 'test_conversation_sends_image_attachments'
 
-// case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes. Large draft image data survives a fresh read. The viewer opens fitted and immediately accepts mouse-wheel zoom in both directions. Clicking the fitted image leaves its scale unchanged. At higher zoom, horizontal scrolling and dragging the vertical scrollbar pan the image. Dragging the sheet borders resizes the viewport and the fitted image follows it. Reopening restores the fitted view and its initial dimensions.
+// case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes. Large draft image data survives a fresh read. The viewer opens fitted and immediately accepts mouse-wheel zoom in both directions. Clicking the fitted image leaves its scale unchanged. Wheel zoom keeps the image point under the pointer in place. At higher zoom, horizontal scrolling, dragging the image with the mouse, and dragging the vertical scrollbar pan the image. Dragging the sheet borders resizes the viewport and the fitted image follows it. Reopening restores the fitted view and its initial dimensions.
 test('test_conversation_sends_image_attachments', async ({ playhouse }) => {
   test.setTimeout(360_000)
   const executable = playhouse.codexFixture('ui')
@@ -328,18 +328,47 @@ test('test_conversation_sends_image_attachments', async ({ playhouse }) => {
   await page.mouse.wheel(0, 120)
   await expect.poll(async () => (await box(viewer)).height, { timeout: 5_000, message: 'Wheel down should shrink the image below its fitted size.' }).toBeLessThan(fitted.height - 10)
   await el(page, 'fit-chat-image').click()
-  await page.mouse.move(viewportCenter.x, viewportCenter.y)
-  await page.mouse.wheel(0, -120)
+  // Zoom in over an off-center point, in the band above the fitted image's middle, so a zoom about
+  // the viewport's center or the document's would move it.
+  const wheelPoint = { x: initialViewport.x + initialViewport.width * 0.3, y: initialViewport.y + initialViewport.height * 0.3 }
+  const fittedAgain = await settledBox(viewer)
+  const anchored = { x: (wheelPoint.x - fittedAgain.x) / fittedAgain.width, y: (wheelPoint.y - fittedAgain.y) / fittedAgain.height }
+  expect(anchored.x > 0.05 && anchored.x < 0.95 && anchored.y > 0.05 && anchored.y < 0.95, `The wheel point must be over the fitted image: ${JSON.stringify(wheelPoint)} in ${JSON.stringify(fittedAgain)}`).toBe(true)
+  await page.mouse.move(wheelPoint.x, wheelPoint.y)
+  // Three steps, as the native case's wheel event clamps to, so the zoomed image has room to drag.
+  await page.mouse.wheel(0, -360)
   await expect.poll(async () => (await box(viewer)).height, { timeout: 5_000, message: 'Wheel up should enlarge the fitted image.' }).toBeGreaterThan(fitted.height + 10)
+  await expect.poll(async () => {
+    const image = await box(viewer)
+    return Math.max(Math.abs(image.x + image.width * anchored.x - wheelPoint.x), Math.abs(image.y + image.height * anchored.y - wheelPoint.y))
+  }, { timeout: 5_000, message: 'Wheel zoom should keep the image point under the pointer in place.' }).toBeLessThanOrEqual(6)
+  await attachScreenshot(page, IMAGES, 'Image viewer - wheel zoomed in about the pointer')
+  const wheelZoom = ((await zoomLevel.textContent()) ?? '').trim()
+  expect(wheelZoom).not.toBe(fittedZoom)
+  // Dragging the image moves it with the pointer, as far as its top-left corner.
+  const beforeDrag = await box(viewer)
+  await page.mouse.move(initialViewport.x + initialViewport.width * 0.1, initialViewport.y + initialViewport.height * 0.1)
+  await page.mouse.down()
+  await page.mouse.move(initialViewport.x + initialViewport.width * 0.5, initialViewport.y + initialViewport.height * 0.5, { steps: 6 })
+  await page.mouse.move(initialViewport.x + initialViewport.width * 0.9, initialViewport.y + initialViewport.height * 0.9, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => { const image = await box(viewer); return image.x > beforeDrag.x + 10 && image.y > beforeDrag.y + 10 },
+    { timeout: 5_000, message: 'Dragging the zoomed image should pan it with the pointer.' }).toBe(true)
+  await expect.poll(async () => { const image = await box(viewer); return Math.max(Math.abs(image.x - initialViewport.x), Math.abs(image.y - initialViewport.y)) },
+    { timeout: 5_000, message: "Dragging stops at the image's top-left corner." }).toBeLessThanOrEqual(2)
+  const dragged = await box(viewer)
+  expect({ width: dragged.width, height: dragged.height }, 'Dragging should pan without changing the zoom.').toEqual({ width: beforeDrag.width, height: beforeDrag.height })
+  expect(((await zoomLevel.textContent()) ?? '').trim()).toBe(wheelZoom)
+  await expect(viewerSheet, 'Dragging the image must not dismiss the viewer.').toBeVisible()
+  await attachScreenshot(page, IMAGES, 'Image viewer - dragged to its top-left corner')
   const zoomed = await box(viewer)
-  expect(((await zoomLevel.textContent()) ?? '').trim()).not.toBe(fittedZoom)
   await page.mouse.wheel(250, 0)
   await expect.poll(async () => (await box(viewer)).x, { timeout: 5_000, message: 'Horizontal scrolling should pan the zoomed image.' }).toBeLessThan(zoomed.x)
   // The viewport's vertical scroll bar pans too (dragging the native scroller's thumb).
   const imageTop = (await box(viewer)).y
   await zoomViewport.evaluate(element => { element.scrollTop += 80 })
   await expect.poll(async () => (await box(viewer)).y, { timeout: 5_000, message: 'Scrolling the vertical scroll bar should pan the zoomed image.' }).toBeLessThan(imageTop - 10)
-  await attachScreenshot(page, IMAGES, 'Image viewer - wheel zoomed')
+  await attachScreenshot(page, IMAGES, 'Image viewer - panned with the vertical scrollbar')
   await page.mouse.move(viewportCenter.x, viewportCenter.y)
   await page.mouse.wheel(0, 120)
   await expect.poll(async () => (await box(viewer)).height, { timeout: 5_000, message: 'Wheel down should reduce the rendered image size.' }).toBeLessThan(zoomed.height - 10)

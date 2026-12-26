@@ -94,6 +94,14 @@ package enum PromptSuggestions {
 
     package static func visibleText(_ text: String) -> String { extractInline(from: text).visible }
 
+    /// Whether editing a suggestion would replace text the user wrote, so it must be confirmed
+    /// first (the window's dialog, the CLI's `--replace-draft`). A blank draft, or one that is
+    /// already the suggestion, is replaced freely.
+    package static func editReplacesDraft(_ draft: String, with suggestion: String) -> Bool {
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !typed.isEmpty && typed != suggestion.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// A suggestion as shown: one trimmed line, or nil when the model declined.
     package static func normalized(_ raw: String) -> String? {
         let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,6 +325,26 @@ extension ConversationManager {
             throw BridgeCommandError(code: "turn_active", message: "The task's agent is still working.")
         }
         return try await send(taskID: taskID, text: suggestion.text, onUpdate: onUpdate)
+    }
+
+    /// Puts the task's suggestion in the composer draft so the user can change it before sending
+    /// it themselves. A draft that already holds text is replaced only with `replacingDraft`
+    /// (the window asks first); its images stay. The suggestion itself stays until the next send.
+    package func editPromptSuggestion(taskID: UUID, replacingDraft: Bool) async throws -> BoardTaskRecord {
+        let task = try tasks.conversationSubject(taskID)
+        guard let suggestion = try promptSuggestion(taskID: taskID) else {
+            throw BridgeCommandError(code: "no_suggestion", message: "The task has no suggested next prompt.")
+        }
+        let draft = task.hasUnsentDraft ? task.savedPrompt ?? "" : ""
+        if !replacingDraft, PromptSuggestions.editReplacesDraft(draft, with: suggestion.text) {
+            throw BridgeCommandError(
+                code: "draft_exists",
+                message: "The composer already holds a draft. Pass --replace-draft to replace it with the suggestion."
+            )
+        }
+        return try await tasks.saveDraft(
+            taskID, prompt: suggestion.text, imageDataURLs: task.hasUnsentDraft ? task.draftImageDataURLs : []
+        )
     }
 
     /// Reopening an older answer cannot replay the provider event. Use the same minimal fallback.

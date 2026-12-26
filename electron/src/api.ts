@@ -166,7 +166,9 @@ export type ConversationActivity = {
   childThreadID?: string; agentPath?: string; model?: string; reasoningEffort?: string
   toolKind?: string; server?: string; tool?: string; durationMs?: number; startedAt?: string
   isContextCompaction: boolean; turnID?: string; timelineOrder?: number
-  backgroundTaskSummary?: string; summary?: string; input?: string; output?: string; afterMessageID?: string
+  backgroundTaskSummary?: string; summary?: string; input?: string; output?: string
+  /** A note the provider runtime added about the result (Claude Code shrinking an image), shown as a caption. */
+  resultNote?: string; afterMessageID?: string
   compaction?: { trigger: string; preTokens?: number; postTokens?: number }
   callTokenUsage?: { usage: TokenUsage; calls: number }
   /** A history summary standing for a group of calls the read left out (ConversationToolCallGroup). */

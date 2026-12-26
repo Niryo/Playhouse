@@ -669,7 +669,7 @@ export function conversationActivity(value: unknown): ConversationActivity {
     tool: string(record.tool), durationMs: number(record.durationMs), startedAt: string(record.startedAt),
     isContextCompaction: record.isContextCompaction === true, turnID: string(record.turnID), timelineOrder: number(record.timelineOrder),
     backgroundTaskSummary: string(record.backgroundTaskSummary), summary: string(record.summary),
-    input: string(record.input), output: string(record.output), afterMessageID: string(record.afterMessageID),
+    input: string(record.input), output: string(record.output), resultNote: string(record.resultNote), afterMessageID: string(record.afterMessageID),
     compaction: record.compaction && typeof record.compaction.trigger === 'string'
       ? { trigger: record.compaction.trigger, preTokens: number(record.compaction.preTokens), postTokens: number(record.compaction.postTokens) }
       : undefined,

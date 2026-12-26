@@ -1,12 +1,13 @@
 <!--
   ConversationImageViewer: an attached image in a sheet over the window. It opens fitted to an
   868 × 530 viewport; the wheel zooms by 1.25 per step between a quarter of the fitted scale and
-  four times it (or 400%), horizontal scrolling and the scroll bars pan, Fit returns to the fitted
+  four times it (or 400%), keeping the image point under the pointer in place; horizontal
+  scrolling, dragging the image and the scroll bars pan, Fit returns to the fitted
   scale, and the sheet's borders resize the viewport (360–1200 × 220–820), each edge moving half of
   the change as the centered sheet does. Close, Escape or a click outside the sheet dismisses it.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
 
   let { src, close }: { src: string; close: () => void } = $props()
 
@@ -27,13 +28,53 @@
     ready = true
   }
 
-  /** zoomWithWheel: vertical wheel steps zoom; horizontal ones pan as scrolling does. */
-  function wheel(event: WheelEvent) {
-    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+  let scroller: HTMLElement | undefined = $state()
+
+  /** The image's left or top inside the canvas, which centers it while it is smaller than the viewport. */
+  const inset = (extent: number, image: number) => Math.max(0, (extent - image) / 2)
+
+  /**
+   * zoomWithWheel: vertical wheel steps zoom about the pointer, so the image point under it stays
+   * put; horizontal ones pan as scrolling does.
+   */
+  async function wheel(event: WheelEvent) {
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || !scroller) return
     event.preventDefault()
     const steps = Math.min(3, Math.max(-3, -event.deltaY / 120))
+    const frame = scroller.getBoundingClientRect()
+    const pointer = { x: event.clientX - frame.left, y: event.clientY - frame.top }
+    const before = { ...size }
+    const fraction = {
+      x: (scroller.scrollLeft + pointer.x - inset(viewport.width, before.width)) / before.width,
+      y: (scroller.scrollTop + pointer.y - inset(viewport.height, before.height)) / before.height,
+    }
     zoom = bounded(scale * Math.pow(1.25, steps))
+    await tick()
+    scroller.scrollLeft = inset(viewport.width, size.width) + fraction.x * size.width - pointer.x
+    scroller.scrollTop = inset(viewport.height, size.height) + fraction.y * size.height - pointer.y
   }
+
+  /** Dragging the image pans it with the pointer, as far as its edges; a click without movement does nothing. */
+  function pan(event: PointerEvent) {
+    if (event.button !== 0 || !scroller || event.target !== image) return
+    event.preventDefault()
+    const surface = scroller
+    surface.setPointerCapture(event.pointerId)
+    const origin = { x: event.clientX, y: event.clientY, left: surface.scrollLeft, top: surface.scrollTop }
+    const move = (next: PointerEvent) => {
+      surface.scrollLeft = origin.left - (next.clientX - origin.x)
+      surface.scrollTop = origin.top - (next.clientY - origin.y)
+    }
+    const end = () => {
+      surface.removeEventListener('pointermove', move)
+      surface.removeEventListener('pointerup', end)
+      surface.removeEventListener('pointercancel', end)
+    }
+    surface.addEventListener('pointermove', move)
+    surface.addEventListener('pointerup', end)
+    surface.addEventListener('pointercancel', end)
+  }
+  let image: HTMLImageElement | undefined = $state()
 
   function resize(edge: 'top' | 'bottom' | 'left' | 'right', event: PointerEvent) {
     event.preventDefault()
@@ -80,10 +121,10 @@
           <button type="button" class="button" data-testid="fit-chat-image" title="Fit the image to the viewer" onclick={() => { zoom = undefined }}>Fit</button>
           <button type="button" class="button" data-testid="close-chat-image-viewer" title="Close the image viewer" bind:this={closeButton} onclick={close}>Close</button>
         </div>
-        <div class="viewport" data-testid="zoomable-chat-image" style:width="{viewport.width}px" style:height="{viewport.height}px" onwheel={wheel}>
+        <div class="viewport" data-testid="zoomable-chat-image" style:width="{viewport.width}px" style:height="{viewport.height}px" bind:this={scroller} onwheel={wheel} onpointerdown={pan}>
           <div class="canvas" style:width="{Math.max(viewport.width, size.width)}px" style:height="{Math.max(viewport.height, size.height)}px">
             <img {src} alt="Full-size attachment" data-testid="chat-image-full-size" aria-label="Full-size attached image"
-              style:width="{size.width}px" style:height="{size.height}px" style:visibility={ready ? undefined : 'hidden'} onload={loaded} draggable="false" />
+              style:width="{size.width}px" style:height="{size.height}px" style:visibility={ready ? undefined : 'hidden'} onload={loaded} draggable="false" bind:this={image} />
           </div>
         </div>
       </div>
@@ -112,7 +153,7 @@
   .button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .viewport { overflow: auto; }
   .canvas { display: flex; align-items: center; justify-content: center; }
-  .canvas img { display: block; flex: none; user-select: none; }
+  .canvas img { display: block; flex: none; user-select: none; cursor: grab; }
   .handle { flex: none; }
   .handle.top, .handle.bottom { height: 8px; cursor: ns-resize; }
   .handle.side { width: 8px; cursor: ew-resize; }
