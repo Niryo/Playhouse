@@ -924,6 +924,27 @@ class BridgeTestCases13:
         saved, _ = self.call_cli("task", "prompt", task_id, "--text", "A follow-up draft.")
         self.assertEqual(self.assert_success(saved)["status"], "Blocked")
         self.assertEqual(self.assert_success(saved)["savedPrompt"], "A follow-up draft.")
+
+    # case-contract: test_standalone_chat_stop_dismisses_question | Stopping a standalone chat while a question waits dismisses the saved question. Send replaces Stop without Play and the exact typed follow-up reaches a new provider turn.
+    def test_standalone_chat_stop_dismisses_question(self):
+        executable = self.data_directory / "codex-fixture-question-isolation-plan-slow"
+        copy_file(Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py", executable)
+        executable.chmod(0o755)
+        (self.data_directory / ".playhouse-codex-fixture-owner").write_text("Playhouse test owns this Codex protocol fixture (v1).\n", encoding="utf-8")
+        env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
+        chat = self.assert_success(self.call_cli("chat", "open", extra_environment=env)[0])["id"]
+
+        def history():
+            return self.assert_success(self.call_cli("conversation", "history", chat, extra_environment=env)[0])
+
+        for text in ("Ask before proceeding.", "Use a different approach."):
+            sending = self.start_background_cli("conversation", "send", chat, "--message", text, expected_status=1, environment=env)
+            self.wait_for(lambda: history().get("pendingUserInputRequest"), "Chat should save a fresh question.")
+            self.assertTrue(any(m["text"] == text for m in history()["messages"]))
+            self.assertTrue(self.assert_success(self.call_cli("conversation", "stop", chat, extra_environment=env)[0])["interrupted"])
+            self.finish_background_cli(sending)
+            self.assertIsNone(history().get("pendingUserInputRequest"))
+
     # case-contract: test_claude_questions_can_be_answered_after_switching_conversations | Claude AskUserQuestion requests are delivered through the control path and move the task to Waiting Response while pending; the question's Markdown, including a long paragraph, header, and option descriptions reach the client unchanged, and the UI renders the question inline with its Markdown formatted at the reply text size and its long paragraph wrapped in full across several lines without truncation, its header, and each option's description, preserves it across conversation switching, and sends a later answer to Claude before the turn ends in Waiting Response.
     def test_claude_questions_can_be_answered_after_switching_conversations(self):
         fixture = Path(__file__).resolve().parent / "fixtures" / "claude-code-fixture.py"

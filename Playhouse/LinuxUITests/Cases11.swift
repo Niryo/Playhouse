@@ -453,7 +453,7 @@ extension LinuxUIFixture {
         try assert((history["messages"] as? [Any])?.count == 0, "A rejected send records no message.")
 
         terminateApp()
-        codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-title-success-wait").path
+        codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-navigation-title-success-wait").path
         let titleFixtureExecutable = try unwrap(codexFixtureExecutable)
         try launchApp(defaultParent: fixture.parent.path)
         let titleTask = try cli(["task", "create", "--title", "Untitled task", "--prompt", "Fixture task description.", "--repo", fixture.primary.path])
@@ -676,12 +676,12 @@ extension LinuxUIFixture {
         try attach("Blank composer leaves send disabled")
     }
 
-    // case-contract: test_codex_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Codex reasoning immediately moves the task to Waiting Response and sends Codex's turn-scoped turn/interrupt request. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. The observed Codex message time survives interruption and reload. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
+    // case-contract: test_codex_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Codex reasoning immediately moves the task to Waiting Response and sends Codex's turn-scoped turn/interrupt request. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. The observed Codex message time survives interruption and reload. In the window Send replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
     func test_codex_stop_interrupts_thinking_turn_and_waits_for_response() throws {
         try exerciseStopDuringThinking(provider: "codex", title: "Codex stop while thinking")
     }
 
-    // case-contract: test_claude_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Claude reasoning immediately moves the task to Waiting Response and sends Claude's session-scoped control interrupt. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
+    // case-contract: test_claude_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Claude reasoning immediately moves the task to Waiting Response and sends Claude's session-scoped control interrupt. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. In the window Send replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
     func test_claude_stop_interrupts_thinking_turn_and_waits_for_response() throws {
         try exerciseStopDuringThinking(provider: "claude", title: "Claude stop while thinking")
     }
@@ -821,7 +821,7 @@ extension LinuxUIFixture {
         _ = try cli(["conversation", "stop", taskID], extraEnvironment: graceEnvironment)
         try waitUntil(timeout: .seconds(10), "The interrupt reaches the fixture.") { self.fileExists(received) }
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        _ = try waitFor("continue-response-button", timeout: .seconds(15))
+        _ = try waitFor("send-message-button", timeout: .seconds(15))
         let stopped = try cli(["conversation", "runtime"], extraEnvironment: graceEnvironment)
         try assert(!(stopped["activeThreadIDs"] as? [String] ?? []).contains(threadID), "The stopped turn is no longer active.")
         try assert((stopped["interruptedThreadIDs"] as? [String] ?? []).contains(threadID), "The stopped turn is reported interrupted.")

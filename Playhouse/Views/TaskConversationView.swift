@@ -358,7 +358,6 @@ package struct TaskConversationView: PHView {
     @PHState package var isApplyingSavedRepositories = false
     @PHState package var isResponding = false
     @PHState package var isPreparingSubmittedMessage = false
-    @PHState package var hasPausedResponse = false
     /// The user stopped the response. The window shows the stop at once and keeps showing it
     /// while the provider winds the turn down (or finishes launching it, only to stop it), so
     /// until that turn is really over its activity doesn't bring the Stop button back.
@@ -366,10 +365,6 @@ package struct TaskConversationView: PHView {
     /// This window paused or cleared a Claude goal while its own send ran the goal's turn, so
     /// that send ends stopped on purpose: no error and nothing to continue.
     @PHState package var isStoppingTurnForGoal = false
-    /// A Claude goal pause or clear this window started is still running: it stops the goal's
-    /// turn first and clears the goal in the session after, so the stopped turn it reports in
-    /// between is no response to continue.
-    @PHState package var claudeGoalStopsInFlight = 0
     @PHState package var confirmsStoppingBackgroundWork = false
     @PHState package var backgroundStopConfirmationID: String?
     @PHState package var interruptsInFlight = 0
@@ -1003,7 +998,7 @@ package struct TaskConversationView: PHView {
             if sendsInFlight > 1 { return }
             let submittedTurnIsPending = task.pendingSubmittedPrompt != nil
                 && (task.status == .inProgress || task.status == .waitingResponse)
-            guard let taskThreadID = task.activeConversationID else {
+            guard task.activeConversationID != nil else {
                 isResponding = submittedTurnIsPending || isTurnActive
                 return
             }
@@ -1011,10 +1006,6 @@ package struct TaskConversationView: PHView {
             isResponding = completedTurnIsVisible
                 ? false
                 : submittedTurnIsPending || isTurnActive
-            // A turn stopped while this window followed it (not sent from it) can still be continued.
-            if !isTurnActive, !isResponding, conversationRuntime.wasLastTurnInterrupted(threadID: taskThreadID) {
-                hasPausedResponse = true
-            }
         }
         .onChange(of: task.pendingSubmittedPrompt == nil) { _, cleared in
             // The daemon clears the submitted prompt after the turn ends, which can be after
@@ -1044,10 +1035,6 @@ package struct TaskConversationView: PHView {
             replaceDraft("", origin: "stored_draft_consumed")
             composerDraft.settledText = ""
             pendingImages = []
-        }
-        .onChange(of: conversationRuntime.wasLastTurnInterrupted(threadID: task.activeConversationID ?? "")) { _, interrupted in
-            // The daemon can report the stop after this window loaded the settled turn.
-            if interrupted, !isResponding, !providerTurnIsActive { hasPausedResponse = true }
         }
     }
 

@@ -291,10 +291,9 @@ extension PlayhouseUITests {
         // composer's text view always reads as disabled to accessibility, so `isEnabled` can't tell.)
         waitForConversationLoad()
         typeIntoField(composer, text: text)
-        // A stopped response keeps Continue as the composer's button even with a draft, and
-        // Continue sends its own message, not the draft; Return sends what was typed.
         let send = element("send-message-button")
-        if send.waitToExist(timeout: 3) { send.click() } else { composer.typeKey(.return, modifierFlags: []) }
+        XCTAssertTrue(waitUntil({ send.exists && send.isEnabled }, timeout: 5))
+        send.click()
     }
     /// Command-Return steers the running turn with the composer's text.
     func steerFromComposer(_ text: String) {

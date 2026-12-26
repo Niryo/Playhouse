@@ -321,6 +321,9 @@ extension ConversationManager {
         // since a task runs one turn at a time.
         guard let localTurn = try transcripts.read(taskID, turns: .latest.with(activities: .none), includeImages: false).turns.last else { return false }
         let recording = TurnRecording()
+        if let request = transcript.pendingUserInputRequest, request.threadID == threadID {
+            recording.pendingQuestionID = request.id
+        }
         recording.selfStartedTurnBaseline = client.selfStartedTurnCount(threadID: threadID)
         if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }
         // Final answers are numbered within their turn; carry on after the ones already recorded.
@@ -350,6 +353,7 @@ extension ConversationManager {
             let status: TaskStatus
             let message: String?
             if client.wasLastTurnInterrupted(threadID: threadID) {
+                try dismissInterruptedQuestion(taskID: taskID, recording: recording)
                 (status, message) = (.waitingResponse, nil)
             } else if let pendingQuestion {
                 (status, message) = pendingQuestion.isBlocking

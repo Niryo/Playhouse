@@ -843,6 +843,35 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("ai-question-form-title").exists)
         XCTAssertTrue(app.staticTexts["Answers received: Blue / fixture-secret."].waitToExist(timeout: 10))
     }
+
+    // case-contract: test_standalone_chat_stop_dismisses_question | Stopping a standalone chat while a question waits dismisses the saved question. Send replaces Stop without Play and the exact typed follow-up reaches a new provider turn.
+    func test_standalone_chat_stop_dismisses_question() throws {
+        codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-question-isolation-plan-slow").path
+        launchApp(defaultParent: fixture.parent.path)
+        element("chat-sidebar-button").click()
+        XCTAssertTrue(element("chat-sidebar").waitToExist(timeout: 10))
+        let chat = try XCTUnwrap((try runCLI(["chat", "open"])["result"] as? [String: Any])?["id"] as? String)
+        sendFromComposer("Ask before proceeding.")
+        XCTAssertTrue(element("ai-question-form-title").waitToExist(timeout: 15))
+        let stop = element("pause-response-button")
+        XCTAssertTrue(waitUntil({ stop.exists && stop.isEnabled }, timeout: 5))
+        stop.click()
+        XCTAssertTrue(waitForDisappearance(element("ai-question-form-title"), timeout: 15))
+        XCTAssertFalse(element("continue-response-button").exists)
+        let editor = element("message-composer")
+        editor.click()
+        editor.typeText("Use a different approach.")
+        let send = element("send-message-button")
+        XCTAssertTrue(waitUntil({ send.exists && send.isEnabled }, timeout: 5))
+        attachAppWindowScreenshot(named: "Standalone chat after stopping a question")
+        attachElementScreenshot(send, named: "Send available after stopping a question")
+        send.click()
+        XCTAssertTrue(transcriptMessage("Use a different approach.").waitToExist(timeout: 10))
+        XCTAssertTrue(element("ai-question-form-title").waitToExist(timeout: 15))
+        attachAppWindowScreenshot(named: "Standalone follow-up delivered")
+        _ = try runCLI(["conversation", "stop", chat])
+        XCTAssertTrue(waitForDisappearance(element("ai-question-form-title"), timeout: 15))
+    }
     // case-contract: test_codex_empty_question_request_is_rejected | A failed turn preserves its blocked reason and appears in the compact Blocked section above Backlog with a user-intervention indication; retrying clears that section, and the successful retry returns to Waiting Response without an explicit completed outcome.
     func test_codex_empty_question_request_is_rejected() throws {
         let created = try runCLI(["task", "create", "--title", "Empty Codex questions", "--prompt", "Fixture task description.", "--root", fixture.primary.path])

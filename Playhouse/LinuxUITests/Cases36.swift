@@ -599,15 +599,14 @@ Playhouse.render(h(DMs));
         }, "Stop interrupts the OpenCode session.")
         try waitUntil(timeout: .seconds(10), "No turn stays recorded on the server.") { !self.openCodeServerTurns().contains(session) }
         try assert(try query("codex-chat-error") == nil, "A stopped turn is not a failed turn.")
-        _ = try waitFor("continue-response-button", timeout: .seconds(10))
+        _ = try waitFor("send-message-button", timeout: .seconds(10))
         try assert(try query("pause-response-button") == nil, "Nothing is left to stop.")
         try attach("opencode-8-stopped")
 
         // With a background job running, Stop asks first.
         try FileManager.default.removeItem(atPath: ready)
-        // A stopped turn offers Continue; the turn it resumes answers before the next message.
-        try click(waitFor("continue-response-button"))
-        try waitUntil(timeout: .seconds(20), "Continue resumes the conversation.") {
+        try sendFromComposer("Explain the result.")
+        try waitUntil(timeout: .seconds(20), "A typed message resumes the conversation.") {
             (try self.historyTexts(taskID: taskID).last ?? "").hasPrefix("OpenCode fixture answered")
         }
         try waitUntil(timeout: .seconds(15), "The continued turn settles.") { try self.noTurnIsRunning() }
@@ -629,11 +628,11 @@ Playhouse.render(h(DMs));
         _ = try waitForAlert(title: "Stop background work?", timeout: .seconds(20))
         try dismissAlert("Stop All")
         try waitForStatus(taskID, "Waiting Response")
-        let job = try unwrap(try openCodeTurns(executable).last?["job"] as? String, "background job ID")
+        let job = try unwrap(try waitForOpenCodeTurn(executable, containing: "[[background-hold]]")["job"] as? String, "background job ID")
         try waitUntil(timeout: .seconds(10), "Stop All cancels the background job through OpenCode's API.") {
             try self.openCodeLog(executable, ".job-cancels").compactMap { $0["id"] as? String } == [job]
         }
-        _ = try waitFor("continue-response-button", timeout: .seconds(10))
+        _ = try waitFor("send-message-button", timeout: .seconds(10))
         try attach("opencode-8-background-stopped")
     }
 

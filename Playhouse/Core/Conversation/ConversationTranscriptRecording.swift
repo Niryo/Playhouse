@@ -296,6 +296,7 @@ extension ConversationManager {
         /// (`ConversationProviderClient.selfStartedTurnCount`); nil when it isn't checked.
         package var selfStartedTurnBaseline: Int?
         package var pendingQuestionLifecycleRevision: Int?
+        package var pendingQuestionID: String?
         /// Set on a turn that resumes a Claude session with a warm-looking
         /// cache, so its first model call is checked for a cache miss.
         package var checksResumeCacheMiss = false
@@ -476,6 +477,7 @@ extension ConversationManager {
                 }
                 do {
                     try self.persistPendingUserInputRequest(request, taskID: taskID)
+                    recording.pendingQuestionID = request.id
                 } catch {
                     client.rejectUserInput(requestID: request.id, threadID: request.threadID, message: "Playhouse couldn't save this question for recovery. Please try again.")
                     onUpdate(ConversationUpdate(type: "action_notice", message: "Couldn't save the pending question. The provider turn was stopped so the question isn't lost."))

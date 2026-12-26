@@ -140,7 +140,7 @@ package struct ComposerModel: Codable, Equatable {
         }
     }
 
-    /// The control after the pickers. `kind` is stop, continue, schedule or send.
+    /// The control after the pickers. `kind` is stop, schedule or send.
     package struct Primary: Codable, Equatable {
         package var kind: String
         package var disabled: Bool
@@ -288,7 +288,7 @@ package struct ComposerActions {
 /// The composer's box, composed only of plugin atoms: the editor, then the
 /// attach button, the Skills button, the Plan and Goal buttons, Start Implementing, the provider menu, the
 /// model button with its popover, the schedule button and the send, stop,
-/// continue or schedule control. What sits above the editor (`header`) and
+/// or schedule control. What sits above the editor (`header`) and
 /// the schedule popover's content are native and handed in.
 package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
     package let model: ComposerModel
@@ -503,8 +503,6 @@ package struct ComposerView<Header: PHView, ScheduleContent: PHView>: PHView {
             switch primary.kind {
             case "stop":
                 primaryIcon(PHIcon.stopFill.name, fill: "primary", opacity: 0.72, size: 11, radius: 9)
-            case "continue":
-                primaryIcon(PHIcon.playFill.name, fill: "accent", opacity: 1, size: 11, radius: 9)
             case "schedule":
                 AtomPanel(
                     props: PanelProps(fill: "accent", fillOpacity: 1, cornerRadius: 15.5),

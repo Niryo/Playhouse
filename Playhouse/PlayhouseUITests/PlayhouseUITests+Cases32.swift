@@ -1275,7 +1275,7 @@ extension PlayhouseUITests {
         attachElementScreenshot(stop, named: "Codex launch: the Stop button while the thread starts")
         stop.click()
         XCTAssertTrue(waitUntil({ !self.element("pause-response-button").exists }, timeout: 2), "Stop should be replaced as soon as it is clicked, while Codex is still held.")
-        XCTAssertTrue(element("continue-response-button").exists || element("send-message-button").exists, "Stop gives way to Continue or Send.")
+        XCTAssertTrue(element("send-message-button").exists, "Stop gives way to Send.")
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) != "In Progress" }, timeout: 5), "Stop should move the task out of In Progress while Codex is still starting.")
         attachScreenshot(named: "Codex launch: stopped at once while the thread starts")
         try? FileManager.default.removeItem(atPath: executable + ".thread-start-pause")
@@ -1309,10 +1309,10 @@ extension PlayhouseUITests {
         XCTAssertTrue(stop.waitToExist(timeout: 5))
         XCTAssertTrue(stop.isEnabled, "Stop should work before Codex acknowledges the turn.")
         stop.click()
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 2), "Continue should replace Stop at once, before Codex acknowledges the turn.")
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 2), "Send should replace Stop at once, before Codex acknowledges the turn.")
         XCTAssertFalse(element("pause-response-button").exists)
-        attachScreenshot(named: "Codex launch: Continue before Codex acknowledged the turn")
-        attachElementScreenshot(element("continue-response-button"), named: "Codex launch: the Continue button before the turn is acknowledged")
+        attachScreenshot(named: "Codex launch: Send before Codex acknowledged the turn")
+        attachElementScreenshot(element("send-message-button"), named: "Codex launch: the Send button before the turn is acknowledged")
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Waiting Response" }, timeout: 5))
         XCTAssertFalse(launchMarkerExists(executable, "interrupt-received"), "Codex cannot be interrupted before the turn has an ID.")
         try writeLaunchMarker(executable, "turn-start-release")
@@ -1320,7 +1320,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("pause-response-button").exists, "The stopped turn starting late must not bring Stop back.")
         try writeLaunchMarker(executable, "interrupt-release")
         XCTAssertTrue(waitUntil({ (try? self.runCLI(["conversation", "runtime"])["result"] as? [String: Any])?["activeThreadIDs"] as? [String] == [] }, timeout: 15), "The stopped turn should settle.")
-        XCTAssertTrue(element("continue-response-button").exists, "The stopped turn stays resumable.")
+        XCTAssertTrue(element("send-message-button").exists, "The stopped turn stays resumable.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Waiting Response")
         XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String)
 
@@ -1409,7 +1409,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(try finishCLIProcess(pendingSend, expectedStatus: 1)["ok"] as? Bool, false)
     }
 
-    // case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Continue at once while the session is still starting.
+    // case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Send at once while the session is still starting.
     func test_claude_stop_during_turn_launch_interrupts_once_started() throws {
         let title = "Claude stop during launch"
         let executable = try prepareLaunchFixture(provider: "claude", name: "claude-fixture-ui")
@@ -1429,8 +1429,8 @@ extension PlayhouseUITests {
         attachScreenshot(named: "Claude launch: Stop is available while the session starts")
         attachElementScreenshot(stop, named: "Claude launch: the Stop button while the session starts")
         stop.click()
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 2), "Continue should replace Stop at once, while the session is still starting.")
-        attachElementScreenshot(element("continue-response-button"), named: "Claude launch: the Continue button while the session starts")
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 2), "Send should replace Stop at once, while the session is still starting.")
+        attachElementScreenshot(element("send-message-button"), named: "Claude launch: the Send button while the session starts")
         XCTAssertFalse(element("pause-response-button").exists)
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["status"] as? String) == "Waiting Response" }, timeout: 5), "Stop should move the task to Waiting Response while the session is still starting.")
         XCTAssertFalse(launchMarkerExists(executable, "interrupt-received"), "A session that has not started cannot be interrupted yet.")
@@ -1441,7 +1441,7 @@ extension PlayhouseUITests {
         XCTAssertFalse(element("pause-response-button").exists, "The stopped turn starting late must not bring Stop back.")
         try writeLaunchMarker(executable, "interrupt-release")
         XCTAssertTrue(waitUntil({ (try? self.runCLI(["conversation", "runtime"])["result"] as? [String: Any])?["activeThreadIDs"] as? [String] == [] }, timeout: 15), "The stopped turn should settle.")
-        XCTAssertTrue(element("continue-response-button").exists, "The stopped turn stays resumable.")
+        XCTAssertTrue(element("send-message-button").exists, "The stopped turn stays resumable.")
         XCTAssertFalse(element("codex-chat-error").exists, "A user's stop is not an error.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Waiting Response")
         XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String, "A user's stop leaves no failure reason.")
@@ -1573,10 +1573,10 @@ extension PlayhouseUITests {
         }
     }
 
-    // case-contract: test_codex_stop_reaches_message_waiting_behind_stopping_turn | A message sent while the task's earlier turn is still being stopped waits for that turn, and a Stop that arrives while it waits stops it too. That Stop answers at once without asking Codex to interrupt a second time; once the earlier turn is over the waiting send ends with turn_stopped, no second turn starts, and the task stays in Waiting Response with no failure reason. In the window Continue replaces Stop at once, the stopped Continue's message leaves the transcript without an error, and Continue stays available for the turn that was stopped first. The stopped message is saved neither as a draft nor as a prompt still being sent.
+    // case-contract: test_codex_stop_reaches_message_waiting_behind_stopping_turn | A message sent while the task's earlier turn is still being stopped waits for that turn, and a Stop that arrives while it waits stops it too. That Stop answers at once without asking Codex to interrupt a second time; once the earlier turn is over the waiting send ends with turn_stopped, no second turn starts, and the task stays in Waiting Response with no failure reason. In the window Send replaces Stop at once, the stopped follow-up leaves the transcript without an error and returns as an editable draft. A direct CLI send leaves the existing draft unchanged and clears the pending prompt.
     func test_codex_stop_reaches_message_waiting_behind_stopping_turn() throws {
         let title = "Codex stop while a message waits"
-        let continueText = "Continue with the same request from where you left off."
+        let followUpText = "Explain the result."
         let executable = try prepareLaunchFixture(provider: "codex", name: "codex-fixture-hold-interrupt")
         let taskID = try createLaunchTask(title: title, provider: "codex")
         let events: (String) -> Int = { name in
@@ -1596,40 +1596,44 @@ extension PlayhouseUITests {
         XCTAssertTrue(stop.waitToExist(timeout: 5))
         stop.click()
         XCTAssertTrue(waitUntil({ self.launchMarkerExists(executable, "interrupt-received") }, timeout: 10), "Codex should hold its answer to the first Stop.")
-        let resume = element("continue-response-button")
-        XCTAssertTrue(resume.waitToExist(timeout: 2))
-        XCTAssertTrue(resume.isEnabled, "Continue should work while Codex is still stopping the turn.")
-        resume.click()
-        XCTAssertTrue(waitUntil({ events("conversation.send.accepted") == 2 }, timeout: 10), "The Continue should be accepted while the first turn is still being stopped.")
-        XCTAssertTrue(transcriptMessage(continueText).waitToExist(timeout: 5), "The Continue's message should show while it waits.")
+        let followUpSend = element("send-message-button")
+        XCTAssertTrue(followUpSend.waitToExist(timeout: 2))
+        XCTAssertFalse(element("continue-response-button").exists)
+        composer.click()
+        composer.typeText(followUpText)
+        XCTAssertTrue(waitUntil({ followUpSend.isEnabled }, timeout: 5))
+        attachScreenshot(named: "Typed follow-up after Stop")
+        attachElementScreenshot(followUpSend, named: "Send the typed follow-up")
+        XCTAssertTrue(followUpSend.isEnabled, "follow-up should work while Codex is still stopping the turn.")
+        followUpSend.click()
+        XCTAssertTrue(waitUntil({ events("conversation.send.accepted") == 2 }, timeout: 10), "The follow-up should be accepted while the first turn is still being stopped.")
+        XCTAssertTrue(transcriptMessage(followUpText).waitToExist(timeout: 5), "The follow-up should show while it waits.")
         XCTAssertTrue(stop.waitToExist(timeout: 5), "A message that waits for its turn can be stopped.")
         XCTAssertTrue(stop.isEnabled)
         attachScreenshot(named: "Codex waiting message: Stop is available while the earlier turn is still stopping")
         attachElementScreenshot(stop, named: "Codex waiting message: the Stop button")
         stop.click()
-        XCTAssertTrue(resume.waitToExist(timeout: 2), "Continue should replace Stop at once, while Codex still holds the first Stop.")
+        XCTAssertTrue(followUpSend.waitToExist(timeout: 2), "Send should replace Stop at once, while Codex still holds the first Stop.")
         XCTAssertFalse(element("pause-response-button").exists)
         XCTAssertFalse(launchMarkerExists(executable, "interrupt-release"))
         attachScreenshot(named: "Codex waiting message: stopped at once")
-        attachElementScreenshot(resume, named: "Codex waiting message: the Continue button")
+        attachElementScreenshot(followUpSend, named: "Codex waiting message: the Send button")
         try writeLaunchMarker(executable, "interrupt-release")
         XCTAssertTrue(waitUntil({ (try? self.runCLI(["conversation", "runtime"])["result"] as? [String: Any])?["activeThreadIDs"] as? [String] == [] }, timeout: 15), "The stopped turn should settle.")
-        XCTAssertTrue(waitUntil({ !self.transcriptMessage(continueText).exists }, timeout: 10), "The stopped Continue's message should leave the transcript.")
-        XCTAssertTrue(resume.waitToExist(timeout: 5), "Continue stays available for the turn that was stopped first.")
-        XCTAssertTrue(waitUntil({ resume.isEnabled }, timeout: 5))
+        XCTAssertTrue(waitUntil({ !self.transcriptMessage(followUpText).exists }, timeout: 10), "The stopped follow-up should leave the transcript.")
+        XCTAssertTrue(followUpSend.waitToExist(timeout: 5), "Send stays available for the turn that was stopped first.")
         XCTAssertFalse(element("pause-response-button").exists)
         XCTAssertFalse(element("codex-chat-error").exists, "A user's stop is not an error.")
-        XCTAssertEqual(composer.value as? String, "", "A stopped Continue is not a draft.")
+        XCTAssertTrue(waitUntil({ composer.value as? String == followUpText }, timeout: 10))
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Waiting Response")
         XCTAssertNil(try taskRecord(id: taskID)?["statusMessage"] as? String, "A user's stop leaves no failure reason.")
         XCTAssertTrue(waitUntil({
             guard let record = try? self.taskRecord(id: taskID) else { return false }
-            return record["hasUnsentDraft"] as? Bool == false && record["pendingSubmittedPrompt"] as? String == nil
-        }, timeout: 10), "A stopped Continue is saved neither as a draft nor as a prompt still being sent.")
-        XCTAssertNotEqual(try taskRecord(id: taskID)?["savedPrompt"] as? String, continueText)
+            return record["hasUnsentDraft"] as? Bool == true && record["pendingSubmittedPrompt"] as? String == nil && record["savedPrompt"] as? String == followUpText
+        }, timeout: 10), "The stopped follow-up returns as a draft.")
         XCTAssertEqual(try String(contentsOfFile: executable + ".held-turns", encoding: .utf8).split(whereSeparator: \.isNewline).count, 1, "Codex should have received one turn only.")
         XCTAssertFalse(launchMarkerExists(executable, "interrupt-ready"), "Codex must not be running a second turn.")
-        attachScreenshot(named: "Codex waiting message: Continue remains for the first stopped turn")
+        attachScreenshot(named: "Codex waiting message: Send remains for the first stopped turn")
     }
 
     // case-contract: test_claude_steer_during_turn_launch_reaches_started_turn | A steer sent while Claude Code is still starting the session waits for the turn instead of missing it: once the turn has started the steer reaches it as a next-priority message, the turn answers it, and it is not queued for a turn of its own. The steer is recorded inside the turn it steered, before any reply in it. In the window the steer's bubble joins the transcript and the composer clears at once, while the session is still starting and has not received it, and the turn's work stays above the bubble while it waits, while Claude Code holds it unanswered, and after its answer renders below it.
