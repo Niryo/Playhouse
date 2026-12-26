@@ -390,6 +390,7 @@
     "test_opencode_usage_limit_auto_continues": {"owner": "12", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_usage_limit_continue_skips_unblocked_task": {"owner": "12", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_prompt_suggestion_claude_native": {"owner": "09", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
+    "test_prompt_suggestion_edit_into_draft": {"owner": "09", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos"]},
     "test_prompt_suggestion_codex_missing_updates": {"owner": "09", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_prompt_suggestion_codex_native": {"owner": "09", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},
     "test_prompt_suggestion_codex_inline": {"owner": "09", "status": "pending", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"]},

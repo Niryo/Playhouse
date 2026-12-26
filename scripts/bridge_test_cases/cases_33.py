@@ -75,6 +75,53 @@ class BridgeTestCases33:
             self.suggestion(task["id"], environment)), "A typed send replaces the suggestion it answered.", timeout=30)
         self.assertEqual(third["source"], "native", third)
 
+    # case-contract: test_prompt_suggestion_edit_into_draft | `conversation suggestion --edit` puts the task's suggested next prompt in the composer draft without sending it: with no draft the task's saved prompt becomes the suggestion's text as an unsent draft, no turn starts and the suggestion stays. With a typed draft `--edit` fails with draft_exists and leaves the draft as it was, and `--edit --replace-draft` replaces the draft's text with the suggestion and keeps its image. With no suggestion `--edit` fails with no_suggestion, and an unknown task is rejected. Editing is Playhouse-owned and provider neutral (the suggestion and the draft are stored the same way for every provider), so one representative provider (Claude) covers it. In the visible UI the chip has an edit button beside its send arrow. With an empty composer clicking it puts the suggestion in the composer without sending it, and the draft is saved. With typed text it first asks whether to replace the draft: Keep Draft leaves the typed text, and Replace puts the suggestion in the composer and saves it as the draft. Nothing is sent until the user changes the text and sends it, which sends the edited text as the user's message.
+    def test_prompt_suggestion_edit_into_draft(self):
+        environment = self.install_claude_fixture("claude-fixture-suggestion-edit")
+        task = self.create_task(title="Edit a suggestion", provider="claude")
+        self.assert_failure(self.call_cli("conversation", "suggestion", task["id"], "--edit", expected_status=1,
+                                          extra_environment=environment)[0], "no_suggestion")
+        self.assert_failure(self.call_cli("conversation", "suggestion", str(uuid.uuid4()), "--edit", expected_status=3,
+                                          extra_environment=environment)[0], "not_found")
+
+        self.assert_success(self.call_cli("conversation", "send", task["id"], "--message", "Tell me a very short dog story.",
+                                          extra_environment=environment)[0])
+        suggestion = self.wait_for_suggestion(task["id"], environment)
+        turns_before = len(self.claude_turns(environment))
+        # The task's creation prompt is still its draft, so the edit asks first; clear it.
+        self.assert_failure(self.call_cli("conversation", "suggestion", task["id"], "--edit", expected_status=1,
+                                          extra_environment=environment)[0], "draft_exists")
+        status_before = self.assert_success(self.call_cli("task", "draft", task["id"], "--text", "")[0])["status"]
+
+        # With no draft the suggestion becomes the draft, and nothing is sent.
+        edited = self.assert_success(self.call_cli("conversation", "suggestion", task["id"], "--edit",
+                                                   extra_environment=environment)[0])
+        self.assertEqual((edited["savedPrompt"], edited["hasUnsentDraft"]), (self.NATIVE_SUGGESTION, True), edited)
+        stored = self.assert_success(self.call_cli("task", "get", task["id"])[0])
+        self.assertEqual((stored["savedPrompt"], stored["hasUnsentDraft"]), (self.NATIVE_SUGGESTION, True),
+                         "The edited suggestion persists as the task's draft.")
+        self.assertEqual(stored["status"], status_before, "Editing a suggestion starts no turn.")
+        time.sleep(1)
+        self.assertEqual(len(self.claude_turns(environment)), turns_before, "Editing a suggestion sends nothing to Claude Code.")
+        self.assertEqual(self.suggestion(task["id"], environment), suggestion, "The suggestion stays until the next send.")
+
+        # A typed draft is replaced only when asked to; its image stays.
+        image = self.data_directory / "suggestion-edit-tiny.png"
+        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"))
+        self.assert_success(self.call_cli("task", "draft", task["id"], "--text", "My own follow-up", "--image", str(image))[0])
+        self.assert_failure(self.call_cli("conversation", "suggestion", task["id"], "--edit", expected_status=1,
+                                          extra_environment=environment)[0], "draft_exists")
+        kept = self.assert_success(self.call_cli("task", "get", task["id"])[0])
+        self.assertEqual((kept["savedPrompt"], len(kept["draftImageDataURLs"])), ("My own follow-up", 1),
+                         "A refused edit leaves the typed draft and its image.")
+        replaced = self.assert_success(self.call_cli("conversation", "suggestion", task["id"], "--edit", "--replace-draft",
+                                                     extra_environment=environment)[0])
+        self.assertEqual(replaced["savedPrompt"], self.NATIVE_SUGGESTION, replaced)
+        self.assertEqual(len(replaced["draftImageDataURLs"]), 1, "Replacing the draft's text keeps its image.")
+        self.assertEqual(len(self.claude_turns(environment)), turns_before, "Replacing the draft sends nothing either.")
+        self.assert_failure(self.call_cli("conversation", "suggestion", task["id"], "--edit", "--bogus", expected_status=2,
+                                          extra_environment=environment)[0], "invalid_argument")
+
     # case-contract: test_prompt_suggestion_codex_missing_updates | A Codex update after dismissal leaves no chip. Failed, null and absent updates each yield one generated suggestion for the new turn.
     def test_prompt_suggestion_codex_missing_updates(self):
         environment = self.install_codex_fixture("codex-fixture-missing-updates-unique-turns-success")

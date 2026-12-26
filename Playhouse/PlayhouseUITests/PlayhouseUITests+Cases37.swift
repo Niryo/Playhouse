@@ -365,6 +365,73 @@ extension PlayhouseUITests {
                       "The typed send sends the comment.")
     }
 
+    // case-contract: test_prompt_suggestion_edit_into_draft | `conversation suggestion --edit` puts the task's suggested next prompt in the composer draft without sending it: with no draft the task's saved prompt becomes the suggestion's text as an unsent draft, no turn starts and the suggestion stays. With a typed draft `--edit` fails with draft_exists and leaves the draft as it was, and `--edit --replace-draft` replaces the draft's text with the suggestion and keeps its image. With no suggestion `--edit` fails with no_suggestion, and an unknown task is rejected. Editing is Playhouse-owned and provider neutral (the suggestion and the draft are stored the same way for every provider), so one representative provider (Claude) covers it. In the visible UI the chip has an edit button beside its send arrow. With an empty composer clicking it puts the suggestion in the composer without sending it, and the draft is saved. With typed text it first asks whether to replace the draft: Keep Draft leaves the typed text, and Replace puts the suggestion in the composer and saves it as the draft. Nothing is sent until the user changes the text and sends it, which sends the edited text as the user's message.
+    func test_prompt_suggestion_edit_into_draft() throws {
+        _ = try installClaudeFixture(named: "claude-fixture-ui-suggestion-edit")
+        launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend(title: "Edit a suggestion", provider: "claude", message: "Tell me a very short dog story.")
+        let chip = waitForPromptSuggestionChip(Self.nativePromptSuggestion)
+        let edit = element("prompt-suggestion-edit-button")
+        XCTAssertTrue(edit.waitToExist(timeout: 5), "The chip has an edit button beside its send arrow.")
+        XCTAssertEqual(edit.label, "Edit suggested prompt")
+        XCTAssertLessThan(abs(edit.frame.midY - chip.frame.midY), 4, "The edit button sits in the chip's row.")
+        XCTAssertGreaterThanOrEqual(edit.frame.minX, chip.frame.maxX - 2, "The edit button follows the send arrow.")
+        attachScreenshot(named: "Suggestion chip with its edit button")
+        attachRegionScreenshot([chip, edit], named: "Send arrow and edit button in the suggestion chip")
+
+        // With an empty composer, editing puts the suggestion there at once and sends nothing.
+        let composer = element("message-composer")
+        let promptsBefore = claudeFixturePrompts().count
+        edit.click()
+        XCTAssertTrue(waitUntil({ composer.value as? String == Self.nativePromptSuggestion }, timeout: 5),
+                      "Editing puts the suggestion in the empty composer.")
+        XCTAssertFalse(app.sheets.containing(.staticText, identifier: "Replace your draft?").firstMatch.exists,
+                       "An empty composer is filled without asking.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) == Self.nativePromptSuggestion }, timeout: 10),
+                      "The edited suggestion is saved as the draft.")
+        XCTAssertTrue(chip.exists, "The chip stays until the next send.")
+        XCTAssertEqual(claudeFixturePrompts().count, promptsBefore, "Editing the suggestion sends nothing.")
+        attachScreenshot(named: "The suggestion in the composer, ready to edit")
+
+        // Typed text is replaced only after the user confirms.
+        replaceComposerText(with: Self.promptSuggestionDraft)
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) == Self.promptSuggestionDraft }, timeout: 10),
+                      "The typed text is saved as the draft before the edit.")
+        edit.click()
+        let confirmation = app.sheets.containing(.staticText, identifier: "Replace your draft?").firstMatch
+        XCTAssertTrue(confirmation.waitToExist(timeout: 5), "Editing over typed text asks before replacing it.")
+        attachScreenshot(named: "Replace your draft? confirmation")
+        attachElementScreenshot(confirmation, named: "Replace draft confirmation choices")
+        element("keep-draft-for-suggestion-button").click()
+        XCTAssertTrue(waitForDisappearance(confirmation, timeout: 5))
+        XCTAssertEqual(composer.value as? String, Self.promptSuggestionDraft, "Keep Draft leaves the typed text.")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(try taskRecord(id: taskID)?["savedPrompt"] as? String, Self.promptSuggestionDraft, "Keep Draft leaves the saved draft.")
+        edit.click()
+        XCTAssertTrue(confirmation.waitToExist(timeout: 5))
+        element("replace-draft-with-suggestion-button").click()
+        XCTAssertTrue(waitUntil({ composer.value as? String == Self.nativePromptSuggestion }, timeout: 5),
+                      "Replace puts the suggestion in the composer.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) == Self.nativePromptSuggestion }, timeout: 10),
+                      "The replaced draft is saved.")
+        attachScreenshot(named: "Replace puts the suggestion in the composer")
+        XCTAssertEqual(claudeFixturePrompts().count, promptsBefore, "Replacing the draft sends nothing.")
+
+        // The user changes the suggestion and sends it themselves.
+        let edited = Self.nativePromptSuggestion + " and report any failures"
+        replaceComposerText(with: edited)
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({ self.claudeFixturePrompts().dropFirst(promptsBefore).contains { $0.hasSuffix(edited) } }, timeout: 30),
+                      "Sending sends the edited suggestion.")
+        XCTAssertTrue(waitUntil({ (try? self.historyTexts(taskID: taskID))?.contains(edited) == true }, timeout: 30),
+                      "The edited text is the user's next message.")
+        let sent = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "user-message-", edited)
+        ).firstMatch
+        XCTAssertTrue(sent.waitToExist(timeout: 15), "The edited suggestion shows as the user's message bubble.")
+        attachScreenshot(named: "The edited suggestion sent as the user's message")
+    }
+
     // case-contract: test_prompt_suggestion_codex_missing_updates | A Codex update after dismissal leaves no chip. Failed, null and absent updates each yield one generated suggestion for the new turn.
     func test_prompt_suggestion_codex_missing_updates() throws {
         let environment = try installCodexFixture(named: "codex-fixture-ui-missing-updates-unique-turns-success")
@@ -476,7 +543,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(storedSetting(), true, "Suggestions are on by default.")
         let taskID = try openTaskAndSend(title: "Dismissed suggestion", provider: "claude", message: "Tell me a very short dog story.")
         let chip = waitForPromptSuggestionChip(Self.nativePromptSuggestion)
-        // The chip is one labeled button, which macOS exposes without its children, so the
+        // The chip's send part is one labeled button, which macOS exposes without its children, so the
         // arrow is checked where it is drawn: the only accent-colored mark at the chip's end
         // (its text is primary and its fill and border are faint accent tints).
         XCTAssertTrue(waitUntil({ self.trailingAccentPixels(chip.screenshot().image) > 10 }, timeout: 5), "The chip ends in a send arrow.")
