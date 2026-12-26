@@ -15,6 +15,13 @@ package struct ConversationComposerSubmission: Codable {
 }
 
 extension ConversationManager {
+    /// A crash preserves a saved question for retry. An explicit Stop dismisses it.
+    package func dismissInterruptedQuestion(taskID: UUID, recording: TurnRecording) throws {
+        if let requestID = recording.pendingQuestionID {
+            try clearPendingUserInputRequest(taskID: taskID, requestID: requestID)
+        }
+    }
+
     package func settleFinishedTurn(
         taskID: UUID,
         client: ConversationProviderClient,
@@ -386,6 +393,7 @@ extension ConversationManager {
         onUpdate(ConversationUpdate(type: "started", taskStatus: started.status))
         var phase = "thread-start"
         let approvalNotice = "\(provider.displayName) requested an approval. Playhouse denied it because approval prompts are disabled."
+        let recording = TurnRecording()
         do {
             // Read the visible history for the handoff before this provider gets a
             // new native thread: Codex can't list a thread that has no turns yet.
@@ -666,7 +674,6 @@ extension ConversationManager {
                 if touchesComposer { ConversationTurnLaunch.endPromptSubmission(taskID) }
                 onMessageRecorded?()
             }
-            let recording = TurnRecording()
             if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }
             if let state = resumeCacheState, !compactedBeforeTurn, !state.compactedSinceLastCall {
                 recording.checksResumeCacheMiss = true
@@ -820,6 +827,7 @@ extension ConversationManager {
             if TaskDeletion.isDeleting(taskID) { fields["stoppedForTaskDeletion"] = "true" }
             fields.merge(client.diagnosticFields(forThread: persistedThreadID ?? "", [:])) { _, new in new }
             let wasUserInterrupted = persistedThreadID.map { client.wasLastTurnInterrupted(threadID: $0) } ?? false
+            if wasUserInterrupted { try dismissInterruptedQuestion(taskID: taskID, recording: recording) }
             let shouldKeepWaiting = wasUserInterrupted
             let safeFailureMessage = hideSensitiveRecoveryPrompt || isPlayhouseNudge
                 ? (isPlayhouseNudge

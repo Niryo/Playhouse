@@ -53,9 +53,9 @@ extension PlayhouseUITests {
         stop.click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: received.path) }, timeout: 10), "Stop reaches the reattached turn.")
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 15))
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 15))
         XCTAssertTrue(waitForStatus(taskID, "Waiting Response"))
-        assertContinueOutlastsStoppedReattachedTurn(taskID: taskID, threadKey: "codexThreadID", environment: daemonEnvironment)
+        assertSendOutlastsStoppedReattachedTurn(taskID: taskID, threadKey: "codexThreadID", environment: daemonEnvironment)
         attachScreenshot(named: "daemon-death-reattached-turn-stopped-continue")
         for marker in [ready, received, release] { try? FileManager.default.removeItem(at: marker) }
         sendFromComposer("Hold again on the fresh daemon.")
@@ -65,7 +65,7 @@ extension PlayhouseUITests {
         stop.click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: received.path) }, timeout: 10))
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 15))
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 15))
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "Waiting Response")
     }
     // case-contract: test_codex_background_wait_survives_daemon_restart | A daemon killed while a task waits for a command its Codex turn left running does not strand the task: the next daemon finds the persisted wait, reconnects to the same app-server, keeps the task In Progress with no new prompt, and resumes reconciling the provider's background terminals. A command that ends after the restart has its real exit status and output delivered once, and the agent's rerun is waited for again. A command that ended while no daemon was connected is reported to the agent as having no result Playhouse saw, never as successful, and the agent's blocked outcome settles the task in Blocked with its reason. The user's message appears once in history across both restarts.
@@ -746,13 +746,13 @@ extension PlayhouseUITests {
             attachScreenshot(named: "\(provider)-reattached-turn-stop-offered")
             stop.click()
             XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".reattach-interrupted") }, timeout: 15), "Stop reaches the reattached agent.")
-            XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 20))
+            XCTAssertTrue(element("send-message-button").waitToExist(timeout: 20))
             XCTAssertTrue(waitForStatus(taskID, "Waiting Response", environment: environment))
-            assertContinueOutlastsStoppedReattachedTurn(
+            assertSendOutlastsStoppedReattachedTurn(
                 taskID: taskID, threadKey: provider == "codex" ? "codexThreadID" : "claudeSessionID", environment: environment
             )
             attachScreenshot(named: "\(provider)-reattached-turn-stopped-continue")
-            attachElementScreenshot(element("continue-response-button"), named: "\(provider)-reattached-turn-continue-button")
+            attachElementScreenshot(element("send-message-button"), named: "\(provider)-reattached-turn-send-button")
             if provider == "codex" {
                 XCTAssertTrue(agentIsAlive(agent), "Codex stops the turn and keeps its shared server.")
             } else {
@@ -917,11 +917,11 @@ extension PlayhouseUITests {
         XCTAssertEqual(try historyTexts(taskID: taskID, environment: environment).filter { $0 == "After restart." }.count, 1)
         attachScreenshot(named: "claude-finished-while-down")
     }
-    // case-contract: test_codex_stop_rejection_restores_active_task | If Codex rejects turn/interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Continue replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
+    // case-contract: test_codex_stop_rejection_restores_active_task | If Codex rejects turn/interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Send replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
     func test_codex_stop_rejection_restores_active_task() throws {
         try exerciseRejectedStop(provider: "codex", title: "Codex rejected stop")
     }
-    // case-contract: test_claude_stop_rejection_restores_active_task | If Claude rejects its session control interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Continue replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
+    // case-contract: test_claude_stop_rejection_restores_active_task | If Claude rejects its session control interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Send replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
     func test_claude_stop_rejection_restores_active_task() throws {
         try exerciseRejectedStop(provider: "claude", title: "Claude rejected stop")
     }
@@ -1056,8 +1056,8 @@ extension PlayhouseUITests {
     }
 
     /// A stopped reattached turn's send ends without an error once the daemon settles it; the
-    /// window keeps Continue rather than going back to Send when it does.
-    func assertContinueOutlastsStoppedReattachedTurn(taskID: String, threadKey: String, environment: [String: String]) {
+    /// window keeps Send available when it does.
+    func assertSendOutlastsStoppedReattachedTurn(taskID: String, threadKey: String, environment: [String: String]) {
         let threadID = ((try? taskRecord(id: taskID)?[threadKey] as? String) ?? nil) ?? ""
         XCTAssertTrue(waitUntil({
             let runtime = (try? self.runCLI(["conversation", "runtime"], extraEnvironment: environment))?["result"] as? [String: Any]
@@ -1066,8 +1066,8 @@ extension PlayhouseUITests {
         }, timeout: 15), "The daemon settles the stopped reattached turn as interrupted.")
         let deadline = Date().addingTimeInterval(2)
         while Date() < deadline {
-            XCTAssertTrue(element("continue-response-button").exists, "Continue stays once the stopped reattached turn's send ends.")
-            XCTAssertFalse(element("send-message-button").exists, "Send doesn't replace Continue after a stopped reattached turn.")
+            XCTAssertTrue(element("send-message-button").exists, "Send stays once the stopped reattached turn's send ends.")
+            XCTAssertFalse(element("continue-response-button").exists, "Play stays absent.")
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
     }

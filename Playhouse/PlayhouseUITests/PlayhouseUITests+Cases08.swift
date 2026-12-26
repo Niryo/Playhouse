@@ -1141,7 +1141,7 @@ extension PlayhouseUITests {
         stop.click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: claude.path + ".interrupt-received") }, timeout: 10))
         try Data().write(to: URL(fileURLWithPath: claude.path + ".interrupt-release"))
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 15), "Stop ends the held turn.")
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 15), "Stop ends the held turn.")
         returnToBoard()
 
         // New Task, with the composer's provider and model pickers.

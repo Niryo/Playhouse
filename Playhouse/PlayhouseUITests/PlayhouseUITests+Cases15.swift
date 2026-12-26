@@ -824,7 +824,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: received.path) }, timeout: 10),
                       "Claude should receive its native interrupt for the stopped conversation.")
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 20),
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 20),
                       "The stopped turn should reset its own composer to the resumable state.")
 
         // Only the stopped conversation carries the paused result.

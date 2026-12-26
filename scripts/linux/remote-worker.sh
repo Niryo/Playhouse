@@ -255,7 +255,7 @@ fi
           rm -f /build/.compiled
           # SwiftBuild can launch many frontends even at --jobs 1.
           command swift "$subcommand" --build-system native -debug-info-format none --jobs 1 \
-            -Xswiftc -driver-batch-size-limit -Xswiftc 8 "$@" || return $?
+            -Xswiftc -driver-batch-size-limit -Xswiftc 3 "$@" || return $?
           touch /build/.compiled
           ;;
         *) command swift "$@" ;;

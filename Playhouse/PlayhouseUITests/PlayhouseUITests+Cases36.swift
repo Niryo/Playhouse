@@ -482,16 +482,15 @@ extension PlayhouseUITests {
         }, "Stop interrupts the OpenCode session.")
         XCTAssertTrue(waitUntil({ !self.openCodeServerTurns().contains(session) }, timeout: 10), "No turn stays recorded on the server.")
         XCTAssertFalse(element("codex-chat-error").exists, "A stopped turn is not a failed turn.")
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 10), "The composer is ready again, offering Continue for the stopped turn.")
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 10), "The composer is ready again, offering Send for the stopped turn.")
         XCTAssertFalse(element("pause-response-button").exists, "Nothing is left to stop.")
         attachScreenshot(named: "opencode-8-stopped")
 
         // With a background job running, Stop asks first.
         try FileManager.default.removeItem(atPath: ready)
-        // A stopped turn offers Continue; the turn it resumes answers before the next message.
-        element("continue-response-button").click()
+        sendFromComposer("Explain the result.")
         XCTAssertTrue(waitUntil({ (try? self.historyTexts(taskID: taskID).last?.hasPrefix("OpenCode fixture answered")) == true }, timeout: 20),
-                      "Continue resumes the conversation.")
+                      "A typed message resumes the conversation.")
         XCTAssertTrue(waitUntil({ self.noTurnIsRunning() }, timeout: 15))
         sendFromComposer("[[background-hold]] Start a background job.")
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: ready) }, timeout: 20))
@@ -511,10 +510,10 @@ extension PlayhouseUITests {
         XCTAssertTrue(confirmation.waitToExist(timeout: 10))
         confirmation.buttons["Stop All"].click()
         XCTAssertTrue(waitForStatus(taskID, "Waiting Response"), "Stop All settles the turn in Waiting Response.")
-        let job = try XCTUnwrap(openCodeTurns(executable).last?["job"] as? String)
+        let job = try XCTUnwrap(waitForOpenCodeTurn(executable, containing: "[[background-hold]]")?["job"] as? String)
         XCTAssertTrue(waitUntil({ self.jsonLines(executable + ".job-cancels").compactMap { ($0 as? [String: Any])?["id"] as? String } == [job] }, timeout: 10),
                       "Stop All cancels the background job through OpenCode's API.")
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 10), "The composer is ready again.")
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 10), "The composer is ready again.")
         attachScreenshot(named: "opencode-8-background-stopped")
     }
 

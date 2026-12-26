@@ -790,31 +790,23 @@ extension PlayhouseUITests {
             XCTAssertTrue(element("codex-activity-thinking").exists, "Opening the details should leave Thinking visible.")
 
             pauseButton.click()
-            let continueButton = element("continue-response-button")
-            XCTAssertTrue(continueButton.waitToExist(timeout: 30), "An interrupted response should offer Continue.")
-            attachScreenshot(named: "Paused response with Continue control")
-            continueButton.click()
-            XCTAssertTrue(sendButton.waitToExist(timeout: 120), "The continued response should return the composer to Send.")
-            let pauseEnded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: pauseButton)
-            let continueEnded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: continueButton)
-            XCTAssertEqual(
-                XCTWaiter.wait(for: [pauseEnded, continueEnded], timeout: 30),
-                .completed,
-                "A completed response should no longer show Pause or Continue."
-            )
+            XCTAssertTrue(sendButton.waitToExist(timeout: 30))
+            XCTAssertFalse(element("continue-response-button").exists)
+            attachScreenshot(named: "Stopped response with Send control")
+            sendFromComposer("Finish the response.")
             let completedAssistantMessage = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND value != ''", "assistant-message-"))
                 .firstMatch
-            XCTAssertTrue(completedAssistantMessage.waitToExist(timeout: 30), "Continue should finish the response and show its assistant message in the conversation.")
+            XCTAssertTrue(completedAssistantMessage.waitToExist(timeout: 30), "The follow-up should finish the response and show its assistant message in the conversation.")
             attachScreenshot(named: "Continued response completed in the conversation")
         }
         attachScreenshot(named: "Blank composer leaves send disabled")
     }
-    // case-contract: test_codex_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Codex reasoning immediately moves the task to Waiting Response and sends Codex's turn-scoped turn/interrupt request. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. The observed Codex message time survives interruption and reload. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
+    // case-contract: test_codex_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Codex reasoning immediately moves the task to Waiting Response and sends Codex's turn-scoped turn/interrupt request. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. The observed Codex message time survives interruption and reload. In the window Send replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
     func test_codex_stop_interrupts_thinking_turn_and_waits_for_response() throws {
         try exerciseStopDuringThinking(provider: "codex", title: "Codex stop while thinking")
     }
-    // case-contract: test_claude_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Claude reasoning immediately moves the task to Waiting Response and sends Claude's session-scoped control interrupt. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. In the window Continue replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
+    // case-contract: test_claude_stop_interrupts_thinking_turn_and_waits_for_response | Clicking Stop during Claude reasoning immediately moves the task to Waiting Response and sends Claude's session-scoped control interrupt. The accepted interruption settles the send without changing the task to Blocked, and a fresh CLI/XPC read confirms the status persisted. A fresh `conversation runtime` read from the daemon reports the turn active and interruptible while it thinks, and interrupted but no longer active once the stop settles. The turn's activity section starts expanded and a Thinking spinner is visible while the command runs. The activity section folds back once the stop settles with no final answer. In the window Send replaces Stop at once, before the provider acknowledges the interrupt. The fixture acknowledges Stop while withholding the terminal event. Playhouse settles the turn and allows a provider switch. Diagnostics link Send and Stop to their bridge requests by ID, include outcomes, and omit the submitted text.
     func test_claude_stop_interrupts_thinking_turn_and_waits_for_response() throws {
         try exerciseStopDuringThinking(provider: "claude", title: "Claude stop while thinking")
     }
@@ -960,7 +952,7 @@ extension PlayhouseUITests {
         _ = try runCLI(["conversation", "stop", taskID], extraEnvironment: graceEnvironment)
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: received.path) }, timeout: 10))
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        XCTAssertTrue(element("continue-response-button").waitToExist(timeout: 15), "The window should show the turn as paused once the daemon settles it.")
+        XCTAssertTrue(element("send-message-button").waitToExist(timeout: 15), "The window should show the turn as paused once the daemon settles it.")
         let stopped = try XCTUnwrap(try runCLI(["conversation", "runtime"], extraEnvironment: graceEnvironment)["result"] as? [String: Any])
         XCTAssertFalse((stopped["activeThreadIDs"] as? [String] ?? []).contains(threadID))
         XCTAssertTrue((stopped["interruptedThreadIDs"] as? [String] ?? []).contains(threadID))

@@ -1212,7 +1212,7 @@ extension LinuxUIFixture {
             FileManager.default.fileExists(atPath: claude.path + ".interrupt-received")
         }
         try Data().write(to: URL(fileURLWithPath: claude.path + ".interrupt-release"))
-        _ = try waitFor("continue-response-button", timeout: .seconds(15))
+        _ = try waitFor("send-message-button", timeout: .seconds(15))
         try backToBoard()
 
         // New Task, with the composer's provider and model pickers.

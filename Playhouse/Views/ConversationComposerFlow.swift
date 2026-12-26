@@ -588,7 +588,7 @@ extension TaskConversationView {
         // not the handoff it was sent with.
         let restorableDraft = startsImplementation ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : freeformText
         let usesComposerDraft = overrideText == nil
-        // A one-click message (a suggestion, Continue, a goal resume) sends only its own text;
+        // A one-click message (a suggestion, a goal resume) sends only its own text;
         // the unsent comments wait for the user's next typed send, as the draft does.
         let pendingAnnotations = usesComposerDraft ? unsentAnnotations : []
         // An empty Goal still goes to the bridge, which explains the length rule.
@@ -695,8 +695,6 @@ extension TaskConversationView {
         if usesComposerDraft { pendingImages = [] }
         // Question IDs can repeat across turns.
         answeredUserInputRequestIDs.removeAll()
-        let wasPausedBeforeSend = hasPausedResponse
-        hasPausedResponse = false
         isPausingResponse = false
         sendGeneration += 1
         let generation = sendGeneration
@@ -778,14 +776,8 @@ extension TaskConversationView {
                 if messages.first(where: { $0.id == assistantMessageID })?.text.isEmpty == true {
                     messages.removeAll { $0.id == assistantMessageID }
                 }
-                // A turn that finished despite a late stop has nothing left to continue. A
-                // followed turn (one the daemon reattached) ends without an error when the
-                // stop lands, so the daemon's state tells the two apart.
+                // Refresh the provider state before settling a local stop.
                 if sendGeneration == generation, isPausingResponse { await conversationRuntime.refresh() }
-                if sendGeneration == generation,
-                   !(isPausingResponse && conversationRuntime.wasLastTurnInterrupted(threadID: task.activeConversationID ?? "")) {
-                    hasPausedResponse = false
-                }
                 isStoppingTurnForGoal = false
                 isComposerFocused = true
             } catch {
@@ -812,7 +804,7 @@ extension TaskConversationView {
                     // A goal pause or clear ended the goal's turn; the goal row shows what is left.
                 } else if !stoppedBeforeStart,
                    isPausingResponse || conversationRuntime.wasLastTurnInterrupted(threadID: task.activeConversationID ?? "") {
-                    hasPausedResponse = true
+                    // A user interrupt ends the turn without a send error.
                 } else if !stoppedBeforeStart, let deliveredHistory = await historyIfSendReachedConversation(text, after: sendAnchorID) {
                     // The send failed after its prompt was saved to the conversation (for example,
                     // Codex exited after the turn started). Returning it to the composer would save
@@ -867,12 +859,7 @@ extension TaskConversationView {
                             persistDraft(ifCurrentDraftEditedAt: restored?.draftEditedAt)
                         }
                     }
-                    // A stop before the agent started is what the user asked for: the message
-                    // is back in the composer and the conversation is where it was before it,
-                    // still resumable when this was the Continue of an earlier stopped turn.
-                    if stoppedBeforeStart {
-                        hasPausedResponse = wasPausedBeforeSend
-                    } else {
+                    if !stoppedBeforeStart {
                         errorMessage = error.localizedDescription
                     }
                 }
@@ -881,6 +868,12 @@ extension TaskConversationView {
 
             guard sendGeneration == generation else { return }
             isResponding = false
+            // A question can arrive and be interrupted between runtime snapshots.
+            if let request = userInputRequest,
+               let history = try? await conversationManager.history(taskID: task.id, messageLimit: 1),
+               sendGeneration == generation, userInputRequest == request, history.pendingUserInputRequest == nil {
+                userInputRequest = nil
+            }
             // A daemon restart can end this window's send stream while the provider turn
             // continues. Refreshing history reconnects the editor to that turn.
             if let recoveryError = pluginBridgeRecoveryError, errorMessage == recoveryError {

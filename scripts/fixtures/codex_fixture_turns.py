@@ -71,7 +71,9 @@ def start_turn(runtime, _session_state, message):
             _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + ".resolve-ready")
             _session_state.resume = runtime.Path(str(runtime.sys.argv[0]) + ".resolve-continue")
             _session_state.ready.write_text("Codex task-title turn is active.\n", encoding="utf-8")
-            _session_state.deadline = runtime.time.monotonic() + 30
+            # GTK reopens the task and inspects the pending title before releasing this turn.
+            # A slow accessibility bus can take longer than 30 seconds for that round trip.
+            _session_state.deadline = runtime.time.monotonic() + (120 if "-navigation-title-success-wait" in _session_state.mode else 30)
             while not _session_state.resume.exists() and runtime.time.monotonic() < _session_state.deadline:
                 _session_state.drain_pending_stdin()
                 runtime.time.sleep(0.02)

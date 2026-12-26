@@ -34,19 +34,8 @@ extension LinuxUIFixture {
         }
     }
 
-    /// Types `text` and sends it, as the macOS `sendFromComposer`: a stopped response keeps
-    /// Continue as the composer's button even with a draft, and Continue sends its own message,
-    /// so Return sends what was typed. (The Linux `sendFromComposer` presses Continue instead.)
     func sendTypedFromComposer(_ text: String) throws {
-        let composer = try waitFor("message-composer", timeout: .seconds(15))
-        try waitForConversationLoad()
-        try click(composer)
-        try type(text)
-        if let send = try? waitFor("send-message-button", timeout: .seconds(3)) {
-            try click(send)
-        } else {
-            try keys("Return")
-        }
+        try sendFromComposer(text)
     }
 
     /// The screen rectangle of the character `offset` from the start of text control `id` (from
@@ -147,10 +136,10 @@ extension LinuxUIFixture {
         let stop = try waitFor("pause-response-button", timeout: .seconds(10)) { $0.enabled }
         try click(stop)
         // The window shows the stop at once, while the provider still holds its acknowledgment.
-        _ = try waitFor("continue-response-button", timeout: .seconds(2))
+        _ = try waitFor("send-message-button", timeout: .seconds(2))
         try assert(try query("pause-response-button") == nil, "Stop should be gone as soon as it is clicked.")
         try attach("Stop shows at once before \(provider) acknowledges")
-        try attach("The Continue button before \(provider) acknowledges", elementID: "continue-response-button")
+        try attach("The Send button before \(provider) acknowledges", elementID: "send-message-button")
         try waitUntil(timeout: .seconds(5), "The task should move to Waiting Response immediately after Stop.") {
             (try? self.taskRecord(id: taskID)?["status"] as? String) == "Waiting Response"
         }

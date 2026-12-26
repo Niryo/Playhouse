@@ -298,17 +298,13 @@ extension LinuxUIFixture {
         _ = try waitFor("task-card-\(id)") { $0.name == title }
     }
 
-    /// Types into the composer and sends, or continues a task that waits on a response.
+    /// Types into the composer and sends.
     func sendFromComposer(_ text: String) throws {
         let composer = try waitFor("message-composer", timeout: .seconds(15))
         try waitForConversationLoad()
         try click(composer)
         try type(text)
-        if let send = try? waitFor("send-message-button", timeout: .seconds(3)) {
-            try click(send)
-        } else {
-            try click(waitFor("continue-response-button"))
-        }
+        try click(waitFor("send-message-button") { $0.enabled })
     }
 
     /// Selects a question option by its visible label, as a reader clicks it.
