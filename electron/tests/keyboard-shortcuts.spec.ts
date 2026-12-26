@@ -55,6 +55,16 @@ test('test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints', async
   await expect(page.getByTestId('board-title')).toBeHidden()
   await expect(page.getByTestId(`task-card-${work.id}`)).toHaveCount(1)
 
+  // In the new task: Shift-Command-R opens the Add repository picker and Escape closes it.
+  await expect(page.getByTestId('add-conversation-repository-button')).toBeVisible({ timeout: 5_000 })
+  await expectHint(page, 'add-conversation-repository-button', `Add a repository (${keys('⇧⌘R', 'Shift+Ctrl+R')})`)
+  await page.keyboard.press(`Shift+${cmd}+KeyR`)
+  const repositorySearch = page.getByTestId('conversation-repository-search')
+  await expect(repositorySearch, 'Shift-Command-R opens the Add repository picker.').toBeVisible({ timeout: 5_000 })
+  await capture(page, 'repository-picker-opened.png')
+  await page.keyboard.press('Escape')
+  await expect(repositorySearch, 'Escape closes the picker.').toBeHidden({ timeout: 5_000 })
+
   // In the new task: the task sidebar, the Skills page and Back.
   await expectHint(page, 'hide-task-sidebar-button', `Hide sidebar (${keys('⌃⌘S', 'Ctrl+Super+S')})`)
   await page.keyboard.press(`${ctrlBesideCmd}+${cmd}+KeyS`)

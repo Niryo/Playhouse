@@ -512,6 +512,34 @@ package final class WorkspaceManager {
         return BoardTaskRecord(task: record)
     }
 
+    /// The conversation's Add repository picker (and a new task restoring the saved selection):
+    /// the repositories the task doesn't have yet join it as pending records, at once and
+    /// without Git, so their chips show while a turn runs; the next turn creates their
+    /// worktrees. The task's repositories that still exist, in its order, become the saved
+    /// selection the next new task starts with.
+    @discardableResult
+    package func selectRepositories(_ repositoryPaths: [String], for taskID: UUID) async throws -> BoardTaskRecord {
+        guard let taskManager else { throw BridgeCommandError(code: "internal_error", message: "Task manager is unavailable.") }
+        guard !repositoryPaths.isEmpty else {
+            throw BridgeCommandError(code: "invalid_argument", message: "Select at least one repository.")
+        }
+        var selected = try taskManager.taskModel(taskID).repositoryWorktrees.map(\.repositoryPath)
+        var added: [String] = []
+        for path in repositoryPaths.map({ URL(fileURLWithPath: $0).standardizedFileURL.path }) where !selected.contains(path) {
+            selected.append(path)
+            added.append(path)
+        }
+        var record = try BoardTaskRecord(task: taskManager.taskModel(taskID))
+        if !added.isEmpty {
+            record = try await taskManager.addRepositories(taskID, repositoryPaths: added, duringActiveConversation: true)
+        }
+        let available = Self.distinctRepositories(record.repositoryWorktrees).filter {
+            FileManager.default.fileExists(atPath: URL(fileURLWithPath: $0).appendingPathComponent(".git").path)
+        }
+        try settingsManager.setLastSelectedRepositories(available)
+        return record
+    }
+
     @discardableResult
     package func replaceRepositories(_ repositoryPaths: [String], on taskID: UUID) async throws -> BoardTaskRecord {
         guard let taskManager else { throw BridgeCommandError(code: "internal_error", message: "Task manager is unavailable.") }

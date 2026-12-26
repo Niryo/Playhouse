@@ -43,6 +43,22 @@ export class TreeBuilder {
     return { id, type, props, children, events }
   }
 
+  /**
+   * A node whose ID stays the same across rebuilds, whatever comes before it, so a field keeps
+   * its focus and caret while nodes ahead of it change. Keyed IDs are negative, apart from the
+   * counted ones; `key` must be unique within the tree.
+   */
+  keyed(key: string, type: string, props: Record<string, unknown> = {}, children: PluginNode[] = [],
+    handler?: (event: string, value?: string) => void, events?: string[]): PluginNode {
+    let hash = 0
+    for (const char of key) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) | 0
+    // The whole unsigned hash: dropping a bit would merge keys that differ only in their last character.
+    const id = -1 - (hash >>> 0)
+    for (const name of Object.keys(props)) if (props[name] === undefined) delete props[name]
+    if (handler) this.handlers.set(id, handler)
+    return { id, type, props, children, events }
+  }
+
   /** Where a composite puts its own native views (atoms/slots.ts). */
   slot(name: string): PluginNode {
     return { id: this.next++, type: '#slot', text: name }
@@ -186,10 +202,14 @@ export type CardActions = {
 /**
  * TaskItemView: the card's rows (its epic's and labels' tags, the title, the live progress report,
  * a one-time schedule's clock badge, the status message, the time row with a Backlog card's Send
- * arrow while the pointer is over it) and its context menu. The token counter, the CPU meter and
- * the task card plugins' row (pull requests, mode pill) join with their own ports.
+ * arrow while the pointer is over it), the task card plugins' row (the pull request mode pill and
+ * controls, pullRequests.ts) and its context menu. The token counter and the CPU meter join with
+ * their own ports. `plugins` builds the plugin row; `pluginsInline` lays it on a startable Backlog
+ * card's time row, shown like the Send arrow only while the pointer is over the card.
  */
-export function cardTree(task: Task, state: { hovering: boolean; now: number; tags: CardTags }, actions: CardActions): { tree: PluginNode; builder: TreeBuilder } {
+export function cardTree(task: Task, state: {
+  hovering: boolean; now: number; tags: CardTags; plugins?: (b: TreeBuilder) => PluginNode; pluginsInline?: boolean
+}, actions: CardActions): { tree: PluginNode; builder: TreeBuilder } {
   const b = new TreeBuilder()
   const id = task.id
   const canStart = task.offersBacklogStart
@@ -239,6 +259,11 @@ export function cardTree(task: Task, state: { hovering: boolean; now: number; ta
   }
 
   const arrow = () => b.node('Icon', { name: 'arrow.right', size: 10, weight: 'semibold', color: 'text' })
+  const send = () => state.hovering
+    ? b.node('Button', { emphasis: 8, overhang: true, testID: `task-start-button-${id}`, label: 'Send', hint: 'Start this task with its description', help: 'Send for implementation' },
+      [arrow()], event => { if (event === 'onPress') actions.start() }, ['onPress'])
+    : b.node('Button', { emphasis: 8, overhang: true, disabled: true, opacity: 0, passThrough: true, decorative: true }, [arrow()])
+  const inline = state.pluginsInline && state.plugins
   rows.push(b.node('Stack', { axis: 'h', spacing: 6 }, [
     b.node('Icon', { name: 'clock', size: 10, color: 'tertiary', passThrough: true }),
     working
@@ -247,17 +272,23 @@ export function cardTree(task: Task, state: { hovering: boolean; now: number; ta
     ...(canStart ? [
       b.node('Spacer', { minLength: 8 }),
       // The Send arrow shows while the pointer is over the card; a hidden copy keeps its place.
-      state.hovering
-        ? b.node('Button', { emphasis: 8, overhang: true, testID: `task-start-button-${id}`, label: 'Send', hint: 'Start this task with its description', help: 'Send for implementation' },
-          [arrow()], event => { if (event === 'onPress') actions.start() }, ['onPress'])
-        : b.node('Button', { emphasis: 8, overhang: true, disabled: true, opacity: 0, passThrough: true, decorative: true }, [arrow()])
+      // The plugins keep 12 points from the arrow, clear of its hover capsule, and show with it.
+      inline
+        ? b.node('Stack', { axis: 'h', spacing: 12 }, [
+          b.node('Stack', { axis: 'h', opacity: state.hovering ? 1 : 0, passThrough: !state.hovering, decorative: !state.hovering }, [inline(b)]),
+          send()
+        ])
+        : send()
     ] : [])
   ]))
+  if (state.plugins && !inline) rows.push(state.plugins(b))
 
-  const tree = b.node('Card', {
+  // Keyed: a counted ID would follow the number of nodes built before it, so a changed row (a
+  // pull request probe, a link) would remount the whole card under a still pointer and drop its hover.
+  const tree = b.keyed(`task-card-${id}`, 'Card', {
     menu, testID: `task-card-${id}`, label: task.title, hint: 'Open task', fillWidth: true, padding: 14,
     dragText: draggable ? id : undefined
-  }, [b.node('Stack', { axis: 'v', spacing: 10, align: 'leading' }, rows)], (event, value) => {
+  }, [b.keyed(`task-card-rows-${id}`, 'Stack', { axis: 'v', spacing: 10, align: 'leading', fillWidth: true }, rows)], (event, value) => {
     if (event === 'onPress') actions.open()
     else if (event === 'onMenu' && value) actions.menu(value)
     else if (event === 'onHover') actions.hover(value === 'true')

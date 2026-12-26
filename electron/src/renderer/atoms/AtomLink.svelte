@@ -2,12 +2,13 @@
   Link (AtomLink): its children as a link to `url`, drawn as a borderless button: the label in the
   accent color unless it colors itself, a pointing-hand cursor, and with `emphasis` that many
   points of padding around it and an accent capsule that fades in, growing slightly, on hover.
-  Links in the Electron catalog are inert: activating one opens nothing.
+  Links in the Electron catalog are inert: activating one opens nothing. The app's own trees (a pull
+  request's link) set a link opener, which opens the link in the browser.
 -->
 <script lang="ts">
   import AtomChildren from './AtomChildren.svelte'
   import AtomOutline from './AtomOutline.svelte'
-  import { accessibility, css, frameStyle, parentAxis, setParentAxis } from './common'
+  import { accessibility, css, frameStyle, linkOpener, parentAxis, setParentAxis } from './common'
   import type { PluginNode } from './types'
 
   let { node }: { node: PluginNode } = $props()
@@ -17,11 +18,18 @@
   const emphasis = $derived(typeof prop.emphasis === 'number' ? prop.emphasis : undefined)
   const url = $derived(typeof prop.url === 'string' ? prop.url : '')
 
+  const open = linkOpener()
   function inert(event: Event) { event.preventDefault() }
+  function activate(event: MouseEvent) {
+    event.preventDefault()
+    // A link inside a card mustn't also press the card.
+    if (open) event.stopPropagation()
+    if (open && url) open(url)
+  }
 </script>
 
 <a class="ph-atom link" data-atom="Link" href={url || undefined} draggable="false" {...accessibility(prop)}
-  style={css(frameStyle(prop, { axis }))} onclick={inert} onauxclick={inert}>
+  style={css(frameStyle(prop, { axis }))} onclick={activate} onauxclick={inert}>
   <span class="content" class:emphasis={emphasis != null} style={emphasis != null ? `padding:${emphasis}px` : undefined}>
     <AtomChildren nodes={node.children} />
   </span>

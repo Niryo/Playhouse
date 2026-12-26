@@ -180,6 +180,8 @@ package enum CLICommandCatalog {
         command("task repository renew", "<task-id> (--repo <path>|--worktree <path>) [--worktree-branch <branch>]",
                 "After a worktree's pull request merged, start a fresh worktree from the latest merge target.", task),
         command("task repository recent", "<task-id>", "List repositories recently used with tasks.", internalUse),
+        command("task repository select", "<task-id> --repo <path> [--repo <path>...]",
+                "Select repositories as the Add repository picker does: pending until the next turn, and remembered for the next new task.", internalUse),
 
         command("task pr create", "<task-id> [--if-needed] [--title <title>] [--body <text>]", "Open pull requests for the task's worktrees.", task),
         command("task pr link", "<task-id> (--worktree <path>|--repo <path>) --url <pr-url>",
