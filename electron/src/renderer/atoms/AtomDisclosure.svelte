@@ -2,7 +2,8 @@
   Disclosure (AtomDisclosure): a section whose title collapses and expands its children. The
   title is a full-width button (toggleTestID) with a chevron, 10-point semibold in the secondary
   color; a click raises onToggle and the owner flips `collapsed`, which is the truth: the chevron
-  turns and the children slide in and out with the shared motion. The section is one group.
+  turns and the children slide in and out with the shared motion. The section is one group, and
+  the title reports Expanded or Collapsed as its value.
 -->
 <script lang="ts">
   import { Collapsible } from 'bits-ui'
@@ -35,7 +36,8 @@
       <Collapsible.Trigger>
         {#snippet child({ props: triggerProps })}
           <button {...triggerProps} type="button" class="header" data-testid={prop.toggleTestID}
-            aria-label={title} title={collapsed ? `Expand ${title}` : `Collapse ${title}`}>
+            aria-label={title} data-accessibility-value={collapsed ? 'Collapsed' : 'Expanded'}
+            title={collapsed ? `Expand ${title}` : `Collapse ${title}`}>
             <span class="chevron" class:collapsed aria-hidden="true"><PHIcon name="chevron.down" size={8} /></span>
             <span class="title" role="heading" aria-level="3">{title}</span>
           </button>
@@ -43,8 +45,9 @@
       </Collapsible.Trigger>
       <Collapsible.Content forceMount>
         {#snippet child({ props: contentProps })}
-          <!-- The prop, not the primitive's own state, says whether the children show. -->
-          {#if !collapsed}
+          <!-- The prop, not the primitive's own state, says whether the children show; with none
+               there is no content, as SwiftUI's empty group takes no room. -->
+          {#if !collapsed && node.children?.length}
             <div {...contentProps} class="content" style={`gap:${spacing}px`} transition:phSlide>
               <AtomChildren nodes={node.children} />
             </div>
@@ -69,5 +72,6 @@
   .chevron :global(.icon) { filter: drop-shadow(0.45px 0 0 currentColor) drop-shadow(-0.2px 0.3px 0 currentColor); }
   .chevron.collapsed { transform: rotate(180deg); }
   .title { font-size: 10px; font-weight: 600; line-height: var(--ph-line-height); white-space: nowrap; }
-  .content { display: flex; flex-direction: column; align-items: flex-start; }
+  /* As SwiftUI proposes the section's width to its content, so a full-width child spans it. */
+  .content { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; }
 </style>

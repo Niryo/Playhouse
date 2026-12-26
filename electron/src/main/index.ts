@@ -10,9 +10,11 @@ import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
 import { Terminals } from './terminal'
+import { registerUsageHandlers } from './usage-ipc'
 import { watchPaths, watchWorkspace } from './watch'
 import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
 import type { ConversationRuntime, SymbolImage } from '../api'
+import type { AgentUsageReport } from '../agents-types'
 
 /** The daemon's last turn state, for a window that opens after it changed. */
 let latestRuntime: ConversationRuntime | undefined
@@ -267,16 +269,20 @@ app.whenReady().then(() => {
     authorize(event)
     return daemon.pullRequestModes()
   })
-  // The picker's Choose suggestion folder… panel.
+  // The Suggestions from folder panel (SuggestionsFolderPrompt.chooseFolder) that the picker's Change…
+  // and Settings' Choose… open, with the native panel's title, message and button.
   ipcMain.handle('choose-folder', async (event, startingAt) => {
     authorize(event)
     const window = BrowserWindow.fromWebContents(event.sender)
     const options: Electron.OpenDialogOptions = {
-      properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Choose',
-      defaultPath: typeof startingAt === 'string' && startingAt.startsWith('/') ? startingAt : undefined
+      properties: ['openDirectory', 'createDirectory'], title: 'Suggestions from', buttonLabel: 'Use This Folder',
+      message: 'Choose the folder that holds your Git repositories. Playhouse suggests repositories from it.',
+      defaultPath: typeof startingAt === 'string' && startingAt.startsWith('/') ? startingAt : app.getPath('home')
     }
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
-    return result.canceled ? null : result.filePaths[0] ?? null
+    const chosen = result.canceled ? undefined : result.filePaths[0]
+    // As the native panel's standardizedFileURL: /private/tmp, /private/var and /private/etc lose /private.
+    return chosen ? chosen.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, '') : null
   })
   // A pull request link: https only.
   ipcMain.handle('open-external', async (event, url) => {
@@ -430,6 +436,19 @@ app.whenReady().then(() => {
   ipcMain.handle('settings', event => {
     authorize(event)
     return daemon.settings()
+  })
+  // The Settings page: its values, the system prompts and each change (validated in main/settings.ts).
+  ipcMain.handle('general-settings', event => {
+    authorize(event)
+    return daemon.generalSettings()
+  })
+  ipcMain.handle('system-prompts', event => {
+    authorize(event)
+    return daemon.systemPrompts()
+  })
+  ipcMain.handle('change-setting', (event, operation) => {
+    authorize(event)
+    return daemon.changeSetting(operation)
   })
   ipcMain.handle('symbol', (event, name) => {
     authorize(event)
@@ -612,6 +631,49 @@ app.whenReady().then(() => {
     latestRuntime = runtime
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('conversation-runtime', runtime)
   })
+  // The board sidebar's Agents info section (AgentUsageModel): the saved usage is read as the app
+  // launches, and a window's board waits up to 1.5 seconds for that read, as the native board does
+  // (BoardSidebarLaunch), so the agents' blocks come with its first frame; then the daemon's usage
+  // watch pushes every change, and the app reads every account again once per launch (the
+  // plugin's app.launched refresh). Every window gets each report.
+  let latestUsage: AgentUsageReport | undefined
+  let usageRead: () => void = () => {}
+  const firstUsage = new Promise<void>(resolve => { usageRead = resolve })
+  const showUsage = (report: AgentUsageReport) => {
+    // A read and the watch answer on separate connections, so a slow refresh's report can arrive
+    // after a newer pushed one (a failed sign-in, say); the older one must not replace it.
+    if (latestUsage && report.generatedAt < latestUsage.generatedAt) return
+    latestUsage = report
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('agent-usage', report)
+  }
+  const refreshUsage = () => daemon.agentUsage(true).then(showUsage).catch(error => console.warn(String(error)))
+  void daemon.watchAgentUsage(showUsage, usageRead)
+  void firstUsage.then(refreshUsage)
+  ipcMain.handle('agent-usage', async event => {
+    authorize(event)
+    await Promise.race([firstUsage, new Promise(resolve => setTimeout(resolve, 1500))])
+    return latestUsage ?? null
+  })
+  // Log in and Switch account, as the plugin runs them: Codex answers with its sign-in page, which
+  // opens in the browser; every account is read again afterwards, whether or not it worked.
+  ipcMain.handle('agent-account', async (event, action, provider) => {
+    authorize(event)
+    const result = await daemon.agentAccount(action, provider)
+    const url = result.ok ? result.value.loginURL : undefined
+    if (url && /^https?:\/\/[^\s]+$/.test(url)) void shell.openExternal(url).catch(error => console.warn(String(error)))
+    void refreshUsage()
+    return result
+  })
+  ipcMain.handle('agents-info-plugin', event => {
+    authorize(event)
+    return daemon.agentsInfoPlugin()
+  })
+  ipcMain.handle('set-agents-info-collapsed', (event, collapsed) => {
+    authorize(event)
+    return daemon.setAgentsInfoCollapsed(collapsed)
+  })
+  // Token Stats, the raw input sheet and the cards' usage indicators (usage-ipc.ts).
+  registerUsageHandlers(daemon, authorize)
   openWindow()
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) openWindow() })
   // The daemon's plugin services hear the app launch and come to the front, as the native board

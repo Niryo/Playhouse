@@ -37,7 +37,8 @@ stays mounted and live. A task conversation (`shell/TaskView.svelte`) or the Set
 it. While covered, the board is inert, hidden from assistive technology, and its shortcuts are
 off. Back (Cmd-[) shows it again with its scroll positions, the open chat and focus on the control
 that opened the task. New Task creates the pending Untitled task through the shared manager
-(`task new`). Back saves the composer's draft as the task's unsent prompt, discards a new task
+(`task new`). Its conversation opens empty at once, with no history read, and shows its first
+turn (the sent message, the reply, a question form) as soon as it is sent. Back saves the composer's draft as the task's unsent prompt, discards a new task
 nobody added work to (`task delete --if-empty`), and returns.
 
 `shell/shortcuts.ts` mirrors `AppShortcut`. Every shell button with a shortcut names it in its
@@ -129,9 +130,13 @@ rows and provider boundaries. Replies render with markdown-it (raw HTML off, par
 code fences are highlighted by Shiki in a worker (`highlight.worker.ts`: grammars load on
 demand, blocks over 12,000 characters stay plain, a bounded cache), in the native palette.
 Token lines follow `ConversationTokenUsage.line` from the daemon's four recorded counts (its total
-is computed, never sent). Follow-up: `presentation` could ship each line and its tooltip text
-(`ConversationItemTokenUsage.summary` and `.description`) so the formatting lives once, in Core,
-and the window gains the native tooltip it lacks today.
+is computed, never sent), with `lineDescription`'s exact counts as their tooltip: a call's line
+beside a reply's time (wrapping in the chat's narrow column), at the bottom of a Worked for row
+beside its duration or of a progress message, and under an inline call, shown once a collapsing
+row is expanded; a turn's counter under its last reply is a button whose tooltip ends "Click for
+Token Stats" and which opens Token Stats for that turn (`conversation/tokenStats.ts`, whose opener
+the window's Token Stats host registers). Follow-up: `presentation` could ship each line and its
+tooltip text so the formatting lives once, in Core.
 
 `Transcript.svelte` virtualizes the rows with TanStack Virtual, keyed by message and measured as
 they render: opening shows the newest turn from its first message (with filler under a short
@@ -245,7 +250,14 @@ and expands to its objective. Back saves the draft and asks the daemon to name a
 through `diagnostics.record` with an actionID their bridge requests carry, and draft writes record
 `composer.draft` with the `writeRevision` the store's write repeats.
 
-Not yet ported: installing a provider from the menu (Electron 12), the composer in the standalone
+With no provider installed, the provider menu is the Install AI provider button and the model
+picker is hidden; otherwise missing providers are Add entries below the installed ones. Each runs
+`providers.install` (a 10-minute limit), shows a failure as "Couldn't install <product>: …" above
+the box, and switches the task to the installed provider. An unstarted conversation on a missing
+provider moves to an installed one without changing the saved default
+(`loadProviderInstallStatuses(adoptInstalledProvider:)`).
+
+Not yet ported: the composer in the standalone
 chat and review comments sent with a message (Electron 10). The parity matrix records what each
 partial port leaves out.
 
@@ -314,6 +326,73 @@ shell offers Restart in its pane, and a launch the daemon refuses (a missing wor
 error with Try Again. Command-C copies the selection (Control-Shift-C on Linux). node-pty ships
 macOS prebuilds; on Linux it builds from source, which the Linux bundle has to do once Linux runs
 resume. The packaged app unpacks it from the asar.
+
+## Settings
+
+`shell/SettingsPage.svelte` presents Settings as the Linux app does, a page over the board (macOS
+natively opens a Settings window): Back (Escape) and the title, then WorkspaceSettingsView's
+General and System Prompts tabs, which `shell/settings/model.ts` builds from atoms (the tab row as
+GTK's AtomTabs, `workspace-settings-tab-<id>`). General is a grouped form (Stack `layout: "form"`
+and `"section"`): Theme, status sounds, prompt suggestions, the token and CPU usage maxima, context
+compaction and the Suggestions from folder with Choose…/Change…, Clear and the unavailable-folder
+warning. System Prompts shows each prompt in an editor with its Custom or Default status, Reset to
+Default and Save. Every value goes through the daemon's `settings.*` commands, the CLI's, through
+`generalSettings`, `systemPrompts` and `changeSetting` (checked in `src/main/settings.ts`). While
+the page shows, it rereads them every half second, as the native view polls, so a CLI change shows
+at once and a draft being edited is kept. Return saves a number field, and a refusal raises the
+native alert. Choosing a theme refetches the app's settings, which repaints the window. The
+Choose… panel is the system's (titled Suggestions from, with Use This Folder). The macOS-only
+Updates section belongs to the packaging port. The Suggestions from prompt (at launch, and for a
+send or schedule without a folder) isn't ported yet; New Task and the composer work without a
+folder, and the picker's Change… opens the system folder panel, then reopens on the new folder.
+
+## Agents info
+
+The board sidebar's Agents info section (`shell/agents/`) mirrors AgentsInfoView. `main/agents.ts`
+checks the daemon's `usage.get`, `usage.subscribe`, `usage.login` and `usage.switch-account` and
+the `agents-info` plugin state, and accepts only claude, codex and opencode as providers. Main
+reads the saved usage at launch and refreshes every account once per launch. The usage watch
+reconnects with backoff from 200 ms to 5 s and sends every report to every window. A report older
+than the latest by `generatedAt` is dropped, because reads and the watch use separate connections.
+As BoardSidebarLaunch does, a window waits up to 1.5 s for that read before it builds the board, so
+the agent blocks appear in its first frame (`board-sidebar-bottom` has `data-shown-sections` and
+`data-usage-shown`). `model.ts` ports AgentsInfoModel: effective resets, the 80% warning, the
+"Updated … ago" line and the switch confirmation while a task for that provider runs. It builds
+the atom tree with stable keyed IDs. A browser sign-in URL opens through `shell.openExternal`.
+Middle truncation lives in `AtomText`: it measures the text in the page, keeps the full string as
+its text and puts the shortened one in `data-shown-text`.
+
+## Token Stats, raw input and usage indicators
+
+`shell/usage/tokenStats.ts` builds the Token Stats modal (TokenStatsView) as an atom tree: the
+Overview headline figures, the per-tool rollup and per-turn rows, and the token map's Wasters,
+Tools & MCP and Overhead sections. `TokenStatsSheet.svelte` rereads it every two seconds, or once
+for a single turn. `TokenStatsHost.svelte` registers the opener used by the card's context menu,
+the card's counter and the transcript's turn counters (`conversation/tokenStats.ts`).
+`shell/usage/rawInput.ts` and `RawInputSheet.svelte` build the raw input sheet (RawInputViews): the
+final transcript, everything sent, and a single request with its usage and its exact or
+reconstructed label. Rows and an item's text load in pages as the lists scroll. A request exports
+as text or JSON, to the clipboard or to a file opened in the editor. Every read goes through
+validated IPC (`src/main/usage.ts`, `usage-ipc.ts`) to the daemon's `task token-usage`,
+`token-waste`, `raw-input`, `raw-input-text` and `raw-input-export`. A development profile names
+the provider session folders from `CODEX_HOME` and `PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR`, as the native
+DaemonClient does. The board card shows a compact counter of total tokens sent, read from the task
+record's `tokenCounter` (`TaskTokenCounterRecord` in BridgeCore) and colored against
+`tokenUsageColorMax`. It also shows a leading-edge CPU bar fed by the daemon's
+`conversation.cpuUsage.subscribe` stream and colored against `cpuUsageColorMax`. The window
+rereads both maxima on board changes, on focus, and every three seconds while it shows. Follow-ups:
+a daemon settings watch (like `usage.subscribe`) would replace the Settings page's half-second and
+the cards' three-second rereads, and Token Stats could cache its token map by the session files'
+size and modification time (natively too); the agent and heatmap formatting ported from
+AgentsInfoModel and TaskItemModel could move into the daemon's records, as the card counter did.
+
+A task that hits a provider's usage limit shows the daemon's status message in its header (for
+example "Usage limit reached. Continues automatically at 21:26.") in the Blocked color. `schedule
+tick` sends Playhouse's automatic continue, which the transcript shows as an automatic message
+from Playhouse while the composer keeps the draft. A continue that can't start shows its failure
+the same way. The composer's Install AI provider menu installs a missing provider through the daemon's
+`providers.list` and `providers.install` (see Composer).
+MCP server management lives on the Skills, Rules & MCP page and is ported with it (Electron 13).
 
 ## Design system and atoms
 

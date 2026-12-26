@@ -15,6 +15,11 @@ import type {
   ChangeEntry, ChangeInventory, ChangeOperation, FileDiff
 } from '../api'
 
+import type { GeneralSettings, SettingsOperation, SystemPrompt } from '../api'
+import { generalSettings, settingsRequest, systemPrompts } from './settings'
+import { tokenCounter, usageOperations } from './usage'
+import { agentsOperations } from './agents'
+
 import type { profile } from '../../profile.mjs'
 
 /** The most interactions a catalog page replays (CatalogPage resets past it). */
@@ -347,7 +352,11 @@ export function conversationRequest(operation: ConversationOperation): [string, 
       return ['conversation.context-mode.set', { taskID, mode: value.mode }, 15_000]
     case 'provider.set':
       if (!providers.includes(value.provider)) throw Error('Invalid provider')
-      return ['conversation.provider.set', { taskID, provider: value.provider, remembersDefault: true }, turnControlTimeout]
+      return ['conversation.provider.set', { taskID, provider: value.provider, remembersDefault: value.remembersDefault !== false }, turnControlTimeout]
+    // An installer downloads the provider's CLI, which can take minutes.
+    case 'providers.install':
+      if (!providers.includes(value.provider)) throw Error('Invalid provider')
+      return ['providers.install', { provider: value.provider }, 600_000]
     case 'goal': {
       if (!goalActions.includes(value.action)) throw Error('Invalid goal action')
       const objective = value.objective === undefined ? {} : { objective: messageText(value.objective, 'objective') }
@@ -500,6 +509,10 @@ export function conversationResult(operation: string, value: unknown): unknown {
       return (Array.isArray(value) ? value : []).filter((item: any) => providers.includes(item?.provider)).map((item: any) => ({
         provider: item.provider, productName: string(item.productName) ?? item.provider, isInstalled: item.isInstalled === true
       }))
+    case 'providers.install':
+      return providers.includes(record.provider)
+        ? { provider: record.provider, productName: string(record.productName) ?? record.provider, isInstalled: record.isInstalled === true }
+        : null
     case 'stop': return { interrupted: record.interrupted === true, confirmationID: string(record.confirmationID) }
     case 'steer': return { accepted: record.accepted === true, queued: record.queued === true }
     case 'queue.steer': return { text: string(record.text) ?? '', images: images(record.images), accepted: record.queued !== true }
@@ -662,7 +675,10 @@ export function task(value: unknown): Task {
     linkedPullRequests: (Array.isArray(record.linkedPullRequests) ? record.linkedPullRequests : [])
       .map(linkedPullRequest).filter((item): item is LinkedPullRequest => item !== undefined),
     workspaceRoots: paths(record.workspaceRoots),
-    scheduleSourceTaskID: isID(record.scheduleSourceTaskID) ? record.scheduleSourceTaskID as string : undefined
+    scheduleSourceTaskID: isID(record.scheduleSourceTaskID) ? record.scheduleSourceTaskID as string : undefined,
+    // The card's usage indicators: its token counter, and the conversation its CPU sample is keyed by.
+    tokenCounter: tokenCounter(record.tokenCounter),
+    conversationID: text(({ codex: record.codexThreadID, claude: record.claudeSessionID, opencode: record.openCodeSessionID } as Record<string, unknown>)[conversationProvider as string])
   }
 }
 
@@ -876,6 +892,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (variables[name]) fixture[argument] = variables[name]!
     }
     if (variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR) fixture.__claudeConfigDirectory = variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR
+    // A test's installer fixture, which the daemon runs instead of the network installer only in a test bundle.
+    if (variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER) fixture.__providerInstaller = variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER
   }
   // DaemonClient.Configuration: the caller's Codex home, so the window, the CLI and the daemon
   // share one Codex app-server and read the same threads.
@@ -993,8 +1011,21 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
   function requireID(taskID: unknown) {
     if (!isID(taskID)) throw Error('Invalid task')
   }
+  // Token Stats, the raw input sheet and the card's usage indicators (usage.ts). A development
+  // profile names the provider session folders its fixture turns wrote, as the native window's
+  // DaemonClient does from CODEX_HOME and PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR.
+  const sessionHomes: Record<string, string> = {}
+  if ('defaultsSuite' in fields) {
+    if (variables.CODEX_HOME) sessionHomes.__codexHome = variables.CODEX_HOME
+    if (variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR) sessionHomes.__claudeConfigDirectory = variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR
+  }
+  const usage = usageOperations(request, stream, async () => { await startup }, sessionHomes, outcome)
+  // The board sidebar's Agents info section: plan usage and accounts (agents.ts).
+  const agents = agentsOperations(request, stream, async () => { await startup }, outcome)
 
   return {
+    ...usage,
+    ...agents,
     /** The board's columns: every task but the Done ones, which the archive pages. */
     tasks: () => list({ active: true }),
     async doneTasks(offset: number, limit: number): Promise<Task[]> {
@@ -1127,6 +1158,22 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       const result = await request('settings.get') as { appearance?: unknown }
       if (result?.appearance !== 'dark' && result?.appearance !== 'light') throw Error('Invalid settings')
       return { appearance: result.appearance }
+    },
+    /** Settings ▸ General and System Prompts (main/settings.ts), through the same settings manager as the CLI. */
+    async generalSettings(): Promise<GeneralSettings> {
+      await startup
+      return generalSettings(await request('settings.get'))
+    },
+    async systemPrompts(): Promise<SystemPrompt[]> {
+      await startup
+      return systemPrompts(await request('settings.prompts'))
+    },
+    changeSetting(operation: SettingsOperation): Promise<Outcome<unknown>> {
+      const [command, args] = settingsRequest(operation)
+      return outcome(async () => {
+        await startup
+        return await request(command, undefined, args)
+      })
     },
     async workspaceSettings(): Promise<WorkspaceSettings> {
       await startup

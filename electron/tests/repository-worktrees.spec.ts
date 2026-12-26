@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { git } from './support/git'
-import { conversationTurnLock, holdLock } from './support/locks'
+import { conversationTurnLock, holdLock, taskOperationLock } from './support/locks'
 import { expect, fixtureTaskPrompt, repositoryRoot, test, type Playhouse } from './support/playhouse'
 import { completeTaskWithFixtureAnswers } from './support/turns'
 
@@ -962,4 +962,183 @@ test('test_task_roots_set_get_order_deduplication_and_validation', async ({ play
   expect(fresh.contextFolders).toEqual([playhouse.stored(custom)])
   expect(fresh.repositoryWorktrees ?? []).toHaveLength(0)
   await attachScreenshot(page, ROOTS, 'edited-ordered-folders-in-task-conversation')
+})
+
+const SETTINGS = 'test_task_repository_settings_validate_persist_and_lock_after_start'
+// case-contract: test_task_repository_settings_validate_persist_and_lock_after_start | Pending repository branch, merge-from, and merge-to settings wait for an active conversation turn, then persist across fresh CLI/XPC reads; a field saved while the repository's default branch-from and merge target are still being worked out waits for them and saves the typed value alongside the resolved defaults; invalid settings leave prior values intact, and settings are locked after worktree creation. Each setting is edited in place: the pencil beside a value opens an inline field with a checkmark that saves only that field and keeps the editor open on the saved value, and clicking outside the field or pressing Escape dismisses the edit without saving. The settings popover is wider than before with a larger title, and the repository chip's remove button is a larger target.
+test('test_task_repository_settings_validate_persist_and_lock_after_start', async ({ playhouse }) => {
+  test.setTimeout(240_000)
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
+  const primary = playhouse.repository('primary')
+  // The native fixture's distinct branch-source commit, a valid branch-from and merge target.
+  git(primary, 'update-ref', 'refs/heads/branch-source', trimmed(primary, 'commit-tree', 'main^{tree}', '-p', 'main', '-m', 'Create distinct branch-from fixture commit'))
+  const app = await playhouse.launch()
+  const page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  const el = (id: string) => page.getByTestId(id)
+  const title = 'Repository settings through UI'
+  const taskID = createTask(playhouse, title, '--repo', primary)
+  await openTask(page, title)
+  const badge = el('conversation-repository-badge-primary')
+  await expect(badge).toBeVisible({ timeout: 5_000 })
+  const removeBadge = (await el('remove-conversation-repository-primary').boundingBox())!
+  expect(removeBadge.width, "The repository chip's remove button should be an easy target.").toBeGreaterThanOrEqual(20)
+  expect(removeBadge.height, "The repository chip's remove button should be an easy target.").toBeGreaterThanOrEqual(20)
+  await attachScreenshot(page, SETTINGS, 'repository-chip-with-enlarged-remove-button')
+
+  // Opening the settings works the defaults out; holding the task's operation lock keeps them
+  // from being saved, so a field saved meanwhile has to wait for them.
+  const undecided = repositoryRecord(playhouse, taskID, primary)!
+  expect(undecided.branchFrom).toBe('')
+  expect(undecided.mergeTarget ?? null).toBeNull()
+  const operationLock = await holdLock(taskOperationLock(playhouse.dataDirectory, taskID))
+  const error = el('codex-chat-error')
+  try {
+    await badge.click()
+    const branchValue = el('conversation-repository-branch-value')
+    await expect(branchValue).toBeVisible({ timeout: 5_000 })
+    await expect(el('conversation-repository-branch-edit')).toBeVisible()
+    await sleep(500)
+    expect(repositoryRecord(playhouse, taskID, primary)?.branchFrom, "The defaults can't be saved while the task's operation lock is held.").toBe('')
+    await el('conversation-repository-branch-edit').click()
+    await replaceText(page, 'conversation-repository-branch', 'saved-before-defaults')
+    await el('conversation-repository-branch-save').click()
+    await sleep(250)
+    expect(repositoryRecord(playhouse, taskID, primary)?.branch).toBe('auto')
+    await expect(error, 'A field saved before the defaults are known must wait for them, not fail.').toHaveCount(0)
+  } finally {
+    await operationLock.release()
+  }
+  await expectRepositoryValue(playhouse, taskID, primary, 'branch', 'saved-before-defaults')
+  await expectRepositoryValue(playhouse, taskID, primary, 'branchFrom', 'main')
+  await expectRepositoryValue(playhouse, taskID, primary, 'mergeTarget', 'main')
+  await expect(el('conversation-repository-branch-from-value'), 'The popover should show the resolved branch-from once it is saved.').toHaveText('main', { timeout: 5_000 })
+  await expect(el('conversation-repository-branch-value')).toHaveText('saved-before-defaults')
+  await expect(error).toHaveCount(0)
+  await attachScreenshot(page, SETTINGS, 'a-branch-saved-before-the-defaults-resolved-keeps-them')
+  const initialBranch = 'saved-before-defaults'
+  const initialBranchFrom = 'main'
+  const settingsTitle = el('conversation-repository-settings-title')
+  const branchValue = el('conversation-repository-branch-value')
+  const branchEdit = el('conversation-repository-branch-edit')
+  expect((await settingsPopover(page).boundingBox())!.width, 'The repository settings popover should be roomier than before.').toBeGreaterThanOrEqual(340)
+  expect((await settingsTitle.boundingBox())!.height, 'The repository settings title should use a larger font.').toBeGreaterThanOrEqual(17)
+  const valueBox = (await branchValue.boundingBox())!, editBox = (await branchEdit.boundingBox())!
+  expect(editBox.x - (valueBox.x + valueBox.width), 'The edit pencil should sit right beside its value.').toBeLessThan(6)
+  expect(editBox.width, 'The edit pencil should be an easy target.').toBeGreaterThanOrEqual(20)
+  await expect(el('save-conversation-repository-button'), 'Per-field checkmarks replace the popover-wide Save button.').toHaveCount(0)
+  await expect(el('remove-conversation-repository-button'), 'Removal moved from the popover to the repository chip badge.').toHaveCount(0)
+  await attachScreenshot(page, SETTINGS, 'repository-settings-popover-with-pencils-beside-each-value')
+  await attachElementScreenshot(settingsPopover(page), SETTINGS, 'repository-branch-value-and-edit-pencil')
+
+  await branchEdit.click()
+  const branchField = el('conversation-repository-branch')
+  const branchSave = el('conversation-repository-branch-save')
+  await expect(branchField).toBeVisible({ timeout: 5_000 })
+  await expect(branchSave, 'Editing a value should show a confirmation checkmark.').toBeVisible()
+  const fieldBox = (await branchField.boundingBox())!, saveBox = (await branchSave.boundingBox())!
+  expect(saveBox.x, "The checkmark should sit inside the field's trailing edge.").toBeGreaterThan(fieldBox.x)
+  expect(Math.abs(saveBox.y + saveBox.height / 2 - (fieldBox.y + fieldBox.height / 2)), 'The checkmark should be inside the field.').toBeLessThan(6)
+  await expect(el('conversation-repository-branch-from-save'), 'Only the field being edited shows a checkmark.').toHaveCount(0)
+  await replaceText(page, 'conversation-repository-branch', 'invalid branch')
+  await attachScreenshot(page, SETTINGS, 'inline-branch-edit-with-its-confirmation-checkmark')
+  await attachElementScreenshot(branchField, SETTINGS, 'inline-branch-field-and-confirmation-control')
+  await branchSave.click()
+  await expect(error, 'Invalid branch settings should be shown in the conversation.').toBeVisible({ timeout: 10_000 })
+  expect(repositoryRecord(playhouse, taskID, primary)?.branch).toBe(initialBranch)
+  await expect(branchField, 'A rejected value should stay open for correction.').toBeVisible()
+
+  const reservation = await holdLock(conversationTurnLock(playhouse.dataDirectory, taskID))
+  try {
+    await replaceText(page, 'conversation-repository-branch', 'conversation-edited')
+    await branchSave.click()
+    await sleep(250)
+    expect(repositoryRecord(playhouse, taskID, primary)?.branch,
+      'Repository settings should remain unchanged while a conversation turn holds its reservation.').toBe(initialBranch)
+  } finally {
+    await reservation.release()
+  }
+  await expectRepositoryValue(playhouse, taskID, primary, 'branch', 'conversation-edited')
+  await expect(branchField, 'A confirmed value should leave edit mode.').toHaveCount(0, { timeout: 10_000 })
+  await expect(branchValue, 'The editor should stay open on the saved value.').toHaveText('conversation-edited')
+
+  const branchFromField = el('conversation-repository-branch-from')
+  const branchFromValue = el('conversation-repository-branch-from-value')
+  await el('conversation-repository-branch-from-edit').click()
+  await expect(branchFromField).toBeVisible({ timeout: 5_000 })
+  await replaceText(page, 'conversation-repository-branch-from', 'discarded-edit')
+  // The title lets clicks through to its header row, as the native click at its centre lands outside the field.
+  await settingsTitle.click({ force: true })
+  await expect(branchFromField, 'Clicking outside the field should dismiss the edit.').toHaveCount(0, { timeout: 5_000 })
+  await expect(branchFromValue, 'A dismissed edit must not change the shown value.').toHaveText(initialBranchFrom)
+  await sleep(250)
+  expect(repositoryRecord(playhouse, taskID, primary)?.branchFrom, 'A dismissed edit must not be saved.').toBe(initialBranchFrom)
+  await attachScreenshot(page, SETTINGS, 'clicking-outside-the-field-dismisses-the-edit-unsaved')
+
+  await el('conversation-repository-branch-from-edit').click()
+  await expect(branchFromField).toBeVisible({ timeout: 5_000 })
+  await replaceText(page, 'conversation-repository-branch-from', 'escaped-edit')
+  await page.keyboard.press('Escape')
+  await expect(branchFromField, 'Escape should dismiss the edit.').toHaveCount(0, { timeout: 5_000 })
+  await expect(branchFromValue, 'An escaped edit must not change the shown value.').toHaveText(initialBranchFrom)
+  await sleep(250)
+  expect(repositoryRecord(playhouse, taskID, primary)?.branchFrom, 'An escaped edit must not be saved.').toBe(initialBranchFrom)
+  await attachScreenshot(page, SETTINGS, 'escape-dismisses-the-edit-unsaved')
+
+  await el('conversation-repository-branch-from-edit').click()
+  await expect(branchFromField).toBeVisible({ timeout: 5_000 })
+  await replaceText(page, 'conversation-repository-branch-from', 'branch-source')
+  await el('conversation-repository-branch-from-save').click()
+  await expectRepositoryValue(playhouse, taskID, primary, 'branchFrom', 'branch-source')
+  expect(repositoryRecord(playhouse, taskID, primary)?.branch, 'Saving one field must keep the others.').toBe('conversation-edited')
+  await expect(branchFromField).toHaveCount(0, { timeout: 5_000 })
+
+  const mergeTargetField = el('conversation-repository-merge-target')
+  const mergeTargetSave = el('conversation-repository-merge-target-save')
+  await el('conversation-repository-merge-target-edit').click()
+  await expect(mergeTargetField).toBeVisible({ timeout: 5_000 })
+  await replaceText(page, 'conversation-repository-merge-target', 'branch-source')
+  await mergeTargetSave.click()
+  await expectRepositoryValue(playhouse, taskID, primary, 'mergeTarget', 'branch-source')
+  await expect(mergeTargetField).toHaveCount(0, { timeout: 5_000 })
+  await el('conversation-repository-merge-target-edit').click()
+  await expect(mergeTargetField).toBeVisible({ timeout: 5_000 })
+  await replaceText(page, 'conversation-repository-merge-target', 'missing-local-branch')
+  await mergeTargetSave.click()
+  await expect(error, 'An invalid merge target should be shown in the conversation.').toBeVisible({ timeout: 10_000 })
+  expect(repositoryRecord(playhouse, taskID, primary)?.mergeTarget, 'Rejecting an invalid merge target must preserve the saved value.').toBe('branch-source')
+  await replaceText(page, 'conversation-repository-merge-target', 'branch-source')
+  await mergeTargetSave.click()
+  await expectRepositoryValue(playhouse, taskID, primary, 'mergeTarget', 'branch-source')
+  await expect(mergeTargetField, 'A successful save should leave edit mode.').toHaveCount(0, { timeout: 5_000 })
+  await attachScreenshot(page, SETTINGS, 'saved-repository-settings-stay-visible-in-the-open-popover')
+
+  // Reopen the popover so the values come from the saved record.
+  await el('task-view-title').click()
+  await expect(branchValue, 'Clicking outside the popover should close it.').toHaveCount(0, { timeout: 5_000 })
+  await badge.click()
+  await expect(branchValue).toHaveText('conversation-edited', { timeout: 5_000 })
+  await expect(branchFromValue).toHaveText('branch-source')
+  await expect(el('conversation-repository-merge-target-value')).toHaveText('branch-source')
+  expect(repositoryRecord(playhouse, taskID, primary)?.isPending).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(branchValue).toHaveCount(0, { timeout: 5_000 })
+
+  // Manual mode keeps Review from publishing the task branch through an unfixtured gh.
+  setPullRequestMode(playhouse, taskID, 'manual')
+  await completeTaskWithFixtureAnswers(playhouse, page, taskID)
+  await expect.poll(() => repositoryRecord(playhouse, taskID, primary)?.isPending, { timeout: 10_000 }).toBe(false)
+  await badge.click()
+  await expect(el('conversation-repository-settings-locked')).toBeVisible({ timeout: 5_000 })
+  await expect(el('conversation-repository-branch-edit')).toHaveCount(0)
+  await expect(el('conversation-repository-branch-save')).toHaveCount(0)
+  await attachScreenshot(page, SETTINGS, 'repository-settings-locked-after-the-task-starts')
+  const locked = playhouse.cliFailure('task', 'repository', 'edit', taskID, '--repo', primary, '--branch', 'changed-after-start',
+    '--branch-from', 'branch-source', '--merge-target', 'branch-source')
+  expect(locked.code).toBe('invalid_transition')
+  const final = repositoryRecord(playhouse, taskID, primary)!
+  expect(final.branch).toBe('conversation-edited')
+  expect(final.branchFrom).toBe('branch-source')
+  expect(final.mergeTarget).toBe('branch-source')
+  expect(final.isPending).toBe(false)
 })

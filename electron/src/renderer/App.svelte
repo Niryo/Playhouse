@@ -7,11 +7,13 @@
   import { onMount } from 'svelte'
   import type { Outcome, Task } from '../api'
   import { applyTheme, currentPlatform } from './design/theme'
+  import { agentUsage } from './shell/agents/usage.svelte'
   import Board from './shell/Board.svelte'
   import { Navigation } from './shell/navigation.svelte'
   import SettingsPage from './shell/SettingsPage.svelte'
   import TaskView from './shell/TaskView.svelte'
   import TitleBar from './shell/TitleBar.svelte'
+  import TokenStatsHost from './shell/usage/TokenStatsHost.svelte'
 
   const client = new QueryClient()
   const queryKey = ['tasks']
@@ -37,6 +39,10 @@
     if (appearance) applyTheme(appearance)
   })
 
+  // The board waits for the usage its sidebar's Agents info section shows, 1.5 seconds at the most,
+  // so the agents' blocks come with its first frame (BoardSidebarLaunch).
+  let sidebarReady = $state(false)
+  void agentUsage.prepared().then(() => { sidebarReady = true })
   const nav = new Navigation()
   const linux = currentPlatform() === 'linux'
   let title = $state('')
@@ -89,7 +95,9 @@
   <TitleBar {title} {linux} {debug} openSettings={() => nav.openPage('settings')} />
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
-      <Board {nav} tasks={board.data} epics={epics.data} labels={labels.data} {connection} {creating} {newTask} {refresh} />
+      {#if sidebarReady}
+        <Board {nav} tasks={board.data} epics={epics.data} labels={labels.data} {connection} {creating} {newTask} {refresh} />
+      {/if}
     </div>
     {#if openTask && taskReady}
       {#key openTask.id}
@@ -98,7 +106,8 @@
         </div>
       {/key}
     {/if}
-    {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} />{/if}
+    {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} {refresh} />{/if}
+    <TokenStatsHost />
   </div>
 </div>
 

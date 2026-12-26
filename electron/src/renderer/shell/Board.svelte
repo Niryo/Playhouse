@@ -23,6 +23,7 @@
   import TreeSheet from './board/TreeSheet.svelte'
   import { backlogEpics, epicListTree, epicPickerTree, labelsTree, type BacklogEpic, type CardTags } from './board/organize'
   import ScheduledTasks from './board/ScheduledTasks.svelte'
+  import AgentsInfo from './agents/AgentsInfo.svelte'
   import ChatPanel from './ChatPanel.svelte'
   import DoneArchive from './DoneArchive.svelte'
   import type { Navigation } from './navigation.svelte'
@@ -284,6 +285,7 @@
         <ScheduledTasks {nav} shown={scheduledShown && !nav.boardCovered} toggle={shown => { scheduledShown = shown }}
           newTask={async () => { scheduledShown = false; const result = await newTask('recurring'); if (result && !result.ok) saveFailed(result.message) }} />
       </div>
+      <AgentsInfo {tasks} confirm={model => { alert = model }} />
     </nav>
     <div class="lane" role="presentation" onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}>
       <!-- Not a tab stop of its own: Tab goes from the sidebar straight to the first card. -->

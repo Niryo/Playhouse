@@ -13,7 +13,7 @@
   import type { ConversationActivity } from '../../api'
   import PHIcon from '../design/PHIcon.svelte'
   import type { TranscriptStore } from './store.svelte'
-  import { resultNoteCaption, tokenLine } from './timeline'
+  import { callTokenDescription, resultNoteCaption, tokenLine } from './timeline'
 
   let { store, call }: { store: TranscriptStore; call: ConversationActivity } = $props()
 
@@ -77,7 +77,9 @@
       </div>
     {/if}
     {#if call.callTokenUsage && (!expandable || expanded)}
-      <span class="tokens" data-testid={`conversation-item-token-usage-${call.id}`}>{tokenLine(call.callTokenUsage.usage, call.callTokenUsage.calls)}</span>
+      {@const line = tokenLine(call.callTokenUsage.usage, call.callTokenUsage.calls)}
+      <span class="tokens" data-testid={`conversation-item-token-usage-${call.id}`} aria-label={line}
+        title={callTokenDescription(call.callTokenUsage.usage, call.callTokenUsage.calls)}>{line}</span>
     {/if}
   </div>
 </div>
@@ -110,5 +112,6 @@
   .text.clamped { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .divider { height: 1px; background: color-mix(in srgb, var(--ph-color-separator) 35%, transparent); }
   .note { font-size: 11px; color: var(--ph-color-secondary); overflow-wrap: anywhere; }
-  .tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); }
+  .tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

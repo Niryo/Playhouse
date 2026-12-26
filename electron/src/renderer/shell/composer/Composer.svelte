@@ -214,11 +214,20 @@
       primary = { kind: 'send', disabled, help: 'Send message', label: 'Send message', value: '', testID: 'send-message-button' }
     }
     const canSwitch = c.canSwitchProvider(readOnly) && !done
+    // Before the daemon answers every provider is listed, as is the task's own if it was uninstalled.
     const installed = c.installs.length ? c.installs.filter(install => install.isInstalled || install.provider === c.provider).map(install => install.provider)
       : Object.keys(providerNames)
     const providerItems: ComposerItem[] = installed.map(id => ({
       id, title: providerNames[id], checked: id === c.provider, help: `Run this task's next turns with ${providerNames[id]}`, testID: `conversation-provider-${id}`
     }))
+    // The missing providers, each an install entry ("Add Claude" once one is installed).
+    const awaitingInstall = c.awaitingInstall
+    const installItems: ComposerItem[] = c.missingProviders.map(id => ({
+      id: `install:${id}`, title: awaitingInstall ? providerNames[id] : `Add ${providerNames[id]}`, checked: false, icon: 'arrow.down.circle',
+      help: `Install ${c.installs.find(install => install.provider === id)?.productName ?? providerNames[id]} with its official installer`,
+      testID: `conversation-provider-install-${id}`
+    }))
+    const installingTitle = c.installing ? `Installing ${providerNames[c.installing]}…` : undefined
     const pickerModel = c.pickerOpen ? c.pickerModel : c.modelID
     const pickerEffort = c.pickerOpen ? c.pickerEffort : c.effort
     const plan = c.mode === 'plan'
@@ -242,12 +251,15 @@
         help: startReason ?? 'Switch to Code mode and start implementing this plan, with any text you typed as instructions',
         value: startReason ?? 'Available', unavailableReason: startReason, reasonColor: 'orange', reasonDisabled: readOnly
       } : undefined,
-      provider: {
-        title: providerNames[c.provider] ?? c.provider, value: c.provider, label: `Provider: ${providerNames[c.provider] ?? c.provider}`,
+      provider: awaitingInstall ? {
+        title: installingTitle ?? 'Install AI provider', value: 'none', label: installingTitle ?? 'Install AI provider',
+        help: 'Install an AI provider to run this task', enabled: !c.installing, items: [], installItems, color: 'accent'
+      } : {
+        title: installingTitle ?? providerNames[c.provider] ?? c.provider, value: c.provider, label: `Provider: ${providerNames[c.provider] ?? c.provider}`,
         help: canSwitch ? 'Choose which assistant runs this task' : 'Wait for the current turn, questions, and queued follow-ups to finish before switching',
-        enabled: canSwitch, items: providerItems
+        enabled: canSwitch && !c.installing, items: providerItems, installItems
       },
-      model: {
+      model: awaitingInstall ? undefined : {
         name: c.modelName, effort: effortTitles[c.effort], label: `Model: ${c.modelName}, effort: ${effortTitles[c.effort]}`, open: c.pickerOpen,
         models: c.models.map(option => ({ id: option.id, title: option.name, checked: option.id === pickerModel, help: `Select ${option.name}`, testID: `model-option-${option.id}` })),
         effortChoices: c.offeredEfforts.map(value => ({ value, label: effortTitles[value] })), selectedEffort: pickerEffort
@@ -267,7 +279,7 @@
       toggleGoal: () => c.toggleGoal(),
       startImplementing: () => void c.send({ startsImplementation: true }),
       showRepositoryPicker,
-      provider: id => void c.switchProvider(id),
+      provider: id => void (id.startsWith('install:') ? c.installProvider(id.slice('install:'.length)) : c.switchProvider(id)),
       toggleModelPicker: () => void c.togglePicker(),
       dismissModelPicker: () => void c.closePicker(),
       selectModel: id => c.selectModel(id),

@@ -196,22 +196,31 @@ export function idleTimeText(task: Task): string {
 
 export type CardActions = {
   open: () => void
-  /** A context menu item: done, review, epic, labels, rename or delete. */
+  /** A context menu item: done, review, epic, labels, rename, stats or delete. */
   menu: (id: string) => void
   start: () => void
   hover: (inside: boolean) => void
+  /** The token counter: opens Token Stats, as the menu's Token Stats does. */
+  showTokenStats?: () => void
+}
+
+/** The card's usage indicators (TaskItemModel.tokens and .cpu, usage/state.svelte.ts). */
+export type CardUsage = {
+  tokens?: { compact: string; color: string; description: string }
+  cpu?: { fraction: number; label: string }
 }
 
 /**
  * TaskItemView: the card's rows (its epic's and labels' tags, the title, the live progress report,
  * a one-time schedule's clock badge, the status message, the time row with a Backlog card's Send
  * arrow while the pointer is over it), the task card plugins' row (the pull request mode pill and
- * controls, pullRequests.ts) and its context menu. The token counter and the CPU meter join with
- * their own ports. `plugins` builds the plugin row; `pluginsInline` lays it on a startable Backlog
+ * controls, pullRequests.ts) and its context menu, with the token counter on the time row (a
+ * button that opens Token Stats) and the CPU meter along the leading edge. `plugins` builds the plugin row; `pluginsInline` lays it on a startable Backlog
  * card's time row, shown like the Send arrow only while the pointer is over the card.
  */
 export function cardTree(task: Task, state: {
   hovering: boolean; now: number; tags: CardTags; plugins?: (b: TreeBuilder) => PluginNode; pluginsInline?: boolean
+  usage?: CardUsage
 }, actions: CardActions): { tree: PluginNode; builder: TreeBuilder } {
   const b = new TreeBuilder()
   const id = task.id
@@ -225,6 +234,7 @@ export function cardTree(task: Task, state: {
   menu.push({ id: 'epic', title: 'Add to Epic', icon: 'square.stack.3d.up.fill', testID: 'move-task-to-epic-menu-item' })
   menu.push({ id: 'labels', title: 'Labels', icon: 'tag.fill', testID: 'edit-task-labels-menu-item' })
   menu.push({ id: 'rename', title: 'Rename', icon: 'pencil', testID: 'rename-task-menu-item' })
+  menu.push({ id: 'stats', title: 'Token Stats', icon: 'chart.bar', testID: 'token-stats-task-menu-item' })
   menu.push({ id: 'delete', title: 'Delete', icon: 'trash', destructive: true, testID: 'delete-task-menu-item' })
 
   const rows: PluginNode[] = []
@@ -272,6 +282,12 @@ export function cardTree(task: Task, state: {
     working
       ? b.node('Text', { text: workingDuration(task, state.now), size: 10, color: 'tertiary', testID: `task-working-duration-${id}`, passThrough: true })
       : b.node('Text', { text: idleTimeText(task), size: 10, color: 'tertiary', testID: `task-created-time-${id}`, passThrough: true }),
+    // TokenCounterButton: the hover capsule pads the 10-point count well past its text and overhangs the row.
+    ...(state.usage?.tokens ? [b.node('Button', {
+      emphasis: 6, overhang: true, testID: `task-token-usage-counter-${id}`, label: state.usage.tokens.description,
+      hint: 'Open Token Stats', help: `${state.usage.tokens.description}. Click for Token Stats`, paddingX: 4
+    }, [b.node('Text', { text: state.usage.tokens.compact, size: 10, weight: 'medium', design: 'monospaced', color: state.usage.tokens.color, numeric: true })],
+    event => { if (event === 'onPress') actions.showTokenStats?.() }, ['onPress'])] : []),
     ...(canStart ? [
       b.node('Spacer', { minLength: 8 }),
       // The Send arrow shows while the pointer is over the card; a hidden copy keeps its place.
@@ -290,6 +306,7 @@ export function cardTree(task: Task, state: {
   // pull request probe, a link) would remount the whole card under a still pointer and drop its hover.
   const tree = b.keyed(`task-card-${id}`, 'Card', {
     menu, testID: `task-card-${id}`, label: task.title, hint: 'Open task', fillWidth: true, padding: 14,
+    meter: state.usage?.cpu?.fraction, meterLabel: state.usage?.cpu?.label, meterTestID: `task-cpu-usage-bar-${id}`,
     dragText: draggable ? id : undefined
   }, [b.keyed(`task-card-rows-${id}`, 'Stack', { axis: 'v', spacing: 10, align: 'leading', fillWidth: true }, rows)], (event, value) => {
     if (event === 'onPress') actions.open()

@@ -105,6 +105,24 @@ async function openTaskByID(playhouse: Playhouse, page: Page, taskID: string): P
   return true
 }
 
+/**
+ * sendFromComposer (PlayhouseUITestSupport03): once the open conversation's history has loaded,
+ * types the message in its composer and presses Send once it is enabled.
+ */
+export async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer, 'The conversation shows its composer.').toBeVisible({ timeout: 15_000 })
+  // waitForConversationLoad: the transcript's accessibility value leaves its loading state.
+  await expect(page.getByTestId('conversation-scroll-view'), 'The conversation\'s history has loaded.')
+    .not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  await expect(composer, 'The composer holds the typed message.').toHaveText(text, { timeout: 5_000 })
+  const send = page.getByTestId('send-message-button')
+  await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 5_000 })
+  await send.click()
+}
+
 /** setPlanMode: the Plan button turns plan mode on or off. */
 export async function setPlanMode(page: Page, on: boolean) {
   const plan = page.getByTestId('conversation-plan-button')

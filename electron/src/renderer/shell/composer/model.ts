@@ -31,7 +31,13 @@ export type ComposerModel = {
   optimizedContext?: ComposerToggle
   goal?: ComposerToggle
   startImplementing?: { disabled: boolean; help: string; value: string; unavailableReason?: string; reasonColor: string; reasonDisabled: boolean }
-  provider: { title: string; value: string; label: string; help: string; enabled: boolean; items: ComposerItem[] }
+  /**
+   * The installed providers to switch between, then the missing ones to install (`installItems`, in
+   * their own section). With none installed the menu itself is the Install AI provider button: an
+   * accent `color`, and only install entries.
+   */
+  provider: { title: string; value: string; label: string; help: string; enabled: boolean; items: ComposerItem[]; installItems?: ComposerItem[]; color?: string }
+  /** Undefined while no provider is installed: the Install AI provider button stands alone. */
   model?: {
     name: string; effort: string; label: string; open: boolean; models: ComposerItem[]
     effortChoices: { value: string; label: string }[]; selectedEffort: string
@@ -149,8 +155,8 @@ function startImplementing(b: TreeBuilder, start: NonNullable<ComposerModel['sta
 function providerMenu(b: TreeBuilder, model: ComposerModel, on: ComposerActions): PluginNode {
   const provider = model.provider
   return b.node('Menu', {
-    color: 'secondary', text: provider.title, textSize: 12, textWeight: 'medium', indicator: true, disabled: !provider.enabled,
-    items: [provider.items.map(menuItem)].filter(group => group.length > 0),
+    color: provider.color ?? 'secondary', text: provider.title, textSize: 12, textWeight: 'medium', indicator: true, disabled: !provider.enabled,
+    items: [provider.items, provider.installItems ?? []].filter(group => group.length > 0).map(group => group.map(menuItem)),
     testID: 'conversation-provider-menu', label: provider.label, value: provider.value, help: provider.help
   }, [], (_event, value) => { if (value) on.provider(value) }, ['onMenu'])
 }
