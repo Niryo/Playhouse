@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import type {
-  CatalogRender, Epic, Label, LinkedPullRequest, MemberTask, MoveOptions, Organize, Outcome, PullRequestState, Schedule, ScheduleRequest,
-  Settings, Task, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
+  CatalogRender, ConversationActivity, ConversationEvent, ConversationMessage, ConversationPage, ConversationRuntime, Epic, HistoryRequest,
+  Label, LinkedPullRequest, MemberTask, MoveOptions, Organize, Outcome, PullRequestState, Schedule, ScheduleRequest,
+  Settings, Task, TokenUsage, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
   PullRequestPlugins
 } from '../api'
 
@@ -261,6 +262,8 @@ export function task(value: unknown): Task {
   return {
     id: id as string, title, status,
     savedPrompt: typeof savedPrompt === 'string' ? savedPrompt : undefined,
+    hasUnsentDraft: record.hasUnsentDraft === true,
+    codexThreadID: text(record.codexThreadID),
     provider: typeof conversationProvider === 'string' ? conversationProvider : undefined,
     statusMessage: text(record.statusMessage),
     progress: text(progressLabel) ? { label: progressLabel as string, detail: text(progressDetail), type: text(progressType) } : undefined,
@@ -285,6 +288,103 @@ export function task(value: unknown): Task {
       .map(linkedPullRequest).filter((item): item is LinkedPullRequest => item !== undefined),
     workspaceRoots: paths(record.workspaceRoots),
     scheduleSourceTaskID: isID(record.scheduleSourceTaskID) ? record.scheduleSourceTaskID as string : undefined
+  }
+}
+
+const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : undefined
+const string = (value: unknown) => typeof value === 'string' ? value : undefined
+/** The most messages one history page reads (the native window pages 80 at a time). */
+export const historyPageLimit = 400
+
+function tokenUsage(value: unknown): TokenUsage | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const count = (key: string) => number(record[key]) ?? 0
+  return {
+    inputTokens: count('inputTokens'), outputTokens: count('outputTokens'),
+    cacheReadTokens: count('cacheReadTokens'), cacheCreationTokens: count('cacheCreationTokens')
+  }
+}
+function callUsage(value: unknown): { usage: TokenUsage; calls: number } | undefined {
+  const record = value as Record<string, unknown> | undefined
+  const usage = tokenUsage(record?.usage)
+  return usage ? { usage, calls: number(record?.calls) ?? 1 } : undefined
+}
+/** An image the transcript may show: only inline data URLs, never a remote load. */
+const images = (value: unknown) => Array.isArray(value)
+  ? value.filter((url): url is string => typeof url === 'string' && /^data:image\/(png|jpeg|gif|webp|heic|tiff);base64,/i.test(url)) : []
+
+/** A transcript message (ConversationMessage), narrowed. */
+export function conversationMessage(value: unknown): ConversationMessage {
+  const record = (value ?? {}) as Record<string, unknown>
+  if (typeof record.id !== 'string' || (record.role !== 'user' && record.role !== 'assistant') || typeof record.text !== 'string') {
+    throw Error('Invalid conversation message')
+  }
+  return {
+    id: record.id, role: record.role, text: record.text, createdAt: string(record.createdAt),
+    display: {
+      text: string((record.display as any)?.text) ?? record.text,
+      automaticSender: string((record.display as any)?.automaticSender)
+    },
+    imageDataURLs: images(record.imageDataURLs), imagesDeferred: record.imagesDeferred === true,
+    phase: string(record.phase), turnID: string(record.turnID), timelineOrder: number(record.timelineOrder),
+    provider: string(record.provider), modelID: string(record.modelID), submittedMode: string(record.submittedMode),
+    turnTokenUsage: tokenUsage(record.turnTokenUsage), callTokenUsage: callUsage(record.callTokenUsage)
+  }
+}
+
+/** A tool call, compaction or subagent (ConversationActivity), narrowed. */
+export function conversationActivity(value: unknown): ConversationActivity {
+  const record = (value ?? {}) as Record<string, any>
+  if (typeof record.id !== 'string' || typeof record.title !== 'string' || typeof record.status !== 'string') throw Error('Invalid activity')
+  const group = record.deferredToolCalls
+  return {
+    id: record.id, title: record.title, detail: string(record.detail) ?? '', status: record.status,
+    childThreadID: string(record.childThreadID), agentPath: string(record.agentPath), model: string(record.model),
+    reasoningEffort: string(record.reasoningEffort), toolKind: string(record.toolKind), server: string(record.server),
+    tool: string(record.tool), durationMs: number(record.durationMs), startedAt: string(record.startedAt),
+    isContextCompaction: record.isContextCompaction === true, turnID: string(record.turnID), timelineOrder: number(record.timelineOrder),
+    backgroundTaskSummary: string(record.backgroundTaskSummary), summary: string(record.summary),
+    input: string(record.input), output: string(record.output), afterMessageID: string(record.afterMessageID),
+    compaction: record.compaction && typeof record.compaction.trigger === 'string'
+      ? { trigger: record.compaction.trigger, preTokens: number(record.compaction.preTokens), postTokens: number(record.compaction.postTokens) }
+      : undefined,
+    callTokenUsage: callUsage(record.callTokenUsage),
+    deferredToolCalls: group && typeof group.lastID === 'string' && number(group.count) !== undefined
+      ? { count: group.count, lastID: group.lastID, usesTimelineOrder: group.usesTimelineOrder === true } : undefined
+  }
+}
+
+/** A page of history (ConversationHistory), narrowed. */
+export function conversationPage(value: unknown): ConversationPage {
+  const record = (value ?? {}) as Record<string, any>
+  if (!Array.isArray(record.messages) || !Array.isArray(record.activities)) throw Error('Invalid conversation history')
+  const counts: Record<string, number> = {}
+  for (const [id, count] of Object.entries(record.toolCallCounts && typeof record.toolCallCounts === 'object' ? record.toolCallCounts : {})) {
+    if (typeof count === 'number') counts[id] = count
+  }
+  return {
+    messages: record.messages.map(conversationMessage),
+    activities: record.activities.map(conversationActivity),
+    timelineActivities: Array.isArray(record.timelineActivities) ? record.timelineActivities.map(conversationActivity) : [],
+    toolCallCounts: counts,
+    omittedActivityCount: number(record.omittedActivityCount) ?? 0,
+    providerBoundaries: (Array.isArray(record.providerBoundaries) ? record.providerBoundaries : [])
+      .filter((boundary: any) => typeof boundary?.id === 'string' && typeof boundary?.provider === 'string')
+      .map((boundary: any) => ({ id: boundary.id, provider: boundary.provider, afterMessageID: string(boundary.afterMessageID) })),
+    earlierMessageCount: number(record.earlierMessageCount), laterMessageCount: number(record.laterMessageCount),
+    task: record.task ? task(record.task) : undefined
+  }
+}
+
+/** A live turn update (ConversationUpdate), narrowed to what the transcript follows. */
+export function conversationEvent(type: string, value: unknown): ConversationEvent {
+  const record = (value ?? {}) as Record<string, unknown>
+  let activity: ConversationActivity | undefined
+  try { activity = record.activity ? conversationActivity(record.activity) : undefined } catch {}
+  return {
+    type, text: string(record.text), itemID: string(record.itemID), phase: string(record.phase), message: string(record.message),
+    taskStatus: string(record.taskStatus), activity, imageDataURLs: record.imageDataURLs ? images(record.imageDataURLs) : undefined
   }
 }
 
@@ -362,6 +462,51 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
       })
     })
+  }
+
+  /**
+   * A long-running request whose events go to `event` (conversation watch). `stop()` closes its
+   * connection, which ends the daemon's subscription; `done` resolves with its result, or null.
+   */
+  function stream(command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void) {
+    let client: ReturnType<typeof createConnection> | undefined
+    let stopped = false
+    const done = new Promise<unknown>(resolve => {
+      const id = randomUUID()
+      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, arguments: { ...args, ...fixture }, environment, ...fields }))
+      const header = Buffer.alloc(4)
+      header.writeUInt32BE(payload.length)
+      client = createConnection(socket)
+      let buffer = Buffer.alloc(0)
+      client.on('error', () => resolve(null))
+      client.on('close', () => resolve(null))
+      client.on('connect', () => client!.write(Buffer.concat([header, payload])))
+      client.on('data', chunk => {
+        try {
+          buffer = Buffer.concat([buffer, chunk])
+          while (buffer.length >= 4) {
+            const size = buffer.readUInt32BE()
+            if (size > 64 * 1024 * 1024) throw Error('Oversized bridge frame')
+            if (buffer.length < size + 4) return
+            const { kind, value } = JSON.parse(buffer.toString('utf8', 4, size + 4))
+            buffer = buffer.subarray(size + 4)
+            if (value?.version !== 1) throw Error('Unsupported bridge version')
+            if (kind === 'event' && value.requestID === id && typeof value.type === 'string') {
+              if (!stopped) event(value.type, value.payload)
+              continue
+            }
+            if (kind !== 'response' || value.id !== id) throw Error('Invalid bridge response')
+            resolve(value.ok === true ? value.result : null)
+            client!.destroy()
+            return
+          }
+        } catch {
+          resolve(null)
+          client!.destroy()
+        }
+      })
+    })
+    return { done, stop: () => { stopped = true; client?.destroy() } }
   }
 
   async function list(args: Record<string, unknown>): Promise<Task[]> {
@@ -585,6 +730,118 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         errors: result.errors ?? [], commits: result.commits ?? [], log: result.log ?? []
       }
     },
+    /**
+     * A page of the task's history, as the native window reads it: images and long tool groups
+     * deferred, the task reconciled with the first read (includeTask). A refused read (a message
+     * that is gone, a task that is gone) comes back as its failure.
+     */
+    history(taskID: string, options: HistoryRequest): Promise<Outcome<ConversationPage>> {
+      requireID(taskID)
+      const value = (options ?? {}) as HistoryRequest
+      const limit = value.limit ?? 80
+      const messageID = (key: 'before' | 'after') => {
+        const id = value[key]
+        if (id === undefined) return undefined
+        if (typeof id !== 'string' || !id || id.length > 500) throw Error('Invalid message')
+        return id
+      }
+      if (!Number.isInteger(limit) || limit < 1 || limit > historyPageLimit) throw Error('Invalid page')
+      const before = messageID('before'), after = messageID('after')
+      if (before && after) throw Error('Invalid page')
+      return outcome(async () => {
+        await startup
+        return conversationPage(await request('conversation.history', undefined, {
+          taskID, limit: String(limit), deferImages: true, deferToolCalls: true, presentation: true, includeTask: value.includeTask === true,
+          ...(before ? { before } : {}), ...(after ? { after } : {})
+        }, 60_000))
+      })
+    },
+    async messageImages(taskID: string, messageIDs: string[]): Promise<{ id: string; imageDataURLs: string[] }[]> {
+      requireID(taskID)
+      if (!Array.isArray(messageIDs) || messageIDs.length < 1 || messageIDs.length > 200 ||
+        !messageIDs.every(id => typeof id === 'string' && id.length > 0 && id.length <= 500)) throw Error('Invalid messages')
+      await startup
+      const result = await request('conversation.images', undefined, { taskID, messages: messageIDs }, 60_000)
+      if (!Array.isArray(result)) throw Error('Invalid images')
+      return result.filter((entry: any) => typeof entry?.id === 'string').map((entry: any) => ({ id: entry.id, imageDataURLs: images(entry.imageDataURLs) }))
+    },
+    /** A provider's saved model list for the task, read without discovery (conversation models --cached --provider). */
+    async cachedModels(taskID: string, provider: string) {
+      requireID(taskID)
+      if (!['claude', 'codex', 'opencode'].includes(provider)) throw Error('Invalid provider')
+      await startup
+      const result = await request('conversation.models.cached', undefined, { taskID, provider }) as { models?: unknown }
+      if (!Array.isArray(result?.models)) return []
+      return result.models.flatMap((model: any) => typeof model?.id === 'string' && typeof model?.name === 'string' ? [{ id: model.id, name: model.name }] : [])
+    },
+    async toolCalls(taskID: string, group: { turnID: string; firstID: string; lastID: string; usesTimelineOrder: boolean }, offset: number) {
+      requireID(taskID)
+      const valid = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 500
+      if (!group || !valid(group.turnID) || !valid(group.firstID) || !valid(group.lastID) || !Number.isInteger(offset) || offset < 0) {
+        throw Error('Invalid tool call group')
+      }
+      await startup
+      const result = await request('conversation.tool-calls', undefined, {
+        taskID, turn: group.turnID, first: group.firstID, last: group.lastID, timelineOrder: group.usesTimelineOrder === true, offset: String(offset)
+      }, 60_000) as { calls?: unknown; nextOffset?: unknown }
+      if (!Array.isArray(result?.calls)) throw Error('Invalid tool calls')
+      return { calls: result.calls.map(conversationActivity), nextOffset: number(result.nextOffset) }
+    },
+    /**
+     * Follows the task's running turn, as a window that didn't send it does (conversation watch):
+     * a turn a previous daemon held at a restart is waited for, and an idle task's next turn is
+     * joined as it begins, so a turn a CLI send or a schedule starts streams from its first update.
+     * Reports whether a turn was followed.
+     */
+    watchConversation(taskID: string, event: (update: ConversationEvent) => void) {
+      requireID(taskID)
+      let watch: ReturnType<typeof stream> | undefined
+      let stopped = false
+      return {
+        stop: () => { stopped = true; watch?.stop() },
+        watched: (async () => {
+          await startup
+          if (stopped) return false
+          watch = stream('conversation.events.subscribe', { taskID, awaitHeldTurn: true, awaitNextTurn: true }, (type, payload) => {
+            // "watching" says a running turn is followed, so a window opened mid-turn shows it as
+            // responding before its next update arrives (a turn held by a tool sends none), and
+            // "awaiting_turn" that a turn another process holds is waited for, so the window keeps
+            // the output it streamed before its daemon died.
+            event(conversationEvent(type, payload))
+          })
+          const result = await watch.done as { watched?: unknown } | null
+          return result?.watched === true
+        })()
+      }
+    },
+    /** The standalone chat's task (chat open creates it once), whose transcript reads like any task's. */
+    async standaloneChat(): Promise<string | null> {
+      await startup
+      try {
+        return task(await request('chat.open')).id
+      } catch {
+        return null
+      }
+    },
+    /**
+     * The daemon's turn state (conversation runtime --watch), as the native window's
+     * ConversationRuntime follows it: which tasks have a turn running and each conversation's
+     * visible revision. Reconnects with backoff, like the store watch.
+     */
+    async watchRuntime(changed: (runtime: ConversationRuntime) => void) {
+      let wait = 200
+      for (let connection = 1; ; connection++) {
+        await startup
+        const start = Date.now()
+        const watch = stream('conversation.runtime.subscribe', {}, (type, payload) => {
+          if (type === 'runtime_state') changed(conversationRuntime(payload, connection))
+        })
+        await watch.done
+        if (Date.now() - start > 5000) wait = 200
+        await delay(wait)
+        wait = Math.min(wait * 2, 5000)
+      }
+    },
     async watch(changed: () => void) {
       let wait = 200
       for (;;) {
@@ -607,6 +864,32 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         await delay(wait)
         wait = Math.min(wait * 2, 5000)
       }
+    }
+  }
+}
+
+/** The runtime snapshot's fields a transcript reads, keyed by task ID. */
+export function conversationRuntime(value: unknown, connection = 1): ConversationRuntime {
+  const record = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  const ids = (list: unknown) => Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string' && item.length <= 64) : []
+  const counts = (map: unknown) => {
+    const result: Record<string, number> = {}
+    if (map && typeof map === 'object') {
+      for (const [key, count] of Object.entries(map)) if (key.length <= 64 && Number.isFinite(count)) result[key] = Number(count)
+    }
+    return result
+  }
+  const goal = (record.goal && typeof record.goal === 'object' ? record.goal : {}) as Record<string, unknown>
+  const revision = (value: unknown) => Number.isFinite(value) ? Number(value) : 0
+  return {
+    connection,
+    activeTaskIDs: ids(record.activeTaskIDs),
+    conversationRevisions: counts(record.conversationRevisions),
+    unstreamedHistoryRevisions: counts(record.unstreamedHistoryRevisions),
+    goal: {
+      observedThreadIDs: ids(goal.observedThreadIDs),
+      turnRevision: revision(goal.turnRevision),
+      turnCompletedRevision: revision(goal.turnCompletedRevision)
     }
   }
 }

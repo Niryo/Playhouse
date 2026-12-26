@@ -847,9 +847,26 @@ class BridgeTestCases01:
         self.assertEqual(idle_events, [])
         missing, _ = self.call_cli("conversation", "watch", str(uuid.uuid4()).upper(), expected_status=3, extra_environment=environment)
         self.assertEqual(missing["error"]["code"], "not_found")
+        repeated, _ = self.call_cli("conversation", "watch", task["id"], "--await-next-turn", "--await-next-turn",
+                                    expected_status=2, extra_environment=environment)
+        self.assertFalse(repeated["ok"], "A repeated watch flag is a usage error.")
+        # A watch waiting for the next turn (as an open window's is) joins it as it begins, so it
+        # gets the turn's first output, which a watcher joining once the turn runs can miss.
+        early = self.start_cli("conversation", "watch", task["id"], "--await-next-turn", extra_environment=environment)
+        time.sleep(1)
+        self.assertIsNone(early.poll(), "A watch for the next turn keeps waiting while the task is idle.")
+        def unstreamed_revision():
+            runtime = self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])
+            return (runtime.get("unstreamedHistoryRevisions") or {}).get(task["id"], 0)
         ready = Path(str(executable) + ".reattach-ready")
+        revision_before = unstreamed_revision()
         sender = self.start_cli("conversation", "send", task["id"], "--message", "Stream to a watcher.", extra_environment=environment)
         self.wait_for(ready.is_file, "The sent turn should be running.")
+        # The stream doesn't carry the prompt, so with a watcher following the turn the daemon
+        # reports it as history written outside the stream, readable before the turn ends.
+        self.assertGreater(unstreamed_revision(), revision_before, "A watched turn's recorded prompt is unstreamed history.")
+        mid_turn = self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=environment)[0])
+        self.assertIn("Stream to a watcher.", [message["text"] for message in mid_turn["messages"]])
         watcher = self.start_cli("conversation", "watch", task["id"], extra_environment=environment)
         self.wait_for(lambda: self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])["activeThreadIDs"],
                       "The turn is active.")
@@ -872,6 +889,14 @@ class BridgeTestCases01:
         self.assertIn("After restart.", streamed, "The watcher streams the text of a turn it didn't send.")
         self.assertEqual(events[-1]["type"], "completed")
         self.assertIn("After restart.", [m["text"] for m in events[-1]["payload"]["history"]["messages"]])
+        early_result, early_events = self.finish_cli(early, "conversation watch --await-next-turn", timeout=60)
+        self.assertEqual(self.assert_success(early_result), {"watched": True})
+        self.assertEqual(early_events[0]["type"], "watching")
+        self.assertEqual(early_events[-1]["type"], "completed", "The early watch ends with the turn it joined.")
+        early_text = [event["payload"].get("text") or "" for event in early_events]
+        self.assertTrue(any("Before restart." in text for text in early_text),
+                        f"The early watch streams the turn's first output: {early_text}")
+        self.assertTrue(any("After restart." in text for text in early_text), "The early watch streams the rest of the turn.")
         sender_text = "".join(event["payload"].get("text") or "" for event in sent_events if event["type"] == "text_delta")
         self.assertIn("After restart.", sender_text, "The sender still gets its own stream.")
         before_rejection = self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=environment)[0])

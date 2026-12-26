@@ -148,6 +148,19 @@ extension PlayhouseBridgeRuntime {
                     return .object(["watched": .boolean(false)])
                 }
                 updates = next.updates
+            } else if request.arguments["awaitNextTurn"]?.bool == true {
+                // A window watching an idle task (a CLI send or a schedule may start its next turn)
+                // joins that turn as it begins, so it streams from the turn's first update rather
+                // than from whenever the window hears that the turn started.
+                let next = ConversationTurnEvents.watchNextTurn(taskID)
+                while !Task.isCancelled, !next.started() {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                guard next.started() else {
+                    next.cancel()
+                    return .object(["watched": .boolean(false)])
+                }
+                updates = next.updates
             } else {
                 return .object(["watched": .boolean(false)])
             }

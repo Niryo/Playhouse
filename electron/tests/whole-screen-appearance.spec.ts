@@ -4,6 +4,7 @@ import {
   type Playhouse
 } from './support/playhouse'
 import { accentMean, accentShare, decodePNG, pixelAt } from './support/pixels'
+import { openTask, returnToBoard, revealWholeTranscript, scrollView } from './support/transcript'
 
 const CASE = 'test_whole_screen_appearance'
 
@@ -37,6 +38,7 @@ test('test_whole_screen_appearance', async ({ playhouse }) => {
   // left it without captures instead of skipping as for a run that did not select the case.
   captureDirectory(CASE)
   const initial = seedInitialTasks(playhouse)
+  playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui')
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
@@ -61,6 +63,12 @@ test('test_whole_screen_appearance', async ({ playhouse }) => {
     expect((await documentTitle.boundingBox())!.height, 'The card title Document the export options fits on one line.')
       .toBeLessThanOrEqual(24)
     expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe(theme)
+    // The task's conversation in this appearance.
+    const reviewTitle = boardFixture().initial.find(task => task.key === 'review')!.title
+    await openTask(page, reviewTitle)
+    await expect(page.getByTestId('message-composer')).toBeVisible()
+    await capture('task-conversation', theme)
+    await returnToBoard(page)
   }
   // An invalid appearance is refused without changing the saved theme.
   expect(playhouse.cliFailure('settings', 'set-appearance', 'sepia').code).toBe('invalid_argument')
@@ -122,4 +130,31 @@ test('test_whole_screen_appearance', async ({ playhouse }) => {
     expect(record, `The ${schedule.title} schedule persists.`).toContain(schedule.title)
   }
   expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe('dark')
+
+  // A transcript: a user message, the agent's markdown and tool calls, then its question, which
+  // is answered; the whole conversation then reads from its first message. The native case sends
+  // both messages and answers the question from the composer and its question form (Electron 09);
+  // the CLI does here, and the question's own screen (screen-transcript-dark) waits for that form.
+  const transcript = playhouse.cli<{ id: string }>('task', 'create', '--title', 'Summarize the release checklist', '--prompt', 'Fixture task description.',
+    '--root', playhouse.repository('primary'), '--provider', 'claude').id
+  playhouse.cli('conversation', 'send', transcript, '--message', 'Please show-tool-calls-inline.')
+  const question = playhouse.startCLI({}, 'conversation', 'send', transcript, '--message', 'Ask a structured question.')
+  let pending: { id: string } | undefined
+  await expect.poll(() => (pending = playhouse.cli<any>('conversation', 'history', transcript).pendingUserInputRequest) !== undefined,
+    { timeout: 30_000, message: 'The structured question waits for its answer.' }).toBe(true)
+  await openTask(page, 'Summarize the release checklist')
+  const bubble = page.locator('[data-testid^="user-message-"][aria-label="Ask a structured question."]')
+  await expect(bubble, "The question's bubble shows.").toBeVisible({ timeout: 10_000 })
+  if (reference) await captureElement(bubble, CASE, 'element-user-bubble-dark')
+  expect(playhouse.cli<{ accepted: boolean }>('conversation', 'answer-user-input', transcript, pending!.id, '--answer', 'question-1=Blue').accepted).toBe(true)
+  expect((await question.finish(60_000)).status, 'The answered question ends the turn.').toBe(0)
+  // Throws with the shown count when the whole transcript does not load.
+  await revealWholeTranscript(page)
+  const firstMessage = page.locator('[data-testid^="user-message-"][aria-label="Please show-tool-calls-inline."]')
+  await expect.poll(async () => {
+    await scrollView(page).evaluate(element => { element.scrollTop = 0 })
+    return (await firstMessage.count()) > 0 && (await firstMessage.boundingBox()) !== null
+  }, { timeout: 10_000, message: 'The transcript shows its first message at the top.' }).toBe(true)
+  await capture('transcript-history', 'dark')
+  await returnToBoard(page)
 })

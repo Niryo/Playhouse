@@ -1,5 +1,7 @@
 # Porting macOS UI cases to the Linux UI suite
 
+> **Paused.** Linux testing is paused while the app is migrated to Electron on macOS (see "Linux tests are paused" in `AGENTS.md`). Do not port, add or run Linux cases until the user resumes it; `scripts/check-test-parity.py` requires full Linux coverage only with `--require-linux`.
+
 The Linux app runs the shared atoms and composites on PlayhouseUI's SwiftCrossUI/GTK4 shim. Each macOS visible UI case gets a hand-written Linux twin that does the same user actions and asserts the same outcomes. When the Linux app misbehaves, fix the Linux product code, not the test. `docs/linux-port-readiness.md` describes the port itself.
 
 ## Where things are

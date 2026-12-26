@@ -18,6 +18,8 @@
   import ComposerSchedule from './ComposerSchedule.svelte'
   import DependencyLinks from './DependencyLinks.svelte'
   import { accents, type Status } from './board/model'
+  import Transcript from '../conversation/Transcript.svelte'
+  import { transcriptFor } from '../conversation/store.svelte'
   import AtomNode from '../atoms/AtomNode.svelte'
   import { setDispatch, setLinkOpener } from '../atoms/common'
   import RepositoryChips from './repositories/RepositoryChips.svelte'
@@ -29,9 +31,11 @@
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
   const provider = $derived(providers[task?.provider ?? ''] ?? 'the agent')
-  // The draft starts from the task's saved prompt, read once as the view opens.
+  // The draft starts from the task's unsent draft, read once as the view opens; a saved prompt
+  // that was sent is not a draft (ConversationStateHandling).
+  const draftOf = (record: Task | undefined) => record?.hasUnsentDraft ? record.savedPrompt ?? '' : ''
   // svelte-ignore state_referenced_locally
-  const saved = task?.savedPrompt ?? ''
+  const saved = draftOf(task)
   let draft = $state(saved)
   // The draft the store holds, so Back saves only what changed since (a schedule saves it too).
   let stored = $state(saved)
@@ -60,8 +64,40 @@
   setDispatch((node, event, value) => headerLinks?.builder.dispatch(node, event, value))
   setLinkOpener(url => void window.playhouse.openExternal(url))
 
+  // The conversation's history, read from the daemon's store a page at a time and kept current
+  // by its events; a brand-new task has none, so it shows its empty state at once (no read).
+  // svelte-ignore state_referenced_locally
+  const transcript = task && !isNew ? transcriptFor(task.id) : undefined
+  // A draft saved elsewhere replaces the composer's unless the reader has typed, as the native
+  // view follows its task model: from the board's refreshed record, or the record the opening
+  // read reconciled (ConversationStateHandling).
+  function adoptSavedPrompt(prompt: string | undefined) {
+    if (prompt === undefined || draft !== stored || prompt === stored) return
+    draft = prompt
+    stored = prompt
+  }
+  // svelte-ignore state_referenced_locally
+  const taskAtOpen = transcript?.task
+  $effect(() => {
+    const reconciled = transcript?.task
+    if (reconciled && reconciled !== taskAtOpen) adoptSavedPrompt(draftOf(reconciled))
+  })
+  // svelte-ignore state_referenced_locally
+  let boardPrompt = draftOf(task)
+  $effect(() => {
+    const prompt = draftOf(task)
+    if (prompt === boardPrompt) return
+    boardPrompt = prompt
+    adoptSavedPrompt(prompt)
+  })
+
   onMount(() => {
     if (isNew) composer?.focus()
+    const stop = window.playhouse.onChange(() => transcript?.storeChanged())
+    return () => {
+      stop()
+      transcript?.close()
+    }
   })
 
   async function back() {
@@ -162,19 +198,11 @@
         aria-label={`Working in: ${additionalFolders.join(' · ')}`}>Working in: {additionalFolders.map(folderName).join(' · ')}</div></div>
     {/if}
     <div class="history" data-testid="conversation-history">
-      <!-- The conversation's empty state (TaskConversationTranscriptView); its port fills it in. -->
-      <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
-        <!-- emptyConversationPlaceholder: the repositories' names as its heading, then the add prompt or the provider's. -->
-        <h2 class="repository-title" data-testid="empty-conversation-repository-title" aria-label={repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}>{repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}</h2>
-        {#if !repositoryNames.length && task?.status !== 'Done'}
-          <button type="button" class="add-repository" data-testid="empty-conversation-add-repository-button" aria-label="Add repository"
-            title="Add a repository" onclick={() => { pickerRequest += 1 }}><PHIcon name="plus" size={18} color="var(--ph-color-accent)" /></button>
-          <span class="add-caption" data-testid="empty-conversation-add-repository-caption">Add repositories to the task's context</span>
-        {:else}
-          <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" label="Conversation" />
-          <span>Send a message to {provider}.</span>
-        {/if}
-      </div>
+      {#if transcript}
+        <Transcript store={transcript} provider={task?.provider} empty={emptyConversation} />
+      {:else}
+        {@render emptyConversation()}
+      {/if}
     </div>
     {#if workspaceError}
       <span class="workspace-error" data-testid="codex-chat-error" role="alert"><PHIcon name="exclamationmark.triangle.fill" size={11} />{workspaceError}</span>
@@ -194,6 +222,22 @@
   </div>
   {#if skillsShown}<SkillsPage close={() => void closeSkills()} />{/if}
 </div>
+
+{#snippet emptyConversation()}
+  <!-- The conversation's empty state (TaskConversationTranscriptView). -->
+  <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
+    <!-- emptyConversationPlaceholder: the repositories' names as its heading, then the add prompt or the provider's. -->
+    <h2 class="repository-title" data-testid="empty-conversation-repository-title" aria-label={repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}>{repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}</h2>
+    {#if !repositoryNames.length && task?.status !== 'Done'}
+      <button type="button" class="add-repository" data-testid="empty-conversation-add-repository-button" aria-label="Add repository"
+        title="Add a repository" onclick={() => { pickerRequest += 1 }}><PHIcon name="plus" size={18} color="var(--ph-color-accent)" /></button>
+      <span class="add-caption" data-testid="empty-conversation-add-repository-caption">Add repositories to the task's context</span>
+    {:else}
+      <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" label="Conversation" />
+      <span>Send a message to {provider}.</span>
+    {/if}
+  </div>
+{/snippet}
 
 {#snippet skillsButton()}
   <button type="button" class="tool" class:active={skillsShown} data-testid="open-skills-button" aria-label="Skills"
@@ -254,7 +298,7 @@
   .status-message.blocked { color: var(--ph-color-red); }
   .composer-controls { display: flex; justify-content: flex-end; padding-top: 8px; }
   .failure { font-size: 12px; color: var(--ph-control-red); }
-  .history { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  .history { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: center;
     font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
   .composer-row { display: flex; justify-content: center; padding: 16px 26px 22px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
   .composer {

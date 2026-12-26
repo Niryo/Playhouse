@@ -102,6 +102,23 @@ extension PlayhouseBridgeRuntime {
         return try JSONDecoder().decode(BridgeValue.self, from: data)
     }
 
+    /// A history read's messages with what the transcript shows for each (`display`: its text,
+    /// and the automatic sender of a message Playhouse or the provider's runtime sent itself).
+    package nonisolated static func presentingMessages(_ history: BridgeValue, _ messages: [ConversationMessage]) -> BridgeValue {
+        guard case .object(var object) = history, case .array(let encoded)? = object["messages"], encoded.count == messages.count else {
+            return history
+        }
+        object["messages"] = .array(zip(encoded, messages).map { value, message in
+            guard case .object(var fields) = value else { return value }
+            let shown = ConversationDisplayText.presentation(of: message)
+            var display: [String: BridgeValue] = ["text": .string(shown.text)]
+            if let sender = shown.automaticSender { display["automaticSender"] = .string(sender) }
+            fields["display"] = .object(display)
+            return .object(fields)
+        })
+        return .object(object)
+    }
+
     package static func autoCompactionValue(_ settings: ContextCompactionSettings) -> BridgeValue {
         .object([
             "enabled": .boolean(settings.enabled),

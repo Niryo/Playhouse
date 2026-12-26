@@ -403,9 +403,19 @@ package final class CodexAppServerClient: ConversationProviderClient {
 
     /// The Codex home an override names, or the one Codex uses without one, so a caller that
     /// sets `CODEX_HOME` to the default home shares the client of one that doesn't set it.
+    /// Symlinks in the part of the path that exists are resolved too, so a home reached through
+    /// one (macOS's `/tmp` and `/private/tmp`) is the same home; a part not created yet stays as named.
     package static func resolvedCodexHome(_ override: String?) -> String {
         let home = override.flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.codex"
-        return URL(fileURLWithPath: home).standardizedFileURL.path
+        var existing = URL(fileURLWithPath: home).standardizedFileURL
+        var missing: [String] = []
+        while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
+            missing.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        var resolved = existing.resolvingSymlinksInPath()
+        for component in missing { resolved.appendPathComponent(component) }
+        return resolved.standardizedFileURL.path
     }
 
     package static func sharedClient(

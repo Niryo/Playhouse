@@ -16,6 +16,7 @@
   import { accessibility, css, frameStyle, parentAxis } from './common'
   import { nodeText, type PluginNode } from './types'
   import { parseMarkdown, segments, type MarkdownBlock } from './content/markdown'
+  import { highlighted } from '../conversation/highlight'
 
   let { node }: { node: PluginNode } = $props()
   const prop = $derived(node.props ?? {})
@@ -23,6 +24,9 @@
 
   const size = $derived(typeof prop.size === 'number' ? prop.size : 13)
   const selectable = $derived(prop.selectable === true)
+  // The transcript's replies color code blocks (syntaxHighlight) and open their links (opensLinks).
+  const colorsCode = $derived(prop.syntaxHighlight === true)
+  const opensLinks = $derived(prop.opensLinks === true)
   const tid = $derived(typeof prop.testID === 'string' && prop.testID ? prop.testID : undefined)
   const document = $derived(parseMarkdown(nodeText(node), prop.frontmatter != null))
   const runs = $derived(segments(document.blocks))
@@ -89,9 +93,12 @@
     copyTimer = setTimeout(() => { copied = undefined }, 1200)
   }
 
-  /** Links are inert in plugin text: the click does nothing. */
+  /** Links are inert in plugin text: the click does nothing. A reply opens http, https and mailto links. */
   function inert(event: MouseEvent) {
-    if ((event.target as Element | null)?.closest?.('a')) event.preventDefault()
+    const link = (event.target as Element | null)?.closest?.('a')
+    if (!link) return
+    event.preventDefault()
+    if (opensLinks && event.type === 'click') void window.playhouse.openLink?.(link.getAttribute('href') ?? '')
   }
 
   const rootStyle = $derived(css(
@@ -160,7 +167,11 @@
             onclick={() => copy(block.id, block.code)}><PHIcon name={copied === block.id ? 'checkmark' : 'doc.on.doc'} size={12} /></button>
         </div>
         <div class="code-divider"></div>
-        <pre class="code">{block.code}</pre>
+        {#if colorsCode}
+          <pre class="code"><code use:highlighted={{ language: block.language, code: block.code }}>{block.code}</code></pre>
+        {:else}
+          <pre class="code">{block.code}</pre>
+        {/if}
       </div>
     {:else if segment.block.kind === 'table'}
       {@const block = segment.block}
@@ -258,6 +269,14 @@
     margin: 0; padding: 11px 12px; font-family: var(--ph-font-monospaced); font-size: var(--md-code);
     line-height: round(up, 1.193em, 1px); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ph-color-primary);
   }
+
+  /* CodeSyntaxHighlighter's palette: keyword, function, string, comment and number. */
+  .code :global(.hl-k) { color: light-dark(#9b2393, #c586e8); }
+  .code :global(.hl-f) { color: light-dark(#6f1db3, #b180d7); }
+  .code :global(.hl-s) { color: light-dark(#c41a16, #98c379); }
+  .code :global(.hl-c) { color: light-dark(#6c6c6c, #808080); }
+  .code :global(.hl-n) { color: light-dark(#1c00cf, #d19a66); }
+  .code code { font: inherit; color: light-dark(#1a1a1a, #d9d9d9); }
 
   .table-card { position: relative; border-radius: 10px; overflow: hidden; font-size: var(--md-table); }
   .table-card::after {

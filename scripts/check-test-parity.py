@@ -140,7 +140,7 @@ def port_registrations(source: str) -> dict[str, set[str]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate Playhouse CLI and UI case contracts.")
-    parser.add_argument("--require-linux", action="store_true", help="Retained for compatibility; Linux parity is always required.")
+    parser.add_argument("--require-linux", action="store_true", help="Also require every shared contract on both Linux surfaces. Linux testing is paused, so by default only registered Linux cases are checked.")
     parser.add_argument("--list-linux-cli", action="store_true", help="Print Linux CLI case IDs for the Docker bridge suite.")
     parser.add_argument("--list-linux-ui", action="store_true", help="Print registered Linux UI case IDs.")
     parser.add_argument("--list-linux-installed", action="store_true", help="Print Linux cases that exercise an installed package.")
@@ -202,6 +202,9 @@ def main() -> None:
         ("Linux UI", covered_linux_ui, linux_ui_contracts | package_contracts),
     ]:
         missing = sorted(expected - actual)
+        if label.startswith("Linux") and not args.require_linux:
+            # Linux testing is paused (AGENTS.md): new contracts need no Linux case yet.
+            missing = []
         extra = sorted(actual - expected)
         if missing:
             problems.append(f"{label} suite is missing cases: {', '.join(missing)}")
@@ -230,7 +233,8 @@ def main() -> None:
         print("\n".join(sorted(package_names)))
         return
     print(f"CLI/UI parity passed: {len(expected)} identical named cases and shared expectations.")
-    print(f"Linux parity registered: {len(covered_linux_cli)}/{len(expected)} CLI, {len(covered_linux_ui)}/{len(expected)} UI.")
+    print(f"Linux parity registered: {len(covered_linux_cli)}/{len(expected)} CLI, {len(covered_linux_ui)}/{len(expected)} UI"
+          + ("." if args.require_linux else " (Linux testing paused; full coverage not required)."))
     if package_names:
         print(f"Installed package contracts: {len(package_names)} across CLI and GTK.")
 

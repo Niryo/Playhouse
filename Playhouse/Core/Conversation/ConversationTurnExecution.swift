@@ -672,6 +672,11 @@ extension ConversationManager {
                     )]))
                 }
                 if touchesComposer { ConversationTurnLaunch.endPromptSubmission(taskID) }
+                // The turn's updates don't carry its prompt (the sender's composer shows it), so
+                // to a window that waited for a turn it didn't send, the prompt is history written
+                // outside the stream: the window reads it as it reads other such history. A window
+                // following its own turn isn't told, so it doesn't reread its transcript mid-turn.
+                if ConversationTurnEvents.hasNextTurnWatchers(taskID) { Self.unstreamedHistoryRevisions[taskID, default: 0] += 1 }
                 onMessageRecorded?()
             }
             if provider == .codex { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }

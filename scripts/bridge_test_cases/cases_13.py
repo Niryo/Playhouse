@@ -165,6 +165,13 @@ class BridgeTestCases13:
         override.write_text(json.dumps([{"value": "old-model", "displayName": "Old"}]))
         self.assert_success(self.call_cli("monitor", "models", "--provider", "claude", extra_environment=claude_environment)[0])
         self.assertEqual(self.assert_success(self.call_cli("conversation", "models", claude_task_id, "--cached")[0])["models"][0]["id"], "old-model")
+        # Another provider's saved list (which labels that provider's earlier replies) reads without discovery.
+        other_provider = self.assert_success(self.call_cli("conversation", "models", claude_task_id, "--cached", "--provider", "codex")[0])["models"]
+        self.assertEqual(other_provider, self.assert_success(self.call_cli("conversation", "models", task_id, "--cached")[0])["models"],
+                         "A Claude task reads Codex's saved model list by provider.")
+        self.assertIn("GPT-6 Luna", [model.get("name") for model in other_provider])
+        unknown_provider, _ = self.call_cli("conversation", "models", claude_task_id, "--cached", "--provider", "gemini", expected_status=2)
+        self.assertFalse(unknown_provider.get("ok"), "An unknown provider is rejected.")
         override.unlink()
         claude.touch()
         self.assert_success(self.call_cli("monitor", "models", "--provider", "claude", extra_environment=claude_environment)[0])
@@ -696,6 +703,13 @@ class BridgeTestCases13:
         current = self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=respelled)[0])
         self.assertEqual(current["status"], "paused")
         assert_one_live_server("After a CLI call with CODEX_HOME spelled differently", pid)
+        # So is the same home reached through a symlink (as /tmp is /private/tmp on macOS).
+        linked_home = self.data_directory / "codex-home-link"
+        linked_home.symlink_to(codex_home, target_is_directory=True)
+        linked = self.assert_success(self.call_cli("conversation", "goal", task_id, "get",
+                                                   extra_environment={**env, "CODEX_HOME": str(linked_home)})[0])
+        self.assertEqual(linked["status"], "paused")
+        assert_one_live_server("After a CLI call with CODEX_HOME reached through a symlink", pid)
 
         self.assertIsNone(self.assert_success(self.call_cli("conversation", "goal", task_id, "clear", extra_environment=env)[0]))
         self.assertIsNone(self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=env)[0]))

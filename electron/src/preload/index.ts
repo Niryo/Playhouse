@@ -45,6 +45,12 @@ contextBridge.exposeInMainWorld('playhouse', {
     ipcRenderer.on('changed', listener)
     return () => { ipcRenderer.off('changed', listener) }
   },
+  onConversationRuntime(callback) {
+    const listener = (_event: unknown, runtime: any) => callback(runtime)
+    ipcRenderer.on('conversation-runtime', listener)
+    void ipcRenderer.invoke('conversation-runtime').then(runtime => { if (runtime) callback(runtime) }).catch(() => {})
+    return () => { ipcRenderer.off('conversation-runtime', listener) }
+  },
   symbol: name => ipcRenderer.invoke('symbol', name),
   renderCatalog: (page, events) => ipcRenderer.invoke('render-catalog', page, events),
   highlight: () => ipcRenderer.invoke('highlight'),
@@ -52,6 +58,32 @@ contextBridge.exposeInMainWorld('playhouse', {
     const listener = () => callback()
     ipcRenderer.on('select-all', listener)
     return () => { ipcRenderer.off('select-all', listener) }
+  },
+  history: (taskID, request) => ipcRenderer.invoke('history', taskID, request ?? {}),
+  messageImages: (taskID, messageIDs) => ipcRenderer.invoke('message-images', taskID, messageIDs),
+  toolCalls: (taskID, group, offset) => ipcRenderer.invoke('tool-calls', taskID, group, offset),
+  standaloneChat: () => ipcRenderer.invoke('standalone-chat'),
+  cachedModels: (taskID, provider) => ipcRenderer.invoke('cached-models', taskID, provider),
+  openLink: url => ipcRenderer.invoke('open-link', url),
+  watchConversation(taskID, event, ended) {
+    const token = crypto.randomUUID()
+    const onEvent = (_event: unknown, from: unknown, update: any) => { if (from === token) event(update) }
+    const onEnded = (_event: unknown, from: unknown, watched: unknown) => {
+      if (from !== token) return
+      stop()
+      ended(watched === true)
+    }
+    function stop() {
+      ipcRenderer.off('conversation-event', onEvent)
+      ipcRenderer.off('conversation-watch-ended', onEnded)
+    }
+    ipcRenderer.on('conversation-event', onEvent)
+    ipcRenderer.on('conversation-watch-ended', onEnded)
+    void ipcRenderer.invoke('watch-conversation', taskID, token).catch(() => { stop(); ended(false) })
+    return () => {
+      stop()
+      void ipcRenderer.invoke('unwatch-conversation', token).catch(() => {})
+    }
   },
   onHighlight(callback) {
     const listener = (_event: unknown, enabled: unknown) => callback(enabled === true)

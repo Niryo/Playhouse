@@ -73,7 +73,9 @@ failure prints them). An entry only matches that exact transition.
    Use the native accessibility identifiers as `data-testid`s.
 3. Port the native assertions. Mark the case `partial` with `outstanding` until every one is
    there, then `ported`; a port with fewer assertions than the macOS UI case needs a `note`.
-4. Run `scripts/check-electron-parity.py --write`, then run the case on both platforms:
+4. Run `scripts/check-electron-parity.py --write`, then run the case in Tart. Linux runs are
+   paused until the macOS migration is done (see "Linux tests are paused" in `AGENTS.md`); the
+   second command is for when they resume:
 
    ```sh
    PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200 \

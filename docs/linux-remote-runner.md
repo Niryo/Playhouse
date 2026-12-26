@@ -1,5 +1,7 @@
 # Home Linux runner
 
+> **Paused.** Linux testing is paused while the app is migrated to Electron on macOS (see "Linux tests are paused" in `AGENTS.md`). `scripts/test-linux-remote.sh` refuses every mode except `status` and `clean` unless `PLAYHOUSE_ALLOW_LINUX_TESTS=1` is set, which only an explicit request from the user authorizes.
+
 Run from the checkout with SSH key access to home and playhouse-test on 100.127.106.16
 over Tailscale. Use the repository client instead of the old pilot in ~/.local/bin.
 
@@ -69,7 +71,15 @@ with other applications. It does not exercise GPU rendering, a real compositor,
 vsync or 4K/200% scaling; use the real-seat modes below for those.
 
 The worker reaps the named test container and run directory before tests
-and on exit. After a hard kill use clean or the next run. The container has
+and on exit. A host that goes away (killed, timed out, interrupted) does not
+end the remote SSH session, so the host keeps the worker's stdin open for the
+whole run and the worker treats stdin ending as abandonment: it removes the
+container, stops its build and exits, which frees the shared lock within
+seconds and logs `playhouse-runner` to the account's journal. A worker still
+queued for the lock leaves the queue the same way. `test-linux-remote.sh`
+stops its SSH client when it gets INT, TERM or HUP, so signalling the script
+alone is enough; an orphaned client would keep the run alive. After a hard
+kill of the worker itself use clean or the next run. The container has
 a 45-minute timeout per invocation, so batch long suites. The latest mirror,
 image and Swift cache persist. A Dockerfile or lockfile change or a cache
 over 12 GiB replaces the build tree before reuse. Builds require 15 GiB free.

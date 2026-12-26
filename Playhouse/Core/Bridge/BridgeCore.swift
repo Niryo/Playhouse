@@ -787,8 +787,17 @@ package enum ConversationTurnEvents {
     private static var watchers: [UUID: [UUID: AsyncStream<ConversationUpdate>.Continuation]] = [:]
     /// Watchers waiting for the task's next turn; its `begin` makes them watchers of that turn.
     private static var pendingWatchers: [UUID: [UUID: AsyncStream<ConversationUpdate>.Continuation]] = [:]
+    /// The watchers of the running turn that joined it from `watchNextTurn`, as it began.
+    private static var nextTurnWatchers: [UUID: Set<UUID>] = [:]
 
     package static func isActive(_ taskID: UUID) -> Bool { activeTurns[taskID] != nil }
+
+    /// Whether the running turn has a watcher that waited for it before it began: a caller that
+    /// didn't send it (the sender, and a window that follows a turn it sent, watch otherwise).
+    package static func hasNextTurnWatchers(_ taskID: UUID) -> Bool {
+        guard let ids = nextTurnWatchers[taskID], let live = watchers[taskID] else { return false }
+        return ids.contains { live[$0] != nil }
+    }
 
     /// Every task with a turn running in this process, whichever provider runs it.
     package static var activeGenerations: [UUID: UUID] { activeTurns.mapValues(\.generation) }
@@ -802,6 +811,7 @@ package enum ConversationTurnEvents {
             activeTurns[taskID] = ActiveTurn()
             for (id, continuation) in pendingWatchers.removeValue(forKey: taskID) ?? [:] {
                 watchers[taskID, default: [:]][id] = continuation
+                nextTurnWatchers[taskID, default: []].insert(id)
             }
         }
     }
@@ -812,6 +822,7 @@ package enum ConversationTurnEvents {
             return
         }
         activeTurns.removeValue(forKey: taskID)
+        nextTurnWatchers.removeValue(forKey: taskID)
         for continuation in (watchers.removeValue(forKey: taskID) ?? [:]).values { continuation.finish() }
     }
 
@@ -840,6 +851,7 @@ package enum ConversationTurnEvents {
             Task { @MainActor in
                 _ = ConversationTurnEvents.watchers[taskID]?.removeValue(forKey: id)
                 _ = ConversationTurnEvents.pendingWatchers[taskID]?.removeValue(forKey: id)
+                _ = ConversationTurnEvents.nextTurnWatchers[taskID]?.remove(id)
             }
         }
         pendingWatchers[taskID, default: [:]][id] = continuation

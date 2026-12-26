@@ -968,3 +968,14 @@ class BridgeTestCases17:
             ], "History keeps the notice whole between the answer and the reply.")
         recorded = next(message["text"] for message in history["messages"] if "Handoff context ends here." in message["text"])
         self.assertEqual(len(recorded.splitlines()), 26, "Only the presentation is shortened: all 25 notice lines stay in history.")
+        # The read a transcript draws from (the Electron window's) gives each message's shown text:
+        # the notice without its marker line, from Claude Code; the user's prompt and the reply unchanged.
+        presented = self.assert_success(self.call_cli("conversation", "history", task_id, "--presentation")[0])
+        shown = {message["text"]: message.get("display") for message in presented["messages"]}
+        self.assertEqual(shown["Claude Code automatic notice:\n" + long_notice],
+                         {"text": long_notice, "automaticSender": "Automatic message from Claude Code"})
+        self.assertEqual(shown["Claude Code automatic notice:\n" + short_notice],
+                         {"text": short_notice, "automaticSender": "Automatic message from Claude Code"})
+        self.assertEqual(shown[long_prompt], {"text": long_prompt}, "The user's own prompt is no automatic message.")
+        self.assertEqual(shown[reply], {"text": reply})
+        self.assertNotIn("display", history["messages"][0], "A plain read leaves the presentation out.")

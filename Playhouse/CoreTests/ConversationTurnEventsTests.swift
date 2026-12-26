@@ -52,4 +52,24 @@ final class ConversationTurnEventsTests: XCTestCase {
         let previous = await events.next()
         XCTAssertNil(previous, "A watcher of the first turn ends at the handoff.")
     }
+
+    @MainActor
+    func testOnlyWatchersThatWaitedForTheTurnCountAsNextTurnWatchers() async throws {
+        let taskID = UUID()
+        let next = ConversationTurnEvents.watchNextTurn(taskID)
+        XCTAssertFalse(ConversationTurnEvents.hasNextTurnWatchers(taskID), "No turn runs yet.")
+        ConversationTurnEvents.begin(taskID)
+        XCTAssertTrue(next.started())
+        XCTAssertTrue(ConversationTurnEvents.hasNextTurnWatchers(taskID), "The waiting watcher joined the turn as it began.")
+        ConversationTurnEvents.end(taskID)
+        XCTAssertFalse(ConversationTurnEvents.hasNextTurnWatchers(taskID), "The turn's end clears them.")
+
+        // A window following a running turn (its own, or one it opened mid-turn) watches it
+        // directly, and doesn't count.
+        ConversationTurnEvents.begin(taskID)
+        defer { ConversationTurnEvents.end(taskID) }
+        let running = try XCTUnwrap(ConversationTurnEvents.watch(taskID))
+        XCTAssertFalse(ConversationTurnEvents.hasNextTurnWatchers(taskID))
+        _ = running
+    }
 }

@@ -6,6 +6,12 @@ usage() {
 }
 mode="${1:-}"
 [[ -n "$mode" ]] || usage
+# Linux testing is paused while the app is migrated to Electron on macOS (see "Linux tests
+# are paused" in AGENTS.md). Only status and clean, which run no test, work without the override.
+if [[ "$mode" != status && "$mode" != clean && "${PLAYHOUSE_ALLOW_LINUX_TESTS:-}" != 1 ]]; then
+  echo 'Linux tests are paused (see "Linux tests are paused" in AGENTS.md). Set PLAYHOUSE_ALLOW_LINUX_TESTS=1 only when the user explicitly asks to run them.' >&2
+  exit 3
+fi
 shift
 output=
 case "$mode" in
@@ -78,6 +84,20 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+# Take the SSH client down with this script. The runner stops a run once the client's stdin to
+# it ends; a client orphaned by a TERM sent to this script alone would keep the run going.
+client=
+stop() {
+  # Its rsync uploads and ssh too: a background job ignores INT, and so do they.
+  if [[ -n "$client" ]]; then
+    pkill -TERM -P "$client" 2>/dev/null || true
+    kill -TERM "$client" 2>/dev/null || true
+  fi
+  exit "$1"
+}
+trap 'stop 130' INT
+trap 'stop 143' TERM
+trap 'stop 129' HUP
 bash scripts/linux/source-snapshot.sh "$temp/src.tar.gz"
 # The Electron cases run a bundle built here (scripts/linux/electron-bundle.sh); the runner
 # downloads, installs and builds nothing, and keeps the dependencies archive between runs.
@@ -86,8 +106,9 @@ if [[ "$mode" == electron ]]; then
   electron_bundle="$(bash scripts/linux/electron-bundle.sh "$temp")"
 fi
 result=0
-# Keep the lock-owning SSH channel open while rsync uses a second channel.
-python3 - "$temp/src.tar.gz" "$target" "${connection[*]}" "$electron_bundle" "${remote[@]}" > "$temp/results.tar" <<'PY' || result=$?
+# Keep the lock-owning SSH channel open while rsync uses a second channel. It runs in the
+# background so a signal reaches the traps above at once instead of after the whole run.
+python3 - "$temp/src.tar.gz" "$target" "${connection[*]}" "$electron_bundle" "${remote[@]}" > "$temp/results.tar" <<'PY' &
 import hashlib, shutil, subprocess, sys, time
 
 source, target, transport, electron_bundle, *remote = sys.argv[1:]
@@ -141,10 +162,15 @@ with subprocess.Popen(remote, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as 
     print("Uploading Linux snapshot to", target, file=sys.stderr)
     upload(directory, worker, source, "source.tar.gz", "snapshot")
     worker.stdin.write((digest + "\n" + electron_line).encode())
-    worker.stdin.close()
+    # Leave stdin open until the worker exits: it stops the run once stdin ends, so a
+    # killed or timed-out host does not leave the runner building and testing for nobody.
+    worker.stdin.flush()
     shutil.copyfileobj(worker.stdout, sys.stdout.buffer)
     sys.exit(worker.wait())
 PY
+client=$!
+wait "$client" || result=$?
+client=
 if [[ -n "$output" && -s "$temp/results.tar" ]]; then
   mkdir -p -- "$(dirname "$output")"
   mkdir -- "$output"

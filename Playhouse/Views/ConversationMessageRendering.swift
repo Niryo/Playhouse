@@ -435,59 +435,11 @@ extension TaskConversationView {
     }
 
     package static func displayableAssistantText(_ text: String) -> String {
-        // Runs for every assistant row on every transcript pass: most replies have no
-        // plan tags and no surrounding whitespace, so skip building copies for them.
-        // A byte scan for the tags' "<", because a substring search costs more here
-        // than the replacements it would skip.
-        let whitespace = CharacterSet.whitespacesAndNewlines
-        if !text.utf8.contains(UInt8(ascii: "<")),
-           text.unicodeScalars.first.map({ !whitespace.contains($0) }) ?? true,
-           text.unicodeScalars.last.map({ !whitespace.contains($0) }) ?? true {
-            return text
-        }
-        return text
-            .replacingOccurrences(of: "<proposed_plan>", with: "")
-            .replacingOccurrences(of: "</proposed_plan>", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        ConversationDisplayText.assistant(text)
     }
 
     package static func displayableUserText(_ text: String) -> String {
-        let text = MentionText.displayText(text)
-        let commentEnvelopeStart = text.range(of: "<playhouse-comment-context>")
-            ?? text.range(of: "<playhouse-annotation-context>")
-        let commentEnvelopeEnd = commentEnvelopeStart.flatMap { envelope in
-            text.range(of: "</playhouse-comment-context>", range: envelope.upperBound..<text.endIndex)
-                ?? text.range(of: "</playhouse-annotation-context>", range: envelope.upperBound..<text.endIndex)
-        }
-        if let envelope = commentEnvelopeStart, commentEnvelopeEnd != nil,
-           Self.containsSerializedAnnotations(text) {
-            return String(text[..<envelope.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let legacyHeader = "# Response annotations:\nThe following JSON contains comments on selected conversation text, in array order."
-        if let header = text.range(of: legacyHeader), Self.containsSerializedAnnotations(text) {
-            return String(text[..<header.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let commentHeader = "# Response comments:\nThe following JSON contains comments on selected conversation text, in array order."
-        if let header = text.range(of: commentHeader), Self.containsSerializedAnnotations(text) {
-            return String(text[..<header.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return text
-    }
-
-    package static func containsSerializedAnnotations(_ text: String) -> Bool {
-        let start = text.range(of: "<response-comments>") ?? text.range(of: "<response-annotations>")
-        guard let start,
-              let end = text.range(of: "</response-comments>", range: start.upperBound..<text.endIndex)
-                ?? text.range(of: "</response-annotations>", range: start.upperBound..<text.endIndex),
-              let data = String(text[start.upperBound..<end.lowerBound]).data(using: .utf8),
-              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              !items.isEmpty else { return false }
-        return items.allSatisfy { item in
-            guard item["text"] is String, (item["comment"] is String || item["annotation"] is String),
-                  let source = item["source"] as? [String: Any] else { return false }
-            return source["messageId"] is String && source["blockID"] is Int
-                && source["startOffset"] is Int && source["endOffset"] is Int
-        }
+        ConversationDisplayText.user(text)
     }
 
     /// `raise` lifts the bubble's anchor and the hint above the selection into a message's top padding.

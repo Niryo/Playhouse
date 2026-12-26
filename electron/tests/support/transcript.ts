@@ -1,0 +1,152 @@
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import type { Locator, Page } from '@playwright/test'
+import { card } from './board'
+import { expect, type Playhouse } from './playhouse'
+
+/**
+ * The native transcript helpers (PlayhouseUITestSupport01/02) for the Electron transcript: opening
+ * a task, the scroll view's "Showing latest N of M messages" value, the daemon's history-read
+ * diagnostics, the conversation store's rows, scrolling like a reader and checking what is in view.
+ */
+
+export const scrollView = (page: Page) => page.getByTestId('conversation-scroll-view')
+
+/** The scroll view's accessibility value (TaskConversationTranscriptView). */
+export const scrollValue = async (page: Page) => (await scrollView(page).getAttribute('data-accessibility-value')) ?? ''
+
+/** How many messages the transcript has loaded, from its value. */
+export async function renderedCount(page: Page): Promise<number> {
+  return Number((await scrollValue(page)).match(/(\d+) of/)?.[1] ?? 0)
+}
+
+/** Opens a task's conversation from its board card and waits for its transcript. */
+export async function openTask(page: Page, title: string) {
+  const target = card(page, title)
+  await expect(target, `The card ${title} is on the board.`).toBeVisible({ timeout: 20_000 })
+  await target.click()
+  await expect(page.getByTestId('task-conversation')).toBeVisible()
+  await expect(page.getByTestId('task-view-title')).toHaveText(title)
+}
+
+export async function returnToBoard(page: Page) {
+  await page.getByTestId('back-to-board-button').click()
+  await expect(page.getByTestId('task-conversation')).toHaveCount(0)
+}
+
+/** The daemon's conversation.history.read diagnostics for a task (its key is upper case). */
+export function historyReads(playhouse: Playhouse, taskID: string): Record<string, any>[] {
+  const key = taskID.toUpperCase()
+  return playhouse.diagnostics().filter(event => event.event === 'conversation.history.read' && event.taskID === key)
+}
+
+/** Rows of the conversation store (Conversations-v1.sqlite), as text, through Python's sqlite3. */
+export function conversationRows(playhouse: Playhouse, sql: string): (string | null)[][] {
+  const result = spawnSync('python3', ['-I', '-c', `
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=30)
+rows = [[None if v is None else str(v) for v in row] for row in db.execute(sys.argv[2])]
+db.commit()
+print(json.dumps(rows))
+`, join(playhouse.dataDirectory, 'Conversations-v1.sqlite'), sql], { encoding: 'utf8' })
+  if (result.status !== 0) throw Error(`sqlite: ${result.stderr}`)
+  return JSON.parse(result.stdout)
+}
+
+/** Runs statements against the conversation store; they go on stdin, as a long seed outgrows an argument. */
+export function conversationExecute(playhouse: Playhouse, sql: string) {
+  const result = spawnSync('python3', ['-I', '-c', `
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=30)
+db.executescript(sys.stdin.read())
+db.commit()
+`, join(playhouse.dataDirectory, 'Conversations-v1.sqlite')], { encoding: 'utf8', input: sql, maxBuffer: 256 * 1024 * 1024 })
+  if (result.error || result.status !== 0) throw Error(`sqlite: ${result.error?.message ?? result.stderr}`)
+}
+
+/** Messages without Playhouse's outcome nudges and their replies (ordinaryMessages). */
+export function ordinaryMessages(messages: any[]): any[] {
+  let inNudge = false
+  return messages.filter(message => {
+    if (message.role === 'user') inNudge = String(message.text ?? '').includes('Playhouse internal outcome nudge:')
+    return !inNudge
+  })
+}
+
+/** The transcript row that shows a history message (transcriptRow). */
+export function transcriptRow(page: Page, message: { id: string; role: string; text?: string }): Locator {
+  if (message.role === 'assistant') return page.getByTestId(`assistant-message-${message.id}`)
+  return page.getByTestId(`user-message-${message.id}`).or(page.getByTestId(`playhouse-message-${message.id}`))
+}
+
+/** Whether an element is rendered and intersects the scroll view's frame. */
+export async function isVisibleIn(page: Page, element: Locator): Promise<boolean> {
+  if (!(await element.count())) return false
+  const [box, viewport] = await Promise.all([element.first().boundingBox(), scrollView(page).boundingBox()])
+  return !!box && !!viewport && box.y < viewport.y + viewport.height && box.y + box.height > viewport.y && box.height > 0
+}
+
+/** Scrolls the transcript like a reader's wheel (negative is up), then lets a frame pass. */
+export async function wheel(page: Page, deltaY: number) {
+  const box = await scrollView(page).boundingBox()
+  if (!box) return
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.wheel(0, deltaY)
+  await page.waitForTimeout(60)
+}
+
+/** Scrolls up a step at a time until `condition` holds (scrollUp(until:)). */
+export async function scrollUntil(page: Page, condition: () => Promise<boolean>, step = -400, attempts = 60) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (await condition()) return true
+    await wheel(page, step)
+  }
+  return condition()
+}
+
+/** The scroll view's scroll position and extent. */
+export async function scrollMetrics(page: Page) {
+  return scrollView(page).evaluate(element => ({ top: element.scrollTop, height: element.clientHeight, extent: element.scrollHeight }))
+}
+
+/**
+ * assertTranscriptEndsWithoutOverscroll: scrolled to the bottom, the last row is in view and,
+ * for a turn that fits, its question stays near the top; a taller turn ends at its last row.
+ */
+export async function expectTranscriptEndsWithoutOverscroll(page: Page, question: Locator, lastRow: Locator, turnFitsViewport: boolean) {
+  for (let step = 0; step < 5; step++) await wheel(page, 600)
+  await page.waitForTimeout(300)
+  const viewport = (await scrollView(page).boundingBox())!
+  const row = await lastRow.boundingBox()
+  expect(row, 'The bottom of the transcript should show its last row.').toBeTruthy()
+  expect(row!.y >= viewport.y - 2 && row!.y + row!.height <= viewport.y + viewport.height + 2,
+    `The last row is in view; row=${JSON.stringify(row)}, viewport=${JSON.stringify(viewport)}`).toBe(true)
+  if (turnFitsViewport) {
+    const top = (await question.boundingBox())?.y ?? -1
+    expect(top >= viewport.y - 2 && top <= viewport.y + 120, 'A newest turn that fits keeps its question pinned near the top.').toBe(true)
+  } else {
+    // What sits below the last row, so a failure says which element opened the space.
+    const below = await scrollView(page).evaluate((pane, rowBottom) => {
+      const items = [...pane.querySelectorAll<HTMLElement>('[data-testid]')]
+        .map(element => ({ id: element.dataset.testid, box: element.getBoundingClientRect() }))
+        .filter(item => item.box.bottom > rowBottom + 1 && item.box.height > 0 && item.id !== 'conversation-scroll-view')
+        .map(item => `${item.id}@${Math.round(item.box.top)}-${Math.round(item.box.bottom)}`)
+      return { items, top: pane.scrollTop, height: pane.clientHeight, extent: pane.scrollHeight }
+    }, row!.y + row!.height)
+    expect(viewport.y + viewport.height - (row!.y + row!.height),
+      `A taller turn ends at its last row instead of opening blank space; row=${JSON.stringify(row)}, viewport=${JSON.stringify(viewport)}, below=${JSON.stringify(below)}`).toBeLessThanOrEqual(100)
+  }
+}
+
+/** Scrolls until every page is loaded (revealWholeTranscript). */
+export async function revealWholeTranscript(page: Page, timeout = 90_000) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    const value = await scrollValue(page)
+    const match = value.match(/(\d+) of (\d+)/)
+    if (match && match[1] === match[2]) return
+    await scrollView(page).evaluate(element => { element.scrollTop = 0 })
+    await wheel(page, -400)
+  }
+  throw Error(`The whole transcript should load; it shows ${await scrollValue(page)}`)
+}
