@@ -2,6 +2,9 @@ import Foundation
 
 extension ClaudeSessionRunner {
     package func handle(_ message: [String: Any]) async {
+        // Only the message right after a resized image's tool_result can be its note.
+        let resizedImageResult = lastResizedImageResult
+        lastResizedImageResult = nil
         switch message["type"] as? String {
         case "control_response":
             guard let response = message["response"] as? [String: Any],
@@ -41,7 +44,7 @@ extension ClaudeSessionRunner {
         case "assistant":
             handleAssistant(message)
         case "user":
-            if handleSyntheticUserMessage(message) { return }
+            if handleSyntheticUserMessage(message, after: resizedImageResult) { return }
             handleToolResults(message)
         case "system":
             handleSystem(message)

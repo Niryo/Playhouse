@@ -129,6 +129,24 @@ LONG_HANDOFF_NOTICE = "\n".join(
     [f"Handoff context line {index:02d}: the previous session summarized this part of the task in detail." for index in range(1, 25)]
     + ["Handoff context ends here."]
 )
+# A turn that reads two screenshots larger than Claude Code sends to the model. Claude Code
+# shrinks each one and, right after that call's tool_result (which reports the sizes in
+# tool_use_result.dimensions), adds its own synthetic note with the same sizes. A third note
+# names sizes no call reported, so it matches no call.
+RESIZE_NOTES_PROMPT = "Read the two large screenshots."
+RESIZE_NOTES_ANSWER = "Both screenshots are read."
+RESIZE_NOTE_READS = [
+    ("toolu_resize_board", "/tmp/playhouse-fixture-board.png", (2560, 1640, 2404, 1540),
+     "[Image: original 2560x1640, displayed at 2404x1540. Multiply coordinates by 1.06 to map to original image.]"),
+    ("toolu_resize_detail", "/tmp/playhouse-fixture-detail.png", (3000, 1800, 2473, 1484),
+     "[Image: original 3000x1800, displayed at 2473x1484. Multiply coordinates by 1.21 to map to original image.]"),
+]
+# An agent the turn runs reads a screenshot too; its sidechain file links the note to its
+# tool_result line through parentUuid, as Claude Code's session files do.
+RESIZE_AGENT_NOTE = "[Image: original 1920x1200, displayed at 1568x980. Multiply coordinates by 1.22 to map to original image.]"
+UNMATCHED_RESIZE_NOTE = "[Image: original 4000x3000, displayed at 2000x1500. Multiply coordinates by 2.00 to map to original image.]"
+# A one-pixel PNG, standing in for the image a Read returns.
+FIXTURE_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 # A turn that writes a file with one long heredoc command, then runs one long single-line command
 # and one short command, as an agent's real heredocs put tens of thousands of characters in a
 # command's title.

@@ -370,3 +370,12 @@ export function workDuration(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds))
   return whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m`
 }
+
+/** A call's result note as its caption (ClaudeImageResizeNote.caption): "Image resized 3000×1800 → 2473×1484 (×1.21)"
+ *  for Claude Code's image resize note, the note itself otherwise; undefined when the call has none. */
+export function resultNoteCaption(note: string | undefined): { text: string; caption: string } | undefined {
+  const text = note?.trim()
+  if (!text) return undefined
+  const match = /^\[Image: original (\d+)x(\d+), displayed at (\d+)x(\d+)\. Multiply coordinates by ([0-9]+(?:\.[0-9]+)?) to map to original image\.\]$/.exec(text)
+  return { text, caption: match ? `Image resized ${match[1]}×${match[2]} → ${match[3]}×${match[4]} (×${match[5]})` : text }
+}

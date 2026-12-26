@@ -979,3 +979,75 @@ class BridgeTestCases17:
         self.assertEqual(shown[long_prompt], {"text": long_prompt}, "The user's own prompt is no automatic message.")
         self.assertEqual(shown[reply], {"text": reply})
         self.assertNotIn("display", history["messages"][0], "A plain read leaves the presentation out.")
+
+    # case-contract: test_claude_image_resize_notes_attach_to_their_tool_calls | When Claude Code shrinks the images two parallel Read calls return, each synthetic resize note it adds right after that call's tool_result is recorded on that call, matched by the sizes the tool_result reports, not as an automatic message: the streamed activity updates, fresh CLI/XPC history, a read after the daemon restarts and the presentation read carry each note as its own call's resultNote, and no message holds a matched note. A resize note that doesn't directly follow a tool_result with its sizes still streams and stays in history as an automatic message from Claude Code, so it is never dropped. An agent's own Read in its sidechain file keeps its resize note, linked to the tool_result line by parentUuid, as that call's resultNote in the agent's history, which holds no message for it. A later turn's non-image Claude Code notice is still recorded and shown as an automatic message from Claude Code, and the earlier calls keep their notes. In the transcript each Read row shows its own caption (Image resized 2560×1640 → 2404×1540 (×1.06), Image resized 3000×1800 → 2473×1484 (×1.21)) under the call: on the running turn's row as soon as its note streams, in the finished turn's Worked for list, and inline once a later turn follows, with no automatic message bubble for either; the agent's window shows its Read with the caption Image resized 1920×1200 → 1568×980 (×1.22), and reopening the task shows the same captions. Only Claude Code adds such a note to the stream; Codex keeps its resize notice as an internal developer item its app-server never reports, so Claude is the only provider.
+    def test_claude_image_resize_notes_attach_to_their_tool_calls(self):
+        executable = self.install_provider_fixture("claude", "claude-fixture-resize-notes")
+        # The fixture writes the agent's own work where Claude Code keeps its session files.
+        environment = self.restart_service_environment("claude", executable, CLAUDE_CONFIG_DIR=str(self.data_directory / "claude-config"))
+        task_id = self.create_task("Resize notes", provider="claude")["id"]
+        # Match RESIZE_NOTE_READS and UNMATCHED_RESIZE_NOTE in scripts/fixtures/claude-code-fixture.py.
+        notes = {
+            "toolu_resize_board": "[Image: original 2560x1640, displayed at 2404x1540. Multiply coordinates by 1.06 to map to original image.]",
+            "toolu_resize_detail": "[Image: original 3000x1800, displayed at 2473x1484. Multiply coordinates by 1.21 to map to original image.]",
+        }
+        unmatched = "[Image: original 4000x3000, displayed at 2000x1500. Multiply coordinates by 2.00 to map to original image.]"
+        prompt, answer = "Read the two large screenshots.", "Both screenshots are read."
+        sent, events = self.call_cli("conversation", "send", task_id, "--message", prompt, extra_environment=environment)
+        self.assert_success(sent)
+        streamed = {}
+        for event in events:
+            activity = event["payload"].get("activity") if event["type"] == "activity" else None
+            if activity and activity.get("resultNote"):
+                streamed[activity["id"]] = activity["resultNote"]
+        self.assertEqual(streamed, notes, "Each note streams on the call whose tool_result reported its sizes.")
+        self.assertEqual([event["payload"].get("message") for event in events if event["type"] == "steered_message"],
+                         ["Claude Code automatic notice:\n" + unmatched], "Only the note no call matches streams as a message.")
+        self.assertEqual([event["payload"]["text"] for event in events if event["type"] == "assistant_final"], [answer])
+        self.assertEqual(self.wait_for_task_status(task_id, {"Review"})["status"], "Review")
+
+        def assert_attached(history, read):
+            calls = {row["id"]: row for row in history["timelineActivities"] if row["id"] in notes}
+            self.assertEqual({key: row.get("resultNote") for key, row in calls.items()}, notes, f"{read}: each call keeps its own note.")
+            self.assertEqual({row["tool"] for row in calls.values()}, {"Read"})
+            texts = [message["text"] for message in history["messages"]]
+            for note in notes.values():
+                self.assertFalse(any(note in text for text in texts), f"{read}: a matched note is no message.")
+            self.assertEqual(texts.count("Claude Code automatic notice:\n" + unmatched), 1, f"{read}: the unmatched note stays a notice.")
+            self.assertEqual(texts[-1], answer)
+
+        assert_attached(self.assert_success(self.call_cli("conversation", "history", task_id)[0]), "fresh history")
+        self.kill_daemon(environment)
+        assert_attached(self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=environment)[0]),
+                        "history after a daemon restart")
+        presented = self.assert_success(self.call_cli("conversation", "history", task_id, "--presentation")[0])
+        assert_attached(presented, "presentation history")
+        shown = {message["text"]: message.get("display") for message in presented["messages"]}
+        self.assertEqual(shown["Claude Code automatic notice:\n" + unmatched],
+                         {"text": unmatched, "automaticSender": "Automatic message from Claude Code"})
+
+        # The agent's own Read keeps its note, linked in its sidechain file by parentUuid.
+        agent = next(row for row in presented["activities"] if row.get("childThreadID") == "toolu_resize_agent")
+        subagent = self.assert_success(self.call_cli("conversation", "subagent-history", task_id, "--activity", json.dumps(agent),
+                                                     extra_environment=environment)[0])
+        agent_note = "[Image: original 1920x1200, displayed at 1568x980. Multiply coordinates by 1.22 to map to original image.]"
+        read = next(row for row in subagent["activities"] if row["id"] == "toolu_resize_sub_read")
+        self.assertEqual(read.get("resultNote"), agent_note, "The agent's Read keeps its note.")
+        texts = [message["text"] for message in subagent["messages"]]
+        self.assertEqual(texts[:3], ["Check the board screenshot.", "Looking at the board screenshot.", "The board screenshot shows three columns."])
+        self.assertFalse(any("Multiply coordinates" in text for text in texts), f"The agent's history holds no message for the note: {texts}")
+
+        # A later turn's ordinary notice is still an automatic message; the earlier calls keep their notes.
+        short_notice = "[Your previous response had no visible output. Please continue and produce a user-visible response.]"
+        sent, events = self.call_cli("conversation", "send", task_id, "--message", "Hand off with a short Claude Code notice.",
+                                     extra_environment=environment)
+        self.assert_success(sent)
+        self.assertEqual([event["payload"].get("message") for event in events if event["type"] == "steered_message"],
+                         ["Claude Code automatic notice:\n" + short_notice])
+        self.assertEqual(self.wait_for_task_status(task_id, {"Review"})["status"], "Review")
+        later = self.assert_success(self.call_cli("conversation", "history", task_id, "--presentation")[0])
+        calls = {row["id"]: row.get("resultNote") for row in later["timelineActivities"] if row["id"] in notes}
+        self.assertEqual(calls, notes, "The earlier calls keep their notes after a later turn.")
+        shown = {message["text"]: message.get("display") for message in later["messages"]}
+        self.assertEqual(shown["Claude Code automatic notice:\n" + short_notice],
+                         {"text": short_notice, "automaticSender": "Automatic message from Claude Code"})
