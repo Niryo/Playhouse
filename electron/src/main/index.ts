@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
@@ -66,6 +66,15 @@ function savePreferences(next: Preferences) {
 
 const title = windowTitle(process.env, app.isPackaged)
 app.setName('Playhouse')
+
+/**
+ * One app per profile, as macOS runs one native Playhouse per bundle: opening it again (from the
+ * Dock, Finder or a second launch) brings the running app's window to the front instead of
+ * starting a second app that would watch the same daemon and repeat its work. The lock is the
+ * profile's (Chromium's userData), so worktree profiles still run side by side.
+ */
+const primary = app.requestSingleInstanceLock()
+if (!primary) app.quit()
 
 function createWindow(hash: string, options: Electron.BrowserWindowConstructorOptions) {
   const win = new BrowserWindow({
@@ -154,7 +163,7 @@ function command(name: 'settings') {
   win?.webContents.send('command', name)
 }
 
-app.whenReady().then(() => {
+if (primary) app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
   function authorized(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
     const url = event.senderFrame?.url.split('#')[0]
@@ -216,6 +225,24 @@ app.whenReady().then(() => {
   ipcMain.handle('labels', event => {
     authorize(event)
     return daemon.labels()
+  })
+  // The Monitors popover: every change goes through the daemon's MonitorManager, the CLI's.
+  ipcMain.handle('monitor', (event, operation) => {
+    authorize(event)
+    return daemon.monitor(operation)
+  })
+  ipcMain.handle('scheduler-agent', event => {
+    authorize(event)
+    return daemon.schedulerAgent()
+  })
+  // SMAppService.openSystemSettingsLoginItems: the Login Items pane of System Settings.
+  ipcMain.handle('open-login-items', async event => {
+    authorize(event)
+    if (process.platform === 'darwin') await shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension')
+  })
+  ipcMain.handle('home-directory', event => {
+    authorize(event)
+    return homedir()
   })
   ipcMain.handle('scheduled-tasks', event => {
     authorize(event)
@@ -612,8 +639,24 @@ app.whenReady().then(() => {
     latestRuntime = runtime
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('conversation-runtime', runtime)
   })
+  // Monitor changes have their own feed (MonitorChanges), so a run or notification rereads only
+  // the Monitors list, and the list is never polled.
+  void daemon.watchMonitors(() => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('monitors-changed')
+  })
   openWindow()
-  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) openWindow() })
+  // The Dock icon reopens the board when no window is open, as the native app's does.
+  app.on('activate', () => { if (!boards.size) openWindow() })
+  // Opening the app again shows the board it already has: restored, in front and focused.
+  app.on('second-instance', () => {
+    const existing = [...boards].find(board => !board.isDestroyed())
+    // A new board shows itself once it has drawn (ready-to-show); only an existing one is shown here.
+    const win = existing ?? openWindow()
+    if (win.isMinimized()) win.restore()
+    if (existing && !win.isVisible()) win.show()
+    if (process.platform === 'darwin') app.focus({ steal: true })
+    win.focus()
+  })
   // The daemon's plugin services hear the app launch and come to the front, as the native board
   // tells them (KanbanBoardView): the pull request mode follows Green and Merge tasks in Review.
   const appEvent = (name: 'app.focus' | 'app.launched') => daemon.appEvent(name).catch(error => console.warn(String(error)))

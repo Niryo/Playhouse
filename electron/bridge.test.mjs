@@ -133,3 +133,55 @@ test('a provider executable is identified by its path, modification time and siz
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+const monitorID = '4F1C2D3E-5A6B-4C7D-8E9F-0A1B2C3D4E5F'
+
+test('monitor operations map to the daemon monitor commands the native sidebar runs', async () => {
+  const { monitorRequest } = await import('./out/wire/src/main/monitors.js')
+  assert.deepEqual(monitorRequest({ op: 'list' }), ['monitor.list', {}])
+  assert.deepEqual(monitorRequest({ op: 'run-now', monitorID }), ['monitor.run-now', { monitorID }])
+  assert.deepEqual(monitorRequest({ op: 'mark-read', monitorID, through: 7 }), ['monitor.mark-read', { monitorID, through: 7 }])
+  assert.deepEqual(monitorRequest({ op: 'edit', monitorID, configuration: { name: 'A' } }),
+    ['monitor.edit', { monitorID, configuration: { name: 'A' } }])
+  assert.deepEqual(monitorRequest({ op: 'models', provider: 'claude', workingDirectory: '/tmp' }),
+    ['monitor.models', { provider: 'claude', workingDirectory: '/tmp' }])
+})
+
+for (const [name, operation] of [
+  ['an unknown operation', { op: 'notify', monitorID }],
+  ['a bad monitor ID', { op: 'remove', monitorID: '../x' }],
+  ['a configuration that is not an object', { op: 'create', configuration: [] }],
+  ['an oversized configuration', { op: 'create', configuration: { name: 'x'.repeat(200_001) } }],
+  ['a fractional notification ID', { op: 'mark-read', monitorID, through: 1.5 }],
+  ['an unknown provider', { op: 'models', provider: 'gemini', workingDirectory: '/tmp' }]
+]) {
+  test('monitor operations reject ' + name, async () => {
+    const { monitorRequest } = await import('./out/wire/src/main/monitors.js')
+    assert.throws(() => monitorRequest(operation))
+  })
+}
+
+test('monitor results are narrowed for the renderer', async () => {
+  const { monitorResult } = await import('./out/wire/src/main/monitors.js')
+  const [record] = monitorResult('list', [{ id: monitorID.toLowerCase(), configuration: { name: 'A' }, lastRun: 0, unreadCount: 2, running: true, error: '' }])
+  assert.equal(record.id, monitorID)
+  assert.equal(record.lastRun, '2001-01-01T00:00:00.000Z')
+  assert.equal(record.unreadCount, 2)
+  assert.equal(record.error, undefined)
+  assert.deepEqual(monitorResult('history', [{ id: 3, message: 'Hi', createdAt: '2026-12-26T10:00:00Z' }]),
+    [{ id: 3, message: 'Hi', createdAt: '2026-12-26T10:00:00.000Z' }])
+  assert.deepEqual(monitorResult('models', [{ id: 'm', name: 'M', supportedEfforts: ['high', 3] }, { id: 1 }]),
+    [{ id: 'm', name: 'M', supportedEfforts: ['high'] }])
+  assert.throws(() => monitorResult('list', {}))
+  assert.equal(monitorResult('remove', {}), null)
+})
+
+test('the monitor editor offers every app event the daemon names (PlayhouseEventName.names)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const swift = readFileSync(new URL('../Playhouse/Core/Events/PlayhouseEventName.swift', import.meta.url), 'utf8')
+  const constants = Object.fromEntries([...swift.matchAll(/static let (\w+) = "([^"]+)"/g)].map(match => [match[1], match[2]]))
+  const order = swift.match(/static let names = \[([^\]]+)\]/)[1].split(',').map(name => constants[name.trim()])
+  const renderer = readFileSync(new URL('./src/renderer/shell/monitors/model.ts', import.meta.url), 'utf8')
+  const offered = [...renderer.match(/export const appEvents = \[([^\]]+)\]/)[1].matchAll(/'([^']+)'/g)].map(match => match[1])
+  assert.deepEqual(offered, order)
+})

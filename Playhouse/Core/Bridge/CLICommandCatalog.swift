@@ -223,6 +223,7 @@ package enum CLICommandCatalog {
                 "Without --prompt, move a scheduled task's next run and keep its saved prompt.", board),
         command("schedule clear|pause|resume|run-now", "<task-id>", "Remove, pause, resume, or immediately run a task's schedule.", board),
         command("schedule tick", "[--now <ISO8601>]", "Start every scheduled task that is due; the scheduler runs this each minute.", internalUse),
+        command("schedule agent", "", "Show the background scheduler login item's status and whether macOS waits for the user to allow it.", internalUse),
 
         command("chat open", "", "Open the standalone chat in the app.", internalUse),
         command("chat status", "", "Show the standalone chat's turn state.", internalUse),

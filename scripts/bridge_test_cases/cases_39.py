@@ -26,6 +26,40 @@ class BridgeTestCases39:
         self.assert_success(self.call_cli("schedule", "tick", "--now", now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                                          extra_environment=environment)[0])
 
+    def subscribe_events(self, subscription):
+        """An events.subscribe connection with `subscription`'s arguments, as the Electron window opens one."""
+        connection = self.open_bridge_connection(arguments.service_name)
+        payload = json.dumps({
+            "version": 1, "id": str(uuid.uuid4()), "command": "events.subscribe", "arguments": subscription,
+            "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
+            "worktreeDirectory": str(self.worktree_directory),
+        }).encode("utf-8")
+        connection.sendall(struct.pack(">I", len(payload)) + payload)
+        return connection
+
+    def event_types(self, connection, seconds, until):
+        """The event types `connection` hears within `seconds`, stopping early once `until` arrives."""
+        connection.settimeout(0.2)
+        # What a previous read left of a frame stays with its connection.
+        buffers = self.__dict__.setdefault("_event_buffers", {})
+        types, buffer, deadline = [], buffers.get(id(connection), b""), time.monotonic() + seconds
+        while time.monotonic() < deadline and until not in types:
+            try:
+                chunk = connection.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            buffer += chunk
+            while len(buffer) >= 4 and len(buffer) >= 4 + struct.unpack(">I", buffer[:4])[0]:
+                length = struct.unpack(">I", buffer[:4])[0]
+                message = json.loads(buffer[4:4 + length])
+                buffer = buffer[4 + length:]
+                if message.get("kind") == "event":
+                    types.append(message["value"].get("type"))
+        buffers[id(connection)] = buffer
+        return types
+
     def wait_for_monitor_settlement(self, monitor_id, environment=None):
         def settled():
             record = self.monitor("get", monitor_id, environment=environment)
@@ -37,6 +71,11 @@ class BridgeTestCases39:
         invalid = self.call_cli("monitor", "create", "--config", self.monitor_config(intervalSeconds=0), expected_status=2)[0]
         self.assertEqual(invalid["error"]["code"], "invalid_argument")
         self.assertEqual(self.monitor("list"), [])
+        # The login item that runs monitors while the app is closed: a test build registers none,
+        # so no window shows the Login Items notice.
+        agent = self.assert_success(self.call_cli("schedule", "agent")[0])
+        self.assertEqual(agent, {"status": "unavailable", "needsLoginItemsApproval": False})
+        self.call_cli("schedule", "agent", "extra", expected_status=2)
         config = self.monitor_config().read_text(encoding="utf-8")
         monitor = self.assert_success(self.call_cli(
             "monitor", "create", "--config", "-", input_text=config
@@ -52,7 +91,27 @@ class BridgeTestCases39:
         self.assertEqual(changed["configuration"]["name"], "Renamed monitor")
 
         message = "First notification " + "with details " * 30 + "end of message"
-        self.monitor("notify", monitor_id, "--message", message)
+        # The Electron window subscribes with monitorChanges (and without domain events) and
+        # rereads its monitor list only when a monitor changes: a notification reaches it as
+        # monitors_changed; a plain subscriber hears no such frame, only domain events, which
+        # the monitor-only subscriber in turn never hears.
+        watching = self.subscribe_events({"monitorChanges": True, "domainEvents": False})
+        plain = self.subscribe_events({})
+        try:
+            time.sleep(0.3)
+            self.monitor("notify", monitor_id, "--message", message)
+            self.assertIn("monitors_changed", self.event_types(watching, 5, "monitors_changed"),
+                          "A monitorChanges subscriber should hear the notification's monitor change.")
+            self.create_task("Domain event for subscribers")
+            self.assertIn("domain_event", self.event_types(plain, 5, "domain_event"),
+                          "A plain event subscriber should hear the task's domain event.")
+            self.assertNotIn("monitors_changed", self.event_types(plain, 0.5, "monitors_changed"),
+                             "A plain event subscriber should hear no monitor change frames.")
+            self.assertNotIn("domain_event", self.event_types(watching, 1, "domain_event"),
+                             "A subscriber that opts out of domain events should hear none.")
+        finally:
+            watching.close()
+            plain.close()
         oldest = self.monitor("history", monitor_id)[0]
         self.assertEqual(oldest["message"], message)
         self.assertEqual(self.monitor("get", monitor_id)["unreadCount"], 1)

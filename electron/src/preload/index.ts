@@ -140,6 +140,15 @@ contextBridge.exposeInMainWorld('playhouse', {
   },
   chooseImages: () => ipcRenderer.invoke('choose-images'),
   encodeImages: files => ipcRenderer.invoke('encode-images', files),
+  monitor: operation => ipcRenderer.invoke('monitor', operation),
+  onMonitorsChange(callback) {
+    const listener = () => callback()
+    ipcRenderer.on('monitors-changed', listener)
+    return () => { ipcRenderer.off('monitors-changed', listener) }
+  },
+  schedulerAgent: () => ipcRenderer.invoke('scheduler-agent'),
+  openLoginItems: () => ipcRenderer.invoke('open-login-items'),
+  homeDirectory: () => ipcRenderer.invoke('home-directory'),
   onHighlight(callback) {
     const listener = (_event: unknown, enabled: unknown) => callback(enabled === true)
     ipcRenderer.on('highlight', listener)

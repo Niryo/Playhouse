@@ -36,10 +36,26 @@ package final class PlayhouseBridgeRuntime {
         }
     }
 
+    /// Commands after which the scheduler agent is rechecked. The tick the agent itself runs and
+    /// the schedule reads change nothing on macOS, where removing the login item from inside its
+    /// own tick would end that tick; the Linux timer has always rechecked after every one.
+    static func changesSchedules(_ command: String) -> Bool {
+        if ["task.delete", "task.move", "epic.delete"].contains(command) { return true }
+        guard command.hasPrefix("schedule.") else { return false }
+        #if os(Linux)
+        return true
+        #else
+        return !["schedule.tick", "schedule.list", "schedule.agent"].contains(command)
+        #endif
+    }
+
     /// Calls `changed` after writes to the store this request names, from any process, at most
     /// once per 150 milliseconds (the store's own change signal, which the native views observe).
-    /// The returned signal stops when it is released.
-    private static func observeStoreChanges(_ request: BridgeRequest, changed: @escaping @Sendable () -> Void) -> StoreChangeSignal? {
+    /// With `monitors`, it follows the monitors' own signal instead (`MonitorChanges`, which the
+    /// native Monitors sidebar observes). The returned signal stops when it is released.
+    private static func observeStoreChanges(
+        _ request: BridgeRequest, monitors: Bool = false, changed: @escaping @Sendable () -> Void
+    ) -> StoreChangeSignal? {
         #if DEBUG
         let dataDirectory = request.dataDirectory
         #else
@@ -47,7 +63,8 @@ package final class PlayhouseBridgeRuntime {
         #endif
         guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return nil }
         // The container posts to the store's resolved path, so observe the same name.
-        let signal = StoreChangeSignal(storeURL: storeURL.resolvingSymlinksInPath())
+        let signal = monitors ? MonitorChanges.signal(for: storeURL)
+            : StoreChangeSignal(storeURL: storeURL.resolvingSymlinksInPath())
         let coalescer = StoreChangeCoalescer()
         // The signal calls back on the main queue, which alone reads and writes `pending`.
         signal.observe {
@@ -88,24 +105,32 @@ package final class PlayhouseBridgeRuntime {
         }
 
         if request.command == "events.subscribe" {
-            let events = PlayhouseEvents.stream { _, origin in
+            // `domainEvents: false` leaves them out, for a subscriber that wants only a change feed.
+            let events = request.arguments["domainEvents"]?.bool == false ? nil : PlayhouseEvents.stream { _, origin in
                 origin?.command != "events.receive" && origin?.dataDirectory == request.dataDirectory
             }
             await PlayhouseDiagnostics.endBatch()
             // Frames as (type, payload): domain events, and with `storeChanges` the store's writes.
             let (frames, continuation) = AsyncStream<(String, BridgeValue)>.makeStream()
-            let forward = Task {
-                for await event in events { continuation.yield(("domain_event", event.bridgeValue)) }
-                continuation.finish()
+            let forward = events.map { events in
+                Task {
+                    for await event in events { continuation.yield(("domain_event", event.bridgeValue)) }
+                    continuation.finish()
+                }
             }
             // A subscriber that draws the board from the bridge (the Electron window) also hears
             // store writes no domain event names, such as a progress report or a status message,
             // as the native views observe the store. A burst of writes is one `store_changed`.
             let storeChanges = request.arguments["storeChanges"]?.bool == true
                 ? Self.observeStoreChanges(request) { continuation.yield(("store_changed", .null)) } : nil
+            // And with `monitorChanges`, a `monitors_changed` after each burst of monitor changes
+            // (a run, a notification, an edit), so the Monitors popover rereads its list only then.
+            let monitorChanges = request.arguments["monitorChanges"]?.bool == true
+                ? Self.observeStoreChanges(request, monitors: true) { continuation.yield(("monitors_changed", .null)) } : nil
             defer {
-                forward.cancel()
+                forward?.cancel()
                 withExtendedLifetime(storeChanges) {}
+                withExtendedLifetime(monitorChanges) {}
             }
             for await (type, payload) in frames {
                 if Task.isCancelled { break }
@@ -372,6 +397,15 @@ package final class PlayhouseBridgeRuntime {
                 result = try Self.value(await taskManager.createPendingTask(provider: provider))
             case "schedule.list":
                 result = try Self.value(["tasks": taskManager.scheduledTasks()])
+            case "schedule.agent":
+                // The login item that runs schedules and monitors while the app is closed, as this
+                // daemon's platform services see it; a window shows the Login Items notice from it.
+                // Linux reads it with systemctl, so it's read once, off the main actor.
+                let status = try await PlayhouseBackgroundOperation.run { Platform.services.schedulerAgentStatus }
+                result = .object([
+                    "status": .string(SchedulerAgent.name(of: status)),
+                    "needsLoginItemsApproval": .boolean(SchedulerAgent.needsApproval(status))
+                ])
             case "schedule.set":
                 let taskID = try request.requiredUUID("taskID")
                 let scheduled = try await taskManager.setSchedule(taskID, request.scheduleRequest())
@@ -1539,13 +1573,14 @@ package final class PlayhouseBridgeRuntime {
             default:
                 throw BridgeCommandError(code: "unknown_command", message: "Unknown command '\(request.command)'. Run 'playhouse help' to list commands.")
             }
-            #if os(Linux)
-            // The user-session timer runs only while an active schedule exists, so recheck it after
-            // anything that can add, pause or remove one, including deleting or archiving its task.
-            if request.command.hasPrefix("schedule.") || request.command == "task.delete" || request.command == "task.move" || request.command == "epic.delete" {
+            // The scheduler agent (the user-session timer, the macOS login item) runs only while an
+            // active schedule exists, so recheck it after anything that can add, pause or remove
+            // one, including deleting or archiving its task. The native board also rechecks when it
+            // shows; this keeps a schedule set from the Electron window or the CLI registered.
+            if Self.changesSchedules(request.command) {
+                PlayhouseDiagnostics.record("scheduler.agent.sync", fields: ["command": request.command])
                 await SchedulerAgent.sync(store: container)
             }
-            #endif
             return .success(request, result: result)
         } catch let error as ReleaseVerificationError {
             return .failure(request, code: error.code, message: error.message)
