@@ -614,7 +614,7 @@ package final class PlayhouseBridgeRuntime {
                 result = try Self.value(try await scheduler.startSubmittedPrompt(
                     request.requiredUUID("taskID"), prompt: prompt, imageDataURLs: request.arguments["images"]?.strings
                 ))
-            case "task.rename", "task.repository.add", "task.repository.add-batch", "task.repository.add-worktree", "task.repository.replace",
+            case "task.rename", "task.repository.add", "task.repository.add-batch", "task.repository.select", "task.repository.add-worktree", "task.repository.replace",
                  "task.repository.recent", "task.repository.edit", "task.repository.resolve", "task.repository.renew", "task.repository.remove",
                  "task.prompt.save", "task.draft.save", "task.comments.save", "task.comments.edit",
                  "task.roots.get", "workspace.roots", "task.roots.set", "task.terminal",

@@ -435,13 +435,13 @@ extension PlayhouseCLI {
                 let title = try requiredFlag("--title", flags: flags).first!
                 return BridgeRequest(command: "task.rename", arguments: ["taskID": .string(id), "title": .string(title)])
             case "repository":
-                guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse task repository add|add-batch|add-worktree|replace|edit|remove|renew|recent <task-id> ...") }
+                guard tail.count >= 2 else { throw CLIError.usage("Use: playhouse task repository add|add-batch|select|add-worktree|replace|edit|remove|renew|recent <task-id> ...") }
                 let id = tail[1]
                 switch tail[0] {
-                case "add-batch":
+                case "add-batch", "select":
                     let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--repo"])
                     let repositories = try requiredFlag("--repo", flags: flags)
-                    return BridgeRequest(command: "task.repository.add-batch", arguments: [
+                    return BridgeRequest(command: "task.repository.\(tail[0])", arguments: [
                         "taskID": .string(id),
                         "repositoryPaths": .array(repositories.map(BridgeValue.string))
                     ])

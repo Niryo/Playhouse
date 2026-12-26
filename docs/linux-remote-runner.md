@@ -88,7 +88,7 @@ persist. Status lists storage and containers. Clean preserves warm caches.
 If a Swift build was interrupted or failed, the next job removes compiler
 output (pilot out directory, native target tree and build database) while
 retaining dependency checkouts. The pinned toolchain uses its native SwiftPM
-backend without debug symbols, with one job and batches of up to eight files. Podman limits the
+backend without debug symbols, with one job and batches of up to three files. Podman limits the
 container to 5 GiB with no additional swap.
 
 ## Performance and real desktop checks

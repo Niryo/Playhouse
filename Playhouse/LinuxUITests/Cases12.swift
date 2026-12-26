@@ -50,9 +50,9 @@ extension LinuxUIFixture {
         try click(waitFor("pause-response-button"))
         try waitUntil(timeout: .seconds(10), "Stop reaches the reattached turn.") { self.fileExists(received) }
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        _ = try waitFor("continue-response-button", timeout: .seconds(15))
+        _ = try waitFor("send-message-button", timeout: .seconds(15))
         try waitForStatus(taskID, "Waiting Response")
-        try assertContinueOutlastsStoppedReattachedTurn(taskID: taskID, threadKey: "codexThreadID", environment: daemonEnvironment)
+        try assertSendOutlastsStoppedReattachedTurn(taskID: taskID, threadKey: "codexThreadID", environment: daemonEnvironment)
         try attach("daemon-death-reattached-turn-stopped-continue")
         for marker in [ready, received, release.path] { try? FileManager.default.removeItem(atPath: marker) }
         try sendTypedFromComposer("Hold again on the fresh daemon.")
@@ -64,7 +64,7 @@ extension LinuxUIFixture {
         try click(waitFor("pause-response-button"))
         try waitUntil(timeout: .seconds(10), "Stop reaches the new turn.") { self.fileExists(received) }
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        _ = try waitFor("continue-response-button", timeout: .seconds(15))
+        _ = try waitFor("send-message-button", timeout: .seconds(15))
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "The stopped turn leaves the task Waiting Response")
     }
 
@@ -140,13 +140,13 @@ extension LinuxUIFixture {
             try attach("\(provider)-reattached-turn-stop-offered")
             try click(waitFor("pause-response-button"))
             try waitUntil(timeout: .seconds(15), "Stop reaches the reattached agent.") { self.fileExists(executable + ".reattach-interrupted") }
-            _ = try waitFor("continue-response-button", timeout: .seconds(20))
+            _ = try waitFor("send-message-button", timeout: .seconds(20))
             try waitForStatus(taskID, "Waiting Response", environment: environment)
-            try assertContinueOutlastsStoppedReattachedTurn(
+            try assertSendOutlastsStoppedReattachedTurn(
                 taskID: taskID, threadKey: provider == "codex" ? "codexThreadID" : "claudeSessionID", environment: environment
             )
             try attach("\(provider)-reattached-turn-stopped-continue")
-            try attach("\(provider)-reattached-turn-continue-button", elementID: "continue-response-button")
+            try attach("\(provider)-reattached-turn-send-button", elementID: "send-message-button")
             if provider == "codex" {
                 try assert(agentIsAlive(agent), "Codex stops the turn and keeps its shared server.")
             } else {
@@ -337,12 +337,12 @@ extension LinuxUIFixture {
         try attach("claude-finished-while-down")
     }
 
-    // case-contract: test_codex_stop_rejection_restores_active_task | If Codex rejects turn/interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Continue replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
+    // case-contract: test_codex_stop_rejection_restores_active_task | If Codex rejects turn/interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Send replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
     func test_codex_stop_rejection_restores_active_task() throws {
         try exerciseRejectedStop(provider: "codex", title: "Codex rejected stop")
     }
 
-    // case-contract: test_claude_stop_rejection_restores_active_task | If Claude rejects its session control interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Continue replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
+    // case-contract: test_claude_stop_rejection_restores_active_task | If Claude rejects its session control interrupt while its turn is still active, Stop reports the provider failure and the task returns to In Progress; in the window Send replaces Stop at once and gives way to Stop again when the provider refuses; releasing the fixture lets the original turn complete normally into Waiting Response.
     func test_claude_stop_rejection_restores_active_task() throws {
         try exerciseRejectedStop(provider: "claude", title: "Claude rejected stop")
     }
@@ -370,8 +370,8 @@ extension LinuxUIFixture {
         try click(waitFor("send-message-button"))
         try waitUntil(timeout: .seconds(15), "\(provider) should be thinking before the rejected Stop.") { self.fileExists(ready) }
         try click(waitFor("pause-response-button"))
-        _ = try waitFor("continue-response-button", timeout: .seconds(2))
-        try attach("Rejected stop: Continue shows at once before \(provider) answers")
+        _ = try waitFor("send-message-button", timeout: .seconds(2))
+        try attach("Rejected stop: Send shows at once before \(provider) answers")
         try waitUntil(timeout: .seconds(10), "\(provider) should receive its native interrupt before rejecting it.") { self.fileExists(received) }
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "The optimistic pause should persist while rejection is pending.")
         try Data("reject interrupt\n".utf8).write(to: reject)

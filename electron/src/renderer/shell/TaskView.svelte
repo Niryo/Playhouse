@@ -20,6 +20,10 @@
   import { accents, type Status } from './board/model'
   import Transcript from '../conversation/Transcript.svelte'
   import { transcriptFor } from '../conversation/store.svelte'
+  import AtomNode from '../atoms/AtomNode.svelte'
+  import { setDispatch, setLinkOpener } from '../atoms/common'
+  import RepositoryChips from './repositories/RepositoryChips.svelte'
+  import { folderName, headerPullRequestLinksTree, standardPath, unplacedPullRequests } from './repositories/model'
 
   let { nav, task, isNew, active, refresh, scheduleHint }: {
     nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void; scheduleHint?: 'recurring'
@@ -39,6 +43,26 @@
   let skillsShown = $state(false)
   let leaving = $state(false)
   let failure = $state('')
+  // A repository, folder or pull request change that failed (TaskConversationView.errorMessage).
+  let workspaceError = $state('')
+  let pickerRequest = $state(0)
+  // Folders among the task's roots that are Git repositories: the empty heading names them.
+  let gitRoots = $state<string[]>([])
+  let restoringPaths = $state<string[]>([])
+  $effect(() => {
+    const roots = task?.worktrees.length ? [] : task?.workspaceRoots ?? []
+    if (!roots.length) { gitRoots = []; return }
+    void window.playhouse.gitFolders(roots).then(found => { gitRoots = found })
+  })
+  /** emptyConversationRepositoryNames: the task's repositories, else its roots that are repositories. */
+  const repositoryNames = $derived(task?.worktrees.length ? task.worktrees.map(record => folderName(record.repositoryPath))
+    : restoringPaths.length ? restoringPaths.map(folderName) : gitRoots.map(folderName))
+  /** safetyNotice: the task's roots that aren't one of its repository worktrees, in root order. */
+  const additionalFolders = $derived((task?.workspaceRoots ?? []).filter(root => !task?.worktrees.some(record => standardPath(record.worktreePath) === standardPath(root))))
+  const headerLinks = $derived(task ? headerPullRequestLinksTree(unplacedPullRequests(task)) : undefined)
+  const hasHeaderLinks = $derived(task ? unplacedPullRequests(task).length > 0 : false)
+  setDispatch((node, event, value) => headerLinks?.builder.dispatch(node, event, value))
+  setLinkOpener(url => void window.playhouse.openExternal(url))
 
   // The conversation's history, read from the daemon's store a page at a time and kept current
   // by its events; a brand-new task has none, so it shows its empty state at once (no read).
@@ -162,7 +186,17 @@
         {/if}
       </div>
       {#if failure}<span class="failure" role="alert">{failure}</span>{/if}
+      {#if task && hasHeaderLinks && headerLinks}<div class="header-links"><AtomNode node={headerLinks.tree} /></div>{/if}
+      {#if task}
+        <RepositoryChips {task} {isNew} readOnly={task.status === 'Done'} {pickerRequest}
+          fail={message => { workspaceError = message }} changed={refresh} restoring={paths => { restoringPaths = paths }} />
+      {/if}
     </header>
+    {#if additionalFolders.length}
+      <!-- safetyNotice: the roots that aren't repository worktrees, read as their full paths. -->
+      <div class="working-folders"><div class="working-folders-line" role="group" data-testid="working-folders-summary"
+        aria-label={`Working in: ${additionalFolders.join(' · ')}`}>Working in: {additionalFolders.map(folderName).join(' · ')}</div></div>
+    {/if}
     <div class="history" data-testid="conversation-history">
       {#if transcript}
         <Transcript store={transcript} provider={task?.provider} empty={emptyConversation} />
@@ -170,6 +204,9 @@
         {@render emptyConversation()}
       {/if}
     </div>
+    {#if workspaceError}
+      <span class="workspace-error" data-testid="codex-chat-error" role="alert"><PHIcon name="exclamationmark.triangle.fill" size={11} />{workspaceError}</span>
+    {/if}
     <div class="composer-row">
       <div class="composer">
         <textarea bind:this={composer} bind:value={draft} id="message-composer" data-testid="message-composer"
@@ -189,8 +226,16 @@
 {#snippet emptyConversation()}
   <!-- The conversation's empty state (TaskConversationTranscriptView). -->
   <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
-    <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" />
-    <span>Send a message to {provider}.</span>
+    <!-- emptyConversationPlaceholder: the repositories' names as its heading, then the add prompt or the provider's. -->
+    <h2 class="repository-title" data-testid="empty-conversation-repository-title" aria-label={repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}>{repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}</h2>
+    {#if !repositoryNames.length && task?.status !== 'Done'}
+      <button type="button" class="add-repository" data-testid="empty-conversation-add-repository-button" aria-label="Add repository"
+        title="Add a repository" onclick={() => { pickerRequest += 1 }}><PHIcon name="plus" size={18} color="var(--ph-color-accent)" /></button>
+      <span class="add-caption" data-testid="empty-conversation-add-repository-caption">Add repositories to the task's context</span>
+    {:else}
+      <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" label="Conversation" />
+      <span>Send a message to {provider}.</span>
+    {/if}
   </div>
 {/snippet}
 
@@ -232,7 +277,19 @@
   .back:hover { background: var(--ph-hover-fill); }
   .titles { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
   .title-text { user-select: text; -webkit-user-select: text; cursor: text; }
-  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; min-height: 280px; }
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 38px 30px; }
+  .working-folders { display: flex; justify-content: center; padding: 12px 28px 0; }
+  .working-folders-line { width: 100%; max-width: 820px; font: 10px var(--ph-font-system); color: var(--ph-color-secondary); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; user-select: text; }
+  .repository-title { color: light-dark(#2E4FAD, var(--ph-color-orange)); margin: 0 0 46px; font: 700 30px var(--ph-font-system); text-align: center; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .add-repository {
+    display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; cursor: default;
+    background: color-mix(in srgb, var(--ph-color-accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--ph-color-accent) 22%, transparent);
+    transition: background-color 0.12s ease-out, border-color 0.12s ease-out;
+  }
+  .add-repository:hover { background: color-mix(in srgb, var(--ph-color-accent) 24%, transparent); border-color: color-mix(in srgb, var(--ph-color-accent) 40%, transparent); }
+  .add-caption { font-size: 13px; font-weight: 500; color: var(--ph-color-secondary); text-align: center; }
+  .header-links { display: flex; flex-shrink: 0; }
+  .workspace-error { display: flex; align-items: center; gap: 6px; padding: 6px 26px 0; font-size: 11px; font-weight: 500; color: var(--ph-color-red); }
   h1 { margin: 0; font: 600 14px var(--ph-font-system); color: var(--ph-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status-row { display: flex; align-items: center; gap: 14px; }
   .status { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; color: var(--ph-color-secondary); }

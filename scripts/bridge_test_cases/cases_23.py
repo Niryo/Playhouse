@@ -95,7 +95,7 @@ class BridgeTestCases23:
         self.assertEqual(stopped["status"], "Waiting Response")
         self.assertIsNone(stopped.get("statusMessage"))
 
-    # case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Continue at once while the session is still starting.
+    # case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Send at once while the session is still starting.
     def test_claude_stop_during_turn_launch_interrupts_once_started(self):
         task = self.create_task("Claude stop during launch", provider="claude")
         executable = self.install_provider_fixture("claude", "claude-fixture-launch-stop")
@@ -183,7 +183,7 @@ class BridgeTestCases23:
             f"The steers sent while the turn launched stay above what the turn wrote meanwhile: {texts}",
         )
 
-    # case-contract: test_codex_stop_reaches_message_waiting_behind_stopping_turn | A message sent while the task's earlier turn is still being stopped waits for that turn, and a Stop that arrives while it waits stops it too. That Stop answers at once without asking Codex to interrupt a second time; once the earlier turn is over the waiting send ends with turn_stopped, no second turn starts, and the task stays in Waiting Response with no failure reason. In the window Continue replaces Stop at once, the stopped Continue's message leaves the transcript without an error, and Continue stays available for the turn that was stopped first. The stopped message is saved neither as a draft nor as a prompt still being sent.
+    # case-contract: test_codex_stop_reaches_message_waiting_behind_stopping_turn | A message sent while the task's earlier turn is still being stopped waits for that turn, and a Stop that arrives while it waits stops it too. That Stop answers at once without asking Codex to interrupt a second time; once the earlier turn is over the waiting send ends with turn_stopped, no second turn starts, and the task stays in Waiting Response with no failure reason. In the window Send replaces Stop at once, the stopped follow-up leaves the transcript without an error and returns as an editable draft. A direct CLI send leaves the existing draft unchanged and clears the pending prompt.
     def test_codex_stop_reaches_message_waiting_behind_stopping_turn(self):
         task = self.create_task("Codex stop while a message waits", provider="codex")
         executable = self.install_provider_fixture("codex", "codex-fixture-waiting-hold-interrupt")
@@ -197,7 +197,7 @@ class BridgeTestCases23:
         self.wait_for(self.launch_marker(executable, "interrupt-ready").is_file, "The first turn should be running.")
         first_stop = self.start_background_cli("conversation", "stop", task["id"], environment=environment)
         self.wait_for(self.launch_marker(executable, "interrupt-received").is_file, "Codex should hold its answer to the first Stop.")
-        waiting_text = "Continue with the same request from where you left off."
+        waiting_text = "Explain the result."
         waiting = self.start_background_cli(
             "conversation", "send", task["id"], "--message", waiting_text,
             expected_status=1, environment=environment,

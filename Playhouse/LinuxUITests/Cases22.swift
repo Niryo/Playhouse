@@ -654,6 +654,30 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "Reopening keeps the answer.") { self.windowShows("Answers received: Blue / fixture-secret.") }
     }
 
+    // case-contract: test_standalone_chat_stop_dismisses_question | Stopping a standalone chat while a question waits dismisses the saved question. Send replaces Stop without Play and the exact typed follow-up reaches a new provider turn.
+    func test_standalone_chat_stop_dismisses_question() throws {
+        codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-question-isolation-plan-slow").path
+        try launchApp(defaultParent: fixture.parent.path)
+        try openStandaloneChatSidebar()
+        let chat = try unwrap(try cli(["chat", "open"])["id"] as? String)
+        try sendFromComposer("Ask before proceeding.")
+        _ = try waitFor("ai-question-form-title", timeout: .seconds(15))
+        try click(waitFor("pause-response-button") { $0.enabled })
+        try waitForAbsence("ai-question-form-title", timeout: .seconds(15))
+        try assert(try query("continue-response-button") == nil, "Play stays absent.")
+        try click(waitFor("message-composer"))
+        try type("Use a different approach.")
+        _ = try waitFor("send-message-button") { $0.enabled }
+        try attach("Standalone chat after stopping a question")
+        try click(waitFor("send-message-button") { $0.enabled })
+        try waitUntil(timeout: .seconds(10), "The typed message reaches chat.") {
+            try self.transcriptMessage("Use a different approach.") != nil
+        }
+        _ = try waitFor("ai-question-form-title", timeout: .seconds(15))
+        _ = try cli(["conversation", "stop", chat])
+        try waitForAbsence("ai-question-form-title", timeout: .seconds(15))
+    }
+
     // case-contract: test_codex_empty_question_request_is_rejected | A failed turn preserves its blocked reason and appears in the compact Blocked section above Backlog with a user-intervention indication; retrying clears that section, and the successful retry returns to Waiting Response without an explicit completed outcome.
     func test_codex_empty_question_request_is_rejected() throws {
         let taskID = try unwrap(try cli(["task", "create", "--title", "Empty Codex questions", "--prompt", "Fixture task description.", "--root", fixture.primary.path])["id"] as? String)
@@ -693,6 +717,7 @@ extension LinuxUIFixture {
         "test_claude_questions_can_be_answered_after_switching_conversations": { try $0.test_claude_questions_can_be_answered_after_switching_conversations() },
         "test_claude_outcome_reminder_rejects_user_questions": { try $0.test_claude_outcome_reminder_rejects_user_questions() },
         "test_pending_question_repair_restores_thread_owner": { try $0.test_pending_question_repair_restores_thread_owner() },
+        "test_standalone_chat_stop_dismisses_question": { try $0.test_standalone_chat_stop_dismisses_question() },
         "test_codex_questions_can_be_answered_over_cli_xpc": { try $0.test_codex_questions_can_be_answered_over_cli_xpc() },
         "test_codex_empty_question_request_is_rejected": { try $0.test_codex_empty_question_request_is_rejected() },
     ]

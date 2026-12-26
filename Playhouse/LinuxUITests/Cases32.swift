@@ -927,7 +927,7 @@ extension LinuxUIFixture {
         try attach("Codex launch: the Stop button while the thread starts", elementID: "pause-response-button")
         try click(waitFor("pause-response-button"))
         try waitForAbsence("pause-response-button", timeout: .seconds(2))
-        try assert(try query("continue-response-button") != nil || query("send-message-button") != nil, "Stop gives way to Continue or Send.")
+        try assert(try query("send-message-button") != nil, "Stop gives way to Send.")
         try waitUntil(timeout: .seconds(5), "Stop should move the task out of In Progress while Codex is still starting.") {
             try self.taskRecord(id: taskID)?["status"] as? String != "In Progress"
         }
@@ -962,10 +962,10 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(15), "Codex should hold its turn/start answer.") { self.launchMarkerExists(executable, "turn-start-ready") }
         try assert(try waitFor("pause-response-button", timeout: .seconds(5)).enabled, "Stop should work before Codex acknowledges the turn.")
         try click(waitFor("pause-response-button"))
-        _ = try waitFor("continue-response-button", timeout: .seconds(2))
-        try assert(try query("pause-response-button") == nil, "Continue replaces Stop.")
-        try attach("Codex launch: Continue before Codex acknowledged the turn")
-        try attach("Codex launch: the Continue button before the turn is acknowledged", elementID: "continue-response-button")
+        _ = try waitFor("send-message-button", timeout: .seconds(2))
+        try assert(try query("pause-response-button") == nil, "Send replaces Stop.")
+        try attach("Codex launch: Send before Codex acknowledged the turn")
+        try attach("Codex launch: the Send button before the turn is acknowledged", elementID: "send-message-button")
         try waitForStatus(taskID, "Waiting Response", timeout: .seconds(5))
         try assert(!launchMarkerExists(executable, "interrupt-received"), "Codex cannot be interrupted before the turn has an ID.")
         try writeLaunchMarker(executable, "turn-start-release")
@@ -973,7 +973,7 @@ extension LinuxUIFixture {
         try assert(try query("pause-response-button") == nil, "The stopped turn starting late must not bring Stop back.")
         try writeLaunchMarker(executable, "interrupt-release")
         try waitUntil(timeout: .seconds(15), "The stopped turn should settle.") { self.activeThreadIDs() == [] }
-        try assert(try query("continue-response-button") != nil, "The stopped turn stays resumable.")
+        try assert(try query("send-message-button") != nil, "The stopped turn stays resumable.")
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "The task waits.")
         try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == nil, "No failure reason.")
 
@@ -1065,7 +1065,7 @@ extension LinuxUIFixture {
         try assert(try finishCLIProcess(pendingSend, expectedStatus: 1)["ok"] as? Bool == false, "The send was stopped.")
     }
 
-    // case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Continue at once while the session is still starting.
+    // case-contract: test_claude_stop_during_turn_launch_interrupts_once_started | A Stop that arrives while Claude Code is still starting the session moves the task to Waiting Response at once, before the session answers. The control interrupt follows as soon as the turn has started, the send settles as stopped without a failure reason, and the task stays in Waiting Response. In the window Stop is enabled as soon as the message is sent, and clicking it replaces Stop with Send at once while the session is still starting.
     func test_claude_stop_during_turn_launch_interrupts_once_started() throws {
         let title = "Claude stop during launch"
         let executable = try prepareLaunchFixture(provider: "claude", name: "claude-fixture-ui")
@@ -1082,9 +1082,9 @@ extension LinuxUIFixture {
         try attach("Claude launch: Stop is available while the session starts")
         try attach("Claude launch: the Stop button while the session starts", elementID: "pause-response-button")
         try click(stop)
-        _ = try waitFor("continue-response-button", timeout: .seconds(2))
-        try attach("Claude launch: the Continue button while the session starts", elementID: "continue-response-button")
-        try assert(try query("pause-response-button") == nil, "Continue replaces Stop.")
+        _ = try waitFor("send-message-button", timeout: .seconds(2))
+        try attach("Claude launch: the Send button while the session starts", elementID: "send-message-button")
+        try assert(try query("pause-response-button") == nil, "Send replaces Stop.")
         try waitForStatus(taskID, "Waiting Response", timeout: .seconds(5))
         try assert(!launchMarkerExists(executable, "interrupt-received"), "A session that has not started cannot be interrupted yet.")
         try attach("Claude launch: stopped at once while the session starts")
@@ -1094,7 +1094,7 @@ extension LinuxUIFixture {
         try assert(try query("pause-response-button") == nil, "The stopped turn starting late must not bring Stop back.")
         try writeLaunchMarker(executable, "interrupt-release")
         try waitUntil(timeout: .seconds(15), "The stopped turn should settle.") { self.activeThreadIDs() == [] }
-        try assert(try query("continue-response-button") != nil, "The stopped turn stays resumable.")
+        try assert(try query("send-message-button") != nil, "The stopped turn stays resumable.")
         try assert(try query("codex-chat-error") == nil, "A user's stop is not an error.")
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "The task waits.")
         try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == nil, "A user's stop leaves no failure reason.")
@@ -1199,10 +1199,10 @@ extension LinuxUIFixture {
         try attach("Codex launch: both steers stayed in the finished turn")
     }
 
-    // case-contract: test_codex_stop_reaches_message_waiting_behind_stopping_turn | A message sent while the task's earlier turn is still being stopped waits for that turn, and a Stop that arrives while it waits stops it too. That Stop answers at once without asking Codex to interrupt a second time; once the earlier turn is over the waiting send ends with turn_stopped, no second turn starts, and the task stays in Waiting Response with no failure reason. In the window Continue replaces Stop at once, the stopped Continue's message leaves the transcript without an error, and Continue stays available for the turn that was stopped first. The stopped message is saved neither as a draft nor as a prompt still being sent.
+    // case-contract: test_codex_stop_reaches_message_waiting_behind_stopping_turn | A message sent while the task's earlier turn is still being stopped waits for that turn, and a Stop that arrives while it waits stops it too. That Stop answers at once without asking Codex to interrupt a second time; once the earlier turn is over the waiting send ends with turn_stopped, no second turn starts, and the task stays in Waiting Response with no failure reason. In the window Send replaces Stop at once, the stopped follow-up leaves the transcript without an error and returns as an editable draft. A direct CLI send leaves the existing draft unchanged and clears the pending prompt.
     func test_codex_stop_reaches_message_waiting_behind_stopping_turn() throws {
         let title = "Codex stop while a message waits"
-        let continueText = "Continue with the same request from where you left off."
+        let followUpText = "Explain the result."
         let executable = try prepareLaunchFixture(provider: "codex", name: "codex-fixture-hold-interrupt")
         let taskID = try createLaunchTask(title: title, provider: "codex")
         let events: (String) -> Int = { name in
@@ -1217,7 +1217,8 @@ extension LinuxUIFixture {
         try click(waitFor("send-message-button"))
         try waitUntil(timeout: .seconds(15), "The first turn should be running.") { self.launchMarkerExists(executable, "interrupt-ready") }
         // The primary action reuses its button when it changes between Stop
-        // and Continue. Resolve both paths ahead of the provider's deadline.
+        // and Send. Resolve both paths ahead of the provider's deadline.
+        let editor = try waitFor("message-composer")
         let firstStop = try waitFor("pause-response-button", timeout: .seconds(5))
         let actionPath = try unwrap(firstStop.accessibilityPath)
         let transcriptPath = try unwrap(waitFor("conversation-scroll-view").accessibilityPath)
@@ -1226,29 +1227,37 @@ extension LinuxUIFixture {
                 try self.isEnabled(id, atPath: actionPath)
             }
         }
+        // Paste the draft in one edit so per-character rendering does not consume
+        // the eight-second provider deadline before the second Stop.
+        try setClipboard(followUpText)
         try click(firstStop)
         try waitUntil(timeout: .seconds(10), "Codex should hold its answer to the first Stop.") { self.launchMarkerExists(executable, "interrupt-received") }
-        try waitForPrimaryAction("continue-response-button", timeout: .seconds(2))
-        try click(firstStop)
-        try waitUntil(timeout: .seconds(5), "The Continue's message should show while it waits.") {
-            try self.query("user-message-*", containing: continueText, subtree: transcriptPath) != nil
+        _ = try command("/usr/bin/xdotool", [
+            "mousemove", String(editor.midX), String(editor.midY), "click", "1",
+            "key", "--clearmodifiers", "ctrl+v",
+        ])
+        try waitForPrimaryAction("send-message-button", timeout: .seconds(5))
+        _ = try command("/usr/bin/xdotool", ["mousemove", String(firstStop.midX), String(firstStop.midY), "click", "1"])
+        try waitUntil(timeout: .seconds(5), "The follow-up should show while it waits.") {
+            try self.query("user-message-*", containing: followUpText, subtree: transcriptPath) != nil
         }
-        try waitUntil(timeout: .seconds(10), "The Continue should be accepted while the first turn is still being stopped.") { events("conversation.send.accepted") == 2 }
+        try waitUntil(timeout: .seconds(10), "The follow-up should be accepted while the first turn is still being stopped.") { events("conversation.send.accepted") == 2 }
         try waitForPrimaryAction("pause-response-button", timeout: .seconds(5))
-        try attach("Codex waiting message: Stop is available while the earlier turn is still stopping")
-        try click(firstStop)
-        try waitForPrimaryAction("continue-response-button", timeout: .seconds(2))
+        // The pointer is still on Send, now Stop. Avoid waiting for a no-op mouse move.
+        _ = try command("/usr/bin/xdotool", ["click", "1"])
         try waitUntil(timeout: .seconds(5), "The second Stop should answer while Codex still holds the first.") {
             try self.diagnosticEvents().filter {
                 $0["event"] as? String == "bridge.request.succeeded" && $0["command"] as? String == "conversation.stop"
                     && ($0["argument.taskID"] as? String)?.lowercased() == taskID.lowercased()
             }.count == 1
         }
-        try attach("Codex waiting message: stopped at once")
+        // Release before the full accessibility scan consumes the interrupt deadline.
         try writeLaunchMarker(executable, "interrupt-release")
+        _ = try waitFor("send-message-button", timeout: .seconds(2))
+        try attach("Codex waiting message: stopped at once")
         try waitUntil(timeout: .seconds(15), "The stopped turn should settle.") { self.activeThreadIDs() == [] }
         try assert(!launchMarkerExists(executable, "interrupt-release"), "The first interrupt settled through the fixture's acknowledgement.")
-        try waitUntil(timeout: .seconds(5), "The waiting Continue should end with turn_stopped.") {
+        try waitUntil(timeout: .seconds(5), "The waiting follow-up should end with turn_stopped.") {
             try self.diagnosticEvents().contains {
                 $0["event"] as? String == "bridge.request.failed" && $0["command"] as? String == "conversation.send"
                     && $0["errorCode"] as? String == "turn_stopped"
@@ -1258,23 +1267,22 @@ extension LinuxUIFixture {
         try assert(try diagnosticEvents().filter {
             $0["event"] as? String == "codex.rpc.request.started" && $0["method"] as? String == "turn/interrupt"
         }.count == 1, "Codex should receive only the first Stop's interrupt.")
-        try waitUntil(timeout: .seconds(10), "The stopped Continue's message should leave the transcript.") { try self.transcriptMessage(continueText) == nil }
-        _ = try waitFor("continue-response-button", timeout: .seconds(5))
-        try waitUntil(timeout: .seconds(5), "Continue stays available for the turn that was stopped first.") { try self.query("continue-response-button")?.enabled == true }
+        try waitUntil(timeout: .seconds(10), "The stopped follow-up should leave the transcript.") { try self.transcriptMessage(followUpText) == nil }
+        _ = try waitFor("send-message-button", timeout: .seconds(5))
+        try assert(try query("continue-response-button") == nil, "No Play action after Stop.")
         try assert(try query("pause-response-button") == nil, "No Stop.")
-        try attach("Codex waiting message: the Continue button", elementID: "continue-response-button")
+        try attach("Codex waiting message: the Send button", elementID: "send-message-button")
         try assert(try query("codex-chat-error") == nil, "A user's stop is not an error.")
-        try assert(composerText().isEmpty, "A stopped Continue is not a draft: \(composerText())")
+        try waitUntil(timeout: .seconds(10), "Restore the stopped draft.") { self.composerText() == followUpText }
         try assert(try taskRecord(id: taskID)?["status"] as? String == "Waiting Response", "The task waits.")
         try assert(try taskRecord(id: taskID)?["statusMessage"] as? String == nil, "A user's stop leaves no failure reason.")
-        try waitUntil(timeout: .seconds(10), "A stopped Continue is saved neither as a draft nor as a prompt still being sent.") {
+        try waitUntil(timeout: .seconds(10), "Persist the restored draft.") {
             guard let record = try self.taskRecord(id: taskID) else { return false }
-            return record["hasUnsentDraft"] as? Bool == false && record["pendingSubmittedPrompt"] as? String == nil
+            return record["hasUnsentDraft"] as? Bool == true && record["pendingSubmittedPrompt"] as? String == nil && record["savedPrompt"] as? String == followUpText
         }
-        try assert(try taskRecord(id: taskID)?["savedPrompt"] as? String != continueText, "The Continue is not the saved prompt.")
         try assert(try String(contentsOfFile: executable + ".held-turns", encoding: .utf8).split(whereSeparator: \.isNewline).count == 1, "Codex should have received one turn only.")
         try assert(!launchMarkerExists(executable, "interrupt-ready"), "Codex must not be running a second turn.")
-        try attach("Codex waiting message: Continue remains for the first stopped turn")
+        try attach("Codex waiting message: Send remains for the first stopped turn")
     }
 
     // case-contract: test_claude_steer_during_turn_launch_reaches_started_turn | A steer sent while Claude Code is still starting the session waits for the turn instead of missing it: once the turn has started the steer reaches it as a next-priority message, the turn answers it, and it is not queued for a turn of its own. The steer is recorded inside the turn it steered, before any reply in it. In the window the steer's bubble joins the transcript and the composer clears at once, while the session is still starting and has not received it, and the turn's work stays above the bubble while it waits, while Claude Code holds it unanswered, and after its answer renders below it.

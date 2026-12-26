@@ -226,6 +226,7 @@
     open: (task: Task) => nav.openTask(task.id),
     menu, start: (task: Task) => void start(task),
     dragStarted: (task: Task) => { dragged = task },
+    alert: (title: string, message: string) => fail(title, message, 'Dismiss'),
     // The drop lands before dragend; let it read the dragged task first.
     dragEnded: () => { setTimeout(() => { dragged = undefined }, 0) }
   }
@@ -314,7 +315,7 @@
         focusRequest={searchFocus} change={text => { searchText = text }} close={closeSearch} />
     </div>
   {/if}
-  {#if nav.archiveShown && !nav.boardCovered}<DoneArchive {nav} fail={saveFailed} />{/if}
+  {#if nav.archiveShown && !nav.boardCovered}<DoneArchive {nav} fail={saveFailed} alert={cards.alert} />{/if}
   {#if renamingEpic}
     <RenameSheet title={renamingEpic.title} dialogTitle="Rename epic" placeholder="Epic title"
       save={title => { const epic = renamingEpic; renamingEpic = undefined; if (epic) void organize({ op: 'epic.rename', epicID: epic.id, title }) }}

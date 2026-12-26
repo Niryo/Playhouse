@@ -12,7 +12,7 @@ extension TaskConversationView {
             let label = isExistingConversation ? "Schedule message" : "Schedule task"
             primary = .init(kind: "schedule", disabled: isScheduleSendDisabled, help: composerSchedule.map { "Schedule: \($0.summary())" } ?? label, label: label, value: composerSchedule?.summary() ?? "", testID: "send-message-button")
         // Stop works from the moment a message is sent: a turn that is still launching is
-        // stopped before it starts. Once clicked it gives way to Continue at once. While the
+        // stopped before it starts. Once clicked it gives way to Send at once. While the
         // draft has content, Send takes Stop's place and does what Return does.
         } else if !isPausingResponse, isDisplayingActiveResponse
             || (providerTurnIsActive && userInputRequest == nil && providerPendingUserInputRequest == nil) {
@@ -21,10 +21,6 @@ extension TaskConversationView {
             } else {
                 primary = .init(kind: "stop", disabled: false, help: "Pause \(provider.displayName) response", label: "Stop response", value: "", testID: "pause-response-button")
             }
-        } else if hasPausedResponse, !(provider == .claude && (activeGoal?.status == "paused" || claudeGoalStopsInFlight > 0)) {
-            // A paused Claude goal stopped its turn on purpose and resumes from its own row, and
-            // a pause or clear still finishing has stopped it on purpose too.
-            primary = .init(kind: "continue", disabled: isStopLandingOnOwnSend, help: "Continue \(provider.displayName) response", label: "Continue response", value: "", testID: "continue-response-button")
         } else {
             primary = .init(kind: "send", disabled: isSendDisabled, help: "Send message", label: "Send message", value: "", testID: "send-message-button")
         }
@@ -252,7 +248,6 @@ extension TaskConversationView {
                         return
                     }
                     pauseResponse()
-                case "continue": continueResponse()
                 case "schedule": confirmSchedule()
                 default:
                     composerDraft.stopProtection.didPressSend(inputTime: inputTime)

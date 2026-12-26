@@ -464,28 +464,10 @@ extension TaskConversationView {
                 if isApplyingDefault { isApplyingSavedRepositories = false }
             }
             do {
-                var selectedPaths = task.repositoryWorktrees.map { $0.repositoryPath }
-                var repositoriesToAdd: [String] = []
-                let manager = BoardTaskManager(modelContext: modelContext)
-                for repository in repositories {
-                    let path = repository.standardizedFileURL.path
-                    guard !selectedPaths.contains(path) else { continue }
-                    selectedPaths.append(path)
-                    repositoriesToAdd.append(path)
-                }
-                if !repositoriesToAdd.isEmpty {
-                    // Saved as pending at once, so the chip shows while a turn runs; the
-                    // worktree is created when the next turn starts.
-                    _ = try await manager.addRepositories(
-                        task.id,
-                        repositoryPaths: repositoriesToAdd,
-                        duringActiveConversation: true
-                    )
-                }
-                let availablePaths = selectedPaths.filter { path in
-                    FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).appendingPathComponent(".git").path)
-                }
-                try WorkspaceSettingsManager().setLastSelectedRepositories(availablePaths)
+                // Saved as pending at once, so the chip shows while a turn runs; the
+                // worktree is created when the next turn starts.
+                _ = try await WorkspaceManager(taskManager: BoardTaskManager(modelContext: modelContext))
+                    .selectRepositories(repositories.map { $0.standardizedFileURL.path }, for: task.id)
                 loadRecentRepositories()
                 await refreshWorkspaceChanges()
             } catch {

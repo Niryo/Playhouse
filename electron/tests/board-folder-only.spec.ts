@@ -42,6 +42,17 @@ test('test_task_creation_supports_non_git_folder_only_context', async ({ playhou
   expect(roots.contextFolders).toEqual([playhouse.stored(custom)])
   expect(roots.workspaceRoots).toEqual([playhouse.stored(custom)])
   await expectTaskIn(page, 'Folder-only UI', 'Backlog')
+  // openTask, then assertOrderedRoots([custom]): the task has no repository worktrees, so the
+  // working-folders summary names the plain folder, once.
+  await card(page, 'Folder-only UI').click()
+  await expect(page.getByTestId('task-view-title')).toHaveText('Folder-only UI', { timeout: 10_000 })
+  const summary = page.getByTestId('working-folders-summary')
+  await expect(summary, 'Working folder summary is missing.').toBeVisible({ timeout: 10_000 })
+  const summaryText = [await summary.getAttribute('aria-label'), await summary.getAttribute('data-accessibility-value')]
+    .filter((part): part is string => !!part).join(' ')
+  const folder = playhouse.stored(custom)
+  expect(summaryText.split(folder).length - 1, `Folder selection should contain each root once. Expected path: ${folder}. Accessibility text: ${summaryText}`).toBe(1)
+  await attachScreenshot(page, CASE, 'folder-only-task-names-its-working-folder')
   await completeTaskWithFixtureAnswers(playhouse, taskID)
   await expectTaskIn(page, 'Folder-only UI', 'Review')
   await attachScreenshot(page, CASE, 'folder-only-task-in-review')

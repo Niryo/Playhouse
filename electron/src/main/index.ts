@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
 import { join, resolve } from 'node:path'
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -207,6 +207,53 @@ app.whenReady().then(() => {
     authorize(event)
     return daemon.organize(operation)
   })
+  // The conversation's repositories, folders and pull requests and the cards' pull request controls.
+  ipcMain.handle('workspace-settings', event => {
+    authorize(event)
+    return daemon.workspaceSettings()
+  })
+  ipcMain.handle('suggested-repositories', (event, parent) => {
+    authorize(event)
+    return daemon.suggestedRepositories(parent)
+  })
+  ipcMain.handle('recent-repositories', (event, taskID) => {
+    authorize(event)
+    return daemon.recentRepositories(taskID)
+  })
+  ipcMain.handle('workspace', (event, operation) => {
+    authorize(event)
+    return daemon.workspace(operation)
+  })
+  ipcMain.handle('pr-status', (event, taskID) => {
+    authorize(event)
+    return daemon.pullRequestStatus(taskID)
+  })
+  ipcMain.handle('git-folders', (event, paths) => {
+    authorize(event)
+    if (!Array.isArray(paths) || paths.length > 200) throw Error('Invalid folders')
+    return paths.filter(path => typeof path === 'string' && path.startsWith('/') && path.length < 4096 && existsSync(join(path, '.git')))
+  })
+  ipcMain.handle('pr-modes', event => {
+    authorize(event)
+    return daemon.pullRequestModes()
+  })
+  // The picker's Choose suggestion folder… panel.
+  ipcMain.handle('choose-folder', async (event, startingAt) => {
+    authorize(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Choose',
+      defaultPath: typeof startingAt === 'string' && startingAt.startsWith('/') ? startingAt : undefined
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0] ?? null
+  })
+  // A pull request link: https only.
+  ipcMain.handle('open-external', async (event, url) => {
+    authorize(event)
+    if (typeof url !== 'string' || !/^https:\/\/[^\s]+$/.test(url) || url.length > 4096) throw Error('Invalid URL')
+    await shell.openExternal(url)
+  })
   ipcMain.handle('save-draft', (event, taskID, prompt) => {
     authorize(event)
     return daemon.saveDraft(taskID, prompt)
@@ -217,7 +264,9 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('window-info', event => {
     authorize(event)
-    return { title, debug: !app.isPackaged }
+    // PluginThrottle.defaultInterval: 20 seconds between pull request probes; tests shorten it.
+    const cooldown = Number(process.env.PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS || NaN)
+    return { title, debug: !app.isPackaged, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20 }
   })
   // The Linux title bar's window buttons and its double-click, and the board's minimum width,
   // which grows while the standalone chat is open, as the native window's.
@@ -373,5 +422,19 @@ app.whenReady().then(() => {
   })
   openWindow()
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) openWindow() })
+  // The daemon's plugin services hear the app launch and come to the front, as the native board
+  // tells them (KanbanBoardView): the pull request mode follows Green and Merge tasks in Review.
+  const appEvent = (name: 'app.focus' | 'app.launched') => daemon.appEvent(name).catch(error => console.warn(String(error)))
+  void appEvent('app.launched')
+  let focused = false
+  app.on('browser-window-focus', () => {
+    if (focused) return
+    focused = true
+    void appEvent('app.focus')
+  })
+  app.on('browser-window-blur', () => {
+    // Moving between the app's own windows isn't coming back to the app.
+    setTimeout(() => { focused = BrowserWindow.getFocusedWindow() !== null }, 0)
+  })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

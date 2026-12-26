@@ -716,7 +716,7 @@ extension LinuxUIFixture {
         try waitStatus(stoppedID, "Waiting Response", timeout: .seconds(10))
         try waitUntil(timeout: .seconds(10), "Claude should receive its native interrupt for the stopped conversation.") { self.fileExists(received) }
         try Data("acknowledge interrupt\n".utf8).write(to: release)
-        _ = try waitFor("continue-response-button", timeout: .seconds(20))
+        _ = try waitFor("send-message-button", timeout: .seconds(20))
 
         // Only the stopped conversation carries the paused result.
         try assert(try taskRecord(id: stoppedID)?["status"] as? String == "Waiting Response", "The stopped task waits.")

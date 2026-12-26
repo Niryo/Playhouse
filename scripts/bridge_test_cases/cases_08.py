@@ -454,6 +454,54 @@ class BridgeTestCases08:
         )
         response, _ = self.call_cli("task", "repository", "recent", str(uuid.uuid4()), expected_status=3)
         self.assert_failure(response, "not_found")
+
+        # The picker's selection (and a new task restoring the saved one) attaches pending records
+        # without Git, in order, skips a repository the task already has and saves the selection.
+        created, _ = self.call_cli("task", "create", "--title", "Picker selection", "--prompt", "Fixture task description.")
+        picker_task_id = self.assert_success(created)["id"]
+        selected, _ = self.call_cli("task", "repository", "select", picker_task_id, "--repo", self.secondary, "--repo", self.primary)
+        selected_worktrees = self.assert_success(selected)["repositoryWorktrees"]
+        self.assertEqual([item["repositoryPath"] for item in selected_worktrees], [str(self.secondary), str(self.primary)])
+        self.assertTrue(all(item["isPending"] for item in selected_worktrees))
+        self.assertEqual([item["worktreePath"] for item in selected_worktrees], [str(self.secondary), str(self.primary)])
+        self.assertEqual([item["branchFrom"] for item in selected_worktrees], ["", ""], "Selecting runs no Git.")
+        self.assertTrue(all(item.get("mergeTarget") is None for item in selected_worktrees))
+        reselected, _ = self.call_cli("task", "repository", "select", picker_task_id, "--repo", self.primary, "--repo", self.alternate)
+        self.assertEqual(
+            [item["repositoryPath"] for item in self.assert_success(reselected)["repositoryWorktrees"]],
+            [str(self.secondary), str(self.primary), str(self.alternate)],
+            "A repository the task already has is not attached again.",
+        )
+        response, _ = self.call_cli("settings", "get")
+        self.assertEqual(
+            self.assert_success(response)["lastSelectedRepositories"],
+            [str(self.secondary), str(self.primary), str(self.alternate)],
+        )
+        response, _ = self.call_cli("task", "repository", "select", str(uuid.uuid4()), "--repo", self.primary, expected_status=3)
+        self.assert_failure(response, "not_found")
+        # An invalid repository in the selection rejects all of it: nothing attaches and the
+        # saved selection stays as it was.
+        created, _ = self.call_cli("task", "create", "--title", "Invalid picker selection", "--prompt", "Fixture task description.")
+        invalid_task_id = self.assert_success(created)["id"]
+        response, _ = self.call_cli(
+            "task", "repository", "select", invalid_task_id,
+            "--repo", self.primary, "--repo", self.empty_git_repository,
+            expected_status=2,
+        )
+        self.assert_failure(response, "invalid_argument")
+        fresh = self.assert_success(self.call_cli("task", "get", invalid_task_id)[0])
+        self.assertEqual(fresh["repositoryWorktrees"], [], "A rejected selection must not attach any repository.")
+        self.assertEqual(fresh["workspaceRoots"], [], "A rejected selection must not persist any roots.")
+        response, _ = self.call_cli("settings", "get")
+        self.assertEqual(
+            self.assert_success(response)["lastSelectedRepositories"],
+            [str(self.secondary), str(self.primary), str(self.alternate)],
+            "A rejected selection keeps the saved selection.",
+        )
+        # A completed task's repositories can't change.
+        self.seed_task_status("Done", invalid_task_id)
+        response, _ = self.call_cli("task", "repository", "select", invalid_task_id, "--repo", self.primary, expected_status=1)
+        self.assert_failure(response, "invalid_transition")
     # case-contract: test_new_task_repository_restore_is_atomic_on_invalid_default | Applying an ordered repository batch with a valid repository followed by an empty Git repository fails without mutation: the CLI reports invalid_argument and fresh reads show no repository attachments or workspace roots; New Task automatically applies saved repositories; an invalid batch shows an error, attaches neither repository, keeps roots empty, preserves the saved order, and leaves the picker closed by default.
     def test_new_task_repository_restore_is_atomic_on_invalid_default(self):
         created, _ = self.call_cli("task", "create", "--title", "Atomic repository restore", "--prompt", "Fixture task description.")

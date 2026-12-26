@@ -245,10 +245,19 @@ extension LinuxUIFixture {
         try click(waitFor("new-task-button"))
         _ = try waitFor("empty-conversation")
         try assert(try query("conversation-repository-search") == nil, "A new conversation should keep its repository picker closed")
-        _ = try waitFor("message-composer")
-        try type("x")
-        _ = try waitFor("message-composer") { $0.label == "x" }
-        try keys("BackSpace")
+        let composer = try waitFor("message-composer")
+        // The composer takes the keyboard as the conversation opens.
+        var composerPath = composer.accessibilityPath
+        try waitUntil(timeout: .seconds(10), "The chat composer should receive keyboard input immediately.") {
+            if let path = composerPath, try self.isFocused("message-composer", atPath: path) { return true }
+            composerPath = try self.query("message-composer")?.accessibilityPath
+            guard let path = composerPath else { return false }
+            return try self.isFocused("message-composer", atPath: path)
+        }
+        // The key and its BackSpace go in one burst, inside the draft's 750 ms autosave debounce: a
+        // slow accessibility read between them let the runner save "x" (and title the task), so
+        // the new task was no longer empty and Back kept it.
+        try keys("x", "BackSpace")
         _ = try waitFor("message-composer") { $0.label.isEmpty }
         try assert(try query("create-task-button") == nil, "Direct creation should not show the New Task sheet")
     }
@@ -298,17 +307,13 @@ extension LinuxUIFixture {
         _ = try waitFor("task-card-\(id)") { $0.name == title }
     }
 
-    /// Types into the composer and sends, or continues a task that waits on a response.
+    /// Types into the composer and sends.
     func sendFromComposer(_ text: String) throws {
         let composer = try waitFor("message-composer", timeout: .seconds(15))
         try waitForConversationLoad()
         try click(composer)
         try type(text)
-        if let send = try? waitFor("send-message-button", timeout: .seconds(3)) {
-            try click(send)
-        } else {
-            try click(waitFor("continue-response-button"))
-        }
+        try click(waitFor("send-message-button") { $0.enabled })
     }
 
     /// Selects a question option by its visible label, as a reader clicks it.

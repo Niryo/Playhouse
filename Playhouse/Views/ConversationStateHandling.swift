@@ -138,10 +138,6 @@ extension TaskConversationView {
                 && (status == .inProgress || status == .waitingResponse)) || providerTurnIsActive
             if let threadID = task.activeConversationID {
                 isResponding = isResponding || conversationRuntime.isTurnActive(threadID: threadID)
-                // A turn paused while this view was closed can still be continued.
-                if !isResponding, status == .waitingResponse, conversationRuntime.wasLastTurnInterrupted(threadID: threadID) {
-                    hasPausedResponse = true
-                }
             }
             if isResponding {
                 responseStartedAt = defaults.object(forKey: responseStartedAtDefaultsKey) as? Date ?? Date()
@@ -213,6 +209,9 @@ extension TaskConversationView {
     /// A retained editor doesn't pass through loadConversation again. Adopt a
     /// newer stored revision only after this editor's own edits have settled.
     package func reconcileRetainedDraft() {
+        // A stopped launch merges the returned prompt with local steers in sendMessage.
+        // Adopting that prompt here as well would feed it back into the merge.
+        guard !isPausingResponse || sendsInFlight == 0 else { return }
         guard hasLoadedConversation, !isReadOnly, !isPreparingSubmittedMessage,
               !isDraftUnsaved, draftAutosaveTask == nil else { return }
         let revision = task.hasUnsentDraft ? (task.draftEditedAt ?? task.createdAt) : nil
@@ -390,16 +389,11 @@ extension TaskConversationView {
     package func mutateGoal(_ action: String, objective: String? = nil, observeRuntime: Bool = false) async -> Bool {
         let stopsClaudeGoal = provider == .claude && (action == "pause" || action == "clear")
         if stopsClaudeGoal, isResponding { isStoppingTurnForGoal = true }
-        if stopsClaudeGoal { claudeGoalStopsInFlight += 1 }
-        defer { if stopsClaudeGoal { claudeGoalStopsInFlight -= 1 } }
         do {
             activeGoal = try await conversationManager.goal(taskID: task.id, objective: objective, action: action, observeRuntime: observeRuntime)
             if action == "set", let activeGoal { reconcileGoalGeneration(with: activeGoal) }
             goalStatusUpdatedAt = .now
             if action == "clear" { isGoalExpanded = false }
-            // The goal's turn was stopped on purpose: a paused goal resumes from its row and a
-            // cleared one is gone, so there is no stopped response to continue.
-            if provider == .claude, action == "pause" || action == "clear" { hasPausedResponse = false }
             return true
         } catch {
             isStoppingTurnForGoal = false
@@ -1279,7 +1273,6 @@ extension TaskConversationView {
         flushStreamedTextDeltas()
         isPausingResponse = true
         isResponding = false
-        hasPausedResponse = true
         interruptsInFlight += 1
         let generation = sendGeneration
         Task { @MainActor in
@@ -1303,15 +1296,11 @@ extension TaskConversationView {
                     // Nothing was left to stop: the turn ended on its own first.
                     await conversationRuntime.refresh()
                     guard sendGeneration == generation, isPausingResponse else { return }
-                    if !conversationRuntime.wasLastTurnInterrupted(threadID: task.activeConversationID ?? "") {
-                        hasPausedResponse = false
-                    }
                     // A turn that is still running, or a send of this window's that the stop
                     // never caught up with, goes back to showing Stop.
                     if providerTurnIsActive || sendsInFlight > 0 {
                         isPausingResponse = false
                         isResponding = true
-                        hasPausedResponse = false
                         return
                     }
                 }
@@ -1321,7 +1310,6 @@ extension TaskConversationView {
                 guard sendGeneration == generation, isPausingResponse else { return }
                 // The turn is still running, so the window goes back to showing it.
                 isPausingResponse = false
-                hasPausedResponse = false
                 isResponding = sendsInFlight > 0 || providerTurnIsActive
                 if let confirmation = error as? ConversationStopConfirmation {
                     backgroundStopConfirmationID = confirmation.id
@@ -1344,11 +1332,6 @@ extension TaskConversationView {
     /// waits until it is handed over, so it can neither overtake the stop nor be stopped by it.
     package var isStopLandingOnOwnSend: Bool {
         isPausingResponse && sendsAwaitingDispatch > 0
-    }
-
-    package func continueResponse() {
-        guard hasPausedResponse, !isStopLandingOnOwnSend else { return }
-        sendMessage(overrideText: "Continue with the same request from where you left off.")
     }
 
     package var conversationModeDefaultsKey: String {

@@ -114,8 +114,8 @@ extension LinuxUIFixture {
     }
 
     /// A stopped reattached turn's send ends without an error once the daemon settles it; the
-    /// window keeps Continue rather than going back to Send when it does.
-    func assertContinueOutlastsStoppedReattachedTurn(taskID: String, threadKey: String, environment: [String: String]) throws {
+    /// window keeps Send available when it does.
+    func assertSendOutlastsStoppedReattachedTurn(taskID: String, threadKey: String, environment: [String: String]) throws {
         let threadID = (try taskRecord(id: taskID)?[threadKey] as? String) ?? ""
         try waitUntil(timeout: .seconds(15), "The daemon settles the stopped reattached turn as interrupted.") {
             let runtime = try? self.cli(["conversation", "runtime"], extraEnvironment: environment)
@@ -123,7 +123,7 @@ extension LinuxUIFixture {
                 && (runtime?["interruptedThreadIDs"] as? [String] ?? []).contains(threadID)
         }
         try assert(try staysFalse(for: 2) {
-            try self.query("continue-response-button") == nil || self.query("send-message-button") != nil
-        }, "Continue stays, and Send doesn't replace it, once the stopped reattached turn's send ends.")
+            try self.query("send-message-button") == nil || self.query("continue-response-button") != nil
+        }, "Send stays available, once the stopped reattached turn's send ends.")
     }
 }

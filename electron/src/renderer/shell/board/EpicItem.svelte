@@ -24,7 +24,7 @@
 {#snippet waiting()}
   {#each item.waiting as task (task.id)}
     <TaskCard {task} tags={tagsFor(task, true)} open={() => cards.open(task)} menu={id => cards.menu(task, id)} start={() => cards.start(task)}
-      dragStarted={() => cards.dragStarted(task)} dragEnded={cards.dragEnded} />
+      dragStarted={() => cards.dragStarted(task)} dragEnded={cards.dragEnded} alert={cards.alert} />
   {/each}
 {/snippet}
 
