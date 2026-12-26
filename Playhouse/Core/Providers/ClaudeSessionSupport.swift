@@ -337,7 +337,7 @@ package enum ClaudeSubagentTranscriptReader {
     /// without bound while the agent works and is read again on every refresh.
     package struct Sidechain: Sendable {
         package struct Message: Sendable { let id: String; let isUser: Bool; let text: String; let createdAt: Date?; let modelID: String? }
-        package struct Call: Sendable { let id: String; let name: String; let input: Data; let afterMessageID: String?; var status = "inProgress"; var output = "" }
+        package struct Call: Sendable { let id: String; let name: String; let input: Data; let afterMessageID: String?; var status = "inProgress"; var output = ""; var resultNote: String? }
         package var messages: [Message] = []
         package var calls: [Call] = []
 
@@ -350,6 +350,9 @@ package enum ClaudeSubagentTranscriptReader {
     package nonisolated static func parse(_ data: Data) -> Sidechain {
         var sidechain = Sidechain()
         var callIndexes: [String: Int] = [:]
+        // The call each line holding a single tool_result answered, by the line's uuid: Claude
+        // Code's image resize note names that line as its parent.
+        var resultLineCalls: [String: Int] = [:]
         for line in data.split(separator: UInt8(ascii: "\n")) {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   let message = object["message"] as? [String: Any] else { continue }
@@ -358,6 +361,17 @@ package enum ClaudeSubagentTranscriptReader {
                 ?? message["content"] as? [[String: Any]] ?? []
             switch object["type"] as? String {
             case "user":
+                let results = blocks.filter { $0["type"] as? String == "tool_result" }
+                if results.count == 1, let lineID = object["uuid"] as? String,
+                   let toolID = results[0]["tool_use_id"] as? String, let index = callIndexes[toolID] {
+                    resultLineCalls[lineID] = index
+                }
+                if object["isMeta"] as? Bool == true, let parent = object["parentUuid"] as? String,
+                   let index = resultLineCalls[parent], blocks.count == 1, let text = blocks[0]["text"] as? String,
+                   ClaudeImageResizeNote(text: text) != nil {
+                    sidechain.calls[index].resultNote = text
+                    continue
+                }
                 for block in blocks {
                     if block["type"] as? String == "tool_result" {
                         guard let toolID = block["tool_use_id"] as? String, let index = callIndexes[toolID] else { continue }
@@ -410,6 +424,7 @@ package enum ClaudeSubagentTranscriptReader {
             var activity = ClaudeCodeClient.activity(toolID: call.id, name: call.name, input: input, status: call.status, turnID: nil)
             activity.afterMessageID = call.afterMessageID
             if activity.input != nil, !call.output.isEmpty { activity.output = String(call.output.suffix(2_000)) }
+            activity.resultNote = call.resultNote
             return activity
         }
         return ConversationHistory(messages: messages, activities: tools, timelineActivities: tools.filter(\.isTimelineToolCall), diff: nil)

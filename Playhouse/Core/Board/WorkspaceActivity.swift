@@ -51,6 +51,10 @@ package struct ConversationActivity: Codable, Identifiable, Equatable, Sendable 
     /// OUT blocks show them; nil when the call has no meaningful text for it.
     package var input: String? = nil
     package var output: String? = nil
+    /// A note the provider's runtime added about what the call returned, shown as a caption
+    /// on the call: Claude Code's note that it shrank the image a Read returned (see
+    /// `ClaudeImageResizeNote`). Nil for every other call.
+    package var resultNote: String? = nil
     /// The message this call followed, which places the call in the
     /// conversation timeline; nil for calls recorded before Playhouse kept it.
     package var afterMessageID: String? = nil
@@ -68,7 +72,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable, Sendable 
         case deferredToolCalls
         case id, title, detail, status, childThreadID, agentPath, model, reasoningEffort
         case toolKind, server, tool, durationMs, startedAt, isContextCompaction, turnID, timelineOrder
-        case backgroundTaskID, backgroundTaskSummary, summary, input, output, afterMessageID, compaction, callTokenUsage
+        case backgroundTaskID, backgroundTaskSummary, summary, input, output, resultNote, afterMessageID, compaction, callTokenUsage
     }
 
     package init(
@@ -145,6 +149,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable, Sendable 
         summary = try values.decodeIfPresent(String.self, forKey: .summary)
         input = try values.decodeIfPresent(String.self, forKey: .input)
         output = try values.decodeIfPresent(String.self, forKey: .output)
+        resultNote = try values.decodeIfPresent(String.self, forKey: .resultNote)
         afterMessageID = try values.decodeIfPresent(String.self, forKey: .afterMessageID)
         compaction = try values.decodeIfPresent(ContextCompactionDetails.self, forKey: .compaction)
         callTokenUsage = try values.decodeIfPresent(ConversationItemTokenUsage.self, forKey: .callTokenUsage)
@@ -177,6 +182,7 @@ package struct ConversationActivity: Codable, Identifiable, Equatable, Sendable 
         try values.encodeIfPresent(summary, forKey: .summary)
         try values.encodeIfPresent(input, forKey: .input)
         try values.encodeIfPresent(output, forKey: .output)
+        try values.encodeIfPresent(resultNote, forKey: .resultNote)
         try values.encodeIfPresent(afterMessageID, forKey: .afterMessageID)
         try values.encodeIfPresent(compaction, forKey: .compaction)
         try values.encodeIfPresent(callTokenUsage, forKey: .callTokenUsage)
@@ -230,13 +236,14 @@ package struct ConversationActivity: Codable, Identifiable, Equatable, Sendable 
     package static let timelineInputLimit = 4_000
 
     /// Carries what an update to this call doesn't restate (its timeline
-    /// position, input, output, and measured duration) over from the version already recorded.
+    /// position, input, output, result note, and measured duration) over from the version already recorded.
     package func preservingTimelineFields(of existing: ConversationActivity) -> ConversationActivity {
         var merged = self
         merged.durationMs = durationMs ?? existing.durationMs
         merged.summary = summary ?? existing.summary
         merged.input = input ?? existing.input
         merged.output = output ?? existing.output
+        merged.resultNote = resultNote ?? existing.resultNote
         merged.afterMessageID = afterMessageID ?? existing.afterMessageID
         merged.startedAt = startedAt ?? existing.startedAt
         merged.compaction = compaction ?? existing.compaction

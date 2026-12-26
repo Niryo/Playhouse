@@ -5,13 +5,15 @@
   instead (ending in an ellipsis when more lines follow) and hides its summary and blocks. The
   chevron shows the summary and the IN and OUT blocks in full (offered for a shell call, or when a
   block is over 240 characters or 3 lines); collapsed, a non-shell call shows them cut to three
-  lines. Expansion is kept in the store.
+  lines. Expansion is kept in the store. A note the provider's runtime added about the result
+  (Claude Code shrinking a returned image) is a caption under the name, as
+  ClaudeImageResizeNote.caption words it, with the note itself as its tooltip.
 -->
 <script lang="ts">
   import type { ConversationActivity } from '../../api'
   import PHIcon from '../design/PHIcon.svelte'
   import type { TranscriptStore } from './store.svelte'
-  import { tokenLine } from './timeline'
+  import { resultNoteCaption, tokenLine } from './timeline'
 
   let { store, call }: { store: TranscriptStore; call: ConversationActivity } = $props()
 
@@ -35,6 +37,7 @@
   const showBlocks = $derived((call.input !== undefined || output !== undefined) && showsDetails)
   const dot = $derived(call.status === 'completed' ? 'var(--ph-color-green)' : call.status === 'failed' ? 'var(--ph-color-red)'
     : ['interrupted', 'stopped'].includes(call.status) ? 'var(--ph-color-orange)' : 'var(--ph-color-accent)')
+  const note = $derived(resultNoteCaption(call.resultNote))
   const statusLabel = $derived(({ completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted', stopped: 'Stopped', inprogress: 'In progress', running: 'In progress' } as Record<string, string>)[call.status.toLowerCase()] ?? call.status)
 </script>
 
@@ -57,6 +60,9 @@
         </button>
       {/if}
     </div>
+    {#if note}
+      <span class="note" data-testid={`conversation-tool-call-note-${call.id}`} title={note.text}>{note.caption}</span>
+    {/if}
     {#if showBlocks}
       <div class="blocks">
         {#if call.input !== undefined}
@@ -103,5 +109,6 @@
   }
   .text.clamped { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .divider { height: 1px; background: color-mix(in srgb, var(--ph-color-separator) 35%, transparent); }
+  .note { font-size: 11px; color: var(--ph-color-secondary); overflow-wrap: anywhere; }
   .tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); }
 </style>

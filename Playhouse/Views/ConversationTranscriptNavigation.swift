@@ -398,6 +398,7 @@ extension TaskConversationView {
                 hasher.combine(tool.deferredToolCalls)
                 hasher.combine(tool.status)
                 hasher.combine(tool.output?.utf16.count ?? 0)
+                hasher.combine(tool.resultNote)
                 hasher.combine(tool.callTokenUsage?.summary)
             }
             hasher.combine(context.boundariesByAnchorID[message.id]?.count ?? 0)
@@ -711,6 +712,9 @@ extension TaskConversationView {
                 .accessibilityValue(isExpanded ? "expanded" : "collapsed")
                 .accessibilityIdentifier("codex-activity-toggle-\(activity.id)")
                 AtomText(props: TextProps(text: activity.statusLabel, size: 10, weight: "medium", color: "secondary"))
+            }
+            if let note = activity.resultNote {
+                ToolCallResultNoteCaption(note: note, testID: "codex-activity-note-\(activity.id)")
             }
             if isExpanded {
                 if activity.titlePreview != nil {

@@ -149,6 +149,11 @@ package final class ClaudeSessionRunner {
     /// `run_in_background: true`, so their instant launch-confirmation
     /// tool_result isn't mistaken for the actual completion.
     package var backgroundedToolUseIDs: Set<String> = []
+    /// The call whose `tool_result` was the last message read and reported an image Claude Code
+    /// shrank, with the sizes it reported. Claude Code writes its resize note as the very next
+    /// message, so any other message clears it (see `handle(_:)`): a note that doesn't follow its
+    /// result at once is never matched to an older call.
+    package var lastResizedImageResult: (toolID: String, sizeKey: String)?
     /// Top-level background shells (`local_bash` not owned by a subagent). They
     /// keep the turn open like agents, but their summary is command status, not
     /// an agent report for the transcript.
