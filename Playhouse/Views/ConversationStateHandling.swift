@@ -1233,6 +1233,7 @@ extension TaskConversationView {
         flushStreamedTextDeltas()
         isPausingResponse = true
         isResponding = false
+        let question = userInputRequest
         interruptsInFlight += 1
         let generation = sendGeneration
         Task { @MainActor in
@@ -1252,6 +1253,12 @@ extension TaskConversationView {
                 }
                 interruptsInFlight -= 1
                 guard sendGeneration == generation, isPausingResponse else { return }
+                if interrupted, let question, userInputRequest == question {
+                    userInputRequest = nil
+                    userInputAnswers = [:]
+                    userInputOther = [:]
+                    userInputOtherSelected = []
+                }
                 if !interrupted {
                     // Nothing was left to stop: the turn ended on its own first.
                     await conversationRuntime.refresh()

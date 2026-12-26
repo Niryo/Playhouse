@@ -379,6 +379,8 @@ def answer_text(runtime, user_message):
     if isinstance(user_message, str) and user_message.startswith(
         "Classify the latest user message for Playhouse's continuous chat page index."
     ):
+        if mode.endswith("-restart-question-no-secret"):
+            return '{"continues":false,"title":"Color choice"}'
         hold = runtime.Path(str(runtime.sys.argv[0]) + ".hold-classifier")
         neptune_hold = runtime.Path(str(runtime.sys.argv[0]) + ".hold-neptune-classifier")
         should_hold = hold.exists() or (
