@@ -41,6 +41,10 @@ class BridgeTestCases17:
             "Excluding cache reads sums uncached input + cache write + output over the main thread and its subagent.",
         )
         self.assertEqual(summary["tokensExcludingCacheReads"], 780)
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0]).get("tokenCounter"), {
+            "counterTokens": 1900, "hasCallUsage": True, "totalSentTokens": 1900, "totalCalls": 3,
+            "finalTranscriptTokens": 900, "totalTokens": turn_total,
+        }, "The board record carries the Codex card counter's total sent, call count and final transcript size.")
     # case-contract: test_task_token_waste_ranks_claude_items_by_size | A task with no conversation reports its token map unavailable, with no wasters, tools or agents. After a Claude Code fixture turn whose session file logs every request (a shape, blobs, and transcript lines referenced by hash, including a parallel tool call sent as one message), the map reads the main agent and its subagent, and the main agent's final transcript tokens equal its last request's context exactly. The largest item is the MCP tool's 1,000-line log, ranked by the tokens it added, flagged as removed by the compaction, and sharing the tokens of the request it arrived in with its call by characters. The tools rollup ranks that MCP tool first by tokens added, the MCP server rollup counts its defined and called tools and what its definitions cost, the overhead lists the system prompt, each built-in tool definition and the server's definitions as sent with every request, the README read twice is one repeated result, the request that re-sent its context without the prompt cache is the one cache miss, and the compaction is counted. The Token Stats modal shows these in its Wasters, Tools & MCP and Overhead sections.
     def test_task_token_waste_ranks_claude_items_by_size(self):
         empty_id = self.create_task(title="No conversation yet", provider="claude")["id"]

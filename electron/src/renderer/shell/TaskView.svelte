@@ -71,9 +71,12 @@
   setLinkOpener(url => void window.playhouse.openExternal(url))
 
   // The conversation's history, read from the daemon's store a page at a time and kept current
-  // by its events; a brand-new task has none, so it shows its empty state at once (no read).
+  // by its events; a brand-new task has none, so it shows its empty state at once (no read) and
+  // its first turn appears in the same transcript once it is sent.
   // svelte-ignore state_referenced_locally
-  const transcript = task && !isNew ? transcriptFor(task.id) : undefined
+  const transcript = task ? transcriptFor(task.id) : undefined
+  // svelte-ignore state_referenced_locally
+  if (isNew) transcript?.startEmpty()
   onMount(() => {
     const stop = window.playhouse.onChange(() => transcript?.storeChanged())
     void window.playhouse.layoutPreferences().then(saved => {

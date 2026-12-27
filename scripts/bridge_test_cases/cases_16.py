@@ -817,6 +817,10 @@ class BridgeTestCases16:
         self.assertEqual(empty["totalTokens"], 0, "A task with no turns has recorded no tokens.")
         self.assertEqual(empty["turns"], [])
         self.assertEqual(empty["tools"], [])
+        self.assertIsNone(
+            self.assert_success(self.call_cli("task", "get", task_id)[0]).get("tokenCounter"),
+            "A task that has sent nothing reports no card token counter.",
+        )
 
         # "Tell me a story." is one of the fixture's few branches that reports a
         # task outcome, so it ends in exactly one Claude `result` message; a
@@ -845,6 +849,12 @@ class BridgeTestCases16:
             "Excluding cache reads sums uncached input + cache write + output over the main agent and the subagent.",
         )
         self.assertEqual(first["tokensExcludingCacheReads"], excluding_cache_per_turn["total"])
+        counter = self.assert_success(self.call_cli("task", "get", task_id)[0]).get("tokenCounter")
+        self.assertEqual(counter, {
+            "counterTokens": call_usage_per_turn["totalSentTokens"], "hasCallUsage": True,
+            "totalSentTokens": call_usage_per_turn["totalSentTokens"], "totalCalls": call_usage_per_turn["totalCalls"],
+            "finalTranscriptTokens": call_usage_per_turn["finalTranscriptTokens"], "totalTokens": turn_total,
+        }, "The board record carries the card counter's total sent, call count and final transcript size.")
         self.assertEqual(first["usage"], expected_turn_usage, "Claude's usage buckets should reach the task totals.")
         self.assertEqual(first["totalTokens"], turn_total)
         self.assertEqual(len(first["turns"]), 1, "The completed turn should be recorded once.")

@@ -390,6 +390,26 @@ export function tokenLine(usage: TokenUsage, calls = 1): string {
     `(input ${compactTokens(fresh)} / ${compactTokens(usage.cacheReadTokens)}, output ${compactTokens(usage.outputTokens)})`
 }
 
+/** Int.formatted() in the native en-US locale: "1,185". */
+const exact = (count: number) => count.toLocaleString('en-US')
+
+/** ConversationTokenUsage.lineDescription: the exact counts behind `tokenLine` and what its slash means, for its tooltip. */
+export function tokenLineDescription(usage: TokenUsage, subject: string): string {
+  const fresh = usage.inputTokens + usage.cacheCreationTokens
+  const total = fresh + usage.cacheReadTokens + usage.outputTokens
+  return `${subject} used ${exact(total)} tokens: input ${exact(fresh)} / ${exact(usage.cacheReadTokens)}, ` +
+    `output ${exact(usage.outputTokens)}. In input, the number before the slash was sent fresh ` +
+    `(${exact(usage.inputTokens)} new, ${exact(usage.cacheCreationTokens)} written to the cache) ` +
+    'and the number after the slash was read from the cache.'
+}
+
+/** ConversationItemTokenUsage.description: a call line's tooltip. */
+export const callTokenDescription = (usage: TokenUsage, calls = 1) =>
+  tokenLineDescription(usage, calls > 1 ? `The ${calls} model calls that produced this` : 'The model call that produced this')
+
+/** turnTokenUsageRow's counter label: the turn's description without its last period (the tooltip adds its own sentence). */
+export const turnTokenDescription = (usage: TokenUsage) => tokenLineDescription(usage, 'This turn').replace(/\.$/, '')
+
 /** The working duration's text: under a minute in seconds, otherwise in minutes (ConversationStateHandling). */
 export function workDuration(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds))

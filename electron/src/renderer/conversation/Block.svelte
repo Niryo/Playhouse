@@ -13,7 +13,8 @@
   import Message from './Message.svelte'
   import SubagentRow from './SubagentRow.svelte'
   import type { TranscriptStore } from './store.svelte'
-  import { isActive, tokenLine, type Block } from './timeline'
+  import { isActive, tokenLine, turnTokenDescription, type Block } from './timeline'
+  import { openTokenStats } from './tokenStats'
   import ToolGroup from './ToolGroup.svelte'
 
   let { store, block, standalone, label, now, openImage }: {
@@ -39,7 +40,14 @@
     <Message {store} message={block.message} {standalone} label={label(block.message.provider, block.message.modelID)} {openImage} />
   {/if}
   {#if block.turnUsage && block.message}
-    <span class="turn-tokens" data-testid={`message-token-usage-${block.message.id}`}>{tokenLine(block.turnUsage)}</span>
+    <!-- turnTokenUsageRow: the task item's counter button for the whole turn, opening Token Stats for that turn alone. -->
+    {@const description = turnTokenDescription(block.turnUsage)}
+    {@const turnID = block.message.turnID}
+    <div class="turn-tokens-row">
+      <button type="button" class="turn-tokens" data-testid={`message-token-usage-${block.message.id}`} aria-label={description}
+        {...{ 'aria-description': 'Open Token Stats' }} title={`${description}. Click for Token Stats`}
+        onclick={() => openTokenStats({ id: store.taskID, turnID })}>{tokenLine(block.turnUsage)}</button>
+    </div>
   {/if}
   {#each block.boundaries as boundary (boundary.id)}{@render providerBoundary(boundary.provider)}{/each}
   {#each block.goals as goal (goal.id)}
@@ -96,7 +104,14 @@
 
 <style>
   .block { display: flex; flex-direction: column; gap: 16px; }
-  .turn-tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); }
+  .turn-tokens-row { display: flex; }
+  /* TokenCounterButton: the hover capsule pads the hit area past the small text and overhangs it, so the row doesn't grow. */
+  .turn-tokens {
+    all: unset; padding: 2px 4px; margin: -2px -4px; border-radius: 999px; cursor: pointer;
+    font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary);
+  }
+  .turn-tokens:hover { background: var(--ph-hover-fill); }
+  .turn-tokens:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .omitted { font-size: 12px; color: var(--ph-color-secondary); }
   .boundary { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
   .goal-achieved { display: flex; align-items: center; gap: 12px; padding: 4px 0; font-size: 15px; color: var(--ph-color-secondary); }

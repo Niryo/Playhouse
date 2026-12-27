@@ -108,6 +108,18 @@ export class TranscriptStore {
     this.goalAchievements = goalAchievements(taskID.toUpperCase())
   }
 
+  private startsEmpty = false
+  /**
+   * A conversation New Task just created: it has no history yet, so it shows its empty state at
+   * once, with no read, and its first turn (the composer's messages, the question form) shows
+   * here as it is sent, as the native window keeps one transcript from the first send on.
+   */
+  startEmpty() {
+    if (this.loaded) return
+    this.loaded = true
+    this.startsEmpty = true
+  }
+
   /**
    * Keeps the goal's generation and, once it is met, records its "Goal achieved" row once after
    * the turn that met it (refreshGoalAfterTurn; on open, fallbackGoalCompletionAnchorID).
@@ -138,6 +150,12 @@ export class TranscriptStore {
   async open() {
     this.goalAchievements = goalAchievements(this.taskID.toUpperCase())
     this.stopRuntime ??= window.playhouse.onConversationRuntime(runtime => this.runtimeChanged(runtime))
+    if (this.startsEmpty) {
+      // A brand-new task has no history to read: it follows its first turn from here.
+      this.startsEmpty = false
+      this.follow()
+      return
+    }
     if (this.loaded && !this.failed) {
       await this.refresh(true)
       return

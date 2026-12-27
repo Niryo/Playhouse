@@ -107,7 +107,10 @@ export class ComposerState {
   enteringGoal = $state(false)
   optimizedContext = $state(false)
   provider = $state<string>('claude')
+  /** Which providers' CLIs are installed; empty until the daemon answers. */
   installs = $state.raw<ProviderInstall[]>([])
+  /** The provider whose installer runs (installingProvider). */
+  installing = $state<string | undefined>()
   switchingProvider = $state(false)
   providerNotice = $state('')
   models = $state.raw<ModelOption[]>([])
@@ -200,6 +203,12 @@ export class ComposerState {
     const model = this.models.find(option => option.id === (this.pickerOpen ? this.pickerModel : this.modelID))
     return model?.supportedEfforts?.length ? model.supportedEfforts : allEfforts
   }
+  /** installedProviders. */
+  get installedProviders(): string[] { return this.installs.filter(install => install.isInstalled).map(install => install.provider) }
+  /** missingProviders: the providers the menu offers to install, none until the daemon answers. */
+  get missingProviders(): string[] { return this.installs.filter(install => !install.isInstalled).map(install => install.provider) }
+  /** isAwaitingProviderInstall: no provider is installed, so the composer offers only Install AI provider. */
+  get awaitingInstall(): boolean { return this.installs.length > 0 && this.installedProviders.length === 0 }
   /** canSwitchProvider. */
   canSwitchProvider(readOnly: boolean): boolean {
     // As natively, the window's own turn (not the daemon's, which a stop settles before the
@@ -230,8 +239,37 @@ export class ComposerState {
     void this.refreshQueue()
     void this.loadSuggestion()
     void this.loadGoalSupport().then(() => { if (this.supportsGoals && !this.isNew) void this.loadGoal() })
-    const installs = await call<ProviderInstall[]>({ op: 'providers.list', taskID: id })
-    if (!this.disposed && installs.ok) this.installs = installs.value
+    await this.loadInstalls(true)
+  }
+
+  /**
+   * loadProviderInstallStatuses: which providers are installed. With `adopt`, a conversation that
+   * hasn't started on a provider that isn't installed moves to one that is, without making it the
+   * saved default, so the composer shows a provider that can run.
+   */
+  private async loadInstalls(adopt = false) {
+    const installs = await call<ProviderInstall[]>({ op: 'providers.list', taskID: this.taskID })
+    if (this.disposed || !installs.ok) return
+    this.installs = installs.value
+    const installed = this.installedProviders
+    if (!adopt || installed.includes(this.provider) || !installed.length) return
+    // A prompt submitted but not recorded yet shows as a message too, so it holds the provider.
+    if (this.hasMessages || !this.canSwitchProvider(false)) return
+    await this.switchProvider(installed[0], false)
+  }
+
+  /** installProvider: runs the provider's official installer through the daemon, then switches the task to it. */
+  async installProvider(provider: string) {
+    if (this.installing || !(provider in providerNames)) return
+    const product = this.installs.find(install => install.provider === provider)?.productName ?? providerNames[provider]
+    this.installing = provider
+    this.error = ''
+    const result = await call<ProviderInstall | null>({ op: 'providers.install', taskID: this.taskID, provider: provider as Provider })
+    await this.loadInstalls()
+    this.installing = undefined
+    if (this.disposed) return
+    if (!result.ok) { this.error = `Couldn't install ${product}: ${result.message}`; return }
+    if (provider !== this.provider && this.canSwitchProvider(false)) await this.switchProvider(provider)
   }
 
   dispose() {
@@ -433,11 +471,11 @@ export class ComposerState {
 
   // MARK: Provider, model and effort
 
-  async switchProvider(provider: string) {
+  async switchProvider(provider: string, remembersDefault = true) {
     if (provider === this.provider || !(provider in providerNames)) return
     this.switchingProvider = true
     const release = this.transcript?.hold()
-    const result = await call<Task | null>({ op: 'provider.set', taskID: this.taskID, provider: provider as Provider })
+    const result = await call<Task | null>({ op: 'provider.set', taskID: this.taskID, provider: provider as Provider, remembersDefault })
     release?.()
     this.switchingProvider = false
     if (!result.ok) { this.error = result.message; return }
@@ -456,7 +494,7 @@ export class ComposerState {
       if (provider === this.provider && cached.ok && cached.value.length && !this.models.length) this.models = cached.value
     })
     // A switch the reader chose loads the new provider's live list (loadModels(cachedOnly: !remembersDefault)).
-    void this.loadModels()
+    void this.loadModels(!remembersDefault)
     await this.loadGoalSupport()
     void this.loadProviderNotice()
     if (this.supportsGoals) void this.loadGoal()

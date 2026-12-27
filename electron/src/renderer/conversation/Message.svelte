@@ -21,7 +21,7 @@
   import PHIcon from '../design/PHIcon.svelte'
   import MessageImages from './MessageImages.svelte'
   import type { TranscriptStore } from './store.svelte'
-  import { tokenLine } from './timeline'
+  import { callTokenDescription, tokenLine } from './timeline'
 
   let { store, message, standalone, label, openImage }: {
     store: TranscriptStore; message: ConversationMessage; standalone: boolean; label: string; openImage: (url: string) => void
@@ -85,7 +85,10 @@
         {#if time}<span class="time" data-testid={`message-time-${message.id}`}>{time}</span>{/if}
         <span class="provider" data-testid={`assistant-provider-${message.id}`}>{label}</span>
         {#if message.callTokenUsage}
-          <span class="tokens" data-testid={`conversation-item-token-usage-${message.id}`}>{tokenLine(message.callTokenUsage.usage, message.callTokenUsage.calls)}</span>
+          {@const line = tokenLine(message.callTokenUsage.usage, message.callTokenUsage.calls)}
+          <!-- CallTokenUsageLine beside the time: wraps in a narrow column rather than cutting off its numbers. -->
+          <span class="tokens" data-testid={`conversation-item-token-usage-${message.id}`} aria-label={line}
+            title={callTokenDescription(message.callTokenUsage.usage, message.callTokenUsage.calls)}>{line}</span>
         {/if}
         <button type="button" class="copy" class:shown={copied} data-testid={`assistant-copy-message-${message.id}`} aria-label="Copy message"
           title="Copy message" data-accessibility-value={copied ? 'Copied' : undefined} onclick={copy}>
@@ -132,9 +135,14 @@
   .more:focus-visible, .copy:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .time { font-size: 10px; color: var(--ph-color-tertiary); }
   .reply { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 620px; min-width: 0; }
-  .header { display: flex; align-items: center; gap: 6px; }
+  /* The time, provider and call line share their first text baseline, so a call line that wraps in
+     a narrow column keeps its first row on the time's line (firstTextBaseline). */
+  .header { display: flex; align-items: baseline; gap: 6px; }
+  .header .copy { align-self: center; }
+  /* Only the call line wraps: the time and the provider keep their one line in a narrow column. */
+  .header .time, .provider { flex-shrink: 0; white-space: nowrap; }
   .provider { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); }
-  .tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); }
+  .tokens { min-width: 0; font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary); overflow-wrap: anywhere; }
   .copy {
     all: unset; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 16px;
     color: var(--ph-color-secondary); cursor: pointer; opacity: 0;

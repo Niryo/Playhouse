@@ -562,6 +562,8 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
     package var offersBacklogStart: Bool? = nil
     /// The composer continues a conversation (`BoardTask.isExistingConversation`): it schedules one-time messages only.
     package var existingConversation: Bool? = nil
+    /// What the board card's token counter reads (`TaskItemModel.tokens`), absent while the task has sent nothing.
+    package var tokenCounter: TaskTokenCounterRecord? = nil
 
     /// Accepts any conversation owner: a board task, or the standalone chat, which reports
     /// empty workspace roots and worktrees because it has none.
@@ -579,6 +581,7 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
         inProgressStartedAt = task.status == .inProgress ? task.inProgressStartedAt : nil
         offersBacklogStart = boardTask?.offersBacklogStart ?? false
         existingConversation = boardTask?.isExistingConversation ?? true
+        tokenCounter = TaskTokenCounterRecord(task: task)
         pluginPlacement = (task as? StandaloneChat)?.pluginPlacement
         authoredPluginID = (task as? StandaloneChat)?.authoredPluginID
         pluginAuthoringName = (task as? StandaloneChat)?.pluginAuthoringName
@@ -608,6 +611,29 @@ package struct BoardTaskRecord: Codable, Equatable, Identifiable, Sendable {
         linkedPullRequests = boardTask?.linkedPullRequests ?? []
         contextFolders = task.contextFolderPaths
         draftImageDataURLs = includeDraftImages ? task.draftImageDataURLs : nil
+    }
+}
+
+/// The task card's token counter (`TaskItemModel.tokens`): what it shows (`counterTokens`, total
+/// sent or the legacy total) and what its description names, as the native card reads them.
+package struct TaskTokenCounterRecord: Codable, Equatable, Sendable {
+    package let counterTokens: Int
+    package let hasCallUsage: Bool
+    package let totalSentTokens: Int
+    package let totalCalls: Int
+    package let finalTranscriptTokens: Int
+    package let totalTokens: Int
+
+    /// Nil while the task has sent nothing, as the card then hides its counter.
+    package init?(task: any ConversationSubject) {
+        let totals = task.callUsageTotals
+        guard totals.counterTokens > 0 else { return nil }
+        counterTokens = totals.counterTokens
+        hasCallUsage = totals.hasCallUsage
+        totalSentTokens = totals.totalSentTokens
+        totalCalls = totals.totalCalls
+        finalTranscriptTokens = totals.finalTranscriptTokens
+        totalTokens = totals.totalTokens
     }
 }
 

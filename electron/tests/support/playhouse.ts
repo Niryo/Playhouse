@@ -349,7 +349,13 @@ export async function openProfile(): Promise<Playhouse> {
     PLAYHOUSE_WORKTREE_LABEL: windowLabel, PLAYHOUSE_WINDOW_TITLE: '',
     // As the native runners do: status sounds still play and are recorded, at volume 0, so a
     // machine without an audio device (the Linux container) records them as played.
-    PLAYHOUSE_MUTE_SOUNDS: '1'
+    PLAYHOUSE_MUTE_SOUNDS: '1',
+    // As the native launchApp does: no provider CLI unless the case installs a fixture (it sets
+    // these before launch), so the machine's own Claude Code, Codex or OpenCode never answers a
+    // case, and the sidebar's Agents info section stays hidden where the native case has none.
+    PLAYHOUSE_E2E_CODEX_EXECUTABLE: process.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE || 'none',
+    PLAYHOUSE_E2E_CLAUDE_EXECUTABLE: process.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE || 'none',
+    PLAYHOUSE_E2E_OPENCODE_EXECUTABLE: process.env.PLAYHOUSE_E2E_OPENCODE_EXECUTABLE || 'none'
   }
   return new Playhouse(root, tools.PLAYHOUSE_BIN, env, request.dataDirectory, socket, tools.PLAYHOUSE_ELECTRON_ID,
     request.worktreeDirectory!)
