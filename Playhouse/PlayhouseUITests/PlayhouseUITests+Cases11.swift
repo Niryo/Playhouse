@@ -41,7 +41,14 @@ extension PlayhouseUITests {
 
         // Steered and queued text leaves the composer and the saved draft at once.
         composer.click()
-        composer.typeText(steeredText)
+        let prefix = "Steer this"
+        composer.typeText(prefix)
+        XCTAssertEqual(composer.value as? String, prefix)
+        XCTAssertTrue(elementTextContains(composer, prefix), "The first words must be visible without another click.")
+        attachAppWindowScreenshot(named: "Visible follow-up during an active turn")
+        attachElementScreenshot(composer, named: "Active draft detail")
+        composer.typeText(String(steeredText.dropFirst(prefix.count)))
+        XCTAssertTrue(elementTextContains(composer, "running turn"), "The next edit must also be visible.")
         XCTAssertTrue(waitUntil({ ((try? self.taskRecord(id: taskID)?["savedPrompt"] as? String) ?? nil) == steeredText }, timeout: 10), "Text typed during a turn should autosave.")
         composer.typeKey(.return, modifierFlags: .command)
         XCTAssertTrue(transcriptMessage(steeredText).waitToExist(timeout: 10), "Command-Return should steer the running turn.")

@@ -324,6 +324,13 @@ final class ChatEditorScrollView: NSScrollView {
         let contentHeight = ceil(max(lineHeight, laidOutTextHeight) + inset.height * 2)
         let documentHeight = max(28, contentHeight)
         editor.setFrameSize(NSSize(width: width, height: documentHeight))
+        // A short follow-up can reuse the previous document size and scroll
+        // offset. Repaint after TextKit layout even when the frame did not change.
+        if documentHeight <= contentSize.height, contentView.bounds.origin != .zero {
+            contentView.scroll(to: .zero)
+            reflectScrolledClipView(contentView)
+        }
+        editor.setNeedsDisplay(editor.visibleRect)
         documentHeightDidChange(documentHeight)
     }
 

@@ -797,6 +797,13 @@ class BridgeTestCases08:
             self.assertFalse(running["hasUnsentDraft"], "The sent prompt is not an unsent draft.")
             self.assertEqual(running["draftImageDataURLs"], [], "A sent image should leave the draft once its turn starts.")
 
+            prefix = "Steer this"
+            self.assert_success(self.call_cli("task", "draft", task_id, "--text", prefix)[0])
+            partial = self.assert_success(self.call_cli("task", "get", task_id)[0])
+            self.assertEqual(partial["savedPrompt"], prefix)
+            self.assertEqual(partial["pendingSubmittedPrompt"], first_prompt)
+            self.assertEqual(partial["status"], "In Progress")
+
             saved = self.assert_success(self.call_cli("task", "draft", task_id, "--text", typed_draft, "--image", image)[0])
             self.assertEqual(saved["savedPrompt"], typed_draft)
             self.assertTrue(saved["hasUnsentDraft"])
