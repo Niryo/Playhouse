@@ -36,6 +36,11 @@
   }
   // The popover reads the schedules as it opens and again on every store change while it shows.
   $effect(() => { if (shown) void load() })
+  // And, as it opens, whether macOS waits for the user to allow the scheduler's login item.
+  let needsLoginItemsApproval = $state(false)
+  $effect(() => {
+    if (shown) void window.playhouse.schedulerAgent().then(agent => { needsLoginItemsApproval = agent.needsLoginItemsApproval }, () => {})
+  })
   onMount(() => window.playhouse.onChange(() => { if (shown) void load() }))
 
   async function perform(operation: () => Promise<{ ok: boolean; message?: string } | void>) {
@@ -137,6 +142,13 @@
       b.node('Divider')
     ]
     if (error) content.push(b.node('Text', { text: error, size: 12, color: 'red', testID: 'scheduled-tasks-error', fillWidth: true, paddingX: 16, paddingY: 8 }))
+    if (needsLoginItemsApproval) {
+      content.push(b.node('Stack', { axis: 'h', spacing: 6, paddingX: 16, paddingTop: 10 }, [
+        b.node('Text', { text: "Allow Playhouse in Login Items so scheduled tasks run while it's closed.", size: 10, color: 'secondary' }),
+        b.node('Button', { style: 'link', testID: 'scheduled-tasks-login-items-button', help: 'Open Login Items in System Settings' },
+          [b.node('Text', { text: 'Open Settings', size: 10 })], event => { if (event === 'onPress') void window.playhouse.openLoginItems() }, ['onPress'])
+      ]))
+    }
     if (tasks && list.length === 0) {
       content.push(b.node('Stack', { spacing: 6, group: true, testID: 'scheduled-tasks-empty', fillWidth: true, fillHeight: true, frameAlign: 'center' }, [
         b.node('Stack', { spacing: 6, combine: true }, [

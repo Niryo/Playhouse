@@ -19,12 +19,15 @@ export type FixtureTurnOptions = {
   whileHeld?: () => Promise<void> | void
   expectedFinalStatus?: string
   settleTimeout?: number
+  /** False leaves the outcome unreported, so the turn settles in Waiting Response. */
+  reportCompletedOutcome?: boolean
 }
 
 export async function completeTaskWithFixtureAnswers(playhouse: Playhouse, page: Page, taskID: string, promptOrOptions: string | FixtureTurnOptions = {}) {
   const options = typeof promptOrOptions === 'string' ? { prompt: promptOrOptions } : promptOrOptions
   const prompt = options.prompt ?? 'Complete this task.'
-  const expected = options.expectedFinalStatus ?? 'Review'
+  const report = options.reportCompletedOutcome ?? true
+  const expected = options.expectedFinalStatus ?? (report ? 'Review' : 'Waiting Response')
   const settle = options.settleTimeout ?? 10_000
   const executable = playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE!
   const hold = `${executable}.outcome-hold`, active = `${executable}.outcome-active`, release = `${executable}.outcome-release`
@@ -61,8 +64,10 @@ export async function completeTaskWithFixtureAnswers(playhouse: Playhouse, page:
       await options.whileHeld()
       expect(existsSync(active), 'The fixture turn must still be held when the case releases it.').toBe(true)
     }
-    await expect.poll(() => playhouse.cli('task', 'get', taskID).status, { timeout: 10_000, message: 'The task should be In Progress before reporting the fixture outcome.' }).toBe('In Progress')
-    expect(playhouse.cli('task', 'outcome', taskID, 'completed').outcome).toBe('completed')
+    if (report) {
+      await expect.poll(() => playhouse.cli('task', 'get', taskID).status, { timeout: 10_000, message: 'The task should be In Progress before reporting the fixture outcome.' }).toBe('In Progress')
+      expect(playhouse.cli('task', 'outcome', taskID, 'completed').outcome).toBe('completed')
+    }
     writeFileSync(release, 'Release the answered fixture turn.\n')
     if (options.whileHeld) opened = await openTaskByID(playhouse, page, taskID)
     const answer = page.locator('[data-testid^="assistant-message-"]').filter({ hasText: 'Answers received: Blue / fixture-secret.' }).first()

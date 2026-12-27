@@ -1216,7 +1216,7 @@ extension PlayhouseCLI {
             return try parseMonitor(rest)
         case "schedule":
             guard let operation = rest.first else {
-                throw CLIError.usage("Use: playhouse schedule list|set|clear|pause|resume|run-now|tick ...")
+                throw CLIError.usage("Use: playhouse schedule list|set|clear|pause|resume|run-now|tick|agent ...")
             }
             let tail = Array(rest.dropFirst())
             switch operation {
@@ -1248,6 +1248,9 @@ extension PlayhouseCLI {
             case "clear", "pause", "resume", "run-now":
                 guard tail.count == 1 else { throw CLIError.usage("Use: playhouse schedule \(operation) <task-id>") }
                 return BridgeRequest(command: "schedule.\(operation)", arguments: ["taskID": .string(tail[0])])
+            case "agent":
+                guard tail.isEmpty else { throw CLIError.usage("Use: playhouse schedule agent") }
+                return BridgeRequest(command: "schedule.agent")
             case "tick":
                 let flags = try parseFlags(tail, valueFlags: ["--now"])
                 var arguments: [String: BridgeValue] = [:]

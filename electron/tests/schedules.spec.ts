@@ -513,8 +513,13 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await attachScreenshot(page, EDIT, 'hint-edited-to-a-new-title-and-repeat')
   await el('schedule-done-button').click()
   await expect(el('schedule-hint')).toHaveCount(0)
+  const agentSyncs = () => playhouse.diagnostics().filter(event => event.event === 'scheduler.agent.sync' && event.command === 'schedule.set').length
+  const syncsBefore = agentSyncs()
   await send.click()
   await expect.poll(() => record(playhouse, taskID).title, { timeout: 10_000, message: 'Confirming with Send saves the edit.' }).toBe('Weekday summary')
+  // The daemon rechecks the scheduler login item after the window's schedule change, so the
+  // schedule runs while the app is closed with no native board to register it.
+  await expect.poll(agentSyncs, { timeout: 5_000, message: 'Saving a schedule rechecks the scheduler agent.' }).toBeGreaterThan(syncsBefore)
   const edited = record(playhouse, taskID)
   expect(edited.schedule?.recurrence?.preset).toBe('weekdays')
   expect(edited.schedule?.recurrence?.hour, 'The edit keeps the time.').toBe(17)
@@ -525,6 +530,8 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await expect(el('board-title')).toBeVisible({ timeout: 10_000 })
   await openScheduledTasksPopover(page)
   await expect(el(`scheduled-task-title-${taskID}`)).toHaveText('Weekday summary', { timeout: 10_000 })
+  // The Login Items notice shows only while macOS waits for approval; a test build has no login item.
+  await expect(el('scheduled-tasks-login-items-button')).toHaveCount(0)
   await attachScreenshot(page, EDIT, 'scheduled-tasks-popover-after-editing-the-title-and-repeat')
 
   const templateSend = playhouse.cliFailure('conversation', 'send', taskID, '--message', 'Run the template.')
