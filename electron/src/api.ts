@@ -346,7 +346,7 @@ export type ArtifactFormat = 'pdf' | 'html' | 'mp4'
  * A deliverable the conversation's agent declared (ConversationArtifact): its tab's title and
  * format, the turn that declared it, and the revision of its published preview, if any.
  */
-export type Artifact = { id: string; title: string; format: ArtifactFormat; turnGeneration?: string; published: boolean; revision?: string }
+export type Artifact = { id: string; title: string; format: ArtifactFormat; turnGeneration?: string; published: boolean; revision?: string; sourceURL?: string; previewPath?: string }
 /**
  * A comment on selected conversation text (ConversationAnnotation): its message, the blocks and
  * UTF-16 offsets of the selection in their shown text, the text, the comment, and whether it is

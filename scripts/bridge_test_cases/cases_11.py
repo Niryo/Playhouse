@@ -22,8 +22,11 @@ class BridgeTestCases11:
             self.wait_for(lambda: Path(executable + ".resolve-ready").exists(), "Codex should hold its first turn open.")
             runtime = self.assert_success(self.call_cli("conversation", "runtime")[0])
             generation = next(value for key, value in runtime["activeTurnGenerations"].items() if key.lower() == task_id.lower())
+            remote = "https://example.org/report.pdf?version=2"
+            for url in ["file:///tmp/file", "https://user@example.org", "https://"]:
+                self.assert_failure(operation("begin", "--title", "Bad", "--format", "pdf", "--url", url, exit_status=2), "invalid_argument")
             declarations = [
-                operation("begin", "--title", title, "--format", format)
+                operation("begin", "--title", title, "--format", format, *(["--url", remote] if format == "pdf" else []))
                 for title, format in [("Overview", "html"), ("Report", "pdf"), ("Demo", "mp4")]
             ]
             self.assertTrue(all(item["turnGeneration"] == generation for item in declarations))
@@ -47,6 +50,8 @@ class BridgeTestCases11:
         self.assertEqual(operation("list"), declarations)
         self.assertTrue(all("previewPath" not in item for item in declarations))
         overview, report, demo = declarations
+        self.assertEqual(report["sourceURL"], remote)
+        self.assertNotIn("sourceURL", overview)
         identity = overview["id"]
         stage = Path(overview["stagingPath"])
         self.assert_failure(operation("publish", identity, exit_status=2), "invalid_argument")
@@ -68,6 +73,9 @@ class BridgeTestCases11:
         latest = operation("publish", identity)
         self.assertEqual(latest["id"], identity)
         self.assertNotEqual(latest["previewPath"], original["previewPath"])
+        self.assertTrue(Path(latest["previewPath"]).is_absolute())
+        self.assertNotEqual(latest["previewPath"], latest["stagingPath"])
+        self.assertEqual(operation("list")[0]["previewPath"], latest["previewPath"])
         fixtures = Path(__file__).resolve().parent / "fixtures"
         published = [latest]
         for artifact in [report, demo]:
@@ -81,6 +89,7 @@ class BridgeTestCases11:
             self.assert_failure(operation("publish", artifact["id"], exit_status=2), "invalid_argument")
             self.assertEqual(Path(item["previewPath"]).read_bytes(), source.read_bytes())
         self.assertEqual(operation("list", task=other_id), [])
+        self.assertEqual(published[1]["sourceURL"], remote)
         self.kill_daemon({})
         self.assertEqual(operation("list"), published)
         self.assertEqual(Path(latest["previewPath"]).read_bytes(), updated)

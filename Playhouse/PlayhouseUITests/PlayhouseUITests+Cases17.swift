@@ -34,10 +34,11 @@ extension PlayhouseUITests {
         }, timeout: 20))
 
         let task = try taskID(named: title)
-        func declare(_ format: String, _ name: String) throws -> (id: String, path: URL) {
+        let remote = "https://example.org/report.pdf?version=2"
+        func declare(_ format: String, _ name: String, url: String? = nil) throws -> (id: String, path: URL) {
             let result = try XCTUnwrap(try runCLI([
                 "conversation", "artifact", "begin", task, "--title", name, "--format", format,
-            ])["result"] as? [String: Any])
+            ] + (url.map { ["--url", $0] } ?? []))["result"] as? [String: Any])
             return (try XCTUnwrap(result["id"] as? String), URL(fileURLWithPath: try XCTUnwrap(result["stagingPath"] as? String)))
         }
         func publish(_ id: String) throws {
@@ -62,6 +63,11 @@ extension PlayhouseUITests {
             }, timeout: timeout)
         }
         XCTAssertTrue(waitForArtifactStatus("Generating…"))
+        XCTAssertFalse(element("copy-artifact").exists)
+        element("close-artifact").click()
+        XCTAssertTrue(element("show-artifacts").waitToExist(timeout: 5))
+        element("show-artifacts").click()
+        XCTAssertTrue(pane.waitToExist(timeout: 5))
         let tabStrip = element("artifact-tab-strip")
         XCTAssertTrue(tabStrip.waitToExist(timeout: 5))
         XCTAssertLessThanOrEqual(tabStrip.frame.height, 36)
@@ -70,7 +76,7 @@ extension PlayhouseUITests {
         try Data("<body style=\"background:#9b350e;color:white\"><h1>Artifact overview</h1>".utf8).write(to: html.path)
         try publish(html.id)
         XCTAssertTrue(app.webViews.staticTexts["Artifact overview"].waitToExist(timeout: 10))
-        let pdf = try declare("pdf", "Report")
+        let pdf = try declare("pdf", "Report", url: remote)
         let video = try declare("mp4", "Demo")
         for (artifact, format) in [(pdf, "pdf"), (video, "mp4")] {
             let fixture = WorkspaceFixture.root.appendingPathComponent("artifact-preview.\(format)")
@@ -91,6 +97,22 @@ extension PlayhouseUITests {
         XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].exists)
         attachAppWindowScreenshot(named: "Artifact HTML preview and tabs")
 
+        let items = try XCTUnwrap(try runCLI(["conversation", "artifact", "list", task])["result"] as? [[String: Any]])
+        let path = try XCTUnwrap(items.first?["previewPath"] as? String)
+        let copy = element("copy-artifact")
+        XCTAssertEqual(copy.label, "Copy path")
+        copy.click()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), path)
+        attachElementScreenshot(pane, named: "Artifact controls")
+        element("close-artifact").click()
+        XCTAssertTrue(tabs[0].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(copy.label, "Copy URL")
+        copy.click()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), remote)
+        attachAppWindowScreenshot(named: "Remote report after close")
+        element("reopen-artifact").click()
+        XCTAssertTrue(tabs[0].waitToExist(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].waitToExist(timeout: 10))
         let handle = element("artifact-resize")
         let width = pane.frame.width
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

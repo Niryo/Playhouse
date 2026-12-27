@@ -52,7 +52,8 @@ extension TaskConversationView {
     }
 
     private func artifactPane(width: Double) -> some PHView {
-        let selected = artifacts.first(where: { $0.id == selectedArtifactID }) ?? artifacts.first
+        let tabs = artifacts.filter { !closedArtifactIDs.contains($0.id) }
+        let selected = tabs.first(where: { $0.id == selectedArtifactID }) ?? tabs.first
         return AtomStack(
             props: StackProps(spacing: 0, group: true, fill: "window", clip: true),
             common: AtomCommon(testID: "artifact-pane", width: width, fillHeight: true)
@@ -61,7 +62,29 @@ extension TaskConversationView {
                 props: StackProps(axis: "h", spacing: 4),
                 common: AtomCommon(fillWidth: true, paddingTrailing: 8)
             ) {
-                artifactTabs(selectedID: selected?.id)
+                artifactTabs(tabs, selectedID: selected?.id)
+                if !closedArtifactIDs.isEmpty {
+                    artifactControl("reopen-artifact", "Reopen closed artifact", .plus) {
+                        selectedArtifactID = closedArtifactIDs.popLast()
+                    }
+                }
+                if let selected {
+                    if let location = selected.sourceURL ?? selected.previewPath {
+                        let local = selected.sourceURL == nil
+                        artifactControl("copy-artifact", local ? "Copy path" : "Copy URL", local ? .docOnDoc : .link, detail: location) {
+                            Platform.services.copyToClipboard(location)
+                        }
+                    }
+                    artifactControl("close-artifact", "Close artifact", .xmark, detail: selected.title) {
+                        if tabs.count == 1 {
+                            artifactsPresented = false
+                            artifactPaneDismissed = true
+                        } else if let index = tabs.firstIndex(where: { $0.id == selected.id }) {
+                            closedArtifactIDs.append(selected.id)
+                            selectedArtifactID = tabs[index + 1 < tabs.count ? index + 1 : index - 1].id
+                        }
+                    }
+                }
                 AtomButton(
                     props: ButtonProps(emphasis: 3),
                     common: AtomCommon(testID: "hide-artifacts", label: "Hide artifacts sidebar", help: "Hide artifacts sidebar", width: 26, height: 26),
@@ -95,7 +118,18 @@ extension TaskConversationView {
         }
     }
 
-    private func artifactTabs(selectedID: UUID?) -> some PHView {
+    private func artifactControl(_ id: String, _ label: String, _ icon: PHIcon, detail: String? = nil,
+                                 action: @escaping () -> Void) -> some PHView {
+        AtomButton(
+            props: ButtonProps(emphasis: 3),
+            common: AtomCommon(testID: id, label: label, help: detail.map { label + "\n" + $0 } ?? label, width: 24, height: 26),
+            action: action
+        ) {
+            AtomIcon(props: IconProps(name: icon.name, size: 12, weight: "medium"))
+        }
+    }
+
+    private func artifactTabs(_ tabs: [ConversationArtifact], selectedID: UUID?) -> some PHView {
         AtomScroll(
             props: ScrollProps(axis: "h", directContent: true),
             common: AtomCommon(testID: "artifact-tab-strip", height: 34, fillWidth: true)
@@ -104,7 +138,7 @@ extension TaskConversationView {
                 props: StackProps(axis: "h", spacing: 4),
                 common: AtomCommon(fillWidth: true, frameAlign: "leading", paddingX: 10, paddingY: 4)
             ) {
-                PHForEach(artifacts) { artifact in
+                PHForEach(tabs) { artifact in
                     let isSelected = selectedID == artifact.id
                     AtomButton(
                         props: ButtonProps(selected: isSelected),

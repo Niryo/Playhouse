@@ -39,8 +39,9 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     turn = playhouse.startCLI({}, 'conversation', 'send', task, '--message', 'Create my artifact previews.')
     await expect.poll(() => existsSync(executable + '.resolve-ready'), { timeout: 20_000 }).toBe(true)
 
-    function declare(format: string, name: string): { id: string; path: string } {
-      const result = playhouse.cli('conversation', 'artifact', 'begin', task, '--title', name, '--format', format)
+    const remote = 'https://example.org/report.pdf?version=2'
+    function declare(format: string, name: string, url?: string): { id: string; path: string } {
+      const result = playhouse.cli('conversation', 'artifact', 'begin', task, '--title', name, '--format', format, ...(url ? ['--url', url] : []))
       return { id: result.id, path: result.stagingPath }
     }
     const publish = (id: string) => playhouse.cli('conversation', 'artifact', 'publish', task, id)
@@ -70,7 +71,7 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     publish(html.id)
     const preview = (text: string) => page.frameLocator('[data-testid="artifact-preview-html"] iframe').getByText(text, { exact: true })
     await expect(preview('Artifact overview')).toBeVisible({ timeout: 10_000 })
-    const pdf = declare('pdf', 'Report')
+    const pdf = declare('pdf', 'Report', remote)
     const video = declare('mp4', 'Demo')
     for (const [artifact, format] of [[pdf, 'pdf'], [video, 'mp4']] as const) {
       copyFileSync(join(repositoryRoot, 'scripts/fixtures', `artifact-preview.${format}`), artifact.path)
@@ -83,7 +84,7 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     await expect(preview('Artifact overview'), 'New tabs preserve the current selection.').toBeVisible()
     writeFileSync(html.path + '.new', '<body style="background:#701c86;color:white"><h1>Updated artifact overview</h1>')
     renameSync(html.path + '.new', html.path)
-    publish(html.id)
+    const updated = publish(html.id)
     await expect(preview('Updated artifact overview')).toBeVisible({ timeout: 10_000 })
     writeFileSync(html.path + '.new', 'invalid preview')
     renameSync(html.path + '.new', html.path)
@@ -92,6 +93,16 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     await expect(preview('Updated artifact overview')).toBeVisible()
     await attachScreenshot(page, CASE, 'Artifact HTML preview and tabs')
 
+    const copy = page.getByTestId('copy-artifact')
+    await copy.click()
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(updated.previewPath)
+    await page.getByTestId('close-artifact').click()
+    await expect(tabs[0]).toHaveCount(0)
+    await expect(copy).toHaveAttribute('aria-label', 'Copy URL')
+    await copy.click()
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(remote)
+    await page.getByTestId('reopen-artifact').click()
+    await expect(preview('Updated artifact overview')).toBeVisible()
     const handle = page.getByTestId('artifact-resize')
     const width = (await box(pane)).width
     const start = await box(handle)

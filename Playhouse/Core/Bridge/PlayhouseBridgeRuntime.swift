@@ -801,7 +801,8 @@ package final class PlayhouseBridgeRuntime {
                         _ = try taskManager.conversationSubject(taskID)
                         if request.command == "conversation.artifact.begin" {
                             return try Self.value(artifacts.begin(
-                                taskID: taskID, title: request.requiredString("title"), format: request.requiredString("format")
+                                taskID: taskID, title: request.requiredString("title"), format: request.requiredString("format"),
+                                sourceURL: request.arguments["sourceURL"]?.string
                             ))
                         }
                         return try Self.value(await artifacts.publish(

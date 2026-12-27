@@ -23,6 +23,8 @@
   let artifacts = $state.raw<Artifact[]>([])
   let presented = $state(false)
   let dismissed = $state(false)
+  let closed = $state<string[]>([])
+  const tabs = $derived(artifacts.filter(item => !closed.includes(item.id)))
   let selectedID = $state<string | undefined>()
   let paneWidth = $state(defaultPaneWidth)
   let dragStart: number | undefined
@@ -33,9 +35,17 @@
 
   const geometry = $derived(paneGeometry(available, paneWidth))
   const showing = $derived(presented && artifacts.length > 0)
-  const selected = $derived(artifacts.find(item => item.id === selectedID) ?? artifacts[0])
+  const selected = $derived(tabs.find(item => item.id === selectedID) ?? tabs[0])
 
   const actions: ArtifactActions = {
+    close: () => {
+      if (tabs.length <= 1) return actions.hide()
+      const index = tabs.indexOf(selected)
+      closed.push(selected.id)
+      selectedID = (tabs[index + 1] ?? tabs[index - 1]).id
+    },
+    reopen: () => { selectedID = closed.pop() },
+    copy: location => { void window.playhouse.copyText(location) },
     select: id => { selectedID = id },
     hide: () => { presented = false; dismissed = true },
     show: () => { presented = true },
@@ -47,7 +57,7 @@
     },
     dragEnd: () => { dragStart = undefined; resizing = false }
   }
-  const header = $derived(artifactHeaderTree(artifacts, selected?.id, actions))
+  const header = $derived(artifactHeaderTree(tabs, selected, closed.length > 0, actions))
   const handle = artifactHandleTree(actions)
   const show = showArtifactsTree(actions)
 

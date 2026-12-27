@@ -66,15 +66,15 @@ extension BoardTaskManager {
             }
             if !remaining.isEmpty {
                 let cancellation = ArchiveSearchCancellation()
-                let content = try await withTaskCancellationHandler {
+                let content = try await withTaskCancellationHandler(operation: {
                     try await PlayhouseBackgroundOperation.run(priority: .userInitiated) {
                         try cancellation.check()
                         let result = try store.matches(Set(remaining), query: query, checkCancellation: cancellation.check)
                         return (remaining.filter { result.matches.contains($0) }, result.pending)
                     }
-                } onCancel: {
+                }, onCancel: {
                     cancellation.cancel()
-                }
+                }, isolation: #isolation)
                 ids.append(contentsOf: content.0)
                 if !content.1.isEmpty {
                     Self.scheduleArchiveBackfill(store, container: container, eligible: remaining.filter { content.1.contains($0) }, reconcile: false)
